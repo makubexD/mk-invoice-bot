@@ -16,6 +16,7 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import (
     book,
@@ -28,6 +29,8 @@ from invoicebot.modules.expenses import (
     screens,
 )
 from invoicebot.modules.expenses.book import Correction, NewIncome
+from invoicebot.modules.expenses.book_load import BookLoad, Difference
+from invoicebot.modules.expenses.book_load import load as load_book
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.records import (
     Document,
@@ -42,14 +45,17 @@ from invoicebot.modules.expenses.records import (
     Tx,
 )
 from invoicebot.modules.expenses.rights import ExpensesDenied
-from invoicebot.modules.expenses.settings import account_of
+from invoicebot.modules.expenses.settings import ExpenseSettings, account_of
 
 __all__ = [
+    "BookLoad",
     "Correction",
+    "Difference",
     "ExpensesDenied",
     "NewIncome",
     "StorageUnavailable",
     "account_of",
+    "account_of_erp",
     "add_income",
     "add_payment",
     "add_refund",
@@ -57,6 +63,7 @@ __all__ = [
     "create_expense",
     "file_document",
     "get_expense",
+    "load_book",
     "open_expense",
     "open_expenses",
 ]
@@ -324,3 +331,12 @@ async def open_expenses(
         return []
     scope = await queries.scope(conn, person, areas)
     return await queries.pending(conn, scope, offset=offset, limit=limit)
+
+
+def account_of_erp(erp: ErpConfig) -> str:
+    """Return the Google account whose Drive and Sheets expenses uses (E-D049).
+
+    Raises:
+        ValueError: ``modules.expenses`` is missing or bad.
+    """
+    return ExpenseSettings.from_erp(erp).account

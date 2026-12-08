@@ -1,8 +1,10 @@
 """R-G36: the first load records the book's rows once, whatever the owner sync did before or after."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import pytest_asyncio
@@ -12,10 +14,15 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
-from integration.expenses_fakes import FakeSheet
-from invoicebot.modules.expenses import book, book_owner, expenses
+from integration.expenses_fakes import FakeFolders, FakeSheet
+from invoicebot.config.models import Config
+from invoicebot.expenses_load import LoadRun, report_lines, run_load
+from invoicebot.kernel import setting_store
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.modules.expenses import api, book, book_owner, expenses
 from invoicebot.modules.expenses.records import BookRow, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account, BookSettings
+from invoicebot.settings import Settings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -122,3 +129,168 @@ async def test_load_stores_and_names_the_rows_it_cannot_fully_read(db_pool: Pool
         ("01/12/2026", None),
         ("01/12/2026", None),
     ]
+
+
+SECTION: dict[str, Any] = {
+    "facturas_folder_id": "facturas-folder",
+    "book": {"spreadsheet_id": "book-sheet-id", "tab": "2026"},
+    "account": "g",
+    "mailbox_account": "m",
+    "accountants_copy": {"spreadsheet_id": "copy-sheet-id", "tab": "2026"},
+}
+TOTALS = [{"sheet_code": "bcp s/", "currency": "PEN", "money_in": "D2", "money_out": "E2"}]
+
+
+def _erp(**extra: Any) -> ErpConfig:
+    return ErpConfig.model_validate({"enabled": ["admin"], "modules": {"expenses": {**SECTION, **extra}}})
+
+
+async def _load(
+    db_pool: Pool, sheet: FakeSheet, erp: ErpConfig, *, tab: str | None = None, dry_run: bool = False
+) -> api.BookLoad:
+    async with db_pool.connection() as conn:
+        return await api.load_book(conn, erp, (FakeFolders(), sheet), tab=tab, dry_run=dry_run)
+
+
+def _header(sheet: FakeSheet, money_in: Any) -> None:
+    sheet.seed("book-sheet-id", "2026", 2, [None, None, None, money_in, Decimal(0)])
+
+
+async def _command(url: str, sheet: FakeSheet, *, dry_run: bool) -> tuple[int, list[str]]:
+    shown: list[str] = []
+
+    @asynccontextmanager
+    async def opener(*_: object) -> AsyncIterator[tuple[FakeFolders, FakeSheet]]:
+        yield FakeFolders(), sheet
+
+    code = await run_load(
+        Settings(database_url=url),
+        cast("Config", None),  # only the opener reads it
+        _erp(),
+        LoadRun(tab=None, dry_run=dry_run),
+        opener=opener,
+        show=shown.append,
+    )
+    return code, shown
+
+
+async def test_dry_run_counts_the_rows_and_keeps_none(db_pool: Pool) -> None:
+    """R-G36: ``--dry-run`` writes nothing and prints the counts a real run prints."""
+    sheet = FakeSheet()
+    _typed(sheet, 7, "Alquiler")
+    _typed(sheet, 8, "Luz", day="ayer")
+
+    dry = await _load(db_pool, sheet, _erp(), dry_run=True)
+    assert await _rows(db_pool) == []
+    real = await _load(db_pool, sheet, _erp())
+
+    assert (dry.read, dry.added, dry.unreadable) == (2, 2, (8,))
+    assert (real.read, real.added, real.unreadable) == (2, 2, (8,))
+    assert [r.origin for r in await _rows(db_pool)] == ["backfill", "backfill"]
+    assert (await _load(db_pool, sheet, _erp())).added == 0
+
+
+async def test_totals_that_equal_the_sums_report_no_difference(db_pool: Pool) -> None:
+    """R-G36: the book's per-bank totals are compared to the cent, the code's case aside."""
+    sheet = FakeSheet()
+    _header(sheet, Decimal("20.001"))
+    _typed(sheet, 7, "Alquiler")
+    _typed(sheet, 8, "Luz")
+
+    report = await _load(db_pool, sheet, _erp(book_totals=TOTALS))
+
+    assert (report.compared, report.differences) == (True, ())
+    assert "totales del libro: coinciden" in report_lines(report, dry_run=False)
+
+
+@pytest.mark.parametrize(("in_book", "shown"), [(Decimal("25"), "25.00"), ("#REF!", "sin número")])
+async def test_a_total_that_differs_is_printed(db_pool: Pool, in_book: Any, shown: str) -> None:
+    """R-G36: any difference is printed with both values."""
+    sheet = FakeSheet()
+    _header(sheet, in_book)
+    _typed(sheet, 7, "Alquiler")
+
+    report = await _load(db_pool, sheet, _erp(book_totals=TOTALS))
+
+    assert f"  bcp s/ PEN ingresos: base 10.00, libro {shown}" in report_lines(report, dry_run=False)
+
+
+async def test_without_total_cells_only_the_sums_are_printed(db_pool: Pool) -> None:
+    """R-G36, E-D261: nothing is compared when the cells are not configured."""
+    sheet = FakeSheet()
+    _typed(sheet, 7, "Alquiler")
+
+    lines = report_lines(await _load(db_pool, sheet, _erp()), dry_run=True)
+
+    assert "  BCP S/ PEN: ingresos 10.00, salidas 0.00" in lines
+    assert "totales del libro: no se compararon (falta expenses.book_totals)" in lines
+
+
+async def test_loading_an_older_tab_leaves_unplaced_rows_with_the_configured_one(db_pool: Pool) -> None:
+    """R-G36, E-D260: a row recorded with no tab is never moved to the older tab."""
+    sheet = FakeSheet()
+    _typed(sheet, 7, "Alquiler")
+    await _load(db_pool, sheet, _erp())
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET tab = NULL, spreadsheet_id = NULL")
+    sheet.seed("book-sheet-id", "2025", 7, ["BCP S/", "02/01/2025", "Viejo", Decimal(1)])
+
+    report = await _load(db_pool, sheet, _erp(), tab="2025")
+
+    assert (report.tab, report.added, report.retired) == ("2025", 1, 0)
+    assert [(r.concept, r.tab, r.state) for r in await _rows(db_pool)] == [
+        ("Alquiler", "2026", "present"),
+        ("Viejo", "2025", "present"),
+    ]
+
+
+async def test_the_load_reads_the_tab_set_from_the_chat(db_pool: Pool) -> None:
+    """R-G36, R-A20: a book changed in /admin is the one loaded."""
+    sheet = FakeSheet()
+    sheet.seed("book-sheet-id", "2027", 7, ["BCP S/", "02/01/2027", "Nuevo", Decimal(1)])
+    value = {"spreadsheet_id": "book-sheet-id", "tab": "2027"}
+    async with db_pool.connection() as conn:
+        await setting_store.save_setting(
+            conn, setting_store.StoredSetting("expenses.book", value, "ana", NOW)
+        )
+    try:
+        report = await _load(db_pool, sheet, _erp())
+    finally:
+        async with db_pool.connection() as conn:
+            await setting_store.delete_setting(conn, "expenses.book")
+
+    assert (report.tab, report.added) == ("2027", 1)
+
+
+@pytest.mark.parametrize(("unavailable", "code"), [(False, 0), (True, 1)])
+async def test_the_command_prints_the_report_or_says_the_book_could_not_be_read(
+    db_pool: Pool, test_database_url: str, unavailable: bool, code: int
+) -> None:
+    """R-G36: exit 0 with the counts; exit 1, naming only the failure's class, when Sheets is down."""
+    sheet = FakeSheet()
+    _typed(sheet, 7, "Alquiler")
+    if unavailable:
+        sheet.fail("read")
+
+    result, shown = await _command(test_database_url, sheet, dry_run=True)
+
+    assert result == code
+    expected = "expenses-book-load: the book could not be read (StorageUnavailable)"
+    assert (expected if unavailable else "filas nuevas: 1") in shown
+
+
+async def test_the_command_waits_while_a_bot_row_is_being_appended(
+    db_pool: Pool, test_database_url: str
+) -> None:
+    """R-G36, E-D260: with an unresolved append nothing is loaded and the exit is 1."""
+    sheet = FakeSheet()
+    _typed(sheet, 7, "Alquiler")
+    await _load(db_pool, sheet, _erp())
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET origin = 'bot', kind = 'income', state = 'pending'")
+    _typed(sheet, 8, "Luz")
+
+    result, shown = await _command(test_database_url, sheet, dry_run=False)
+
+    assert (result, len(await _rows(db_pool))) == (1, 1)
+    assert "still being appended" in shown[0]
