@@ -113,7 +113,8 @@ class SalesMail:
         quote = await records.get_quote(conn, quote_id, lock=True)
         if quote is None:
             return
-        failed = [a for a in send.failed_to if a not in await store.people_emails(conn)]
+        ours = await store.people_emails(conn)
+        failed = [a for a in send.failed_to if a not in ours]
         copy_only = bool(send.failed_to) and not failed
         if copy_only or send.send_id in await records.mail_events(conn, quote_id):
             return

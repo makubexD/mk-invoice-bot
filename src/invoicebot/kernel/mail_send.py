@@ -103,13 +103,13 @@ def _draft(stored: Mapping[str, Any]) -> MailDraft:
         MediaFile(base64.b64decode(f["data"]), f["mime"], f["name"]) for f in stored.get("files", ())
     )
     return MailDraft(
-        tuple(stored["to"]),
-        stored["body"],
-        stored["subject"],
-        tuple(stored["cc"]),
-        files,
-        stored["thread_id"],
-        stored.get("replaces"),
+        to=tuple(stored["to"]),
+        body=stored["body"],
+        subject=stored["subject"],
+        cc=tuple(stored["cc"]),
+        files=files,
+        thread_id=stored["thread_id"],
+        replaces=stored.get("replaces"),
     )
 
 
