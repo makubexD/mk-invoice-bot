@@ -349,6 +349,8 @@ ADMIN_CATALOG = Catalog(
         "otra vez.",
         "AD-629": "Listo: guardé {setting}.",
         "AD-630": "Listo: guardé {setting}. El bot se está reiniciando.",
+        "AD-646": "Listo: {setting} vuelve al original.",
+        "AD-647": "Listo: {setting} vuelve al original. El bot se está reiniciando.",
         "AD-631": "Cuenta nueva. Escribe un código corto para ella, como BCP-S.",
         "AD-632": "Escribe el nombre de la cuenta.",
         "AD-633": "¿En qué moneda es la cuenta?",

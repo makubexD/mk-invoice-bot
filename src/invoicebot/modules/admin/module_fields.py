@@ -137,6 +137,15 @@ def list_back(ctx: ModuleContext, module: str) -> Button:
     return screens.back(ctx, f"{LIST_PREFIX}{module}")
 
 
+def restart_after_commit(ctx: ModuleContext, control: ModuleControl) -> None:
+    """Restart the bot once this message's choices are committed."""
+
+    async def job(_task: TaskContext) -> None:
+        control.restart()
+
+    ctx.after_commit(job)
+
+
 async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) -> None:
     await ctx.set_focus(screens.VIEW_STEP, {})
     erp = await _in_use(ctx, control)
@@ -347,11 +356,7 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     back = list_back(ctx, module)
     await ctx.reply("AD-630" if restart else "AD-629", buttons=(back,), setting=ctx.texts[field.label])
     if restart:
-
-        async def job(_task: TaskContext) -> None:
-            control.restart()
-
-        ctx.after_commit(job)
+        restart_after_commit(ctx, control)
     return True
 
 

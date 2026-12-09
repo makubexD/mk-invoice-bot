@@ -1,6 +1,7 @@
 """Admin → Módulos: each module's state, why one is off, and its switch (R-A30, R-A32)."""
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -17,7 +18,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.module_control import SignInNeeded
 from invoicebot.kernel.module_setup import SWITCH, apply
 from invoicebot.kernel.registry import Module, ModuleProblem
-from invoicebot.kernel.setting_store import StoredSetting, stored_settings
+from invoicebot.kernel.setting_store import StoredSetting, save_setting, stored_settings
 from invoicebot.kernel.storage import FileFacts
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
@@ -671,3 +672,87 @@ async def test_another_admin_cannot_type_an_answer(switching: Chat, db_pool: Poo
 
     assert answer.rule_id == "AD-156"
     assert await _stored(db_pool) == {}
+
+
+async def _choose_switch(chat: Chat, db_pool: Pool, module: str, on: bool = False) -> None:
+    """Store a switch as an earlier choice would."""
+    async with db_pool.connection() as conn:
+        row = StoredSetting(f"{SWITCH}{module}", on, OWNER, datetime.now(UTC))
+        await save_setting(conn, row)
+
+
+@_ASYNC
+@pytest.mark.parametrize(
+    "case",
+    [(False, "AD-620", "Confirmar", "AD-647", 1), (True, "AD-078", "Sí, volver", "AD-646", 0)],
+    ids=["changes", "same"],
+)
+async def test_original_removes_a_stored_switch(
+    switching: Chat, control: _Control, db_pool: Pool, case: tuple[bool, str, str, str, int]
+) -> None:
+    """R-A36: asked again, audited, and a restart only when the module changes."""
+    on, rule_id, button, done, restarts = case
+    await _choose_switch(switching, db_pool, "sales", on)
+
+    [question] = await switching.press(await _card_of(switching, "Ventas"), "Original")
+    assert question.rule_id == rule_id
+    [answer] = await switching.press(question, button)
+    await switching.settle()
+
+    assert answer.rule_id == done
+    assert await _stored(db_pool) == {}
+    assert await _audited(db_pool) == [("module_choice_removed", "switch/sales")]
+    assert control.restarts == restarts
+
+
+@_ASYNC
+async def test_original_is_refused_while_the_module_would_not_start(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A36: back to "on" is refused with the reason, and the choice stays."""
+    await _choose_switch(switching, db_pool, "sales")
+    control.broken = {"sales": ModuleProblem("missing", ("mail.account",))}
+
+    refusal, _why = await switching.press(await _card_of(switching, "Ventas"), "Original")
+
+    assert refusal.rule_id == "AD-618"
+    assert await _stored(db_pool) == {"switch/sales": False}
+    assert control.restarts == 0
+
+
+@_ASYNC
+async def test_original_is_refused_while_another_module_needs_the_choice(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A36: removing an "on" choice that a running module needs is refused."""
+    await _choose_switch(switching, db_pool, "receipts", on=True)
+    control.needs = {"catalog": "receipts"}
+
+    [refusal] = await switching.press(await _card_of(switching, "Recibos"), "Original")
+
+    assert refusal.rule_id == "AD-619"
+    assert await _stored(db_pool) == {"switch/receipts": True}
+
+
+@_ASYNC
+async def test_original_of_a_switch_is_only_for_a_stored_choice(switching: Chat, db_pool: Pool) -> None:
+    """R-A36: no button without a choice, and an old confirmation removes nothing."""
+    assert "Original" not in titles(await _card_of(switching, "Ventas"))
+    await _choose_switch(switching, db_pool, "sales")
+
+    await switching.send(button_id="ad_mod_orig_yes_sw_sales")
+
+    assert await _stored(db_pool) == {"switch/sales": False}
+
+
+@_ASYNC
+async def test_another_admin_cannot_confirm_an_original(switching: Chat, db_pool: Pool) -> None:
+    """R-A35, R-A36: the confirmation of an open "Original" is refused."""
+    await _choose_switch(switching, db_pool, "sales")
+    [question] = await switching.press(await _card_of(switching, "Ventas"), "Original")
+    _as_another_admin(switching)
+
+    [answer] = await switching.press(question, "Confirmar")
+
+    assert answer.rule_id == "AD-156"
+    assert await _stored(db_pool) == {"switch/sales": False}

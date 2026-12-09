@@ -13,7 +13,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.module_control import ModuleControl
 from invoicebot.kernel.module_setup import SETUP
-from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.setting_store import (
     StoredSetting,
     delete_setting,
@@ -198,11 +198,7 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     back = module_fields.list_back(ctx, bank_api.NAME)
     await ctx.reply("AD-630" if restart else "AD-629", buttons=(back,), setting=answers["code"])
     if restart:
-
-        async def job(_task: TaskContext) -> None:
-            control.restart()
-
-        ctx.after_commit(job)
+        module_fields.restart_after_commit(ctx, control)
     return True
 
 
