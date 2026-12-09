@@ -10,7 +10,7 @@ from invoicebot.config.models import Config
 from invoicebot.secrets import SecretMissing, SecretStore
 from invoicebot.store.db import Pool
 from invoicebot.sunat.credits import RecordingPort
-from invoicebot.sunat.factory import build_port
+from invoicebot.sunat.factory import build_port, key_downloads
 from invoicebot.sunat.mk_adapter import MkSunatPort
 from invoicebot.sunat.perunio_state import PerunioEvent, PerunioNotices
 from invoicebot.sunat.port import SunatNotFound
@@ -57,10 +57,44 @@ def test_mk_sunat_port_builds_the_adapter() -> None:
     assert isinstance(port._inner, MkSunatPort)
 
 
-def test_mk_sunat_port_without_its_secret_fails_at_startup() -> None:
-    """R-S4: ``port: mk_sunat`` without perunio_api_key raises SecretMissing."""
-    with pytest.raises(SecretMissing):
+def _without_perunio_fetcher(cfg: Config) -> Config:
+    """Return ``cfg`` with no flow listing the paid fetcher."""
+    flows = {
+        name: flow.model_copy(update={"fetchers": [f for f in flow.fetchers if f != "perunio"]})
+        for name, flow in cfg.flows.items()
+    }
+    return cfg.model_copy(update={"flows": flows})
+
+
+@pytest.mark.parametrize("secrets", [{}, {"perunio_api_key": ""}])
+def test_mk_sunat_port_starts_without_a_key(secrets: dict[str, str]) -> None:
+    """R-S4, E-D660: with no key, or an empty one, the real port still builds."""
+    port = _build(_without_perunio_fetcher(_config("mk_sunat", None)), secrets)
+
+    assert isinstance(port._inner, MkSunatPort)
+
+
+def test_mk_sunat_port_without_a_key_refuses_a_flow_that_lists_perunio() -> None:
+    """R-S4, E-D660: a flow that asks for paid files cannot start without the key."""
+    with pytest.raises(SecretMissing, match="perunio_api_key"):
         _build(_config("mk_sunat", None))
+
+
+@pytest.mark.parametrize(
+    ("port_name", "secrets", "expected"),
+    [
+        ("fake", {}, True),
+        ("mk_sunat", {"perunio_api_key": "test-key"}, True),
+        ("mk_sunat", {}, False),
+        ("mk_sunat", {"perunio_api_key": ""}, False),
+        ("mk_sunat", {"perunio_api_key_old": "test-key"}, False),
+    ],
+)
+def test_key_downloads_needs_the_key_only_on_the_real_port(
+    port_name: str, secrets: dict[str, str], expected: bool
+) -> None:
+    """E-D660: only the real port without its key cannot download by key."""
+    assert key_downloads(_config(port_name, None), SecretStore(secrets)) is expected
 
 
 async def _no_notify(conn: object, event: PerunioEvent) -> None:

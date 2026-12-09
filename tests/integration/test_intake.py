@@ -5,6 +5,7 @@ Covers R-1.1, R-1.6, R-1.8, R-1.10, R-3.5, BR-S01 and BR-E01 against real Postgr
 
 import asyncio
 import itertools
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -25,7 +26,7 @@ from invoicebot.net.guard import Resolver
 from invoicebot.pipeline.edits import error_text, parse_field
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.handlers import MEGABYTE
-from invoicebot.pipeline.intake import IntakeResult, IntakeRoles, handle_inbound
+from invoicebot.pipeline.intake import NO_ROLES, IntakeResult, IntakeRoles, handle_inbound
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.route import make_route_handler
 from invoicebot.pipeline.steps import ATTACH_STEP, DOWNLOAD_STEP
@@ -2469,12 +2470,22 @@ async def test_text_is_not_a_pinned_answer_once_the_invoice_left_editable(
     assert [rule_id for _, rule_id in replies] == ["BR-E09"]
 
 
-async def _inbound(db_pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, text: str) -> Any:
+async def _inbound(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    profile_id: str,
+    text: str,
+    roles: IntakeRoles = NO_ROLES,
+) -> Any:
     """Handle one text message from ``profile_id`` and return its result."""
     msg = _message(profile_id, external_id=_external_id(), text=text)
     async with db_pool.connection() as conn:
         return await handle_inbound(
-            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+            conn,
+            msg,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
         )
 
 
@@ -2497,6 +2508,22 @@ async def test_a_typed_key_queues_a_fetch_by_key(db_pool: AsyncConnectionPool[As
     async with db_pool.connection() as conn:
         assert await _jobs(conn, result.invoice_id) == ["fetch_key"]
         assert [rule for _, rule in await _replies(conn, profile_id)] == ["BR-K01"]
+
+
+async def test_a_typed_key_without_downloads_answers_br_k07_and_creates_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-K07, E-D660: where nothing can be downloaded by key, no invoice and no job are made."""
+    profile_id = _profile()
+
+    result = await _inbound(
+        db_pool, profile_id, "20000000001 E001-40", replace(NO_ROLES, key_downloads=False)
+    )
+
+    assert (result.status, result.invoice_id) == ("stored", None)
+    assert await _invoice_count(db_pool, profile_id) == 0
+    async with db_pool.connection() as conn:
+        assert [rule for _, rule in await _replies(conn, profile_id)] == ["BR-K07"]
 
 
 async def test_a_key_with_a_short_ruc_is_refused_with_br_k02(

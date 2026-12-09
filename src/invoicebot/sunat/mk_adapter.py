@@ -28,6 +28,7 @@ from invoicebot.sunat.port import (
     DocKey,
     Fetched,
     SunatBlocked,
+    SunatDownloadsOff,
     SunatInvalid,
     SunatNotDownloadable,
     SunatNotFound,
@@ -49,7 +50,8 @@ class _Billing(TypedDict):
 #: The adapter name its ``Secrets`` view is scoped to.
 ADAPTER = "perunio"
 #: The secrets this adapter declares.
-SECRETS = frozenset({"perunio_api_key"})
+PERUNIO_KEY = "perunio_api_key"
+SECRETS = frozenset({PERUNIO_KEY})
 
 
 def _port_file(file: mk_sunat.DocFile) -> DocFile:
@@ -164,20 +166,25 @@ class MkSunatPort:
         pool: Pool,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        """Read the Perunio key at once, so a missing one fails at startup."""
-        key = secrets.get("perunio_api_key")
-        self._fetch_cfg = mk_sunat.SunatConfig(
-            providers=("perunio",),
-            sol_enabled=False,
-            perunio_api_key=SecretStr(key),
-            timeout_seconds=timeout_seconds,
+        """Read the Perunio key at once; without one only the lookups work (E-D660)."""
+        key = "" if secrets.missing else secrets.get(PERUNIO_KEY)
+        self._lookup_cfg = mk_sunat.SunatConfig(
+            providers=("perunio",), sol_enabled=False, timeout_seconds=lookup_timeout_seconds
         )
-        self._lookup_cfg = self._fetch_cfg.model_copy(update={"timeout_seconds": lookup_timeout_seconds})
+        self._fetch_cfg = (
+            self._lookup_cfg.model_copy(
+                update={"perunio_api_key": SecretStr(key), "timeout_seconds": timeout_seconds}
+            )
+            if key
+            else None
+        )
         self._pool = pool
         self._client = client
 
     async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
-        """Fetch the asked file kinds of one document (R-S2)."""
+        """Fetch the asked file kinds of one document (R-S2); without a key, refuse unasked (E-D660)."""
+        if self._fetch_cfg is None:
+            raise SunatDownloadsOff("no Perunio key")
         if not kinds or not kinds <= FILE_KINDS:
             raise SunatInvalid("kinds must be a non-empty set of pdf, xml or cdr")
         try:
