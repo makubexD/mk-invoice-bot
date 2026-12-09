@@ -199,7 +199,12 @@ async def _ask_rejection(ctx: ModuleContext, seams: Seams, _msg: InboundMessage,
         await ctx.reply(t.SETTLED)
         return
     await ctx.set_focus(REJECT_STEP, {"claim": claim.id})
-    skip = TABLE.button("noreason", ctx.texts[t.BUTTON_NO_REASON], claim.id)
+    await _ask_reason(ctx, claim.id)
+
+
+async def _ask_reason(ctx: ModuleContext, claim_id: int) -> None:
+    """Ask why, with the button that skips the reason (R-U14)."""
+    skip = TABLE.button("noreason", ctx.texts[t.BUTTON_NO_REASON], claim_id)
     await ctx.reply(t.ASK_REJECTION, buttons=(skip,))
 
 
@@ -236,7 +241,7 @@ async def _reason(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: 
     line = " ".join(text.split())
     if claim is not None and not 0 < len(line) <= REASON_MAX:
         await ctx.set_focus(REJECT_STEP, state)
-        await ctx.reply(t.ASK_REJECTION)
+        await _ask_reason(ctx, claim.id)
         return
     await ctx.close_focus()
     if claim is None:

@@ -30,6 +30,7 @@ from invoicebot.kernel.store import db_now, grant
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.receipts import claims
+from invoicebot.modules.receipts.screens import REASON_MAX
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -277,3 +278,86 @@ async def test_more_categories_pages_the_list(db_pool: Pool, tmp_path: Path) -> 
 
     assert second.buttons[0].id not in [b.id for b in first.buttons]
     assert [sent.rule_id for sent in answers] == ["RC-017", "RC-019"]
+
+
+async def test_buttons_of_a_rejected_claim_do_nothing_when_pressed_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-U14, E-D491: after a rejection every old button answers RC-008 and changes nothing."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    await world.chat.press(f"rc_no_{claim_id}")
+    await world.chat.press(f"rc_noreason_{claim_id}")
+
+    stale = [
+        f"rc_ok_{claim_id}",
+        f"rc_more_{claim_id}_9",
+        f"rc_cat_{claim_id}_1",
+        f"rc_no_{claim_id}",
+        f"rc_noreason_{claim_id}",
+    ]
+    answers = [[sent.rule_id for sent in await world.chat.press(button)] for button in stale]
+
+    assert answers == [["RC-008"]] * len(stale)
+    assert world.released == [1]
+    assert await world.rows("SELECT state FROM receipts_claims") == [("rejected",)]
+    assert await world.rows("SELECT count(*) FROM expenses_expenses") == [(0,)]
+
+
+async def test_a_reason_that_is_too_long_is_asked_again_and_may_still_be_skipped(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-U14: a refused line keeps the question open, with "Sin motivo" still on offer."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    await world.chat.press(f"rc_no_{claim_id}")
+
+    again = await world.chat.send("x" * (REASON_MAX + 1))
+
+    assert [sent.rule_id for sent in again] == ["RC-021"]
+    assert [b.id for b in again[0].buttons] == [f"rc_noreason_{claim_id}"]
+    assert await world.rows("SELECT state FROM receipts_claims") == [("pending",)]
+
+
+async def test_approving_while_the_rejection_question_is_open_drops_the_question(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-U13, R-U14: a wrong turn (Rechazar, then Aprobar): the next typed line rejects nothing."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    await world.chat.press(f"rc_no_{claim_id}")
+    assert await world.approve(claim_id) == ["RC-017", "RC-019"]
+
+    await world.chat.send("No es del trabajo")
+
+    assert await world.rows("SELECT state FROM receipts_claims") == [("approved",)]
+    assert world.released == []
+
+
+async def test_a_rejected_document_sent_again_can_be_approved(db_pool: Pool, tmp_path: Path) -> None:
+    """R-U14, E-D495: reject, the sender sends it again, the second claim is approved; one expense."""
+    world = _World(db_pool, tmp_path)
+    first = await world.claim(1)
+    await world.chat.press(f"rc_no_{first}")
+    await world.chat.press(f"rc_noreason_{first}")
+    second = await world.claim(2)
+
+    assert await world.approve(second) == ["RC-017", "RC-019"]
+
+    assert await world.rows("SELECT id, state FROM receipts_claims ORDER BY id") == [
+        (first, "rejected"),
+        (second, "approved"),
+    ]
+    assert await world.rows("SELECT count(*) FROM expenses_expenses") == [(1,)]
+
+
+async def test_a_cancel_command_drops_the_open_rejection_question(db_pool: Pool, tmp_path: Path) -> None:
+    """R-U14: /cancelar while the reason is asked: the next line is not taken as the reason."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    await world.chat.press(f"rc_no_{claim_id}")
+
+    await world.chat.send("/cancelar")
+    await world.chat.send("hola")
+
+    assert await world.rows("SELECT state FROM receipts_claims") == [("pending",)]
