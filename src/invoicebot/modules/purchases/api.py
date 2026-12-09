@@ -11,8 +11,8 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.purchases import figures, ids, money, records, rights, screens_supplier
+from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.modules.purchases import figures, ids, money, records, rights, sale_changes, screens_supplier
 from invoicebot.modules.purchases.screens import CLOSED_STATES, button
 
 __all__ = [
@@ -24,6 +24,7 @@ __all__ = [
     "figures",
     "open_request",
     "requests_of",
+    "sale_changed",
     "start_request",
 ]
 
@@ -93,6 +94,17 @@ async def start_request(
         return False
     await screens_supplier.start(ctx.hand_over(ids.NAME), number, folder_id, wanted)
     return True
+
+
+async def sale_changed(
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    number: str,
+    version: int,
+    sold: Sequence[tuple[int | None, Decimal]],
+) -> None:
+    """A sale sent its version ``version`` with the lines ``sold`` (R-Q66), in the caller's transaction."""
+    await sale_changes.tell(task, conn, number, version, sold)
 
 
 def open_request(request_id: int, title: str) -> Button:

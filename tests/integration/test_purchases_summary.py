@@ -17,7 +17,9 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     clean_purchases,
 )
 from integration.test_purchases_payments import ordered, pay
+from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import SummaryScope
+from invoicebot.modules.purchases.settings import PurchasesSettings
 from invoicebot.modules.purchases.summary import PurchasesSummary
 from invoicebot.modules.purchases.texts_es import PURCHASES
 from invoicebot.store.db import Pool
@@ -25,12 +27,17 @@ from invoicebot.store.db import Pool
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("clean_paying")]
 
 
+def _source(hours: int = 24) -> PurchasesSummary:
+    section = {"unanswered_hours": hours}
+    return PurchasesSummary(LiveSection(section, PurchasesSettings.model_validate, ()))
+
+
 async def _said(pool: Pool, person: str, everyone: bool) -> tuple[list[str], list[Any]]:
     unused: Any = None
     scope = SummaryScope(person, everyone, unused, PURCHASES.entries, "America/Lima")
     async with pool.connection() as conn:
-        lines = await PurchasesSummary().lines(conn, scope)
-        rows = await PurchasesSummary().pending(conn, scope)
+        lines = await _source().lines(conn, scope)
+        rows = await _source().pending(conn, scope)
     texts = [PURCHASES.entries[line.text_id].format(**line.values) for line in lines]
     return texts, [row.button_id for row in rows]
 

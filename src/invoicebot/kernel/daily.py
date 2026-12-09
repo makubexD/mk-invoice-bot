@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
@@ -70,6 +70,11 @@ class KernelTaskContext:
     def now(self) -> datetime:
         """The injected clock's time."""
         return self.clock()
+
+    def as_module(self, name: str) -> KernelTaskContext | None:
+        """This task's context as the module ``name``; None while it is off (E-D292)."""
+        registry = self.services.registry
+        return replace(self, module=registry.by_name(name)) if registry.has(name) else None
 
     async def notify(
         self,

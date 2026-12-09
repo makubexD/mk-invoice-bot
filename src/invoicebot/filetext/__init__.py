@@ -16,13 +16,14 @@ from pathlib import PurePath
 from invoicebot.config.models import Extraction, MediaLimits
 from invoicebot.extract.ubl import (
     XmlRejected,
+    credit_note,
     invoice_buyer,
     invoice_currency,
     invoice_lines,
     parse_invoice_xml,
 )
 from invoicebot.helper import run_helper
-from invoicebot.kernel.files import FileText, InvoiceLine, MediaFile
+from invoicebot.kernel.files import CreditNote, FileText, InvoiceLine, MediaFile
 from invoicebot.pipeline.extract import extract_helper_env
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,8 @@ class HelperReader:
 
 
 def _from_xml(data: bytes) -> FileText:
+    if (note := credit_note(data)) is not None:
+        return FileText("", kind="nota_credito", credit_note=CreditNote(*note))
     reading = parse_invoice_xml(data)
     serie, numero = reading.fields.get("serie"), reading.fields.get("numero")
     doc = None if serie is None or numero is None else f"{serie.value}-{numero.value}"

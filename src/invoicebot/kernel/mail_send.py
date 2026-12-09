@@ -119,6 +119,18 @@ async def register_thread(conn: AsyncConnection[Any], thread_id: str, module: st
     await conn.execute(_THREAD_SQL, (thread_id, module, record))
 
 
+_THREAD_OF_SQL = """
+    SELECT thread_id FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'sent'
+    ORDER BY created_at DESC LIMIT 1
+"""
+
+
+async def thread_of(conn: AsyncConnection[Any], module: str, record: str) -> str | None:
+    """The thread the newest sent mail of the record is in, or None."""
+    row = await (await conn.execute(_THREAD_OF_SQL, (module, record))).fetchone()
+    return None if row is None else row[0]
+
+
 async def sent_by_bot(conn: AsyncConnection[Any], message_ids: Sequence[str]) -> set[str]:
     """Return which of these sent messages are recorded as a send of the bot's."""
     cur = await conn.execute(_SENT_IDS_SQL, (list(message_ids),))

@@ -16,7 +16,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import ids, mail_records, records
+from invoicebot.modules.purchases import ids, mail_records, records, thread_mail
 from invoicebot.modules.purchases.audit import By, audit_change
 from invoicebot.modules.purchases.screens import (
     CLOSED_STATES,
@@ -29,8 +29,10 @@ _AREAS = frozenset({ids.AREA})
 #: A reply's attachment names kept, and the length of each.
 _NAMES_KEPT = 10
 _NAME_CHARS = 100
-#: PDFs of one reply that get their own message.
-_PDFS_SHOWN = 5
+#: Files of one reply that get their own message.
+_FILES_SHOWN = 5
+#: One message of a reply notice: its text, its values and its buttons.
+type _Said = tuple[str, dict[str, str], tuple[Button, ...]]
 #: Keeps CP-020, with its heading, under 1024 characters.
 _SNIPPET_CHARS = 800
 #: The longest address mail allows; a longer one is not shown.
@@ -76,9 +78,18 @@ _PUBLIC_DOMAINS = frozenset(
 )
 
 
+#: Follow-ups whose tap already says what happened: no CP-064 when they leave.
+_SAID_AT_TAP = frozenset({thread_mail.ORIGINAL})
+
+
 def _request_id(record: str) -> int:
     """The request of a ``<request id>:<kind>`` record."""
     return int(record.partition(":")[0])
+
+
+def _kind(record: str) -> str:
+    """The kind of a record; what follows a "-" only tells mails of one kind apart."""
+    return record.partition(":")[2].partition("-")[0]
 
 
 @dataclass(frozen=True)
@@ -132,22 +143,41 @@ def _base_name(name: str) -> str:
     return f"{base[: _NAME_CHARS - 9]}…{base[-8:]}"
 
 
-def _reply_buttons(
-    task: TaskContext, request: records.Request, event_id: int, pdf: bool
-) -> tuple[Button, ...]:
-    """What a person can do about a reply; an ordered request takes no more prices (E-D372)."""
+def _text_buttons(task: TaskContext, request: records.Request, event_id: int) -> tuple[Button, ...]:
+    """What a person can do about a reply with no file; an ordered request takes no price by hand."""
     if request.state in CLOSED_STATES:
         return ()
     texts = task.texts
     price = (button("price", texts["CP-117"], request.id),) if request.state in OPEN_STATES else ()
-    if pdf:
-        ignore = texts["CP-121" if price else "CP-161"]
-        return (*price, button("ignore", ignore, request.id))
     return (
         button("wait", texts["CP-122"], request.id),
         *price,
         button("inbox", texts["CP-114"], f"{request.id}_{event_id}"),
     )
+
+
+def _file_buttons(
+    task: TaskContext, request: records.Request, name: str, held: str | None
+) -> tuple[Button, ...]:
+    """What a person can do about one file (R-Q57, E-D379).
+
+    ``held`` names the file for the buttons that read it; None when the mail is not vouched for, so
+    none is offered.
+    """
+    if request.state in CLOSED_STATES:
+        return ()
+    texts = task.texts
+    invoice = () if held is None else (button("mailinv", texts["CP-160"], held),)
+    other = button("ignore", texts["CP-161"], request.id)
+    if name.lower().endswith(".xml"):
+        return (*invoice, other)
+    if held is None:
+        price = button("price", texts["CP-117"], request.id)
+    else:
+        price = button("price", texts["CP-120"], held)
+    if request.state in OPEN_STATES:
+        return (price, button("ignore", texts["CP-121"], request.id))
+    return (*invoice, price, other)
 
 
 @dataclass(frozen=True)
@@ -160,12 +190,21 @@ class PurchasesMail:
         return notices.admins(self.roles.owner_profile, self.roles.admin_profiles)
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """ "Enviada", CP-011 to who pressed, and ``quote_sent`` to the admins (R-Q56)."""
+        """ "Enviada", CP-011 to who pressed, and ``quote_sent`` to the admins (R-Q56).
+
+        A follow-up changes nothing: it is audited and confirmed with CP-064 (E-D375).
+        """
         if (about := await _about(task, conn, send.record)) is None:
             return
         request = about.request
-        await mail_records.set_sent(conn, request.id)
         by = By(send.sent_by, task.now())
+        if (kind := _kind(send.record)) != mail_records.REQUEST_MAIL:
+            detail = {"request": request.id, "mail": kind}
+            await audit_change(conn, by, "follow_up", request.number, detail)
+            if kind not in _SAID_AT_TAP:
+                await task.notify(conn, send.sent_by, "CP-064", record=about.heading)
+            return
+        await mail_records.set_sent(conn, request.id)
         await audit_change(conn, by, "send", request.number, {"request": request.id})
         if request.state != "draft":
             return
@@ -192,11 +231,10 @@ class PurchasesMail:
         """Nothing left: free the request and say so, with the way to try again."""
         if (about := await _about(task, conn, send.record)) is None:
             return
-        await mail_records.unstamp(conn, about.request.id)
-        buttons = (
-            button("send", task.texts["CP-115"], about.request.id),
-            button("card", task.texts["CP-156"], about.request.id),
-        )
+        buttons: tuple[Button, ...] = (button("card", task.texts["CP-156"], about.request.id),)
+        if _kind(send.record) == mail_records.REQUEST_MAIL:
+            await mail_records.unstamp(conn, about.request.id)
+            buttons = (button("send", task.texts["CP-115"], about.request.id), *buttons)
         await task.notify(
             conn,
             send.sent_by,
@@ -209,11 +247,12 @@ class PurchasesMail:
     async def message(
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
     ) -> None:
-        """A message in the thread, told to the creator and the admins (R-Q57, E-D372, E-D374).
+        """A message in the thread, told to the creator and the admins (R-Q57, E-D374, E-D379).
 
         What our own people write, from Gmail or from their address, is only recorded (R-Q11).
         Another address is named and nothing of it is kept. The supplier's reply is kept; its
-        attachments are not downloaded: a file's type is its name's.
+        attachments are not downloaded: a file's type is its name's. A name keeps its place in
+        the mail, which is how a button points at its file (E-D379).
         """
         if (about := await _about(task, conn, record)) is None:
             return
@@ -225,30 +264,29 @@ class PurchasesMail:
         if not _is_suppliers(mail.sender, about.supplier):
             shown = 0 < len(mail.sender) <= _ADDRESS_CHARS
             writer = mail.sender if shown else task.texts["CP-525"]
-            await self._tell_reply(task, conn, about, [("CP-193", {"writer": writer})])
+            await self._tell_reply(task, conn, about, [("CP-193", {"writer": writer}, ())])
             return
-        names = [base for name in mail.attachment_names if (base := _base_name(name))]
+        names = [_base_name(name) for name in mail.attachment_names[:_NAMES_KEPT]]
         snippet = mail.snippet[:_SNIPPET_CHARS]
-        event_id = await mail_records.add_event(
-            conn, request.id, "reply", mail.id, snippet, names[:_NAMES_KEPT]
+        event_id = await mail_records.add_reply(
+            conn, request.id, mail.id, snippet, names, verified=mail.verified
         )
-        pdfs = [name for name in names if name.lower().endswith(".pdf")][:_PDFS_SHOWN]
-        buttons = _reply_buttons(task, request, event_id, bool(pdfs))
-        said = [("CP-019", {"file": name}) for name in pdfs] or [("CP-020", {"snippet": snippet})]
-        await self._tell_reply(task, conn, about, said, buttons)
+        files = [(i, name) for i, name in enumerate(names) if name.lower().endswith((".pdf", ".xml"))]
+        said: list[_Said] = []
+        for place, name in files[:_FILES_SHOWN]:
+            held = f"{request.id}_{event_id}_{place}" if mail.verified else None
+            said.append(("CP-019", {"file": name}, _file_buttons(task, request, name, held)))
+        if not said:
+            said = [("CP-020", {"snippet": snippet}, _text_buttons(task, request, event_id))]
+        await self._tell_reply(task, conn, about, said)
 
     async def _tell_reply(
-        self,
-        task: TaskContext,
-        conn: AsyncConnection[Any],
-        about: _About,
-        said: list[tuple[str, dict[str, str]]],
-        buttons: tuple[Button, ...] = (),
+        self, task: TaskContext, conn: AsyncConnection[Any], about: _About, said: list[_Said]
     ) -> None:
-        """The ``reply`` notice: each text of ``said`` to the creator and the admins."""
+        """The ``reply`` notice: each text of ``said``, with its buttons, to the creator and admins."""
 
         async def tell(profile_id: str) -> None:
-            for text_id, values in said:
+            for text_id, values, buttons in said:
                 await task.notify(
                     conn,
                     profile_id,
@@ -265,6 +303,8 @@ class PurchasesMail:
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Back to "Borrador" and CP-085 to who sent and who created (R-Q76, E-D371).
 
+        A follow-up that bounces only says so (CP-194): the request stays as it is.
+
         Only the first report of a send counts: a later one must not take back a request that was
         sent again.
         """
@@ -276,21 +316,25 @@ class PurchasesMail:
         copy_only = bool(send.failed_to) and not failed
         if copy_only or await mail_records.has_bounced(conn, send.send_id):
             return
-        if not await mail_records.set_bounced(conn, request.id):
-            return
+        buttons: tuple[Button, ...] = (button("card", task.texts["CP-156"], request.id),)
+        text_id = "CP-194"
+        if _kind(send.record) == mail_records.REQUEST_MAIL:
+            if not await mail_records.set_bounced(conn, request.id):
+                return
+            text_id = "CP-085"
+            buttons = (
+                button("addr", task.texts["CP-155"], request.id),
+                *buttons,
+                button("later", task.texts["CP-131"], request.id),
+            )
         await mail_records.add_event(conn, request.id, "bounce", send.send_id)
-        buttons = (
-            button("addr", task.texts["CP-155"], request.id),
-            button("card", task.texts["CP-156"], request.id),
-            button("later", task.texts["CP-131"], request.id),
-        )
         known = "" if about.supplier is None else about.supplier.quote_email or ""
         to = failed[0] if failed else known
         for profile_id in dict.fromkeys((send.sent_by, request.created_by)):
             await task.notify(
                 conn,
                 profile_id,
-                "CP-085",
+                text_id,
                 record=about.heading,
                 to=to,
                 reason=task.texts["CP-520"],

@@ -113,3 +113,43 @@ async def record(
     await records.add_payment(ctx.conn, By(ctx.person, ctx.now), request, row)
     await expenses_api.settle(ctx, env, expense_id, staged)
     return said
+
+
+async def refund(
+    ctx: ModuleContext, env: expenses_api.ExpensesEnv, request: records.Request, paid: Paid
+) -> expenses_api.PaymentShown:
+    """Write money that came back on the expense and on the purchase, in one transaction (R-Q70).
+
+    The caller holds the request's lock and has seen that money was paid on it.
+
+    Raises:
+        ExpenseCancelled: the request's expense is cancelled.
+        ExpensesDenied: this person may not change the expense.
+        StorageUnavailable: Drive cannot be read; nothing is written.
+        ValueError: the request has no expense.
+    """
+    if (expense_id := request.expense_id) is None:
+        raise ValueError(f"request {request.id} has no expense to return money to")
+    if (await expenses_api.shown(ctx.conn, expense_id)).cancelled:
+        raise ExpenseCancelled(request.number)
+    paid_on = ctx.now.astimezone(env.tz).date()
+    payment = expenses_api.NewPayment(
+        paid.account_amount, paid.account.currency, paid_on, paid.account, paid.ext
+    )
+    added, staged = await expenses_api.add_refund(
+        ctx.conn,
+        ctx.areas,
+        env,
+        person=ctx.person,
+        expense_id=expense_id,
+        payment=payment,
+        proof=paid.proof,
+        now=ctx.now,
+    )
+    said = await expenses_api.shown(ctx.conn, expense_id, added)
+    row = records.Payment(
+        paid.amount, paid_on, paid.account.code, paid.account_amount, said.payment_id, direction="in"
+    )
+    await records.add_payment(ctx.conn, By(ctx.person, ctx.now), request, row)
+    await expenses_api.settle(ctx, env, expense_id, staged)
+    return said
