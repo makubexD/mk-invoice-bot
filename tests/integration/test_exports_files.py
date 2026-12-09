@@ -145,7 +145,7 @@ async def test_a_file_with_no_step_open_is_not_the_modules(
 async def test_what_the_sale_had_shows_in_the_shipment(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-Q79: an invoice and a guide filed on the sale are in "Archivos" once the shipment opens."""
+    """R-Q79: an invoice and a guide filed on the sale are in "Archivos" once the shipment opens (E-D662)."""
     folders = FakeFolders(OPERATIONS)
     chat = exports_chat(db_pool, tmp_path, channel, deps=with_data_dir(sales_deps(folders), tmp_path))
     quote_id = await accepted_quote(db_pool, "COT-2027-079")
@@ -167,3 +167,5 @@ async def test_what_the_sale_had_shows_in_the_shipment(
     ]
     shown = _one(await chat.press(f"emb_files_{operation.id}"), "EM-037")
     assert all(f.name in shown.text for f in filed)
+    [more] = await chat.press(f"emb_more_{operation.id}")
+    assert "Corregir factura" not in [b.title for b in more.buttons]
