@@ -770,7 +770,8 @@ def _sunat_facts(cfg: Config, store: SecretStore) -> SunatFacts:
 def _erp_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
     """Return ``bare`` with the seams of every enabled module; the app and its tests build them here.
 
-    ``seams`` names where the modules reach out from; the ERP config in use is filled in from the choices.
+    ``seams`` names where the modules reach out from; the ERP config in use is filled in from the choices,
+    so a ``seams.override`` is replaced.
     """
     seams = replace(seams, override=_erp_in_use(seams.config_dir, bare.choices))
     # Bank's unlocker holds its passwords, read from the store through the HEAVY helper slot.
