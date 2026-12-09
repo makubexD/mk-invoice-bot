@@ -209,3 +209,13 @@ async def unclear(conn: Conn, issue_id: int, ticket_id: str, *, duplicate: bool)
         "unclear_at = now() WHERE id = %s",
         (ticket_id, duplicate, issue_id),
     )
+
+
+async def take_unfiled(conn: Conn) -> Issue | None:
+    """The oldest accepted attempt whose files are not filed yet, locked (R-E44)."""
+    return await _one(
+        conn,
+        "SELECT * FROM exports_issues WHERE state = 'accepted' AND filed_at IS NULL "
+        "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
+        (),
+    )
