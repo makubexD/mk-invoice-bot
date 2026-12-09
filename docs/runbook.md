@@ -56,6 +56,20 @@ The bot asks for this with BR-D01: a revoked or expired token parks the invoice 
 4. Shortcut: this recipe does not resume live invoices parked in `PENDING_AUTH`, because the host cannot reach the
    live database. Check with `/estado`, and resend any that are still waiting.
 
+### The daily Google token check (R-6.7, BR-D28)
+
+Once a day, at the digest time, the bot refreshes the token of every Google account in the config. It calls only
+Google's token endpoint: no Drive or Gmail request, nothing billed.
+
+- **A refusal** (`invalid_grant`, revoked or expired, or the token file gone) sends the admins one chat message with
+  the account and the command of the **Google** recipe above. It does not repeat while the account stays broken;
+  after you re-authorize, the next daily check that succeeds clears the mark (up to a day later) and arms the message
+  again. There is no command to run the check sooner.
+- **A check Google did not answer** (5xx, no network) or refused for another reason (a wrong client secret) says
+  nothing and stamps nothing; the log line `Google token check of <account> was inconclusive` names the account.
+- **On the card:** `/admin` → Módulos → a module → Datos shows the module's Google account as "puesto · Google bien el
+  dd-mm" (last good check) or "puesto · Google: reautorizar".
+
 ## 2. Add a portal and a store
 
 Use this for a gap issue of kind `PORTAL_MISSING`, or for a new issuer.

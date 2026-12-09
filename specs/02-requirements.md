@@ -148,6 +148,7 @@ Priority: **M** = must, in the MVP; **S** = should, in v1; **C** = could (later)
 - **R-6.4 (S)** THE SYSTEM SHALL use OAuth with a refresh token, with the consent screen in production mode.
 - **R-6.5 (M)** Google OAuth SHALL use least privilege: `drive.file`; `spreadsheets` only for an account whose sheets sink is `existing: true` (Q6, D145); `gmail.readonly` for the inbox fallback only, preferably on a dedicated mailbox. The OAuth app SHALL be in **production** status (unverified is fine for personal use), because testing mode expires refresh tokens after 7 days.
 - **R-6.6 (M)** Sheets writes SHALL use `valueInputOption=RAW`, and any text value starting with `=`, `+`, `-`, `@`, tab or carriage return SHALL be escaped with a leading `'`, so no cell is ever evaluated as a formula.
+- **R-6.7 (S)** Once a day THE SYSTEM SHALL refresh each Google account's token at Google's token endpoint (no Drive or Gmail call, nothing billed). IF Google refuses it (`invalid_grant`, revoked or expired) or its file is gone, THE SYSTEM SHALL tell the admins once, with the plain reason and the re-authorization command (runbook section 1), and say it again only after a check has succeeded in between (BR-D28). A module's "Datos" shows its account's last good check or that it needs re-authorizing (R-A38).
 
 ## R-7 · Flow B: OneDrive + Excel template + email
 

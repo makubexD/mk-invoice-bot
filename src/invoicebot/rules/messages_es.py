@@ -210,6 +210,11 @@ MESSAGES: dict[str, str] = {
     "BR-D01_admin": (
         "🔑 Reautoriza {provider} ({account}): ejecuta scripts/auth_{provider}.py --account {account}"
     ),
+    "BR-D28": (
+        "🔑 Google ya no acepta la cuenta {account}: la autorización se revocó, venció o falta. "
+        'Reautorízala en el servidor con "uv run invoicebot auth-google --account {account}" '
+        "(docs/runbook.md, sección 1)."
+    ),
     "BR-D02": (
         "No pude llenar la plantilla de Excel (configuración incompleta). "
         "Ya avisé para corregirlo; reintento automáticamente."

@@ -117,6 +117,20 @@ class GoogleTokens:
                 return self._access_token
             return await self._refresh()
 
+    async def check(self) -> None:
+        """Ask Google for a fresh access token now, whatever is cached, to prove the grant lives (R-6.7).
+
+        Only the token endpoint is called: no Drive or Gmail request, nothing billed.
+
+        Raises:
+            AuthRequired: the token file is missing or unreadable, or Google refused it
+                with ``invalid_grant`` (expired or revoked).
+            GoogleTransient: Google answered 5xx or was not reached.
+            GoogleError: Google refused with another status.
+        """
+        async with self._lock:
+            await self._refresh()
+
     async def _refresh(self) -> str:
         """Exchange the stored refresh token for a new access token and cache it."""
         self._access_token = None

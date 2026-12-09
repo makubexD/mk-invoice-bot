@@ -59,3 +59,12 @@ async def last(conn: AsyncConnection[Any], key: str) -> datetime | None:
     cur = await conn.execute("SELECT last_at FROM ops_state WHERE key = %s", (key,))
     row = await cur.fetchone()
     return None if row is None else cast(datetime, row[0])
+
+
+async def stamp(conn: AsyncConnection[Any], key: str) -> None:
+    """Set ``key``'s last claim to ``now()`` whatever it was (R-6.7). Does not commit."""
+    await conn.execute(
+        "INSERT INTO ops_state (key, last_at) VALUES (%s, now()) "
+        "ON CONFLICT (key) DO UPDATE SET last_at = now()",
+        (key,),
+    )
