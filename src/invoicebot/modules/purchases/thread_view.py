@@ -6,6 +6,7 @@ import asyncio
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel import store
 from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
@@ -30,6 +31,14 @@ async def _thread(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         await SCREENS["card"](ctx, seams, msg, arg)
         return
     person, thread_id, heading = ctx.person, thread.thread_id, thread.heading
+    address, mark = thread.supplier.quote_email or "", ctx.texts["CP-538"]
+    ours = await store.people_emails(ctx.conn)
+
+    def entry(mail: ReadMail, zone: ZoneInfo) -> str:
+        """Marked unless it left from our mailbox, or its sender is vouched for and known."""
+        known = mail.sender in ours or thread_mail.is_suppliers(mail.sender, address)
+        shown = _entry(mail, zone)
+        return shown if mail.sent or (mail.verified and known) else f"{mark}\n{shown}"
 
     async def show(task: TaskContext) -> None:
         try:
@@ -38,7 +47,7 @@ async def _thread(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         except (StorageUnavailable, StorageRefused, TimeoutError):
             mails = []
         zone = ZoneInfo(task.timezone)
-        said = "\n\n".join(_entry(mail, zone) for mail in mails)
+        said = "\n\n".join(entry(mail, zone) for mail in mails)
         async with task.transaction() as conn:
             if said:
                 await task.notify(conn, person, "CP-010", record=heading, mail=said)

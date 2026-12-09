@@ -22,6 +22,60 @@ DIFFERENCE = "difference"
 #: The send job's deadline, well inside :data:`mail_records.STALE`.
 #: Above the kernel's own deadline for one delivery attempt.
 _JOB_SECONDS = 300.0
+#: Domains anyone can open a mailbox at: sharing one does not make two addresses one supplier.
+#: shortcut: a deny-list, so a provider missing here passes by its domain.
+_PUBLIC_DOMAINS = frozenset(
+    [
+        "gmail.com",
+        "googlemail.com",
+        "hotmail.com",
+        "hotmail.es",
+        "outlook.com",
+        "outlook.es",
+        "live.com",
+        "msn.com",
+        "yahoo.com",
+        "yahoo.es",
+        "yahoo.com.pe",
+        "icloud.com",
+        "me.com",
+        "aol.com",
+        "proton.me",
+        "protonmail.com",
+        "gmx.com",
+        "terra.com.pe",
+        "speedy.com.pe",
+        "pm.me",
+        "mail.com",
+        "mac.com",
+        "zoho.com",
+        "yandex.com",
+        "gmx.net",
+        "gmx.es",
+        "yahoo.com.ar",
+        "yahoo.com.co",
+        "yahoo.com.mx",
+        "hotmail.co.uk",
+        "live.com.mx",
+        "qq.com",
+        "163.com",
+    ]
+)
+
+
+def is_suppliers(sender: str, address: str) -> bool:
+    """Whether ``sender`` is the supplier's quote ``address``, or of its own domain (E-D374).
+
+    ``sender`` is the mail's ``From``, which is not authenticated.
+    shortcut: the address is the catalog's of today, since a send does not keep where it went.
+    """
+    known = address.lower()
+    if not known:
+        return False
+    if sender == known:
+        return True
+    name, _, domain = sender.rpartition("@")
+    return bool(name) and domain not in _PUBLIC_DOMAINS and domain == known.rpartition("@")[2]
 
 
 @dataclass(frozen=True)
