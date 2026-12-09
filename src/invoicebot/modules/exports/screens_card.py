@@ -10,9 +10,9 @@ from invoicebot.kernel.amounts import money
 from invoicebot.kernel.daily import holders_of
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import documents, ids, invoice, records, rights, steps
+from invoicebot.modules.exports import documents, ids, invoice, issues, records, rights, steps
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import Seams, button, screen
+from invoicebot.modules.exports.screens import WAIT, Seams, button, screen
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.sales import api as sales_api
 
@@ -240,9 +240,11 @@ async def _cancellable(ctx: ModuleContext, arg: str) -> records.Operation | None
 
 @screen("cancel")
 async def _cancel(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """EM-012: asked once."""
+    """EM-012: asked once; EM-098 while an attempt of any kind waits (R-E46)."""
     if (operation := await _cancellable(ctx, arg)) is None:
         await home(ctx)
+        return
+    if await WAIT["issue"](ctx, operation, issues.KINDS):
         return
     buttons = (
         button("drop", ctx.texts["EM-116"], operation.id),
@@ -255,6 +257,8 @@ async def _cancel(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
 async def _drop(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Cancel the operation, keep its files and let the quotation go (R-E8, R-E20)."""
     if (operation := await _cancellable(ctx, arg)) is not None:
+        if await WAIT["issue"](ctx, operation, issues.KINDS):
+            return
         await records.cancel_operation(ctx.conn, By(ctx.person, ctx.now), operation)
         await sales_api.release(ctx.conn, sales_api.By(ctx.person, ctx.now), operation.quote_id)
     await home(ctx)

@@ -25,6 +25,7 @@ from invoicebot.kernel.live_settings import (
     PercentKind,
     SettingKind,
     SheetKind,
+    StatusKind,
     TabRefusal,
     TextKind,
     TimeKind,
@@ -485,8 +486,9 @@ async def press(ctx: ModuleContext, button: str, msg: InboundMessage) -> None:
     if verb in _MARKED and not step.is_open(ctx, mark):
         await _show_current(ctx, subject)
         return
-    if (action := _ACTIONS.get(verb)) is not None and screens.found(ctx, subject) is not None:
-        await action(ctx, subject)
+    if (action := _ACTIONS.get(verb)) is not None and (found := screens.found(ctx, subject)) is not None:
+        # A read-only row has nothing to change: an old button only shows it again (E-D610).
+        await (screens.card if isinstance(found[1].kind, StatusKind) else action)(ctx, subject)
         return
     if (
         await pairs.press(ctx, verb, subject)

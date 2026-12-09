@@ -660,6 +660,26 @@ The list's Sheet and PDF are in the quotation's `4_Documentos`. A change typed i
 
 After "Ya los envié" the proforma takes no new version. A closed operation only takes files.
 
+**Issuing through SUNAT (E6d), when a kind is on.** "Emitir" is admin only and shows exactly what will be sent; the
+tap spends a number and cannot be undone. A task sends it within 30 seconds and tells the admin who tapped: accepted
+(the XML, the receipt and the PDF are filed like an upload), rejected (the code and text, then issue it in SOL), or not
+sent (the reason). While a document is waiting for an answer, the guide, the invoice and the actions that would change
+them answer "sigue sin respuesta" and change nothing; a booking upload still works.
+
+An attempt that stays unclear ("No sé si salió", EM-095) is asked about every 5 minutes. Do not issue it in SOL yet.
+If SUNAT confirms, it is filed. If SUNAT says 15 minutes after the send that it has no such document, or cannot be
+asked for 30 minutes, the admin gets EM-096 once, with two buttons:
+
+- "Reintentar" sends the very same signed document again, with the same number. It cannot register a second one, and
+  it is refused if the environment was changed meanwhile.
+- "La haré en SOL": first check in SOL that the number is not there. The bot then looks one last time: an accepted
+  one is filed, a rejected one is reported, otherwise the attempt is given up and the upload works again. If SUNAT
+  shows it later (within 24 hours) the bot files it and warns that it exists; if you also issued one in SOL, cancel one.
+
+"Ya existe en SUNAT y no puedo saber si es la que envié" (EM-555) means SUNAT has that number but not the document
+sent from here: nothing was filed, check in SOL. After a restart that removed the `issuing` key, an unclear attempt
+cannot be asked about; the bot says so (EM-096) and the same two buttons apply.
+
 ### Switching a module from the server
 
 The Módulos screen of `/admin` is owner only. The host does the same with one command, run as the app's user. It is

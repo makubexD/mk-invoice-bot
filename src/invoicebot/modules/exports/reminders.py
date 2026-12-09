@@ -16,7 +16,7 @@ from invoicebot.kernel import store
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.notices import notice_settings
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.modules.exports import bl, documents, ids, records
+from invoicebot.modules.exports import bl, documents, ids, issues, records
 from invoicebot.modules.exports.screens import button
 from invoicebot.modules.exports.settings import ExportsSettings
 from invoicebot.modules.sales import api as sales_api
@@ -168,9 +168,12 @@ async def _remind(
     operation: records.Operation,
     unit: records.Unit | None,
 ) -> None:
-    """EM-027, or EM-028 while the unit is not confirmed, to the load owner; none for a cancelled sale."""
+    """EM-027, or EM-028 while the unit is not confirmed, to the load owner; none for a cancelled sale, nor
+    while a guide attempt waits for SUNAT (R-E46)."""
     sale = await sales_api.sale(conn, operation.quote_id)
     if sale is None or sale.state == "cancelled":
+        return
+    if await issues.unresolved(conn, operation.id, "guide") is not None:
         return
     person = await _load_owner(task, conn, operation)
     confirmed = unit is not None and unit.confirmed_at is not None

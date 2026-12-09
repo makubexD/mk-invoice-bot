@@ -18,9 +18,10 @@ from invoicebot.modules.exports import checks, documents, packing_data, records,
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_files import ask_file
+from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_packing import change_seals
 from invoicebot.modules.exports.screens_place import workable
-from invoicebot.modules.exports.screens_unit import note
+from invoicebot.modules.exports.screens_unit import GUIDE, note
 
 #: Seals the person is asked about when the ticket says otherwise; a third one is only stored.
 _ASKED = ("seal_customs", "seal_line")
@@ -96,7 +97,9 @@ async def _save_weight(ctx: ModuleContext, operation: records.Operation, weight:
 async def _note_seals(
     ctx: ModuleContext, seams: Seams, operation: records.Operation, seals: Mapping[str, unit.Value]
 ) -> bool:
-    """Note the seals, in a made list's Sheet too; False when it cannot be written (EM-064)."""
+    """Note the seals, in a made list's Sheet too; False when not written (EM-064) or a guide waits."""
+    if await waits(ctx, operation, GUIDE):
+        return False
     try:
         await change_seals(ctx, seams, operation, seals)
     except (packing_data.PackingListError, StorageUnavailable):

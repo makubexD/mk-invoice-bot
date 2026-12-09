@@ -1,6 +1,13 @@
 """The exports module's Spanish texts, ids ``EM-`` (mvp3 spec §5, R-E1)."""
 
-from invoicebot.kernel.text_check import EMAIL_BODY, LABEL, MENU_DESCRIPTION, SIGNATURE, VALUE_WORD
+from invoicebot.kernel.text_check import (
+    EMAIL_BODY,
+    LABEL,
+    MENU_DESCRIPTION,
+    SIGNATURE,
+    SUMMARY_LINE,
+    VALUE_WORD,
+)
 from invoicebot.kernel.texts import Catalog
 
 EXPORTS = Catalog(
@@ -106,6 +113,19 @@ EXPORTS = Catalog(
             "Hay {count} preguntas sin verificar de {sender}. No preguntaré más por ese "
             "remitente: respóndelas y revisa Gmail."
         ),
+        "EM-090": "Vas a emitir en SUNAT:\n{data}\nNo se puede deshacer.",
+        "EM-091": "Emitiendo {doc}. Te aviso la respuesta.",
+        "EM-092": "SUNAT aceptó {doc}.{notes}",
+        "EM-093": "SUNAT rechazó {doc}: {reason}\nEmítela en SOL.",
+        "EM-094": "No se pudo emitir: {reason}\nEmítela en SOL.",
+        "EM-095": "No sé si {doc} salió. Le pregunto a SUNAT. No la emitas en SOL todavía.",
+        "EM-096": (
+            "SUNAT no confirma {doc}. «Reintentar» manda la misma. "
+            "Antes de hacerla en SOL, revisa allí que no esté."
+        ),
+        "EM-097": "Los datos cambiaron. Revísalos otra vez.",
+        "EM-098": "{doc} sigue sin respuesta de SUNAT. Espera.",
+        "EM-099": "Para emitir desde aquí falta:\n{missing}\nEmítela en SOL.",
         "EM-101": "Confirmar",
         "EM-102": "Aún no",
         "EM-103": "Quién confirma",
@@ -282,6 +302,32 @@ EXPORTS = Catalog(
         "EM-540": "Correos de agencia",
         "EM-541": "Escribe los correos de la agencia completos, separados por comas.",
         "EM-542": "Correos del embarque:\n{link}",
+        "EM-543": "Emitir",
+        "EM-544": "Emitir ahora",
+        "EM-545": "Reintentar",
+        "EM-546": "La haré en SOL",
+        "EM-547": "PRUEBA: no es un documento real.",
+        "EM-548": "SUNAT no responde.",
+        "EM-549": "SUNAT no aceptó el acceso o el certificado.",
+        "EM-550": "SUNAT no aceptaría esos datos.",
+        "EM-551": "SUNAT no la tiene.",
+        "EM-552": "No sé si salió: revisa primero en SOL que no esté.",
+        "EM-553": "SUNAT sí tiene {doc}, que dejaste. Si hiciste otra en SOL, anula una.",
+        "EM-554": "SUNAT aceptó {doc} y la venta ya está anulada.",
+        "EM-555": (
+            "{doc} ya existe en SUNAT y no puedo saber si es la que envié. No guardé nada: revisa en SOL."
+        ),
+        "EM-556": "Serie de la guía",
+        "EM-557": "Serie de la factura",
+        "EM-558": "Serie nota crédito",
+        "EM-559": (
+            "Escribe la serie: F y 3 caracteres para factura y nota de crédito, T y 3 números para guía."
+        ),
+        "EM-560": "Certificado SUNAT",
+        "EM-561": "Clave certificado",
+        "EM-562": "Usuario SOL",
+        "EM-563": "Clave SOL",
+        "EM-564": "Emisor real",
     },
     kinds={
         **dict.fromkeys(
@@ -390,6 +436,18 @@ EXPORTS = Catalog(
                 "EM-535",
                 "EM-536",
                 "EM-540",
+                "EM-543",
+                "EM-544",
+                "EM-545",
+                "EM-546",
+                "EM-556",
+                "EM-557",
+                "EM-558",
+                "EM-560",
+                "EM-561",
+                "EM-562",
+                "EM-563",
+                "EM-564",
                 "EM-148",
             ),
             LABEL,
@@ -436,6 +494,8 @@ EXPORTS = Catalog(
             ),
             VALUE_WORD,
         ),
+        **dict.fromkeys(("EM-547",), VALUE_WORD),
+        **dict.fromkeys(("EM-548", "EM-549", "EM-550", "EM-551", "EM-552"), SUMMARY_LINE),
         **dict.fromkeys(("EM-301", "EM-304"), SIGNATURE),
         **dict.fromkeys(
             (
@@ -503,6 +563,10 @@ EXPORTS = Catalog(
         "hint": ("cómo escribirlo", "Usa dd/mm."),
         "invoice": ("los datos de la factura", "Cliente: Cliente Uno SL"),
         "kind": ("qué archivo", "booking"),
+        "data": ("los datos que se envían", "Serie: F001\nCliente: Cliente Uno SL"),
+        "missing": ("lo que falta", "- Dirección del cliente"),
+        "notes": ("las observaciones de SUNAT", "\nObservación: ejemplo."),
+        "reason": ("el motivo", "SUNAT no responde."),
         "gross": ("el peso del ticket", "22,100"),
         "n": ("cuántas más", "3"),
         "net": ("el peso neto total", "22,500"),

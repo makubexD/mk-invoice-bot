@@ -30,6 +30,7 @@ from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import fileable, show_files, take
 from invoicebot.modules.exports.screens_gate import refused, tell_confirmed
 from invoicebot.modules.exports.screens_home import home
+from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_place import workable
 
 
@@ -107,7 +108,9 @@ async def _unit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     """EM-019's "Correcto" for a mail: note what it says and confirm the unit."""
     operation_id, _, message_id = arg.partition("_")
     read = await _said(seams, message_id)
-    if (operation := await workable(ctx, operation_id)) is None:
+    if (operation := await workable(ctx, operation_id)) is None or await waits(
+        ctx, operation, screens_unit.GUIDE
+    ):
         return
     if not read or await screens_unit.note(ctx, operation, read) is None:
         await screens_unit.ask(ctx, operation)

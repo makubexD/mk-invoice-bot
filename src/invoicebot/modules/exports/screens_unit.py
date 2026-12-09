@@ -10,8 +10,11 @@ from invoicebot.modules.exports import records, unit
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen, step
 from invoicebot.modules.exports.screens_card import card
+from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_place import workable
 
+#: The kind whose attempt blocks a change of the unit's data (R-E46).
+GUIDE = ("guide",)
 #: Each remembered extra: what it is remembered for and the unit column that is its key (R-E14).
 _KEPT: Mapping[str, tuple[records.Remembered, str]] = {
     "mtc": ("carrier", "carrier_ruc"),
@@ -89,8 +92,8 @@ async def _shown(ctx: ModuleContext, noted: records.Unit) -> str:
 
 @screen("unit")
 async def _unit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """The card's "Datos de unidad" and EM-019's "Corregir"."""
-    if (operation := await workable(ctx, arg)) is not None:
+    """The card's "Datos de unidad" and EM-019's "Corregir"; not while a guide attempt waits (R-E46)."""
+    if (operation := await workable(ctx, arg)) is not None and not await waits(ctx, operation, GUIDE):
         await ask(ctx, operation)
 
 
@@ -100,6 +103,8 @@ async def _block(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, text: s
     state = ctx.focus.state if ctx.focus is not None else {}
     if (operation := await workable(ctx, str(state.get("operation", "")))) is None:
         await ctx.close_focus()
+        return
+    if await waits(ctx, operation, GUIDE):
         return
     # ``text`` has the lines joined by spaces (E-D273).
     if not (read := unit.parse("\n".join(msg.text_lines) or text)):
@@ -120,7 +125,7 @@ async def _block(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, text: s
 @screen("unitok")
 async def _confirm(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Correcto": the unit step is done."""
-    if (operation := await workable(ctx, arg)) is None:
+    if (operation := await workable(ctx, arg)) is None or await waits(ctx, operation, GUIDE):
         return
     await records.confirm_unit(ctx.conn, By(ctx.person, ctx.now), operation)
     await card(ctx, seams, operation.id)
