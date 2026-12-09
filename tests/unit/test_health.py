@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pyrage
 import pytest
 import yaml
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 import invoicebot.app
 import invoicebot.auth.providers
 import invoicebot.store.db
-from invoicebot.app import create_app, lifespan
+from invoicebot.app import HEALTH_CACHE_S, create_app, lifespan
 from invoicebot.secrets import SECRET_ENV_SUFFIXES, SecretStore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -200,3 +201,50 @@ def test_interactive_docs_are_not_served(path: str) -> None:
     """D201: the tunnel forwards every path, so the docs and schema routes answer 404."""
     with TestClient(create_app(_no_ping)) as client:
         assert client.get(path).status_code == 404
+
+
+class _Pings:
+    """A scripted database ping that counts its calls, with a clock the test moves."""
+
+    def __init__(self, answers: list[bool]) -> None:
+        self.answers = answers
+        self.calls = 0
+        self.now = 0.0
+
+    async def ping(self) -> bool:
+        self.calls += 1
+        await asyncio.sleep(0.01)  # concurrent callers overlap here
+        return self.answers[min(self.calls, len(self.answers)) - 1]
+
+    def clock(self) -> float:
+        return self.now
+
+
+@pytest.mark.asyncio
+async def test_hundred_concurrent_health_calls_make_one_database_ping() -> None:
+    """R-9.9: a flood of public /health calls reaches the small pool once per window."""
+    pings = _Pings([True])
+    app = create_app(pings.ping, clock=pings.clock)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as http:
+        responses = await asyncio.gather(*(http.get("/health") for _ in range(100)))
+
+    assert {r.status_code for r in responses} == {200}
+    assert pings.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_health_ping_is_not_cached_past_the_window() -> None:
+    """R-9.9: a down answer is reused inside the window and pinged again once it has passed."""
+    pings = _Pings([False, True])
+    app = create_app(pings.ping, clock=pings.clock)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as http:
+        first = await http.get("/health")
+        pings.now = HEALTH_CACHE_S - 0.1
+        inside = await http.get("/health")
+        pings.now = HEALTH_CACHE_S
+        after = await http.get("/health")
+
+    assert (first.status_code, inside.status_code, after.status_code) == (503, 503, 200)
+    assert pings.calls == 2
