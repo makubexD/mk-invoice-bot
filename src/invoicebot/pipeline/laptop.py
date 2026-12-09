@@ -76,8 +76,8 @@ async def poll_receipts(
     for name in await drive.list_names(folder):
         try:
             await _apply_file(pool, drive, f"{folder}/{name}", name, key, laptop_flows)
-        except Exception:  # one bad receipt must not stop the sweep (R-7.14)
-            logger.exception("receipt %s failed", name)
+        except Exception as err:  # one bad receipt must not stop the sweep (R-7.14)
+            logger.error("receipt %s failed: %s", name, type(err).__name__)
 
 
 async def check_overdue(
@@ -153,7 +153,7 @@ async def _read(drive: Drive, path: str, name: str, key: bytes) -> Receipt | Non
     try:
         return parse_receipt(await drive.download(path, RECEIPT_MAX_BYTES), key)
     except (FileTooLarge, ValueError) as err:
-        logger.warning("receipt %s skipped: %s", name, err)
+        logger.warning("receipt %s skipped: %s", name, type(err).__name__)
         return None
 
 
