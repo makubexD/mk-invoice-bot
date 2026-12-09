@@ -49,6 +49,7 @@ HOME = f"{PREFIX}home"
 HOME_MORE = f"{PREFIX}homemore"
 _GROUP = f"{PREFIX}group_"
 _PAGE = f"{PREFIX}page_"
+_GROUP_PAGE = f"{PREFIX}grouppage_"
 _PAIRS_PAGE_ROWS = 8
 #: One less than the pairs: with "Más", the original and "Volver" a WhatsApp list holds 10 rows.
 PICKS_PAGE_ROWS = 7
@@ -272,8 +273,11 @@ async def _picture(ctx: ModuleContext, kind: ImageKind) -> tuple[str, str]:
     return ctx.texts["AD-609"], await origin(ctx, *stored)
 
 
-async def group_screen(ctx: ModuleContext, group: str) -> None:
-    """List a group's settings, each with its current value (AD-065, R-A19)."""
+async def group_screen(ctx: ModuleContext, group: str, page: int = 0) -> None:
+    """List a group's settings, each with its current value (AD-065, R-A19).
+
+    A group that does not fit one list with "Volver" is shown in pages, each ending in "Más".
+    """
     await ctx.set_focus(VIEW_STEP, {})
     rows = []
     for setting in ctx.settings.items():
@@ -290,7 +294,14 @@ async def group_screen(ctx: ModuleContext, group: str) -> None:
                 description=short[:BUTTON_DESCRIPTION_MAX],
             )
         )
-    await ctx.reply("AD-065", buttons=(*rows, back(ctx)), group=ctx.texts[_GROUP_LABELS[group]])
+    leave = back(ctx)
+    if len(rows) + 1 > LIST_ROWS:
+        size = LIST_ROWS - 2
+        page = page if page * size < len(rows) else 0
+        pages = -(-len(rows) // size)
+        more = Button(id=f"{_GROUP_PAGE}{(page + 1) % pages}_{group}", title=ctx.texts[texts.MORE])
+        rows = [*rows[page * size : (page + 1) * size], more]
+    await ctx.reply("AD-065", buttons=(*rows, leave), group=ctx.texts[_GROUP_LABELS[group]])
 
 
 async def owner_only_refused(ctx: ModuleContext, setting: Setting) -> bool:
@@ -350,6 +361,11 @@ async def show(ctx: ModuleContext, button: str) -> None:
     if button.startswith(_PAGE) and page.isdecimal():
         await card(ctx, key, int(page))
         return
+    if button.startswith(_GROUP_PAGE):
+        number, _, group = button.removeprefix(_GROUP_PAGE).partition("_")
+        if number.isdecimal() and group in _GROUP_LABELS:
+            await group_screen(ctx, group, int(number))
+            return
     group = button.removeprefix(_GROUP)
     listed = group in _GROUP_LABELS  # the notices' routes are edited in Avisos (R-Q6)
     if button.startswith(_GROUP) and listed and any(item.group == group for item in ctx.settings.items()):
