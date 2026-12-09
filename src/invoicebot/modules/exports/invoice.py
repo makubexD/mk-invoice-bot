@@ -21,8 +21,9 @@ _CURRENCY_WORDS = {
     "PEN": r"\bSOLES\b|S/|\bPEN\b",
     "EUR": r"\bEUROS?\b|€|\bEUR\b",
 }
-#: A number that is not part of a word, with or without thousands commas.
-_NUMBER = r"(?<![A-Z0-9.,])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?![A-Z0-9])"
+#: A number that is not part of a word, with or without thousands commas and at most two decimals.
+#: One written the other way round (``3.000,50``, ``3000,50``, ``3.000``) is not read: it is asked.
+_NUMBER = r"(?<![A-Z0-9.,])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?(?![A-Z0-9]|[.,][0-9])"
 _TOTAL = re.compile(rf"IMPORTE\s+TOTAL[^0-9\n]{{0,20}}({_NUMBER})")
 _DOC = re.compile(r"(?<![A-Z0-9])(E001|F[A-Z0-9]{3}) ?- ?(?:N[°º] ?)?([0-9]{1,8})(?![0-9])")
 #: What ``exports_files.total`` holds; a larger number read from a text is no total.

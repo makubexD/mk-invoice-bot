@@ -94,3 +94,10 @@ def test_inspection(text: str, found: bool) -> None:
 def test_document_kind_goes_by_the_files_own_words(text: str, kind: str | None) -> None:
     """R-E34: booking, ticket, BL draft, BL or DAM; anything else is only announced."""
     assert mail_text.document_kind(text) == kind
+
+
+@pytest.mark.parametrize("tare", ["3.800 kg", "3.800", "12.345 kg"])
+def test_a_tare_with_a_dot_for_thousands_is_asked_not_read(tare: str) -> None:
+    """R-E34: ``3.800`` is 3800 kg to some and 3.8 to others, so it is not offered as either."""
+    text = f"Contenedor: ABCU1234567\nPlaca: ABC-123\nTara: {tare}"
+    assert "tare_kg" not in mail_text.unit_facts(text)

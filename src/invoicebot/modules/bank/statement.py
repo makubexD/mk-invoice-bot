@@ -22,7 +22,7 @@ _HEAD_LINES = 15
 _MIN_ACCOUNT_CHARS = 4
 _MIN_UNMASKED_CHARS = 8
 _ACCOUNT_TOKEN = re.compile(r"[\d*][\d*\- ]*")
-_RANGE = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*(?:al|a|-|hasta)\s*(\d{2})/(\d{2})/(\d{4})", re.IGNORECASE)
+_RANGE = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*(?:al|a|-|–|—|hasta)\s*(\d{2})/(\d{2})/(\d{4})", re.IGNORECASE)
 _YEAR = re.compile(r"\b(\d{4})\b")
 _WORD = re.compile(r"[a-z]+")
 _AMOUNT = re.compile(r"\d[\d,]{0,17}\.\d{2}")  # bounded: a long digit run must not go quadratic
@@ -101,9 +101,15 @@ def _candidates(lines: Sequence[str], accounts: Sequence[BankAccount]) -> list[B
 
 
 def _read_currency(lines: Sequence[str]) -> Currency | None:
-    scope = next((line for line in lines if "moneda" in fold(line)), None)
-    text = fold(scope).upper() if scope is not None else fold("\n".join(lines[:_HEAD_LINES])).upper()
+    """The currency the header names: the "moneda" line of the header and the one under it, else the header."""
+    head = lines[:_HEAD_LINES]  # further down, a "moneda" is a movement's
+    at = next((i for i, line in enumerate(head) if "moneda" in fold(line)), None)
+    scope = head if at is None else head[at : at + 2]
+    text = fold("\n".join(scope)).upper()
     pen, usd = _PEN_WORDS.search(text) is not None, _USD_WORDS.search(text) is not None
+    if pen == usd and at is not None:  # the label held no currency: look at the whole header
+        text = fold("\n".join(head)).upper()
+        pen, usd = _PEN_WORDS.search(text) is not None, _USD_WORDS.search(text) is not None
     if pen == usd:
         return None
     return "PEN" if pen else "USD"
