@@ -43,7 +43,7 @@ INVOICES = "folderFACT000000000000"
 PASSWORD = "clave-a"  # noqa: S105  # synthetic, opens only the PDFs the tests build
 SPREADSHEET = "https://docs.google.com/spreadsheets/d/{}/edit"
 FOLDER = "https://drive.google.com/drive/folders/{}"
-_TABLES = ("outbox", "k_grants", "k_audit", "k_focus", "k_people")
+TABLES = ("outbox", "k_grants", "k_audit", "k_focus", "k_people")
 _IDS = itertools.count(1)
 
 
@@ -92,6 +92,8 @@ class Bot:
     http: httpx.AsyncClient
     #: The company mailbox, in place of Gmail.
     mail: FakeMail = field(default_factory=FakeMail)
+    #: False leaves the app's own mailbox in place (a subclass that signs it out).
+    fake_mail: bool = True
     #: What the file reader reads in each file the tests send.
     files: dict[bytes, FileText] = field(default_factory=dict)
     #: The tabs of each spreadsheet the owner pastes.
@@ -108,8 +110,8 @@ class Bot:
             config_path=self.config_dir / "config.yaml", data_dir=self.config_dir
         )
 
-        def no_tokens(_account: str) -> Any:
-            return None
+        def no_tokens(account: str) -> Any:
+            return self.token_source(account)
 
         facts = SunatFacts(real=False, paid=False, starts=True)
         control = _Control(
@@ -142,12 +144,20 @@ class Bot:
             deps = replace(deps, sheets=self.sheet)
         if deps.reader is not None:
             deps = replace(deps, reader=FakeReader(self.files), mail=None)
-        if deps.company_mail is not None:
+        if deps.company_mail is not None and self.fake_mail:
             deps = replace(deps, company_mail=self.mail)
         if deps.pdf_unlocker is not None:
             # The app's own unlocker, with its passwords; only the sandbox around the helper is dropped.
             unlocker = cast(HelperUnlocker, deps.pdf_unlocker)
             deps = replace(deps, pdf_unlocker=replace(unlocker, helper_prefix=()))
+        return self.tune(deps)
+
+    def token_source(self, _account: str) -> Any:
+        """The sign-in of an account: none, as the tests are signed in nowhere."""
+        return None
+
+    def tune(self, deps: ModuleDeps) -> ModuleDeps:
+        """A subclass's last word on the fakes."""
         return deps
 
     async def say(self, text: str = "", button_id: str | None = None) -> Sequence[OutboundMessage]:
@@ -275,7 +285,7 @@ async def bot(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Bot]:
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
         await clear_catalog(conn)
-        for table in _TABLES:
+        for table in TABLES:
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
     (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
     cfg = load_config(EXAMPLE_CONFIG).model_copy(
@@ -291,6 +301,6 @@ async def bot(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Bot]:
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
         await clear_catalog(conn)
-        for table in _TABLES:  # the people a test added and their grants too
+        for table in TABLES:  # the people a test added and their grants too
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (cfg.owner.profile,))

@@ -7,7 +7,6 @@ files are fakes and every name, address and amount is invented. No real account,
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -18,6 +17,7 @@ import httpx
 import pytest
 import pytest_asyncio
 
+from integration.admin_chat import Pool
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import FakeFolders, FakeMedia, FakeSheet
@@ -26,18 +26,8 @@ from integration.sales_chat import add_category, add_product
 from integration.settings_shop import EXAMPLE_CONFIG
 from integration.task_context import task_context
 from integration.test_purchases_supplier import _seed
-from integration.test_turn_on_from_chat import (
-    _BOOK,
-    _COPY,
-    _FOLDER,
-    _INVOICES,
-    _PROOF,
-    _ROOT,
-    _SPREADSHEET,
-    _TABLES,
-    Pool,
-    _Bot,
-)
+from integration.test_turn_on_from_chat import _BOOK, _COPY, _PROOF
+from integration.turn_on_chat import FOLDER, INVOICES, ROOT, SPREADSHEET, TABLES, Bot
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.config.loader import load_config
@@ -45,7 +35,6 @@ from invoicebot.config.models import Google
 from invoicebot.kernel import store, wiring
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail_watch import MailWatch
-from invoicebot.kernel.wiring import ModuleDeps
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
@@ -65,22 +54,16 @@ class _NotSignedIn:
         raise AuthRequired(self._account)
 
 
-class _Rig(_Bot):
+class _Rig(Bot):
     """The turn-on bot with the company mailbox and the proforma template faked."""
 
     mail: FakeMail
     watches: list[MailWatch]
 
-    fake_mail: bool = True
     mailbox_signed_out: bool = False
 
     def token_source(self, account: str) -> Any:
         return _NotSignedIn(account) if self.mailbox_signed_out else None
-
-    def tune(self, deps: ModuleDeps) -> ModuleDeps:
-        if deps.company_mail is None or not self.fake_mail:
-            return deps
-        return replace(deps, company_mail=self.mail)
 
     def show(self) -> str:
         """The text of every message the last step answered."""
@@ -115,15 +98,15 @@ async def rig(db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
         await clear_catalog(conn)
-        for table in _TABLES:
-            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names, _TABLES
+        for table in TABLES:
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names, TABLES
     await _clear_operations(db_pool)
     (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
     cfg = load_config(EXAMPLE_CONFIG).model_copy(
         update={"google": Google(client_id="x", accounts={"owner": "o@example.com"})}
     )
-    folders = FakeFolders(_ROOT)
-    folders.add_top_folder(_INVOICES)
+    folders = FakeFolders(ROOT)
+    folders.add_top_folder(INVOICES)
     transport = httpx.MockTransport(lambda _: httpx.Response(500))
     async with httpx.AsyncClient(transport=transport) as http:
         bot = _Rig(db_pool, tmp_path, cfg, folders, FakeSheet(), FakeMedia(), http)
@@ -137,8 +120,8 @@ async def rig(db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         await clear_catalog(conn)
         await conn.execute("DELETE FROM outbox")
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (cfg.owner.profile,))
-        for table in _TABLES:
-            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names, _TABLES
+        for table in TABLES:
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names, TABLES
     await _clear_operations(db_pool)
 
 
@@ -146,9 +129,9 @@ async def _set_up_base(rig: _Rig) -> None:
     """Turn-on steps 2 to 4: the catalog, the bank and the Gastos book, as the chat does them."""
     await rig.set_up_bank()
     await rig.datos("Gastos", "Correo de facturas", "owner")
-    await rig.datos("Gastos", "Carpeta de facturas", _FOLDER.format(_INVOICES))
-    await rig.datos("Gastos", "Libro de gastos", _SPREADSHEET.format(_BOOK), "2026")
-    await rig.datos("Gastos", "Copia contable", _SPREADSHEET.format(_COPY), "2026")
+    await rig.datos("Gastos", "Carpeta de facturas", FOLDER.format(INVOICES))
+    await rig.datos("Gastos", "Libro de gastos", SPREADSHEET.format(_BOOK), "2026")
+    await rig.datos("Gastos", "Copia contable", SPREADSHEET.format(_COPY), "2026")
     await rig.switch_on("Gastos")
     await rig.module_card("Catálogo")
     await rig.press("Encender")
@@ -160,9 +143,9 @@ async def _sales_on(rig: _Rig) -> None:
     """Turn-on step 6 in the chat: the four "Datos", then "Encender"."""
     await _set_up_base(rig)
     await rig.datos("Ventas", "Cuenta Google", "owner")
-    await rig.datos("Ventas", "Carpeta operaciones", _FOLDER.format(_ROOT))
+    await rig.datos("Ventas", "Carpeta operaciones", FOLDER.format(ROOT))
     await rig.datos("Ventas", "Correo de la empresa", "owner")
-    await rig.datos("Ventas", "Plantilla proforma", _SPREADSHEET.format(_TEMPLATE), "2026")
+    await rig.datos("Ventas", "Plantilla proforma", SPREADSHEET.format(_TEMPLATE), "2026")
     await rig.switch_on("Ventas")
 
 
@@ -358,9 +341,9 @@ async def test_a_mailbox_nobody_signed_in_keeps_the_draft_and_says_so(
 async def test_sales_turned_on_before_gastos_offers_no_payment(rig: _Rig) -> None:
     """E-D310, R-Q40: no Gastos book, so no "Registrar pago" on a sent quotation."""
     await rig.datos("Ventas", "Cuenta Google", "owner")
-    await rig.datos("Ventas", "Carpeta operaciones", _FOLDER.format(_ROOT))
+    await rig.datos("Ventas", "Carpeta operaciones", FOLDER.format(ROOT))
     await rig.datos("Ventas", "Correo de la empresa", "owner")
-    await rig.datos("Ventas", "Plantilla proforma", _SPREADSHEET.format(_TEMPLATE), "2026")
+    await rig.datos("Ventas", "Plantilla proforma", SPREADSHEET.format(_TEMPLATE), "2026")
     await rig.switch_on("Ventas")
     await _draft_quote(rig)
     await rig.press("Enviar")
