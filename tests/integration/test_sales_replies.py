@@ -60,7 +60,11 @@ async def sent(db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 async def _replied(desk: Desk, watch: MailWatch, *files: MediaFile) -> OutboundMessage:
     ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
     mail = desk.mail.add(
-        thread, sender=_BUYER, snippet="Conforme, gracias", attachment_names=tuple(f.name for f in files)
+        thread,
+        sender=_BUYER,
+        snippet="Conforme, gracias",
+        attachment_names=tuple(f.name for f in files),
+        verified=True,
     )
     desk.mail.files[mail.id] = files
     (notice,) = await _told(desk, watch)
@@ -117,6 +121,22 @@ async def test_a_reply_is_told_with_its_files_and_three_answers(sent: Sent) -> N
     assert "voucher.pdf, guardado en Drive." in (notice.text or "")
     assert "cosas" not in (notice.text or "")
     assert _titles(notice) == _ALL
+
+
+async def test_an_unverified_reply_is_marked_and_offers_no_acceptance(sent: Sent) -> None:
+    """R-Q24, R-Q38: VE-527 for a sender the mailbox could not verify; only "Otra cosa" is offered."""
+    desk, watch = sent
+    ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
+    mail = desk.mail.add(thread, sender=_BUYER, snippet="Conforme, gracias", attachment_names=(_PDF.name,))
+    desk.mail.files[mail.id] = (_PDF,)
+
+    (notice,) = await _told(desk, watch)
+    await watch.tick()
+
+    assert notice.rule_id == "VE-527"
+    assert "No pude verificar" in (notice.text or "")
+    assert _titles(notice) == ["Otra cosa"]
+    assert _in_drive(desk) == []
 
 
 @pytest.mark.parametrize(

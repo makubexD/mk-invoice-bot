@@ -265,8 +265,8 @@ async def test_a_bounce_of_a_quotation_that_moved_on_changes_nothing(
 async def test_a_new_mail_of_one_customer_is_claimed(watched: tuple[Desk, MailWatch]) -> None:
     """R-Q24: sales takes it; a sender on no card is left for E7."""
     desk, watch = watched
-    theirs = desk.mail.add("new-1", sender="compras@example.com")
-    unknown = desk.mail.add("new-2", sender="nadie@example.com")
+    theirs = desk.mail.add("new-1", sender="compras@example.com", verified=True)
+    unknown = desk.mail.add("new-2", sender="nadie@example.com", verified=True)
 
     await watch.tick()
 
@@ -284,7 +284,7 @@ async def test_a_sender_on_two_cards_is_left_and_logged(
         "SELECT kind, 'Cliente Dos', currency, emails, created_by, created_at "
         "FROM catalog_parties WHERE 'compras@example.com' = ANY (emails)"
     )
-    theirs = desk.mail.add("new-1", sender="compras@example.com")
+    theirs = desk.mail.add("new-1", sender="compras@example.com", verified=True)
 
     await watch.tick()
 
