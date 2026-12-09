@@ -44,14 +44,19 @@ separate public repo or a static host (O2). Until the owner names it, going priv
 
 Before running it, fetch the closed pull requests' heads (`git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*'`)
 and a full clone (a shallow one is refused); commits that were force-pushed away and are in no ref cannot be scanned.
-CI's gitleaks run over the full history is the second opinion. It exits 2 when git could not be read in full.
+CI's gitleaks job scans only the commits of a push or pull request, so it is no full-history second opinion: for one,
+run `gitleaks git` over the full clone locally. The script has no rule for secrets known only by name
+(`sol_password`, `client_secret`, the Perunio key): they matched code, not values, so gitleaks's generic rules are the
+check for those. It exits 2 when git could not be read in full.
 
 Files: `scripts/history_scan.py`, `tests/unit/test_history_scan.py`.
 
 A script that walks `git log -p --all` and reports, per commit and file, the name of each pattern that matched: an age
 secret key (`AGE-SECRET-KEY-1`), a PEM private key block, a GitHub token (`ghp_`, `github_pat_`, `ghs_`), a Telegram
-bot token, a Slack token, an AWS key id, a Google API key and a long `Authorization: Bearer` value. It prints the
-commit, the path and the pattern name, never the matched text. Exit 1 when anything matched, 0 when clean. A
+bot token, a Slack token, an AWS key id, a Google API key, OAuth secret and refresh token, a Microsoft refresh token, a Meta access token, an LLM key and a
+long `Authorization: Bearer` value. It prints the commit, the path and the pattern name, never the matched text. Exit 1
+when anything matched, 0 when clean, 2 when the history could not be read in full (not a repository, a shallow clone, git
+failing); it always includes the root commit and merge diffs. A
 `--allow <sha:path>` list records reviewed false positives.
 
 Tests, in a temporary git repository with synthetic fake tokens: a clean history exits 0; a commit that added and a
@@ -93,7 +98,8 @@ gh repo edit makubexD/mk-invoice-erp --visibility private --accept-visibility-ch
 gh run list --repo makubexD/mk-invoice-erp --limit 3                    # CI still runs
 ```
 
-Then, once: a deploy (`deploy/deploy-live.sh`, runbook section 1) proves the image pipeline; CI on a new PR proves Actions still
+Then, once: a deploy (`deploy/deploy-live.sh`, see `deploy/README.md`) proves that pulling from the new origin and building locally
+still work; CI on a new PR proves Actions still
 run; the worktrees under `invoice-bot-wt/` keep working with the new
 `origin`. Reverse a wrong visibility with `--visibility public`; a rename is reversed by renaming back.
 
@@ -107,8 +113,8 @@ systemd unit's `INVOICEBOT_REPO`, every worktree's `.git` file and the memory pa
 
 ## Owner items (one line each)
 
-- O1: a decision on Actions minutes once private: a CI run bills about 11 minutes and there are about 1,600 a week, so
-  a Free private repo (2,000 a month) stops CI within 1 to 2 weeks. Choose a paid plan or a spending limit, path
+- O1: a decision on Actions minutes once private: there are about 290 CI runs and about 2,500 billed minutes a week, so
+  the 2,000 free minutes a month of a Free private repo last under a week. Choose a paid plan or a spending limit, path
   filters or a lighter PR CI; self-hosted runners are forbidden by `ci.yml` today.
 - O2: where the public privacy page will live (no GitHub Pages site exists today).
 - O3: accept losing GitHub secret scanning and push protection, or add a local pre-push gitleaks hook.

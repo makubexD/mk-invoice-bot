@@ -7,6 +7,7 @@ anything matched, 0 when clean. A reviewed false positive is passed as ``--allow
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -26,13 +27,20 @@ PATTERNS: dict[str, re.Pattern[str]] = {
     "google refresh token": re.compile(r"(?<![A-Za-z0-9])1//0[A-Za-z0-9_-]{40,}"),
     "meta access token": re.compile(r"(?<![A-Za-z0-9])EAA[A-Za-z0-9]{40,}"),
     "llm api key": re.compile(r"sk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}"),
+    "microsoft refresh token": re.compile(
+        r"(?<![A-Za-z0-9])M\.[A-Z]\d{3}_[A-Z0-9]{2,5}\.[0-9.]*U\.[A-Za-z0-9!*$_-]{40,}"
+    ),
     "bearer value": re.compile(
         r"Authorization[\"']?\s*[:=]\s*[\"']?Bearer\s+[A-Za-z0-9._~+/=-]{30,}", re.IGNORECASE
     ),
 }
 MIN_ALLOW_SHA = 7
+#: A hook's own repository must not decide which history is scanned.
+_GIT_LOCATION_VARIABLES = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"})
 _COMMIT = re.compile(r"^commit ([0-9a-f]{40})$")
-_FILE = re.compile(r"^\+\+\+ b/(.+?)\t?$")
+_FILE = re.compile(r'^\+\+\+ "?b/(.+?)"?\t?$')
+_DIFF = re.compile(r"^diff --git ")
+_UNKNOWN_PATH = "?"
 
 
 @dataclass(frozen=True)
@@ -45,16 +53,25 @@ class Hit:
 
 
 def scan_lines(lines: Iterator[str]) -> Iterator[Hit]:
-    """Yield each distinct (commit, path, pattern) found on the added lines of a ``git log -p`` stream."""
-    commit = path = ""
+    """Yield each distinct (commit, path, pattern) found on the added lines of ``git log -p`` output.
+
+    A diff's header ends at its first ``@@`` line, so an added line that itself starts with ``++`` is content,
+    and a path git could not give plainly is reported as ``?`` rather than skipped.
+    """
+    commit, path, in_header = "", _UNKNOWN_PATH, False
     seen: set[Hit] = set()
     for line in lines:
         line = line.rstrip("\n")
         if match := _COMMIT.match(line):
-            commit, path = match.group(1), ""
-        elif match := _FILE.match(line):
-            path = match.group(1)
-        elif line.startswith("+") and not line.startswith("+++") and path:
+            commit, path, in_header = match.group(1), _UNKNOWN_PATH, False
+        elif _DIFF.match(line):
+            path, in_header = _UNKNOWN_PATH, True
+        elif in_header:
+            if match := _FILE.match(line):
+                path = match.group(1)
+            elif line.startswith("@@"):
+                in_header = False
+        elif line.startswith("+"):
             for name, pattern in PATTERNS.items():
                 hit = Hit(commit, path, name)
                 if hit not in seen and pattern.search(line):
@@ -68,7 +85,7 @@ class ScanError(RuntimeError):
 
 _GIT_LOG = (
     "-c", "core.quotePath=false",
-    "log", "-p", "--all", "--no-color", "--no-ext-diff", "--no-textconv", "--text",
+    "log", "-p", "--all", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--root",
     "--diff-merges=first-parent",
     "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H",
 )  # fmt: skip
@@ -78,9 +95,10 @@ def _git(repo: Path, *args: str) -> subprocess.Popen[str]:
     return subprocess.Popen(  # noqa: S603  # nosec B603  # argument list, never a shell
         ["git", "-C", str(repo), *args],  # noqa: S607  # git from PATH
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
         text=True,
         errors="replace",
+        env={key: value for key, value in os.environ.items() if key not in _GIT_LOCATION_VARIABLES},
     )
 
 

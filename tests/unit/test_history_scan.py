@@ -110,7 +110,11 @@ def test_provider_patterns_match_the_projects_own_secrets() -> None:
         "bearer value": '"Authorization": "Bearer ' + "a" * 40 + '"',
     }
     for name, line in samples.items():
-        hits = list(history_scan.scan_lines(iter([f"commit {'a' * 40}", "+++ b/x.txt", "+" + line])))
+        hits = list(
+            history_scan.scan_lines(
+                iter([f"commit {'a' * 40}", "diff --git a/x.txt b/x.txt", "+++ b/x.txt", "@@ @@", "+" + line])
+            )
+        )
         assert [h.pattern for h in hits] == [name], name
 
 
@@ -118,3 +122,70 @@ def test_short_allow_prefix_is_refused(repo: Path) -> None:
     """E9: an --allow entry with a short sha prefix or no path would hide too much and is refused."""
     with pytest.raises(SystemExit):
         history_scan.main(["--repo", str(repo), "--allow", "ab:b.txt"])
+
+
+def _commit_token(repo: Path, name: str) -> None:
+    (repo / name).write_text(f"token={FAKE_TOKEN}\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "adds")
+
+
+def test_shallow_clone_is_refused(repo: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """E9: a shallow clone sees only part of the history, so it exits 2, never clean."""
+    _commit_token(repo, "b.txt")
+    clone = tmp_path_factory.mktemp("clone") / "c"
+    subprocess.run(  # noqa: S603  # argument list, never a shell
+        ["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(clone)],  # noqa: S607  # git from PATH
+        check=True,
+        capture_output=True,
+    )
+    assert history_scan.main(["--repo", str(clone)]) == 2
+
+
+def test_root_commit_is_scanned_even_when_git_is_set_not_to_show_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E9: a secret in the very first commit is found whatever log.showRoot says."""
+    _git(tmp_path, "init", "-q")
+    _commit_token(tmp_path, "a.txt")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "log.showRoot")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "false")
+    assert history_scan.main(["--repo", str(tmp_path)]) == 1
+
+
+def test_path_git_quotes_is_still_reported(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """E9: a file name with a double quote (which git C-quotes) is scanned, not skipped."""
+    _commit_token(repo, 'we"ird.txt')
+    assert history_scan.main(["--repo", str(repo)]) == 1
+    assert "github token" in capsys.readouterr().out
+
+
+def test_added_line_starting_with_plus_signs_is_content() -> None:
+    """E9: an added line that itself starts with ++ is scanned, not taken for a file header."""
+    stream = [f"commit {'a' * 40}", "diff --git a/x b/x", "+++ b/x", "@@ -0,0 +1 @@", "+++" + FAKE_TOKEN]
+    assert [h.pattern for h in history_scan.scan_lines(iter(stream))] == ["github token"]
+
+
+def test_a_hooks_git_dir_does_not_redirect_the_scan(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E9: GIT_DIR in the environment (a git hook) never makes the scan read another repository."""
+    other = tmp_path_factory.mktemp("other")
+    monkeypatch.setenv("GIT_DIR", str(repo / ".git"))
+    assert history_scan.main(["--repo", str(other)]) == 2
+
+
+def test_refresh_and_microsoft_and_named_secrets_match() -> None:
+    """E9: Google and Microsoft refresh tokens are recognised."""
+    samples = {
+        "google refresh token": "token: 1//0" + "a" * 45,
+        "microsoft refresh token": "rt = M.C507_BAY.0.U." + "a" * 50,
+    }
+    for name, line in samples.items():
+        hits = list(
+            history_scan.scan_lines(
+                iter([f"commit {'a' * 40}", "diff --git a/x b/x", "+++ b/x", "@@ @@", "+" + line])
+            )
+        )
+        assert name in [h.pattern for h in hits], name
