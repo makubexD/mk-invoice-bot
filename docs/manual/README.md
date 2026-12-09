@@ -9,20 +9,25 @@ broken, or a page names a script, an `invoicebot` command or a `deploy/` file th
 
 ## Pages
 
-| Page | What it covers |
-|---|---|
-| [turn-on.md](turn-on.md) | The order to turn the ERP modules on, and what each one needs first |
-| [live-run.md](live-run.md) | The live-run script: every step to try in the chat, who does it |
-| [handover.md](handover.md) | The owner's handover: what is built, off or open |
-| [accounts.md](accounts.md) | Re-authorize Google and Microsoft, rotate secrets and the GitHub App key |
-| [capture.md](capture.md) | Portals and stores, the Excel template, gap issues, mail modes, forgetting an invoice, bounces |
-| [sunat.md](sunat.md) | The padrón, Perunio, the SUNAT port |
-| [channels.md](channels.md) | The Telegram bot, the WhatsApp webhook and a new Business Account |
-| [erp-modules.md](erp-modules.md) | Day-to-day settings and procedures of each ERP module |
-| [host.md](host.md) | Restore a backup, Postgres down, what to look at when something is stuck |
-| [rehearsal.md](rehearsal.md) | Rehearse without WhatsApp, live checks, start from zero, live regression, what CI runs |
-| [security.md](security.md) | Security notes: the input surface and what is open |
-| [load.md](load.md) | Load, limits and failure behavior of the live path |
+| Page                             | What it covers                                                                                 |
+| -------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [turn-on.md](turn-on.md)         | The order to turn the ERP modules on, and what each one needs first                            |
+| [live-run.md](live-run.md)       | The live-run script: every step to try in the chat, who does it                                |
+| [handover.md](handover.md)       | The owner's handover: what is built, off or open                                               |
+| [accounts.md](accounts.md)       | Re-authorize Google and Microsoft, rotate secrets and the GitHub App key                       |
+| [capture.md](capture.md)         | Portals and stores, the Excel template, gap issues, mail modes, forgetting an invoice, bounces |
+| [sunat.md](sunat.md)             | The padrón, Perunio, the SUNAT port                                                            |
+| [channels.md](channels.md)       | The Telegram bot, the WhatsApp webhook and a new Business Account                              |
+| [erp-modules.md](erp-modules.md) | Day-to-day settings and procedures of each ERP module                                          |
+| [host.md](host.md)               | Restore a backup, Postgres down, what to look at when something is stuck                       |
+| [rehearsal.md](rehearsal.md)     | Rehearse without WhatsApp, live checks, start from zero, live regression, what CI runs         |
+| [security.md](security.md)       | Security notes: the input surface and what is open                                             |
+| [load.md](load.md)               | Load, limits and failure behavior of the live path                                             |
+
+## How-to cards
+
+Each role has a card in the chat: `/guia_admin`, `/guia_compras` and `/guia_embarques`. Who gets which, and where
+the owner rewords them in `/admin`, is in [erp-modules.md](erp-modules.md#how-to-cards-r-k41).
 
 ## Conventions
 
@@ -47,12 +52,12 @@ find their section.
 Marked here once; each row links to the page that holds the procedure. Real SUNAT lookups themselves are a setting
 (`sunat.port: mk_sunat`), not a manual step.
 
-| Step | Why it is manual | Where |
-|---|---|---|
-| First padrón download, and the disk check before it | The weekly refresh is automatic; the first RUC file (1.6 GB ZIP) is fetched once by the operator | [§9](sunat.md#9-refresh-the-padrón-by-hand) |
-| Paid PDF and XML downloads (Perunio) | An API key and credits the owner buys | [§20](sunat.md#20-perunio-r-s6-r-s7-e-d018) |
-| Turning real lookups on | The owner's choice; until then the port is a fake | [turn-on §1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module), [§22](sunat.md#22-sunat-port-r-s1-r-s4-r-s5) |
-| A supplier missing from the SUNAT list | Saved "sin verificar" until the list is refreshed | [turn-on §1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module) |
-| A document that cannot be downloaded | Sent as a photo, PDF or XML ("Ya la tengo") | [turn-on §1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module) |
-| Fetch by key through SOL | Not offered yet (E-D015) | [§20](sunat.md#20-perunio-r-s6-r-s7-e-d018) |
-| The guide and the export invoice | Issued in SOL by hand until E6d | [turn-on §8](turn-on.md#8-exports-embarques) |
+| Step                                                | Why it is manual                                                                                 | Where                                                                                                              |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| First padrón download, and the disk check before it | The weekly refresh is automatic; the first RUC file (1.6 GB ZIP) is fetched once by the operator | [§9](sunat.md#9-refresh-the-padrón-by-hand)                                                                        |
+| Paid PDF and XML downloads (Perunio)                | An API key and credits the owner buys                                                            | [§20](sunat.md#20-perunio-r-s6-r-s7-e-d018)                                                                        |
+| Turning real lookups on                             | The owner's choice; until then the port is a fake                                                | [turn-on §1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module), [§22](sunat.md#22-sunat-port-r-s1-r-s4-r-s5) |
+| A supplier missing from the SUNAT list              | Saved "sin verificar" until the list is refreshed                                                | [turn-on §1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module)                                               |
+| A document that cannot be downloaded                | Sent as a photo, PDF or XML ("Ya la tengo")                                                      | [turn-on §1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module)                                               |
+| Fetch by key through SOL                            | Not offered yet (E-D015)                                                                         | [§20](sunat.md#20-perunio-r-s6-r-s7-e-d018)                                                                        |
+| The guide and the export invoice                    | Issued in SOL by hand until E6d                                                                  | [turn-on §8](turn-on.md#8-exports-embarques)                                                                       |
