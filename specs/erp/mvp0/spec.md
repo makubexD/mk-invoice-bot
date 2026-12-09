@@ -62,6 +62,11 @@ Out of scope. Each item moves to the first MVP that calls it, because the repo f
 | R-K33 | "Aprobar" asks the areas (business only, as R-K22; the name only when the channel gave none), adds the person and welcomes them (K-007 or K-008). "Rechazar" erases name and address, keeps the digest and never asks about that sender again; the sender is told nothing. The buttons need no open conversation; a press on a request already answered or expired says so (AD-142). While one waits, "Personas" shows "Solicitudes", which lists them oldest first for any admin to open and decide. |
 | R-K34 | "Dar de baja" (AD-170) on a person's "Permisos" screen asks to confirm (AD-171). It deactivates a person added in chat (join or invite): their grants, the covers they hold and those of their work, their channel addresses and their open link codes go, and it is audited. Their records stay under their name, and they may ask to join again or be invited. It is never offered for the owner, a config profile or the person pressing. Over 10 rows it turns as R-A15.        |
 | R-K35 | (Admin module on) A button press from a sender the bot does not know answers K-020 and nothing else: it files no request to join. Telegram shows it as an alert on the press; WhatsApp gets one text. |
+| R-K36 | "Vincular Telegram" on a database person's "Permisos" screen when they have no Telegram, for whoever may link (E-D215), and when `erp.yaml` knows the bot's username. It answers a one-time link, `https://t.me/<bot>?start=inv-<code>` (AD-702): 24 hours, one use, only the keyed hash stored, valid only while its maker holds `admin` (R-K26). An unknown Telegram sender whose message is exactly `/start inv-<code>` redeems it: the sender's Telegram is bound to the person, the person gets K-007 or K-008, the maker gets AD-703 (R-K25) and the Menú is published after commit (R-K24). A new code ends the person's earlier unused Telegram codes; failed codes count as R-K28. A Telegram already held by someone answers AD-705 and the code stays valid. It is offered also to a person who arrived through WhatsApp (E-D684). |
+| R-K37 | "Desvincular Telegram" (AD-701) replaces "Vincular Telegram" for a Telegram bound by code, and only while the person has a WhatsApp. It removes the binding and ends their open Telegram codes (AD-704). Who may unlink is who may link (E-D215). That Telegram then reads as an unknown sender (R-K30). |
+| R-K38 | Contact card: at the invite's number question (R-K19, R-K22) a shared contact is read on both channels: a WhatsApp `contacts` message and a Telegram contact message. The channel adapter hands the module only the list of phone numbers (digits, at most 4) of exactly one card; name, address, e-mail and the rest are dropped there, never stored or logged. A number is its WhatsApp id when the channel gives one, else a phone written with `+` and a country code; any other is not used (AD-707). One number is used at once; 2 or 3 are offered as buttons (AD-708); more, or more than one card, asks for the number typed (AD-707, AD-713). The chosen number then passes the R-K22 checks. A typed number stays the fallback. Anywhere else a card is read as before. |
+| R-K39 | The person's card (AD-004) shows their channels on a line (AD-709): Telegram and WhatsApp, only WhatsApp, only Telegram. Its buttons offer, per channel, the action that adds the missing one or removes the code-linked one (R-K29, R-K36, R-K37). The row count stays within 10 (R-K16). |
+| R-K40 | The reply that adds a person by WhatsApp number (AD-016) carries "Vincular Telegram" when R-K36 applies, so the second channel is one tap away. |
 
 R-K9 (the question for a file during focus) is reserved for the first module that accepts files.
 
@@ -155,6 +160,26 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | AD-171 | ¿Dar de baja a {name}? Pierde sus permisos y ya no podrá usar el bot. Lo que registró se conserva. |
 | AD-172 | Sí, dar de baja |
 | AD-173 | Listo: {name} ya no tiene acceso. |
+
+Proposed texts for people on both channels (R-K36 to R-K40). They are a list, not table rows, because the spec
+parity test ties every `AD-` row to the code; the build step moves them into the table above. Two existing texts
+change then: AD-004 becomes `{name} tiene: {areas}.{channels}{covers}` (`{channels}` is empty or `\nCanales: ...`),
+and AD-013 becomes `¿Cuál es el WhatsApp de {name}? Comparte su contacto o escribe el número con código de país, por ejemplo 51987654321.`
+
+- AD-700: Vincular Telegram
+- AD-701: Desvincular Telegram
+- AD-702: Pide a {name} que abra este enlace en su Telegram y toque Iniciar. Sirve una vez y vence en 24 h:\n{link}
+- AD-703: {name} ya puede escribir al bot desde su Telegram.
+- AD-704: Listo: {name} ya no puede escribir desde ese Telegram.
+- AD-705: Ese Telegram ya está en el bot.
+- AD-707: Esa tarjeta no trae un número con código de país. Escribe el número, por ejemplo 51987654321.
+- AD-708: Esa tarjeta tiene varios números. ¿Cuál es el WhatsApp de {name}?
+- AD-709: Canales: {channels}.
+- AD-710: Telegram y WhatsApp
+- AD-711: solo WhatsApp
+- AD-712: solo Telegram
+- AD-713: Esa tarjeta no sirve. Comparte un solo contacto o escribe el número.
+
 | AD-018 | ¿Qué quieres hacer con los permisos? |
 | AD-019 | ¿El trabajo de quién? |
 | AD-020 | ¿Quién queda a cargo del trabajo de {name}? |
@@ -203,3 +228,11 @@ name cut to 20 characters.
 | E-D441 | Covers end both ways: those they hold and those of their work, whose holders get AD-029. The admin still sees and changes every record. Their e-mail stays on the row, so their mail still reads as ours, but gets no more copies. |
 | E-D442 | A press only exists on a message the bot sent, so an unknown presser is someone who lost access, and answering them tells a stranger nothing. The answer goes straight through the channel client, as K-017 does (E-D224). |
 | E-D443 | "Arrived through WhatsApp" is a database person with no Telegram who has written on WhatsApp. One added by a typed number who never wrote keeps "Vincular WhatsApp": their WhatsApp may hide the number. To change the WhatsApp of someone who has written, remove them and let them in again. |
+| E-D680 | Evidence, 2026-12-09: on WhatsApp the owner shared a contact card at the number question and got AD-014. The WhatsApp reader gives a `contacts` message an empty text, and the Telegram reader ignores `message.contact`. Payload shapes are from the public API docs; step 2 writes them as fake payloads, with no live send. |
+| E-D681 | A number is never guessed: only a WhatsApp id or a `+` phone is used, because R-K22 refuses a local 9-digit number typed and a card is no more certain. |
+| E-D682 | Only phone numbers leave the adapter, at most 4 of one card, so a large or hostile card costs nothing and no personal data beyond the number reaches the module, the log or the database. A Telegram card's `user_id` is ignored: only a redeemed link binds a Telegram. |
+| E-D683 | Telegram links reuse E-D215: `k_link_codes` gains `channel` text NOT NULL DEFAULT `'whatsapp'` (expand-only), and an unknown Telegram sender whose text is exactly `/start inv-<code>` redeems an invite or a link code of channel `telegram` (E-D011). The bound id goes to `k_people.telegram_user_id`. |
+| E-D684 | E-D443 only blocks changing the WhatsApp of someone who has written. A person with no Telegram, however they arrived, may be given one: that is the point of R-K36. |
+| E-D685 | The AD-016 button is a shortcut to the same code as the person's "Permisos" button; it needs no new rule beyond R-K36. |
+| E-D686 | Admin parity audit: the admin module has no per-channel branch, so the only gaps were the card and the missing Telegram link. Each new flow has a test on Telegram and WhatsApp payloads (R-K16), card payloads included. |
+| E-D687 | A Telegram already held answers AD-705 and keeps the code: it is not a wrong guess, so it does not count toward R-K28. |
