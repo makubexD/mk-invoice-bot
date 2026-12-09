@@ -40,7 +40,7 @@ Bot:  AD-801  Abre este enlace con la cuenta owner@example.com y acepta los perm
 ## 3. The happy path
 
 ```text
-(browser)  Google: "mk-invoice-bot quiere acceso a ..."  [Permitir]
+(browser)  Google: "mk-invoice-erp quiere acceso a ..."  [Permitir]
 (browser)  https://<fixed address>/google/callback?code=...&state=...
 (browser)  Page: "Listo. Ya puedes cerrar esta ventana y volver al chat."
 Bot:       AD-802  Listo: owner (owner@example.com) quedó conectada. Retomo 3 facturas que esperaban el permiso.
