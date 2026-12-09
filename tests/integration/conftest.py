@@ -132,6 +132,14 @@ async def empty_settings(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> 
         await conn.execute("DELETE FROM k_settings")
 
 
+@pytest_asyncio.fixture(loop_scope="session")
+async def unused_person_ids(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """Remove the rows left under ``p-<n>`` ids: other tests restart ``k_person_seq`` and keep them."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM messages WHERE profile_id LIKE 'p-%'")
+        await conn.execute("""DELETE FROM outbox WHERE "to" LIKE 'p-%'""")
+
+
 # --- A read conversation on the fake channel (S3.11) -------------------------------------
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.

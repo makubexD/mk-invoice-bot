@@ -580,6 +580,7 @@ async def _outbox_rule_ids(pool: Pool, profile_id: str) -> list[str]:
         return [row[0] for row in await cur.fetchall()]
 
 
+@pytest.mark.usefixtures("unused_person_ids")
 async def test_valid_invite_start_creates_the_person_and_publishes_their_menu(
     db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
