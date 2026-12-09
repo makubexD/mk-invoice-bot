@@ -57,6 +57,10 @@ class SunatNotDownloadable(SunatPortError):
     """
 
 
+class SunatDownloadsOff(SunatNotDownloadable):
+    """No provider key is stored, so nothing was asked of the provider (E-D660)."""
+
+
 class SunatUnavailable(SunatPortError):
     """SUNAT or its provider is down; retry later."""
 

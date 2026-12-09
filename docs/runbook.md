@@ -760,7 +760,7 @@ Do not load before the pre-prod gate above holds ([its origin](plan-erp-catalog-
 
 Before the first run, on the server:
 
-1. `sunat.port: mk_sunat` with the `perunio_api_key` secret (§22), and one padrón refresh with addresses (§9). Never
+1. `sunat.port: mk_sunat` (§22), and one padrón refresh with addresses (§9). Never
    load before the port works: suppliers would be saved unverified (E-D072). Keep the load out of the padrón refresh
    window.
 2. The `modules.catalog.load` section in `$LIVE_ROOT/config/erp.yaml`: the account, the sources and the mail query
@@ -1073,8 +1073,8 @@ Perunio credits.
    fetchers: [qr_url, portal_registry, email_inbox, perunio, manual]
    ```
 
-   Then **reload**. Store the key first: with `port: mk_sunat` and no `perunio_api_key`, the app does not start
-   (`SecretMissing`).
+   Then **reload**. Store the key first: with `port: mk_sunat`, a flow that lists `perunio` and no `perunio_api_key`,
+   the app does not start (`SecretMissing`).
 
 4. **Read the credits left.** After each download the app stores what Perunio reports:
 
@@ -1117,6 +1117,7 @@ A RUC with the wrong length or check digit gets BR-K02. Text with no RUC, or wit
 - **BR-K04:** Perunio does not answer; the bot keeps trying and the sender can send other invoices.
 - **BR-K05:** the document could not be had, with the reason. Buttons: retry, send the PDF, or cancel.
 - **BR-K06:** asks for the corrected key.
+- **BR-K07:** no Perunio key is stored, so nothing is downloaded by key; send the photo or the PDF.
 
 **Retries.** While Perunio does not answer, the fetch is tried again every `sunat.key_retry_minutes` (default 30)
 until `sunat.key_retry_until` (default 18:00, owner's timezone) of the next day, and then ends with BR-K05.
@@ -1166,7 +1167,7 @@ A change to `ci.yml` runs every job. Pytest runs in parallel (`-n auto`), each w
 
 ## 22. SUNAT port (R-S1, R-S4, R-S5)
 
-- `sunat.port: mk_sunat` needs the `perunio_api_key` secret at startup, even for lookups only.
+- `sunat.port: mk_sunat` looks taxpayers up with no key. `perunio_api_key` is needed only for downloads (§20).
 - `sunat.timeout_seconds` is the limit for downloads; `sunat.lookup_timeout_seconds` is the limit for lookups
   (default 5).
 - `<data_dir>/tmp/<invoice_id>/perunio-paid/` holds downloads already paid for. A retry reuses them, and they are

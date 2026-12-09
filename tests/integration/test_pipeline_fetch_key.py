@@ -40,6 +40,7 @@ from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.rules.messages_es import (
     KEY_BAD_PDF_LINE,
     KEY_BLOCKED_LINE,
+    KEY_DOWNLOADS_OFF_LINE,
     KEY_GAVE_UP_LINE,
     KEY_MAY_HAVE_BILLED_LINE,
     KEY_NOT_DOWNLOADABLE_LINE,
@@ -56,6 +57,7 @@ from invoicebot.sunat.port import (
     DocKey,
     Fetched,
     SunatBlocked,
+    SunatDownloadsOff,
     SunatInvalid,
     SunatNotDownloadable,
     SunatNotFound,
@@ -551,6 +553,22 @@ async def test_fetch_key_not_downloadable_ends_with_br_k05_without_a_fix_button(
     assert rule == "BR-K05"
     assert KEY_NOT_DOWNLOADABLE_LINE in text
     assert buttons == [f"k{invoice_id}:retry", f"k{invoice_id}:pdf", f"/cancelar {invoice_id}"]
+
+
+async def test_fetch_key_without_a_provider_key_says_downloads_are_off(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-K05, E-D660: a job queued before the key was missing ends at once and says why."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatDownloadsOff("no Perunio key"))
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    async with db_pool.connection() as conn:
+        text = (await _replies(conn))[-1][1]
+        assert await _state(conn, invoice_id) == "MANUAL_REQUIRED"
+    assert KEY_DOWNLOADS_OFF_LINE in text
 
 
 async def test_fetch_key_blocked_records_the_kind_and_ends_with_br_k05(

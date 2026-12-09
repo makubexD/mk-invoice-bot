@@ -79,6 +79,7 @@ RULE_LONE_XML = "BR-E10"
 
 #: BR-K02: the typed key's RUC is wrong (R-S8).
 RULE_BAD_KEY_RUC = "BR-K02"
+RULE_NO_KEY_DOWNLOADS = "BR-K07"
 #: Rule that acknowledges a queued invoice (BR-S09).
 RULE_ACK = "BR-S09"
 #: Rule that asks which open invoice an ambiguous upload belongs to (BR-D14).
@@ -120,6 +121,7 @@ class IntakeRoles:
     cannot drop D171's brake; ``NO_ROLES`` (tests, callers without config) has none.
     ``field_ask`` is D215's field-picker setup, None for a caller without config, as ``NO_ROLES``.
     ``reset`` runs ``/reiniciar`` (D229), None where the bot has no reset wired (the console CLI).
+    ``key_downloads`` is False when no document can be downloaded by its key (BR-K07, E-D660).
     """
 
     reprocess_min_interval_s: int
@@ -130,6 +132,7 @@ class IntakeRoles:
     teach: TeachSetup | None = None
     field_ask: FieldAskSetup | None = None
     reset: Resetter | None = None
+    key_downloads: bool = True
 
 
 #: No admins, no payment flow, no laptop flows and no /reprocesar wait: what a caller without config passes.
@@ -372,7 +375,7 @@ async def _store_with_overrides(
     if answered is not None:
         return answered
     if not (edits.fields or edits.errors or overrides):
-        keyed = await _answer_key_text(conn, msg, max_queued_per_sender, timezone)
+        keyed = await _answer_key_text(conn, msg, roles, max_queued_per_sender, timezone)
         if keyed is not None:
             return keyed
     invoice_id = None
@@ -398,9 +401,15 @@ async def _answer_open_question(
 
 
 async def _answer_key_text(
-    conn: AsyncConnection[Any], msg: InboundMessage, max_queued_per_sender: int, timezone: str
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    roles: IntakeRoles,
+    max_queued_per_sender: int,
+    timezone: str,
 ) -> IntakeResult | None:
     """Answer a text that is a document key: BR-K02 for a bad RUC, else start the fetch (R-S8, R-S9).
+
+    Where nothing can be downloaded by key the answer is BR-K07 and nothing changes (E-D660).
 
     Returns None when the text is not wholly a key, so it is handled as before (E-D019).
     """
@@ -410,6 +419,9 @@ async def _answer_key_text(
     if isinstance(key, BadRuc):
         reason = KEY_RUC_CHECK if key.check_digit else KEY_RUC_LENGTH.format(n=key.digits)
         await _add_outbox(conn, msg, RULE_BAD_KEY_RUC, MESSAGES[RULE_BAD_KEY_RUC].format(reason=reason))
+        return IntakeResult(status="stored", invoice_id=None)
+    if not roles.key_downloads:
+        await _add_outbox(conn, msg, RULE_NO_KEY_DOWNLOADS, MESSAGES[RULE_NO_KEY_DOWNLOADS])
         return IntakeResult(status="stored", invoice_id=None)
     fixing = await key_invoice_fixing(conn, msg.profile_id)
     if fixing is not None:

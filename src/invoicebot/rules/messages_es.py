@@ -182,6 +182,7 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-K05": "❗ #{id} · No pude obtener {serie}-{numero} de RUC {ruc}. Intenté:\n{tried}",
     "BR-K06": "✏️ Envíame la clave corregida de #{id}: RUC, serie y número.",
+    "BR-K07": "No puedo descargar un comprobante con su clave. Envíame la foto o el PDF.",
     "BR-F24": "⚠ Perunio: quedan {credits} créditos (aviso bajo {threshold}).",
     "BR-F25": (
         "❗ Perunio sin créditos. Paré las búsquedas por clave hasta que recargues; "
@@ -653,6 +654,7 @@ UNTIL_TODAY = "hoy a las {hhmm}"
 UNTIL_TOMORROW = "mañana a las {hhmm}"
 #: BR-K05's ``{tried}`` bullets (copy pending review, like BR-F07's).
 KEY_NOT_DOWNLOADABLE_LINE = "• Perunio: SUNAT no deja descargar este comprobante"
+KEY_DOWNLOADS_OFF_LINE = "• Perunio: la descarga por clave no está activada"
 KEY_GAVE_UP_LINE = "• Perunio: no respondió hasta {until}"
 KEY_MAY_HAVE_BILLED_LINE = "• Perunio: falló a medio camino; no lo reintento solo para no pagar dos veces"
 KEY_BLOCKED_LINE = "• Perunio: parado; ya avisé al administrador"
