@@ -1,7 +1,7 @@
 """R-A32, R-A33, R-A34: ``bank`` and ``expenses`` set up and switched on from the chat work after the restart.
 
-The app's own module control, seams and module factories run; only Google and the channel's files are
-faked. No real account, RUC or document is used.
+The app's own module control, seam builders and module factories run, put together as the app's startup
+does; Google, the channel's files and the secret store are faked. No real account, RUC or document is used.
 """
 
 import itertools
@@ -32,6 +32,8 @@ from invoicebot.kernel.files import FileText
 from invoicebot.kernel.storage import FileFacts
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.bank.coverage import last_closed
+from invoicebot.modules.bank.names import month_name
 from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.queue.outbox import OutboxSender
 from invoicebot.secrets import SecretStore
@@ -68,12 +70,14 @@ class _Control(app._AppModuleControl):
 
 
 class _Passwords:
-    """The secret store as the PDF unlocker reads it."""
+    """The secret store as the PDF unlocker reads it: it holds ``bank_a`` and nothing else."""
 
-    def scoped(self, _adapter: str, _names: set[str]) -> "_Passwords":
+    def scoped(self, _adapter: str, names: set[str]) -> "_Passwords":
+        assert names <= {"bank_a"}, names
         return self
 
-    def get(self, _name: str) -> str:
+    def get(self, name: str) -> str:
+        assert name == "bank_a", name
         return _PASSWORD
 
 
@@ -87,13 +91,13 @@ class _Bot:
     folders: FakeFolders
     sheet: FakeSheet
     media: FakeMedia
+    http: httpx.AsyncClient
     chat: Chat | None = None
     last: Sequence[OutboundMessage] = ()
 
     async def restart(self) -> None:
         """Build the modules from ``erp.yaml`` and the stored choices."""
         choices = await app._module_choices(self.pool, self.config_dir)
-        http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(500)))
         sunat = catalog_fake_sunat()
         settings = Settings.model_construct(
             config_path=self.config_dir / "config.yaml", data_dir=self.config_dir
@@ -102,7 +106,7 @@ class _Bot:
         def no_tokens(_account: str) -> Any:
             return None
 
-        control = _Control(FastAPI(), self.cfg, settings, sunat, http, no_tokens, ("bank_a",))
+        control = _Control(FastAPI(), self.cfg, settings, sunat, self.http, no_tokens, ("bank_a",))
         bare = ModuleDeps(
             sunat,
             self.cfg.owner.ruc,
@@ -112,12 +116,14 @@ class _Bot:
             control=control,
         )
         erp = app._erp_in_use(self.config_dir, choices)
-        seams = SeamInputs(self.cfg, self.config_dir, http, no_tokens, ("env",), erp)
+        seams = SeamInputs(self.cfg, self.config_dir, self.http, no_tokens, ("env",), erp)
         deps = app._module_deps(bare, seams, cast(SecretStore, _Passwords()))
         if deps.folders is not None:
             deps = replace(deps, folders=self.folders)
         if deps.pdf_unlocker is not None:
-            deps = replace(deps, pdf_unlocker=HelperUnlocker(passwords=(_PASSWORD,)))
+            # The app's own unlocker, with its passwords; only the sandbox around the helper is dropped.
+            unlocker = cast(HelperUnlocker, deps.pdf_unlocker)
+            deps = replace(deps, pdf_unlocker=replace(unlocker, helper_prefix=()))
         if deps.sheets is not None:
             reader = FakeReader({_PROOF: FileText("Monto: S/ 300.00\nFecha: 07/12/2026\nPara: GRIFO SUR")})
             deps = replace(deps, sheets=self.sheet, reader=reader, mail=None)
@@ -187,7 +193,7 @@ class _Bot:
         await self.module_card(module)
         assert self.last[0].rule_id == "AD-611", self.last[0].text
 
-    async def set_up_bank(self) -> None:
+    async def set_up_bank(self, first_month: str = "2026-11") -> None:
         """Do what turn-on step 3 does in the chat."""
         await self.datos("Estados de cuenta", "Cuenta Google", "owner")
         await self.datos("Estados de cuenta", "Carpeta de estados", _FOLDER.format(_ROOT))
@@ -201,7 +207,7 @@ class _Bot:
             "Banco A",
             "Soles",
             "Nombre del mes",
-            "2026-11",
+            first_month,
             "BA",
             "bank_a",
         )
@@ -222,26 +228,32 @@ async def bot(db_pool: Pool, tmp_path: Path) -> AsyncIterator[_Bot]:
     )
     folders = FakeFolders(_ROOT)
     folders.add_top_folder(_INVOICES)
-    bot = _Bot(db_pool, tmp_path, cfg, folders, FakeSheet(), FakeMedia())
-    await bot.restart()
-    yield bot
+    transport = httpx.MockTransport(lambda _: httpx.Response(500))
+    async with httpx.AsyncClient(transport=transport) as http:
+        bot = _Bot(db_pool, tmp_path, cfg, folders, FakeSheet(), FakeMedia(), http)
+        await bot.restart()
+        yield bot
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
         await clear_catalog(conn)
         await conn.execute("DELETE FROM outbox")
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (cfg.owner.profile,))
 
 
 async def test_bank_switched_on_from_the_chat_files_a_statement(bot: _Bot) -> None:
     """R-G33: the account typed in the chat, with its password's name, files its PDF."""
-    await bot.set_up_bank()
+    # The last closed month on the clock the bank reads, so that it is the only one missing.
+    year, month = last_closed(datetime.now(UTC), bot.cfg.owner.timezone)
+    await bot.set_up_bank(f"{year}-{month:02d}")
     await bot.say("/admin")
     await bot.press("Estados de cuenta")
 
-    pdf = statement_pdf(month_lines_of("1234", "SOLES", "NOVIEMBRE", 2026), password=_PASSWORD)
+    lines = month_lines_of("1234", "SOLES", month_name(month).upper(), year)
+    pdf = statement_pdf(lines, password=_PASSWORD)
     [answer] = await bot.send_file("application/pdf", pdf)
 
     assert answer.rule_id == "BA-011"
-    assert "2026-11_BA-PEN_PEN_1234.pdf" in answer.text
+    assert f"{year}-{month:02d}_BA-PEN_PEN_1234.pdf" in answer.text
 
 
 async def test_expenses_switched_on_after_bank_writes_the_book_row(bot: _Bot) -> None:
