@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -21,6 +22,13 @@ from integration.sales_chat import sales_chat
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_quotes(db_pool: Pool) -> None:
+    """R-Q21: the home counts what is owed, so no quote of an earlier test on this worker may be left."""
+    async with db_pool.connection() as conn:
+        await conn.execute("TRUNCATE sales_quotes CASCADE")
 
 
 def _titles(replies: Replies) -> list[str]:
