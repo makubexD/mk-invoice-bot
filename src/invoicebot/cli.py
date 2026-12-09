@@ -124,7 +124,6 @@ from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
-from invoicebot.modules.receipts.settings import ReceiptSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
@@ -1106,9 +1105,6 @@ def _erp_google_scopes(config_dir: Path, choices: Sequence[StoredSetting] = ()) 
         expenses = ExpenseSettings.from_erp(erp)
         needs[expenses.account] = [DRIVE_SCOPE, SHEETS_SCOPE]
         needs.setdefault(expenses.mailbox_account, []).append(GMAIL_READ_SCOPE)
-    if "receipts" in erp.enabled and _complete(ReceiptSettings, erp):
-        scopes = needs.setdefault(ReceiptSettings.from_erp(erp).account, [])
-        scopes.extend(scope for scope in (DRIVE_SCOPE, SHEETS_SCOPE) if scope not in scopes)
     bank = drive_account(erp)
     if bank is not None and DRIVE_SCOPE not in needs.setdefault(bank, []):
         needs[bank].append(DRIVE_SCOPE)
@@ -1123,7 +1119,7 @@ def _erp_google_scopes(config_dir: Path, choices: Sequence[StoredSetting] = ()) 
     return needs
 
 
-def _complete(model: type[ExpenseSettings] | type[ReceiptSettings], erp: ErpConfig) -> bool:
+def _complete(model: type[ExpenseSettings], erp: ErpConfig) -> bool:
     try:
         model.from_erp(erp)
     except ValueError:

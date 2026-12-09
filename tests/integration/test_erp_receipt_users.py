@@ -1,7 +1,7 @@
 """A database person with ``recibos`` reaches capture, through the Telegram webhook (R-U2, R-U3, R-U7).
 
-The real ``receipts`` module and ``wiring.receipts`` intake, a stub for the module's Drive and Sheets
-checks, real Postgres. ``p-1`` is the database person on Telegram id 7.
+The real ``receipts`` module and ``wiring.receipts`` intake and claim step, with an empty
+stand-in for ``expenses``, on real Postgres. ``p-1`` is the database person on Telegram id 7.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -28,12 +29,18 @@ from fastapi import FastAPI
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.telegram_webhook import TelegramWebhookDeps, make_router
 from invoicebot.app import _for_receipt_users, _ViewSteps
+from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.telegram.client import TelegramClient
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, StoreDirectory
+from invoicebot.erp_seams import release_receipt
 from invoicebot.kernel import store
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import queue_welcome
+from invoicebot.kernel.registry import Module, ModuleContext
+from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.pipeline.extract import ROUTE_STEP
@@ -60,27 +67,8 @@ MEDIA_MAX_BYTES = MediaMaxBytes(image=10 * MEGABYTE, pdf=10 * MEGABYTE, xml=MEGA
 PERSON_ID = "p-1"
 PERSON_TELEGRAM = 7
 SEEDED_AT = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
-RECEIPTS_YAML = """
-enabled: [receipts]
-modules:
-  receipts:
-    account: owner
-    folder_id: "1ExampleReceiptsFolderId000"
-    sheet: { spreadsheet_id: "1ExampleReceiptsSheetId0000", tab: "Recibos" }
-"""
-
-
-class _Google:
-    """The module's Drive and Sheets checks: "Ajustes", and the header look before a receipt's row."""
-
-    async def is_empty(self, spreadsheet_id: str, tab: str) -> bool:
-        return False  # the tab already has its header
-
-    async def look(self, file_id: str) -> None:
-        raise AssertionError(file_id)
-
-    async def tabs(self, spreadsheet_id: str) -> list[str]:
-        raise AssertionError(spreadsheet_id)
+#: The module asks only that ``expenses`` is listed; its own settings are not this test's.
+RECEIPTS_YAML = "enabled: [expenses, receipts]\n"
 
 
 @dataclass
@@ -140,7 +128,7 @@ def _config(owner_telegram: int) -> Config:
 
 async def _clean(pool: Pool) -> None:
     async with pool.connection() as conn:
-        for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
+        for table in ("receipts_claims", "outbox", "k_grants", "k_audit", "k_focus", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
         for table in ("jobs", "files", "events", "fetch_attempts", "pending_actions"):
             await conn.execute(
@@ -157,6 +145,23 @@ async def _bot_api(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"ok": True, "result": True})
 
 
+async def _unused(ctx: ModuleContext, msg: InboundMessage) -> None:
+    raise AssertionError(msg.profile_id)
+
+
+def _no_expenses(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+    """What ``receipts`` needs of ``expenses`` here: that it is on."""
+    return Module(
+        name="expenses",
+        area="gastos",
+        title="Gastos",
+        commands=(),
+        button_prefix="gx_",
+        handle=_unused,
+        catalog=Catalog("GX", {}),
+    )
+
+
 async def _build(pool: Pool, tmp_path: Path, erp_yaml: str, area: str | None) -> AsyncIterator[_App]:
     await _clean(pool)
     async with pool.connection() as conn:
@@ -170,11 +175,12 @@ async def _build(pool: Pool, tmp_path: Path, erp_yaml: str, area: str | None) ->
     deps = ModuleDeps(
         sunat=None,  # type: ignore[arg-type]  # no module here asks SUNAT
         company_ruc=cfg.owner.ruc,
-        receipt_folders=_Google(),  # type: ignore[arg-type]  # the two checks the settings call
-        receipt_sheets=_Google(),  # type: ignore[arg-type]
+        data_dir=tmp_path,
+        receipt_release=release_receipt,
         receipt_intake=partial(receipts.intake, cfg),
     )
-    erp = await erp_wiring(pool, tmp_path, cfg, AVAILABLE, code_key=CODE_KEY, deps=deps)
+    available = {**AVAILABLE, "expenses": _no_expenses}
+    erp = await erp_wiring(pool, tmp_path, cfg, available, code_key=CODE_KEY, deps=deps)
     assert erp is not None
     settings = IntakeSettings(
         max_queued_per_sender=10, media_max_bytes=MEDIA_MAX_BYTES, timezone="America/Lima", roles=NO_ROLES
@@ -263,46 +269,10 @@ async def test_with_the_module_off_a_receipt_user_is_told(db_pool: Pool, tmp_pat
 PARSING_RULES = Path(__file__).resolve().parents[2] / "config" / "parsing_rules.yaml"
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 ISSUER_RUC = "20000000001"
-SHEET = "/v4/spreadsheets/1ExampleReceiptsSheetId0000"
-FOLDER = "Ana Ejemplo (p-1)"
 
 
-class _Tokens:
-    async def token(self) -> str:
-        return "synthetic-bearer-value"
-
-
-class _Backend:
-    """Drive and Sheets over ``httpx.MockTransport``: the folders made and the rows appended."""
-
-    def __init__(self) -> None:
-        self.requests = 0
-        self.folders: list[str] = []
-        self.rows: list[list[str]] = []
-
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        self.requests += 1
-        path = request.url.path
-        if path == "/drive/v3/files" and request.method == "GET":
-            return httpx.Response(200, json={"files": []})
-        if path == "/drive/v3/files":
-            self.folders.append(json.loads(request.content)["name"])
-            return httpx.Response(200, json={"id": f"folder_{len(self.folders):012d}"})
-        if path == "/upload/drive/v3/files":
-            link = "https://drive.google.com/file/d/file_1/view"
-            return httpx.Response(200, json={"id": "file_000000000001", "webViewLink": link})
-        return self._sheets(request, path)
-
-    def _sheets(self, request: httpx.Request, path: str) -> httpx.Response:
-        if path == SHEET:
-            return httpx.Response(200, json={"sheets": [{"properties": {"sheetId": 1, "title": "Recibos"}}]})
-        if "/values/" not in path:
-            return httpx.Response(404)
-        if request.method == "GET":
-            return httpx.Response(200, json={"values": [["Clave"], *self.rows]})
-        self.rows.append(json.loads(request.content)["values"][0])
-        row = len(self.rows) + 1
-        return httpx.Response(200, json={"updates": {"updatedRange": f"Recibos!A{row}:L{row}"}})
+def _offline(request: httpx.Request) -> httpx.Response:
+    raise AssertionError(f"nothing is filed, yet {request.url.host} was called")
 
 
 async def _read_receipt(app: _App, tmp_path: Path, buyer: str) -> int:
@@ -358,47 +328,105 @@ def _handlers(app: _App, tmp_path: Path, http: httpx.AsyncClient, ran: list[int]
         http,
         None,
         {},
-        {"owner": _Tokens()},
     )
     base = dict.fromkeys((EXTRACT_STEP, ROUTE_STEP, VALIDATE_STEP, FETCH_STEP, DELIVER_STEP), owners)
     return _for_receipt_users(app.erp, app.cfg, steps, base)
 
 
-async def test_receipt_of_a_database_person_is_filed_in_their_folder_and_row(
-    app: _App, tmp_path: Path
-) -> None:
-    """R-U4, R-U5: read, routed, filed under their folder and written with their name."""
-    google, ran = _Backend(), []
+async def _to_filing(app: _App, handlers: dict[str, Handler], invoice_id: int) -> None:
+    for step in (EXTRACT_STEP, ROUTE_STEP, VALIDATE_STEP, FETCH_STEP):
+        await _run(app, handlers, invoice_id, step)
+
+
+async def _claims(app: _App) -> list[tuple[Any, ...]]:
+    async with app.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT sender, ruc, tipo, serie, numero, total, currency, sha256, file_name, seen_in_capture"
+            " FROM receipts_claims"
+        )
+        return await cur.fetchall()
+
+
+async def test_receipt_of_a_database_person_becomes_a_claim(app: _App, tmp_path: Path) -> None:
+    """R-U9: the document is kept as a claim, capture's invoice is done and nothing is filed."""
+    ran: list[int] = []
+    invoice_id = await _read_receipt(app, tmp_path, app.cfg.owner.ruc)
+    digest = hashlib.sha256((tmp_path / "receipt.png").read_bytes()).hexdigest()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_offline)) as http:
+        handlers = _handlers(app, tmp_path, http, ran)
+        await _to_filing(app, handlers, invoice_id)
+        state, _ = await _run(app, handlers, invoice_id, DELIVER_STEP)
+        again, _ = await _run(app, handlers, invoice_id, DELIVER_STEP)
+
+    assert (state, again, ran) == ("DONE", "DONE", [])
+    kept = f"{invoice_id}.png"
+    assert await _claims(app) == [
+        (PERSON_ID, ISSUER_RUC, "01", "F001", "91001", Decimal("49.90"), "PEN", digest, kept, False)
+    ]
+    assert (tmp_path / "receipts" / kept).is_file()
+    assert not (tmp_path / "receipt.png").exists()
+
+
+async def test_claim_of_a_document_another_person_holds_is_flagged(app: _App, tmp_path: Path) -> None:
+    """R-U17: another profile's capture invoice of the same document."""
+    invoice_id = await _read_receipt(app, tmp_path, app.cfg.owner.ruc)
+    async with app.pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO invoices (profile_id, origin_channel, state, ruc_emisor, tipo, serie, numero)"
+            " VALUES (%s, 'telegram', 'DONE', %s, '01', 'F001', '91001') RETURNING id",
+            (app.cfg.owner.profile, int(ISSUER_RUC)),
+        )
+        other = await cur.fetchone()
+    assert other is not None
+
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_offline)) as http:
+            handlers = _handlers(app, tmp_path, http, [])
+            await _to_filing(app, handlers, invoice_id)
+            await _run(app, handlers, invoice_id, DELIVER_STEP)
+    finally:
+        async with app.pool.connection() as conn:
+            await conn.execute("DELETE FROM invoices WHERE id = %s", (other[0],))
+
+    assert [claim[-1] for claim in await _claims(app)] == [True]
+
+
+async def test_filing_job_of_a_cancelled_invoice_claims_nothing(app: _App, tmp_path: Path) -> None:
+    """R-U9: a stale job does nothing."""
     invoice_id = await _read_receipt(app, tmp_path, app.cfg.owner.ruc)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(google.handler)) as http:
-        handlers = _handlers(app, tmp_path, http, ran)
-        for step in (EXTRACT_STEP, ROUTE_STEP, VALIDATE_STEP, FETCH_STEP, DELIVER_STEP):
-            state, _ = await _run(app, handlers, invoice_id, step)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_offline)) as http:
+        handlers = _handlers(app, tmp_path, http, [])
+        await _to_filing(app, handlers, invoice_id)
+        async with app.pool.connection() as conn:
+            await conn.execute("UPDATE invoices SET state = 'CANCELLED' WHERE id = %s", (invoice_id,))
+        state, _ = await _run(app, handlers, invoice_id, DELIVER_STEP)
 
-    assert state == "DONE"
-    assert google.folders[0] == FOLDER
-    assert google.rows[0][1] == FOLDER  # after the key column comes "Persona"
-    assert ran == []
+    assert state == "CANCELLED"
+    assert await _claims(app) == []
+    assert not (tmp_path / "receipts").exists()
 
 
 async def test_receipt_to_another_buyer_is_refused(app: _App, tmp_path: Path) -> None:
-    """R-U4: only the company's RUC is accepted; nothing is filed."""
-    google, ran = _Backend(), []
+    """R-U4: only the company's RUC is accepted; nothing is claimed."""
+    ran: list[int] = []
     invoice_id = await _read_receipt(app, tmp_path, app.cfg.work.ruc)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(google.handler)) as http:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_offline)) as http:
         handlers = _handlers(app, tmp_path, http, ran)
         await _run(app, handlers, invoice_id, EXTRACT_STEP)
         state, _ = await _run(app, handlers, invoice_id, ROUTE_STEP)
 
-    assert state == "CANCELLED"
-    assert google.requests == 0
-    assert ran == []
+    assert (state, ran) == ("CANCELLED", [])
+    assert await _claims(app) == []
 
 
-async def test_job_of_a_config_profile_reaches_the_owners_handler(app: _App, tmp_path: Path) -> None:
-    """R-U4: everyone else's jobs run as before."""
+@pytest.mark.parametrize("step", [ROUTE_STEP, DELIVER_STEP])
+async def test_job_of_a_config_profile_reaches_the_owners_handler(
+    app: _App, tmp_path: Path, step: str
+) -> None:
+    """R-U4: everyone else's jobs run as before, filing included."""
     ran: list[int] = []
     async with app.pool.connection() as conn:
         cur = await conn.execute(
@@ -411,7 +439,7 @@ async def test_job_of_a_config_profile_reaches_the_owners_handler(app: _App, tmp
 
     async with httpx.AsyncClient() as http:
         handlers = _handlers(app, tmp_path, http, ran)
-        await handlers[ROUTE_STEP](Job(1, int(row[0]), ROUTE_STEP, 0, 0, datetime.now(UTC)))
+        await handlers[step](Job(1, int(row[0]), step, 0, 0, datetime.now(UTC)))
 
     assert ran == [int(row[0])]
 
@@ -437,3 +465,59 @@ async def test_job_of_a_person_no_longer_known_reaches_the_owners_handler(app: _
         await handlers[ROUTE_STEP](Job(1, invoice_id, ROUTE_STEP, 0, 0, datetime.now(UTC)))
 
     assert ran == [invoice_id]
+
+
+async def test_claim_flags_what_the_sender_typed_and_sunat_did_not_confirm(app: _App, tmp_path: Path) -> None:
+    """E-D501: a hand-typed total and a document SUNAT does not know are recorded on the claim."""
+    invoice_id = await _read_receipt(app, tmp_path, app.cfg.owner.ruc)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_offline)) as http:
+        handlers = _handlers(app, tmp_path, http, [])
+        await _to_filing(app, handlers, invoice_id)
+        async with app.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE invoices SET sunat_status_json = '{\"estado_cp\": 0}',"
+                " fields_json = jsonb_set(fields_json, '{fields,total,source}', '\"user\"')"
+                " WHERE id = %s",
+                (invoice_id,),
+            )
+        await _run(app, handlers, invoice_id, DELIVER_STEP)
+
+    async with app.pool.connection() as conn:
+        cur = await conn.execute("SELECT typed_by_sender, sunat_unconfirmed FROM receipts_claims")
+        assert await cur.fetchall() == [(True, True)]
+
+
+async def test_release_of_a_rejected_claim_cancels_captures_invoice(app: _App, tmp_path: Path) -> None:
+    """E-D495: the real release leaves the invoice cancelled, so the document can be sent again."""
+    invoice_id = await _read_receipt(app, tmp_path, app.cfg.owner.ruc)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_offline)) as http:
+        handlers = _handlers(app, tmp_path, http, [])
+        await _to_filing(app, handlers, invoice_id)
+        await _run(app, handlers, invoice_id, DELIVER_STEP)
+
+    async with app.pool.connection() as conn:
+        await release_receipt(conn, invoice_id)
+        cur = await conn.execute("SELECT state FROM invoices WHERE id = %s", (invoice_id,))
+        assert await cur.fetchall() == [("CANCELLED",)]
+
+
+async def test_claim_in_another_currency_is_not_taken_as_soles(app: _App, tmp_path: Path) -> None:
+    """R-U9: an XML in a currency no claim can hold fails the filing and records nothing."""
+    invoice_id = await _read_receipt(app, tmp_path, app.cfg.owner.ruc)
+    xml = tmp_path / "receipt.xml"
+    xml.write_bytes(
+        b'<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"'
+        b' xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">'
+        b"<cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode></Invoice>"
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_offline)) as http:
+        handlers = _handlers(app, tmp_path, http, [])
+        await _to_filing(app, handlers, invoice_id)
+        async with app.pool.connection() as conn:
+            await add_file(conn, invoice_id, FileRecord("xml", str(xml), "ref-xml", "digest-xml", 1))
+        with pytest.raises(ValueError, match="currency"):
+            await _run(app, handlers, invoice_id, DELIVER_STEP)
+
+    assert await _claims(app) == []

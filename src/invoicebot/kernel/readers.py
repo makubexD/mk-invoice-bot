@@ -26,6 +26,7 @@ _AREAS_BY_PREFIX: Final = {
     "CP-": "compras",
     "EM-": "embarques",
     "GA-": "gastos",
+    "RC-": "recibos",
     "RS-": "admin",
     "VE-": "ventas",
 }
@@ -36,6 +37,7 @@ _AREAS_BY_BUTTON: Final = {
     "com_": "compras",
     "emb_": "embarques",
     "gas_": "gastos",
+    "rc_": "recibos",
     "res_": "admin",
     "ven_": "ventas",
 }

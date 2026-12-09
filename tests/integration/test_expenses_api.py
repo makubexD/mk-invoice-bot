@@ -345,3 +345,43 @@ async def test_file_document_twice_under_one_label_keeps_both_files(
         )  # fmt: skip
         saved.append(document.file_name)
     assert len(set(saved)) == 2
+
+
+_INVOICE = ("factura", "F001-9", Decimal("100.00"), "PEN")
+
+
+async def _with_invoice(conn: Conn, env: ExpensesEnv) -> api.Expense:
+    expense = await _create(conn, env)
+    await api.file_document(
+        conn, GASTOS, env, person="ana", expense_id=expense.id, kind="invoice", label=None,
+        data=b"%PDF", ext="pdf", mime="application/pdf", invoice=_INVOICE, now=NOW,
+    )  # fmt: skip
+    return expense
+
+
+async def _pay(conn: Conn, env: ExpensesEnv, expense_id: int, amount: str) -> None:
+    payment = NewPayment(Decimal(amount), "PEN", date(2026, 11, 14), ACCOUNT, "jpg")
+    await api.add_payment(
+        conn, GASTOS, env, person="ana", expense_id=expense_id, payment=payment, proof=b"p", now=NOW
+    )
+
+
+async def test_an_invoice_number_is_filed_only_while_its_expense_lives(conn: Conn, env: ExpensesEnv) -> None:
+    """R-G40: the vendor's number counts until its expense is annulled."""
+    expense = await _with_invoice(conn, env)
+    assert await api.invoice_filed(conn, expense.party_id, "F001-9")
+    assert not await api.invoice_filed(conn, expense.party_id, "F001-8")
+
+    await changes.cancel(conn, expense.id, actor="ana", now=NOW)
+    assert not await api.invoice_filed(conn, expense.party_id, "F001-9")
+    assert await api.repayment(conn, expense.id) == "cancelled"
+
+
+async def test_repayment_is_done_when_the_payments_reach_the_total(conn: Conn, env: ExpensesEnv) -> None:
+    """R-G40: none and part are open; the whole total is paid."""
+    expense = await _with_invoice(conn, env)
+    assert await api.repayment(conn, expense.id) == "open"
+    await _pay(conn, env, expense.id, "60.00")
+    assert await api.repayment(conn, expense.id) == "open"
+    await _pay(conn, env, expense.id, "40.00")
+    assert await api.repayment(conn, expense.id) == "paid"

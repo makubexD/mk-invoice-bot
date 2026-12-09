@@ -37,39 +37,53 @@ def _registry(cfg: Config, tmp_path: Path, document: dict[str, Any]) -> Registry
         media=MediaSlot(),
         data_dir=tmp_path,
         company_mail=seam,
-        receipt_folders=seam,
-        receipt_sheets=seam,
         pdf_unlocker=seam,
+        receipt_release=seam,
     )
     built = erp_registry(tmp_path, cfg, AVAILABLE, deps=deps)
     assert built is not None
     return built[0]
 
 
+_SHEET = {"spreadsheet_id": "a" * 20, "tab": "R"}
+_EXPENSES = {
+    "account": "owner",
+    "mailbox_account": "owner",
+    "facturas_folder_id": "example-folder-id",
+    "book": _SHEET,
+}
+
+
 @pytest.mark.parametrize(
     ("section", "problem"),
     [
-        (None, ModuleProblem("missing", ("modules.receipts",))),
-        (
-            {"account": "owner", "folder_id": "example-folder-id"},
-            ModuleProblem("missing", ("modules.receipts.sheet",)),
-        ),
+        (None, ModuleProblem("missing", ("modules.expenses",))),
+        (_EXPENSES, ModuleProblem("missing", ("modules.expenses.accountants_copy",))),
         (
             {
-                "account": "owner",
-                "folder_id": "https://example.com/x",
-                "sheet": {"spreadsheet_id": "a" * 20, "tab": "R"},
+                **_EXPENSES,
+                "facturas_folder_id": "https://example.com/x",
+                "accountants_copy": {"spreadsheet_id": "b" * 20, "tab": "R"},
             },
-            ModuleProblem("invalid", ("modules.receipts.folder_id",)),
+            ModuleProblem("invalid", ("modules.expenses.facturas_folder_id",)),
         ),
         (
             {"nope": 1},
             ModuleProblem(
                 "missing",
-                ("modules.receipts.account", "modules.receipts.folder_id", "modules.receipts.sheet"),
+                tuple(
+                    f"modules.expenses.{key}"
+                    for key in (
+                        "facturas_folder_id",
+                        "book",
+                        "account",
+                        "mailbox_account",
+                        "accountants_copy",
+                    )
+                ),
             ),
         ),
-        ("a text", ModuleProblem("invalid", ("modules.receipts",))),
+        ("a text", ModuleProblem("invalid", ("modules.expenses",))),
     ],
     ids=["no-section", "half", "pasted-link", "unknown-key", "not-a-mapping"],
 )
@@ -77,12 +91,19 @@ def test_a_bad_section_leaves_only_its_module_off(
     cfg: Config, tmp_path: Path, section: Any, problem: ModuleProblem
 ) -> None:
     """R-A29 the others start, and the reason names keys."""
-    modules = {} if section is None else {"receipts": section}
-    registry = _registry(cfg, tmp_path, {"enabled": ["admin", "receipts", "catalog"], "modules": modules})
+    modules = {} if section is None else {"expenses": section}
+    registry = _registry(cfg, tmp_path, {"enabled": ["admin", "expenses", "catalog"], "modules": modules})
 
     assert registry.has("admin")
     assert registry.has("catalog")
-    assert registry.off == {"receipts": problem}
+    assert registry.off == {"expenses": problem}
+
+
+def test_receipts_without_expenses_says_what_it_needs(cfg: Config, tmp_path: Path) -> None:
+    """R-U2 the admin is told to turn Gastos on."""
+    registry = _registry(cfg, tmp_path, {"enabled": ["admin", "receipts"]})
+
+    assert registry.off == {"receipts": ModuleProblem("needs", ("expenses",))}
 
 
 def test_an_unknown_module_name_is_left_out(cfg: Config, tmp_path: Path) -> None:

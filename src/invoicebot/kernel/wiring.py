@@ -115,9 +115,8 @@ class ModuleDeps:
     mail_sender: MailSenderSlot = field(default_factory=MailSenderSlot)
     pdf_unlocker: PdfUnlocker | None = None
     invoices: InvoiceRegistrar | None = None
-    #: Drive and Sheets of the account that files receipts, which may not be the ERP's (R-U2).
-    receipt_folders: Folders | None = None
-    receipt_sheets: SheetValues | None = None
+    #: Cancels the capture invoice behind a rejected claim, so it can be sent again (E-D495).
+    receipt_release: Callable[[AsyncConnection[Any], int], Awaitable[None]] | None = None
     #: Not a module's need but the kernel's: capture for receipt users, from outside the ERP (R-U3).
     receipt_intake: ReceiptIntakeFactory | None = None
     #: The stored settings read at startup; the admin's module choices are among them (E-D520).

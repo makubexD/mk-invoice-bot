@@ -17,6 +17,7 @@ from invoicebot.config.loader import load_config
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.module_setup import apply, effective_erp_config
+from invoicebot.kernel.registry import ModuleProblem
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.modules import AVAILABLE
 from invoicebot.settings import Settings
@@ -123,10 +124,32 @@ def test_a_switched_on_module_never_stops_the_others(tmp_path: Path, module: str
     assert set(off) <= {module}
 
 
+def test_receipts_runs_on_top_of_expenses_and_says_when_it_cannot(tmp_path: Path) -> None:
+    """R-U2, R-A32: the check behind "Encender" and "Apagar" builds receipts as startup does."""
+    sheet = "{spreadsheet_id: aaaaaaaaaaaaaaaaaaaa, tab: R}"
+    (tmp_path / "erp.yaml").write_text(
+        "enabled: [admin, expenses, receipts]\n"
+        "modules:\n"
+        "  expenses:\n"
+        "    account: owner\n"
+        "    mailbox_account: owner\n"
+        "    facturas_folder_id: example-folder-id\n"
+        f"    book: {sheet}\n"
+        "    accountants_copy: {spreadsheet_id: bbbbbbbbbbbbbbbbbbbb, tab: R}\n",
+        encoding="utf-8",
+    )
+    control = _control(tmp_path)
+
+    assert control.would_be_off([]) == {}
+    assert control.would_be_off(_rows(("switch/expenses", False))) == {
+        "receipts": ModuleProblem("needs", ("expenses",))
+    }
+
+
 def test_sign_in_covers_a_module_that_is_still_half_filled(tmp_path: Path) -> None:
     """R-A33: the account saved from /admin can be signed in before its module is on."""
-    (tmp_path / "erp.yaml").write_text("enabled: [admin, receipts]\n", encoding="utf-8")
-    rows = _rows(("setup/modules.receipts.account", "box"))
+    (tmp_path / "erp.yaml").write_text("enabled: [admin, expenses]\n", encoding="utf-8")
+    rows = _rows(("setup/modules.expenses.account", "box"))
 
     assert cli._erp_google_scopes(tmp_path, rows) == {"box": [DRIVE_SCOPE, SHEETS_SCOPE]}
 

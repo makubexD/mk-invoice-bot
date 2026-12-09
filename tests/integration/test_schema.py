@@ -49,6 +49,7 @@ EXPECTED_TABLES = {
     "expenses_expenses",
     "expenses_months",
     "expenses_payments",
+    "receipts_claims",
     "k_audit",
     "k_focus",
     "k_grants",

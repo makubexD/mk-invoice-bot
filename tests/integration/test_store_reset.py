@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.store import reset as store_reset
-from invoicebot.store.forget import PURGED_TABLES
+from invoicebot.store.forget import DETACHED_TABLES, NULLED_TABLES, PURGED_TABLES
 from invoicebot.store.reset import ResetBusy, count, wipe
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -259,14 +259,14 @@ async def test_wipe_with_a_leased_job_raises_busy_and_deletes_nothing(
 async def test_every_invoice_id_table_is_wiped_or_detached(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D229: a table with an invoice_id column is wiped by wipe or is portal_probes (drift guard)."""
+    """D229: a table with an invoice_id column is wiped or detached by wipe (drift guard)."""
     async with db_pool.connection() as conn:
         cur = await conn.execute(
             "SELECT table_name FROM information_schema.columns "
             "WHERE table_schema = 'public' AND column_name = 'invoice_id'"
         )
         tables = {row[0] for row in await cur.fetchall()}
-    assert tables <= {*PURGED_TABLES, "portal_probes"}
+    assert tables <= {*PURGED_TABLES, *NULLED_TABLES, *DETACHED_TABLES}
 
 
 async def test_wipe_keeps_a_message_with_no_invoice(

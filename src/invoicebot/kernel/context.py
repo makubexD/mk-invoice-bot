@@ -15,6 +15,7 @@ from invoicebot.channels.base import (
     TEXT_MAX_CHARS,
     Button,
     ChannelName,
+    Document,
     InboundMessage,
     SenderRole,
 )
@@ -42,7 +43,7 @@ from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE, RECEIPTS_HELP, RECEIPTS_OFF
-from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.pipeline.outgoing import Addressee, queue_document, queue_message
 
 DEFAULT_CHANNEL: ChannelName = "telegram"
 
@@ -214,6 +215,14 @@ class KernelContext:
         body = fit(self._headed(text_id, record, values), buttons)
         await queue_message(self.conn, to, body, rule_id=text_id, buttons=buttons)
 
+    async def send_file(self, profile_id: str, text_id: str, document: Document, **values: object) -> None:
+        """Queue ``document``, captioned with the headed catalog text, to ``profile_id`` (R-U11, R-U19)."""
+        to = Addressee(self.services.recipient_channel(profile_id), profile_id)
+        caption = self._headed(text_id, None, values)[
+            :INTERACTIVE_BODY_MAX_CHARS
+        ]  # both channels cap a caption at 1024
+        await queue_document(self.conn, to, document, caption=caption, rule_id=text_id)
+
     async def capture_button(self, msg: InboundMessage) -> Button | None:
         """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""
         if not msg.attachments or self.focus is None or self.services.db_senders.is_db(self.person):
@@ -323,14 +332,16 @@ class KernelContext:
 async def queue_welcome(
     conn: AsyncConnection[Any], to: Addressee, name: str, areas: frozenset[str], registry: Registry
 ) -> None:
-    """Greet a new person: ``K-007`` with their commands, else ``K-018`` for a receipt user (R-U8).
+    """Greet a new person: ``K-018`` for a receipt user, else ``K-007`` with their commands (R-U8).
 
     ``K-019`` replaces ``K-018`` while receipts are off (R-U2).
 
-    ``K-008`` is for areas that have neither.
+    A receipt user with another module's commands too gets ``K-007``. ``K-008`` is for areas that
+    have neither.
     """
-    entries = module_entries(registry, areas_for("sender", areas))
-    if entries:
+    held = areas_for("sender", areas)
+    entries = module_entries(registry, held)
+    if entries and (RECEIPTS_AREA not in areas or module_entries(registry, held - {RECEIPTS_AREA})):
         rule_id = "K-007"
         text = registry.texts[rule_id].format(
             name=name, commands=", ".join("/" + command for command, _ in entries)

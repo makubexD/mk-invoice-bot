@@ -122,7 +122,6 @@ def _account_problems(erp: ErpConfig, config: Path) -> dict[str, str]:
         ("modules.expenses", {"expenses"}, expenses.get("account")),
         ("modules.expenses", {"expenses"}, expenses.get("mailbox_account")),
         ("modules.expenses", set(DRIVE_ACCOUNT_USERS), erp.drive_account),
-        ("modules.receipts", {"receipts"}, erp.modules.get("receipts", {}).get("account")),
         ("mail", {"sales", "purchases"}, None if erp.mail is None else erp.mail.account),
     ]
     return {
