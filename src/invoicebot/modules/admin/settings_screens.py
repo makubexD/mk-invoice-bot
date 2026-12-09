@@ -33,6 +33,7 @@ from invoicebot.kernel.live_settings import (
     Setting,
     SettingKind,
     SheetKind,
+    StatusKind,
     TextKind,
     TimeKind,
 )
@@ -87,7 +88,10 @@ def _sheet(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noq
     return tab, f"{tab}\n{spreadsheet_url(value['spreadsheet_id'])}"
 
 
-def _plain(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
+def _plain(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:
+    if value == "" and isinstance(kind, TextKind) and kind.falta_if_empty:
+        word = ctx.texts[texts.VALUE_MISSING]
+        return word, word
     return str(value), str(value)
 
 
@@ -108,6 +112,11 @@ def _choice(ctx: ModuleContext, kind: ChoiceKind, value: Any) -> tuple[str, str]
 def _count(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
     count = str(len(value)) if value else ctx.texts["AD-509"]
     return count, count
+
+
+def _status(ctx: ModuleContext, kind: StatusKind, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
+    word = ctx.texts[texts.VALUE_SET if kind.put() else texts.VALUE_MISSING]
+    return word, word
 
 
 def _picks(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:
@@ -187,6 +196,7 @@ _SHOWN: dict[type[SettingKind], Callable[[ModuleContext, Any, Any], tuple[str, s
     PicksKind: _picks,
     AccountKind: _account,
     AnexoKind: _anexos,
+    StatusKind: _status,
 }
 
 
@@ -209,6 +219,8 @@ def _change_buttons(ctx: ModuleContext, setting: Setting, value: Any) -> list[Bu
     if isinstance(setting.kind, AccountKind):
         switch = ("off", texts.TURN_OFF) if value["active"] else ("on", texts.TURN_ON)
         return [button("name", texts.ACCOUNT_NAME), button("code", texts.ACCOUNT_CODE), button(*switch)]
+    if isinstance(setting.kind, StatusKind):
+        return []  # read only (E-D610)
     if isinstance(setting.kind, AnexoKind):
         remove = [button("adel", texts.REMOVE)] if value else []
         return [button("anew", texts.ADD), *remove]

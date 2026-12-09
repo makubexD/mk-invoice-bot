@@ -15,7 +15,7 @@ from invoicebot.modules.exports.settings import ExportsSettings, exports_section
 def _section(issuing: object = None) -> LiveSettings:
     modules = {"exports": {} if issuing is None else {"issuing": issuing}}
     erp = ErpConfig.model_validate({"modules": modules})
-    return LiveSettings([_live(erp, MagicMock(), MagicMock())])
+    return LiveSettings([_live(erp, MagicMock(), MagicMock(), frozenset())])
 
 
 def test_no_issuing_key_gives_no_kinds_and_the_test_environment() -> None:

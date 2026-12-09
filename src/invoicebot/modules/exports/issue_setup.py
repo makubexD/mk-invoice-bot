@@ -25,13 +25,19 @@ class SetupItem:
     put: bool
 
 
+def put_names(secrets_held: Collection[str], real_issuer: bool) -> frozenset[str]:
+    """Return the secret names and the issuer item that are "puesto": the items that are not a series."""
+    held = frozenset(name for name in SECRET_NAMES if name in secrets_held)
+    return held | {ISSUER} if real_issuer else held
+
+
 def rows(
     settings: ExportsSettings, secrets_held: Collection[str], real_issuer: bool
 ) -> tuple[SetupItem, ...]:
     """Return every item with whether it is "puesto" (True) or "falta" (False)."""
+    put = put_names(secrets_held, real_issuer)
     series = (SetupItem(field, bool(getattr(settings, field))) for field in SERIES_FIELDS.values())
-    secrets = (SetupItem(name, name in secrets_held) for name in SECRET_NAMES)
-    return (*series, *secrets, SetupItem(ISSUER, real_issuer))
+    return (*series, *(SetupItem(name, name in put) for name in (*SECRET_NAMES, ISSUER)))
 
 
 def missing(

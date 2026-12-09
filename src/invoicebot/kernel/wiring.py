@@ -128,6 +128,8 @@ class ModuleDeps:
     issuer: Issuer | None = None
     #: What stops issuing while a kind is listed: secret names, ``env: production`` or ``issuer`` (R-E40).
     issuing_off: tuple[str, ...] = ()
+    #: The names of the issuer's secrets the encrypted store holds, for /admin's read-only rows (E-D610).
+    secrets_held: frozenset[str] = frozenset()
 
 
 #: Builds the receipt users' intake from the enabled modules and the database people (R-U3).

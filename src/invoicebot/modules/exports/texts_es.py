@@ -323,6 +323,11 @@ EXPORTS = Catalog(
         "EM-559": (
             "Escribe la serie: F y 3 caracteres para factura y nota de crédito, T y 3 números para guía."
         ),
+        "EM-560": "Certificado SUNAT",
+        "EM-561": "Clave certificado",
+        "EM-562": "Usuario SOL",
+        "EM-563": "Clave SOL",
+        "EM-564": "Emisor real",
     },
     kinds={
         **dict.fromkeys(
@@ -438,6 +443,11 @@ EXPORTS = Catalog(
                 "EM-556",
                 "EM-557",
                 "EM-558",
+                "EM-560",
+                "EM-561",
+                "EM-562",
+                "EM-563",
+                "EM-564",
                 "EM-148",
             ),
             LABEL,

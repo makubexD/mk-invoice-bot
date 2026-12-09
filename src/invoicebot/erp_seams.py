@@ -241,6 +241,7 @@ def with_issuer(deps: ModuleDeps, inputs: SeamInputs, secrets_held: Collection[s
     and ``environment: production`` needs ``env: production``. While a kind is listed, what keeps issuing off
     is named in ``issuing_off``: the missing secrets by name (never a value), ``env: production``, ``issuer``.
     """
+    deps = replace(deps, secrets_held=frozenset(secrets_held))  # /admin shows these whatever the key says
     erp = inputs.erp_or_none()
     if erp is None or "exports" not in erp.enabled or "issuing" not in erp.modules.get("exports", {}):
         return deps

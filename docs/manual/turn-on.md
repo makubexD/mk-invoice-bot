@@ -340,7 +340,8 @@ fake, and `production` stays off until the real one is built and its live check 
    admins get one notice naming what is missing (names only, never a value). For a rehearsal against the fake, put four
    made-up values (any text, such as `ensayo`) under those names with `scripts/secrets_edit.py`
    ([accounts](accounts.md), step 1 of its secrets procedure), then restart. Never a real certificate or SOL password
-   until the real issuer exists.
+   until the real issuer exists. "Ajustes" → "Embarques" then shows each secret, and "Emisor real", as "puesto" or
+   "falta" (never the value); "Emisor real" stays "falta" until the real issuer is built.
 3. In /admin, "Ajustes", "Embarques", type the series of each kind: `T` and 3 digits for the guide, `F` and 3
    characters for the invoice and the credit note, each one different. Until they are typed "Emitir" is not offered.
 4. Restart the bot. On a shipment with every value, the admin sees "Emitir" on the guide and invoice screens. In `test`

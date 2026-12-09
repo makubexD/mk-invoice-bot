@@ -369,6 +369,11 @@ anulada.", EM-555 "{doc} ya existe en SUNAT y no puedo saber si es la que envié
 The series settings of E-D610: EM-556 "Serie de la guía", EM-557 "Serie de la factura", EM-558 "Serie nota
 crédito", and their refusal EM-559 "Escribe la serie: F y 3 caracteres para factura y nota de crédito, T y 3 números
 para guía."
+The read-only rows of E-D610, in Ajustes → Embarques, each shown "falta" or "puesto" and never a value: EM-560
+"Certificado SUNAT", EM-561 "Clave certificado", EM-562 "Usuario SOL", EM-563 "Clave SOL" (the four secrets of the
+encrypted store, `sunat_certificate`, `sunat_certificate_password`, `sunat_sol_user`, `sunat_sol_password`) and EM-564
+"Emisor real" (a real issuer exists; until the adapter of step 14 it is always "falta"). The series settings above are
+the other rows.
 
 ### E-mail
 
