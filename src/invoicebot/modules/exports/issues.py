@@ -192,3 +192,20 @@ async def of_operation(conn: Conn, operation_id: int) -> list[Issue]:
     async with conn.cursor(row_factory=class_row(Issue)) as cur:
         await cur.execute("SELECT * FROM exports_issues WHERE operation_id = %s ORDER BY id", (operation_id,))
         return await cur.fetchall()
+
+
+async def close(conn: Conn, issue_id: int, state: Literal["not_sent"], reason: str) -> None:
+    """End an attempt that never left the bot; ``reason`` is kept in ``sunat_text``."""
+    await conn.execute(
+        "UPDATE exports_issues SET state = %s, sunat_text = %s, answered_at = now() WHERE id = %s",
+        (state, reason, issue_id),
+    )
+
+
+async def unclear(conn: Conn, issue_id: int, ticket_id: str, *, duplicate: bool) -> None:
+    """The document may have left: the attempt is ``unclear`` (R-E45)."""
+    await conn.execute(
+        "UPDATE exports_issues SET state = 'unclear', ticket = NULLIF(%s, ''), duplicate = %s, "
+        "unclear_at = now() WHERE id = %s",
+        (ticket_id, duplicate, issue_id),
+    )
