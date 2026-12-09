@@ -155,7 +155,7 @@ async def test_no_address_then_one_added(db_pool: Pool, tmp_path: Path) -> None:
 
 
 async def test_the_creator_goes_in_copy_and_the_admin_hears(db_pool: Pool, tmp_path: Path) -> None:
-    """R-Q14, R-Q56: the creator's own e-mail is copied; ``quote_sent`` when another sent."""
+    """R-Q14, R-Q56: the sender's own e-mail is copied; ``quote_sent`` when another sent."""
     chat, mail, request, _ = await asking(db_pool, tmp_path, sender=SENDER)
     async with db_pool.connection() as conn:
         await conn.execute(

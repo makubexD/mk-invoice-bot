@@ -248,7 +248,7 @@ async def _send_mail(
     # Every mail carrying the documents shares one record, so two of them never leave at once.
     kind = "documents" if ready.letter.documents else ready.kind
     record = mail_out.record_of(operation.id, kind, ready.letter.documents)
-    await sender.send(task, ids.NAME, record, draft, person, creator="")
+    await sender.send(task, ids.NAME, record, draft, person)
 
 
 async def _attachment(seams: Seams, filed: letters.Attached) -> MediaFile:

@@ -32,7 +32,7 @@ class Rig:
         self.watch = MailWatch(self.mail, self.sender, "company", {"sales": self.task}, handlers)
 
     async def send(self) -> str:
-        send_id = await self.sender.send(self.task, "sales", "C-1", DRAFT, SELLER, SELLER)
+        send_id = await self.sender.send(self.task, "sales", "C-1", DRAFT, SELLER)
         assert send_id is not None
         return send_id
 

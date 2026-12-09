@@ -226,7 +226,7 @@ async def test_send_slow_first_job_and_second_press_send_one_mail(desk: Desk) ->
 
 
 async def test_send_by_the_admin_copies_the_creator_and_tells_the_creator_nothing(desk: Desk) -> None:
-    """R-Q14, R-Q4: the creator is in cc; an admin who sends gets no ``quote_sent`` of their own."""
+    """R-Q14, R-Q4: the sender is in cc; an admin who sends gets no ``quote_sent`` of their own."""
     await desk.sql("UPDATE k_people SET email = 'duena@example.com' WHERE profile_id = %s", OWNER)
 
     replies = await desk.press()

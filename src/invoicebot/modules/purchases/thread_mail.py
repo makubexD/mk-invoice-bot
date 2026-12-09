@@ -137,8 +137,7 @@ async def post(ctx: ModuleContext, seams: Seams, thread: Thread, kind: str, draf
     # Looked at first: the insert alone would wait for the kernel's transaction that is closing the
     # earlier mail, which waits for the request's lock held here.
     if not await is_sending(ctx.conn, ids.NAME, record):
-        creator = thread.request.created_by
-        leave = await _sender(seams).queue(ctx.conn, ids.NAME, record, draft, ctx.person, creator)
+        leave = await _sender(seams).queue(ctx.conn, ids.NAME, record, draft, ctx.person)
     if leave is None:
         await ctx.reply("CP-191", record=thread.heading)
         return False
@@ -151,14 +150,13 @@ async def hand_over(
     seams: Seams,
     record: str,
     draft: MailDraft,
-    people: tuple[str, str],
+    person: str,
     heading: str,
 ) -> None:
-    """Give the mail to the kernel; ``people`` are who pressed and the request's creator."""
+    """Give the mail to the kernel; ``person`` is who pressed."""
     sender = _sender(seams)
-    person, creator = people
     async with asyncio.timeout(_JOB_SECONDS):
-        if await sender.send(task, ids.NAME, record, draft, person, creator) is None:
+        if await sender.send(task, ids.NAME, record, draft, person) is None:
             async with task.transaction() as conn:
                 await task.notify(conn, person, "CP-191", record=heading)
 
