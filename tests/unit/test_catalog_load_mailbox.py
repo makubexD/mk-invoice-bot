@@ -56,6 +56,32 @@ FORGED_HEADERS = {
         {"name": "Authentication-Results", "value": "mx.google.com; dmarc=pass header.from=otro.example"},
         {"name": "From", "value": "ventas@proveedor.example"},
     ],
+    "dmarc fail": [
+        {
+            "name": "Authentication-Results",
+            "value": "mx.google.com; dmarc=fail header.from=proveedor.example",
+        },
+        {"name": "From", "value": "ventas@proveedor.example"},
+    ],
+    "forged verdict below Gmail's": [
+        {
+            "name": "Authentication-Results",
+            "value": "mx.google.com; dmarc=none header.from=proveedor.example",
+        },
+        {
+            "name": "Authentication-Results",
+            "value": "mx.google.com; dmarc=pass header.from=proveedor.example",
+        },
+        {"name": "From", "value": "ventas@proveedor.example"},
+    ],
+    "two From headers": [
+        {
+            "name": "Authentication-Results",
+            "value": "mx.google.com; dmarc=pass header.from=proveedor.example",
+        },
+        {"name": "From", "value": "ventas@proveedor.example"},
+        {"name": "From", "value": "otro@proveedor.example"},
+    ],
     "no header": [{"name": "From", "value": "ventas@proveedor.example"}],
 }
 
@@ -261,3 +287,11 @@ async def test_unauthenticated_sender_is_skipped_and_counted(case: str) -> None:
     assert good.problem is None
     assert len(good.rows) == 1
     assert not any("bad/attachments" in r.url.path for r in gmail.requests)
+
+
+@pytest.mark.asyncio
+async def test_unverified_message_without_xml_is_not_counted() -> None:
+    """R-C23: an unverified message with no XML or zip attachment yields nothing, not a skip."""
+    gmail = _Gmail([["m1"]], {"m1": {"nota.pdf": b"x"}}, {"m1": FORGED_HEADERS["no header"]})
+
+    assert await _collect(gmail.handle) == []

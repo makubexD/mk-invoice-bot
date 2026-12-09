@@ -317,7 +317,8 @@ def _verified(message: Message, sender: str) -> bool:
 
 
 def headers_verified(lines: Sequence[tuple[str, str]]) -> bool:
-    """Whether the headers of one message (name, value in message order) pass :func:`_verified` (R-E31)."""
+    """Whether the single From's domain has Gmail's topmost verdict with DMARC pass, or DKIM pass for exactly
+    that domain, and no DMARC fail. ``lines`` are the message's (name, value) headers in message order."""
     message = Message()
     for name, value in lines:
         message.set_raw(name, value)  # appended: the topmost verdict stays first

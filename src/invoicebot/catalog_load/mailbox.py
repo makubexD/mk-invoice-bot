@@ -5,8 +5,9 @@ id or a file name (R-9.16). An ``.xml`` attachment, or each ``.xml`` member of a
 read as an invoice; a message or file that cannot be read becomes a ``LoadFile`` with a problem, so one
 bad attachment does not stop the load. A refused listing stops it.
 
-A message whose sender did not pass DMARC, or DKIM for its own domain, is skipped and reported as a
-``LoadFile`` with a problem: ``from:`` in a Gmail search matches a header anyone can forge (R-E31).
+A message with an XML or zip attachment whose sender did not pass DMARC, or DKIM for its own domain, is
+skipped and reported as a ``LoadFile`` with a problem: ``from:`` in a Gmail search matches a header anyone
+can forge. This proves the From domain is authentic, not that it is a known supplier.
 """
 
 from __future__ import annotations
@@ -64,13 +65,14 @@ async def _message_files(mailbox: GmailMailbox, message_id: str) -> AsyncIterato
     except (MailboxError, httpx.HTTPError) as err:
         yield LoadFile(SOURCE, message_id, _UNREAD_MESSAGE, (), problem=type(err).__name__)
         return
+    candidates = [a for a in attachments if a.name.lower().endswith((XML_SUFFIX, ZIP_SUFFIX))]
+    if not candidates:
+        return
     if not headers_verified(header_lines):
         yield LoadFile(SOURCE, message_id, _UNREAD_MESSAGE, (), problem=UNVERIFIED_SENDER)
         return
-    for attachment in attachments:
+    for attachment in candidates:
         name = attachment.name
-        if not name.lower().endswith((XML_SUFFIX, ZIP_SUFFIX)):
-            continue
         ref = f"{message_id}/{name}"
         try:
             data = await mailbox.download(message_id, attachment.id, _MAX_ATTACHMENT_BYTES)
