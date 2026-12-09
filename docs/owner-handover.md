@@ -1,107 +1,121 @@
 # Owner handover
 
-One page for the owner: what is built, what is still off, and what only you can do. Nothing here is new: it is taken
-from [turn-on.md](turn-on.md), [live-run.md](live-run.md), [the runbook](runbook.md), [plan-erp.md](plan-erp.md) and the
-merged pull requests (to #225, 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
+One page for the owner: what is built, what is still off, and what needs you. Nothing here is new: it comes from
+[turn-on.md](turn-on.md), [live-run.md](live-run.md), [the runbook](runbook.md), [plan-erp.md](plan-erp.md) and the merged
+code (to 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
 
 ## 1. What is built and merged
 
-- **Capture** (invoice photos on WhatsApp and Telegram): on and working.
+- **Capture** (invoice photos on WhatsApp and Telegram): on.
 - **The chat admin** (`/admin`): people, permissions, invitations, requests to join, covering for someone, removing a
-  person, "Ajustes", "Mensajes", "Módulos" with "Datos" (turn a module on and paste its folders and sheets), the
-  "SUNAT" switch, a daily Google sign-in check.
-- **Catálogo**: suppliers, customers, products, categories, doubts, first load from Drive, seed-file import, history
-  and "Restaurar versión".
-- **Estados de cuenta** (bank statements), **Gastos** (the book and the accountants' copy) and **Recibos** (receipts and
-  repayments).
-- **Ventas**: quotations from your proforma sheet, mail, payments, "Anular". **Compras**: supplier requests, mail,
-  orders. **Resultados**: result per container. **Embarques**: shipment, container data, packing list, forwarder
-  mail. **Correo sin atender**: mail no other module takes.
-- **WhatsApp**: the webhook follows the tunnel; free notices, and paid template notices only if the owner turns them on.
+  person, "Ajustes", "Mensajes", "Módulos" with "Datos" (turn a module on and paste its folders and sheets), a "SUNAT"
+  switch, a daily check that each Google sign-in still works.
+- **Catálogo**: suppliers, customers, products, categories, doubts, first load from Drive, import from a reviewed file,
+  history with "Restaurar versión".
+- **Estados de cuenta** (bank statements), **Gastos** (the book and the accountants' copy, plus the first load and
+  parallel run of "Libro de bancos") and **Recibos** (receipts and repayments).
+- **Ventas**: quotations from your proforma sheet, mail, payments, "Anular"; our own invoice and guide can be filed on a
+  sale that has no shipment. **Compras**: supplier requests, mail, orders. **Resultados**: result per container.
+  **Embarques**: shipment, container data, packing list, forwarder mail. **Correo sin atender**: mail no other module
+  takes.
+- **WhatsApp**: the webhook follows the tunnel; free notices, and paid template notices only if you turn them on.
 
-Not built: issuing the guide, the export invoice and credit note from the bot (E6d: the plan waits for `mk-sunat-api`
-to be able to issue; issue in SOL meanwhile); the tax trail (E10: mock-ups only); people on both channels
-(spec and mock-ups only, "no code until you approve") (unsure: whether you approved them); the "Libro de bancos"
-switch (not built).
+Not built: issuing the guide, export invoice and credit note from the bot (waits for `mk-sunat-api` to be able to issue;
+issue in SOL meanwhile); the tax trail (mock-ups only); people on both channels (spec and mock-ups only); switching over
+to "Libro de bancos"; a Google sign-in link in the chat and the Perunio credits shown in `/admin` (the server keeper does
+both). Known live bug: forwarding a WhatsApp contact card at the number question answers "Ese número no sirve." (the
+people mock-up proposes the fix) (unsure: whether a fix is merged).
 
 ## 2. Which modules are still off
 
-From [turn-on.md, "Where things stand"](turn-on.md#where-things-stand-2026-12-08) (dated 2026-12-08): only capture and
-`admin` are on. (unsure: the live host cannot be checked from the repo, so this is the last written state.) The other
-nine are built and off, in turn-on order:
+Last written state ([turn-on.md, "Where things stand"](turn-on.md#where-things-stand-2026-12-08), 2026-12-08): only
+capture and `admin` are on, and the live image is behind the current code and has no "Módulos" screen yet (unsure: the
+live host cannot be checked from the repo, so both are the last written state). The other nine are built and off, in
+turn-on order:
 
-| Module      | Still off because                                                                      |
-| ----------- | -------------------------------------------------------------------------------------- |
-| `catalog`   | Needs real SUNAT lookups first, then the test-bot gate and the data for the first load |
-| `bank`      | Needs the statements folder, each account's details and PDF passwords                  |
-| `expenses`  | Needs the book up to date, `bank` on and a first run on copies                         |
-| `receipts`  | Needs `expenses` on and a choice of who may send receipts                              |
-| `sales`     | Needs the proforma sheet, the company mailbox signed in and four decisions             |
-| `results`   | Read only; needs `sales` working                                                       |
-| `exports`   | Needs `sales` with an accepted quotation, the company anexo and two messages           |
-| `purchases` | Needs the mailbox set up as for `sales` and supplier e-mails                           |
-| `inbox`     | Needs the company mailbox                                                              |
+| Module      | Still off because                                                                 |
+| ----------- | --------------------------------------------------------------------------------- |
+| `catalog`   | Needs real SUNAT lookups first, the test-bot gate and the data for the first load |
+| `bank`      | Needs the statements folder, each account's details and PDF passwords             |
+| `expenses`  | Needs the book up to date, `bank` on and a first run on copies                    |
+| `receipts`  | Needs `expenses` on and a choice of who may send receipts                         |
+| `sales`     | Needs the proforma sheet, the company mailbox signed in and four decisions        |
+| `results`   | Read only; needs `sales` working                                                  |
+| `exports`   | Needs `sales` with an accepted quotation, the company's anexo and two messages    |
+| `purchases` | Needs the mailbox set up as for `sales` and supplier e-mails                      |
+| `inbox`     | Needs the company mailbox                                                         |
 
-Also unset on the server: every `modules.*` section, `mail`, `operations_folder_id`, `notices.whatsapp_template`. The
-live image is behind `main`: it has no "Módulos" screen yet.
+Each module also needs settings that are still empty on the server (its own section, the mailbox, the operations
+folder).
 
-## 3. What only you can do, in order
+## 3. What needs you, in order
 
-1. **Deploy** the current `main` before anything else
-   ([turn-on.md, "Where things stand"](turn-on.md#where-things-stand-2026-12-08), last bullet). Commands:
-   [deploy/README.md](../deploy/README.md), "What the deploy does", and the runbook's "Reload". Not during a padrón
-   refresh (runbook §9).
-2. **Google sign-ins**, once per account and again for each module that needs new permissions:
-   [turn-on.md, "Every time a module is turned on"](turn-on.md#every-time-a-module-is-turned-on), step 3, and runbook
-   §1. Choose the account first, sign in, then paste the links.
-3. **Real SUNAT lookups**: [turn-on.md, "1. Real SUNAT lookups"](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module).
-   Nothing to buy; store no Perunio key unless you want paid downloads.
-4. **`catalog`**, then its real data: [turn-on.md, "2. `catalog` (Catálogo)"](turn-on.md#2-catalog-catálogo). Pass the
-   test-bot gate (runbook §19, "Before real data"), name who keeps the catalog, then the first load from your Drive
-   folder, with a dry run first.
-5. **`bank`**: [turn-on.md, "3. `bank` (Estados de cuenta)"](turn-on.md#3-bank-estados-de-cuenta). Give the folder,
-   accounts, old file names and passwords; file last month's statements.
-6. **`expenses`**: [turn-on.md, "4. `expenses` (Gastos)"](turn-on.md#4-expenses-gastos). Bring the book up to date, first
-   run on copies, then one real payment.
-7. **`receipts`**: [turn-on.md, "5. `receipts` (Recibos)"](turn-on.md#5-receipts-recibos). Choose who may send; test
-   with a second account.
-8. **`sales`**: [turn-on.md, "6. `sales` (Ventas)"](turn-on.md#6-sales-ventas). Proforma sheet, mailbox, folder, a
-   throwaway address, and answer "Decide before turning on" (four questions).
-9. **`results`**: [turn-on.md, "7. `results` (Resultados)"](turn-on.md#7-results-resultados). Mark the container-cost
-   categories.
-10. **`exports`**: [turn-on.md, "8. `exports` (Embarques)"](turn-on.md#8-exports-embarques). Add the anexo, write the
-    two messages, the letterhead and images; answer its "Decide" lines.
-11. **`purchases`**: [turn-on.md, "9. `purchases` (Compras)"](turn-on.md#9-purchases-compras). Supplier e-mails; sign the
-    mailbox in again.
-12. **`inbox`**: [turn-on.md, "10. `inbox` (Correo)"](turn-on.md#10-inbox-correo).
-13. **The live run**: walk the scripts on WhatsApp with each module on, admin first, then the modules. Sections in
-    [live-run.md](live-run.md): ["/admin: personas, permisos, invitaciones, solicitudes"](live-run.md#admin-personas-permisos-invitaciones-solicitudes),
-    ["/admin: Módulos y Datos, SUNAT"](live-run.md#admin-módulos-y-datos-sunat),
-    ["/admin: Ajustes, Mensajes, Avisos, WhatsApp"](live-run.md#admin-ajustes-mensajes-avisos-whatsapp),
-    ["Recibos (receipts)"](live-run.md#recibos-receipts), ["Catálogo (catalog)"](live-run.md#catálogo-catalog),
-    ["Gastos"](live-run.md#gastos-gastos-area-gastos-r-g1r-g23-spec-mvp4a-texts-ga-),
+"You" is you in the chat; "server keeper" is whoever looks after the server (turn-on.md marks these `[/admin]` and
+`[server]`). For every module that uses a Google account, the server keeper signs the account in after you pick it in
+"Datos" (the permissions asked depend on the saved "Datos"; runbook §1;
+[turn-on.md, "Every time a module is turned on"](turn-on.md#every-time-a-module-is-turned-on), step 3).
+
+1. **Deploy** (server keeper): the live image is behind the current code. See
+   [deploy/README.md, "Local MVP host" → "2. Deploy"](../deploy/README.md#2-deploy). Not during a padrón refresh
+   (runbook §9).
+2. **Real SUNAT lookups** (server keeper, then you):
+   [turn-on.md, "1. Real SUNAT lookups"](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module). The server keeper checks
+   the free disk space and refreshes the SUNAT list (runbook §9); then you press `/admin` → "SUNAT" → "Encender" (your
+   decision of 2026-12-08). Do not press it before those checks are done
+   ([live-run.md, "/admin: Módulos y Datos, SUNAT"](live-run.md#admin-módulos-y-datos-sunat), last steps). turn-on.md §1
+   is out of date here: it still tells the server keeper to change a setting file instead.
+3. **`catalog`** (you, and the server keeper for the first load):
+   [turn-on.md, "2. `catalog` (Catálogo)"](turn-on.md#2-catalog-catálogo). Pass the test-bot gate (runbook §19,
+   "Before real data"), name who keeps the catalog, then the first load from your Drive folder (dry run first, with its
+   own read-only sign-in, revoked afterwards).
+4. **`bank`** (you; the server keeper stores the PDF passwords):
+   [turn-on.md, "3. `bank` (Estados de cuenta)"](turn-on.md#3-bank-estados-de-cuenta). Give the folder, each account's
+   details, the old file names and passwords; file last month's statements.
+5. **`expenses`** (you; the server keeper signs both accounts in):
+   [turn-on.md, "4. `expenses` (Gastos)"](turn-on.md#4-expenses-gastos). Bring the book up to date, do a first run on
+   copies, then one real payment.
+6. **`receipts`** (you): [turn-on.md, "5. `receipts` (Recibos)"](turn-on.md#5-receipts-recibos). Choose who may send. The
+   SUNAT validity check is off, so check each receipt on SUNAT's site before approving it.
+7. **`sales`** (you; the server keeper pins and signs in the mailbox):
+   [turn-on.md, "6. `sales` (Ventas)"](turn-on.md#6-sales-ventas). Proforma sheet, mailbox, folder, a throwaway address
+   of yours; answer the four questions in "Decide before turning on".
+8. **`results`** (you): [turn-on.md, "7. `results` (Resultados)"](turn-on.md#7-results-resultados). Mark the categories
+   that are a container's cost.
+9. **`exports`** (you; no new sign-in, "Ventas" already covers it):
+   [turn-on.md, "8. `exports` (Embarques)"](turn-on.md#8-exports-embarques). Add the company's anexo, write the letterhead
+   and seller messages (EM-301, EM-304), send the logo, header and signature images, answer its "Decide" lines.
+10. **`purchases`** (you; the server keeper signs the mailbox in again):
+    [turn-on.md, "9. `purchases` (Compras)"](turn-on.md#9-purchases-compras). Supplier e-mails in the catalog.
+11. **`inbox`** (you): [turn-on.md, "10. `inbox` (Correo)"](turn-on.md#10-inbox-correo).
+12. **The live run** (you): walk each script in [live-run.md](live-run.md) on WhatsApp with its module on, in the order
+    above. First the three admin sections
+    (["personas, permisos, invitaciones, solicitudes"](live-run.md#admin-personas-permisos-invitaciones-solicitudes),
+    ["Módulos y Datos, SUNAT"](live-run.md#admin-módulos-y-datos-sunat),
+    ["Ajustes, Mensajes, Avisos, WhatsApp"](live-run.md#admin-ajustes-mensajes-avisos-whatsapp)), then
+    ["Catálogo"](live-run.md#catálogo-catalog),
     ["Estados de cuenta"](live-run.md#estados-de-cuenta-bank-no-command-via-admin-r-g29r-g34-texts-ba-),
-    ["Correo sin atender"](live-run.md#correo-sin-atender-correo-inbox-r-i1r-i13-texts-bz-),
-    ["Ventas"](live-run.md#ventas-ventas), ["Resultados"](live-run.md#resultados-resultados),
-    ["Compras"](live-run.md#compras-purchases-supplier-quotation-mail-order),
+    ["Gastos"](live-run.md#gastos-gastos-area-gastos-r-g1r-g23-spec-mvp4a-texts-ga-),
+    ["Recibos"](live-run.md#recibos-receipts), ["Ventas"](live-run.md#ventas-ventas),
+    ["Resultados"](live-run.md#resultados-resultados),
     ["Embarques"](live-run.md#embarques-exports-shipment-container-data-forwarder-proforma-amounts),
-    ["Captura"](live-run.md#captura-invoice-photo-on-whatsapp). Nothing in it was run yet: correct a step on the first
-    pass.
-14. **Optional**: paid WhatsApp template notices:
+    ["Compras"](live-run.md#compras-purchases-supplier-quotation-mail-order),
+    ["Correo sin atender"](live-run.md#correo-sin-atender-correo-inbox-r-i1r-i13-texts-bz-) and
+    ["Captura"](live-run.md#captura-invoice-photo-on-whatsapp). Nothing in it has been run yet: correct a step on the
+    first pass.
+13. **Optional** (you, with the server keeper): paid WhatsApp template notices:
     [turn-on.md, "Optional: WhatsApp notices outside the 24-hour window"](turn-on.md#optional-whatsapp-notices-outside-the-24-hour-window).
     Leave it off unless you want it.
 
-Server-only steps (secrets, sign-ins, `erp.yaml`, first loads) go to whoever looks after the server; the rest is done
-in `/admin`.
+## 4. Decisions waiting for you (no order)
 
-## 4. Where the docs disagree
-
-- turn-on.md "1. Real SUNAT lookups" and runbook §22 say to set `sunat.port: mk_sunat` in `config.yaml`. Merged PR
-  #211 (R-A37) added a "SUNAT" switch in `/admin` for the owner, and live-run.md describes it. turn-on.md does not
-  mention it (unsure: which route you should use first).
-- live-run.md says its order follows turn-on.md, but its sections run Recibos, Catálogo, Gastos, Estados de cuenta,
-  Correo, Ventas, Resultados, Compras, Embarques.
-- turn-on.md "Where things stand" is dated 2026-12-08. Later merges (`catalog-import` #222, the sender copied on
-  company mail #216) are in the runbook or the code, not in turn-on.md.
-- live-run.md ends with its own list of spec-versus-code differences (for example R-G3 and R-G4); the script follows
-  the code.
+- **Issuing from the bot (E6d):** six items you must provide (certificate, permission to issue next to SOL, series, a
+  secondary SOL user, sample documents, being present at the first checks): `specs/erp/mvp3/spec.md`, "What the owner
+  must provide" (O1 to O6), and Step 1 of `docs/plan-erp-exports-d.md`.
+- **Tax trail (E10):** five open points, each with a recommended answer:
+  [mockups-e10-tax-trail.md](mockups-e10-tax-trail.md), "Open points".
+- **People on both channels:** approve or change the mock-ups before any code:
+  [mockups-people-channels.md](mockups-people-channels.md).
+- **Changing a bank account's book code** makes the check of past months compare the new code with old rows (E-D254,
+  still open): [turn-on.md, "3. `bank` (Estados de cuenta)"](turn-on.md#3-bank-estados-de-cuenta).
+- **Not blocking:** who records bank movements that are not expenses, and the wording of a few Gastos messages:
+  [turn-on.md, "4. `expenses` (Gastos)"](turn-on.md#4-expenses-gastos), "Still to decide".
