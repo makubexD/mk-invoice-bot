@@ -19,6 +19,7 @@ from invoicebot.kernel.live_settings import (
     TextKind,
     TimeKind,
 )
+from invoicebot.kernel.notices import admins
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     FileSteps,
@@ -34,6 +35,7 @@ from invoicebot.modules.exports import (
     handler,
     ids,
     images,
+    issue_off,
     issue_task,
     mail_files,
     mail_in,
@@ -49,7 +51,6 @@ from invoicebot.modules.exports.settings import (
     exports_section,
 )
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
-from invoicebot.sunat.issue_port import Issuer
 
 NAME = ids.NAME
 
@@ -90,10 +91,11 @@ def _live(erp: ErpConfig, media: Media, slots: SlowSlots) -> LiveSection[Exports
     return LiveSection(exports_section(erp), ExportsSettings.model_validate, items, follows=follows)
 
 
-def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None, *, issuer: Issuer | None = None) -> Module:
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the exports module.
 
-    ``issuer`` is the SUNAT doorway; None until the host builds one (R-E40).
+    ``deps.issuer`` is the SUNAT doorway, None when the host builds none (R-E40); ``deps.issuing_off``
+    is told to the admins once.
 
     Raises:
         ModuleOff: Drive or ``sales`` is missing; the others still start.
@@ -108,6 +110,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None, *, issuer: Issu
     if deps.media is None:
         raise ModuleOff("the channels' files are not wired")
     settings = _live(erp, deps.media, deps.slots)
+    issuer = deps.issuer
     seams = screens.Seams(
         roles,
         settings,
@@ -144,5 +147,13 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None, *, issuer: Issu
                 issue_task.EVERY,
                 partial(issue_task.run, settings=settings, issuer=issuer, seams=seams),
             ),
+            *_off_notice(roles, deps.issuing_off),
         ),
     )
+
+
+def _off_notice(roles: Roles, reasons: tuple[str, ...]) -> tuple[PeriodicTask, ...]:
+    if not reasons:
+        return ()
+    notice = issue_off.OffNotice(admins(roles.owner_profile, roles.admin_profiles), reasons)
+    return (PeriodicTask("issue_off", issue_task.EVERY, notice.tell),)

@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -66,8 +65,9 @@ def exports_chat(
     """One person chatting with admin, the catalog, sales and exports; ``issuing`` is set at the start."""
     deps = deps or with_data_dir(sales_deps(), tmp_path)
     issuer, exports_section = (issuing.issuer, issuing.section) if issuing else (None, None)
-    factories = FACTORIES | {module.NAME: partial(module.build, issuer=issuer)}
-    chat = CatalogChat(pool, tmp_path, channel, factories=factories, deps=deps, sender=sender)
+    if issuer is not None:  # else the deps' own issuer stays, as the host wiring built it
+        deps = replace(deps, issuer=issuer)
+    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
     chat.erp_modules = {"sales": SALES_SECTION} | ({"exports": exports_section} if exports_section else {})
     chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo"}}
     return chat
