@@ -114,7 +114,8 @@ async def watch(ctx: TaskContext, *, release: Callable[[AsyncConnection[Any], in
         if state == "paid" and await claims.close(conn, claim.id):
             await ctx.notify(conn, claim.sender, t.REPAID, **values_of(claim))
         elif state == "cancelled" and await claims.reject(conn, claim.id, claims.APPROVED):
-            await release(conn, claim.invoice_id)
+            if claim.invoice_id is not None:
+                await release(conn, claim.invoice_id)
             await ctx.notify(conn, claim.sender, t.YOURS_REJECTED, documento=document_of(claim), motivo="")
 
     await for_each_claim(ctx, partial(claims.listed, states=(claims.APPROVED,)), one)

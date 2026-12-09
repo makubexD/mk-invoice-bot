@@ -34,6 +34,7 @@ from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.expenses import changes
 from invoicebot.modules.expenses.api import ExpensesEnv, NewPayment
 from invoicebot.modules.receipts import listing
+from invoicebot.store import forget
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -217,3 +218,16 @@ async def test_the_card_shows_every_flag_on_the_claim(db_pool: Pool, tmp_path: P
 
     assert "escribió datos a mano" in card.text
     assert "SUNAT no confirmó" in card.text
+
+
+async def test_a_claim_outlives_the_capture_invoice_it_came_from(db_pool: Pool, tmp_path: Path) -> None:
+    """D229, R-U16: forgetting the invoice detaches the claim, which can still be rejected."""
+    world = _World(db_pool, tmp_path)
+    await world.approve(await world.claim(1))
+    async with db_pool.connection() as conn:
+        await forget.purge(conn, 1)
+        await changes.cancel(conn, await _expense_id(world), actor=OWNER, now=_NOW)
+
+    assert [sent.rule_id for sent in await _run(world, "repaid")] == ["RC-023"]
+    assert await world.rows("SELECT invoice_id, state FROM receipts_claims") == [(None, "rejected")]
+    assert world.released == []

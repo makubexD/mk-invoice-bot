@@ -115,7 +115,7 @@ RECEIPTS = Catalog(
         "total": ("el importe", "S/ 45.00"),
         "persona": ("quien lo envió", "Ana"),
         "motivo": ("para qué fue, o por qué se rechaza", "Cinta para el taller"),
-        "aviso": ("la advertencia de duplicado, si la hay", ""),
+        "aviso": ("las advertencias, si las hay", "\nOjo: este documento ya está registrado."),
         "gasto": ("el número del gasto", "G-2026-12-04"),
         "n": ("cuántos", "2"),
     },

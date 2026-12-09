@@ -17,7 +17,7 @@ _UPGRADE = (
     """
     CREATE TABLE receipts_claims (
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        invoice_id bigint NOT NULL UNIQUE,
+        invoice_id bigint UNIQUE,  -- emptied when capture forgets the invoice
         sender text NOT NULL,
         ruc text NOT NULL,
         tipo text NOT NULL,

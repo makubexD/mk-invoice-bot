@@ -34,7 +34,7 @@ class Claim:
     """One row of ``receipts_claims``."""
 
     id: int
-    invoice_id: int
+    invoice_id: int | None
     sender: str
     ruc: str
     tipo: str

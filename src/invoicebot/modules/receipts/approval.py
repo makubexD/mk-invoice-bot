@@ -206,7 +206,8 @@ async def _ask_rejection(ctx: ModuleContext, seams: Seams, _msg: InboundMessage,
 async def _reject(ctx: ModuleContext, seams: Seams, claim: claims.Claim, reason: str) -> None:
     """Reject, free the document for sending again and tell the sender (R-U14, E-D495)."""
     await claims.reject(ctx.conn, claim.id)
-    await seams.release(ctx.conn, claim.invoice_id)
+    if claim.invoice_id is not None:
+        await seams.release(ctx.conn, claim.invoice_id)
     await ctx.audit("receipt_rejected", f"claim:{claim.id}", {})
     await ctx.reply(t.REJECTED)
     await ctx.notify(
