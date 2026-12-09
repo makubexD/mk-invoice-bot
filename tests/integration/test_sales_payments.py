@@ -28,6 +28,8 @@ from integration.sales_pay_chat import (  # noqa: F401  clean_payments is autous
     rows,
 )
 from integration.task_context import task_context
+from invoicebot.kernel.registry import TaskDegraded
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.store.db import Pool
 
@@ -170,6 +172,32 @@ async def test_drive_down_keeps_the_receipt_and_files_it_later(db_pool: Pool, tm
     assert await _saved(folders) == {"COT-2027-007_pago_01.jpg": PHOTO}
     assert (await rows(db_pool, "SELECT file_id FROM sales_shares"))[0][0] is not None
     assert not _staged(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("error", "filed"),
+    [(StorageRefused, 1), (FileNotFoundError, 1), (StorageUnavailable, 0), (SignInNeeded, 0)],
+    ids=["refused", "staged_file_gone", "drive_down", "sign_in_needed"],
+)
+async def test_what_one_unfiled_evidence_holds_back(
+    db_pool: Pool, tmp_path: Path, error: type[Exception], filed: int
+) -> None:
+    """BR-O08: a receipt that cannot be filed lets the next be tried; Drive down or signed out does not."""
+    folders = _drive()
+    chat = _chat(db_pool, tmp_path, folders)
+    for number in ("COT-2027-007", "COT-2027-008"):
+        shown = await ask_payment(chat, await add_quote(db_pool, number), "600")
+        folders.fail("put_file")
+        await chat.press(_confirm(shown))
+    if error is FileNotFoundError:
+        min(_staged(tmp_path), key=lambda path: int(path.name.split("_")[0])).unlink()
+    else:
+        folders.fail("put_file", error=error)  # type: ignore[arg-type]  # every other case is a storage error
+
+    with pytest.raises(TaskDegraded):
+        await _retry(db_pool, chat)
+
+    assert await rows(db_pool, "SELECT count(file_id) FROM sales_shares") == [(filed,)]
 
 
 async def test_drive_down_on_a_settling_payment_says_nothing_is_owed(db_pool: Pool, tmp_path: Path) -> None:

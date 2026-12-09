@@ -16,7 +16,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable, kind_of
 from invoicebot.kernel.mail import CompanyMail, ReadMail
-from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.sale_folder import MAX_BYTES
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
@@ -40,7 +40,11 @@ OFFERED: Final = ("booking", "ticket", "bl_draft", "bl_final", "dam")
 
 
 async def run(task: TaskContext, seams: Seams) -> None:
-    """Read every waiting mail; one that fails is tried again until it is given up."""
+    """Read every waiting mail; one that fails is tried again until it is given up.
+
+    Raises:
+        TaskDegraded: the mailbox needs signing in again, which only the owner can do.
+    """
     if (mailbox := seams.mail) is None:
         return
     async with task.transaction() as conn:
@@ -50,7 +54,7 @@ async def run(task: TaskContext, seams: Seams) -> None:
             await _read_mail(task, seams, mailbox, row)
         except SignInNeeded:
             logger.warning("exports mail: not read until the account is signed in again")
-            return
+            raise TaskDegraded("the mailbox needs signing in") from None
         except (StorageUnavailable, StorageRefused) as err:
             logger.warning("exports mail %s: not read: %s", row.message_id, type(err).__name__)
             await _failed(task, row, refused=isinstance(err, StorageRefused))

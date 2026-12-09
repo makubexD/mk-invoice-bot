@@ -14,7 +14,8 @@ import os
 from pathlib import Path
 
 from invoicebot.kernel import numbers
-from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.registry import TaskDegraded
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.sales import drive, ids, payments, records
@@ -95,14 +96,26 @@ async def file_share(files: drive.Files, data_dir: Path, receipt_id: int, quote_
 
 
 async def file_waiting(files: drive.Files, data_dir: Path) -> None:
-    """File every evidence not yet in Drive; unreachable storage leaves the rest for the next run."""
+    """File every evidence not yet in Drive; unreachable storage leaves the rest for the next run.
+
+    Raises:
+        TaskDegraded: Drive was unavailable, or a receipt could not be filed, after the others were tried.
+    """
     async with files.transaction() as conn:
         waiting = await payments.waiting_evidence(conn)
+    failed = 0
     for receipt_id, quote_id in waiting:
         try:
             await file_share(files, data_dir, receipt_id, quote_id)
+        except SignInNeeded:
+            # Every later receipt would fail the same way.
+            logger.warning("sales evidence: Drive needs signing in; left for the next run")
+            raise TaskDegraded("Drive needs signing in") from None
+        except (StorageRefused, FileNotFoundError) as err:
+            failed += 1
+            logger.error("sales evidence: receipt %d cannot be filed: %s", receipt_id, type(err).__name__)
         except StorageUnavailable:
             logger.warning("sales evidence: Drive is unavailable; left for the next run")
-            return
-        except (StorageRefused, FileNotFoundError) as err:
-            logger.error("sales evidence: receipt %d cannot be filed: %s", receipt_id, type(err).__name__)
+            raise TaskDegraded("Drive is unavailable") from None
+    if failed:
+        raise TaskDegraded(f"{failed} receipt(s) cannot be filed")

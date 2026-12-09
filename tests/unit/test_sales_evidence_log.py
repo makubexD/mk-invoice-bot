@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.logging import error_where
 from invoicebot.modules.sales import evidence
 
@@ -32,7 +33,10 @@ async def test_an_unfilable_receipt_logs_its_class_and_not_its_text(
 
     monkeypatch.setattr(evidence.payments, "waiting_evidence", waiting)
     monkeypatch.setattr(evidence, "file_share", file_share)
-    with caplog.at_level(logging.WARNING, logger="invoicebot.modules.sales.evidence"):
+    with (
+        caplog.at_level(logging.WARNING, logger="invoicebot.modules.sales.evidence"),
+        pytest.raises(TaskDegraded),
+    ):
         await evidence.file_waiting(_Files(), Path("/nonexistent"))  # type: ignore[arg-type]
 
     assert f"receipt 7 cannot be filed: {type(error).__name__}" in caplog.text

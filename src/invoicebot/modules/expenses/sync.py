@@ -9,7 +9,7 @@ import logging
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
-from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.expenses import (
     after,
@@ -45,53 +45,62 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
     """File what is staged, bring the book and its copy up to date and send the questions that follow.
 
     Unreachable storage leaves the rest for the next run; a refusal skips only what was refused.
+
+    Raises:
+        TaskDegraded: storage was unavailable or refused something, after everything else was done.
     """
+    refused: list[str] = []
+    unavailable = False
     async with env.lock:
         try:
-            await _file_staged(env, task)
-            await _sync_book(env, task)
-            await _rewrite_stale(env, task)
-            await _copy_book(env, task)
-            await _generate_book(env, task)
+            await _file_staged(env, task, refused)
+            await _sync_book(env, task, refused)
+            await _rewrite_stale(env, task, refused)
+            await _copy_book(env, task, refused)
+            await _generate_book(env, task, refused)
         except StorageUnavailable:
+            unavailable = True
             logger.warning("expenses sync: Drive or the sheet is unavailable; left for the next run")
         await after.report_gone(task)
+    if unavailable or refused:
+        raise TaskDegraded("storage unavailable" if unavailable else f"{len(refused)} step(s) refused")
 
 
 @contextmanager
-def _skipping_refused(what: str) -> Iterator[None]:
+def _skipping_refused(what: str, refused: list[str]) -> Iterator[None]:
     try:
         yield
     except StorageRefused:
+        refused.append(what)
         logger.warning("expenses sync: %s refused; skipped", what)
 
 
-async def _file_staged(env: ExpensesEnv, task: TaskContext) -> None:
+async def _file_staged(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:
     async with task.transaction() as conn:
         unfiled = await (await conn.execute(_UNFILED_SQL)).fetchall()
     for expense_id, number in unfiled:
-        with _skipping_refused(number):
+        with _skipping_refused(number, refused):
             await drive.sync_files(task.transaction, env, expense_id)
 
 
-async def _sync_book(env: ExpensesEnv, task: TaskContext) -> None:
-    with _skipping_refused("the book append"):
+async def _sync_book(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:
+    with _skipping_refused("the book append", refused):
         await book.append_pending(task.transaction, env.sheets, env.settings.book, task.now())
-    with _skipping_refused("the book read"):
+    with _skipping_refused("the book read", refused):
         await book_owner.sync_owner_rows(task.transaction, env.sheets, env.settings.book, task.now())
 
 
-async def _copy_book(env: ExpensesEnv, task: TaskContext) -> None:
-    with _skipping_refused("the accountants' copy"):
+async def _copy_book(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:
+    with _skipping_refused("the accountants' copy", refused):
         await copy.refresh(
             task.transaction, env.sheets, env.settings.book, env.settings.accountants_copy, task.now()
         )
 
 
-async def _generate_book(env: ExpensesEnv, task: TaskContext) -> None:
+async def _generate_book(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:
     if env.settings.generated_book is None:
         return
-    with _skipping_refused("the generated book"):
+    with _skipping_refused("the generated book", refused):
         await generated.refresh(task.transaction, env.sheets, env.settings.generated_book, task.now())
 
 
@@ -106,9 +115,9 @@ async def _stale(task: TaskContext) -> list[Expense]:
     return list(stale.values())
 
 
-async def _rewrite_stale(env: ExpensesEnv, task: TaskContext) -> None:
+async def _rewrite_stale(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:
     for expense in await _stale(task):
-        with _skipping_refused(expense.number):
+        with _skipping_refused(expense.number, refused):
             result = await book.rewrite_expense(
                 task.transaction, env.sheets, env.settings.book, expense.id, task.now()
             )

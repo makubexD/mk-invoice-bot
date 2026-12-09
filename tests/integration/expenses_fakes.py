@@ -32,19 +32,22 @@ def column_index(letters: str) -> int:
 
 @dataclass
 class _Failures:
-    """Methods that raise ``StorageUnavailable`` for their next calls."""
+    """Methods that raise ``StorageUnavailable``, or a subclass, for their next calls."""
 
     pending: dict[str, int] = field(default_factory=dict)
 
-    def arm(self, method: str, times: int) -> None:
-        """Make the next ``times`` calls of ``method`` fail."""
+    errors: dict[str, type[StorageUnavailable]] = field(default_factory=dict)
+
+    def arm(self, method: str, times: int, error: type[StorageUnavailable] = StorageUnavailable) -> None:
+        """Make the next ``times`` calls of ``method`` fail with ``error``."""
         self.pending[method] = times
+        self.errors[method] = error
 
     def check(self, method: str) -> None:
         """Raise when ``method`` has a failure left, using one up."""
         if self.pending.get(method, 0) > 0:
             self.pending[method] -= 1
-            raise StorageUnavailable(method)
+            raise self.errors[method](method)
 
 
 class FakeFolders:
@@ -59,9 +62,9 @@ class FakeFolders:
         self._data: dict[str, bytes] = {}
         self._next = 0
 
-    def fail(self, method: str, times: int = 1) -> None:
-        """Make the next ``times`` calls of ``method`` raise ``StorageUnavailable``."""
-        self._failures.arm(method, times)
+    def fail(self, method: str, times: int = 1, error: type[StorageUnavailable] = StorageUnavailable) -> None:
+        """Make the next ``times`` calls of ``method`` raise ``error``."""
+        self._failures.arm(method, times, error)
 
     def _new_id(self) -> str:
         self._next += 1

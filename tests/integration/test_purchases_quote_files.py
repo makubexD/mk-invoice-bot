@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,7 @@ from integration.test_purchases_prices import _rows
 from integration.test_purchases_send import asking
 from integration.test_purchases_supplier import _press
 from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused
 from invoicebot.store.db import Pool
 
@@ -123,7 +125,8 @@ async def test_drive_down_is_said_once_and_saved_later(db_pool: Pool, tmp_path: 
     folders.fail("put_file", times=2)
 
     await _price(chat, button)
-    await _tick(chat)
+    with pytest.raises(TaskDegraded):  # Drive is still down: the task counts it as a failed run
+        await _tick(chat)
     assert await _rows(db_pool, _SAVED) == [("P-15", False)]
     await _tick(chat)
     await _tick(chat)
@@ -201,8 +204,10 @@ async def test_a_quotation_that_can_never_be_filed_is_given_up(
         async with db_pool.connection() as conn:
             await conn.execute("UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = now()")
 
-    await _tick(chat)
-    await _tick(chat)
+    for _ in range(2):
+        # A sign-in the owner must give is a failed run every time; the other cases end quietly.
+        with pytest.raises(TaskDegraded) if gone == "sign-in needed" else nullcontext():
+            await _tick(chat)
 
     looked, marked = {"cancelled expense": (0, 1), "file gone from Drive": (1, 1), "sign-in needed": (2, 0)}[
         gone

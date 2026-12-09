@@ -29,6 +29,7 @@ from invoicebot.kernel.registry import (
     Registry,
     SummaryLine,
     SummaryScope,
+    TaskDegraded,
 )
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.summary import PENDING_PRESS, Summary
@@ -290,7 +291,8 @@ async def test_modules_are_brought_up_to_date_before_the_summary(db_pool: Pool) 
 
     await _summary(db_pool, registry, hour=7).tick()
     assert seen == []
-    await _summary(db_pool, registry).tick()
+    with pytest.raises(TaskDegraded):  # the module's failure is told to repeat, not only logged
+        await _summary(db_pool, registry).tick()
 
     assert len(seen) == 1
     assert len(await _sent(db_pool, OWNER)) == 1
@@ -307,3 +309,21 @@ async def test_a_summary_is_read_under_the_area_the_module_names(db_pool: Pool) 
 
     [owner] = await _sent(db_pool, OWNER)
     assert "2 gastos" in owner["text"]
+
+
+async def test_one_person_s_failure_leaves_the_others_their_summary(db_pool: Pool) -> None:
+    """BR-O08: the rest get theirs, then the run says it is degraded."""
+
+    class FailsForTheWorker(Expenses):
+        async def lines(self, conn: AsyncConnection[Any], scope: SummaryScope) -> Sequence[SummaryLine]:
+            if scope.person == WORKER:
+                raise RuntimeError("synthetic")
+            return await super().lines(conn, scope)
+
+    registry = _registry(FailsForTheWorker(a=OWNER, b=WORKER))
+
+    with pytest.raises(TaskDegraded):
+        await _summary(db_pool, registry).tick()
+
+    assert len(await _sent(db_pool, OWNER)) == 1
+    assert await _sent(db_pool, WORKER) == []

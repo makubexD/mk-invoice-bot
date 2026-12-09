@@ -125,13 +125,16 @@ a dead outbox row's error, a sales file that cannot be filed), so do not paste a
 
 - **Some failures raise no alert; they are log only.** Grep for the words in quotes:
   - `dead after` (outbox): a message that never left. BR-O01 counts only rows still waiting, so a dead row alerts nobody.
-  - `given up after` and `not routed` (mail watch): a mail the company mailbox could not route. After five checks it is
-    given up for good.
   - `after-commit job failed` (a module's follow-up, such as filing or a notice, lost after its message was saved).
-  - `daily summary failed` (a person stops getting the daily summary).
-  - `expenses sync:` and `sales evidence:` (Drive or the sheet is unavailable or refused: left for the next run, so a
-    lasting fault repeats every run and BR-O08 never fires).
     Look for these when something is missing and no alert came.
+- **A task that ends "degraded".** A periodic task that left work undone for a lasting reason (Drive refused or down,
+  a mailbox that needs signing in, a mail that keeps failing, a claim or a summary that fails) ends its run with
+  `TaskDegraded`, so the log says `periodic task <name> failed: TaskDegraded (n in a row)` and the third in a row sends
+  the admins BR-O08. The line before it says the cause: `expenses sync:`, `sales evidence:`, `a supplier's PDF`,
+  `exports mail:`, `mail ... not routed`, `daily summary failed`, `receipt claim ... failed`. The mail given up after
+  five checks is logged as `given up after`; the alert comes earlier, from the third held check.
+  The count is of runs, not of time: a task that runs every few seconds alerts within a minute. A cause that no retry
+  fixes (a deleted staged file, a refused folder or mail) alerts again every `realert_hours` until someone fixes it.
 - **The padrón** refresh logs its own download and import failures (`padron refresh failed`) as a warning; only a file over 9 days old alerts (BR-O10).
 
 The backup has its own alert (BR-O04), the disk BR-O02 and a bad config BR-O05.
