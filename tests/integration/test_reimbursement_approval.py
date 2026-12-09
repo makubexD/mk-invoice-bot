@@ -283,7 +283,7 @@ async def test_more_categories_pages_the_list(db_pool: Pool, tmp_path: Path) -> 
 async def test_approving_with_no_categories_says_so_and_keeps_the_claim_pending(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-U13, RC-042: no expense category gives a hint, not a question with no buttons; the claim stays open."""
+    """R-U13, RC-042: no expense category gives a hint, not a question with no buttons; claim stays open."""
     world = _World(db_pool, tmp_path)
     claim_id = await world.claim(1)
     hide = (
