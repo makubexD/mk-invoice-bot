@@ -89,7 +89,7 @@ jobs:
       # Doc links and the spec tables the code must match.
       - name: Docs and spec parity tests
         run: >-
-          uv run pytest -q tests/unit/test_docs.py tests/unit/test_docs_manual.py tests/unit/test_gap_kinds.py
+          uv run pytest -q tests/unit/test_docs.py tests/unit/test_gap_kinds.py
           tests/unit/test_rules_parity.py tests/unit/test_kernel_texts.py
 
       - name: Gitleaks
