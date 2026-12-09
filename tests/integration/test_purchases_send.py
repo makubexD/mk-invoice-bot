@@ -242,3 +242,25 @@ async def test_a_mail_found_late_on_a_closed_request_announces_nothing(db_pool: 
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT 1 FROM outbox WHERE payload_json->>'rule_id' = 'CP-011'")
         assert await cur.fetchone() is None
+
+
+async def test_an_admin_sending_a_colleagues_request_copies_the_admin(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q14: the one who pressed is in copy, not the request's creator."""
+    chat, mail, request, _ = await asking(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE k_people SET email = 'admin@example.com' WHERE profile_id = %s", (OWNER,))
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, email, created_at)"
+            " VALUES ('p-creator', 'Creador', 'config', 'creador@example.com', now())"
+        )
+        await conn.execute("UPDATE purchases_requests SET created_by = 'p-creator' WHERE id = %s", (request,))
+    try:
+        await chat.press(f"com_send_{request}")
+    finally:
+        async with db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE purchases_requests SET created_by = %s WHERE id = %s", (OWNER, request)
+            )
+            await conn.execute("DELETE FROM k_people WHERE profile_id = 'p-creator'")
+
+    assert mail.sent[0].cc == ("admin@example.com",)

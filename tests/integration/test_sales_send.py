@@ -228,8 +228,16 @@ async def test_send_slow_first_job_and_second_press_send_one_mail(desk: Desk) ->
 async def test_send_by_the_admin_copies_the_sender_and_tells_the_creator_nothing(desk: Desk) -> None:
     """R-Q14, R-Q4: the sender is in cc; an admin who sends gets no ``quote_sent`` of their own."""
     await desk.sql("UPDATE k_people SET email = 'duena@example.com' WHERE profile_id = %s", OWNER)
-
-    replies = await desk.press()
+    await desk.sql(
+        "INSERT INTO k_people (profile_id, display_name, source, email, created_at)"
+        " VALUES ('p-creator', 'Creador', 'config', 'creador@example.com', now())"
+    )
+    await desk.sql("UPDATE sales_quotes SET created_by = 'p-creator'")
+    try:
+        replies = await desk.press()
+    finally:
+        await desk.sql("UPDATE sales_quotes SET created_by = %s", OWNER)
+        await desk.sql("DELETE FROM k_people WHERE profile_id = 'p-creator'")
 
     assert desk.mail.sent[0].cc == ("duena@example.com",)
     assert "VE-088" not in _ids(replies)

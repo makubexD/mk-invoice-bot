@@ -21,6 +21,7 @@ from invoicebot.store.db import Pool
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 SELLER = "p-mail-seller"
+OTHER = "p-mail-other"
 DRAFT = MailDraft(
     ("buyer@example.com",), "Hola", "Cotizacion", files=(MediaFile(b"\x00pdf", "application/pdf", "C.pdf"),)
 )
@@ -56,6 +57,8 @@ async def rig(db_pool: Pool) -> AsyncIterator[Rig]:
     await clear_mail_tables(db_pool)
     yield Rig(db_pool)
     await clear_mail_tables(db_pool)
+    async with db_pool.connection() as conn:  # the people a test gave an e-mail to
+        await conn.execute("DELETE FROM k_people WHERE profile_id = ANY(%s)", ([SELLER, OTHER],))
 
 
 async def test_a_send_leaves_once_and_registers_its_thread(rig: Rig) -> None:
@@ -89,16 +92,16 @@ async def test_someone_else_with_an_email_is_not_copied(rig: Rig) -> None:
     """R-Q14: only the sender is copied; another person, such as the record's creator, is not."""
     await rig.execute(
         "INSERT INTO k_people (profile_id, display_name, source, email, created_at) "
-        "VALUES ('p-mail-other', 'Other', 'config', 'other@example.com', now()), "
+        "VALUES (%s, 'Other', 'config', 'other@example.com', now()), "
         "(%s, 'Seller', 'config', 'seller@example.com', now()) "
         "ON CONFLICT (profile_id) DO UPDATE SET email = EXCLUDED.email",
+        OTHER,
         SELLER,
     )
 
     await rig.send()
 
     assert rig.mail.sent[0].cc == ("seller@example.com",)
-    await rig.execute("DELETE FROM k_people WHERE profile_id = 'p-mail-other'")
 
 
 @pytest.mark.parametrize("field", ["to", "cc"])
@@ -131,7 +134,6 @@ async def test_a_removed_sender_gets_no_more_copies(rig: Rig) -> None:
     await rig.send()
 
     assert rig.mail.sent[0].cc == ()
-    await rig.execute("DELETE FROM k_people WHERE profile_id = %s", SELLER)
 
 
 async def test_gmail_down_before_the_draft_is_retried_with_the_same_mail(rig: Rig) -> None:
