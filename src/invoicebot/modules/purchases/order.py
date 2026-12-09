@@ -176,6 +176,25 @@ async def _confirm(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: s
         await thread_mail.post(ctx, seams, thread, thread_mail.ORDER, draft)
 
 
+@screen("reorder")
+async def _send_order_again(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Enviar" on CP-536: the order mail that did not leave, without confirming again (E-D390)."""
+    request = await visible_request(ctx, arg, lock=True)
+    thread, version = None, None
+    if request is not None and request.state != "cancelled" and request.final_version is not None:
+        version = await records.get_version(ctx.conn, request.id, request.final_version)
+        thread = await thread_mail.of(ctx, request)
+    if (
+        thread is None
+        or version is None
+        or await thread_mail.already_sent(ctx, thread.request.id, thread_mail.ORDER)
+    ):
+        await SCREENS["card"](ctx, seams, msg, arg)
+        return
+    draft = await _order_mail(ctx, thread, version)
+    await thread_mail.post(ctx, seams, thread, thread_mail.ORDER, draft)
+
+
 @screen("confirmmail")
 async def _show_order_mail(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Ver correo": the order mail as it would leave, then the offer again."""

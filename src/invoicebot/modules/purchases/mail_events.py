@@ -232,13 +232,17 @@ class PurchasesMail:
         if (about := await _about(task, conn, send.record)) is None:
             return
         buttons: tuple[Button, ...] = (button("card", task.texts["CP-156"], about.request.id),)
-        if _kind(send.record) == mail_records.REQUEST_MAIL:
+        text_id, kind = "CP-192", _kind(send.record)
+        if kind == mail_records.REQUEST_MAIL:
             await mail_records.unstamp(conn, about.request.id)
             buttons = (button("send", task.texts["CP-115"], about.request.id), *buttons)
+        elif kind == thread_mail.ORDER:
+            text_id = "CP-536"
+            buttons = (button("reorder", task.texts["CP-115"], about.request.id), *buttons)
         await task.notify(
             conn,
             send.sent_by,
-            "CP-192",
+            text_id,
             record=about.heading,
             supplier=about.name,
             buttons=buttons,

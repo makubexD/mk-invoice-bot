@@ -86,7 +86,7 @@ async def test_a_follow_up_that_bounces_leaves_the_request(db_pool: Pool, tmp_pa
 
 
 async def test_a_follow_up_that_cannot_leave_says_so(db_pool: Pool, tmp_path: Path) -> None:
-    """E-D375: CP-192 with only the card; the order stays confirmed."""
+    """E-D390: CP-536 sends the order again, once; the order stays confirmed throughout."""
     chat, mail, request, offered = await asked_and_priced(db_pool, tmp_path)
     mail.fail["send_draft"] = [StorageRefused("no")]
 
@@ -94,9 +94,30 @@ async def test_a_follow_up_that_cannot_leave_says_so(db_pool: Pool, tmp_path: Pa
 
     assert await _states(db_pool) == [("accepted", 1)]
     buttons = await _rows(
-        db_pool, "SELECT payload_json->'buttons' FROM outbox WHERE payload_json->>'rule_id' = 'CP-192'"
+        db_pool, "SELECT payload_json->'buttons' FROM outbox WHERE payload_json->>'rule_id' = 'CP-536'"
     )
-    assert [b["id"] for b in buttons[0][0]] == [f"com_card_{request}"]
+    assert [b["id"] for b in buttons[0][0]] == [f"com_reorder_{request}", f"com_card_{request}"]
+
+    await chat.press(f"com_reorder_{request}")
+    await chat.press(f"com_reorder_{request}")
+
+    assert len(mail.sent) == 2
+    assert mail.sent[1].body.startswith("Hola, está todo conforme.")
+    assert await _states(db_pool) == [("accepted", 1)]
+    assert len(await _queued(db_pool, "CP-064")) == 1
+
+
+async def test_a_cancelled_order_is_not_sent_again(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D390: "Enviar" of CP-536 on a request cancelled since sends nothing."""
+    chat, mail, request, offered = await asked_and_priced(db_pool, tmp_path)
+    mail.fail["send_draft"] = [StorageRefused("no")]
+    await chat.press(_press(offered, "Confirmar pedido"))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET state = 'cancelled'")
+
+    await chat.press(f"com_reorder_{request}")
+
+    assert len(mail.sent) == 1
 
 
 async def test_a_follow_up_left_by_a_stop_is_sent_by_the_sweep(

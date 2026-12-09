@@ -327,6 +327,7 @@ PURCHASES = Catalog(
         "CP-533": "Armado (servicio y producto)",
         "CP-534": "Servicio de armado",
         "CP-535": "Producto armado",
+        "CP-536": "No pude enviar el pedido a {supplier}. El pedido sigue confirmado.",
     },
     title="Compras",
     kinds={
