@@ -230,7 +230,7 @@ async def _no_reason(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg
 
 @TABLE.step(REJECT_STEP)
 async def _reason(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
-    assert ctx.focus is not None  # noqa: S101  # a step is only reached through its focus
+    assert ctx.focus is not None  # noqa: S101  # nosec B101  # a step is only reached through its focus
     state = ctx.focus.state
     claim = await _pending(ctx, seams, str(state["claim"]))
     line = " ".join(text.split())

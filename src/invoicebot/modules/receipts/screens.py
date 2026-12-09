@@ -133,7 +133,7 @@ async def _not_paid(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg
 @TABLE.step(REASON_STEP)
 async def _reason(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     """Take the typed line and send the claim to the admins (R-U10)."""
-    assert ctx.focus is not None  # noqa: S101  # a step is only reached through its focus
+    assert ctx.focus is not None  # noqa: S101  # nosec B101  # a step is only reached through its focus
     state = ctx.focus.state
     claim = await _own(ctx, str(state["claim"]))
     line = " ".join(text.split())

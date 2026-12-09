@@ -72,7 +72,7 @@ async def _home(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, _arg: st
 
 async def _show_to_repay(ctx: ModuleContext, claim: claims.Claim) -> None:
     """Say who is owed, with the button to the expense where the payment is registered (E-D492)."""
-    assert claim.expense_id is not None  # noqa: S101  # an approved claim has its expense
+    assert claim.expense_id is not None  # noqa: S101  # nosec B101  # an approved claim has its expense
     names = await store.person_names(ctx.conn)
     await ctx.reply(
         t.TO_REPAY,
@@ -109,7 +109,7 @@ async def watch(ctx: TaskContext, *, release: Callable[[AsyncConnection[Any], in
     """Close a repaid claim, or reject one whose expense was annulled, and tell the sender (R-U16)."""
 
     async def one(conn: AsyncConnection[Any], claim: claims.Claim) -> None:
-        assert claim.expense_id is not None  # noqa: S101  # an approved claim has its expense
+        assert claim.expense_id is not None  # noqa: S101  # nosec B101  # an approved claim has its expense
         state = await expenses_api.repayment(conn, claim.expense_id)
         if state == "paid" and await claims.close(conn, claim.id):
             await ctx.notify(conn, claim.sender, t.REPAID, **values_of(claim))
