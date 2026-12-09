@@ -1,0 +1,107 @@
+"""The inbox module's Spanish texts: its ``BZ-`` catalog (specs/erp/inbox)."""
+
+from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, SUMMARY_LINE, VALUE_WORD
+from invoicebot.kernel.texts import Catalog
+
+#: Each constant below holds the id of its text, read from the effective texts (R-A3).
+SEE = "BZ-102"
+MORE = "BZ-103"
+BACK = "BZ-104"
+LINK = "BZ-105"
+SEEN = "BZ-106"
+IGNORE = "BZ-107"
+CONFIRM = "BZ-108"
+CANCEL = "BZ-109"
+IGNORED = "BZ-110"
+IS_INVOICE = "BZ-111"
+IS_OTHER = "BZ-112"
+LINK_TO = "BZ-113"
+UNVERIFIED = "BZ-022"
+NO_SUBJECT = "BZ-501"
+NO_TEXT = "BZ-502"
+NO_FILES = "BZ-503"
+NO_SENDER = "BZ-504"
+MAIL_LINE = "BZ-505"
+SENDER_LINE = "BZ-506"
+EXPENSE_LINE = "BZ-507"
+SKIPPED = "BZ-508"
+
+INBOX = Catalog(
+    "BZ-",
+    {
+        "BZ-001": "Correo sin atender: {count}",
+        "BZ-010": "Correo sin atender ({count}):\n{lines}",
+        "BZ-011": "No hay correo sin atender.",
+        "BZ-020": 'De: {sender}\n"{subject}" · {when}\n"{text}"\nAdjuntos: {files}{warning}',
+        "BZ-022": (
+            "⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar."
+        ),
+        "BZ-030": "¿A qué gasto lo vinculo?\n{lines}",
+        "BZ-031": "No hay gastos sin factura. Regístralo en /gastos y vuelve aquí.",
+        "BZ-032": "¿{file} es la factura de {number}?",
+        "BZ-033": "Guardé {files} en {number} · factura archivada.{skipped}",
+        "BZ-034": (
+            "Guardé {files} en {number}. La factura sigue pendiente: adjúntala desde el gasto.{skipped}"
+        ),
+        "BZ-035": "No pude guardarlo ahora. El correo sigue en la lista.",
+        "BZ-036": "Ese correo no tiene archivos que pueda guardar.",
+        "BZ-040": "No volveré a mostrar correos de {sender}.",
+        "BZ-041": "Remitentes ignorados:\n{lines}\nToca un número para quitarlo.",
+        "BZ-042": "Ese correo ya no está en la lista.",
+        "BZ-043": "No hay remitentes ignorados.",
+        "BZ-044": "Volveré a mostrar los correos nuevos de {sender}.",
+        "BZ-045": "Guardando los archivos…",
+        "BZ-101": "Correo sin atender",
+        "BZ-102": "Ver correo",
+        "BZ-103": "Más",
+        "BZ-104": "Volver",
+        "BZ-105": "Vincular a un gasto",
+        "BZ-106": "Ya está visto",
+        "BZ-107": "Ignorar remitente",
+        "BZ-108": "Confirmar",
+        "BZ-109": "Cancelar",
+        "BZ-110": "Ignorados",
+        "BZ-111": "Es la factura",
+        "BZ-112": "Es otro documento",
+        "BZ-113": "A {number}",
+        "BZ-501": "(sin asunto)",
+        "BZ-502": "(sin texto)",
+        "BZ-503": "ninguno",
+        "BZ-504": "remitente desconocido",
+        "BZ-505": '{n}. {sender} · "{subject}" · {when}',
+        "BZ-506": "{n}. {sender}",
+        "BZ-507": "{n}. {number} · {name} · {amount}",
+        "BZ-508": "\nNo guardé: {files}.",
+    },
+    title="Correo",
+    kinds={
+        "BZ-001": SUMMARY_LINE,
+        "BZ-022": SUMMARY_LINE,
+        "BZ-101": MENU_DESCRIPTION,
+        **{f"BZ-{n}": LABEL for n in range(102, 114)},
+        "BZ-501": VALUE_WORD,
+        "BZ-502": VALUE_WORD,
+        "BZ-503": VALUE_WORD,
+        "BZ-504": VALUE_WORD,
+        "BZ-505": SUMMARY_LINE,
+        "BZ-506": SUMMARY_LINE,
+        "BZ-507": SUMMARY_LINE,
+        "BZ-508": SUMMARY_LINE,
+    },
+    samples={
+        "count": ("cuántos correos", "3"),
+        "lines": ("la lista", '1. avisos@banco.example · "Constancia" · 08/12'),
+        "sender": ("quién lo envió", "facturas@servicios-ejemplo.example"),
+        "subject": ("el asunto", "Factura F002-318"),
+        "when": ("cuándo llegó", "08/12 07:42"),
+        "text": ("el comienzo del texto", "Estimados, adjuntamos la factura"),
+        "files": ("los archivos", "F002-318.pdf, F002-318.xml"),
+        "warning": ("el aviso de remitente sin verificar", ""),
+        "file": ("el archivo", "F002-318.pdf"),
+        "number": ("el gasto", "G-2026-12-08"),
+        "skipped": ("lo que no se guardó", ""),
+        "n": ("el número en la lista", "1"),
+        "name": ("el proveedor del gasto", "Servicios Ejemplo"),
+        "amount": ("el monto", "S/ 118.00"),
+    },
+)
