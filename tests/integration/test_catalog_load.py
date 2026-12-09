@@ -134,13 +134,14 @@ async def test_unverified_supplier_without_a_name_takes_the_ruc_as_its_short_nam
 
 
 async def test_seed_supplier_without_a_ruc_is_stored_with_a_cleaned_name(conn: Conn) -> None:
-    """R-12.8, R-C21: a seed vendor's name loses a bidi override and a line break before it is stored."""
+    """R-12.8, R-C28: a seed vendor's name loses a bidi override and a line break before it is stored."""
     loader = _loader(conn)
     supplier = LoadSupplier(key="k1", name="Ferreteria\u202e Demo\nSur", ruc=None, kind="goods")
 
     party_id = await loader.load_supplier(supplier)
 
-    stored = await parties.get_party(conn, party_id or 0)
+    assert party_id is not None
+    stored = await parties.get_party(conn, party_id)
     assert stored is not None
     assert stored.short_name == "Ferreteria Demo Sur"
 

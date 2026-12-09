@@ -832,7 +832,7 @@ Before the first run, on the server:
    `from:` matches the header the sender wrote, which can be forged. The dry run only prints counts, so it does not
    show a forged message that adds prices to an existing verified supplier. The stronger checks are DMARC/DKIM
    through `Authentication-Results` (as `company_mail._verified` does) and the free SUNAT invoice-validity lookup
-   tying each invoice to its RUC; the load does neither today (see `docs/security-notes.md`).
+   tying each invoice to its RUC (it checks the invoice total, not each line's price); the load does neither today (see `docs/security-notes.md`).
    List under `service_rucs` the suppliers that bill services (saved, no products) and under `ignored_rucs` those
    whose bills are not company purchases (nothing saved) (E-D076). Check the dry run's counts against the lists.
 3. Consent to read Drive and Gmail. Follow the Google recipe of §1 with the command below; `podman unshare` is needed
