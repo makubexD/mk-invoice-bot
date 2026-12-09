@@ -158,10 +158,10 @@ async def test_a_number_with_no_question_open_is_not_a_rate(db_pool: Pool, tmp_p
         "res_nothing",
     ],
 )
-async def test_a_button_with_a_made_up_argument_opens_the_home(
+async def test_a_button_with_a_made_up_argument_answers_without_a_failure(
     db_pool: Pool, tmp_path: Path, button: str
 ) -> None:
-    """R-W16: an id that names nothing real answers with a screen, never a crash."""
+    """R-W16: an id that names nothing real answers with a screen that is not the failure notice."""
     await rs001(db_pool)
     chat = chat_for(db_pool, tmp_path, CHANNELS[0])
 

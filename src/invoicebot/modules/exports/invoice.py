@@ -158,10 +158,10 @@ def number_read(read: FileText) -> str | None:
 
 def _in_cents(total: Decimal) -> Decimal | None:
     """``total`` as the cents column keeps it, or None when that would not fit."""
-    if total >= _TOTAL_LIMIT:
+    if not -_TOTAL_LIMIT < total < _TOTAL_LIMIT:
         return None
     cents = total.quantize(_CENT, ROUND_HALF_UP)
-    return cents if cents < _TOTAL_LIMIT else None
+    return cents if -_TOTAL_LIMIT < cents < _TOTAL_LIMIT else None
 
 
 def total_read(read: FileText) -> Decimal | None:

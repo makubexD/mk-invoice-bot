@@ -370,5 +370,6 @@ async def test_a_mail_file_with_an_odd_name_is_saved_under_a_safe_one(
 
     (saved,) = filed.saved
     assert saved.endswith(".pdf")
+    assert not saved.startswith(".")
     assert not any(ch in saved for ch in "/\\\x00\n")
     assert len(saved) < 100

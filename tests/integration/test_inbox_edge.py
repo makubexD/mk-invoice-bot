@@ -140,7 +140,7 @@ async def test_an_older_mail_arriving_later_is_listed_below_the_newer(db_pool: P
         "bz_",
     ],
 )
-async def test_a_button_of_nothing_real_answers_and_changes_nothing(
+async def test_a_made_up_button_answers_and_leaves_the_list_as_it_was(
     db_pool: Pool, tmp_path: Path, button_id: str
 ) -> None:
     """R-I6, R-I8, R-I9: a stale or made-up button answers in words and leaves the list as it was."""

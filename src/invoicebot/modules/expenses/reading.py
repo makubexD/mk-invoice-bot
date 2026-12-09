@@ -11,9 +11,9 @@ from typing import Final, Literal
 
 from invoicebot.modules.expenses.names import doc_text, parse_date_text
 
-# The amount may not run on into a decimal comma ("S/ 15,50"): that would read as 15 and drop the cents.
+# A decimal comma ("S/ 15,50") is matched as money too, so it can be told apart: it is never read as 15.
 _MONEY: Final = re.compile(
-    r"(S/\.?|US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?![.,]?\d)", re.IGNORECASE
+    r"(S/\.?|US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(,\d{1,2}(?!\d))?", re.IGNORECASE
 )
 _AMOUNT_LABELS: Final = ("monto", "importe", "total")
 _DATE: Final = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+([a-z]{3})\s+(\d{4})\b")
@@ -60,17 +60,37 @@ def fold(text: str) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
 
 
+class _DecimalComma(Exception):
+    """A money written with a decimal comma: its cents are not read, so no other amount is taken."""
+
+
 def _money_of(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
-    """Return the first money in a text."""
+    """Return the first money in a text.
+
+    Raises:
+        _DecimalComma: the first money has a decimal comma.
+    """
     found = _MONEY.search(text)
     if found is None:
         return None
+    if found.group(3):
+        raise _DecimalComma
     currency: Literal["PEN", "USD"] = "PEN" if found.group(1).upper().startswith("S/") else "USD"
     return Decimal(found.group(2).replace(",", "")), currency
 
 
 def _read_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
-    """Return the money on or after a labelled line, else the only money in the text."""
+    """Return the money on or after a labelled line, else the only money in the text.
+
+    None when that money has a decimal comma: the amount is asked, not taken from another line.
+    """
+    try:
+        return _labelled_or_only_money(text)
+    except _DecimalComma:
+        return None
+
+
+def _labelled_or_only_money(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     lines = text.splitlines()
     for index, line in enumerate(lines):
         if any(label in fold(line) for label in _AMOUNT_LABELS):

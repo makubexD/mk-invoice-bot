@@ -26,6 +26,20 @@ def test_proof_with_a_decimal_comma_gives_no_amount(amount: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "Monto: S/ 15,50\nComision: S/ 1.00",
+        "Total S/ 150,00 IGV S/ 27.00",
+        "Monto:\nS/ 15,50\nS/ 1.00",
+        "Pago de S/ 15,50",
+    ],
+)
+def test_a_decimal_comma_amount_is_not_replaced_by_another_one(text: str) -> None:
+    """R-G4: the labelled amount is unreadable, so the amount is asked and no other money is taken."""
+    assert read_proof(text, TODAY).amount is None
+
+
+@pytest.mark.parametrize(
     ("text", "amount"),
     [
         ("Monto: S/ 15.50.", "15.50"),

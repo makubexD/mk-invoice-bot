@@ -12,7 +12,9 @@ from invoicebot.modules.exports import bl, invoice, mail_text, packing, ticket, 
 _TOTAL_COLUMN_LIMIT = Decimal(10**10)
 
 
-@pytest.mark.parametrize("typed", ["9999999999.999", "9999999999.995", "0.001", "0.004", "1" * 40])
+@pytest.mark.parametrize(
+    "typed", ["9999999999.999", "9999999999.995", "0.001", "0.004", "1" * 40, "-1E+30", "-5"]
+)
 def test_a_typed_total_that_the_column_cannot_hold_is_refused(typed: str) -> None:
     """R-E25: rounded to cents it would overflow numeric(12,2) or be nothing at all."""
     assert invoice.typed_total(typed) is None
@@ -30,6 +32,12 @@ def test_a_typed_total_is_kept_in_cents(typed: str, total: str) -> None:
 def test_a_total_read_that_the_column_cannot_hold_is_not_a_total(text: str) -> None:
     """R-E25: a number read from a text that rounds past the column is no total."""
     assert invoice.total_read(FileText(text)) is None
+
+
+@pytest.mark.parametrize("stated", [Decimal("-1E+30"), Decimal("-9999999999.999"), Decimal("1E+30")])
+def test_a_stated_total_outside_the_column_either_way_is_not_a_total(stated: Decimal) -> None:
+    """R-E25: a huge or hugely negative total of an XML is no total, and does not raise."""
+    assert invoice.total_read(FileText("x", stated_total=stated)) is None
 
 
 def test_a_total_read_is_kept_in_cents() -> None:
