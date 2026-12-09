@@ -95,6 +95,8 @@ class _Bot:
     http: httpx.AsyncClient
     chat: Chat | None = None
     last: Sequence[OutboundMessage] = ()
+    #: Starts every message id, so a rehearsal that imports this module twice cannot repeat one.
+    id_prefix: str = "turn-on-"
 
     async def restart(self) -> None:
         """Build the modules from ``erp.yaml`` and the stored choices."""
@@ -104,8 +106,8 @@ class _Bot:
             config_path=self.config_dir / "config.yaml", data_dir=self.config_dir
         )
 
-        def no_tokens(_account: str) -> Any:
-            return None
+        def no_tokens(account: str) -> Any:
+            return self.token_source(account)
 
         facts = SunatFacts(real=False, paid=False, starts=True)
         control = _Control(FastAPI(), self.cfg, settings, sunat, self.http, no_tokens, ("bank_a",), facts)
@@ -129,6 +131,7 @@ class _Bot:
         if deps.sheets is not None:
             reader = FakeReader({_PROOF: FileText("Monto: S/ 300.00\nFecha: 07/12/2026\nPara: GRIFO SUR")})
             deps = replace(deps, sheets=self.sheet, reader=reader, mail=None)
+        deps = self.tune(deps)
         wiring = await erp_wiring(
             self.pool, self.config_dir, self.cfg, AVAILABLE, code_key=CODE_KEY, deps=deps
         )
@@ -136,6 +139,14 @@ class _Bot:
         self.chat = Chat(
             self.pool, wiring.front_door, "telegram", person=self.cfg.owner.profile, role="owner"
         )
+
+    def token_source(self, _account: str) -> Any:
+        """The Google sign-in of an account: none here, as before its first sign-in."""
+        return None
+
+    def tune(self, deps: ModuleDeps) -> ModuleDeps:
+        """Where a rehearsal of another module swaps in its own fakes; here the deps as built."""
+        return deps
 
     async def say(self, text: str = "", button_id: str | None = None) -> Sequence[OutboundMessage]:
         return await self._deliver(text=text, button_id=button_id)
@@ -158,7 +169,7 @@ class _Bot:
         assert self.chat is not None
         message = InboundMessage(
             channel="telegram",
-            external_id=f"turn-on-{next(_IDS)}",
+            external_id=f"{self.id_prefix}{next(_IDS)}",
             profile_id=self.chat.person,
             sender_role="owner",
             received_at=datetime.now(UTC),
