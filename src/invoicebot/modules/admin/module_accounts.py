@@ -12,7 +12,6 @@ from typing import Any
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.module_control import ModuleControl
-from invoicebot.kernel.module_setup import SETUP
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.setting_store import (
     StoredSetting,
@@ -120,7 +119,7 @@ async def _preview(ctx: ModuleContext, answers: Mapping[str, str], control: Modu
 
 def _row(ctx: ModuleContext, answers: Mapping[str, str]) -> StoredSetting:
     account = {field: value for field, value in answers.items() if value}
-    key = f"{SETUP}modules.bank.accounts.{answers['code']}"
+    key = f"{module_fields.ADDED_ACCOUNT}{answers['code']}"
     return StoredSetting(key, account, ctx.person, ctx.now)
 
 
@@ -131,7 +130,7 @@ async def _accounts(ctx: ModuleContext, control: ModuleControl) -> list[Mapping[
 
 async def _taken(ctx: ModuleContext, code: str, control: ModuleControl) -> bool:
     """Whether the server's file already has ``code``; one added here can be written again."""
-    key = f"{SETUP}modules.bank.accounts.{code}"
+    key = f"{module_fields.ADDED_ACCOUNT}{code}"
     if any(row.key == key for row in await stored_settings(ctx.conn)):
         return False
     return any(account.get("code") == code for account in await _accounts(ctx, control))
@@ -194,7 +193,7 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     await delete_setting(ctx.conn, f"{bank_api.ACCOUNT_KEYS}{answers['code']}")
     await ctx.audit("module_setting_changed", row.key, {"after": row.value})
     await ctx.set_focus(screens.VIEW_STEP, {})
-    restart = _changes_what_runs(ctx, control.would_be_off(await stored_settings(ctx.conn)))
+    restart = changes_what_runs(ctx, control.would_be_off(await stored_settings(ctx.conn)))
     back = module_fields.list_back(ctx, bank_api.NAME)
     await ctx.reply("AD-630" if restart else "AD-629", buttons=(back,), setting=answers["code"])
     if restart:
@@ -202,7 +201,7 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     return True
 
 
-def _changes_what_runs(ctx: ModuleContext, off_after: Mapping[str, object]) -> bool:
+def changes_what_runs(ctx: ModuleContext, off_after: Mapping[str, object]) -> bool:
     """Whether a running module reads the accounts, or the bank with an error would now start."""
     states = ctx.module_states()
     bank = states.get(bank_api.NAME)

@@ -1,4 +1,4 @@
-"""Admin → Módulos → "Datos" → "Original": remove a value stored there (R-A36, E-D527).
+"""Admin → Módulos → "Datos" → "Original": remove a value or an account stored there (R-A36, E-D527).
 
 The server file's value is the one in use again, so the Ajustes change of the same key goes too.
 """
@@ -12,12 +12,15 @@ from invoicebot.kernel.module_control import ModuleControl
 from invoicebot.kernel.module_setup import SETUP
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.setting_store import StoredSetting, delete_setting, lock_settings, stored_settings
-from invoicebot.modules.admin import module_fields
+from invoicebot.modules.admin import module_accounts, module_fields
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.admin.limits import PAGE_ROWS
+from invoicebot.modules.bank import api as bank_api
 
 PREFIX = module_fields.ORIGINAL_PREFIX
 _YES = f"{PREFIX}yes"
+_ACCOUNT = f"{PREFIX}account_"
 _STEP = "mod_original"
 
 
@@ -33,6 +36,16 @@ class _Removal:
 
 
 def _removal(ctx: ModuleContext, state: Mapping[str, Any]) -> _Removal:
+    """What ``state`` names: a field of a module, or the code of an added account."""
+    if "code" in state:
+        code = state["code"]
+        return _Removal(
+            shown=code,
+            module=bank_api.NAME,
+            choices=(f"{module_fields.ADDED_ACCOUNT}{code}",),
+            ajustes=(f"{bank_api.ACCOUNT_KEYS}{code}",),
+            restarts=lambda off_after: module_accounts.changes_what_runs(ctx, off_after),
+        )
     module, field = state["module"], module_fields.FIELDS[state["module"]][state["field"]]
     return _Removal(
         shown=ctx.texts[field.label],
@@ -76,7 +89,26 @@ async def _ask(ctx: ModuleContext, state: dict[str, Any], control: ModuleControl
     await ctx.set_focus(_STEP, state)
     yes = Button(id=_YES, title=ctx.texts["AD-114"])
     buttons = (yes, module_fields.cancel(ctx, removal.module))
-    await ctx.reply("AD-078", buttons=buttons, setting=removal.shown)
+    if "code" in state:
+        await ctx.reply("AD-650", buttons=buttons, account=removal.shown)
+    else:
+        await ctx.reply("AD-078", buttons=buttons, setting=removal.shown)
+    return True
+
+
+async def _accounts(ctx: ModuleContext) -> bool:
+    """Offer the accounts added in the chat; False when there is none."""
+    codes = [
+        row.key.removeprefix(module_fields.ADDED_ACCOUNT)
+        for row in await stored_settings(ctx.conn)
+        if row.key.startswith(module_fields.ADDED_ACCOUNT)
+    ]
+    if not codes:
+        return False
+    await ctx.set_focus(screens.VIEW_STEP, {})
+    # The newest first: a list longer than one page shows the ones just added.
+    rows = tuple(Button(id=f"{_ACCOUNT}{code}", title=code) for code in codes[::-1][:PAGE_ROWS])
+    await ctx.reply("AD-649", buttons=(*rows, module_fields.cancel(ctx, bank_api.NAME)))
     return True
 
 
@@ -101,10 +133,14 @@ async def _remove(ctx: ModuleContext, control: ModuleControl) -> bool:
 
 
 async def press(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl) -> bool:
-    """Answer a value's "Original"; False when it is not one that can still be used."""
+    """Answer an "Original" of "Datos"; False when it is not one that can still be used."""
     pressed = msg.button_id or ""
     if pressed == _YES:
         return await _remove(ctx, control)
+    if pressed == module_fields.ADDED_ACCOUNTS:
+        return await _accounts(ctx)
+    if pressed.startswith(_ACCOUNT):
+        return await _ask(ctx, {"code": pressed.removeprefix(_ACCOUNT)}, control)
     rest = pressed.removeprefix(module_fields.ASK_ORIGINAL)
     if pressed.startswith(module_fields.ASK_ORIGINAL) and (found := module_fields.numbered(rest)):
         return await _ask(ctx, {"module": found[0], "field": found[1]}, control)

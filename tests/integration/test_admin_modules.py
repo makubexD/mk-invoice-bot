@@ -851,3 +851,71 @@ async def test_another_admin_cannot_remove_a_value(switching: Chat, db_pool: Poo
 
     assert answer.rule_id == "AD-156"
     assert await _stored(db_pool) == {"setup/modules.receipts.account": "owner"}
+
+
+async def _add_account(chat: Chat) -> None:
+    await chat.press(await _answered(chat), "Guardar")
+
+
+async def _added_accounts(chat: Chat) -> OutboundMessage:
+    [data] = await chat.press(await _card_of(chat, "Estados de cuenta"), "Datos")
+    [offered] = await chat.press(data, "Original")
+    return offered
+
+
+@_ASYNC
+async def test_original_removes_an_added_account(switching: Chat, control: _Control, db_pool: Pool) -> None:
+    """R-A36: the code is picked and asked again; the row goes and it is audited."""
+    await _add_account(switching)
+
+    offered = await _added_accounts(switching)
+    assert offered.rule_id == "AD-649"
+    [question] = await switching.press(offered, "BCP-S")
+    assert question.rule_id == "AD-650"
+    [done] = await switching.press(question, "Sí, volver")
+    await switching.settle()
+
+    assert done.rule_id == "AD-646"
+    assert await _stored(db_pool) == {}
+    assert ("module_choice_removed", "setup/modules.bank.accounts.BCP-S") in await _audited(db_pool)
+    assert control.restarts == 0
+
+
+@_ASYNC
+async def test_original_of_an_account_a_running_module_needs_is_refused(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A36: an account a running module would stop without stays."""
+    await _add_account(switching)
+    control.needs_value = {"sales": "setup/modules.bank.accounts.BCP-S"}
+
+    [refusal] = await switching.press(await _added_accounts(switching), "BCP-S")
+
+    assert refusal.rule_id == "AD-648"
+    assert await _stored(db_pool) == {"setup/modules.bank.accounts.BCP-S": _ACCOUNT}
+
+
+@_ASYNC
+async def test_original_of_accounts_is_only_for_added_ones(switching: Chat, db_pool: Pool) -> None:
+    """R-A36: no row without an added account, and an old button removes nothing."""
+    [data] = await switching.press(await _card_of(switching, "Estados de cuenta"), "Datos")
+    assert "Original" not in titles(data)
+
+    for button_id in ("ad_mod_orig_val_accounts", "ad_mod_orig_val_account_BCP-S"):
+        [answer] = await switching.send(button_id=button_id)
+        assert answer.rule_id == "AD-610"
+
+
+@_ASYNC
+async def test_another_admin_cannot_remove_an_account(switching: Chat, db_pool: Pool) -> None:
+    """R-A35, R-A36: another admin sees no "Original" and an open one is refused."""
+    await _add_account(switching)
+    [question] = await switching.press(await _added_accounts(switching), "BCP-S")
+    _as_another_admin(switching)
+
+    [answer] = await switching.press(question, "Sí, volver")
+
+    assert answer.rule_id == "AD-156"
+    [data] = await switching.press(await _card_of(switching, "Estados de cuenta"), "Datos")
+    assert "Original" not in titles(data)
+    assert await _stored(db_pool) == {"setup/modules.bank.accounts.BCP-S": _ACCOUNT}

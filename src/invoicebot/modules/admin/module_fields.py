@@ -40,6 +40,10 @@ _SAVE = f"{PREFIX}save"
 #: "Original" of a stored value and the buttons that follow it (R-A36).
 ORIGINAL_PREFIX = "ad_mod_orig_val_"
 ASK_ORIGINAL = f"{ORIGINAL_PREFIX}ask_"
+#: "Original" of the bank's list: the accounts added in the chat.
+ADDED_ACCOUNTS = f"{ORIGINAL_PREFIX}accounts"
+#: The key of an account added in the chat, before its code (E-D523).
+ADDED_ACCOUNT = f"{SETUP}modules.bank.accounts."
 #: "Nueva cuenta" of the bank's list and the buttons that follow it (R-A34).
 ACCOUNT_PREFIX = "ad_mod_acc_"
 NEW_ACCOUNT = f"{ACCOUNT_PREFIX}new"
@@ -162,6 +166,8 @@ async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) 
     )
     if module == "bank" and ctx.role == "owner":
         rows = (*rows, Button(id=NEW_ACCOUNT, title=ctx.texts[texts.NEW_ACCOUNT]))
+        if any(row.key.startswith(ADDED_ACCOUNT) for row in await stored_settings(ctx.conn)):
+            rows = (*rows, Button(id=ADDED_ACCOUNTS, title=ctx.texts["AD-111"]))
     name = ctx.texts[texts.MODULE_TITLES[module]]
     await ctx.reply("AD-623", buttons=(*rows, screens.back(ctx, f"{CARD_PREFIX}{module}")), module=name)
 
