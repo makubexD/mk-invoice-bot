@@ -167,7 +167,10 @@ async def _loaded(bot: Bot) -> None:
 
 
 async def _packing_list(bot: Bot) -> tuple[OutboundMessage, OutboundMessage]:
-    """The guide issued in SOL, then the ticket; return the guide's question and the packing list."""
+    """The guide's PDF, then the ticket; return the guide's question and the packing list.
+
+    The PDF goes in through "Archivos", past "Hacer guía": its sixteen questions are test_exports_guide's.
+    """
     await bot.press("Archivos")
     await bot.press("Subir")
     asked = _one(await bot.press("Guía"), "EM-017")
