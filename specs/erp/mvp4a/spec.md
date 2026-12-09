@@ -214,7 +214,7 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-529 | factura                                                                                                                                                                            |
 | GA-530 | guía                                                                                                                                                                               |
 | GA-531 | cotización                                                                                                                                                                         |
-| GA-532 | Del correo (revise quién lo envió):                                                                                                                                                |
+| GA-532 | Del correo (revisa quién lo envió):                                                                                                                                                |
 | GA-533 | {doc}: {sender} «{subject}»                                                                                                                                                        |
 | GA-534 | remitente desconocido                                                                                                                                                              |
 | GA-535 | sin asunto                                                                                                                                                                         |
