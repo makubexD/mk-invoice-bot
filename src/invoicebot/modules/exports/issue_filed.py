@@ -112,3 +112,6 @@ async def _record(
         await documents.save(
             conn, by, operation, {"invoice_ok_at": by.at, "invoice_ok_by": issue.approved_by}
         )
+    elif issue.kind == "credit_note":
+        # As an uploaded note does: the invoice no longer stands (R-E44).
+        await documents.save(conn, by, operation, {"invoice_ok_at": None, "invoice_ok_by": None})

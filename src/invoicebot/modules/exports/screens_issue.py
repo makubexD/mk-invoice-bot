@@ -106,6 +106,11 @@ async def _filed(
         own = accepted.get((file.kind, file.doc or ""))
         done = own is not None and file.kind == "invoice" and file.doc in reversed_docs
         filed.append(issue_rules.Filed(file.kind, own is not None, own.environment if own else None, done))
+    # A test document is never filed (R-E47), yet it stands or is reversed like any other (R-E41).
+    on_file = {(file.kind, file.doc or "") for file in await records.files_of(ctx.conn, operation.id)}
+    for (kind, doc), own in accepted.items():
+        if kind == "invoice" and own.environment == "test" and (kind, doc) not in on_file:
+            filed.append(issue_rules.Filed(kind, True, "test", doc in reversed_docs))
     return tuple(filed)
 
 

@@ -168,7 +168,7 @@ class Issuer(Protocol):
         ...
 
     def prepare(self, document: Document) -> Prepared:
-        """Build and sign the document."""
+        """Build and sign the document. Raises only ``IssueNotSent``."""
         ...
 
     def send(self, prepared: Prepared) -> Answer:

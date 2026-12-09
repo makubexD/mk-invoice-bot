@@ -169,3 +169,7 @@ async def test_an_accepted_credit_note_is_filed_with_the_total_it_reverses(
     files = {each.kind: each for each in await _files(db_pool, operation_id)}
     assert files["credit_note"].doc == "F002-1"
     assert files["credit_note"].total == files["invoice"].total
+    async with db_pool.connection() as conn:
+        done = await (await conn.execute("SELECT invoice_ok_at FROM exports_documents")).fetchone()
+    assert done is not None
+    assert done[0] is None  # the reversed invoice no longer stands (R-E44)

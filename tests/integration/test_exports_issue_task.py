@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
 import pytest
 
 from integration.catalog_chat import (
+    OWNER,
     CatalogChat,
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
@@ -19,6 +22,7 @@ from integration.exports_chat import (
     sent,
 )
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
+from integration.task_context import task_context
 from integration.test_exports_issue_chat import (
     _attempts,
     _confirmation,
@@ -27,7 +31,7 @@ from integration.test_exports_issue_chat import (
     clean_series,  # noqa: F401  autouse once imported
 )
 from invoicebot.kernel import store
-from invoicebot.modules.exports import ids
+from invoicebot.modules.exports import ids, issue_task, module
 from invoicebot.store.db import Pool
 from invoicebot.sunat.fake_issuer import FakeIssuer, Scripted
 from invoicebot.sunat.issue_port import Answer, IssueNotSent, IssueUnclear, Prepared
@@ -172,3 +176,36 @@ async def test_each_send_and_answer_writes_an_audit_row_without_the_xml(
 
     assert all(len(found) == 1 for found in rows.values())
     assert all(found[0]["series"] == "F001" and "xml" not in str(found[0]).lower() for found in rows.values())
+
+
+async def test_a_waiting_attempt_with_no_issuer_ends_not_sent_at_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E43, R-E45: with no issuer on the host nothing can leave, so the attempt is not left waiting."""
+    chat, operation_id, issuer = await _waiting(db_pool, tmp_path)
+    door = chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
+    assert door is not None
+    exports = door.registry.by_name(module.NAME)
+    assert exports is not None
+    [task] = [each for each in exports.periodic if each.key == "issue"]
+    keywords = {**task.run.keywords, "issuer": None}  # type: ignore[attr-defined]  # a partial
+    context = replace(task_context(db_pool, exports, datetime.now(UTC)), owner=OWNER)
+
+    await issue_task.run(context, **keywords)
+
+    assert issuer.sent == []
+    assert await _state(db_pool, operation_id) == "not_sent"
+    assert len(await sent(db_pool, "EM-094")) == 1
+
+
+async def test_a_prepare_that_refuses_ends_that_attempt_not_sent(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E43: a signing error (a bad certificate) is told at once, with its own reason."""
+
+    class Refusing(FakeIssuer):
+        def prepare(self, document):  # type: ignore[no-untyped-def,override]  # the port's signature
+            raise IssueNotSent("access")
+
+    chat, operation_id, _ = await _waiting(db_pool, tmp_path, Refusing())
+    await run_gate(chat, db_pool, "issue")
+
+    assert await _state(db_pool, operation_id) == "not_sent"
+    [attempt] = await _attempts(db_pool, operation_id)
+    assert attempt.sunat_text == "access"

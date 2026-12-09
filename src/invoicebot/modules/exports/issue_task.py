@@ -56,28 +56,37 @@ async def run(
     await _stale(task)
     while await _resend_one(task, seams):
         pass
-    if issuer is not None:
-        while await _one(task, settings.current, issuer):
-            pass
+    while await _one(task, settings.current, issuer):
+        pass
     while await issue_filed.file_one(task, seams):
         pass
 
 
-async def _one(task: TaskContext, settings: ExportsSettings, issuer: Issuer) -> bool:
-    """Take one waiting attempt and send it; False when none is left."""
+async def _one(task: TaskContext, settings: ExportsSettings, issuer: Issuer | None) -> bool:
+    """Take one waiting attempt and send it; False when none is left.
+
+    With no issuer nothing can leave, so the attempt is ended at once as not sent (R-E43, R-E45).
+    """
     async with task.transaction() as conn:
         if (issue := await issues.take_waiting(conn)) is None:
             return False
         operation = await records.get_operation(conn, issue.operation_id, lock=True)
         if operation is None:
             raise RuntimeError("an attempt names an operation that does not exist")
+        if issuer is None:
+            await _not_sent(task, conn, issue, operation.number, "unavailable")
+            return True
         if (
             reason := await _refusal(task, conn, settings, issue, operation.state, operation.quote_id)
         ) is not None:
             await _not_sent(task, conn, issue, operation.number, reason)
             return True
         document = issue_codec.decode(issue.kind, issue.series, issue.number, issue.data)
-        prepared = issuer.prepare(document)
+        try:
+            prepared = issuer.prepare(document)
+        except IssueNotSent as error:
+            await _not_sent(task, conn, issue, operation.number, error.reason)
+            return True
         sent_at = await issues.mark_sent(conn, issue.id, prepared.xml)
         await audit_change(conn, _by(task), "issue_sent", operation.number, issues.detail(issue))
         number = operation.number
