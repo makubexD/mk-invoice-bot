@@ -12,6 +12,7 @@ from functools import cache
 from io import BytesIO
 from itertools import pairwise
 from pathlib import Path
+from typing import ClassVar
 
 from reportlab.lib.utils import ImageReader, simpleSplit
 from reportlab.pdfbase import pdfmetrics
@@ -53,7 +54,12 @@ _PITCH = 13.93
 
 @dataclass(frozen=True, slots=True)
 class Images:
-    """The company's images; a missing one leaves its place blank (R-E39)."""
+    """The company's images; a missing one leaves its place blank (R-E39).
+
+    ``images.pictures`` fills an empty slot with the placeholder; the page draws what it is given.
+    """
+
+    SLOTS: ClassVar[tuple[str, ...]] = ("logo", "header", "signature")
 
     logo: bytes | None = None
     #: The page's background art, fitted to the page from its bottom edge.

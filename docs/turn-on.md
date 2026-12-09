@@ -280,7 +280,7 @@ a branch added before it is saved without one and has to be edited. A place with
 picked, and no guide can start there.
 
 **You provide:** the letterhead lines, the seller block, and a logo, header and signature image (PNG or JPEG, up to 3
-MB; send transparent ones as files). The spec expects the images; the bot makes the PDF without them.
+MB; send transparent ones as files). Until you send them the packing list shows a neutral placeholder logo, header and stamp; to swap in the real ones, "Ajustes" → "Embarques" → the image → "Cambiar" and send the file.
 
 **[/admin]** "Módulos" → "Embarques" → "Datos": the Google account and the operations folder already show "puesto" from
 Ventas; nothing new to paste. Then "Encender" → "Confirmar". No new sign-in: what Ventas signed in covers it.

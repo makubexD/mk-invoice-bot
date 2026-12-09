@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
-from functools import partial
+from functools import cache, partial
+from importlib import resources
 from io import BytesIO
 from typing import Any
 
@@ -66,10 +67,17 @@ async def _stored(slot: str, conn: AsyncConnection[Any]) -> tuple[str, datetime]
     return None if row is None else (row[0], row[1])
 
 
+@cache
+def _placeholder(slot: str) -> bytes:
+    """The neutral picture shipped for ``slot``: no name, no RUC, nobody's artwork (R-E39)."""
+    return resources.files("invoicebot.modules.exports").joinpath("placeholders", f"{slot}.png").read_bytes()
+
+
 async def pictures(conn: AsyncConnection[Any]) -> Images:
-    """The pictures set now, for a page (R-E38)."""
+    """The pictures for a page: the ones sent from /admin, else the placeholder of each empty slot (R-E38)."""
     found = await conn.execute("SELECT slot, data FROM exports_images")
-    return Images(**{slot: bytes(data) for slot, data in await found.fetchall()})
+    sent = {slot: bytes(data) for slot, data in await found.fetchall()}
+    return Images(**{slot: sent.get(slot) or _placeholder(slot) for slot in Images.SLOTS})
 
 
 def kind(slot: str, media: Media, slots: SlowSlots) -> ImageKind:

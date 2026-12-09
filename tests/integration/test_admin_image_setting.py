@@ -12,6 +12,8 @@ from integration.expenses_fakes import FakeMedia
 from integration.exports_chat import clean_exports, exports_chat  # noqa: F401 - the fixture empties the tables
 from integration.sales_chat import sales_deps, with_data_dir
 from invoicebot.modules.admin import settings_screens
+from invoicebot.modules.exports import images
+from invoicebot.modules.exports.packing_pdf import Images
 from invoicebot.store.db import Pool
 
 _KEY = "exports.logo"
@@ -142,3 +144,18 @@ async def test_a_person_without_admin_cannot_reach_it(db_pool: Pool, tmp_path: P
 
     assert "AD-606" not in _rules(replies)
     assert (media.reads, await _stored(db_pool)) == ([], None)
+
+
+async def test_an_empty_slot_gets_the_placeholder_and_a_sent_one_wins(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E39: the packing list uses the shipped placeholder only for a slot nothing was sent to."""
+    async with db_pool.connection() as conn:
+        empty = await images.pictures(conn)
+    assert (empty.logo, empty.header, empty.signature) == tuple(images._placeholder(s) for s in Images.SLOTS)
+    chat, _ = _chat(db_pool, tmp_path)
+    await chat.press(_EDIT)
+    await chat.send_file("logo", "image/png", _picture())
+
+    async with db_pool.connection() as conn:
+        after = await images.pictures(conn)
+    assert after.logo == await _stored(db_pool) != empty.logo
+    assert (after.header, after.signature) == (empty.header, empty.signature)
