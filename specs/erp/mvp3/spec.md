@@ -297,7 +297,7 @@ entries, then ` y {n} más`.
 | EM-079 | No pude enviar el correo. Reintenta o envíalo desde Gmail.                                                                   |
 | EM-080 | Escribe el nuevo texto:                                                                                                      |
 | EM-081 | ⚠ No pude verificar el remitente.                                                                                            |
-| EM-082 | Llegó {file}. ¿Es el {kind}?                                                                                                 |
+| EM-082 | Llegó {file}. ¿Es el archivo ({kind})?                                                                                       |
 | EM-083 | No hice el PDF. Revisa en la hoja {cell}: {field}.                                                                           |
 | EM-084 | ⚠ El bruto total ({total} kg) no es la suma de las líneas ({sum} kg).                                                        |
 | EM-085 | La hoja del packing list tiene las líneas nuevas. Pide el PDF nuevo.                                                         |

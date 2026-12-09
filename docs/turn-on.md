@@ -306,7 +306,7 @@ out. Afterwards "Anular" the request and hide the test supplier ("Ocultar provee
 ## 10. `inbox` (Correo)
 
 **Before:** the company mailbox. It is the same `mail` as for `sales`, so after step 6 the card's "Datos" already shows
-"Correo de la empresa" as "puesto"; without Ventas, choose it there. Linking a mail to an expense also needs `expenses`.
+"Correo de la empresa" as "puesto"; without Ventas, choose it there (**[server]**: pin the mailbox under `google.accounts` and sign it in, as in §6). Linking a mail to an expense also needs `expenses`.
 
 **You provide:** nothing.
 
@@ -321,7 +321,7 @@ can read it.
 
 **Owner checklist:**
 
-1. "Módulos" → "Correo sin atender" → "Datos": the company mail is "puesto".
+1. "Módulos" → "Correo sin atender" → "Datos": the company mail is "puesto". Without Ventas, first pin and sign in the mailbox as in §6 (**[server]**).
 2. "Encender".
 3. From another address, mail the company mailbox an invoice.
 4. `/correo` → the mail → "Vincular a un gasto" → the expense → "Es la factura".

@@ -96,7 +96,7 @@ async def _message(bot: Bot, text_id: str, text: str) -> None:
 
 
 async def test_results_on_after_sales_shows_a_result_the_list_and_the_month(bot: Bot) -> None:
-    """R-W1 to R-W3, R-W5, R-W13, R-W16 to R-W18: §7 is refused before sales, then its first check."""
+    """R-W2, R-W5, R-W13, R-W16 to R-W18: §7 is refused before sales, then its first check."""
     await bot.module_card("Resultados")
     refused = await bot.press("Encender")
     _one(refused, "AD-618")

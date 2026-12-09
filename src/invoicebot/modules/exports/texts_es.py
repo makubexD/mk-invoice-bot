@@ -98,7 +98,7 @@ EXPORTS = Catalog(
         "EM-079": "No pude enviar el correo. Reintenta o envíalo desde Gmail.",
         "EM-080": "Escribe el nuevo texto:",
         "EM-081": "⚠ No pude verificar el remitente.",
-        "EM-082": "Llegó {file}. ¿Es el {kind}?",
+        "EM-082": "Llegó {file}. ¿Es el archivo ({kind})?",
         "EM-086": "{text}",
         "EM-087": "El correo de {sender} es muy grande y no lo pude leer. Ábrelo en Gmail.",
         "EM-088": "No pude guardar todos los archivos de un correo del hilo. Ábrelo en Gmail.",

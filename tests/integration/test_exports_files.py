@@ -89,7 +89,7 @@ async def test_a_file_joins_the_operation_in_its_folder(
 
 
 async def test_the_question_reads_well_for_a_feminine_kind(db_pool: Pool, tmp_path: Path) -> None:
-    """R-E9: EM-017 names the kind without an article of its own, so "Guía" is not "el Guía"."""
+    """R-E10: EM-017 names the kind without an article of its own, so "Guía" is not "el Guía"."""
     chat, _, _, op = await _confirmed(db_pool, tmp_path, "telegram")
 
     asked = _one(await chat.press(f"emb_kind_{op}_guide"), "EM-017")
