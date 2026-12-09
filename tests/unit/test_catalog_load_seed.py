@@ -102,3 +102,21 @@ def test_doubts_become_one_numbered_message(tmp_path: Path) -> None:
 
     assert doubts_text(seed) == "Dudas de la carga:\n1. ¿Es el mismo aceite? (sí; no)\n2. Otra"
     assert doubts_text(read_seed(_write(tmp_path, {}))) is None
+
+
+def test_unknown_key_with_control_characters_is_cleaned_in_the_error(tmp_path: Path) -> None:
+    """R-C28, R-12.8: an unknown key's escape sequence never reaches the terminal."""
+    seed = {"suppliers": [{**SUPPLIER, "\x1b]52;c;x\x07": 1}]}
+
+    with pytest.raises(SeedError) as raised:
+        read_seed(_write(tmp_path, seed))
+
+    assert not any("\x1b" in error or "\x07" in error for error in raised.value.errors)
+    assert any(error.endswith(": extra_forbidden") for error in raised.value.errors)
+
+
+@pytest.mark.parametrize("address", ["Ventas <a@b.com>", "a@b.com, x@evil.com", "sin-arroba"])
+def test_seed_email_that_is_not_one_plain_address_is_refused(tmp_path: Path, address: str) -> None:
+    """R-C28: a supplier's address is held to the same check as the chat's."""
+    with pytest.raises(SeedError):
+        read_seed(_write(tmp_path, {"suppliers": [{**SUPPLIER, "emails": [address]}]}))

@@ -68,7 +68,7 @@ async def _message_files(mailbox: GmailMailbox, message_id: str) -> AsyncIterato
         except (ValueError, MailboxError, httpx.HTTPError) as err:
             yield LoadFile(SOURCE, ref, name, (), problem=type(err).__name__)
             continue
-        for loaded in await xml_files(data, name, source=SOURCE, ref=ref):
+        for loaded in await xml_files(data, name, source=SOURCE, ref=ref, name_is_claimed=True):
             yield loaded
 
 

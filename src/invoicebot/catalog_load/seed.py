@@ -20,6 +20,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from invoicebot.catalog_load.command import LoadRun, run_load
 from invoicebot.config.models import Config
+from invoicebot.kernel.mail_address import is_mail_address
+from invoicebot.kernel.untrusted import replace_unsafe_chars
 from invoicebot.modules.catalog.api import CatalogSettings, LoadFile, LoadRow, LoadSupplier
 from invoicebot.settings import Settings
 
@@ -30,7 +32,6 @@ SEED_SOURCE: Final = "seed"
 UNIT_CODES: Final = {"unidad": "NIU", "caja": "BX", "paquete": "PK", "kg": "KGM", "l": "LTR"}
 #: How many of the seed's doubts the owner's message lists; a message holds a limited text.
 DOUBTS_SHOWN: Final = 15
-_EMAIL_MARK: Final = "@"
 
 type Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
@@ -61,7 +62,7 @@ class SeedSupplier(_Strict):
 
     @model_validator(mode="after")
     def _emails_are_addresses(self) -> SeedSupplier:
-        if any(_EMAIL_MARK not in address for address in self.emails):
+        if not all(is_mail_address(address) for address in self.emails):
             raise ValueError("emails must be addresses")
         return self
 
@@ -98,7 +99,10 @@ class Seed(_Strict):
 
 
 def _problem_places(error: ValidationError) -> list[str]:
-    return [f"{'.'.join(str(part) for part in item['loc'])}: {item['type']}" for item in error.errors()]
+    return [
+        f"{'.'.join(replace_unsafe_chars(str(part)) for part in item['loc'])}: {item['type']}"
+        for item in error.errors()
+    ]
 
 
 def _cross_problems(seed: Seed) -> list[str]:

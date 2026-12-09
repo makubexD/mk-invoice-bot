@@ -124,6 +124,7 @@ async def test_xml_attachment_gives_rows_from_the_mail_source() -> None:
     assert (loaded.source, loaded.file_ref, loaded.file_name) == ("correo", "m1/factura.xml", "factura.xml")
     assert loaded.problem is None
     assert [row.description for row in loaded.rows] == ["Aceite Demo"]
+    assert all(row.name_is_claimed for row in loaded.rows)
 
 
 @pytest.mark.asyncio
@@ -135,6 +136,7 @@ async def test_zip_holding_an_xml_gives_rows() -> None:
 
     assert (loaded.file_ref, loaded.file_name) == ("m1/lote.zip/a.xml", "lote.zip")
     assert len(loaded.rows) == 1
+    assert all(row.name_is_claimed for row in loaded.rows)
 
 
 @pytest.mark.asyncio

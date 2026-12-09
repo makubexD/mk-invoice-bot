@@ -829,6 +829,8 @@ Before the first run, on the server:
 2. The `modules.catalog.load` section in `$LIVE_ROOT/config/erp.yaml`: the account, the sources and the mail query
    (see `config/erp.example.yaml`). Real folder names, queries and RUCs stay out of the repo.
    Limit `mail_query` to known senders (`from:`), so mail from anyone else is never loaded.
+   `from:` matches the header the sender wrote, which can be forged: read the dry run's counts before a mail load
+   (see `docs/security-notes.md`).
    List under `service_rucs` the suppliers that bill services (saved, no products) and under `ignored_rucs` those
    whose bills are not company purchases (nothing saved) (E-D076). Check the dry run's counts against the lists.
 3. Consent to read Drive and Gmail. Follow the Google recipe of §1 with the command below; `podman unshare` is needed
