@@ -337,7 +337,10 @@ fake, and `production` stays off until the real one is built and its live check 
    /admin screen can.
 2. Put the secrets in the encrypted store, never in a chat: `sunat_certificate`, `sunat_certificate_password`,
    `sunat_sol_user`, `sunat_sol_password`. Without all four, issuing stays off, the other parts of the module run, and the
-   admins get one notice naming what is missing (names only, never a value).
+   admins get one notice naming what is missing (names only, never a value). For a rehearsal against the fake, put four
+   made-up values (any text, such as `ensayo`) under those names with `scripts/secrets_edit.py`
+   ([accounts](accounts.md), step 1 of its secrets procedure), then restart. Never a real certificate or SOL password
+   until the real issuer exists.
 3. In /admin, "Ajustes", "Embarques", type the series of each kind: `T` and 3 digits for the guide, `F` and 3
    characters for the invoice and the credit note, each one different. Until they are typed "Emitir" is not offered.
 4. Restart the bot. On a shipment with every value, the admin sees "Emitir" on the guide and invoice screens. In `test`
