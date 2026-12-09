@@ -205,7 +205,7 @@ class PurchasesMail:
         if (about := await _about(task, conn, record)) is None:
             return
         request = about.request
-        # The creator is in copy, so a colleague's "reply all" lands here too: not the supplier.
+        # The sender is in copy, so a colleague's "reply all" lands here too: not the supplier.
         if mail.sent or mail.sender in await store.people_emails(conn):
             await mail_records.add_event(conn, request.id, "gmail_sent", mail.id)
             return

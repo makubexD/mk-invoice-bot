@@ -60,6 +60,12 @@ class LoadRun:
 
     root_id: str
     dry_run: bool
+    #: Who the load records as the author of what it creates.
+    actor: str = LOAD_ACTOR
+    #: Text queued to the owner after the report of a real run, such as a seed's doubts.
+    note: str | None = None
+    #: Categories the load adds before anything else, so a hidden one stops it before it writes.
+    extra_categories: frozenset[str] = frozenset()
 
 
 async def google_files(
@@ -158,7 +164,9 @@ async def run_load(
             now = await db_now(conn)
             lookups = sunat_lookups(await stored_settings(conn))
         port = build_port(cfg, store, pool, lookups=lookups)
-        context = LoadContext(catalog, load_dictionary(catalog.dictionary), LOAD_ACTOR, now, cfg.owner.ruc)
+        context = LoadContext(
+            catalog, load_dictionary(catalog.dictionary), run.actor, now, cfg.owner.ruc, run.extra_categories
+        )
         try:
             async with (
                 contextlib.aclosing(files(settings, cfg, catalog, run.root_id)) as stream,
@@ -174,14 +182,14 @@ async def run_load(
         for line in report_lines(report, dry_run=run.dry_run):
             show(line)
         if not run.dry_run:
-            await _queue_report(pool, cfg, report)
+            await _queue_report(pool, cfg, report, run.note)
         return 0
     finally:
         await pool.close()
 
 
-async def _queue_report(pool: Pool, cfg: Config, report: LoadReport) -> None:
-    """Queue the load report (CA-030) to the owner, in a transaction of its own."""
+async def _queue_report(pool: Pool, cfg: Config, report: LoadReport, note: str | None) -> None:
+    """Queue the load report (CA-030), then the note if any, to the owner, in a transaction of its own."""
     owner = cfg.owner.profile
     async with pool.connection() as conn, conn.transaction():
         text, buttons = report_message(report, await stored_texts(conn))
@@ -190,3 +198,5 @@ async def _queue_report(pool: Pool, cfg: Config, report: LoadReport) -> None:
         to = Addressee(recipient_channel_for(cfg, senders)(owner), owner)
         buttons = fit_buttons(buttons)
         await queue_message(conn, to, fit(text, buttons), rule_id=REPORT_RULE_ID, buttons=buttons)
+        if note is not None:
+            await queue_message(conn, to, fit(note, ()), rule_id=REPORT_RULE_ID)

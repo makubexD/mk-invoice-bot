@@ -1,0 +1,104 @@
+"""R-C28: the seed file is validated strictly, all its problems are listed, and none holds a value."""
+
+from __future__ import annotations
+
+import json
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from invoicebot.catalog_load import seed as seed_module
+from invoicebot.catalog_load.seed import SeedError, doubts_text, read_seed
+
+SUPPLIER: dict[str, Any] = {"key": "s1", "name": "Proveedor Demo", "ruc": "20000000001", "kind": "goods"}
+PRODUCT: dict[str, Any] = {
+    "supplier_key": "s1",
+    "description": "Aceite Demo 1 L",
+    "unit": "unidad",
+    "cost": 10.5,
+    "currency": "PEN",
+    "seen_on": "2026-01-15",
+    "source_ref": "gastos!B2",
+}
+
+
+def _write(tmp_path: Path, content: dict[str, Any] | str) -> Path:
+    path = tmp_path / "seed.json"
+    body = content if isinstance(content, str) else json.dumps({"version": 1} | content)
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def test_valid_seed_is_read(tmp_path: Path) -> None:
+    """R-C28: a valid v1 file is read, a JSON number cost becomes a Decimal."""
+    seed = read_seed(_write(tmp_path, {"suppliers": [SUPPLIER], "products": [PRODUCT], "doubts": []}))
+
+    assert seed.suppliers[0].kind == "goods"
+    assert seed.products[0].cost == Decimal("10.5")
+
+
+def test_unknown_key_is_refused_and_every_problem_is_listed(tmp_path: Path) -> None:
+    """R-C28: unknown keys and bad values are all reported at once, by place and never by value."""
+    bad = {
+        "suppliers": [{**SUPPLIER, "color": "rojo", "kind": "magic", "ruc": "SECRET-123"}],
+        "products": [{**PRODUCT, "currency": "EUR"}],
+    }
+
+    with pytest.raises(SeedError) as raised:
+        read_seed(_write(tmp_path, bad))
+
+    errors = raised.value.errors
+    assert len(errors) == 4
+    assert any(e.startswith("suppliers.0.color") for e in errors)
+    assert not any("SECRET" in e or "rojo" in e for e in errors)
+
+
+@pytest.mark.parametrize(
+    ("seed", "problem"),
+    [
+        ({"suppliers": [SUPPLIER, SUPPLIER]}, "key: duplicate"),
+        ({"suppliers": [SUPPLIER, {**SUPPLIER, "key": "s2"}]}, "ruc: duplicate"),
+        ({"suppliers": [SUPPLIER], "products": [{**PRODUCT, "supplier_key": "zz"}]}, "unknown"),
+        ({"suppliers": [{**SUPPLIER, "emails": ["nope"]}]}, "value_error"),
+        ({"suppliers": [SUPPLIER], "products": [{**PRODUCT, "cost": -1}]}, "greater_than"),
+        ({"version": 2}, "literal_error"),
+        ({"suppliers": [SUPPLIER], "products": [], "version": None}, "literal_error"),
+    ],
+)
+def test_bad_seed_is_refused(tmp_path: Path, seed: dict[str, Any], problem: str) -> None:
+    """R-C28: a cross-reference or value problem is named."""
+    with pytest.raises(SeedError) as raised:
+        read_seed(_write(tmp_path, seed))
+
+    assert any(problem in error for error in raised.value.errors)
+
+
+def test_text_that_is_not_json_is_refused(tmp_path: Path) -> None:
+    """R-C28: a file that is not JSON gives one error that holds none of its text."""
+    with pytest.raises(SeedError) as raised:
+        read_seed(_write(tmp_path, "{secret"))
+
+    assert raised.value.errors == ["file: not JSON (JSONDecodeError)"]
+
+
+def test_file_over_the_cap_is_refused_unread(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-C28: a file bigger than the cap is refused before it is parsed."""
+    monkeypatch.setattr(seed_module, "SEED_MAX_BYTES", 5)
+
+    with pytest.raises(SeedError, match="refused"):
+        read_seed(_write(tmp_path, {"suppliers": []}))
+
+
+def test_doubts_become_one_numbered_message(tmp_path: Path) -> None:
+    """R-C28: the doubts go to the owner as one list; a seed without any gives none."""
+    seed = read_seed(
+        _write(
+            tmp_path,
+            {"doubts": [{"text": "¿Es el mismo aceite?", "options": ["sí", "no"]}, {"text": "Otra"}]},
+        )
+    )
+
+    assert doubts_text(seed) == "Dudas de la carga:\n1. ¿Es el mismo aceite? (sí; no)\n2. Otra"
+    assert doubts_text(read_seed(_write(tmp_path, {}))) is None

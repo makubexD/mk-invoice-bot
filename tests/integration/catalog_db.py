@@ -10,6 +10,7 @@ from invoicebot.sunat.port import Establishment, SunatUnavailable, Taxpayer
 
 # Children first. The groups table keeps the two seeded names of migration 0025.
 _CATALOG_TABLES = (
+    "catalog_versions",
     "catalog_doubts",
     "catalog_prices",
     "catalog_aliases",

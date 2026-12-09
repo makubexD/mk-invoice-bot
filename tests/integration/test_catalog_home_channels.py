@@ -104,7 +104,7 @@ def _only(replies: Replies) -> tuple[str | None, str, list[str]]:
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_home_shows_counts_and_sections(chat: CatalogChat, seeded: None) -> None:
-    """R-C3: the home counts the records and lists the six rows, and "Volver" goes to admin."""
+    """R-C3: the home counts the records and lists the seven rows, and "Volver" goes to admin."""
     replies = await chat.press("cat_open")
 
     rule_id, text, titles = _only(replies)
@@ -116,6 +116,7 @@ async def test_home_shows_counts_and_sections(chat: CatalogChat, seeded: None) -
         "Productos",
         "Categorías",
         "Revisar dudas (1)",
+        "Historial",
         "Volver",
     ]
     assert replies[0].buttons[-1].id == "ad_menu"

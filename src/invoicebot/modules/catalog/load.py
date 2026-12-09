@@ -22,7 +22,7 @@ from psycopg.pq import TransactionStatus
 from invoicebot.modules.catalog import adding, doubts, parties, prices, suppliers
 from invoicebot.modules.catalog.adding import CandidatePool, Matching, ProductRequest
 from invoicebot.modules.catalog.normalize import Dictionary
-from invoicebot.modules.catalog.parties import NewSupplier
+from invoicebot.modules.catalog.parties import NewSupplier, NewVendor
 from invoicebot.modules.catalog.prices import NewPrice
 from invoicebot.modules.catalog.settings import CatalogSettings
 from invoicebot.sunat.port import SunatPort
@@ -35,6 +35,8 @@ _RUN_LOCK_KEY: Final = 0x636174_6C6F6164
 #: What a file's rows can raise that costs only that file (E-D069).
 _FILE_ERRORS: Final = (ValueError, LookupError, psycopg.DataError, psycopg.IntegrityError)
 PRODUCT_NAME_MAX: Final = 80
+#: The kinds of party a seed's RUC may already be: a vendor is one a person added for an expense.
+_SEED_PARTY_KINDS: Final = frozenset({"supplier", "vendor"})
 SOURCE: Final = "first_load"
 #: Who the load records as the author of what it creates; ``summary`` finds its records by it.
 LOAD_ACTOR: Final = "catalog-load"
@@ -78,6 +80,21 @@ class LoadRow:
     currency: str | None
     priced_on: date | None
     includes_igv: bool
+    #: A seed row names its supplier by the seed's key and may name its category; a source row does neither.
+    supplier_key: str | None = None
+    category: str | None = None
+
+
+@dataclass(frozen=True)
+class LoadSupplier:
+    """A supplier a seed names whether or not a product of it follows (R-C23)."""
+
+    key: str
+    name: str
+    ruc: str | None
+    kind: str
+    emails: tuple[str, ...] = ()
+    category: str | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +109,7 @@ class LoadFile:
     problem: str | None = None
     ignored: str | None = None
     is_scan: bool = False
+    suppliers: tuple[LoadSupplier, ...] = ()
 
 
 @dataclass
@@ -153,6 +171,9 @@ class Loader:
     own_ruc: str
     report: LoadReport = field(default_factory=LoadReport)
     suppliers_by_ruc: dict[str, int | None] = field(default_factory=dict)
+    suppliers_by_key: dict[str, int | None] = field(default_factory=dict)
+    #: Keys of the seed's suppliers whose products are not loaded (service and expense).
+    no_product_keys: set[str] = field(default_factory=set)
     _categories: dict[str, int] = field(default_factory=dict, init=False)
 
     async def load_category(self, name: str) -> int:
@@ -183,7 +204,9 @@ class Loader:
         return added.id
 
     def category_name_for(self, row: LoadRow) -> str:
-        """Return the category of the row's source, or the load's own (E-D062)."""
+        """Return the category the row names, the one of its source, or the load's own (E-D062)."""
+        if row.category:
+            return row.category
         for source in self.settings.load.sources:
             if source.name == row.source and source.category:
                 return source.category
@@ -195,6 +218,8 @@ class Loader:
         A row without a RUC, with the company's own RUC (E-D071), with a bad RUC or one the port refuses
         has no supplier. SUNAT is asked once per RUC, on its own connection (E-D069, E-D066).
         """
+        if row.supplier_key is not None and row.supplier_key in self.suppliers_by_key:
+            return self.suppliers_by_key[row.supplier_key]
         if not row.supplier_ruc:
             return None
         ruc = _digits(row.supplier_ruc)
@@ -203,23 +228,70 @@ class Loader:
             return None
         if ruc in self.suppliers_by_ruc:
             return self.suppliers_by_ruc[ruc]
-        party_id = await self._resolve(ruc, row)
+        party_id = await self._resolve(ruc, row.supplier_name, self.category_name_for(row))
         self.suppliers_by_ruc[ruc] = party_id
         return party_id
 
-    async def _resolve(self, ruc: str, row: LoadRow) -> int | None:
+    async def load_supplier(self, supplier: LoadSupplier) -> int | None:
+        """Add a seed's supplier, or find it, and add its addresses; return its id, None when refused.
+
+        One with a RUC goes through the same SUNAT check as a source's supplier. One without is a vendor
+        "sin verificar" (R-C21), found again by its name. A service or expense supplier gets no products.
+        """
+        category = supplier.category or self.settings.load.category
+        if supplier.kind != "goods":
+            self.no_product_keys.add(supplier.key)
+        if supplier.ruc is None:
+            party_id: int | None = await self._vendor(supplier.name)
+        else:
+            ruc = _digits(supplier.ruc)
+            if ruc == self.own_ruc:
+                party_id = None
+            elif ruc in self.suppliers_by_ruc:
+                party_id = self.suppliers_by_ruc[ruc]
+            else:
+                party_id = await self._resolve(ruc, supplier.name, category, _SEED_PARTY_KINDS)
+                self.suppliers_by_ruc[ruc] = party_id
+        self.suppliers_by_key[supplier.key] = party_id
+        if party_id is not None:
+            for address in supplier.emails:
+                await parties.add_email(self.conn, party_id, address, actor=self.actor, now=self.now)
+        return party_id
+
+    async def _vendor(self, name: str) -> int:
+        cur = await self.conn.execute(
+            "SELECT id FROM catalog_parties "
+            "WHERE kind = 'vendor' AND ruc IS NULL AND catalog_fold(short_name) = catalog_fold(%s)",
+            (cut_at_word(name, SHORT_NAME_MAX),),
+        )
+        row = await cur.fetchone()
+        if row is not None:
+            return int(row[0])
+        vendor = NewVendor(short_name=cut_at_word(name, SHORT_NAME_MAX), verification="unverified")
+        party = await parties.add_vendor(self.conn, vendor, actor=self.actor, now=self.now)
+        self.report.suppliers_new += 1
+        self.report.suppliers_unverified += 1
+        return party.id
+
+    async def _resolve(
+        self,
+        ruc: str,
+        name: str | None,
+        category_name: str,
+        reusable: frozenset[str] = frozenset({"supplier"}),
+    ) -> int | None:
         outcome = await suppliers.lookup_supplier(self.conn, self.port, ruc, port_on_conn=False)
         match outcome:
             case suppliers.Invalid():
                 self.report.rucs_invalid += 1
                 return None
-            case suppliers.Existing(party=party) if party.kind == "supplier":
+            case suppliers.Existing(party=party) if party.kind in reusable:
                 return party.id
             case suppliers.Existing() | suppliers.Unknown():
                 self.report.suppliers_refused += 1
                 return None
             case suppliers.Found(facts=facts):
-                short = cut_at_word(row.supplier_name or facts.legal_name, SHORT_NAME_MAX)
+                short = cut_at_word(name or facts.legal_name, SHORT_NAME_MAX)
                 new = NewSupplier(
                     ruc=ruc,
                     short_name=short,
@@ -229,20 +301,20 @@ class Loader:
                     address=facts.address,
                     verification="verified",
                     checked_at=self.now,
-                    category_ids=[await self.load_category(self.category_name_for(row))],
+                    category_ids=[await self.load_category(category_name)],
                 )
                 self.report.suppliers_verified += 1
             case _:
                 new = NewSupplier(
                     ruc=ruc,
-                    short_name=cut_at_word(row.supplier_name or ruc, SHORT_NAME_MAX),
+                    short_name=cut_at_word(name or ruc, SHORT_NAME_MAX),
                     legal_name=None,
                     estado=None,
                     condicion=None,
                     address=None,
                     verification="unverified",
                     checked_at=None,
-                    category_ids=[await self.load_category(self.category_name_for(row))],
+                    category_ids=[await self.load_category(category_name)],
                 )
                 self.report.suppliers_unverified += 1
         party = await parties.add_supplier(self.conn, new, actor=self.actor, now=self.now)
@@ -262,6 +334,9 @@ class Loader:
         ruc = _digits(row.supplier_ruc or "")
         if ruc == self.own_ruc:
             self.report.own_skipped += 1
+            return
+        if row.supplier_key in self.no_product_keys:
+            self.report.lines_ignored += 1
             return
         if ruc in self.settings.load.service_rucs:
             await self.supplier_for(row)
@@ -365,6 +440,8 @@ class LoadContext:
     actor: str
     now: datetime
     own_ruc: str
+    #: Categories a seed names; they are added before any supplier, so a hidden one stops the run unwritten.
+    extra_categories: frozenset[str] = frozenset()
 
 
 async def first_load(
@@ -406,7 +483,8 @@ async def _run(
     matching = Matching(settings, dictionary, first_load=True)
     loader = Loader(conn, port, settings, matching, context.actor, context.now, context.own_ruc)
     async with conn.transaction():
-        for name in {settings.load.category, *(s.category for s in settings.load.sources if s.category)}:
+        wanted = {settings.load.category, *(s.category for s in settings.load.sources if s.category)}
+        for name in wanted | context.extra_categories:
             await loader.load_category(name)
         pool = await CandidatePool.load(conn, dictionary)
     async for file in files:
@@ -443,14 +521,20 @@ async def _load_file(loader: Loader, file: LoadFile, pool: CandidatePool) -> Can
         return pool
     saved_report = copy.deepcopy(report)
     saved_suppliers = dict(loader.suppliers_by_ruc)
+    saved_keys = dict(loader.suppliers_by_key)
+    saved_no_products = set(loader.no_product_keys)
     try:
         async with loader.conn.transaction():
+            for supplier in file.suppliers:
+                await loader.load_supplier(supplier)
             for row in file.rows:
                 await loader.load_row(row, pool)
     except _FILE_ERRORS as err:
         loader.report = saved_report
         loader.report.files_skipped.append((file.file_name, type(err).__name__))
         loader.suppliers_by_ruc = saved_suppliers
+        loader.suppliers_by_key = saved_keys
+        loader.no_product_keys = saved_no_products
         async with loader.conn.transaction():
             return await CandidatePool.load(loader.conn, loader.matching.dictionary)
     report.files_read += 1

@@ -195,6 +195,33 @@ The bot opens one issue per gap in the ops repo and sends a daily digest. `/gaps
    restore the drilled dump into an empty live database with `pg_restore --no-owner`, then run
    `./deploy/deploy-live.sh <current tag>`. Rehearse it on dev before the first real use.
 
+### 7b. Get one table or one record back from a dump (R-C27)
+
+For a catalog record the chat's "Historial" is the first thing to try; this is for what it cannot undo (a table
+damaged, or a change older than the history). Nothing here touches the live database.
+
+1. Pick the dump from before the damage: `rclone lsf onedrive:Backups/mk-invoice-bot`. The nightly `db-<date>.dump.age`
+   files are never deleted by the bot (no pruning in `ops/backup.py`), so every night that ran is still there.
+   A night the host was off has no file.
+2. Restore it into a scratch database on the **dev** Postgres, never the live one. The drill decrypts it and
+   restores all of it:
+
+   ```sh
+   createdb -U invoicebot invoicebot_scratch
+   RESTORE_DATABASE_URL="postgresql://invoicebot:invoicebot@localhost:5432/invoicebot_scratch" \
+       ./scripts/restore_drill.sh ~/age-backup-identity.txt /path/to/db-<date>.dump.age
+   ```
+
+3. Look at the record in the scratch copy: `psql invoicebot_scratch -c "SELECT * FROM catalog_parties WHERE id = 12"`.
+   A catalog record's states are also in `catalog_versions` (its `after` column holds the whole record, with its
+   contacts and branches), so the version you want can be read from there.
+4. Bring it back with a plain `INSERT` or `UPDATE` on the live database, copying the values you read. For a
+   few rows, `psql invoicebot_scratch -c "\\copy (SELECT ...) TO 'rows.csv' CSV"` and load them into a scratch
+   table on live first, then move them in one transaction. Never restore over a live table, never `--clean` on live.
+   A hand fix writes no audit row and no version: afterwards make one small edit of the record in the chat, so its
+   history has the state. A run of the previous image against the new schema also writes changes with no version.
+5. Drop the scratch copy: `dropdb -U invoicebot invoicebot_scratch`.
+
 ## 8. Postgres is down
 
 1. `/health` answers 503 `{"db": "down"}`, and the uptime monitor alerts.
@@ -673,6 +700,10 @@ affected.
 Suppliers, customers, categories, products and prices, under **Admin → Catálogo** or the Menú command
 `/catalogo`. Both need the area **Catálogo** (R-C1).
 
+- **Historial and Restaurar versión (R-C27).** A card's and the home's **Historial** list a record's versions; open one and
+  press **Restaurar versión** to put the record back as it was (it asks first, and the restore is a new version).
+  A removed or hidden record comes back the same way. §7b gets a record back from a nightly dump.
+
 - **Turn it on.** In `$LIVE_ROOT/config/erp.yaml`, set `enabled: [admin, catalog]`, then check and restart as in
   step 1. The check also reads `modules.catalog` and its dictionary. Every setting has a default;
   `config/erp.example.yaml` shows them.
@@ -802,6 +833,27 @@ Then, with the id of the Drive root folder (the end of its URL):
    repeat adds nothing twice.
 5. When the load is done, remove the app's access in the Google account's security page, then sign in again without
    `--catalog-load` (§1) for every account name of that address. Otherwise the old token with read access stays valid.
+
+#### Load from a seed file (R-C28)
+
+When the owner has a reviewed `seed.json` (schema v1, in the spec), the catalog loads from it with no Google sign-in.
+It reads only that file and the SUNAT port; an owner profile must be set, since it is the author of every row.
+
+1. Copy it in, run, and remove it. Whatever the result, remove the file at the end:
+
+   ```sh
+   podman cp seed.json "$APP":/tmp/seed.json
+   podman exec "$APP" invoicebot catalog-import --file /tmp/seed.json --dry-run
+   podman exec "$APP" invoicebot catalog-import --file /tmp/seed.json
+   podman exec "$APP" rm /tmp/seed.json
+   ```
+
+2. A refused file lists every problem by place (`products.3.currency: literal_error`), never by value. Fix and rerun.
+3. The dry run's counts equal the real run's; a second real run shows every "nuevos" and "nuevas" at 0.
+4. The owner gets the load report (CA-030) and then the file's doubts as one list in the chat.
+5. **Undo.** Nothing is deleted by hand. Each record has a history: open it in the chat (**Historial** on a card, or the
+   home's), pick the version before the import and **Restaurar versión** (R-C27). A supplier the import added is
+   hidden the same way. Prices and aliases are not in a version (E-D690).
 
 ### Gastos (R-G1–R-G28)
 

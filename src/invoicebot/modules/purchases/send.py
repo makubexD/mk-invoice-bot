@@ -142,7 +142,7 @@ async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
             if not await mail_records.stamp_is_current(conn, request.id, stamped):
                 return
         record = mail_records.record_of(request.id)
-        await thread_mail.hand_over(task, seams, record, draft, (person, request.created_by), heading)
+        await thread_mail.hand_over(task, seams, record, draft, person, heading)
 
     ctx.after_commit(leave)
 

@@ -164,9 +164,8 @@ class MailSender:
         record: str,
         draft: MailDraft,
         sent_by: str,
-        creator: str,
     ) -> str | None:
-        """Send ``draft`` for the module's record, with its creator in copy (R-Q14).
+        """Send ``draft`` for the module's record, with the person who sent it in copy (R-Q14).
 
         ``draft.replaces`` is a draft the record already has: it is written over and sent. When it is
         gone the send fails, since it may have left from Gmail.
@@ -179,7 +178,7 @@ class MailSender:
             ValueError: ``module`` has no mail handler, so its send could never be settled.
         """
         async with task.transaction() as conn:
-            row = await self._insert(conn, module, record, draft, sent_by, creator)
+            row = await self._insert(conn, module, record, draft, sent_by)
         if row is None:
             return None
         await self._attempt(task, row)
@@ -192,7 +191,6 @@ class MailSender:
         record: str,
         draft: MailDraft,
         sent_by: str,
-        creator: str,
     ) -> Callable[[TaskContext], Awaitable[None]] | None:
         """:meth:`send` with the send written in the caller's transaction (E-D390).
 
@@ -202,7 +200,7 @@ class MailSender:
         Raises:
             ValueError: ``module`` has no mail handler.
         """
-        row = await self._insert(conn, module, record, draft, sent_by, creator)
+        row = await self._insert(conn, module, record, draft, sent_by)
         if row is None:
             return None
 
@@ -218,12 +216,11 @@ class MailSender:
         record: str,
         draft: MailDraft,
         sent_by: str,
-        creator: str,
     ) -> _Row | None:
         if module not in self._handlers:
             raise ValueError(f"{module} has no mail handler")
         send_id = uuid4().hex
-        draft = await self._with_copy(conn, draft, creator)
+        draft = await self._with_copy(conn, draft, sent_by)
         stored = _stored(draft)
         values = (send_id, module, record, sent_by, draft.thread_id, Jsonb(stored), _LEASE_MINUTES)
         inserted = await (await conn.execute(_INSERT_SQL, values)).fetchone()
@@ -261,11 +258,11 @@ class MailSender:
         await register_thread(conn, sent.thread_id, module, record)
         await self._handlers[module].sent(tasks[module], conn, MailSend(send_id, record, sent_by))
 
-    async def _with_copy(self, conn: AsyncConnection[Any], draft: MailDraft, creator: str) -> MailDraft:
-        cur = await conn.execute("SELECT email FROM k_people WHERE profile_id = %s AND active", (creator,))
+    async def _with_copy(self, conn: AsyncConnection[Any], draft: MailDraft, sent_by: str) -> MailDraft:
+        cur = await conn.execute("SELECT email FROM k_people WHERE profile_id = %s AND active", (sent_by,))
         row = await cur.fetchone()
         email = None if row is None else row[0]
-        if not email or email in (*draft.to, *draft.cc):
+        if not email or email.lower() in {a.lower() for a in (*draft.to, *draft.cc)}:
             return draft
         return replace(draft, cc=(*draft.cc, email))
 

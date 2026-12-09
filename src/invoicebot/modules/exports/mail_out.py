@@ -43,8 +43,13 @@ async def signed(conn: AsyncConnection[Any], texts: LiveTexts, person: str, text
     return f"{text}\n\n{texts['EM-210'].format(sender=names.get(person, ''))}".rstrip()
 
 
-async def addressed(mailbox: CompanyMail, thread_id: str, company: str) -> Addressed | None:
+async def addressed(
+    mailbox: CompanyMail, thread_id: str, company: str, ours: Collection[str]
+) -> Addressed | None:
     """The sender and recipients of the thread's last message from outside, less the company.
+
+    ``ours`` are the Personas e-mails: a message from one of them, such as a reply to the copy the
+    sender gets (R-Q14), is not from outside, and they are not addressed.
 
     None when the thread has no message from outside.
 
@@ -54,11 +59,15 @@ async def addressed(mailbox: CompanyMail, thread_id: str, company: str) -> Addre
     held = (await mailbox.thread_headers(thread_id))[-_THREAD_READ:]
     mails = [mail for mail in held if not _SET_ASIDE.intersection(mail.labels)]
     outside = [i for i, mail in enumerate(mails) if not (mail.sent or mail.report)]
-    outside = [i for i in outside if mails[i].sender != company]
+    outside = [i for i in outside if mails[i].sender != company and mails[i].sender.lower() not in ours]
     if not outside:
         return None
     last = mails[outside[-1]]
-    to = tuple(a for a in dict.fromkeys((last.sender, *last.recipients)) if a and a != company)
+    to = tuple(
+        a
+        for a in dict.fromkeys((last.sender, *last.recipients))
+        if a and a != company and a.lower() not in ours
+    )
     earlier = mails[: outside[-1]]
     # A forged message must not make an address look known.
     known = (mail for mail in earlier if mail.sent or mail.verified)
@@ -115,7 +124,14 @@ async def _noted(
 async def bounced(
     task: TaskContext, conn: AsyncConnection[Any], send: MailSend, forwarders: Collection[str]
 ) -> None:
-    """The mail came back: what it told is offered again, and EM-079."""
+    """The mail came back: what it told is offered again, and EM-079.
+
+    A report that names only Personas addresses, the sender's own copy (R-Q14), changes nothing and
+    tells no one: the mail reached its recipients.
+    """
+    ours = await store.people_emails(conn)
+    if send.failed_to and all(a.lower() in ours for a in send.failed_to):
+        return
     operation = await records.get_operation(conn, operation_of(send.record), lock=True)
     if operation is not None:
         by = By(send.sent_by, task.now())

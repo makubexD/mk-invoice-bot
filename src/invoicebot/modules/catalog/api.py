@@ -69,6 +69,7 @@ from invoicebot.modules.catalog.load import (
     LoadFile,
     LoadReport,
     LoadRow,
+    LoadSupplier,
     first_load,
 )
 from invoicebot.modules.catalog.match import Match, match
@@ -128,6 +129,7 @@ __all__ = [
     "LoadReport",
     "LoadRow",
     "LoadSource",
+    "LoadSupplier",
     "Matching",
     "NameMatch",
     "Party",

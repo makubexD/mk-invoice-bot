@@ -169,6 +169,7 @@ async def test_card_shows_aliases_and_each_suppliers_latest_price(chat: CatalogC
         "Unir con otro",
         "Otros nombres",
         "Ocultar",
+        "Historial",
         "Volver",
     ]
 
