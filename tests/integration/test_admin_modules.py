@@ -374,6 +374,49 @@ async def test_datos_lists_what_the_module_needs(switching: Chat) -> None:
     }
 
 
+async def _drive_account_line(chat: Chat) -> str | None:
+    """The description of "Cuenta Google" in Gastos' "Datos"."""
+    [data] = await chat.press(await _card_of(chat, "Gastos"), "Datos")
+    return next(b.description for b in data.buttons if b.title == "Cuenta Google")
+
+
+@_ASYNC
+@pytest.mark.parametrize(
+    ("stamps", "line"),
+    [
+        ({}, "puesto"),
+        ({"google_token_ok:owner": "2026-12-05 10:00+00"}, "puesto · Google bien el 05-12"),
+        (
+            {
+                "google_token_ok:owner": "2026-12-05 10:00+00",
+                "google_token_told:owner": "2026-12-06 10:00+00",
+            },
+            "puesto · Google: reautorizar",
+        ),
+        ({"google_token_told:owner": "2026-12-05 10:00+00"}, "puesto · Google: reautorizar"),
+        ({"google_token_ok:owner": "2026-12-06 03:00+00"}, "puesto · Google bien el 05-12"),
+        (
+            {
+                "google_token_told:owner": "2026-12-05 10:00+00",
+                "google_token_ok:owner": "2026-12-06 10:00+00",
+            },
+            "puesto · Google bien el 06-12",
+        ),
+    ],
+)
+async def test_the_google_account_row_shows_the_daily_check(
+    switching: Chat, db_pool: Pool, stamps: dict[str, str], line: str
+) -> None:
+    """R-A38: the account's row says the last good check, or that it needs re-authorizing."""
+    await _pick_account(switching, "Gastos", "Cuenta Google")
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM ops_state WHERE key LIKE 'google_token_%'")
+        for key, at in stamps.items():
+            await conn.execute("INSERT INTO ops_state (key, last_at) VALUES (%s, %s)", (key, at))
+
+    assert await _drive_account_line(switching) == line
+
+
 @_ASYNC
 async def test_a_picked_account_is_saved_without_a_restart_while_off(
     switching: Chat, control: _Control, db_pool: Pool

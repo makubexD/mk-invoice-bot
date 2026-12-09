@@ -9,10 +9,12 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.drive_links import folder_id, folder_url, spreadsheet_id
+from invoicebot.kernel.google_token_state import token_state
 from invoicebot.kernel.module_control import ModuleControl, SignInNeeded
 from invoicebot.kernel.module_setup import SETUP
 from invoicebot.kernel.registry import ModuleContext, TaskContext
@@ -150,12 +152,14 @@ async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) 
     await ctx.set_focus(screens.VIEW_STEP, {})
     erp = await _in_use(ctx, control)
     rows = tuple(
-        Button(
-            id=f"{_FIELD}{number}_{module}",
-            title=ctx.texts[field.label],
-            description=ctx.texts[texts.VALUE_SET if _value(erp, field.path) else texts.VALUE_MISSING],
-        )
-        for number, field in enumerate(FIELDS[module])
+        [
+            Button(
+                id=f"{_FIELD}{number}_{module}",
+                title=ctx.texts[field.label],
+                description=await _description(ctx, field, _value(erp, field.path)),
+            )
+            for number, field in enumerate(FIELDS[module])
+        ]
     )
     if module == "bank" and ctx.role == "owner":
         rows = (*rows, Button(id=NEW_ACCOUNT, title=ctx.texts[texts.NEW_ACCOUNT]))
@@ -164,6 +168,22 @@ async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) 
     name = ctx.texts[texts.MODULE_TITLES[module]]
     text_id = "AD-623" if ctx.role == "owner" else "AD-651"
     await ctx.reply(text_id, buttons=(*rows, screens.back(ctx, f"{CARD_PREFIX}{module}")), module=name)
+
+
+async def _description(ctx: ModuleContext, field: Field, value: Any) -> str:  # JSON
+    """Say whether ``field`` is set; a Google account adds what the daily token check found (R-A38)."""
+    if not value:
+        return ctx.texts[texts.VALUE_MISSING]
+    word = ctx.texts[texts.VALUE_SET]
+    if field.kind != "account":
+        return word
+    state = await token_state(ctx.conn, str(value))
+    if state.needs_reauthorization:
+        return f"{word} · {ctx.texts[texts.GRANT_REFUSED]}"
+    if state.checked_ok_at is None:
+        return word
+    day = state.checked_ok_at.astimezone(ZoneInfo(ctx.timezone)).strftime("%d-%m")
+    return f"{word} · {ctx.texts[texts.GRANT_OK].format(date=day)}"
 
 
 async def _ask(ctx: ModuleContext, module: str, number: int, control: ModuleControl) -> None:

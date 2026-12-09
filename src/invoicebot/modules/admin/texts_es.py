@@ -81,6 +81,9 @@ COMPANY_MAIL = "AD-194"
 PROFORMA_TEMPLATE = "AD-195"
 VALUE_MISSING = "AD-196"
 VALUE_SET = "AD-197"
+#: What "Datos" adds to a Google account's row from the daily token check (R-A38).
+GRANT_OK = "AD-680"
+GRANT_REFUSED = "AD-681"
 NEW_ACCOUNT = "AD-198"
 OPENS_WITHOUT = "AD-513"
 FORMAT_RANGE = "AD-514"
@@ -330,6 +333,8 @@ ADMIN_CATALOG = Catalog(
         PROFORMA_TEMPLATE: "Plantilla proforma",
         VALUE_MISSING: "falta",
         VALUE_SET: "puesto",
+        GRANT_OK: "Google bien el {date}",
+        GRANT_REFUSED: "Google: reautorizar",
         "AD-610": "¿Qué módulo quieres ver?",
         "AD-611": "{module}: encendido.",
         "AD-612": "{module}: apagado.",
@@ -478,7 +483,10 @@ ADMIN_CATALOG = Catalog(
             ),
             LABEL,
         ),
-        **dict.fromkeys((MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET), VALUE_WORD),
+        **dict.fromkeys(
+            (MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET, GRANT_OK, GRANT_REFUSED),
+            VALUE_WORD,
+        ),
         **dict.fromkeys((OPENS_WITHOUT, FORMAT_RANGE, FORMAT_MONTH), VALUE_WORD),
         NO_CONTACT: VALUE_WORD,
         DOWNLOADS_ON: VALUE_WORD,

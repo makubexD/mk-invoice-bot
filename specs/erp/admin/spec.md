@@ -78,6 +78,7 @@ definitions; backups, retention, size and rate limits and other operations setti
 | R-A35 | Every change in "Módulos" and "Datos" (a switch, an account, a folder, a sheet and tab, a bank account, "Original") is the owner's alone (amends R-A32 to R-A34; Ajustes is not part of it, E-D525). Another admin sees the list, the cards and what "Datos" has or misses; a card and a list offer them no change, and a field or an old button answers AD-156 and stores nothing. |
 | R-A36 | "Original" removes a choice made in "Módulos" or "Datos" (E-D520), asked again before it counts: on a card with a stored switch, on the question of a field with a stored value, and in the bank's "Datos" for an account added there. It is refused where a running module would stop, or a module to be turned on would not start. It is audited, and the bot restarts only when what runs changes. |
 | R-A37 | `/admin` has "SUNAT": whether the real lookups are on, off or the file's test port, that a lookup is free, that a download is paid and needs the Perunio key typed on the server, and whether downloads run now. The owner turns lookups on or off, asked again before it counts; another admin only looks. Neither enables anything paid: "on" downloads nothing. "Original" gives the choice back to `sunat.port` of `config.yaml`, says first when that pays for downloads, and is refused while the bot could not start on the file alone. A change restarts the bot, as a module's switch does (E-D528). |
+| R-A38 | A Google account's row in "Datos" says what the daily token check (R-6.7) found: "Google bien el dd-mm" after a good check, "Google: reautorizar" while the last check was refused and no good one came since. Nothing is added before the first check, or to a row that is not a Google account. Every admin sees it; it changes nothing. Accounts no module names (the capture flows') get only the chat message (BR-D28). |
 
 Other value kinds (amount, e-mail list) get their screen with the first setting of that
 kind.
@@ -331,6 +332,8 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-195 | Plantilla proforma                                                                                                                                                                 |
 | AD-196 | falta                                                                                                                                                                              |
 | AD-197 | puesto                                                                                                                                                                             |
+| AD-680 | Google bien el {date}                                                                                                                                                              |
+| AD-681 | Google: reautorizar                                                                                                                                                                |
 | AD-198 | Nueva cuenta                                                                                                                                                                       |
 
 ## 5. Decisions

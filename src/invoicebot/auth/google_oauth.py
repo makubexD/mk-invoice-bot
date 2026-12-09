@@ -117,6 +117,25 @@ class GoogleTokens:
                 return self._access_token
             return await self._refresh()
 
+    def is_signed_in(self) -> bool:
+        """Return whether the account has a token file, so a never-signed-in one is not checked (R-6.7)."""
+        return self._token_path.is_file()
+
+    async def check(self) -> None:
+        """Ask Google for a fresh access token now, whatever is cached, to prove the grant lives (R-6.7).
+
+        Only the token endpoint is called: no Drive or Gmail request, nothing billed. The cached access
+        token is dropped first, as in any refresh, so the next call buys a new one.
+
+        Raises:
+            AuthRequired: the token file is missing or unreadable, or Google refused it
+                with ``invalid_grant`` (expired or revoked).
+            GoogleTransient: Google answered 5xx or was not reached.
+            GoogleError: Google refused with another status.
+        """
+        async with self._lock:
+            await self._refresh()
+
     async def _refresh(self) -> str:
         """Exchange the stored refresh token for a new access token and cache it."""
         self._access_token = None

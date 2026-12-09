@@ -76,8 +76,11 @@ async def _noop() -> None:
     """A daily task that does nothing, so these tests need no database."""
 
 
-def _runs(github_health: Callable[[], Awaitable[None]] | None = None) -> DailyRuns:
-    """Return daily runs that all do nothing, with the GitHub check only when given."""
+def _runs(
+    github_health: Callable[[], Awaitable[None]] | None = None,
+    google_tokens: Callable[[], Awaitable[None]] | None = None,
+) -> DailyRuns:
+    """Return daily runs that all do nothing, with the GitHub and Google checks only when given."""
     return DailyRuns(
         backup=_noop,
         retention=_noop,
@@ -85,6 +88,7 @@ def _runs(github_health: Callable[[], Awaitable[None]] | None = None) -> DailyRu
         padron=_noop,
         digest=_noop,
         github_health=github_health,
+        google_tokens=google_tokens,
     )
 
 
@@ -274,6 +278,22 @@ def test_daily_tasks_without_github_health_add_no_check() -> None:
     tasks = _daily_tasks(cfg, _runs())
 
     assert "github_health" not in {task.key for task in tasks}
+
+
+def test_daily_tasks_with_google_tokens_add_them_at_the_digest_time() -> None:
+    """R-6.7: with Google accounts the daily list checks their tokens at the digest time."""
+    cfg = load_config(EXAMPLE)
+
+    tasks = _daily_tasks(cfg, _runs(google_tokens=_noop))
+
+    assert {task.key: task.at for task in tasks}["google_tokens"] == cfg.gaps.digest_at
+
+
+def test_daily_tasks_without_google_tokens_add_no_check() -> None:
+    """R-6.7: with no Google accounts the daily list has no token check."""
+    tasks = _daily_tasks(load_config(EXAMPLE), _runs())
+
+    assert "google_tokens" not in {task.key for task in tasks}
 
 
 def test_github_health_run_without_an_app_is_none() -> None:

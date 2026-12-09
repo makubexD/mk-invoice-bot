@@ -401,3 +401,25 @@ async def test_expires_in_is_clamped_to_one_hour(tmp_path: Path) -> None:
         await tokens.token()
 
     assert len(calls) == 2
+
+
+async def test_check_refreshes_even_with_a_fresh_cached_token(tmp_path: Path) -> None:
+    """R-6.7: check asks Google again though the cached access token is still good."""
+    calls: list[httpx.Request] = []
+    token_path, identity = _account(tmp_path)
+
+    async with _make_tokens(token_path, identity, Clock(1000.0), _refresh_handler(calls)) as tokens:
+        await tokens.token()
+        await tokens.check()
+
+    assert len(calls) == 2
+
+
+async def test_check_raises_auth_required_on_invalid_grant(tmp_path: Path) -> None:
+    """R-6.7: a refresh Google refuses with invalid_grant needs a new sign-in."""
+    token_path, identity = _account(tmp_path)
+    handler = _refresh_handler([], status=400, error="invalid_grant")
+
+    async with _make_tokens(token_path, identity, Clock(), handler) as tokens:
+        with pytest.raises(AuthRequired):
+            await tokens.check()

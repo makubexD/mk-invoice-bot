@@ -111,6 +111,7 @@ from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
 from invoicebot.ops.backup import BackupError, BackupJob, BackupReason, pg_environment, run_backup
 from invoicebot.ops.daily import DailyTask, daily_forever
+from invoicebot.ops.google_watch import watch_google_tokens
 from invoicebot.ops.housekeeping import housekeep
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
 from invoicebot.ops.reset import BackgroundReset
@@ -1504,6 +1505,7 @@ class DailyRuns:
     padron: Callable[[], Awaitable[None]]
     digest: Callable[[], Awaitable[None]]
     github_health: Callable[[], Awaitable[None]] | None
+    google_tokens: Callable[[], Awaitable[None]] | None
 
 
 def _daily_runs(started: _Started, drive: Drive, github_app: GitHubApp | None) -> DailyRuns:
@@ -1526,6 +1528,11 @@ def _daily_runs(started: _Started, drive: Drive, github_app: GitHubApp | None) -
         ),
         digest=partial(daily_digest, started.steps.pool, started.cfg.profiles, started.cfg.gaps),
         github_health=_github_health_run(github_app, started.steps.pool, started.cfg),
+        google_tokens=(
+            partial(watch_google_tokens, started.steps.pool, started.cfg.profiles, started.google_tokens)
+            if started.google_tokens
+            else None
+        ),
     )
 
 
@@ -1546,7 +1553,7 @@ def _daily_tasks(cfg: Config, runs: DailyRuns) -> list[DailyTask]:
     Housekeeping runs at the retention time. The padrón refresh runs at its
     configured weekly time, its task checking the weekday when it runs (S12.4).
     The GitHub App health check runs at the digest time only when GitHub is
-    configured.
+    configured; so does the Google token check (R-6.7), only when Google has accounts.
     """
     kind = cfg.ops.backup.target.kind
     if kind != BACKUP_TARGET_KIND:
@@ -1564,6 +1571,8 @@ def _daily_tasks(cfg: Config, runs: DailyRuns) -> list[DailyTask]:
     ]
     if runs.github_health is not None:
         tasks.append(DailyTask(key="github_health", at=cfg.gaps.digest_at, run=runs.github_health))
+    if runs.google_tokens is not None:
+        tasks.append(DailyTask(key="google_tokens", at=cfg.gaps.digest_at, run=runs.google_tokens))
     return tasks
 
 
