@@ -5,7 +5,7 @@ from typing import Any
 
 from psycopg import AsyncConnection, errors, sql
 
-from invoicebot.store.forget import NULLED_TABLES, PURGED_TABLES
+from invoicebot.store.forget import DETACHED_TABLES, NULLED_TABLES, PURGED_TABLES
 
 #: Tables that also hold rows with no invoice (system messages, alerts, the dedup rows of
 #: commands such as ``/reiniciar BORRAR`` itself): only the invoice's rows go.
@@ -16,7 +16,7 @@ _AFTER_INVOICES = ("payment_proposals", "payments", "batches")
 LOCK_TIMEOUT = "5s"
 
 #: Every table ``wipe`` deletes from or updates, locked up front so no lock is taken mid-wipe.
-_LOCKED_TABLES = ("invoices", *PURGED_TABLES, *NULLED_TABLES, *_AFTER_INVOICES)
+_LOCKED_TABLES = ("invoices", *PURGED_TABLES, *NULLED_TABLES, *DETACHED_TABLES, *_AFTER_INVOICES)
 _LOCK = sql.SQL("LOCK TABLE {} IN EXCLUSIVE MODE").format(
     sql.SQL(", ").join(sql.Identifier(table) for table in _LOCKED_TABLES)
 )
@@ -30,7 +30,6 @@ _FOLDERS = """
       AND (flow_data_json ->> 'imported') IS DISTINCT FROM 'true'
     ORDER BY folder
 """
-_DETACH_PROBES = "UPDATE portal_probes SET invoice_id = NULL"
 _DELETE_INVOICES = "DELETE FROM invoices"
 
 
@@ -83,7 +82,8 @@ async def wipe(conn: AsyncConnection[Any]) -> ResetCounts:
     counts = await count(conn)
     for table in PURGED_TABLES:
         await conn.execute(_delete_table(table))
-    await conn.execute(_DETACH_PROBES)
+    for table in (*NULLED_TABLES, *DETACHED_TABLES):
+        await conn.execute(sql.SQL("UPDATE {} SET invoice_id = NULL").format(sql.Identifier(table)))
     await conn.execute(_DELETE_INVOICES)
     for table in _AFTER_INVOICES:
         await conn.execute(_delete_table(table))

@@ -72,8 +72,6 @@ SWITCH_OFF = "AD-183"
 MODULE_DATA = "AD-184"
 GOOGLE_ACCOUNT = "AD-185"
 MAILBOX_ACCOUNT = "AD-186"
-RECEIPTS_FOLDER = "AD-187"
-RECEIPTS_SHEET = "AD-188"
 INVOICES_FOLDER = "AD-189"
 EXPENSE_BOOK = "AD-190"
 ACCOUNTANTS_COPY = "AD-191"
@@ -87,7 +85,7 @@ NEW_ACCOUNT = "AD-198"
 OPENS_WITHOUT = "AD-513"
 FORMAT_RANGE = "AD-514"
 FORMAT_MONTH = "AD-515"
-_DATA_LABELS = tuple(f"AD-{number}" for number in range(184, 196))
+_DATA_LABELS = tuple(f"AD-{number}" for number in (184, 185, 186, *range(189, 196)))
 MODULE_TITLES = {
     "receipts": "AD-178",
     "catalog": "AD-179",
@@ -317,8 +315,6 @@ ADMIN_CATALOG = Catalog(
         MODULE_DATA: "Datos",
         GOOGLE_ACCOUNT: "Cuenta Google",
         MAILBOX_ACCOUNT: "Correo de facturas",
-        RECEIPTS_FOLDER: "Carpeta de recibos",
-        RECEIPTS_SHEET: "Hoja de recibos",
         INVOICES_FOLDER: "Carpeta de facturas",
         EXPENSE_BOOK: "Libro de gastos",
         ACCOUNTANTS_COPY: "Copia contable",
@@ -351,6 +347,16 @@ ADMIN_CATALOG = Catalog(
         "otra vez.",
         "AD-629": "Listo: guardé {setting}.",
         "AD-630": "Listo: guardé {setting}. El bot se está reiniciando.",
+        "AD-646": "Listo: {setting} vuelve al original.",
+        "AD-647": "Listo: {setting} vuelve al original. El bot se está reiniciando.",
+        "AD-648": "No puedo volver al original de {setting}. Lo usan: {needed}.",
+        "AD-649": "¿De qué cuenta quito lo que se guardó aquí?",
+        "AD-650": "¿Quito la cuenta {account} que se agregó aquí? Los estados de cuenta ya "
+        "guardados se quedan.",
+        "AD-651": "{module}: así están sus datos. Solo el dueño los cambia.",
+        "AD-652": "¿Quito lo elegido aquí para encender o apagar {module}? Queda igual que ahora.",
+        "AD-653": "Listo: {module} queda como diga el servidor.",
+        "AD-654": "Listo: {module} queda como diga el servidor. El bot se está reiniciando.",
         "AD-631": "Cuenta nueva. Escribe un código corto para ella, como BCP-S.",
         "AD-632": "Escribe el nombre de la cuenta.",
         "AD-633": "¿En qué moneda es la cuenta?",

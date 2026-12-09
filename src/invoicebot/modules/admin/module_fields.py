@@ -33,10 +33,17 @@ from invoicebot.modules.admin.limits import PAGE_ROWS
 #: A module's card, where "Datos" is and where its list goes back to.
 CARD_PREFIX = "ad_mod_card_"
 PREFIX = "ad_mod_data_"
-_LIST = f"{PREFIX}list_"
+LIST_PREFIX = f"{PREFIX}list_"
 _FIELD = f"{PREFIX}field_"
 _OPTION = f"{PREFIX}option_"
 _SAVE = f"{PREFIX}save"
+#: "Original" of a stored value and the buttons that follow it (R-A36).
+ORIGINAL_PREFIX = "ad_mod_orig_val_"
+ASK_ORIGINAL = f"{ORIGINAL_PREFIX}ask_"
+#: "Original" of the bank's list: the accounts added in the chat.
+ADDED_ACCOUNTS = f"{ORIGINAL_PREFIX}accounts"
+#: The key of an account added in the chat, before its code (E-D523).
+ADDED_ACCOUNT = f"{SETUP}modules.bank.accounts."
 #: "Nueva cuenta" of the bank's list and the buttons that follow it (R-A34).
 ACCOUNT_PREFIX = "ad_mod_acc_"
 NEW_ACCOUNT = f"{ACCOUNT_PREFIX}new"
@@ -53,15 +60,14 @@ _DRIVE = "modules.expenses.account"
 class Field:
     """One needed setting: its label, its path in ``erp.yaml`` and what kind of value it takes.
 
-    ``kind`` is ``account``, ``folder`` or ``sheet``. A file is opened with the account at
-    ``account``. A sheet stores its file at ``path`` and its tab at ``tab_path``; ``overwritten``
+    ``kind`` is ``account``, ``folder`` or ``sheet``. A file is opened with the ERP's Drive
+    account. A sheet stores its file at ``path`` and its tab at ``tab_path``; ``overwritten``
     says the bot rewrites that tab.
     """
 
     label: str
     path: str
     kind: str
-    account: str = _DRIVE
     tab_path: str = ""
     overwritten: bool = False
 
@@ -70,18 +76,12 @@ def _sheet(label: str, section: str, **extra: Any) -> Field:
     return Field(label, f"{section}.spreadsheet_id", "sheet", tab_path=f"{section}.tab", **extra)
 
 
-_RECEIPTS = "modules.receipts.account"
 _DRIVE_ACCOUNT = Field(texts.GOOGLE_ACCOUNT, _DRIVE, "account")
 _OPERATIONS = Field(texts.OPERATIONS_FOLDER, "operations_folder_id", "folder")
 _MAIL = Field(texts.COMPANY_MAIL, "mail.account", "account")
 
 #: What each module needs; a module that is not here needs nothing.
 FIELDS: Mapping[str, tuple[Field, ...]] = {
-    "receipts": (
-        Field(texts.GOOGLE_ACCOUNT, _RECEIPTS, "account"),
-        Field(texts.RECEIPTS_FOLDER, "modules.receipts.folder_id", "folder", account=_RECEIPTS),
-        _sheet(texts.RECEIPTS_SHEET, "modules.receipts.sheet", account=_RECEIPTS),
-    ),
     "expenses": (
         _DRIVE_ACCOUNT,
         Field(texts.MAILBOX_ACCOUNT, "modules.expenses.mailbox_account", "account"),
@@ -113,7 +113,7 @@ def button(ctx: ModuleContext, module: str) -> Button | None:
     """The "Datos" button of ``module``'s card, or None when it needs nothing."""
     if module not in FIELDS:
         return None
-    return Button(id=f"{_LIST}{module}", title=ctx.texts[texts.MODULE_DATA])
+    return Button(id=f"{LIST_PREFIX}{module}", title=ctx.texts[texts.MODULE_DATA])
 
 
 def _value(erp: ErpConfig, path: str) -> Any:  # JSON
@@ -129,12 +129,21 @@ async def _in_use(ctx: ModuleContext, control: ModuleControl) -> ErpConfig:
 
 def cancel(ctx: ModuleContext, module: str) -> Button:
     """The "Cancelar" button, back to ``module``'s list."""
-    return Button(id=f"{_LIST}{module}", title=ctx.texts["AD-113"])
+    return Button(id=f"{LIST_PREFIX}{module}", title=ctx.texts["AD-113"])
 
 
 def list_back(ctx: ModuleContext, module: str) -> Button:
     """The "Volver" button to ``module``'s list."""
-    return screens.back(ctx, f"{_LIST}{module}")
+    return screens.back(ctx, f"{LIST_PREFIX}{module}")
+
+
+def restart_after_commit(ctx: ModuleContext, control: ModuleControl) -> None:
+    """Restart the bot once this message's choices are committed."""
+
+    async def job(_task: TaskContext) -> None:
+        control.restart()
+
+    ctx.after_commit(job)
 
 
 async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) -> None:
@@ -148,37 +157,49 @@ async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) 
         )
         for number, field in enumerate(FIELDS[module])
     )
-    if module == "bank":
+    if module == "bank" and ctx.role == "owner":
         rows = (*rows, Button(id=NEW_ACCOUNT, title=ctx.texts[texts.NEW_ACCOUNT]))
+        if any(row.key.startswith(ADDED_ACCOUNT) for row in await stored_settings(ctx.conn)):
+            rows = (*rows, Button(id=ADDED_ACCOUNTS, title=ctx.texts["AD-111"]))
     name = ctx.texts[texts.MODULE_TITLES[module]]
-    await ctx.reply("AD-623", buttons=(*rows, screens.back(ctx, f"{CARD_PREFIX}{module}")), module=name)
+    text_id = "AD-623" if ctx.role == "owner" else "AD-651"
+    await ctx.reply(text_id, buttons=(*rows, screens.back(ctx, f"{CARD_PREFIX}{module}")), module=name)
 
 
 async def _ask(ctx: ModuleContext, module: str, number: int, control: ModuleControl) -> None:
-    """Offer the accounts, or ask for the link of a file."""
+    """Offer the accounts, or ask for the link of a file; a stored value also offers "Original"."""
     field = FIELDS[module][number]
     state = {"module": module, "field": number}
     label = ctx.texts[field.label]
+    original: tuple[Button, ...] = ()
+    if any(row.key == f"{SETUP}{field.path}" for row in await stored_settings(ctx.conn)):
+        original = (Button(id=f"{ASK_ORIGINAL}{number}_{module}", title=ctx.texts["AD-111"]),)
     if field.kind == "account":
-        names = list(control.accounts())[:PAGE_ROWS]
-        await _offer(ctx, {**state, "titles": names}, "AD-626", setting=label)
+        names = list(control.accounts())[: PAGE_ROWS - len(original)]
+        await _offer(ctx, {**state, "titles": names}, "AD-626", original, setting=label)
         return
-    if not _value(await _in_use(ctx, control), field.account):
+    if not _value(await _in_use(ctx, control), _DRIVE):
         await ctx.set_focus(screens.VIEW_STEP, {})
-        await ctx.reply("AD-627", buttons=(cancel(ctx, module),))
+        await ctx.reply("AD-627", buttons=(*original, cancel(ctx, module)))
         return
     await ctx.set_focus(_ASK_STEP, state)
     text_id = "AD-624" if field.kind == "folder" else "AD-625"
-    await ctx.reply(text_id, buttons=(cancel(ctx, module),), setting=label)
+    await ctx.reply(text_id, buttons=(*original, cancel(ctx, module)), setting=label)
 
 
-async def _offer(ctx: ModuleContext, state: dict[str, Any], text_id: str, **words: str) -> None:
+async def _offer(
+    ctx: ModuleContext,
+    state: dict[str, Any],
+    text_id: str,
+    extra: tuple[Button, ...] = (),
+    **words: str,
+) -> None:
     """Show ``state``'s titles to pick from."""
     await ctx.set_focus(_PICK_STEP, state)
     rows = tuple(
         Button(id=f"{_OPTION}{row}", title=title) for row, title in enumerate(state["titles"][:PAGE_ROWS])
     )
-    await ctx.reply(text_id, buttons=(*rows, cancel(ctx, state["module"])), **words)
+    await ctx.reply(text_id, buttons=(*rows, *extra, cancel(ctx, state["module"])), **words)
 
 
 async def _preview(ctx: ModuleContext, state: Mapping[str, Any], values: dict[str, str], shown: str) -> None:
@@ -296,7 +317,7 @@ async def _check_tab(
         erp = control.in_use(await stored_settings(conn)) or ErpConfig()
     try:
         refused = await control.copy_tab_refusal(
-            str(_value(erp, field.account)), task.transaction, values[field.path], tab
+            str(_value(erp, _DRIVE)), task.transaction, values[field.path], tab
         )
     except StorageUnavailable as error:
         return _cannot_open(state, error)
@@ -323,9 +344,15 @@ async def typed(ctx: ModuleContext, text: str, msg: InboundMessage, control: Mod
     if new is None:
         await ctx.reply("AD-070" if folder else "AD-071", buttons=(cancel(ctx, state["module"]),))
         return
-    account = str(_value(await _in_use(ctx, control), field.account))
+    account = str(_value(await _in_use(ctx, control), _DRIVE))
     check = partial(_check_file, control, account, state, new)
     await _check_later(ctx, msg, _ASK_STEP, state, check)
+
+
+def ajustes_keys(field: Field) -> tuple[str, ...]:
+    """The Ajustes changes that would stay on top of ``field``'s value (E-D520)."""
+    paths = [path.removeprefix("modules.") for path in (field.path, field.tab_path) if path]
+    return (*paths, paths[0].removesuffix(".spreadsheet_id"))
 
 
 async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
@@ -338,26 +365,19 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     await lock_settings(ctx.conn)
     for path, value in values.items():
         await save_setting(ctx.conn, StoredSetting(f"{SETUP}{path}", value, ctx.person, ctx.now))
-        # A change made in Ajustes would stay on top of this one (E-D520).
-        await delete_setting(ctx.conn, path.removeprefix("modules."))
-    await delete_setting(ctx.conn, field.path.removeprefix("modules.").removesuffix(".spreadsheet_id"))
+    for key in ajustes_keys(field):
+        await delete_setting(ctx.conn, key)
     await ctx.audit("module_setting_changed", f"{SETUP}{field.path}", {"after": values})
     await ctx.set_focus(screens.VIEW_STEP, {})
-    restart = _changes_what_runs(ctx, module, field, control.would_be_off(await stored_settings(ctx.conn)))
+    restart = changes_what_runs(ctx, module, field, control.would_be_off(await stored_settings(ctx.conn)))
     back = list_back(ctx, module)
     await ctx.reply("AD-630" if restart else "AD-629", buttons=(back,), setting=ctx.texts[field.label])
     if restart:
-
-        async def job(_task: TaskContext) -> None:
-            control.restart()
-
-        ctx.after_commit(job)
+        restart_after_commit(ctx, control)
     return True
 
 
-def _changes_what_runs(
-    ctx: ModuleContext, module: str, field: Field, off_after: Mapping[str, object]
-) -> bool:
+def changes_what_runs(ctx: ModuleContext, module: str, field: Field, off_after: Mapping[str, object]) -> bool:
     """Whether a running module reads the value, or one with an error would now start."""
     own = field.path.startswith(f"modules.{module}.") and field.path != _DRIVE
     states = ctx.module_states()
@@ -367,7 +387,7 @@ def _changes_what_runs(
     )
 
 
-def _numbered(rest: str) -> tuple[str, int] | None:
+def numbered(rest: str) -> tuple[str, int] | None:
     """Return the module and field of ``<number>_<module>``, None for a forged one."""
     number, _, module = rest.partition("_")
     fields = FIELDS.get(module, ())
@@ -379,10 +399,10 @@ def _numbered(rest: str) -> tuple[str, int] | None:
 async def press(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl) -> bool:
     """Answer a "Datos" button; False when it is not one that can still be used."""
     pressed = msg.button_id or ""
-    if pressed.startswith(_LIST) and (module := pressed.removeprefix(_LIST)) in FIELDS:
+    if pressed.startswith(LIST_PREFIX) and (module := pressed.removeprefix(LIST_PREFIX)) in FIELDS:
         await _show_fields(ctx, module, control)
         return True
-    if pressed.startswith(_FIELD) and (found := _numbered(pressed.removeprefix(_FIELD))):
+    if pressed.startswith(_FIELD) and (found := numbered(pressed.removeprefix(_FIELD))):
         await _ask(ctx, *found, control)
         return True
     if pressed == _SAVE:

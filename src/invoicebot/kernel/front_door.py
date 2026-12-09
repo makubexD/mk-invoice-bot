@@ -324,12 +324,13 @@ class FrontDoor:
     def _db_person_text(self, granted: frozenset[str]) -> tuple[str, str]:
         """K-005 with the commands, K-009 when the business areas have none yet, else K-006 (R-K21).
 
-        A receipt user gets K-019 while receipts are off, and K-018 when they have no command.
+        A receipt user gets K-019 while receipts are off, and K-018 when only receipts gives them a command.
         """
         if RECEIPTS_AREA in granted and self.services.receipts is None:
             return texts_es.RECEIPTS_OFF, self.texts[texts_es.RECEIPTS_OFF]
-        entries = module_entries(self.registry, areas_for("sender", granted))
-        if not entries and RECEIPTS_AREA in granted:
+        areas = areas_for("sender", granted)
+        entries = module_entries(self.registry, areas)
+        if RECEIPTS_AREA in granted and not module_entries(self.registry, areas - {RECEIPTS_AREA}):
             return texts_es.RECEIPTS_HELP, self.texts[texts_es.RECEIPTS_HELP]
         if entries:
             commands = ", ".join("/" + name for name, _ in entries)

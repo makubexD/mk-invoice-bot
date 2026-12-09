@@ -512,7 +512,8 @@ The ERP modules sit in front of capture; capture works the same with every modul
    module alone, and only a file wrong as a whole turns every module off.
 
    What was chosen in the chat is a row of `k_settings` (`switch/<module>`, `setup/<path>`) and wins over the file.
-   To go back to the file, delete the row and restart (`PG` as in step 4):
+   To go back to the file, the owner uses **Original** on the module's card or in its **Datos**. If the chat cannot be
+   used, delete the row and restart (`PG` as in step 4):
 
    ```sh
    podman exec "$PG" psql -U invoicebot -d invoicebot -c "DELETE FROM k_settings WHERE key = 'switch/<module>'"
@@ -1025,25 +1026,18 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
 - **Monthly check (R-G34).** It gets one line per active account: the book's money in and out equals the statement's,
   or it differs and by how much, or the statement is missing, or its totals could not be read.
 
-### Recibos (receipts spec R-U1 to R-U8)
+### Recibos (receipts spec R-U1 to R-U19)
 
 People added in the bot send the company's receipts. A person with the area `recibos` sends a photo or PDF of a
-factura or boleta to the company's RUC; it is filed in one Drive folder, under `<name> (<id>)/<year>/<month>`, with a
-row in one sheet tab. Nothing is fetched or mailed, and another buyer is refused. It is off until you turn it on.
+factura or boleta to the company's RUC, says whether they paid it and what for, and it becomes a claim. An admin
+approves it into an expense; one the sender paid is repaid from that expense, and the sender is told. Another buyer is
+refused. It is off until you turn it on.
 
-- **Turn it on.**
-  1. Make the Drive folder and the spreadsheet tab. Leave the tab empty: the bot writes the header in row 1 within a
-     minute of starting, and before it files the first receipt. A tab that already holds anything is left as it is.
-  2. In `$LIVE_ROOT/config/erp.yaml`, add `receipts` to `enabled` and fill `modules.receipts`, as in
-     `config/erp.example.yaml`.
-  3. Sign that Google account in again (§1): the module needs the `drive` and `spreadsheets` scopes.
-  4. Check the file with `scripts/check_erp_config.py` and restart.
-- **Who may send.** Give "Recibos" in "Permisos", in an invite, or when you approve a request to join. Removing it
-  stops new receipts at once; receipts already accepted are still filed.
-- **Do not share the sheet or the folder with senders.** Each sender's confirmation carries the row and folder
-  links, and the tab holds everyone's receipts: never set it to "anyone with the link".
-- **Read "Estado SUNAT" before you pay one back:** a sender can file a receipt SUNAT does not confirm.
-- **Later changes.** "Ajustes" changes the folder and the sheet. On an empty new tab the bot writes the header too.
+- **Turn it on.** Turn `expenses` on first. Then "Módulos" → "Recibos" → "Encender". It has no settings of its own.
+- **Who may send.** Give "Recibos" in "Permisos", in an invite, or when you approve a request to join.
+- **Check a receipt before you approve it:** the card warns about data typed by hand or not confirmed by SUNAT, and
+  approval is not blocked.
+- **Follow them** with `/reembolsos`.
 - **What the person can do.** `/estado`, `/pendientes`, `/cancelar` and `/reprocesar`, on their own receipts only.
 
 ### Quotations: the proforma template (R-Q30, P5, E-D270)

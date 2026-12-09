@@ -294,3 +294,16 @@ async def test_modules_are_brought_up_to_date_before_the_summary(db_pool: Pool) 
 
     assert len(seen) == 1
     assert len(await _sent(db_pool, OWNER)) == 1
+
+
+async def test_a_summary_is_read_under_the_area_the_module_names(db_pool: Pool) -> None:
+    """E-D496: a ``recibos`` module's lines go to the holders of ``gastos``, as it asks."""
+    source = Expenses(taller=OWNER, grifo=WORKER)
+    [module] = _registry(source).modules
+    moved = replace(module, area="recibos", summary_area="gastos")
+    registry = Registry.build((moved,), frozenset())
+
+    await _summary(db_pool, registry).tick()
+
+    [owner] = await _sent(db_pool, OWNER)
+    assert "2 gastos" in owner["text"]

@@ -1,118 +1,75 @@
-"""The receipts module: area ``recibos``, its settings and its tab's header (R-U2).
+"""The receipts module: a receipt user's document becomes a claim the admin approves and repays.
 
-The module has no command and no screen: a receipt user's messages go to capture through the kernel's
-front door and capture does the reading and filing. Here is only where their receipts are filed,
-editable in ``/admin`` "Ajustes", and the header an empty tab needs before its first row.
+Capture reads the document (the kernel's front door and the wiring send it there); from then on the
+claim is this module's. An approved claim is an ordinary expense, so the module needs ``expenses``.
 """
 
 from __future__ import annotations
 
-import asyncio
-import logging
 from datetime import timedelta
+from functools import partial
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.live_settings import FILES, FolderKind, LiveSection, Setting, SheetKind
+from invoicebot.kernel.notices import admins
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     RECEIPTS_AREA,
+    MenuEntry,
     Module,
     ModuleContext,
     ModuleOff,
     PeriodicTask,
-    TaskContext,
 )
-from invoicebot.kernel.storage import SheetValues, StorageRefused, StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.receipts import settings as receipt_settings
-from invoicebot.modules.receipts.settings import HEADER, ReceiptSettings, ReceiptSheet
-from invoicebot.modules.receipts.texts_es import FOLDER_LABEL, RECEIPTS, SHEET_LABEL
+from invoicebot.modules.receipts import approval, claims, listing, screens
+from invoicebot.modules.receipts.texts_es import COMMAND_LIST, RECEIPTS
 
-NAME = receipt_settings.NAME
-PREFIX = "rc_"
-_HEADER_EVERY = timedelta(minutes=1)
-
-logger = logging.getLogger(__name__)
-
-
-async def _handle(ctx: ModuleContext, msg: InboundMessage) -> None:
-    """The module sends no button, so there is nothing a press could mean."""
+NAME = "receipts"
+#: The Menú command, which the screens take as "open the list".
+_COMMAND = "reembolsos"
+#: The summary's counts go out with this area's lines (E-D496).
+_SUMMARY_AREA = "gastos"
 
 
-def _warn(error: StorageUnavailable) -> None:
-    logger.warning("receipts header not checked: %s", type(error).__name__)
-
-
-class _HeaderWriter:
-    """Write the header on the receipts tab while it is empty, once per tab the settings point at."""
-
-    def __init__(self, live: LiveSection[ReceiptSettings], sheets: SheetValues) -> None:
-        self._live = live
-        self._sheets = sheets
-        self._settled: ReceiptSheet | None = None
-        self._lock = asyncio.Lock()  # a row must not be filed between the empty check and the write
-
-    async def tick(self, _task: TaskContext) -> None:
-        """Run the check on the timer, so a new tab gets its header before any receipt."""
-        try:
-            await self.check()
-        except StorageUnavailable as error:
-            _warn(error)
-
-    async def check(self) -> None:
-        """Check the tab the settings point at now; after a Google failure, again on the next call.
-
-        Raises:
-            StorageUnavailable: Google did not answer: no row may be filed yet. A refusal that no retry
-                fixes is only logged, so the delivery fails on it and records why.
-        """
-        async with self._lock:
-            await self._check()
-
-    async def _check(self) -> None:
-        target = self._live.current.sheet
-        if target == self._settled:
-            return
-        try:
-            if await self._sheets.is_empty(target.spreadsheet_id, target.tab):
-                await self._sheets.write(target.spreadsheet_id, target.tab, 1, "A", HEADER)
-        except StorageRefused as error:
-            _warn(error)
-            return
-        self._settled = target
-
-
-def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the receipts module.
 
     Raises:
-        ValueError: Drive or Sheets is not wired, or ``modules.receipts`` is missing or bad.
+        ModuleOff: ``expenses`` is not enabled (R-U2), or the files and capture's release are not given.
     """
-    ReceiptSettings.from_erp(erp)  # a bad section is named before what the server lacks
-    if deps is None or deps.receipt_folders is None or deps.receipt_sheets is None:
-        raise ModuleOff("receipts needs Drive folders and Sheets")
-    items = (
-        Setting("receipts.folder_id", FILES, FOLDER_LABEL, FolderKind(deps.receipt_folders.look)),
-        Setting(
-            "receipts.sheet",
-            FILES,
-            SHEET_LABEL,
-            SheetKind(deps.receipt_sheets.tabs, deps.receipt_folders.look),
-        ),
+    if "expenses" not in erp.enabled:
+        raise ModuleOff("expenses is not enabled", "needs", ("expenses",))
+    if deps is None or deps.data_dir is None or deps.receipt_release is None:
+        raise ModuleOff("there is no data folder or capture release")
+    seams = screens.Seams(
+        deps.data_dir,
+        admins(roles.owner_profile, roles.admin_profiles),
+        deps.sunat,
+        deps.expenses_seams,
+        deps.receipt_release,
     )
-    live = LiveSection(erp.modules[NAME], ReceiptSettings.model_validate, items)
-    header = _HeaderWriter(live, deps.receipt_sheets)
+
+    async def handle(ctx: ModuleContext, msg: InboundMessage) -> None:
+        await screens.TABLE.dispatch(ctx, seams, msg, _COMMAND)
+
+    wait = timedelta(minutes=erp.focus_timeout_minutes)
     return Module(
         name=NAME,
         area=RECEIPTS_AREA,
         title=AREA_TITLES[RECEIPTS_AREA],
-        commands=(),
-        button_prefix=PREFIX,
-        handle=_handle,
+        commands=(MenuEntry(_COMMAND, COMMAND_LIST),),
+        button_prefix=screens.PREFIX,
+        handle=handle,
         catalog=RECEIPTS,
-        settings=live,
-        periodic=(PeriodicTask("header", _HEADER_EVERY, header.tick),),
-        before_filing=header.check,
+        text_steps=frozenset({screens.REASON_STEP, approval.REJECT_STEP}),
+        periodic=(
+            PeriodicTask("ask", screens.ASK_EVERY, partial(screens.ask, wait=wait)),
+            PeriodicTask("repaid", listing.WATCH_EVERY, partial(listing.watch, release=seams.release)),
+            PeriodicTask("purge", listing.PURGE_EVERY, partial(listing.purge, data_dir=seams.data_dir)),
+        ),
+        summary=listing.OpenClaims(seams.admins),
+        summary_area=_SUMMARY_AREA,
+        take_claim=claims.add,
     )

@@ -6,7 +6,7 @@ enabled:
   - admin
   # - catalog
   # - bank
-  # - receipts
+  # - receipts  # needs expenses: approved receipts become expenses to reimburse
   # - results  # needs sales; only the owner sees /resultados
   # - inbox  # needs the mail section; /correo, admin only; linking a mail also needs expenses
 
@@ -91,13 +91,6 @@ modules: {}
   #           unit: "Unidad"
   #           amount: "Importe"
   #           date: "Fecha"
-  # receipts:
-  #   # R-U2: where approved people's receipts are filed. The folder and the sheet change in /admin "Ajustes".
-  #   account: owner  # a name under google.accounts of config.yaml
-  #   folder_id: "<id of the receipts folder>"
-  #   sheet:
-  #     spreadsheet_id: "<id of the receipts spreadsheet>"
-  #     tab: "Recibos"
   # bank:
   #   # R-G30: the Drive folder `EECC` that holds the statements.
   #   statements_folder_id: "<id of the EECC folder>"

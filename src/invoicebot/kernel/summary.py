@@ -61,7 +61,8 @@ def _sources(registry: Registry, areas: frozenset[str]) -> Iterator[tuple[str, S
     """The summary sources of the modules in ``areas``, each with its area, in the summary's order."""
     for area in _AREAS:
         for module in registry.modules:
-            if module.area == area and area in areas and module.summary is not None:
+            read_under = module.summary_area or module.area
+            if read_under == area and area in areas and module.summary is not None:
                 yield area, module.summary
 
 
