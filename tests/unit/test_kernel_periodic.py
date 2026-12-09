@@ -189,8 +189,10 @@ async def _fail_with_hook(
         await loop()
 
 
-async def test_three_failures_in_a_row_tell_the_hook_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """BR-O08: the third failure in a row alerts once; a fourth does not repeat it."""
+async def test_failures_from_the_third_in_a_row_tell_the_hook_each_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BR-O08: the third failure in a row and each one after it tell the hook; the rate limit dedupes."""
     heard: list[tuple[str, int]] = []
 
     async def hook(name: str, failures: int) -> None:
@@ -198,7 +200,7 @@ async def test_three_failures_in_a_row_tell_the_hook_once(monkeypatch: pytest.Mo
 
     await _fail_with_hook(monkeypatch, hook, [RuntimeError()] * 4)
 
-    assert heard == [("demo_sync", 3)]
+    assert heard == [("demo_sync", 3), ("demo_sync", 4)]
 
 
 async def test_a_success_between_failures_resets_the_count(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -227,3 +229,29 @@ async def test_a_failing_hook_does_not_end_the_loop(
 
     assert "periodic task demo_sync alert failed: ValueError" in caplog.text
     assert "private detail" not in caplog.text
+
+
+async def test_a_later_streak_alerts_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BR-O08: a success ends the streak, and the next three failures in a row tell the hook again."""
+    heard: list[int] = []
+
+    async def hook(name: str, failures: int) -> None:
+        heard.append(failures)
+
+    outcomes: list[Exception | None] = [RuntimeError()] * 3 + [None] + [RuntimeError()] * 3
+    await _fail_with_hook(monkeypatch, hook, outcomes)
+
+    assert heard == [3, 3]
+
+
+async def test_a_cancel_inside_the_hook_ends_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BR-O08: cancellation during the alert is never swallowed."""
+    calls: list[int] = []
+
+    async def hook(name: str, failures: int) -> None:
+        calls.append(failures)
+        raise asyncio.CancelledError
+
+    await _fail_with_hook(monkeypatch, hook, [RuntimeError()] * 5)
+
+    assert calls == [3]

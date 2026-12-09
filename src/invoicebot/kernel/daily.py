@@ -162,7 +162,7 @@ def module_periodic_loops(
 ) -> tuple[Callable[[], Awaitable[None]], ...]:
     """Return one forever-loop per periodic module task, for the app to run and cancel (E-D050).
 
-    ``on_stuck`` hears a task that has failed ``PERIODIC_STUCK_AFTER`` times in a row (BR-O08).
+    ``on_stuck`` hears a task that has failed ``PERIODIC_STUCK_AFTER`` times or more in a row (BR-O08).
     """
     return tuple(
         partial(_forever, module.name, task, task_context(module, pool, services, texts, settings), on_stuck)
@@ -194,7 +194,7 @@ async def _forever(
 PERIODIC_RUN_TIMEOUT_S = 900
 
 
-#: Failures in a row after which ``on_stuck`` is told, once for that streak (BR-O08).
+#: Failures in a row from which each failed run tells ``on_stuck``; its rate limit dedupes (BR-O08).
 PERIODIC_STUCK_AFTER = 3
 
 
@@ -208,7 +208,8 @@ async def repeat(
 
     A failure or timeout is logged with the count of runs failed in a row, and the first run that
     works again says so, so a task that keeps failing shows in the log without a message per success.
-    The ``PERIODIC_STUCK_AFTER``-th failure in a row also tells ``on_stuck`` (BR-O08).
+    From the ``PERIODIC_STUCK_AFTER``-th failure in a row, each failed run also tells ``on_stuck``,
+    whose alert is rate-limited per task (BR-O08).
     """
     failures = 0
     while True:
@@ -228,7 +229,7 @@ async def repeat(
                 logger.info("periodic task %s works again after %d failures", name, failures)
             failures = 0
             continue
-        if failures == PERIODIC_STUCK_AFTER and on_stuck is not None:
+        if failures >= PERIODIC_STUCK_AFTER and on_stuck is not None:
             await _tell_stuck(name, failures, on_stuck)
 
 
