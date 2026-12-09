@@ -4,7 +4,7 @@ What is built but off, in the order to turn it on. The server commands are in [t
 otherwise); this page says what each step needs. Settings are named, never their values.
 
 - **[server]**: only possible on the server. Whoever looks after the server does it.
-- **[/admin]**: done in the chat, by the owner or an admin.
+- **[/admin]**: done in the chat, by the owner or an admin. Changes in "Módulos" and "Datos" are the owner's alone.
 
 ## Where things stand (2026-12-08)
 
@@ -28,6 +28,7 @@ otherwise); this page says what each step needs. Settings are named, never their
 | 7     | `results`          | Read only; needs `sales`.                                   |
 | 8     | `exports`          | Needs an accepted quotation.                                |
 | 9     | `purchases`        | Needs the mailbox and supplier addresses.                   |
+| 10    | `inbox`            | Lists only the mail no other module takes.                  |
 
 ## Every time a module is turned on
 
@@ -50,23 +51,24 @@ chat).
 
 What is chosen in "Módulos" or "Ajustes" wins over `erp.yaml`.
 
-Give "Admin" only to people trusted as with the server: they can turn modules on or off, choose which mailbox is read
-and which account sends mail, and move the folders and sheets the bot writes.
+Only the owner changes "Módulos" and "Datos" (modules on or off, which mailbox is read and which account sends, the
+folders and sheets); others with "Admin" can look. Still give "Admin" only to trusted people: in "Ajustes" they can
+change the Facturas folder, the Gastos book, the accountants' copy and an account's name, book code or on/off, which win
+over what "Datos" holds.
 
 ## 1. Real SUNAT lookups (a setting, not a module)
 
-**Before:** a Perunio API key. Lookups of a RUC come from the local SUNAT list and cost nothing, but the app asks for
-the key to start with the real port.
+**Before:** nothing to buy. Lookups of a RUC come from the local SUNAT list and cost nothing.
 
-**You provide:** the key, typed on the server, never in a chat.
+**You provide:** nothing.
 
-**[server]** Store `perunio_api_key` in the secret store, **then** set `sunat.port: mk_sunat` in `config.yaml` and
-reload (runbook §20, §22). In the other order the whole app does not start. Check the free disk space, then run one
+**[server]** Set `sunat.port: mk_sunat` in `config.yaml` and reload (runbook §22). No flow may list the `perunio`
+fetcher without a stored `perunio_api_key`, or the whole app does not start. Check the free disk space, then run one
 SUNAT list refresh with addresses (§9).
 
-**Know before:** with the real port, a document key (RUC, series and number) typed into capture starts a **paid**
-Perunio download, even without the `perunio` fetcher (runbook §20, "Fetch by key"). Add that fetcher only if photos
-should also use paid downloads.
+**Know before:** without a Perunio key nothing is paid: a document key (RUC, series and number) typed into capture is
+answered with "send the photo or the PDF". Storing `perunio_api_key` (runbook §20) turns **paid** downloads on for typed
+keys, even without the `perunio` fetcher.
 
 **First check:** in step 2, adding a supplier by RUC shows its legal name.
 
@@ -289,8 +291,7 @@ Recommended, not built, most useful first:
 | #   | Today on the server                       | Recommendation                                                                                                        |
 | --- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | 1   | Google sign-in, also when a token expires | A sign-in link in the chat. Needs a fixed web address first (the tunnel's changes) and another kind of Google client. |
-| 2   | Undoing a value chosen in "Datos"         | "Original" there, as in "Ajustes". Small.                                                                             |
-| 3   | Perunio credits left                      | Show them in `/admin`. Small.                                                                                         |
+| 2   | Perunio credits left                      | Show them in `/admin`. Small.                                                                                         |
 
 Keep on the server: secrets (bank passwords, API keys, tokens), first loads, deploys, backups and restores. Without 1, a
 new module that needs new Google permissions still needs the server once.

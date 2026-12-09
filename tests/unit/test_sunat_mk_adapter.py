@@ -10,13 +10,14 @@ import mk_sunat
 import psycopg
 import pytest
 
-from invoicebot.secrets import SecretMissing, Secrets, SecretStore
+from invoicebot.secrets import Secrets, SecretStore
 from invoicebot.store.db import Pool
 from invoicebot.sunat.mk_adapter import ADAPTER, SECRETS, MkSunatPort, PadronTables
 from invoicebot.sunat.port import (
     DocFile,
     DocKey,
     SunatBlocked,
+    SunatDownloadsOff,
     SunatInvalid,
     SunatNotDownloadable,
     SunatNotFound,
@@ -307,10 +308,14 @@ async def test_real_library_cancel_keeps_the_file_already_read() -> None:
     assert [f.content for f in vars(raised.value)["paid_files"]] == [PDF_BODY]
 
 
-def test_missing_key_fails_at_startup() -> None:
-    """R-S2: a store without perunio_api_key raises SecretMissing when the port is built."""
-    with pytest.raises(SecretMissing):
-        MkSunatPort(_secrets({}), TIMEOUT, LOOKUP_TIMEOUT, NO_POOL)
+async def test_without_a_key_a_download_is_refused_unasked() -> None:
+    """R-S2, E-D660: no key means no request at all, so nothing can be billed."""
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_fail_if_called)) as client:
+        port = MkSunatPort(_secrets({}), TIMEOUT, LOOKUP_TIMEOUT, NO_POOL, client)
+        with pytest.raises(SunatDownloadsOff) as raised:
+            await port.fetch_document(KEY, frozenset({"pdf"}))
+
+    assert raised.value.may_have_billed is False
 
 
 def test_fetch_config_is_perunio_only() -> None:
