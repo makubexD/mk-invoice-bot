@@ -57,13 +57,23 @@ async def _categories(ctx: ModuleContext) -> list[tuple[int, str, str]]:
     return [(category.id, category.name, category.group_name) for category in found]
 
 
+async def _close_question(ctx: ModuleContext, claim_id: int) -> None:
+    """End the rejection question when it is about this claim; one about another card stays open."""
+    focus = ctx.focus
+    if focus is not None and focus.step == REJECT_STEP and focus.state.get("claim") == claim_id:
+        await ctx.close_focus()
+
+
 async def _approved_before(ctx: ModuleContext, claim: claims.Claim) -> bool:
     others = await claims.others(ctx.conn, claim)
     return any(other.state in (claims.APPROVED, claims.CLOSED) for other in others)
 
 
-async def _ask_category(ctx: ModuleContext, claim_id: int, start: int) -> None:
+async def _ask_category(ctx: ModuleContext, claim_id: int, start: int) -> bool:
+    """Offer the categories from ``start``; False when a later page has none left (a stale button)."""
     found = await _categories(ctx)
+    if start > 0 and start >= len(found):
+        return False
     rows = [
         TABLE.button("cat", name[:_ROW_TITLE_MAX], f"{claim_id}_{category_id}", group)
         for category_id, name, group in found[start : start + _PAGE]
@@ -71,6 +81,7 @@ async def _ask_category(ctx: ModuleContext, claim_id: int, start: int) -> None:
     if len(found) > start + _PAGE:
         rows.append(TABLE.button("more", ctx.texts[t.BUTTON_MORE], f"{claim_id}_{start + _PAGE}"))
     await ctx.reply(t.ASK_CATEGORY, buttons=tuple(rows))
+    return True
 
 
 @TABLE.screen("ok")
@@ -88,10 +99,8 @@ async def _approve(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
 async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     claim_id, _, start = arg.partition("_")
     claim = await _pending(ctx, seams, claim_id)
-    if claim is None or not start.isdecimal():
+    if claim is None or not start.isdecimal() or not await _ask_category(ctx, claim.id, int(start)):
         await ctx.reply(t.SETTLED)
-        return
-    await _ask_category(ctx, claim.id, int(start))
 
 
 async def _vendor(ctx: ModuleContext, seams: Seams, claim: claims.Claim) -> catalog_api.Party:
@@ -181,8 +190,7 @@ async def _category(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
     except StorageUnavailable:
         await ctx.reply(t.NOT_SAVED)
         return
-    if ctx.focus is not None and ctx.focus.step == REJECT_STEP and ctx.focus.state["claim"] == claim.id:
-        await ctx.close_focus()
+    await _close_question(ctx, claim.id)
     await ctx.audit("receipt_approved", f"claim:{claim.id}", {"expense": expense.number})
     ctx.after_commit(expenses_api.sync(env, expense.id, person=ctx.person))
     paid = bool(claim.paid_by_sender)
@@ -229,7 +237,7 @@ async def _no_reason(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg
     if claim is None:
         await ctx.reply(t.SETTLED)
         return
-    await ctx.close_focus()
+    await _close_question(ctx, claim.id)
     await _reject(ctx, seams, claim, "")
 
 
