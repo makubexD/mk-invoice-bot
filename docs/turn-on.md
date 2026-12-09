@@ -42,8 +42,8 @@ otherwise); this page says what each step needs. Settings are named, never their
 4. **[/admin]** "Módulos" → the module → "Encender" → "Confirmar". It is refused with the reason while the module would
    not start. The bot restarts and publishes the Menú by itself.
 5. **[/admin]** Open the card again. "encendido" means the settings are in; "con error" says which key or module is the problem.
-   What only the server holds (a password, a sign-in) does not show here: a missing one shows when the module is first
-   used, as "No pude completar eso". Check it with the first use.
+   A missing password or sign-in usually shows only on first use, as K-001 "No pude completar eso…"; other server gaps
+   show here as "con error" with AD-617 "Falta algo en el servidor…". Check it with the first use.
 
 A wrong or missing value turns off **that module alone**. Only a bad `enabled` list, an unknown top-level key or an
 unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with
@@ -290,8 +290,8 @@ Then "Subir ticket", "Ver packing list" with the net weight per unit, and "Corre
 embarque" (the quotation then waits in `/embarques` again), then "Anular" the quotation in Ventas (files stay in Drive).
 A quotation accepted in the last 7 days is asked about too.
 
-**Know before:** mail to the forwarder and issuing guides or invoices are not available: send documents by hand and
-issue in SOL. Check the first real DAM reading by eye, and a seal made only of digits is never flagged.
+**Know before:** issuing guides or invoices is not available (R-E36, E6d): issue in SOL. Mail to the forwarder works once
+`exports.forwarder_emails` is set and the mailbox is signed in. Check the first real DAM reading by eye, and a seal made only of digits is never flagged.
 
 **Decide:** should a typed number or invoice total wait for the admin; should results show the proforma amount while a
 typed one waits?
@@ -352,7 +352,7 @@ supplier, then `/correo`. Only an admin sees it. Mail from before the module was
 un gasto" → the expense → "Es la factura": the files go into that expense's folder, and the invoice is filed when the bot
 can read it.
 
-**Know before:** only mail that no other module takes is listed; "Vincular" files its attachments into an expense.
+**Know before:** only mail that no other module takes is listed; "Vincular a un gasto" files its attachments into an expense.
 
 **Owner checklist:**
 
