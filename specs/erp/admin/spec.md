@@ -320,6 +320,8 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-195 | Plantilla proforma                                                                                                                                                                 |
 | AD-196 | falta                                                                                                                                                                              |
 | AD-197 | puesto                                                                                                                                                                             |
+| AD-680 | Google bien el {date}                                                                                                                                                              |
+| AD-681 | Google: reautorizar                                                                                                                                                                |
 | AD-198 | Nueva cuenta                                                                                                                                                                       |
 
 ## 5. Decisions
