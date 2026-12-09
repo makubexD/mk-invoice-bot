@@ -20,7 +20,7 @@ from invoicebot.kernel.setting_store import (
     save_setting,
     stored_settings,
 )
-from invoicebot.modules.admin import module_accounts, module_fields
+from invoicebot.modules.admin import module_accounts, module_fields, module_original
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
 
@@ -289,6 +289,9 @@ async def press(
         return
     is_account = button.startswith(module_accounts.PREFIX)
     if control is not None and is_account and await module_accounts.press(ctx, msg, control):
+        return
+    is_original = button.startswith(module_original.PREFIX)
+    if control is not None and is_original and await module_original.press(ctx, msg, control):
         return
     states = {n: s for n, s in ctx.module_states().items() if n in texts.MODULE_TITLES}
     if control is not None:

@@ -118,6 +118,8 @@ class _Control:
 
     def __init__(self) -> None:
         self.needs: dict[str, str] = {}
+        #: A running module and the stored row it would not start without.
+        self.needs_value: dict[str, str] = {}
         self.broken: dict[str, ModuleProblem] = {}
         self.restarts = 0
         self.file_accounts: list[dict[str, str]] = []
@@ -155,6 +157,12 @@ class _Control:
             module: ModuleProblem("needs", (needed,))
             for module, needed in self.needs.items()
             if module in on and needed not in on
+        }
+        keys = {row.key for row in stored}
+        missing |= {
+            module: ModuleProblem("missing", (key,))
+            for module, key in self.needs_value.items()
+            if key not in keys
         }
         return missing | {name: problem for name, problem in self.broken.items() if name in on}
 
@@ -756,3 +764,90 @@ async def test_another_admin_cannot_confirm_an_original(switching: Chat, db_pool
 
     assert answer.rule_id == "AD-156"
     assert await _stored(db_pool) == {"switch/sales": False}
+
+
+async def _original_of(chat: Chat, module: str, label: str) -> OutboundMessage:
+    [question] = await chat.press(await _field(chat, module, label), "Original")
+    return question
+
+
+async def _choose_sheet(chat: Chat) -> None:
+    await _pick_account(chat, "Recibos", "Cuenta Google")
+    await _field(chat, "Recibos", "Hoja de recibos")
+    [tabs] = await _checked(chat, _SHEET_LINK)
+    [preview] = await chat.press(tabs, "Gastos")
+    await chat.press(preview, "Guardar")
+
+
+@_ASYNC
+async def test_original_removes_a_stored_sheet_and_its_tab(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A36: asked again, both rows go and it is audited; no restart while the module is off."""
+    await _choose_sheet(switching)
+
+    question = await _original_of(switching, "Recibos", "Hoja de recibos")
+    assert question.rule_id == "AD-078"
+    [done] = await switching.press(question, "Sí, volver")
+    await switching.settle()
+
+    assert done.rule_id == "AD-646"
+    assert await _stored(db_pool) == {"setup/modules.receipts.account": "owner"}
+    assert ("module_choice_removed", "setup/modules.receipts.sheet.spreadsheet_id") in await _audited(db_pool)
+    assert control.restarts == 0
+
+
+@_ASYNC
+async def test_original_of_a_value_a_running_module_reads_restarts(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A36: removing what a running module reads restarts the bot."""
+    await _pick_account(switching, "Ventas", "Correo de la empresa")
+    await switching.settle()
+    before = control.restarts
+
+    question = await _original_of(switching, "Ventas", "Correo de la empresa")
+    [done] = await switching.press(question, "Sí, volver")
+    await switching.settle()
+
+    assert done.rule_id == "AD-647"
+    assert await _stored(db_pool) == {}
+    assert control.restarts == before + 1
+
+
+@_ASYNC
+async def test_original_of_a_value_a_running_module_needs_is_refused(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A36: a module that would stop is named and the value stays."""
+    await _pick_account(switching, "Ventas", "Correo de la empresa")
+    control.needs_value = {"sales": "setup/mail.account"}
+
+    refusal = await _original_of(switching, "Ventas", "Correo de la empresa")
+
+    assert refusal.rule_id == "AD-648"
+    assert "Ventas" in refusal.text
+    assert await _stored(db_pool) == {"setup/mail.account": "owner"}
+
+
+@_ASYNC
+async def test_original_of_a_value_is_only_for_a_stored_one(switching: Chat, db_pool: Pool) -> None:
+    """R-A36: no button without a stored value, and an old button removes nothing."""
+    assert "Original" not in titles(await _field(switching, "Recibos", "Cuenta Google"))
+    for button_id in ("ad_mod_orig_val_ask_0_receipts", "ad_mod_orig_val_yes"):
+        [answer] = await switching.send(button_id=button_id)
+        assert answer.rule_id == "AD-610"
+    assert await _stored(db_pool) == {}
+
+
+@_ASYNC
+async def test_another_admin_cannot_remove_a_value(switching: Chat, db_pool: Pool) -> None:
+    """R-A35, R-A36: the confirmation of an open "Original" is refused."""
+    await _pick_account(switching, "Recibos", "Cuenta Google")
+    question = await _original_of(switching, "Recibos", "Cuenta Google")
+    _as_another_admin(switching)
+
+    [answer] = await switching.press(question, "Sí, volver")
+
+    assert answer.rule_id == "AD-156"
+    assert await _stored(db_pool) == {"setup/modules.receipts.account": "owner"}

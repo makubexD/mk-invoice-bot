@@ -37,6 +37,9 @@ LIST_PREFIX = f"{PREFIX}list_"
 _FIELD = f"{PREFIX}field_"
 _OPTION = f"{PREFIX}option_"
 _SAVE = f"{PREFIX}save"
+#: "Original" of a stored value and the buttons that follow it (R-A36).
+ORIGINAL_PREFIX = "ad_mod_orig_val_"
+ASK_ORIGINAL = f"{ORIGINAL_PREFIX}ask_"
 #: "Nueva cuenta" of the bank's list and the buttons that follow it (R-A34).
 ACCOUNT_PREFIX = "ad_mod_acc_"
 NEW_ACCOUNT = f"{ACCOUNT_PREFIX}new"
@@ -164,30 +167,39 @@ async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) 
 
 
 async def _ask(ctx: ModuleContext, module: str, number: int, control: ModuleControl) -> None:
-    """Offer the accounts, or ask for the link of a file."""
+    """Offer the accounts, or ask for the link of a file; a stored value also offers "Original"."""
     field = FIELDS[module][number]
     state = {"module": module, "field": number}
     label = ctx.texts[field.label]
+    original: tuple[Button, ...] = ()
+    if any(row.key == f"{SETUP}{field.path}" for row in await stored_settings(ctx.conn)):
+        original = (Button(id=f"{ASK_ORIGINAL}{number}_{module}", title=ctx.texts["AD-111"]),)
     if field.kind == "account":
-        names = list(control.accounts())[:PAGE_ROWS]
-        await _offer(ctx, {**state, "titles": names}, "AD-626", setting=label)
+        names = list(control.accounts())[: PAGE_ROWS - len(original)]
+        await _offer(ctx, {**state, "titles": names}, "AD-626", original, setting=label)
         return
     if not _value(await _in_use(ctx, control), field.account):
         await ctx.set_focus(screens.VIEW_STEP, {})
-        await ctx.reply("AD-627", buttons=(cancel(ctx, module),))
+        await ctx.reply("AD-627", buttons=(*original, cancel(ctx, module)))
         return
     await ctx.set_focus(_ASK_STEP, state)
     text_id = "AD-624" if field.kind == "folder" else "AD-625"
-    await ctx.reply(text_id, buttons=(cancel(ctx, module),), setting=label)
+    await ctx.reply(text_id, buttons=(*original, cancel(ctx, module)), setting=label)
 
 
-async def _offer(ctx: ModuleContext, state: dict[str, Any], text_id: str, **words: str) -> None:
+async def _offer(
+    ctx: ModuleContext,
+    state: dict[str, Any],
+    text_id: str,
+    extra: tuple[Button, ...] = (),
+    **words: str,
+) -> None:
     """Show ``state``'s titles to pick from."""
     await ctx.set_focus(_PICK_STEP, state)
     rows = tuple(
         Button(id=f"{_OPTION}{row}", title=title) for row, title in enumerate(state["titles"][:PAGE_ROWS])
     )
-    await ctx.reply(text_id, buttons=(*rows, cancel(ctx, state["module"])), **words)
+    await ctx.reply(text_id, buttons=(*rows, *extra, cancel(ctx, state["module"])), **words)
 
 
 async def _preview(ctx: ModuleContext, state: Mapping[str, Any], values: dict[str, str], shown: str) -> None:
@@ -337,6 +349,12 @@ async def typed(ctx: ModuleContext, text: str, msg: InboundMessage, control: Mod
     await _check_later(ctx, msg, _ASK_STEP, state, check)
 
 
+def ajustes_keys(field: Field) -> tuple[str, ...]:
+    """The Ajustes changes that would stay on top of ``field``'s value (E-D520)."""
+    paths = [path.removeprefix("modules.") for path in (field.path, field.tab_path) if path]
+    return (*paths, paths[0].removesuffix(".spreadsheet_id"))
+
+
 async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     """Store the previewed value with its audit row; restart when a module would run differently."""
     focus = ctx.focus
@@ -347,12 +365,11 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     await lock_settings(ctx.conn)
     for path, value in values.items():
         await save_setting(ctx.conn, StoredSetting(f"{SETUP}{path}", value, ctx.person, ctx.now))
-        # A change made in Ajustes would stay on top of this one (E-D520).
-        await delete_setting(ctx.conn, path.removeprefix("modules."))
-    await delete_setting(ctx.conn, field.path.removeprefix("modules.").removesuffix(".spreadsheet_id"))
+    for key in ajustes_keys(field):
+        await delete_setting(ctx.conn, key)
     await ctx.audit("module_setting_changed", f"{SETUP}{field.path}", {"after": values})
     await ctx.set_focus(screens.VIEW_STEP, {})
-    restart = _changes_what_runs(ctx, module, field, control.would_be_off(await stored_settings(ctx.conn)))
+    restart = changes_what_runs(ctx, module, field, control.would_be_off(await stored_settings(ctx.conn)))
     back = list_back(ctx, module)
     await ctx.reply("AD-630" if restart else "AD-629", buttons=(back,), setting=ctx.texts[field.label])
     if restart:
@@ -360,9 +377,7 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     return True
 
 
-def _changes_what_runs(
-    ctx: ModuleContext, module: str, field: Field, off_after: Mapping[str, object]
-) -> bool:
+def changes_what_runs(ctx: ModuleContext, module: str, field: Field, off_after: Mapping[str, object]) -> bool:
     """Whether a running module reads the value, or one with an error would now start."""
     own = field.path.startswith(f"modules.{module}.") and field.path != _DRIVE
     states = ctx.module_states()
@@ -372,7 +387,7 @@ def _changes_what_runs(
     )
 
 
-def _numbered(rest: str) -> tuple[str, int] | None:
+def numbered(rest: str) -> tuple[str, int] | None:
     """Return the module and field of ``<number>_<module>``, None for a forged one."""
     number, _, module = rest.partition("_")
     fields = FIELDS.get(module, ())
@@ -387,7 +402,7 @@ async def press(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl)
     if pressed.startswith(LIST_PREFIX) and (module := pressed.removeprefix(LIST_PREFIX)) in FIELDS:
         await _show_fields(ctx, module, control)
         return True
-    if pressed.startswith(_FIELD) and (found := _numbered(pressed.removeprefix(_FIELD))):
+    if pressed.startswith(_FIELD) and (found := numbered(pressed.removeprefix(_FIELD))):
         await _ask(ctx, *found, control)
         return True
     if pressed == _SAVE:
