@@ -63,6 +63,7 @@ async def test_module_menu_extras_with_catalog_on_keeps_the_admin_entries(
 
     assert extras[cfg.owner.profile] == [
         ("admin", "Personas y permisos"),
+        ("guia_admin", "Guía del administrador"),
         ("catalogo", "Catálogo de proveedores, clientes y productos"),
     ]
     assert built_with == [cfg]

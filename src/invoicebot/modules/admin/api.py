@@ -1,5 +1,6 @@
 """The admin module's one public entry: build it for the registry (R-K2)."""
 
+from invoicebot.kernel import guides
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import AREA_TITLES, FileSteps, MenuEntry, Module
@@ -18,15 +19,18 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         name=NAME,
         area=NAME,
         title=AREA_TITLES[NAME],
-        commands=(MenuEntry(COMMAND, texts.MENU_TITLE),),
+        commands=(MenuEntry(COMMAND, texts.MENU_TITLE), guides.entry(guides.ADMIN)),
         button_prefix=PREFIX,
-        handle=AdminHandler(
-            roles,
-            erp.telegram_bot_username,
-            whatsapp_number=erp.whatsapp_bot_number,
-            catalog_enabled="catalog" in erp.enabled,
-            bank_enabled="bank" in erp.enabled,
-            control=None if deps is None else deps.control,
+        handle=guides.WithGuide(
+            AdminHandler(
+                roles,
+                erp.telegram_bot_username,
+                whatsapp_number=erp.whatsapp_bot_number,
+                catalog_enabled="catalog" in erp.enabled,
+                bank_enabled="bank" in erp.enabled,
+                control=None if deps is None else deps.control,
+            ),
+            guides.ADMIN,
         ),
         catalog=texts.ADMIN_CATALOG,
         text_steps=messages.TEXT_STEPS | settings_change.TEXT_STEPS | module_screens.TEXT_STEPS,

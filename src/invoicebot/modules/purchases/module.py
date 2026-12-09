@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from functools import partial
 
+from invoicebot.kernel import guides
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import (
@@ -105,9 +106,9 @@ def build(
         name=NAME,
         area=ids.AREA,
         title=AREA_TITLES[ids.AREA],
-        commands=(MenuEntry(ids.COMMAND, "CP-109"),),
+        commands=(MenuEntry(ids.COMMAND, "CP-109"), guides.entry(guides.PURCHASES)),
         button_prefix=ids.PREFIX,
-        handle=handler.PurchasesHandler(seams),
+        handle=guides.WithGuide(handler.PurchasesHandler(seams), guides.PURCHASES),
         text_steps=frozenset(screens.STEPS),
         files=FileSteps(
             screens_pay.FILE_STEPS | screens_invoice.FILE_STEPS | screens_credit.FILE_STEPS,
