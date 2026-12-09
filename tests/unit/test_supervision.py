@@ -1,0 +1,113 @@
+"""Unit tests for what ``/health`` says of a restarting background task (BR-O06, BR-O07, R-9.14)."""
+
+import asyncio
+from functools import partial
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+import invoicebot.app as app_module
+from invoicebot.app import create_app
+from invoicebot.ops.supervision import LOOP_AFTER, WINDOW_S, Supervision
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_a_task_that_ended_three_times_in_an_hour_is_looping() -> None:
+    """R-9.14: the third end within the window marks a critical task as restarting in a loop."""
+    clock = _Clock()
+    seen = Supervision(clock)
+
+    for _ in range(LOOP_AFTER - 1):
+        seen.ended("selfcheck")
+    assert seen.looping() == []
+    seen.ended("selfcheck")
+
+    assert seen.looping() == ["selfcheck"]
+
+
+def test_ends_older_than_the_window_are_forgotten() -> None:
+    """R-9.14: a task that failed three times long ago and has run well since is not looping."""
+    clock = _Clock()
+    seen = Supervision(clock)
+    for _ in range(LOOP_AFTER):
+        seen.ended("daily")
+
+    clock.now = WINDOW_S + 1
+
+    assert seen.looping() == []
+
+
+def test_only_critical_tasks_are_reported() -> None:
+    """R-9.14: a looping module task does not fail /health; selfcheck, daily and outbox do."""
+    seen = Supervision(_Clock())
+    for _ in range(LOOP_AFTER):
+        seen.ended("park")
+        seen.ended("outbox")
+
+    assert seen.looping() == ["outbox"]
+
+
+async def test_supervise_restarts_a_failing_or_returning_task_and_notes_each_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BR-O06: ``_supervise`` runs the factory again after a raise and after a return, noting both."""
+    monkeypatch.setattr(app_module, "RESTART_DELAY_S", 0.0)
+    calls: list[int] = []
+    enough = asyncio.Event()
+
+    async def factory() -> None:
+        calls.append(len(calls))
+        if len(calls) > LOOP_AFTER:
+            enough.set()
+        if len(calls) % 2:
+            raise RuntimeError("boom")
+
+    seen = Supervision()
+    task = asyncio.create_task(app_module._supervise("selfcheck", factory, seen))
+    await asyncio.wait_for(enough.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert len(calls) >= LOOP_AFTER + 1
+    assert seen.looping() == ["selfcheck"]
+
+
+def test_health_is_503_naming_the_looping_task() -> None:
+    """R-9.14: a healthy database does not hide a critical task that keeps restarting."""
+
+    async def ping() -> bool:
+        return True
+
+    app = create_app(ping)
+    app.state.supervision = seen = Supervision()
+    client = TestClient(app)
+    assert client.get("/health").status_code == 200
+
+    for _ in range(LOOP_AFTER):
+        seen.ended("daily")
+    response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "degraded", "db": "ok", "restarting": ["daily"]}
+
+
+@pytest.mark.parametrize(
+    ("loop", "name"),
+    [
+        (partial(lambda *a: None, "expenses", type("T", (), {"key": "sync"})()), "erp-expenses_sync"),
+        (partial(lambda *a: None, "mail_watch", 1), "erp-mail_watch"),
+        (lambda: None, "erp-periodic-3"),
+    ],
+)
+def test_a_module_loop_is_supervised_under_its_task_name(loop: Any, name: str) -> None:
+    """BR-O08: the supervisor logs a module's loop by module and task key, not by its position."""
+    assert app_module._periodic_name(loop, 3) == name

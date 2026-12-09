@@ -14,6 +14,8 @@ NEW_ADMIN_ALERT_RULES = (
     "BR-O06",
     "BR-O07",
     "BR-O08",
+    "BR-O09",
+    "BR-O10",
     "BR-D05",
 )
 

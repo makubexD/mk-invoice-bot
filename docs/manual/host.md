@@ -94,7 +94,7 @@ rollback.
 5. Messages Meta retried in the meantime are stored once. Jobs that were running are picked up again after their
    lease expires.
 
-## 24. What to look at when something seems stuck (BR-O06, BR-O07, BR-O08)
+## 24. What to look at when something seems stuck (BR-O06 to BR-O10)
 
 Read the log with `podman logs --since 1h "$APP" 2>&1 | grep "<words>"` (`$APP` as in [§1](accounts.md#1-re-authorize-google-and-microsoft)). Lines name the task or job in
 plain words. Periodic task lines hold only error classes. A traceback can hold more (a daily task's, a job's `last_error`,
@@ -113,7 +113,15 @@ a dead outbox row's error, a sales file that cannot be filed), so do not paste a
   the first one five minutes after a start). Grep `raised` and `background task` for the cause.
 - **Messages do not leave.** The admins get BR-O01 (the outbox backlog); the channel's token may be refused (BR-O03).
 - **A background task keeps dying.** Grep `background task`: `died` or `returned`. The supervisor restarts it every few
-  seconds and logs each time; the cause is the traceback above it.
+  seconds and logs each time; the cause is the traceback above it. When `selfcheck`, `daily` or `outbox` ends three
+  times within an hour, `/health` answers 503 `{"status": "degraded", "db": "ok", "restarting": ["selfcheck"]}` and the
+  uptime monitor alerts: no chat alert is sent for this, since the outbox may be the task that is failing. The record
+  is in memory (a restart of the app clears it) and an hour without an end clears it. Module tasks are logged as
+  `erp-<module>_<task key>` (the mail watcher as `erp-mail_watch`, the summary as `erp-periodic-N`).
+- **A daily job stopped without failing.** The self-check sends BR-O09 when a daily key's last run is over 26 hours
+  old, or when it has not run once in 26 hours, both only after the app has been up 26 hours, once per self-alert window for each task. If the self-check
+  itself keeps failing, `/health` says so (above).
+- **The padrón is old.** BR-O10 when the RUC file was last loaded over 9 days ago (never loaded: no alert).
 
 - **Some failures raise no alert; they are log only.** Grep for the words in quotes:
   - `dead after` (outbox): a message that never left. BR-O01 counts only rows still waiting, so a dead row alerts nobody.
@@ -124,6 +132,6 @@ a dead outbox row's error, a sales file that cannot be filed), so do not paste a
   - `expenses sync:` and `sales evidence:` (Drive or the sheet is unavailable or refused: left for the next run, so a
     lasting fault repeats every run and BR-O08 never fires).
     Look for these when something is missing and no alert came.
-- **The padrón** refresh logs its own download and import failures (`padron refresh failed`) as a warning and does not alert.
+- **The padrón** refresh logs its own download and import failures (`padron refresh failed`) as a warning; only a file over 9 days old alerts (BR-O10).
 
 The backup has its own alert (BR-O04), the disk BR-O02 and a bad config BR-O05.

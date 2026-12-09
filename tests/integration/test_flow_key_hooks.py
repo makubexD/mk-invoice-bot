@@ -494,7 +494,7 @@ async def _no_ping() -> bool:
 
 
 @contextlib.asynccontextmanager
-async def _idle(factories: Mapping[str, Any]) -> AsyncIterator[None]:
+async def _idle(app: Any, factories: Mapping[str, Any]) -> AsyncIterator[None]:
     """Stand in for ``_background``: no worker, sender or daily task runs."""
     yield
 
