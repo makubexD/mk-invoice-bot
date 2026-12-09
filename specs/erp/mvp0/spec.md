@@ -104,7 +104,7 @@ R-K9 (the question for a file during focus) is reserved for the first module tha
 | AD-001 | ¿Qué quieres ver? |
 | AD-002 | Personas: {lines} |
 | AD-003 | ¿De quién son los permisos? |
-| AD-004 | {name} tiene: {areas}.{channels}{covers} |
+| AD-004 | {name} tiene: {areas}.{covers} |
 | AD-005 | Listo: {name} ahora tiene {area}. |
 | AD-006 | Listo: {name} ya no tiene {area}. |
 | AD-007 | El administrador siempre tiene todas las áreas. |
@@ -137,7 +137,7 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | AD-010 | Elige al menos un área. |
 | AD-011 | ¿Por dónde usará el bot {name}? |
 | AD-012 | Envía este enlace a {name}. Sirve una vez y vence en 24 h:\n{link} |
-| AD-013 | ¿Cuál es el WhatsApp de {name}? Comparte su contacto o escribe el número con código de país, por ejemplo 51987654321. |
+| AD-013 | ¿Cuál es el WhatsApp de {name}? Escríbelo con código de país, por ejemplo 51987654321. |
 | AD-014 | Ese número no sirve. Escribe solo dígitos, con código de país. |
 | AD-015 | Ese número ya está en el bot. |
 | AD-016 | Listo: {name} ya puede escribir al bot desde {number}. |
@@ -160,19 +160,26 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | AD-171 | ¿Dar de baja a {name}? Pierde sus permisos y ya no podrá usar el bot. Lo que registró se conserva. |
 | AD-172 | Sí, dar de baja |
 | AD-173 | Listo: {name} ya no tiene acceso. |
-| AD-700 | Vincular Telegram |
-| AD-701 | Desvincular Telegram |
-| AD-702 | Pide a {name} que abra este enlace en su Telegram y toque Iniciar. Sirve una vez y vence en 24 h:\n{link} |
-| AD-703 | {name} ya puede escribir al bot desde su Telegram. |
-| AD-704 | Listo: {name} ya no puede escribir desde ese Telegram. |
-| AD-705 | Ese Telegram ya está en el bot. |
-| AD-707 | Esa tarjeta no trae un número con código de país. Escribe el número, por ejemplo 51987654321. |
-| AD-708 | Esa tarjeta tiene varios números. ¿Cuál es el WhatsApp de {name}? |
-| AD-709 | Canales: {channels}. |
-| AD-710 | Telegram y WhatsApp |
-| AD-711 | solo WhatsApp |
-| AD-712 | solo Telegram |
-| AD-713 | Esa tarjeta no sirve. Comparte un solo contacto o escribe el número. |
+
+Proposed texts for people on both channels (R-K36 to R-K40). They are a list, not table rows, because the spec
+parity test ties every `AD-` row to the code; the build step moves them into the table above. Two existing texts
+change then: AD-004 becomes `{name} tiene: {areas}.{channels}{covers}` (`{channels}` is empty or `\nCanales: ...`),
+and AD-013 becomes `¿Cuál es el WhatsApp de {name}? Comparte su contacto o escribe el número con código de país, por ejemplo 51987654321.`
+
+- AD-700: Vincular Telegram
+- AD-701: Desvincular Telegram
+- AD-702: Pide a {name} que abra este enlace en su Telegram y toque Iniciar. Sirve una vez y vence en 24 h:\n{link}
+- AD-703: {name} ya puede escribir al bot desde su Telegram.
+- AD-704: Listo: {name} ya no puede escribir desde ese Telegram.
+- AD-705: Ese Telegram ya está en el bot.
+- AD-707: Esa tarjeta no trae un número con código de país. Escribe el número, por ejemplo 51987654321.
+- AD-708: Esa tarjeta tiene varios números. ¿Cuál es el WhatsApp de {name}?
+- AD-709: Canales: {channels}.
+- AD-710: Telegram y WhatsApp
+- AD-711: solo WhatsApp
+- AD-712: solo Telegram
+- AD-713: Esa tarjeta no sirve. Comparte un solo contacto o escribe el número.
+
 | AD-018 | ¿Qué quieres hacer con los permisos? |
 | AD-019 | ¿El trabajo de quién? |
 | AD-020 | ¿Quién queda a cargo del trabajo de {name}? |
