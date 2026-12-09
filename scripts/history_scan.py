@@ -16,16 +16,23 @@ from pathlib import Path
 
 PATTERNS: dict[str, re.Pattern[str]] = {
     "age secret key": re.compile(r"AGE-SECRET-KEY-1[0-9A-Z]{20,}"),
-    "private key block": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    "github token": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"),
-    "telegram bot token": re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{35}\b"),
-    "slack token": re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
-    "aws access key id": re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
-    "google api key": re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
-    "bearer value": re.compile(r"Authorization:\s*Bearer\s+[A-Za-z0-9._~+/=-]{30,}", re.IGNORECASE),
+    "private key block": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"),
+    "github token": re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"),
+    "telegram bot token": re.compile(r"(?<![0-9])\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])"),
+    "slack token": re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}"),
+    "aws access key id": re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Z0-9])"),
+    "google api key": re.compile(r"AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])"),
+    "google oauth secret": re.compile(r"GOCSPX-[A-Za-z0-9_-]{20,}"),
+    "google refresh token": re.compile(r"(?<![A-Za-z0-9])1//0[A-Za-z0-9_-]{40,}"),
+    "meta access token": re.compile(r"(?<![A-Za-z0-9])EAA[A-Za-z0-9]{40,}"),
+    "llm api key": re.compile(r"sk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}"),
+    "bearer value": re.compile(
+        r"Authorization[\"']?\s*[:=]\s*[\"']?Bearer\s+[A-Za-z0-9._~+/=-]{30,}", re.IGNORECASE
+    ),
 }
+MIN_ALLOW_SHA = 7
 _COMMIT = re.compile(r"^commit ([0-9a-f]{40})$")
-_FILE = re.compile(r"^\+\+\+ b/(.+)$")
+_FILE = re.compile(r"^\+\+\+ b/(.+?)\t?$")
 
 
 @dataclass(frozen=True)
@@ -55,17 +62,43 @@ def scan_lines(lines: Iterator[str]) -> Iterator[Hit]:
                     yield hit
 
 
-def scan_repository(repo: Path) -> Iterator[Hit]:
-    """Stream ``git log -p --all`` of ``repo`` through :func:`scan_lines`."""
-    with subprocess.Popen(  # noqa: S603  # nosec B603  # argument list, never a shell
-        ["git", "-C", str(repo), "log", "-p", "--all", "--no-color", "--no-ext-diff", "--format=commit %H"],  # noqa: S607  # git from PATH
+class ScanError(RuntimeError):
+    """The history could not be read in full, so "no hits" would mean nothing."""
+
+
+_GIT_LOG = (
+    "-c", "core.quotePath=false",
+    "log", "-p", "--all", "--no-color", "--no-ext-diff", "--no-textconv", "--text",
+    "--diff-merges=first-parent",
+    "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H",
+)  # fmt: skip
+
+
+def _git(repo: Path, *args: str) -> subprocess.Popen[str]:
+    return subprocess.Popen(  # noqa: S603  # nosec B603  # argument list, never a shell
+        ["git", "-C", str(repo), *args],  # noqa: S607  # git from PATH
         stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         errors="replace",
-    ) as process:
+    )
+
+
+def scan_repository(repo: Path) -> Iterator[Hit]:
+    """Stream the whole history of ``repo`` through :func:`scan_lines`; :class:`ScanError` if git fails."""
+    with _git(repo, "rev-parse", "--is-shallow-repository") as probe:
+        shallow = (probe.communicate()[0] or "").strip()
+        if probe.returncode != 0:
+            raise ScanError(f"{repo} is not a git repository")
+    if shallow == "true":
+        raise ScanError(f"{repo} is a shallow clone: fetch the full history first")
+    with _git(repo, *_GIT_LOG) as process:
         if process.stdout is None:
-            raise RuntimeError("git log gave no output pipe")
+            raise ScanError("git log gave no output pipe")
         yield from scan_lines(iter(process.stdout))
+        process.wait()
+        if process.returncode != 0:
+            raise ScanError(f"git log failed with exit status {process.returncode}")
 
 
 def _allowed(hit: Hit, allow: Sequence[str]) -> bool:
@@ -74,13 +107,28 @@ def _allowed(hit: Hit, allow: Sequence[str]) -> bool:
     )
 
 
+def _check_allow(allow: Sequence[str]) -> None:
+    for entry in allow:
+        sha, sep, path = entry.partition(":")
+        if not sep or not path or len(sha) < MIN_ALLOW_SHA or not re.fullmatch(r"[0-9a-f]+", sha):
+            raise SystemExit(
+                f"--allow {entry!r}: expected <at least {MIN_ALLOW_SHA} hex sha characters>:<path>"
+            )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the scan; the exit code is 1 when a hit is not allowed."""
+    """Run the scan: exit 1 on a hit that is not allowed, 2 when the history could not be read in full."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path())
     parser.add_argument("--allow", action="append", default=[], metavar="SHA:PATH")
     args = parser.parse_args(argv)
-    hits = [hit for hit in scan_repository(args.repo) if not _allowed(hit, args.allow)]
+    _check_allow(args.allow)
+    try:
+        found = list(scan_repository(args.repo))
+    except ScanError as err:
+        print(f"scan failed: {err}", file=sys.stderr)
+        return 2
+    hits = [hit for hit in found if not _allowed(hit, args.allow)]
     for hit in hits:
         print(f"{hit.commit[:12]} {hit.path} {hit.pattern}")
     print(f"{len(hits)} hit(s)", file=sys.stderr)

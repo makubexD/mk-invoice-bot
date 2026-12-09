@@ -10,21 +10,22 @@ Rules for every step: nothing here changes behavior, a secret value is never pri
 
 Searched on 2026-12-09 (`grep -rIn "mk-invoice-bot\|invoice-bot"` over tracked files, plus `gh api`):
 
-| Place                                                        | Names it how                                          | Action                                                                                    |
-| ------------------------------------------------------------ | ----------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `pyproject.toml` `name`, `uv.lock` project entry             | `mk-invoice-bot`                                      | Step 3: rename text                                                                       |
-| `README.md`, `CLAUDE.md` first line                          | `# mk-invoice-bot`                                    | Step 3                                                                                    |
-| `config/example.yaml:270`                                    | `owner/mk-invoice-bot-ops` (placeholder)              | Leave: a different, private ops repo                                                      |
-| `config/example.yaml:291`, `docs/runbook.md:228`             | OneDrive folder `/Backups/mk-invoice-bot`             | **Do not rename**: the live backup folder; renaming splits the history of dumps           |
-| `.github/workflows/ci.yml`, `deploy.yml`                     | `GITHUB_REPOSITORY_OWNER` only, no repo name          | Nothing to change; the image is `ghcr.io/<owner>/invoicebot-app` (not the repo name)      |
-| `deploy/*.sh`, `deploy/docker-compose.yml`                   | `localhost/invoicebot-app`, project `invoicebot-live` | Nothing: neither uses the repo name                                                       |
-| `deploy/systemd/invoicebot-webhook-watch.service:7`          | `INVOICEBOT_REPO=%h/.../invoice-bot`                  | A local path, not the GitHub name; follows the checkout, see "Local paths"                |
-| `origin` of every worktree and the live checkout             | `https://github.com/makubexD/mk-invoice-bot`          | GitHub redirects the old URL; fix with `git remote set-url` (step 4)                      |
-| `gaps.github.repo` in the live `config.yaml`                 | the issue tracker's `owner/name`                      | Owner value: change it in the same minute as the rename (O1)                              |
-| GitHub App installation, webhooks, branch protection, labels | follow the repo's id                                  | Survive a rename; check once after (step 4)                                               |
-| GitHub Pages / privacy URL                                   | **none exists** (`gh api .../pages` answers 404)      | O2: the privacy page URL Meta needs is a missing item                                     |
-| `mk-sunat-api` git dependency                                | `github.com/makubexD/mk-sunat-api`                    | Another repo, not renamed here; CI needs read access to it once this repo is private (O3) |
-| Specs, archived plans, `tests/` fixtures                     | the name inside prose and test data                   | Leave: history, not references                                                            |
+| Place                                                        | Names it how                                                     | Action                                                                                                                |
+| ------------------------------------------------------------ | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `pyproject.toml` `name`, `uv.lock` project entry             | `mk-invoice-bot`                                                 | Step 3: rename text                                                                                                   |
+| `README.md`, `CLAUDE.md` first line                          | `# mk-invoice-bot`                                               | Step 3                                                                                                                |
+| `config/example.yaml:270`                                    | `owner/mk-invoice-bot-ops` (placeholder)                         | Leave: a different, private ops repo                                                                                  |
+| `config/example.yaml:291`, `docs/runbook.md:228`             | OneDrive folder `/Backups/mk-invoice-bot`                        | **Do not rename**: the live backup folder; renaming splits the history of dumps                                       |
+| `.github/workflows/ci.yml`, `deploy.yml`                     | `GITHUB_REPOSITORY_OWNER` only, no repo name                     | Nothing to change; the image is `ghcr.io/<owner>/invoicebot-app` (not the repo name)                                  |
+| `deploy/*.sh`, `deploy/docker-compose.yml`                   | `localhost/invoicebot-app`, project `invoicebot-live`            | Nothing: neither uses the repo name                                                                                   |
+| `deploy/systemd/invoicebot-webhook-watch.service:7`          | `INVOICEBOT_REPO=%h/.../invoice-bot`                             | A local path, not the GitHub name; follows the checkout, see "Local paths"                                            |
+| `origin` of every worktree and the live checkout             | `https://github.com/makubexD/mk-invoice-bot`                     | GitHub redirects the old URL; fix with `git remote set-url` (step 4)                                                  |
+| `gaps.github.repo` in the live `config.yaml`                 | `makubexD/mk-invoice-bot-ops`, a separate private ops repo (D44) | Nothing: that repo and its App installation are not renamed                                                           |
+| GitHub secret scanning and push protection                   | on today (public repo)                                           | Lost when the repo goes private on a Free account; gitleaks in CI (after the push) is what is left: owner decision O3 |
+| GitHub App installation, webhooks, branch protection, labels | follow the repo's id                                             | Survive a rename; check once after (step 4)                                                                           |
+| GitHub Pages / privacy URL                                   | **none exists** (`gh api .../pages` answers 404)                 | O2: the privacy page URL Meta needs is a missing item                                                                 |
+| `mk-sunat-api` git dependency                                | `github.com/makubexD/mk-sunat-api` (public)                      | Nothing: another repo, public, unaffected by this one going private                                                   |
+| Specs, archived plans, `tests/` fixtures                     | the name inside prose and test data                              | Leave: history, not references                                                                                        |
 
 ## What stays public
 
@@ -36,11 +37,14 @@ separate public repo or a static host (O2). Until the owner names it, going priv
 1. Scan the history for secrets (step 1). A hit means rotate first, then decide.
 2. Text renames and the guard test (steps 2 and 3), merged while the repo is still public.
 3. Rename on GitHub, then make private, then fix remotes (step 4): rename first, because the old URL redirects and
-   CI/GHCR keep working; going private last, since it can break unauthenticated clones such as the `mk-sunat-api`
-   dependency and any public badge.
+   CI/GHCR keep working; going private last, since it ends anonymous clones and any public badge.
 4. A deploy after the rename is the proof; nothing pushes by repo name.
 
 ## Step 1: Scan the history for secrets `[worker]`
+
+Before running it, fetch the closed pull requests' heads (`git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*'`)
+and a full clone (a shallow one is refused); commits that were force-pushed away and are in no ref cannot be scanned.
+CI's gitleaks run over the full history is the second opinion. It exits 2 when git could not be read in full.
 
 Files: `scripts/history_scan.py`, `tests/unit/test_history_scan.py`.
 
@@ -73,7 +77,8 @@ Files: `pyproject.toml`, `uv.lock`, `README.md`, `CLAUDE.md`.
 
 `mk-invoice-bot` becomes `mk-invoice-erp` in the project name (then `uv lock` rewrites only its own entry), the README
 title and CLAUDE.md's first line. The OneDrive backup folder and the ops-repo placeholder stay. Check `uv sync` and
-that `uv run invoicebot --help` still runs (the console script name is `invoicebot`, unchanged).
+that `uv run invoicebot --help` still runs. Existing checkouts and worktrees keep the old `mk_invoice_bot` dist-info
+until `uv sync` (exact) is run in them (the console script name is `invoicebot`, unchanged).
 
 Test: `uv run pytest -q tests/unit/test_repo_name.py tests/unit/test_docs.py`.
 
@@ -83,14 +88,13 @@ Files: none. Not run by a lane; run in this order, with the history scan clean a
 
 ```sh
 gh repo rename mk-invoice-erp --repo makubexD/mk-invoice-bot --yes     # the old URL keeps redirecting
-git remote set-url origin https://github.com/makubexD/mk-invoice-erp.git   # in every checkout and worktree
-# edit gaps.github.repo in the live config.yaml, then reload (runbook, config reload)
+git remote set-url origin https://github.com/makubexD/mk-invoice-erp.git   # once for the shared `.git/config` of the worktrees; a separate live clone needs its own
 gh repo edit makubexD/mk-invoice-erp --visibility private --accept-visibility-change-consequences
 gh run list --repo makubexD/mk-invoice-erp --limit 3                    # CI still runs
 ```
 
-Then, once: a deploy with `deploy-main.sh` and a gap issue comment prove the GitHub App still reaches the repo; the
-`mk-sunat-api` dependency still resolves in CI (O3); the worktrees under `invoice-bot-wt/` keep working with the new
+Then, once: a deploy (`deploy/deploy-live.sh`, runbook section 1) proves the image pipeline; CI on a new PR proves Actions still
+run; the worktrees under `invoice-bot-wt/` keep working with the new
 `origin`. Reverse a wrong visibility with `--visibility public`; a rename is reversed by renaming back.
 
 Test: `plan-next --check docs/plan-erp-closing.md`.
@@ -103,7 +107,9 @@ systemd unit's `INVOICEBOT_REPO`, every worktree's `.git` file and the memory pa
 
 ## Owner items (one line each)
 
-- O1: the new `gaps.github.repo` value goes into the live `config.yaml` at the moment of the rename.
+- O1: a decision on Actions minutes once private: a CI run bills about 11 minutes and there are about 1,600 a week, so
+  a Free private repo (2,000 a month) stops CI within 1 to 2 weeks. Choose a paid plan or a spending limit, path
+  filters or a lighter PR CI; self-hosted runners are forbidden by `ci.yml` today.
 - O2: where the public privacy page will live (no GitHub Pages site exists today).
-- O3: a read token or deploy key for the private `mk-sunat-api` so CI can fetch it, if that repo stays private.
+- O3: accept losing GitHub secret scanning and push protection, or add a local pre-push gitleaks hook.
 - O4: the go-ahead after step 1 reports clean (or a decision on each hit).
