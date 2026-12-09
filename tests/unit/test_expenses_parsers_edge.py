@@ -25,6 +25,14 @@ def test_proof_with_a_decimal_comma_gives_no_amount(amount: str) -> None:
     assert (found.amount, found.currency) == (None, None)
 
 
+@pytest.mark.parametrize("amount", ["12,3456", "1,2345", "15,500000", "1.200,5000", "1234,567", "12345,678"])
+def test_a_comma_followed_by_four_digits_or_more_is_asked_not_cut(amount: str) -> None:
+    """R-G4: "S/ 12,3456" is badly formed: it is not 12345 nor 12, so the amount is asked."""
+    found = read_proof(f"Monto: S/ {amount}\nComision: S/ 1.00", TODAY)
+
+    assert (found.amount, found.currency) == (None, None)
+
+
 @pytest.mark.parametrize(
     "text",
     [
