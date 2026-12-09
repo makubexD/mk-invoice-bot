@@ -834,6 +834,27 @@ Then, with the id of the Drive root folder (the end of its URL):
 5. When the load is done, remove the app's access in the Google account's security page, then sign in again without
    `--catalog-load` (§1) for every account name of that address. Otherwise the old token with read access stays valid.
 
+#### Load from a seed file (R-C28)
+
+When the owner has a reviewed `seed.json` (schema v1, in the spec), the catalog loads from it with no Google sign-in.
+It reads only that file and the SUNAT port; an owner profile must be set, since it is the author of every row.
+
+1. Copy it in, run, and remove it. Whatever the result, remove the file at the end:
+
+   ```sh
+   podman cp seed.json "$APP":/tmp/seed.json
+   podman exec "$APP" invoicebot catalog-import --file /tmp/seed.json --dry-run
+   podman exec "$APP" invoicebot catalog-import --file /tmp/seed.json
+   podman exec "$APP" rm /tmp/seed.json
+   ```
+
+2. A refused file lists every problem by place (`products.3.currency: literal_error`), never by value. Fix and rerun.
+3. The dry run's counts equal the real run's; a second real run shows every "nuevos" and "nuevas" at 0.
+4. The owner gets the load report (CA-030) and then the file's doubts as one list in the chat.
+5. **Undo.** Nothing is deleted by hand. Each record has a history: open it in the chat (**Historial** on a card, or the
+   home's), pick the version before the import and **Restaurar versión** (R-C27). A supplier the import added is
+   hidden the same way. Prices and aliases are not in a version (E-D690).
+
 ### Gastos (R-G1–R-G28)
 
 One record per expense (`G-YYYY-MM-NN`) with its Facturas folder, its rows in the bank book, the accountants' copy

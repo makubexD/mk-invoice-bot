@@ -72,6 +72,7 @@ from invoicebot.auth.providers import (
     smtp_scopes_for,
 )
 from invoicebot.catalog_load.command import LoadRun, google_files, run_load
+from invoicebot.catalog_load.seed import run_import
 from invoicebot.channels.telegram.client import (
     TelegramClient,
     TelegramError,
@@ -226,8 +227,8 @@ def main(
     if args.command in {"telegram", "whatsapp"}:
         channel_command = _telegram if args.command == "telegram" else _whatsapp
         return channel_command(parser, resolved, cfg, args, show, http_transport)
-    if args.command in {"rehearse", "invoice", "reset"}:
-        return _database_command(parser, resolved, cfg, args, http_transport)
+    if args.command in {"rehearse", "invoice", "reset", "catalog-import"}:
+        return _database_command(parser, resolved, cfg, args, http_transport, show)
     directory = load_directory(resolved.config_path.parent)
     return _portal_test(parser, directory, cfg, args.key, args.sample, helper_command)
 
@@ -245,6 +246,25 @@ def _add_whatsapp_parser(subparsers: argparse._SubParsersAction[argparse.Argumen
     action = webhook.add_mutually_exclusive_group(required=True)
     action.add_argument("--url", help="https://<host>/webhook/whatsapp")
     action.add_argument("--info", action="store_true", help="print the registered callback")
+
+
+def _add_catalog_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add the two commands that fill the catalog: ``catalog-load`` and ``catalog-import``."""
+    load = subparsers.add_parser(
+        "catalog-load",
+        help="load the catalog from the configured Drive folders and mailbox (first load)",
+    )
+    load.add_argument("--drive", required=True, help="id of the Drive folder the sources' paths start from")
+    load.add_argument(
+        "--dry-run", action="store_true", help="read and count everything, but save nothing and tell no one"
+    )
+    seed = subparsers.add_parser(
+        "catalog-import", help="import the catalog from a reviewed seed file, reading nothing else (R-C28)"
+    )
+    seed.add_argument("--file", required=True, type=Path, help="the seed file (schema v1)")
+    seed.add_argument(
+        "--dry-run", action="store_true", help="count everything, but save nothing and tell no one"
+    )
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -269,14 +289,7 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also ask for read-only Drive and Gmail access, for the catalog's first load",
     )
-    load = subparsers.add_parser(
-        "catalog-load",
-        help="load the catalog from the configured Drive folders and mailbox (first load)",
-    )
-    load.add_argument("--drive", required=True, help="id of the Drive folder the sources' paths start from")
-    load.add_argument(
-        "--dry-run", action="store_true", help="read and count everything, but save nothing and tell no one"
-    )
+    _add_catalog_parsers(subparsers)
     book = subparsers.add_parser(
         "expenses-book-load", help="load the bank book into the database and compare its totals (first load)"
     )
@@ -401,13 +414,33 @@ def _database_command(
     cfg: Config,
     args: argparse.Namespace,
     transport: httpx.AsyncBaseTransport | None,
+    show: Callable[[str], None],
 ) -> int:
-    """Dispatch the commands that work on the live database: ``rehearse`` and ``invoice`` (D165, D196)."""
+    """Dispatch the commands that work on the live database: ``rehearse``, ``invoice``, ``catalog-import``."""
     if args.command == "rehearse":
         return _rehearse(parser, settings, cfg, args)
+    if args.command == "catalog-import":
+        return _catalog_import(parser, settings, cfg, args, show)
     if args.command == "reset":
         return _reset(parser, settings, cfg, args, transport)
     return _invoice_forget(parser, settings, cfg, args, transport)
+
+
+def _catalog_import(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+) -> int:
+    """Run ``catalog-import`` (R-C28): exit 2 when the database or secrets are not set, 1 when it fails."""
+    if settings.database_url is None or settings.secrets_path is None or settings.age_identity_path is None:
+        parser.error("DATABASE_URL, SECRETS_PATH and AGE_IDENTITY_PATH must be set to import the catalog")
+    try:
+        catalog = CatalogSettings.from_erp(_erp_in_use(settings))
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(f"erp.yaml cannot be read for the import ({type(error).__name__})")
+    return asyncio.run(run_import(settings, cfg, catalog, args.file, dry_run=args.dry_run, show=show))
 
 
 def _invoice_forget(
