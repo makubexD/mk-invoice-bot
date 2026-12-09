@@ -11,7 +11,7 @@ from collections.abc import Callable
 import httpx
 import pytest
 
-from invoicebot.catalog_load.mailbox import mail_files
+from invoicebot.catalog_load.mailbox import UNVERIFIED_SENDER, mail_files
 from invoicebot.modules.catalog.load import LoadFile
 from invoicebot.sinks.google_api import GoogleError
 
@@ -37,6 +37,53 @@ INVOICE = (
 CREDIT_NOTE = INVOICE.replace(b"Invoice", b"CreditNote")
 PRIVATE_SEARCH = "from:secreto@example.com"
 ACCOUNT = "cuenta-demo"
+PASSING_HEADERS = [
+    {
+        "name": "Authentication-Results",
+        "value": "mx.google.com; dmarc=pass (p=NONE) header.from=proveedor.example",
+    },
+    {"name": "From", "value": "Ventas <ventas@proveedor.example>"},
+]
+FORGED_HEADERS = {
+    "no pass": [
+        {
+            "name": "Authentication-Results",
+            "value": "mx.google.com; dmarc=none header.from=proveedor.example",
+        },
+        {"name": "From", "value": "ventas@proveedor.example"},
+    ],
+    "pass for another domain": [
+        {"name": "Authentication-Results", "value": "mx.google.com; dmarc=pass header.from=otro.example"},
+        {"name": "From", "value": "ventas@proveedor.example"},
+    ],
+    "dmarc fail": [
+        {
+            "name": "Authentication-Results",
+            "value": "mx.google.com; dmarc=fail header.from=proveedor.example",
+        },
+        {"name": "From", "value": "ventas@proveedor.example"},
+    ],
+    "forged verdict below Gmail's": [
+        {
+            "name": "Authentication-Results",
+            "value": "mx.google.com; dmarc=none header.from=proveedor.example",
+        },
+        {
+            "name": "Authentication-Results",
+            "value": "mx.google.com; dmarc=pass header.from=proveedor.example",
+        },
+        {"name": "From", "value": "ventas@proveedor.example"},
+    ],
+    "two From headers": [
+        {
+            "name": "Authentication-Results",
+            "value": "mx.google.com; dmarc=pass header.from=proveedor.example",
+        },
+        {"name": "From", "value": "ventas@proveedor.example"},
+        {"name": "From", "value": "otro@proveedor.example"},
+    ],
+    "no header": [{"name": "From", "value": "ventas@proveedor.example"}],
+}
 
 
 class _Tokens:
@@ -63,9 +110,15 @@ def _b64(data: bytes) -> str:
 class _Gmail:
     """A scripted Gmail: pages of message ids, each message with named attachments."""
 
-    def __init__(self, pages: list[list[str]], files: dict[str, dict[str, bytes]]) -> None:
+    def __init__(
+        self,
+        pages: list[list[str]],
+        files: dict[str, dict[str, bytes]],
+        headers: dict[str, list[dict[str, str]]] | None = None,
+    ) -> None:
         self.pages = pages
         self.files = files
+        self.headers = headers or {}
         self.requests: list[httpx.Request] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -81,12 +134,13 @@ class _Gmail:
         parts = path.strip("/").split("/")
         if len(parts) == 1:
             attachments = self.files[parts[0]]
-            payload = {
+            payload: dict[str, object] = {
                 "parts": [
                     {"filename": name, "body": {"attachmentId": _attachment_id(name), "size": len(data)}}
                     for name, data in attachments.items()
                 ]
             }
+            payload["headers"] = self.headers.get(parts[0], PASSING_HEADERS)
             return httpx.Response(200, json={"payload": payload})
         message, attachment_id = parts[0], parts[2]
         data = next(d for n, d in self.files[message].items() if _attachment_id(n) == attachment_id)
@@ -213,3 +267,31 @@ async def test_a_failed_message_or_download_is_a_problem_and_the_walk_goes_on(
 
     assert first.problem == ("MailboxError" if failure == "status" else "ConnectError")
     assert (second.problem, len(second.rows)) == (None, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", sorted(FORGED_HEADERS))
+async def test_unauthenticated_sender_is_skipped_and_counted(case: str) -> None:
+    """R-E31: a message without a DMARC or DKIM pass for its sender's domain loads nothing and is reported."""
+    gmail = _Gmail(
+        [["bad", "good"]],
+        {"bad": {"f.xml": INVOICE}, "good": {"f.xml": INVOICE}},
+        {"bad": FORGED_HEADERS[case]},
+    )
+
+    files = await _collect(gmail.handle)
+
+    bad, good = files
+    assert (bad.file_name, bad.rows, bad.problem) == ("mensaje del correo", (), UNVERIFIED_SENDER)
+    assert "proveedor" not in (bad.problem or "")
+    assert good.problem is None
+    assert len(good.rows) == 1
+    assert not any("bad/attachments" in r.url.path for r in gmail.requests)
+
+
+@pytest.mark.asyncio
+async def test_unverified_message_without_xml_is_not_counted() -> None:
+    """R-C23: an unverified message with no XML or zip attachment yields nothing, not a skip."""
+    gmail = _Gmail([["m1"]], {"m1": {"nota.pdf": b"x"}}, {"m1": FORGED_HEADERS["no header"]})
+
+    assert await _collect(gmail.handle) == []

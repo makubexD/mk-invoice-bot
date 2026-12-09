@@ -838,10 +838,13 @@ Before the first run, on the server:
 2. The `modules.catalog.load` section in `$LIVE_ROOT/config/erp.yaml`: the account, the sources and the mail query
    (see `config/erp.example.yaml`). Real folder names, queries and RUCs stay out of the repo.
    Limit `mail_query` to known senders (`from:`), so mail from anyone else is never loaded.
-   `from:` matches the header the sender wrote, which can be forged. The dry run only prints counts, so it does not
-   show a forged message that adds prices to an existing verified supplier. The stronger checks are DMARC/DKIM
-   through `Authentication-Results` (as `company_mail._verified` does) and the free SUNAT invoice-validity lookup
-   tying each invoice to its RUC (it checks the invoice total, not each line's price); the load does neither today (see `docs/security-notes.md`).
+   `from:` matches the header the sender wrote, which can be forged, so the load also reads Gmail's
+   `Authentication-Results` (as `company_mail._verified` does) and skips a message without a DMARC pass, or a DKIM pass
+   for the sender's own domain. Each skipped message shows in the dry run and the real run as
+   `mensaje del correo: remitente sin DMARC ni DKIM` (counted in "archivos omitidos", no sender text). Review that
+   list before a mail load: a legitimate supplier on a domain without DMARC or DKIM is skipped too. The free SUNAT
+   invoice-validity lookup tying each invoice to its RUC is not built (it checks the invoice total, not each line's
+   price) (see `docs/security-notes.md`).
    List under `service_rucs` the suppliers that bill services (saved, no products) and under `ignored_rucs` those
    whose bills are not company purchases (nothing saved) (E-D076). Check the dry run's counts against the lists.
 3. Consent to read Drive and Gmail. Follow the Google recipe of §1 with the command below; `podman unshare` is needed

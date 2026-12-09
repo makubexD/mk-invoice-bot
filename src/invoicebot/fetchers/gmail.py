@@ -147,6 +147,16 @@ def _header(body: dict[str, object], name: str) -> str:
     return ""
 
 
+def _header_lines(payload: dict[str, object]) -> tuple[tuple[str, str], ...]:
+    """Return every (name, value) header of a message payload, in order."""
+    headers = payload.get("headers")
+    return tuple(
+        (str(h.get("name", "")), str(h.get("value", "")))
+        for h in (headers if isinstance(headers, list) else [])
+        if isinstance(h, dict)
+    )
+
+
 def _decoded(value: str) -> str:
     """Return ``value`` with its RFC 2047 words decoded, or as it came when they cannot be."""
     try:
@@ -296,6 +306,16 @@ class GmailMailbox:
                 the message is larger than the configured cap, or Gmail answers
                 with an error or a malformed body.
         """
+        return (await self.attachments_and_headers(message_id))[0]
+
+    async def attachments_and_headers(
+        self, message_id: str
+    ) -> tuple[list[MailAttachment], tuple[tuple[str, str], ...]]:
+        """Return the file attachments and every header (name, value) of ``message_id``, in message order.
+
+        Raises:
+            MailboxError: as :meth:`attachments`.
+        """
         async with _mailbox_errors():
             message_path = _encoded_id(message_id)
             headers = auth_headers(await self._tokens.token())
@@ -311,7 +331,7 @@ class GmailMailbox:
             payload = _json_object(body).get("payload")
             if not isinstance(payload, dict):
                 raise GoogleError()
-            return _parts(payload, 0)
+            return _parts(payload, 0), _header_lines(payload)
 
     async def download(self, message_id: str, attachment_id: str, max_bytes: int) -> bytes:
         """Return the bytes of one attachment, refusing anything over ``max_bytes`` (R-5.2).
