@@ -13,7 +13,16 @@ import pytest
 from invoicebot import kernel, modules
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, BUTTONS_LABEL_MAX_CHARS
 from invoicebot.channels.whatsapp.payloads import LIST_ROW_TITLE_MAX_CHARS
-from invoicebot.kernel.text_check import LABEL, LIST_TITLE, MENU_DESCRIPTION, ROW_DESCRIPTION, fields
+from invoicebot.kernel.text_check import (
+    EMAIL_BODY,
+    EMAIL_SUBJECT,
+    LABEL,
+    LIST_TITLE,
+    MENU_DESCRIPTION,
+    ROW_DESCRIPTION,
+    SIGNATURE,
+    fields,
+)
 from invoicebot.kernel.texts import Catalog, LiveTexts
 from invoicebot.kernel.texts_es import KERNEL
 
@@ -28,8 +37,8 @@ _USTED = re.compile(
     r"verifique|confirme|responda|espere|vuelva|adjunte|indique|use|pegue|agregue|cambie|abra)\b",
     re.IGNORECASE | re.MULTILINE,
 )
-#: Texts written to a supplier or a customer, not to the person in the chat: they say usted on purpose.
-_MAIL_TO_OTHERS = re.compile(r"^(Hola|Estimad)")
+#: Mails go to a supplier or a customer, not to the person in the chat: they say usted on purpose.
+_MAIL_KINDS = (EMAIL_BODY, EMAIL_SUBJECT, SIGNATURE)
 
 
 def _catalogs() -> list[Catalog]:
@@ -163,7 +172,7 @@ def test_every_button_title_id_is_in_a_catalog() -> None:
 def test_a_text_speaks_tu_and_pairs_its_marks(text_id: str) -> None:
     """R-K5: the bot says tú to the person, and every ? and ! has its ¿ and ¡."""
     text = re.sub(r"\{\w+\}|https?://\S+", "", _TEXTS.default(text_id))
-    if not _MAIL_TO_OTHERS.match(text):
+    if _TEXTS.kind(text_id) not in _MAIL_KINDS:
         assert _USTED.search(text) is None
     assert text.count("¿") == text.count("?")
     assert text.count("¡") == text.count("!")
