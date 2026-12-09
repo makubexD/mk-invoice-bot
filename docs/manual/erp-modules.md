@@ -105,6 +105,21 @@ Buttons, list rows, the words the messages are filled with and the descriptions 
 there too, except those of Estados de cuenta and Catálogo (still fixed). A changed Menú description is published
 again at once.
 
+### How-to cards (R-K41)
+
+A person with a module's area can open a short how-to card for their role. Each card is a command of that module's
+Menú, so it is on only while the module is on, and a person without the area is refused as for any command.
+
+| Command           | Who gets it                                                    | Card text | Menú line |
+| ----------------- | -------------------------------------------------------------- | --------- | --------- |
+| `/guia_admin`     | a person with the Admin area                                   | K-021     | K-024     |
+| `/guia_compras`   | a person with the Compras area (the card also covers Catálogo) | K-022     | K-025     |
+| `/guia_embarques` | a person with the Embarques area                               | K-023     | K-026     |
+
+The owner rewords a card in `/admin` → Mensajes → the id (K-021 to K-023); K-024 to K-026 are the Menú descriptions,
+changed there too. The commands and ids are in `src/invoicebot/kernel/guides.py`; a command added there needs its
+row here (`tests/unit/test_docs_manual.py`).
+
 ### Ajustes (admin spec R-A16 to R-A21)
 
 The Gastos book, its first row, the accountants' copy, the `Facturas` folder and the statements folder are changed in
