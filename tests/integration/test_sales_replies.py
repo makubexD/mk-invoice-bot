@@ -139,6 +139,56 @@ async def test_an_unverified_reply_is_marked_and_offers_no_acceptance(sent: Sent
     assert _in_drive(desk) == []
 
 
+async def test_a_hand_made_acceptance_press_on_an_unverified_reply_changes_nothing(sent: Sent) -> None:
+    """R-Q24, E-D693: "racc" and "rpay" on an unverified reply's event show the card and answer nothing."""
+    desk, watch = sent
+    ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
+    desk.mail.add(thread, sender=_BUYER, snippet="Conforme, gracias")
+    (notice,) = await _told(desk, watch)
+    other = _button(notice, "Otra cosa")
+
+    for kind in ("racc", "rpay"):
+        replies = await desk.chat.press(other.replace("rother", kind))
+        assert [r.rule_id for r in replies] != ["VE-047"]
+
+    assert await _quote(desk) == ("sent", False, "pending")
+    assert await _answers(desk) == [(None, None)]
+    assert await desk.sql("SELECT verified FROM sales_events WHERE kind = 'reply'") == [(False,)]
+
+
+async def test_a_verified_sender_not_on_the_customers_card_is_not_the_customer(sent: Sent) -> None:
+    """R-Q24, E-D693: a CC'd third party who passes DMARC gets VE-527, saves no file and cannot accept."""
+    desk, watch = sent
+    ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
+    mail = desk.mail.add(
+        thread,
+        sender="tercero@example.net",
+        snippet="Pago hecho",
+        attachment_names=(_PDF.name,),
+        verified=True,
+    )
+    desk.mail.files[mail.id] = (_PDF,)
+
+    (notice,) = await _told(desk, watch)
+    await watch.tick()
+    replies = await desk.chat.press(_button(notice, "Otra cosa").replace("rother", "rpay"))
+
+    assert notice.rule_id == "VE-527"
+    assert _titles(notice) == ["Otra cosa"]
+    assert _in_drive(desk) == []
+    assert [r.rule_id for r in replies] != ["VE-054"]
+    assert await _quote(desk) == ("sent", False, "pending")
+
+
+async def test_the_customers_own_verified_reply_is_trusted(sent: Sent) -> None:
+    """R-Q24, E-D693: a verified sender on the card is stored as trusted."""
+    desk, watch = sent
+
+    await _replied(desk, watch)
+
+    assert await desk.sql("SELECT verified FROM sales_events WHERE kind = 'reply'") == [(True,)]
+
+
 @pytest.mark.parametrize(
     ("written", "kept"),
     [("../../etc/pago.pdf", "pago.pdf"), ("a\\b\\..pago.PDF", "pago.PDF")],
