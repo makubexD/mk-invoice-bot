@@ -117,9 +117,9 @@ a dead outbox row's error, a sales file that cannot be filed), so do not paste a
   times within an hour, `/health` answers 503 `{"status": "degraded", "db": "ok", "restarting": ["selfcheck"]}` and the
   uptime monitor alerts: no chat alert is sent for this, since the outbox may be the task that is failing. The record
   is in memory (a restart of the app clears it) and an hour without an end clears it. Module tasks are logged as
-  `erp-<module>_<task>`.
+  `erp-<module>_<task key>` (the mail watcher as `erp-mail_watch`, the summary as `erp-periodic-N`).
 - **A daily job stopped without failing.** The self-check sends BR-O09 when a daily key's last run is over 26 hours
-  old, or when it has not run once in 26 hours of uptime, once per self-alert window for each task. If the self-check
+  old, or when it has not run once in 26 hours, both only after the app has been up 26 hours, once per self-alert window for each task. If the self-check
   itself keeps failing, `/health` says so (above).
 - **The padrón is old.** BR-O10 when the RUC file was last loaded over 9 days ago (never loaded: no alert).
 

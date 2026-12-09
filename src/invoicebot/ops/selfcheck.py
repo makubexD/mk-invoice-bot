@@ -38,7 +38,7 @@ RULE_PADRON_STALE = "BR-O10"
 #: A daily task whose last claim is older than this has stopped running (BR-O09): a day and two hours.
 DAILY_STALE_AFTER = timedelta(hours=26)
 
-#: The padrón is refreshed daily; older than this it has stopped (BR-O10).
+#: The padrón is refreshed weekly; older than this, a week plus slack, it has stopped (BR-O10).
 PADRON_STALE_AFTER = timedelta(days=9)
 
 #: Jobs overdue while no worker holds any job (BR-O07): the one worker takes its jobs in turn, so a
@@ -109,9 +109,6 @@ async def check(
         overdue = await cur.fetchone()
     pct = await asyncio.to_thread(disk_usage, data_dir)
     stopped = [] if watch is None else await _daily_stopped(pool, watch)
-    async with pool.connection() as conn:
-        loaded = await padron.loaded_at(conn)
-        age = (await (await conn.execute("SELECT now()")).fetchone() or (None,))[0]
 
     backlog = alerts.outbox_backlog
     too_many = count > backlog.max_rows
@@ -138,16 +135,24 @@ async def check(
             await queue_rate_limited_alert(
                 conn, profiles, f"{RULE_DAILY_STALE}:{key}", every, RULE_DAILY_STALE, text
             )
-        if loaded is not None and age is not None and age - loaded > PADRON_STALE_AFTER:
-            text = MESSAGES[RULE_PADRON_STALE].format(days=(age - loaded).days)
+        loaded = await padron.loaded_at(conn)
+        db_now = (await (await conn.execute("SELECT now()")).fetchone() or (None,))[0]
+        if loaded is not None and db_now is not None and db_now - loaded > PADRON_STALE_AFTER:
+            text = MESSAGES[RULE_PADRON_STALE].format(days=(db_now - loaded).days)
             await queue_rate_limited_alert(conn, profiles, RULE_PADRON_STALE, every, RULE_PADRON_STALE, text)
 
 
 async def _daily_stopped(pool: Pool, watch: Watch) -> list[str]:
-    """The daily keys last claimed over :data:`DAILY_STALE_AFTER` ago, or never in that much uptime."""
+    """The daily keys last claimed, or never claimed, over :data:`DAILY_STALE_AFTER` ago.
+
+    Only after that much uptime: the tasks claim one after another, so after a stop the first
+    self-check would name every task still waiting its turn.
+    """
+    if watch.up_for() < DAILY_STALE_AFTER:
+        return []
     async with pool.connection() as conn:
         old, never = await not_claimed_since(conn, watch.daily_keys, DAILY_STALE_AFTER)
-    return [*old, *(never if watch.up_for() >= DAILY_STALE_AFTER else [])]
+    return [*old, *never]
 
 
 async def selfcheck_forever(

@@ -435,7 +435,9 @@ Record each run:
 ## Uptime check (R-9.14)
 
 `/health` runs `SELECT 1` and answers `200 {"status": "ok", "db": "ok"}`; when
-Postgres is unreachable it answers `503 {"status": "degraded", "db": "down"}`.
+Postgres is unreachable it answers `503 {"status": "degraded", "db": "down"}`, and when the
+self-check, the daily runner or the outbox sender keeps restarting (three ends within an hour)
+`503 {"status": "degraded", "db": "ok", "restarting": ["selfcheck"]}`.
 Point an external uptime monitor (any free service) at the public tunnel URL's
 `/health` and alert on any non-200. On the local MVP host that URL is
 `https://<machine>.<tailnet>.ts.net/health` (D146).

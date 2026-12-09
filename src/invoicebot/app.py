@@ -800,12 +800,13 @@ def _optional_tasks(
     if deliver is not None and deliver.laptop is not None:
         tasks["laptop"] = deliver.laptop
     for number, loop in enumerate(() if erp is None else erp.periodic):
-        tasks[_periodic_name(loop, number)] = loop
+        name = _periodic_name(loop, number)
+        tasks[name if name not in tasks else f"{name}-{number}"] = loop
     return tasks
 
 
 def _periodic_name(loop: TaskFactory, number: int) -> str:
-    """The name a module's periodic loop is supervised and logged under: ``<module>_<task key>``.
+    """The name a module's periodic loop is supervised and logged under: ``erp-<module>_<task key>``.
 
     ``module_periodic_loops`` builds ``partial(_forever, module, task, ...)`` and the others
     ``partial(repeat, name, ...)``; any other shape keeps its number.

@@ -20,24 +20,22 @@ CRITICAL = frozenset({"selfcheck", "daily", "outbox"})
 
 
 class Supervision:
-    """The times each supervised task ended (raised or returned), newest last."""
+    """The last :data:`LOOP_AFTER` times each supervised task ended (raised or returned), newest last."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
-        self._ends: defaultdict[str, deque[float]] = defaultdict(deque)
+        self._ends: defaultdict[str, deque[float]] = defaultdict(lambda: deque(maxlen=LOOP_AFTER))
 
     def ended(self, name: str) -> None:
         """Note that ``name`` ended and will be restarted."""
         self._ends[name].append(self._clock())
 
-    def looping(self, names: frozenset[str] = CRITICAL) -> list[str]:
-        """The sorted ``names`` that ended :data:`LOOP_AFTER` times or more within :data:`WINDOW_S`."""
+    def looping(self) -> list[str]:
+        """The sorted critical tasks that ended :data:`LOOP_AFTER` times within :data:`WINDOW_S`."""
         now = self._clock()
         found = []
-        for name in sorted(names):
+        for name in sorted(CRITICAL):
             ends = self._ends.get(name)
-            while ends and now - ends[0] > WINDOW_S:
-                ends.popleft()
-            if ends and len(ends) >= LOOP_AFTER:
+            if ends is not None and len(ends) == LOOP_AFTER and now - ends[0] <= WINDOW_S:
                 found.append(name)
         return found

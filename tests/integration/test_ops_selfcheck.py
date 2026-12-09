@@ -1,7 +1,7 @@
 """Integration tests for the self-alerts on the outbox backlog and the disk (BR-O01, BR-O02)."""
 
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,8 @@ from invoicebot.config.models import Config, Profile
 from invoicebot.ops.selfcheck import DAILY_STALE_AFTER, Watch, check
 from invoicebot.queue import outbox
 from invoicebot.queue.outbox import OutboxRow, OutboxSender, OutsideWindow
+from invoicebot.store import kv
+from invoicebot.store.padron import RUC_LOADED_KEY
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -248,7 +250,9 @@ async def test_a_daily_task_not_run_for_over_26_hours_alerts_once(
     cfg = load_config(EXAMPLE)
     await _claimed(db_pool, "test.daily.old", timedelta(hours=27))
     await _claimed(db_pool, "test.daily.fresh", timedelta(hours=2))
-    watch = Watch(("test.daily.old", "test.daily.fresh"))
+    watch = Watch(
+        ("test.daily.old", "test.daily.fresh"), started=-DAILY_STALE_AFTER.total_seconds(), clock=lambda: 0.0
+    )
 
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0, watch)
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0, watch)
@@ -278,11 +282,7 @@ async def test_a_daily_task_that_never_ran_alerts_only_after_a_day_of_uptime(
 
 async def _padron_loaded(pool: AsyncConnectionPool[AsyncConnection[Any]], ago: timedelta) -> None:
     async with pool.connection() as conn:
-        await conn.execute(
-            "INSERT INTO kv (key, value) VALUES ('padron.ruc_loaded_at', (now() - %s)::text) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-            (ago,),
-        )
+        await kv.put(conn, RUC_LOADED_KEY, (datetime.now(UTC) - ago).isoformat(), None)
 
 
 async def test_a_padron_loaded_over_9_days_ago_alerts_once(
