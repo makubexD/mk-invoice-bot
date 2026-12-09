@@ -166,9 +166,9 @@ class Linking:
                 number = (await expenses_api.shown(conn, order.expense_id)).number
                 await records.finish_link(conn, order.entry_id, order.expense_id, number)
                 pending = "BZ-034" if standing.invoice_missing else "BZ-037"
-                skipped = (
-                    task.texts[texts_es.SKIPPED].format(files=_plain(filed.skipped)) if filed.skipped else ""
-                )
+                skipped = ""
+                if filed.skipped:
+                    skipped = "\n" + task.texts[texts_es.SKIPPED].format(files=_plain(filed.skipped))
                 await task.notify(
                     conn,
                     order.person,

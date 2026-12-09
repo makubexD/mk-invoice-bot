@@ -40,14 +40,19 @@ module ships off. Every name, number and address here and in the tests is invent
 | BZ-022 | ⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar nada. |
 | BZ-030 | ¿A qué gasto lo vinculo?                                                                         |
 | BZ-031 | No hay gastos sin factura. Regístralo en /gastos y vuelve aquí.                                  |
-| BZ-032 | ¿{file} es la factura?                                                                           |
+| BZ-032 | ¿{file} es la factura de {number}?                                                               |
 | BZ-033 | Guardé {files} en {number} · factura archivada.                                                  |
 | BZ-034 | Guardé {files} en {number}. La factura sigue pendiente: adjúntala desde el gasto.                |
 | BZ-035 | No pude guardarlo ahora. El correo sigue en la lista.                                            |
 | BZ-036 | Ese correo no tiene archivos que pueda guardar.                                                  |
+| BZ-037 | Guardé {files} en {number}.                                                                      |
 | BZ-040 | No volveré a mostrar correos de {sender}.                                                        |
 | BZ-041 | Remitentes ignorados                                                                             |
 | BZ-042 | Ese correo ya no está en la lista.                                                               |
+| BZ-043 | No hay remitentes ignorados.                                                                     |
+| BZ-044 | Volveré a mostrar los correos nuevos de {sender}.                                                |
+| BZ-045 | Guardando los archivos…                                                                          |
+| BZ-046 | Ese gasto ya no admite archivos.                                                                 |
 
 ## Decisions
 
@@ -61,6 +66,11 @@ module ships off. Every name, number and address here and in the tests is invent
 - **E-D644** The ignored addresses live under `/correo`, not `/admin`: they belong to this module.
 - **E-D645** The mock-ups' answer 7 (build after Ventas and Compras have run) is replaced by the brief of
   2026-12-08: build now, ship off.
+- **E-D646** A mailed PDF is the invoice only when an XML beside it gives number, total and currency, that XML's issuer
+  is the vendor (when the vendor's RUC is known) and the number is on none of their expenses. Expenses takes a file
+  by what its bytes show, up to 10 MiB.
+- **E-D647** The card's suggested expense (R-I11) may already hold its invoice: the files then go to it as other
+  documents with no question (BZ-037). The list under "Vincular" shows only expenses without invoice.
 
 ## Known gaps
 

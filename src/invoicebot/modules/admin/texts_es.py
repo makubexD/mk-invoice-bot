@@ -307,7 +307,7 @@ ADMIN_CATALOG = Catalog(
         "AD-179": "Catálogo",
         "AD-180": "Estados de cuenta",
         "AD-181": "Resultados",
-        "AD-199": "Correo",
+        "AD-199": "Correo sin atender",
         SWITCH_ON: "Encender",
         SWITCH_OFF: "Apagar",
         NEW_ACCOUNT: "Nueva cuenta",
