@@ -120,7 +120,7 @@ EXPENSES = Catalog(
         "GA-541": "La primera fila es un número desde 7.",
         "GA-542": "La pestaña «{tab}» ya tiene datos y la copia los borraría. Crea una pestaña vacía "
         "y pega el enlace otra vez.",
-        "GA-532": "Del correo (revise quién lo envió):",
+        "GA-532": "Del correo (revisa quién lo envió):",
         "GA-533": "{doc}: {sender} «{subject}»",
         "GA-534": "remitente desconocido",
         "GA-535": "sin asunto",
@@ -217,7 +217,7 @@ EXPENSES = Catalog(
         "tab": ("la pestaña", "2027"),
         "mail": (
             "quién envió por correo cada factura, y su asunto",
-            "\n\nDel correo (revise quién lo envió):\nF001-5: someone@example.com «Su factura»",
+            "\n\nDel correo (revisa quién lo envió):\nF001-5: someone@example.com «Su factura»",
         ),
         "path": ("la carpeta donde quedó", "Noviembre/12_Taller"),
         "pairs": ("las cuentas que difieren y por cuánto", "Banco A · PEN (S/ 12.50)"),
