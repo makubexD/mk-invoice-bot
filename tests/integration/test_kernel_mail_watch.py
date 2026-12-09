@@ -235,3 +235,29 @@ async def test_a_mail_one_claimer_leaves_is_offered_to_the_next(rig: Rig) -> Non
 
     assert exports.calls == [("claim", "carga@ejemplo.pe", "booking")]
     assert await rig.seen() == {asked.id: "exports"}
+
+
+class Keeper(Records):
+    """A handler that keeps whatever it is asked about."""
+
+    async def keep(self, task: Any, conn: Any, mail: Any) -> bool:
+        self.calls.append(("keep", mail.sender, mail.subject))
+        return True
+
+
+async def test_the_keeper_gets_only_what_no_claimer_took(rig: Rig) -> None:
+    """R-I2: the keeper is asked after every claimer, even when it is listed first."""
+    keeper = Keeper()
+    rig.handler.claims.add("pedido")
+    handlers = {"inbox": keeper, "sales": rig.handler}
+    tasks = {"inbox": rig.task, "sales": rig.task}
+    watch = MailWatch(rig.mail, rig.sender, "company", tasks, handlers)
+    asked = rig.mail.add("t8", subject="pedido", sender="compras@ejemplo.pe")
+    other = rig.mail.add("t9", subject="aviso", sender="avisos@ejemplo.pe")
+    rig.mail.add("t10", "SENT", subject="nuestro", sender="compras@ejemplo.pe")
+
+    await watch.tick()
+
+    assert keeper.calls == [("keep", "avisos@ejemplo.pe", "aviso")]
+    seen = await rig.seen()
+    assert (seen[asked.id], seen[other.id]) == ("sales", "inbox")

@@ -14,6 +14,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel.leftover_mail import LeftoverKeeper
 from invoicebot.kernel.mail import CompanyMail, HistoryGone, ReadMail, SentMail
 from invoicebot.kernel.mail_send import MailSender
 from invoicebot.kernel.registry import MailClaimer, MailHandler, MailSend, TaskContext
@@ -184,10 +185,13 @@ class MailWatch:
         return str(module)
 
     async def _offer(self, conn: AsyncConnection[Any], mail: ReadMail) -> str | None:
-        """Offer a message of no registered thread to the modules that claim such mail."""
+        """Offer a message of no registered thread to the claimers, then to who keeps the rest."""
         if mail.sent or mail.sender == self._account.lower():
             return None
         for module, handler in self._handlers.items():
             if isinstance(handler, MailClaimer) and await handler.claim(self._tasks[module], conn, mail):
+                return module
+        for module, handler in self._handlers.items():
+            if isinstance(handler, LeftoverKeeper) and await handler.keep(self._tasks[module], conn, mail):
                 return module
         return None
