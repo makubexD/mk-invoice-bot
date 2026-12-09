@@ -31,8 +31,14 @@ DAILY_TASK_TIMEOUT_S = 7200
 #: The rule id of the admin alert for a failed or stuck daily task, and its rate-limit key prefix.
 RULE_DAILY_FAILED = "BR-O06"
 
+#: The rule id of the admin alert for a periodic task that failed again and again.
+RULE_PERIODIC_STUCK = "BR-O08"
+
 #: Called with a daily task's key after it failed or timed out.
 type FailureHook = Callable[[str], Awaitable[None]]
+
+#: Called with a periodic task's name and its failures in a row.
+type StuckHook = Callable[[str, int], Awaitable[None]]
 
 #: A time of day, or how to read one that can change while the app runs (R-A25).
 type DailyTime = time | Callable[[], time]
@@ -55,6 +61,19 @@ def failure_alert(pool: Pool, profiles: Mapping[str, Profile], every: timedelta)
         async with pool.connection() as conn, conn.transaction():
             await queue_rate_limited_alert(
                 conn, profiles, f"{RULE_DAILY_FAILED}:{task_key}", every, RULE_DAILY_FAILED, text
+            )
+
+    return alert
+
+
+def stuck_alert(pool: Pool, profiles: Mapping[str, Profile], every: timedelta) -> StuckHook:
+    """Return the hook that queues BR-O08 to the admins, once per ``every`` for each task."""
+
+    async def alert(task_name: str, failures: int) -> None:
+        text = MESSAGES[RULE_PERIODIC_STUCK].format(task=task_name, n=failures)
+        async with pool.connection() as conn, conn.transaction():
+            await queue_rate_limited_alert(
+                conn, profiles, f"{RULE_PERIODIC_STUCK}:{task_name}", every, RULE_PERIODIC_STUCK, text
             )
 
     return alert

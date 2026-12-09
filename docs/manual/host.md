@@ -96,7 +96,7 @@ rollback.
    lease expires.
 
 
-## 24. What to look at when something seems stuck (BR-O06, BR-O07)
+## 24. What to look at when something seems stuck (BR-O06, BR-O07, BR-O08)
 
 Read the log with `podman logs --since 1h "$APP" 2>&1 | grep "<words>"` (`$APP` as in [§1](accounts.md#1-re-authorize-google-and-microsoft)). Lines name the task or job in
 plain words. Periodic and job lines hold only error classes; a daily task's traceback can hold more, so do not paste it
@@ -107,8 +107,9 @@ in public.
   `timed out` (over two hours). A failure or timeout also sends the admins BR-O06 with the task's key, once per
   self-alert window for each task. `started` with no end means the app stopped mid-run.
 - **A module's periodic task** (mail poll, sync). Grep `periodic task`. It logs the failures in a row (the error's
-  class, never its text) and `works again` after the first good run. A run over 15 minutes is stopped. Log only, no
-  alert: look here when mail stops arriving.
+  class, never its text) and `works again` after the first good run. A run over 15 minutes is stopped. The third failure
+  in a row also sends the admins BR-O08 with the task's name, once per self-alert window for each task; fewer than
+  three in a row are log only. Look here when mail stops arriving.
 - **Jobs wait and nothing moves.** The admins get BR-O07 "trabajos atrasados": jobs due for longer than
   `ops.self_alerts.outbox_backlog.max_age_min` while no worker holds any job (the self-check runs every five minutes,
   the first one five minutes after a start). Grep `raised` and `background task` for the cause.
