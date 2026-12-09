@@ -120,7 +120,7 @@ async def test_the_hide_question_counts_two_prices_in_the_plural(chat: CatalogCh
     """R-C16, E-D663: more than one price keeps the plural."""
     supplier = await _supplier_with_price(db_pool)
     async with db_pool.connection() as conn:
-        cur = await conn.execute("SELECT id FROM catalog_products")
+        cur = await conn.execute("SELECT id FROM catalog_products WHERE name = %s", (PRODUCT,))
         row = await cur.fetchone()
         assert row is not None
         price = prices.NewPrice(

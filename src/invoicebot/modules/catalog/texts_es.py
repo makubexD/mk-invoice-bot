@@ -264,7 +264,8 @@ CATALOG = Catalog(
         "CA-013": 'No tengo "{text}". ¿Lo creo?',
         "CA-014": "Creado en {category}. Compra: {purchase_unit} · Exporta: {export_unit}.",
         "CA-015": (
-            'Queda "{kept}". El otro nombre pasa a alias y su historial (precios: {prices}) se suma. ¿Unir?'
+            'Queda "{kept}". El otro nombre pasa a alias '
+            "y su historial (precios: {prices}) se suma al de este. ¿Unir?"
         ),
         "CA-016": "Guardado: {supplier} · {amount} · {month} · {source}.",
         "CA-020": '¿Son el mismo producto?\nA · "{a}" ({a_source})\nB · "{b}" ({b_source})',
@@ -272,17 +273,17 @@ CATALOG = Catalog(
             'Unidos como "{kept}". Los dos nombres quedan como alias; la próxima vez lo reconozco solo.'
         ),
         "CA-022": (
-            "Respondiste {done} de {total}. Las otras {left} siguen como productos aparte "
-            "y están en Catálogo → Revisar dudas."
+            "Respondiste {done} de {total}. Siguen como productos aparte: {left}. "
+            "Están en Catálogo → Revisar dudas."
         ),
         "CA-030": (
             "Terminé de leer tu Drive ({period}):\n"
             "· Proveedores: {suppliers} (verificados en SUNAT: {verified})\n"
             "· Descripciones: {descriptions} → productos: {products}\n"
             "· Precios con su origen: {prices}\n"
-            "· Dudas de «¿son el mismo producto?»: {doubts}\n"
+            "· Dudas (¿son el mismo producto?): {doubts}\n"
             "· Archivos que no pude leer: {skipped}\n"
-            "· PDF o imágenes, que no leo: {scans}"
+            "· PDF o imágenes (no los leo): {scans}"
         ),
         "CA-031": (
             "Carga inicial de tu Drive:\n"
@@ -530,7 +531,7 @@ CATALOG = Catalog(
         "CA-524": "Proveedor · {title}",
         "CA-525": "Cliente · {title}",
         "CA-526": "Producto · {title}",
-        "CA-527": "Categoría · {title} ({detail} productos)",
+        "CA-527": "Categoría · {title} (productos: {detail})",
         "CA-528": "verificación en SUNAT",
         "CA-529": "correo de cotizaciones",
         "CA-530": "contactos",
@@ -636,7 +637,9 @@ CATALOG = Catalog(
         "CA-507": SUMMARY_LINE,
         "CA-511": VALUE_WORD,
         "CA-516": SUMMARY_LINE,
+        "CA-520": VALUE_WORD,
         "CA-521": VALUE_WORD,
+        "CA-552": VALUE_WORD,
         "CA-522": SUMMARY_LINE,
         "CA-523": SUMMARY_LINE,
         "CA-524": SUMMARY_LINE,

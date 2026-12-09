@@ -109,8 +109,8 @@ async def test_the_report_message_has_the_counts_and_three_buttons() -> None:
     assert text == (
         "Catálogo\nTerminé de leer tu Drive (01/2026 – 11/2026):\n"
         "· Proveedores: 3 (verificados en SUNAT: 2)\n· Descripciones: 7 → productos: 5\n"
-        "· Precios con su origen: 6\n· Dudas de «¿son el mismo producto?»: 2\n"
-        "· Archivos que no pude leer: 1\n· PDF o imágenes, que no leo: 4"
+        "· Precios con su origen: 6\n· Dudas (¿son el mismo producto?): 2\n"
+        "· Archivos que no pude leer: 1\n· PDF o imágenes (no los leo): 4"
     )
     assert [(b.id, b.title) for b in buttons] == BUTTONS
 
