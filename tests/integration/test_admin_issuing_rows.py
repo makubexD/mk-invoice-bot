@@ -75,9 +75,17 @@ async def test_the_group_lists_every_row_with_its_state(db_pool: Pool, tmp_path:
     """E-D610: the Embarques list has a row per series, secret and the issuer, and no value among them."""
     chat = _chat(db_pool, tmp_path, {"sunat_certificate": _SECRET_VALUE})
 
+    rows: dict[str, str | None] = {}
     replies = await chat.press(_GROUP)
-
-    rows = {button.title: button.description for sent in replies for button in sent.buttons}
+    while True:  # a long group is shown in pages ending in "Más" (R-G3)
+        [sent] = replies
+        rows |= {button.title: button.description for button in sent.buttons}
+        more = [
+            button for button in sent.buttons if button.id.startswith(f"{settings_screens.PREFIX}grouppage_")
+        ]
+        if not more or more[0].id.startswith(f"{settings_screens.PREFIX}grouppage_0_"):  # the last wraps
+            break
+        replies = await chat.press(more[0].id)
     assert rows["Certificado SUNAT"] == "puesto"
     assert rows["Usuario SOL"] == "falta"
     assert rows["Emisor real"] == "falta"
