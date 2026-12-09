@@ -7,10 +7,14 @@ so a failing task reports its own failure and does not retry every sweep.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+import time as clock
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import time
+from datetime import time, timedelta
 
+from invoicebot.config.models import Profile
+from invoicebot.pipeline.outgoing import queue_rate_limited_alert
+from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.store.db import Pool
 from invoicebot.store.ops_state import claim_daily
 
@@ -19,6 +23,16 @@ logger = logging.getLogger(__name__)
 #: How often the loop looks for a task that has become due (D114).
 DAILY_SWEEP_S = 300
 
+
+#: A task that runs longer than this is stopped and counts as failed, so one stuck task cannot hold
+#: back the others (BR-O06).
+DAILY_TASK_TIMEOUT_S = 3600
+
+#: The rule id of the admin alert for a failed or stuck daily task, and its rate-limit key prefix.
+RULE_DAILY_FAILED = "BR-O06"
+
+#: Called with a daily task's key after it failed or timed out.
+type FailureHook = Callable[[str], Awaitable[None]]
 
 #: A time of day, or how to read one that can change while the app runs (R-A25).
 type DailyTime = time | Callable[[], time]
@@ -33,11 +47,48 @@ class DailyTask:
     run: Callable[[], Awaitable[None]]
 
 
-async def run_due(pool: Pool, timezone: str, tasks: Sequence[DailyTask]) -> list[str]:
+def failure_alert(pool: Pool, profiles: Mapping[str, Profile], every: timedelta) -> FailureHook:
+    """Return the hook that queues BR-O06 to the admins, once per ``every`` for each task."""
+
+    async def alert(task_key: str) -> None:
+        text = MESSAGES[RULE_DAILY_FAILED].format(task=task_key)
+        async with pool.connection() as conn, conn.transaction():
+            await queue_rate_limited_alert(
+                conn, profiles, f"{RULE_DAILY_FAILED}:{task_key}", every, RULE_DAILY_FAILED, text
+            )
+
+    return alert
+
+
+async def _run_one(task: DailyTask, on_failure: FailureHook | None) -> None:
+    """Run one claimed task, logging its start and outcome; a failure or timeout raises the alert."""
+    logger.info("daily task started", extra={"task": task.key})
+    began = clock.monotonic()
+    try:
+        async with asyncio.timeout(DAILY_TASK_TIMEOUT_S):
+            await task.run()
+    except TimeoutError:
+        logger.error("daily task timed out", extra={"task": task.key, "limit_s": DAILY_TASK_TIMEOUT_S})
+    except Exception:
+        logger.exception("daily task failed", extra={"task": task.key})
+    else:
+        logger.info(
+            "daily task finished",
+            extra={"task": task.key, "seconds": round(clock.monotonic() - began, 1)},
+        )
+        return
+    if on_failure is not None:
+        await on_failure(task.key)
+
+
+async def run_due(
+    pool: Pool, timezone: str, tasks: Sequence[DailyTask], on_failure: FailureHook | None = None
+) -> list[str]:
     """Claim and run every task that is due, returning the keys whose run was started.
 
     Each claim is its own short transaction, committed before its task runs. A
-    task that raises is logged and the next task still runs; the claim stays.
+    task that raises or runs too long is logged, ``on_failure`` is told, and the
+    next task still runs; the claim stays.
     """
     started: list[str] = []
     for task in tasks:
@@ -47,15 +98,14 @@ async def run_due(pool: Pool, timezone: str, tasks: Sequence[DailyTask]) -> list
         if not claimed:
             continue
         started.append(task.key)
-        try:
-            await task.run()
-        except Exception:
-            logger.exception("daily task failed", extra={"task": task.key})
+        await _run_one(task, on_failure)
     return started
 
 
-async def daily_forever(pool: Pool, timezone: str, tasks: Sequence[DailyTask]) -> None:
+async def daily_forever(
+    pool: Pool, timezone: str, tasks: Sequence[DailyTask], on_failure: FailureHook | None = None
+) -> None:
     """Run the due tasks now and every ``DAILY_SWEEP_S`` seconds (R-9.11, D114)."""
     while True:
-        await run_due(pool, timezone, tasks)
+        await run_due(pool, timezone, tasks, on_failure)
         await asyncio.sleep(DAILY_SWEEP_S)

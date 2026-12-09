@@ -1,4 +1,4 @@
-"""The self-alerts: outbox backlog (BR-O01) and disk usage (BR-O02) (S15.2).
+"""The self-alerts: outbox backlog (BR-O01), disk usage (BR-O02) and overdue jobs (BR-O07) (S15.2).
 
 Gap ``github`` rows waiting on a ``SendLater`` stay ``pending`` in the outbox, so
 they count toward BR-O01 with no special case: a backlog that grows while GitHub
@@ -27,6 +27,13 @@ PENDING = "pending"
 #: The rule ids, which are also the ``ops_state`` rate-limit keys (BR-O01, BR-O02).
 RULE_OUTBOX_BACKLOG = "BR-O01"
 RULE_DISK = "BR-O02"
+RULE_JOBS_OVERDUE = "BR-O07"
+
+#: Jobs due before now that no worker holds (BR-O07); the age is the oldest ``run_after``.
+OVERDUE_JOBS_SQL = """
+    SELECT count(*), now() - min(run_after) FROM jobs
+    WHERE run_after < now() - %s AND (lease_until IS NULL OR lease_until < now())
+"""
 
 
 def disk_used_pct(path: Path) -> float:
@@ -69,6 +76,9 @@ async def check(
         raise RuntimeError("SELECT count(*), now() - min(created_at) FROM outbox yielded no row")
     count = int(row[0])
     oldest = cast(timedelta | None, row[1])
+    async with pool.connection() as conn:
+        cur = await conn.execute(OVERDUE_JOBS_SQL, (timedelta(minutes=alerts.outbox_backlog.max_age_min),))
+        overdue = await cur.fetchone()
     pct = await asyncio.to_thread(disk_usage, data_dir)
 
     backlog = alerts.outbox_backlog
@@ -83,6 +93,9 @@ async def check(
             await queue_rate_limited_alert(
                 conn, profiles, RULE_OUTBOX_BACKLOG, every, RULE_OUTBOX_BACKLOG, text
             )
+        if overdue is not None and int(overdue[0]) > 0:
+            text = MESSAGES[RULE_JOBS_OVERDUE].format(n=int(overdue[0]), age=_age_text(overdue[1]))
+            await queue_rate_limited_alert(conn, profiles, RULE_JOBS_OVERDUE, every, RULE_JOBS_OVERDUE, text)
         if pct > alerts.disk_pct:
             text = MESSAGES[RULE_DISK].format(pct=round(pct))
             await queue_rate_limited_alert(conn, profiles, RULE_DISK, every, RULE_DISK, text)

@@ -1312,3 +1312,23 @@ The list's Sheet and PDF are in the quotation's `4_Documentos`. A change typed i
 "Nuevo PDF". "Corregir" and a new ticket rewrite only the lines and the gross total.
 
 After "Ya los envié" the proforma takes no new version. A closed operation only takes files.
+
+## 24. What to look at when something seems stuck (BR-O06, BR-O07)
+
+Read the log with `podman logs --since 1h "$APP" 2>&1 | grep "<words>"` (`$APP` as in §1). Every line names the task
+or job in plain words; no line holds a secret, an address or a name.
+
+- **A daily job did not run** (backup, retention, housekeeping, padrón, digest, token checks, a module's
+  `erp_<module>_<task>`). Grep `daily task`. Each run logs `started`, then `finished` with its seconds, or `failed` or
+  `timed out` (over one hour). A failure or timeout also sends the admins BR-O06 with the task's key, once per
+  self-alert window for each task. `started` with no end means the app stopped mid-run.
+- **A module's periodic task** (mail poll, sync). Grep `periodic task`. It logs the failures in a row (the error's
+  class, never its text) and `works again` after the first good run. A run over 15 minutes is stopped. Log only, no
+  alert: look here when mail stops arriving.
+- **Jobs wait and nothing moves.** The admins get BR-O07 "trabajos atrasados": jobs due for longer than
+  `ops.self_alerts.outbox_backlog.max_age_min` that no worker holds. Grep `raised` and `background task` for the cause.
+- **Messages do not leave.** The admins get BR-O01 (the outbox backlog); the channel's token may be refused (BR-O03).
+- **A background task keeps dying.** Grep `background task`: `died` or `returned`. The supervisor restarts it every few
+  seconds and logs each time; the cause is the traceback above it.
+
+The backup has its own alert (BR-O04), the disk BR-O02 and a bad config BR-O05.

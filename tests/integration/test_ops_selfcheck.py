@@ -22,6 +22,7 @@ EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 DATA_DIR = Path("/data")
 RULE_OUTBOX_BACKLOG = "BR-O01"
 RULE_DISK = "BR-O02"
+RULE_JOBS_OVERDUE = "BR-O07"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -31,7 +32,11 @@ async def clean_outbox_and_selfcheck_claims(
     """Start each test with no outbox rows and no BR-O01 or BR-O02 rate-limit claim."""
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM outbox")
-        await conn.execute("DELETE FROM ops_state WHERE key IN (%s, %s)", (RULE_OUTBOX_BACKLOG, RULE_DISK))
+        await conn.execute("DELETE FROM jobs")
+        await conn.execute(
+            "DELETE FROM ops_state WHERE key IN (%s, %s, %s)",
+            (RULE_OUTBOX_BACKLOG, RULE_DISK, RULE_JOBS_OVERDUE),
+        )
     yield
 
 
@@ -152,3 +157,54 @@ async def test_disk_below_threshold_does_not_alert(
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 79.0)
 
     assert await _alert_texts(db_pool, RULE_DISK) == []
+
+
+async def _queue_job(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], late: timedelta, *, leased: bool = False
+) -> None:
+    """Insert a job that became due ``late`` ago, held by a worker when ``leased``."""
+    async with pool.connection() as conn, conn.transaction():
+        cur = await conn.execute(
+            "INSERT INTO invoices (profile_id, origin_channel, state) VALUES ('yo', 'whatsapp', 'FETCHING') "
+            "RETURNING id"
+        )
+        row = await cur.fetchone()
+        assert row is not None
+        await conn.execute(
+            "INSERT INTO jobs (invoice_id, step, run_after, lease_until) VALUES "
+            "(%s, 'fetch', now() - %s, CASE WHEN %s THEN now() + interval '5 minutes' END)",
+            (row[0], late, leased),
+        )
+
+
+async def test_an_overdue_unheld_job_alerts_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O07: a job due 20 minutes ago that no worker holds alerts, and a second check adds none."""
+    cfg = load_config(EXAMPLE)
+    await _queue_job(db_pool, timedelta(minutes=20))
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    texts = await _alert_texts(db_pool, RULE_JOBS_OVERDUE)
+    assert len(texts) == 1
+    assert "1 trabajos atrasados" in texts[0]
+    assert "20 min" in texts[0]
+
+
+@pytest.mark.parametrize(
+    ("late", "leased"),
+    [(timedelta(minutes=2), False), (timedelta(minutes=20), True)],
+    ids=["only_just_due", "held_by_a_worker"],
+)
+async def test_a_job_that_is_recent_or_held_does_not_alert(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], late: timedelta, leased: bool
+) -> None:
+    """BR-O07: a job due a moment ago, or one a worker holds, is not stuck."""
+    cfg = load_config(EXAMPLE)
+    await _queue_job(db_pool, late, leased=leased)
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    assert await _alert_texts(db_pool, RULE_JOBS_OVERDUE) == []

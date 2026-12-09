@@ -183,11 +183,30 @@ async def _forever(module_name: str, task: PeriodicTask, context: TaskContext) -
     await repeat(f"{module_name}_{task.key}", task.every, partial(task.run, context))
 
 
+#: A periodic run that lasts longer than this is stopped and counts as a failure, so a hung call
+#: cannot silence the task for good.
+PERIODIC_RUN_TIMEOUT_S = 900
+
+
 async def repeat(name: str, every: timedelta, run: Callable[[], Awaitable[None]]) -> None:
-    """Wait ``every``, run, and repeat; only cancellation ends it."""
+    """Wait ``every``, run, and repeat; only cancellation ends it.
+
+    A failure or timeout is logged with the count of runs failed in a row, and the first run that
+    works again says so, so a task that keeps failing shows in the log without a message per success.
+    """
+    failures = 0
     while True:
         await asyncio.sleep(every.total_seconds())
         try:
-            await run()
+            async with asyncio.timeout(PERIODIC_RUN_TIMEOUT_S):
+                await run()
+        except TimeoutError:
+            failures += 1
+            logger.error("periodic task %s timed out (%d in a row)", name, failures)
         except Exception as err:  # the job runner's boundary: one failure must not end the loop
-            logger.error("periodic task %s failed: %s", name, type(err).__name__)
+            failures += 1
+            logger.error("periodic task %s failed: %s (%d in a row)", name, type(err).__name__, failures)
+        else:
+            if failures:
+                logger.info("periodic task %s works again after %d failures", name, failures)
+            failures = 0
