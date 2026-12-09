@@ -163,6 +163,14 @@ modules: {}
   #   load_hour: "19:00"
   #   # R-E31: the forwarder's addresses; none by default.
   #   forwarder_emails: ["booking@forwarder.example"]
+  #   # R-E40: issuing the guide, the invoice and the credit note through SUNAT. Only this file turns it on, never
+  #   # the chat. `kinds` is any of guide, invoice, credit_note (empty by default); `environment` is `test`
+  #   # (default) or `production`, which also needs `env: production` in config.yaml. Stopping a kind removes it
+  #   # from `kinds` and keeps this key, so documents already sent are still asked about. The series (T001-style
+  #   # for a guide, F001-style for an invoice and a credit note) are typed in /admin, "Ajustes", "Embarques".
+  #   issuing:
+  #     kinds: [invoice]
+  #     environment: test
   # sales:
   #   # R-Q30: the proforma template of each language ("es" is required) and the tab the PDF is made of.
   #   # Sales also needs operations_folder_id, mail and modules.expenses.account (its Drive and Sheets).

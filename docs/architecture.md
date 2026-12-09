@@ -237,7 +237,7 @@ sequenceDiagram
     E->>E: the book row and folder drop FACTURA PENDIENTE
 ```
 
-## ERP exports (mvp3 R-E1 to R-E35, R-E37 to R-E39)
+## ERP exports (mvp3 R-E1 to R-E48)
 
 One operation per container, from the accepted quotation to the DAM that closes it.
 
@@ -273,6 +273,32 @@ flowchart LR
 ```
 
 Exports reaches sales only through `sales.api` and the catalog through `catalog.api`.
+
+### Issuing through SUNAT (E6d, R-E36, R-E40 to R-E48)
+
+The guide, the invoice and the credit note can be issued from the bot once the host file lists the kind under
+`modules.exports.issuing`. The host builds the `Issuer` (the port in `sunat/issue_port.py`) when that key is present,
+even with no kind listed, and hands it to the module through `ModuleDeps`. Today the only issuer is the fake, refused
+with `env: production`; a missing secret, or `production` without `env: production`, leaves issuing off and the
+admins are told once. A host without the key builds none: attempts already sent can then only be answered by hand.
+
+A tap stores one `waiting` attempt with its number; a 30-second task prepares and signs it, commits it as `sent`
+with its XML, and only then calls `send`, outside any transaction, so a document never leaves twice. What cannot be
+known is `unclear` and is asked about, never sent again unless a person taps "Reintentar".
+
+```mermaid
+flowchart LR
+    tap[Emitir ahora] --> waiting
+    waiting -- "task: prepare, sign, commit" --> sent
+    sent -- "accepted" --> filed[filed like an upload]
+    sent -- "rejected" --> rejected
+    sent -- "may have left" --> unclear
+    sent -- "nothing left" --> not_sent
+    unclear -- "asked every 5 minutes" --> filed
+    unclear -- "silence, or no such document" --> warned[EM-096: Reintentar or La haré en SOL]
+    warned --> unclear
+    warned --> abandoned
+```
 
 ## ERP inbox (specs/erp/inbox, R-I1 to R-I13)
 
