@@ -95,6 +95,8 @@ R-K9 (the question for a file during focus) is reserved for the first module tha
 
 ## 4. Texts
 
+Every catalog (R-K5) says tú to the person in the chat; mails to suppliers and customers say usted.
+
 | Id | Text |
 | --- | --- |
 | K-001 | No pude completar eso. Ya quedó registrado el error; intenta de nuevo en un momento. |
