@@ -26,7 +26,9 @@ Shared shell variables (`LIVE_ROOT`, `APP`) and what **reload** means are define
 
    `pg_restore` newer than the server prints one `transaction_timeout` error and exits 1; that is the only error to
    expect. Check `SELECT version_num FROM alembic_version`, then move the live database aside, rename
-   `invoicebot_new` to `invoicebot` and run `./deploy/deploy-live.sh <current tag>`.
+   `invoicebot_new` to `invoicebot` and run `./deploy/deploy-live.sh <current tag>`. If it stops with `Can't locate
+revision` (the dump is newer than that tag), start the tag
+   [by hand](../../deploy/README.md#go-back-to-an-older-tag-by-hand).
 
 4. A nightly dump leaves out the data of `kv` and `padron` (D119). After a restore the padrón is empty until
    [section 9](sunat.md#9-refresh-the-padrón-by-hand) has run, and the `kv` flags (for example the Perunio skip flag) start over.

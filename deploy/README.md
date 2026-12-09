@@ -370,7 +370,8 @@ memory=2GB
 
 1. Starts `postgres` and waits until it is healthy.
 2. `pg_dump --exclude-table-data=kv` through `compose exec` into
-   `BACKUP_DIR/pre-<tag>.sql.gz` (mode `600`). A failed dump aborts the deploy.
+   `BACKUP_DIR/pre-<tag>.sql.gz` (mode `600`). A failed dump aborts the deploy. When the tag is retried, the earlier
+   file is kept as `pre-<tag>-<its time>.sql.gz`: the oldest of them is the one from before the tag's migration.
 3. Runs `alembic upgrade head` in a one-off container of the **new** image.
 4. Starts `app` with the new tag and recreates its container.
 5. Polls `HEALTH_URL` every 2 s until 200 or `HEALTH_TIMEOUT_S`.
@@ -396,6 +397,24 @@ What rollback **does not** do:
 - rebuild or pull images. Both tags must already exist.
 
 If no previous tag is recorded, the failure is reported and nothing is restarted.
+
+### Go back to an older tag by hand
+
+Once a newer migration has run, `deploy.sh <older tag>` (and `deploy-live.sh`) stops at `alembic upgrade head` with
+`Can't locate revision`, and the running app is left as it is. This also holds after an automatic rollback. To start
+the older image on the migrated database, skip the script (rehearsed on a throwaway stack, 2026-12-09, without the
+live override file):
+
+```sh
+APP_IMAGE=localhost/invoicebot-app:<old tag> CONFIG_DIR="$LIVE_ROOT/config" DB_SECRETS_DIR="$LIVE_ROOT/db" \
+    podman compose -p invoicebot-live -f deploy/docker-compose.yml -f deploy/compose.live.yml \
+    up -d --no-build --force-recreate app
+curl -s http://localhost:8080/health          # {"status":"ok","db":"ok"}
+echo <old tag> > "$LIVE_ROOT/deploy/current_tag"
+```
+
+This is safe only while every migration since that tag is expand-only, as above. The next `deploy.sh` of a tag that
+has the newer migrations works normally.
 
 ## Restore drill (R-9.11)
 
@@ -431,6 +450,7 @@ Record each run:
 | 2026-11-18       | none                                                      | Skipped: no backup can run yet. The live host has no Microsoft sign-in (`tokens/personal.msal.age` is missing), so there is no OneDrive target, and `ops.backup.age_recipient` is still the placeholder, with no off-host `age` key pair. Rerun once both exist.                                  |
 | 2026-11-18       | `db-2026-11-18.dump.age` (44 KB, first live backup)       | Pass: restored into an empty `invoicebot_drill` on the dev Postgres, `invoices: 0`. It found that the Microsoft token lookup never matched a real sign-in (fixed the same day).                                                                                                                   |
 | 2026-12-09       | `db-2026-12-09.dump.age` (throwaway DB at migration 0053) | Pass: drill restored into an empty database, `invoices: 0`, 98 tables as in the source, `alembic_version` 0053; a second run refused the non-empty target. Also restored with `pg_restore --no-owner` (one expected `transaction_timeout` error) and the plain `pre-<tag>.sql.gz` through `psql`. |
+| 2026-12-09       | `db-2026-12-09.dump.age` (throwaway DB at migration 0055) | Pass: `invoices: 0`, 100 tables as in the source, a second run refused the target. Also failed-deploy rollback, manual rollback and a `pre-<tag>` restore.                                                                                                                                        |
 
 ## Uptime check (R-9.14)
 

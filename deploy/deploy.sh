@@ -185,6 +185,10 @@ backup_database() {
         return 1
     fi
     chmod 600 "$tmp"
+    # A retried tag must not replace the dump taken before its first migration.
+    if [[ -f "$backup" ]]; then
+        mv -f "$backup" "$BACKUP_DIR/pre-$tag-$(date -u -r "$backup" +%Y%m%dT%H%M%S.%NZ).sql.gz"
+    fi
     mv -f "$tmp" "$backup"
 }
 
