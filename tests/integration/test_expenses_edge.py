@@ -349,11 +349,21 @@ async def test_a_mail_with_the_same_pdf_twice_files_one_invoice_and_keeps_both_c
     assert await cur.fetchone() == (1, 3)
 
 
-@pytest.mark.parametrize("name", ["", ".pdf", "   ", "../..", "a" * 400 + ".pdf", "fa\x00ct\nura.pdf"])
+@pytest.mark.parametrize(
+    ("name", "label"),
+    [
+        ("", None),
+        (".pdf", "pdf"),
+        ("   ", None),
+        ("../..", None),
+        ("a" * 400 + ".pdf", "a" * 20),
+        ("fa\x00ct\nura.pdf", "factura"),
+    ],
+)
 async def test_a_mail_file_with_an_odd_name_is_saved_under_a_safe_one(
-    conn: AsyncConnection[Any], tmp_path: Path, name: str
+    conn: AsyncConnection[Any], tmp_path: Path, name: str, label: str | None
 ) -> None:
-    """R-I10: the name only labels the copy: whatever it holds, the saved name is one clean file name."""
+    """R-I10: the name only labels the copy: the saved name is one clean file name."""
     env = _mail_env(tmp_path)
     expense_id = await _mail_expense(conn, env)
 
@@ -373,3 +383,7 @@ async def test_a_mail_file_with_an_odd_name_is_saved_under_a_safe_one(
     assert not saved.startswith(".")
     assert not any(ch in saved for ch in "/\\\x00\n")
     assert len(saved) < 100
+    cur = await conn.execute(
+        "SELECT label FROM expenses_documents WHERE expense_id = %s AND kind = 'other'", (expense_id,)
+    )
+    assert await cur.fetchall() == [(label,)]

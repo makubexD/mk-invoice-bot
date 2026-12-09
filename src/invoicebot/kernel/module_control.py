@@ -34,6 +34,8 @@ class SunatFacts:
     paid: bool
     #: The bot can start on the file alone, without the owner's switch.
     starts: bool
+    #: ``sunat.perunio_low_credits``: at this many credits or fewer the admin is told (R-S13).
+    low_credits: int
 
 
 class ModuleControl(Protocol):
@@ -53,6 +55,10 @@ class ModuleControl(Protocol):
 
     def sunat_facts(self) -> SunatFacts:
         """What ``config.yaml`` and the secrets say about SUNAT, never a value."""
+        ...
+
+    async def perunio_credits(self, conn: AsyncConnection[Any]) -> int | None:
+        """The Perunio credits the last download left, None when none was recorded (R-S7)."""
         ...
 
     def password_names(self) -> Sequence[str]:

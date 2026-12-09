@@ -113,7 +113,7 @@ class Bot:
         def no_tokens(account: str) -> Any:
             return self.token_source(account)
 
-        facts = SunatFacts(real=False, paid=False, starts=True)
+        facts = SunatFacts(real=False, paid=False, starts=True, low_credits=20)
         control = _Control(
             FastAPI(), self.cfg, settings, sunat, self.http, no_tokens, ("bank_a",), facts, self.sheet_tabs
         )
