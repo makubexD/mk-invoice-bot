@@ -466,7 +466,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             settings.config_path.parent,
             cfg,
             store,
-            _module_deps(
+            _erp_deps(
                 ModuleDeps(
                     sunat_port,
                     cfg.owner.ruc,
@@ -486,14 +486,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                         _sunat_facts(cfg, store),
                     ),
                 ),
-                SeamInputs(
-                    cfg,
-                    settings.config_path.parent,
-                    http,
-                    late.tokens,
-                    prefixes.image,
-                    _erp_in_use(settings.config_path.parent, choices),
-                ),
+                SeamInputs(cfg, settings.config_path.parent, http, late.tokens, prefixes.image),
                 store,
             ),
         )
@@ -774,8 +767,14 @@ def _sunat_facts(cfg: Config, store: SecretStore) -> SunatFacts:
     )
 
 
-def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
-    """Add what each enabled ERP module reaches outside with; bank's unlocker holds its passwords."""
+def _erp_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
+    """Return ``bare`` with the seams of every enabled module; the app and its tests build them here.
+
+    ``seams`` names where the modules reach out from; the ERP config in use is filled in from the choices,
+    so a ``seams.override`` is replaced.
+    """
+    seams = replace(seams, override=_erp_in_use(seams.config_dir, bare.choices))
+    # Bank's unlocker holds its passwords, read from the store through the HEAVY helper slot.
     unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
     banked = with_bank(with_expenses(bare, seams), seams, unlocker)
     return with_company_mail(with_sales(banked, seams), seams)

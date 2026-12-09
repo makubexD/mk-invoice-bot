@@ -125,9 +125,9 @@ class Bot:
             choices=choices,
             control=control,
         )
-        erp = app._erp_in_use(self.config_dir, choices)
-        seams = SeamInputs(self.cfg, self.config_dir, self.http, no_tokens, ("env",), erp)
-        deps = self._faked(app._module_deps(bare, seams, cast(SecretStore, _Passwords())))
+        seams = SeamInputs(self.cfg, self.config_dir, self.http, no_tokens, ("env",))
+        built = app._erp_deps(bare, seams, cast(SecretStore, _Passwords()))
+        deps = self._faked(built)
         self.wiring = await erp_wiring(
             self.pool, self.config_dir, self.cfg, AVAILABLE, code_key=CODE_KEY, deps=deps
         )
