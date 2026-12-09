@@ -124,6 +124,7 @@ from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.net.http import json_or_none
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
@@ -1228,10 +1229,7 @@ def _id_token_claims(response: httpx.Response) -> dict[str, object] | None:
     The signature is not checked: the token arrives from Google's TLS token endpoint in
     the same answer to the code exchange (D138). Only the middle base64url part is read.
     """
-    try:
-        body = response.json()
-    except ValueError:
-        return None
+    body = json_or_none(response)
     if not isinstance(body, dict):
         return None
     id_token = body.get("id_token")
@@ -1292,10 +1290,7 @@ def _pinned_elsewhere(address: object, cfg: Config) -> bool:
 
 def _token_to_revoke(response: httpx.Response) -> str | None:
     """Return a token from a refused sign-in's answer: its refresh token, else its access token (D138)."""
-    try:
-        payload = response.json()
-    except ValueError:
-        return None
+    payload = json_or_none(response)
     if not isinstance(payload, dict):
         return None
     for key in ("refresh_token", "access_token"):
@@ -1313,10 +1308,7 @@ def _granted_refresh_token(response: httpx.Response, scopes: Sequence[str]) -> s
             ``scope`` lacks one of ``scopes``. The message never echoes a token or the
             body (R-9.9).
     """
-    try:
-        payload = response.json()
-    except ValueError:
-        payload = None
+    payload = json_or_none(response)
     if not isinstance(payload, dict):
         payload = {}
     refresh_token = payload.get("refresh_token")
