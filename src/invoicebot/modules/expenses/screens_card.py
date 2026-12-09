@@ -11,7 +11,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import changes, expenses, names, queries, rights
-from invoicebot.modules.expenses.format import invoice_text, missing_text, payments_text
+from invoicebot.modules.expenses.format import invoice_text, missing_text, payment_state, payments_text
 from invoicebot.modules.expenses.records import Expense, Payment
 from invoicebot.modules.expenses.screens import PREFIX, SCREENS, Seams, button, screen, step
 from invoicebot.modules.expenses.texts_es import PIECES
@@ -139,8 +139,8 @@ async def _state(ctx: ModuleContext, expense: Expense) -> str:
     sums: dict[str, Decimal] = await changes.paid(ctx.conn, expense.id)
     total, currency = expense.invoice_total, expense.invoice_currency
     if total is not None and currency is not None and set(sums) == {currency}:
-        return names.payment_state(sums[currency], currency, total)
-    return ", ".join(names.payment_state(amount, code, None) for code, amount in sorted(sums.items()))
+        return payment_state(sums[currency], currency, total, ctx.texts)
+    return ", ".join(payment_state(amount, code, None, ctx.texts) for code, amount in sorted(sums.items()))
 
 
 def may(ctx: ModuleContext, action: rights.Action, expense: Expense, scope: queries.Scope) -> bool:

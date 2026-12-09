@@ -38,6 +38,7 @@ from invoicebot.kernel.registry import (
     command_word,
 )
 from invoicebot.modules.admin import (
+    history,
     join,
     messages,
     module_screens,
@@ -395,7 +396,7 @@ class AdminHandler:
         code = new_invite_code()
         link = store.LinkCode(person.profile_id, ctx.person)
         await store.create_link_code(ctx.conn, ctx.hash_code(code), link, ctx.now, ctx.now + INVITE_TTL)
-        await ctx.audit("link_code_created", person.profile_id, {})
+        await history.record(ctx, "link_code_created", person.profile_id, {})
         await ctx.close_focus()
         await _give_code(ctx, person.display_name, code, self._whatsapp_number)
 
@@ -406,7 +407,7 @@ class AdminHandler:
             await self._pick(ctx, tag)
             return
         await store.unlink_whatsapp(ctx.conn, person.profile_id)
-        await ctx.audit("whatsapp_unlinked", person.profile_id, {})
+        await history.record(ctx, "whatsapp_unlinked", person.profile_id, {})
         await ctx.close_focus()
         await ctx.reply("AD-139", name=person.display_name)
 
@@ -435,7 +436,7 @@ class AdminHandler:
         else:
             changed = await store.revoke(ctx.conn, person.profile_id, area)
         if changed:
-            await ctx.audit("grant" if giving else "revoke", person.profile_id, {"area": area})
+            await history.record(ctx, "grant" if giving else "revoke", person.profile_id, {"area": area})
             ctx.refresh_menu(person.profile_id)
         await self._show_person(ctx, "AD-005" if giving else "AD-006", person, area=AREA_TITLES[area])
 
@@ -753,7 +754,7 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
     await store.end_cover(ctx.conn, holder, covered, ctx.now)
     await store.add_cover(ctx.conn, cover, ctx.person, ctx.now)
     detail = {"covered": covered, "areas": state["areas"], "date": state["date"]}
-    await ctx.audit("cover_started", holder, detail)
+    await history.record(ctx, "cover_started", holder, detail)
     shown = chosen.strftime(SHOWN_DATE)
     await ctx.close_focus()
     await ctx.reply("AD-025", holder=state["holder_name"], date=shown)
@@ -768,7 +769,7 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
 async def _end_cover(ctx: ModuleContext, holder: store.Person, covered: str) -> None:
     """End one cover now and tell the admin and the holder (AD-028, AD-029, R-K23)."""
     await store.end_cover(ctx.conn, holder.profile_id, covered, ctx.now)
-    await ctx.audit("cover_ended", holder.profile_id, {"covered": covered})
+    await history.record(ctx, "cover_ended", holder.profile_id, {"covered": covered})
     names = await _names(ctx)
     await ctx.reply("AD-028", holder=holder.display_name)
     await ctx.notify(holder.profile_id, "AD-029", name=names.get(covered, covered))
@@ -854,7 +855,7 @@ async def _store_invite(ctx: ModuleContext, state: dict[str, Any], channel: str)
     invite = store.Invite(state["name"], frozenset(state["areas"]), ctx.person)
     await store.create_invite(ctx.conn, ctx.hash_code(code), invite, ctx.now, ctx.now + INVITE_TTL)
     # The subject is the name, not the hash: a 40-bit code's hash is cheap to reverse (E-D012).
-    await ctx.audit("invite_created", state["name"], {"areas": state["areas"], "channel": channel})
+    await history.record(ctx, "invite_created", state["name"], {"areas": state["areas"], "channel": channel})
     await ctx.close_focus()
     return code
 
@@ -902,7 +903,9 @@ async def _take_number(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
         await ctx.reply("AD-015")
         return
     ctx.person_added(person)
-    await ctx.audit("person_added", person.profile_id, {"areas": state["areas"], "channel": "whatsapp"})
+    await history.record(
+        ctx, "person_added", person.profile_id, {"areas": state["areas"], "channel": "whatsapp"}
+    )
     await ctx.close_focus()
     await ctx.reply("AD-016", name=person.display_name, number=number)
 

@@ -9,6 +9,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel import store
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.admin import history
 
 STEP = "mail_ask"
 _REMOVE = "-"
@@ -41,7 +42,8 @@ async def take(ctx: ModuleContext, person: store.Person, text: str, back: Button
         return
     email = None if text == _REMOVE else text
     before = await store.set_email(ctx.conn, person.profile_id, email)
-    await ctx.audit(
+    await history.record(
+        ctx,
         "person_email_removed" if email is None else "person_email_saved",
         person.profile_id,
         {"field": "email"},

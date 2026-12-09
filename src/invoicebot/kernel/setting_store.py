@@ -44,6 +44,13 @@ async def stored_settings(conn: AsyncConnection[Any]) -> list[StoredSetting]:
     return [StoredSetting(*row) for row in await cur.fetchall()]
 
 
+async def stored_value(conn: AsyncConnection[Any], key: str) -> Any:
+    """The JSON value stored for ``key``, None when there is none. Does not commit."""
+    cur = await conn.execute("SELECT value FROM k_settings WHERE key = %s", (key,))
+    row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
 async def save_setting(conn: AsyncConnection[Any], setting: StoredSetting) -> None:
     """Store ``setting``, replacing the row of the same key. Does not commit."""
     row = (setting.key, Jsonb(setting.value), setting.changed_by, setting.changed_at)

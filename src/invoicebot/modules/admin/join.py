@@ -12,6 +12,7 @@ from typing import Any
 from invoicebot.channels.base import Button
 from invoicebot.kernel import join_requests
 from invoicebot.kernel.registry import ModuleContext, ModuleTask, TaskContext
+from invoicebot.modules.admin import history
 from invoicebot.modules.admin.limits import PAGE_ROWS, TITLE_MAX_CHARS
 from invoicebot.modules.admin.texts_es import MORE_PEOPLE
 
@@ -80,7 +81,7 @@ async def admit(ctx: ModuleContext, state: Mapping[str, Any]) -> None:
         return
     ctx.person_added(person)
     detail = {"areas": sorted(areas), "channel": asked.channel}
-    await ctx.audit("join_approved", person.profile_id, detail)
+    await history.record(ctx, "join_approved", person.profile_id, detail)
     await ctx.welcome(asked.channel, person, areas)
     ctx.refresh_menu(person.profile_id)
     await ctx.reply(_ADDED, name=person.display_name)
@@ -91,7 +92,7 @@ async def reject(ctx: ModuleContext, raw_id: str) -> None:
     if await open_request(ctx, raw_id) is None:
         return
     await join_requests.reject(ctx.conn, int(raw_id), ctx.person)
-    await ctx.audit("join_rejected", raw_id, {})
+    await history.record(ctx, "join_rejected", raw_id, {})
     await ctx.close_focus()
     await ctx.reply(_REJECTED)
 

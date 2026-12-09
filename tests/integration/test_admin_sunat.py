@@ -22,6 +22,7 @@ from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.settings import Settings
 from invoicebot.store import kv
+from invoicebot.store.retention import prune
 from invoicebot.sunat.credits import CREDITS_KEY, record_credits
 
 pytestmark = pytest.mark.usefixtures("empty_settings")
@@ -319,3 +320,64 @@ async def test_original_confirmed_after_the_file_stopped_starting_keeps_the_row(
     assert refused.rule_id == "AD-670"
     assert await _stored(db_pool) == {SUNAT_LOOKUPS: False}
     assert control.restarts == 1
+
+
+@_ASYNC
+async def test_the_history_shows_a_switch_with_its_values_and_channel(chat: Chat, db_pool: Pool) -> None:
+    """R-A40: the owner reads who switched what, from which value to which, and on which channel."""
+    await _confirmed(chat, "Apagar")
+    [history] = await chat.send(button_id="ad_s_hist_0")
+    assert history.rule_id == "AD-691"
+    assert "(1)" in history.text
+    assert "cambió las búsquedas SUNAT" in history.text
+    assert f"{SUNAT_LOOKUPS}: — → no · {chat.channel}" in history.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT detail FROM k_audit WHERE action = 'sunat_switched'")
+        assert await cur.fetchall() == [({"before": None, "after": False, "via": chat.channel},)]
+
+
+@_ASYNC
+async def test_the_history_is_empty_and_owner_only(chat: Chat) -> None:
+    """R-A40: nothing yet says so; a person who is not the owner is refused."""
+    [empty] = await chat.send(button_id="ad_s_hist_0")
+    assert empty.rule_id == "AD-692"
+    chat.role = "admin"
+    [refused] = await chat.send(button_id="ad_s_hist_0")
+    assert refused.rule_id == "AD-693"
+
+
+@_ASYNC
+async def test_the_history_keeps_fifty_rows_whole_in_pages_and_a_year(chat: Chat, db_pool: Pool) -> None:
+    """R-A40: the newest 50, newest first, each page whole (no cut line); older than 12 months is dropped."""
+    long = "x" * 38
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_audit (at, actor_profile_id, module, action, subject, detail) "
+            "SELECT now() - make_interval(mins => n), %s, 'admin', 'text_changed', 'row' || n, "
+            "jsonb_build_object('before', %s::text, 'after', %s::text, 'via', 'telegram') "
+            "FROM generate_series(1, 60) n",
+            (OWNER, long, long),
+        )
+        await conn.execute(
+            "INSERT INTO k_audit (at, actor_profile_id, module, action, subject) "
+            "VALUES (now() - interval '13 months', %s, 'admin', 'grant', 'old'), "
+            "(now() - interval '13 months', %s, 'expenses', 'grant', 'other')",
+            (OWNER, OWNER),
+        )
+    seen: list[str] = []
+    [page] = await chat.send(button_id="ad_s_hist_0")
+    while True:
+        assert "…" not in page.text
+        assert len(page.text) <= 1024
+        seen += [word.removesuffix(":") for word in page.text.split() if word.startswith("row")]
+        more = [b for b in page.buttons if b.title == "Más"]
+        if not more:
+            break
+        [page] = await chat.send(button_id=more[0].id)
+    assert seen == [f"row{n}" for n in range(1, 51)]
+    [clamped] = await chat.send(button_id="ad_s_hist_99")
+    assert "row50:" in clamped.text
+    async with db_pool.connection() as conn:
+        await prune(conn, load_config(EXAMPLE_CONFIG).ops.retention_days)
+        cur = await conn.execute("SELECT module, subject FROM k_audit WHERE subject IN ('old', 'other')")
+        assert await cur.fetchall() == [("expenses", "other")]

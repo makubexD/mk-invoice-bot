@@ -12,7 +12,7 @@ from invoicebot.kernel.module_control import ModuleControl
 from invoicebot.kernel.module_setup import SETUP
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.setting_store import StoredSetting, delete_setting, lock_settings, stored_settings
-from invoicebot.modules.admin import module_accounts, module_fields
+from invoicebot.modules.admin import history, module_accounts, module_fields
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.limits import PAGE_ROWS
@@ -127,7 +127,7 @@ async def _remove(ctx: ModuleContext, control: ModuleControl) -> bool:
     before = {row.key: row.value for row in stored if row.key in gone}
     for key in before:
         await delete_setting(ctx.conn, key)
-    await ctx.audit("module_choice_removed", removal.choices[0], {"before": before})
+    await history.record(ctx, "module_choice_removed", removal.choices[0], {"before": before})
     await ctx.set_focus(screens.VIEW_STEP, {})
     restart = removal.restarts(control.would_be_off(await stored_settings(ctx.conn)))
     back = (module_fields.list_back(ctx, removal.module),)

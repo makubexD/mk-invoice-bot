@@ -115,6 +115,33 @@ SUNAT = "SUNAT"
 TELEGRAM = "Telegram"
 WHATSAPP = "WhatsApp"
 
+#: Ajustes → Historial: its button, and the label of each kind of change (R-A40).
+HISTORY = "AD-690"
+HISTORY_ACTIONS = {
+    "link_code_created": "AD-700",
+    "whatsapp_unlinked": "AD-701",
+    "grant": "AD-702",
+    "revoke": "AD-703",
+    "cover_started": "AD-704",
+    "cover_ended": "AD-705",
+    "invite_created": "AD-706",
+    "person_added": "AD-707",
+    "person_email_saved": "AD-708",
+    "person_email_removed": "AD-709",
+    "module_setting_changed": "AD-710",
+    "module_choice_removed": "AD-711",
+    "sunat_switched": "AD-712",
+    "sunat_choice_removed": "AD-713",
+    "module_switched": "AD-714",
+    "person_removed": "AD-715",
+    "text_changed": "AD-716",
+    "text_restored": "AD-717",
+    "setting_changed": "AD-718",
+    "setting_restored": "AD-719",
+    "join_approved": "AD-720",
+    "join_rejected": "AD-721",
+}
+
 ADMIN_CATALOG = Catalog(
     "AD-",
     {
@@ -340,6 +367,32 @@ ADMIN_CATALOG = Catalog(
         VALUE_SET: "puesto",
         GRANT_OK: "Google bien el {date}",
         GRANT_REFUSED: "Google: reautorizar",
+        "AD-690": "Historial",
+        "AD-691": "Historial de cambios, del más nuevo al más viejo ({n}):\n{lines}",
+        "AD-692": "Todavía no hay cambios guardados.",
+        "AD-693": "Solo el dueño puede ver el historial.",
+        "AD-700": "creó un código de WhatsApp",
+        "AD-701": "desvinculó un WhatsApp",
+        "AD-702": "dio un permiso",
+        "AD-703": "quitó un permiso",
+        "AD-704": "inició un encargo",
+        "AD-705": "terminó un encargo",
+        "AD-706": "creó una invitación",
+        "AD-707": "agregó a una persona",
+        "AD-708": "guardó un correo",
+        "AD-709": "quitó un correo",
+        "AD-710": "cambió un dato del módulo",
+        "AD-711": "volvió un módulo al original",
+        "AD-712": "cambió las búsquedas SUNAT",
+        "AD-713": "volvió SUNAT al original",
+        "AD-714": "encendió o apagó un módulo",
+        "AD-715": "quitó a una persona",
+        "AD-716": "cambió un mensaje",
+        "AD-717": "restauró un mensaje",
+        "AD-718": "cambió un ajuste",
+        "AD-719": "restauró un ajuste",
+        "AD-720": "aprobó una solicitud",
+        "AD-721": "rechazó una solicitud",
         "AD-682": "{module}: apagado. Antes de encenderlo:\n{lines}",
         READY: "listo",
         "AD-610": "¿Qué módulo quieres ver?",
@@ -417,6 +470,7 @@ ADMIN_CATALOG = Catalog(
         **dict.fromkeys(
             (
                 "AD-104",
+                HISTORY,
                 "AD-105",
                 "AD-106",
                 "AD-107",

@@ -22,7 +22,7 @@ from invoicebot.kernel.setting_store import (
     save_setting,
     stored_settings,
 )
-from invoicebot.modules.admin import module_accounts, module_fields, module_original
+from invoicebot.modules.admin import history, module_accounts, module_fields, module_original
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
 
@@ -162,8 +162,9 @@ async def _switch(ctx: ModuleContext, name: str, on: bool, control: ModuleContro
         await ctx.set_focus(screens.VIEW_STEP, {})
         return
     row = _switch_row(ctx, name, on)
+    before = await history.stored(ctx, row.key)
     await save_setting(ctx.conn, row)
-    await ctx.audit("module_switched", row.key, {"on": on})
+    await history.record(ctx, "module_switched", row.key, {"before": before, "after": on})
     await ctx.set_focus(screens.VIEW_STEP, {})
     await ctx.reply("AD-622", module=_name(ctx, name))
     module_fields.restart_after_commit(ctx, control)
@@ -217,7 +218,7 @@ async def _remove_switch(ctx: ModuleContext, name: str, control: ModuleControl) 
         await ctx.set_focus(screens.VIEW_STEP, {})
         return
     await delete_setting(ctx.conn, key)
-    await ctx.audit("module_choice_removed", key, {"before": found[0]})
+    await history.record(ctx, "module_choice_removed", key, {"before": found[0]})
     await ctx.set_focus(screens.VIEW_STEP, {})
     back = (screens.back(ctx, f"{_CARD}{name}"),)
     await ctx.reply("AD-654" if changes else "AD-653", buttons=back, module=_name(ctx, name))

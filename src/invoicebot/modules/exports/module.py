@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from datetime import timedelta
 from functools import partial
 
+from invoicebot.kernel import guides
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import Media, SlowSlots
@@ -108,11 +109,11 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         name=NAME,
         area=ids.AREA,
         title=AREA_TITLES[ids.AREA],
-        commands=(MenuEntry(ids.COMMAND, "EM-194"),),
+        commands=(MenuEntry(ids.COMMAND, "EM-194"), guides.entry(guides.EXPORTS)),
         button_prefix=ids.PREFIX,
         text_steps=frozenset(screens.TABLE.steps),
         files=FileSteps(frozenset({screens_files.FILE_STEP}), lambda _focus: None, screens_files.FILE_STEP),
-        handle=handler.ExportsHandler(seams),
+        handle=guides.WithGuide(handler.ExportsHandler(seams), guides.EXPORTS),
         catalog=CATALOG,
         settings=settings,
         guest=gate.GUEST,
