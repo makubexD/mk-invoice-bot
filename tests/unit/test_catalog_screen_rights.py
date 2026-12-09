@@ -17,6 +17,8 @@ def _each(action: Action, **names: str) -> list[tuple[str, str, Action]]:
 
 
 EXPECTED = [
+    # the history screens, R-C27
+    *_each("restore", screen="history recent version restore restoreok"),
     # screens_contacts
     *_each("view_suppliers", screen="contacts branches"),
     *_each("add_contact", screen="newcontact conrole", step="con_name con_role con_role_typed con_reach"),
@@ -152,3 +154,11 @@ def test_ventas_may_add_a_product_but_not_rename_it() -> None:
     """R-C18: ``prodbuy`` asks for a right ``ventas`` holds, ``prodrename`` for one it does not."""
     assert allowed(frozenset({"ventas"}), handler.NEEDS[("screen", "prodbuy")])
     assert not allowed(frozenset({"ventas"}), handler.NEEDS[("screen", "prodrename")])
+
+
+@pytest.mark.parametrize(
+    ("area", "may"), [("admin", True), ("catalogo", True), ("compras", False), ("ventas", False)]
+)
+def test_only_the_areas_that_clean_up_may_look_back_and_restore(area: str, may: bool) -> None:
+    """R-C27: Historial and Restaurar versión are for admin and catalogo."""
+    assert allowed(frozenset({area}), "restore") is may

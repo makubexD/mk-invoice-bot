@@ -58,6 +58,21 @@ CARD_BRANCHES = "CA-327"
 CARD_CATEGORIES = CATEGORIES
 CARD_PRODUCTS = "CA-328"
 CARD_QUOTE_EMAIL = "CA-329"
+HISTORY = "CA-553"
+RESTORE = "CA-554"
+RESTORE_YES = "CA-555"
+#: What a change was, in a word, by kind (``screens_history``).
+CHANGE_WORDS = {
+    "created": "CA-563",
+    "edited": "CA-564",
+    "removed": "CA-565",
+    "hidden": "CA-566",
+    "shown": "CA-567",
+    "merged": "CA-568",
+    "unmerged": "CA-569",
+    "restored": "CA-570",
+    "baseline": "CA-571",
+}
 CARD_TERMS = "CA-330"
 CARD_BANK = "CA-331"
 CARD_HIDE = "CA-332"
@@ -557,6 +572,30 @@ CATALOG = Catalog(
         "CA-550": "el dígito verificador no cuadra",
         "CA-551": "Hora revisión SUNAT",
         "CA-552": "1 precio",
+        "CA-553": "Historial",
+        "CA-554": "Restaurar versión",
+        "CA-555": "Sí, restaurar",
+        "CA-556": "Historial de {name}. Toca un cambio para verlo; el de arriba es el último.",
+        "CA-557": (
+            "{name} · {when}, por {who}.\nQué pasó: {what}.\nCampos distintos del cambio anterior: {count}."
+        ),
+        "CA-558": (
+            "¿Restauro «{name}» como estaba el {when}? "
+            "Se guarda como un cambio nuevo en el historial; no se borra nada."
+        ),
+        "CA-559": "Restauré «{name}» como estaba el {when}.",
+        "CA-560": "Todavía no hay cambios guardados.",
+        "CA-561": "No pude restaurarlo: otro registro ya usa su RUC o su nombre. No cambié nada.",
+        "CA-562": "Últimos cambios del catálogo. Toca uno para verlo.",
+        "CA-563": "creado",
+        "CA-564": "editado",
+        "CA-565": "quitado",
+        "CA-566": "oculto",
+        "CA-567": "mostrado",
+        "CA-568": "unido",
+        "CA-569": "separado",
+        "CA-570": "restaurado",
+        "CA-571": "inicial",
     },
     title=AREA_TITLES["catalogo"],
     kinds={
@@ -663,6 +702,18 @@ CATALOG = Catalog(
         "CA-545": VALUE_WORD,
         "CA-546": VALUE_WORD,
         "CA-547": VALUE_WORD,
+        "CA-553": LABEL,
+        "CA-554": LABEL,
+        "CA-555": LABEL,
+        "CA-563": VALUE_WORD,
+        "CA-564": VALUE_WORD,
+        "CA-565": VALUE_WORD,
+        "CA-566": VALUE_WORD,
+        "CA-567": VALUE_WORD,
+        "CA-568": VALUE_WORD,
+        "CA-569": VALUE_WORD,
+        "CA-570": VALUE_WORD,
+        "CA-571": VALUE_WORD,
     },
     samples={
         "a": ("el primer nombre", "Gaseosa Ejemplo 2 L"),
@@ -741,6 +792,9 @@ CATALOG = Catalog(
         "anexo": ("el código del anexo", "0001"),
         "checked": ("cuándo se revisó", "28/11"),
         "day": ("qué día", "28/11"),
+        "when": ("cuándo", "28/11 14:05"),
+        "who": ("quién", "denilson"),
+        "what": ("qué pasó", "editado"),
         "detail": ("cuántos productos tiene", "2"),
         "facts": ("lo que dice SUNAT", "activo, habido"),
         "length": ("cuántos dígitos tiene", "10"),

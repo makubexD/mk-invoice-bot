@@ -27,6 +27,7 @@ Action = Literal[
     "pick_categories",
     "view_bank",
     "set_net_weight",
+    "restore",
 ]
 
 #: What only ``gastos`` and the admin do: the expenses module's way into the catalog (E-D046).

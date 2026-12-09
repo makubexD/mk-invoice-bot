@@ -17,6 +17,7 @@ from invoicebot.modules.catalog.format import money, month, numbered
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.normalize import normalize
 from invoicebot.modules.catalog.rights import allowed, require
+from invoicebot.modules.catalog.screens_history import history_row
 from invoicebot.modules.catalog.view import back, button, clip, hide_row, page_number, show
 
 _SCREEN: Final = "newproduct"
@@ -323,6 +324,9 @@ async def _show_card(ctx: CatalogContext, product: products.Product) -> None:
         if merger or name != "prodnames"
     ]
     rows.append(hide_row(ctx, "prodhide", product.id, ctx.texts[texts_es.PRODUCT_HIDE], product.hidden_at))
+    history = history_row(ctx, "product", product.id)
+    if history is not None:
+        rows.append(history)
     empty = texts_es.FORMATS["empty"]
     await show(
         ctx,

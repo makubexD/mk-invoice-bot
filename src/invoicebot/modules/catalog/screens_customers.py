@@ -16,6 +16,7 @@ from invoicebot.kernel.store import list_people
 from invoicebot.modules.catalog import ids, parties, texts_es
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.screens_history import history_row
 from invoicebot.modules.catalog.screens_suppliers import email_of
 from invoicebot.modules.catalog.view import back, button, clip, hide_row, show
 
@@ -252,8 +253,11 @@ async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
         button(ids.button_id("cusemails", record=party.id), ctx.texts[texts_es.EMAILS]),
         button(ids.button_id("cusreps", record=party.id), ctx.texts[texts_es.REPRESENTATIVE]),
         hide_row(ctx, "cushide", party.id, ctx.texts[texts_es.HIDE_CUSTOMER], party.hidden_at),
-        back(ctx, ids.button_id("customers")),
     ]
+    history = history_row(ctx, party.kind, party.id)
+    if history is not None:
+        rows.append(history)
+    rows.append(back(ctx, ids.button_id("customers")))
     await show(
         ctx,
         "CA-157",
