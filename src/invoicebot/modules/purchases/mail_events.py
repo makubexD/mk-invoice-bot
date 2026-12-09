@@ -37,47 +37,6 @@ type _Said = tuple[str, dict[str, str], tuple[Button, ...]]
 _SNIPPET_CHARS = 800
 #: The longest address mail allows; a longer one is not shown.
 _ADDRESS_CHARS = 254
-#: Domains anyone can open a mailbox at: sharing one does not make two addresses one supplier.
-#: shortcut: a deny-list, so a provider missing here passes by its domain.
-_PUBLIC_DOMAINS = frozenset(
-    [
-        "gmail.com",
-        "googlemail.com",
-        "hotmail.com",
-        "hotmail.es",
-        "outlook.com",
-        "outlook.es",
-        "live.com",
-        "msn.com",
-        "yahoo.com",
-        "yahoo.es",
-        "yahoo.com.pe",
-        "icloud.com",
-        "me.com",
-        "aol.com",
-        "proton.me",
-        "protonmail.com",
-        "gmx.com",
-        "terra.com.pe",
-        "speedy.com.pe",
-        "pm.me",
-        "mail.com",
-        "mac.com",
-        "zoho.com",
-        "yandex.com",
-        "gmx.net",
-        "gmx.es",
-        "yahoo.com.ar",
-        "yahoo.com.co",
-        "yahoo.com.mx",
-        "hotmail.co.uk",
-        "live.com.mx",
-        "qq.com",
-        "163.com",
-    ]
-)
-
-
 #: Follow-ups whose tap already says what happened: no CP-064 when they leave.
 _SAID_AT_TAP = frozenset({thread_mail.ORIGINAL})
 
@@ -116,21 +75,6 @@ async def _about(task: TaskContext, conn: AsyncConnection[Any], record: str) -> 
         return None
     supplier = await catalog_api.get_supplier(conn, _AREAS, request.supplier_id)
     return _About(request, supplier, task.texts["CP-185"])
-
-
-def _is_suppliers(sender: str, supplier: catalog_api.Party | None) -> bool:
-    """Whether ``sender`` is the supplier's quote address, or of its own domain (E-D374).
-
-    ``sender`` is the mail's ``From``, which is not authenticated.
-    shortcut: the address is the catalog's of today, since a send does not keep where it went.
-    """
-    known = "" if supplier is None else (supplier.quote_email or "").lower()
-    if not known:
-        return False
-    if sender == known:
-        return True
-    name, _, domain = sender.rpartition("@")
-    return bool(name) and domain not in _PUBLIC_DOMAINS and domain == known.rpartition("@")[2]
 
 
 def _base_name(name: str) -> str:
@@ -232,13 +176,17 @@ class PurchasesMail:
         if (about := await _about(task, conn, send.record)) is None:
             return
         buttons: tuple[Button, ...] = (button("card", task.texts["CP-156"], about.request.id),)
-        if _kind(send.record) == mail_records.REQUEST_MAIL:
+        text_id, kind = "CP-192", _kind(send.record)
+        if kind == mail_records.REQUEST_MAIL:
             await mail_records.unstamp(conn, about.request.id)
             buttons = (button("send", task.texts["CP-115"], about.request.id), *buttons)
+        elif kind == thread_mail.ORDER:
+            text_id = "CP-536"
+            buttons = (button("reorder", task.texts["CP-115"], about.request.id), *buttons)
         await task.notify(
             conn,
             send.sent_by,
-            "CP-192",
+            text_id,
             record=about.heading,
             supplier=about.name,
             buttons=buttons,
@@ -261,7 +209,9 @@ class PurchasesMail:
         if mail.sent or mail.sender in await store.people_emails(conn):
             await mail_records.add_event(conn, request.id, "gmail_sent", mail.id)
             return
-        if not _is_suppliers(mail.sender, about.supplier):
+        current = None if about.supplier is None else about.supplier.quote_email
+        address = await mail_records.address_of(conn, request.id, current)
+        if not thread_mail.is_suppliers(mail.sender, address):
             shown = 0 < len(mail.sender) <= _ADDRESS_CHARS
             writer = mail.sender if shown else task.texts["CP-525"]
             await self._tell_reply(task, conn, about, [("CP-193", {"writer": writer}, ())])
@@ -328,8 +278,8 @@ class PurchasesMail:
                 button("later", task.texts["CP-131"], request.id),
             )
         await mail_records.add_event(conn, request.id, "bounce", send.send_id)
-        known = "" if about.supplier is None else about.supplier.quote_email or ""
-        to = failed[0] if failed else known
+        current = None if about.supplier is None else about.supplier.quote_email
+        to = failed[0] if failed else await mail_records.address_of(conn, request.id, current)
         for profile_id in dict.fromkeys((send.sent_by, request.created_by)):
             await task.notify(
                 conn,

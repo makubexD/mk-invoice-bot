@@ -129,7 +129,7 @@ async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
         await ready(ctx, request, party, ())
         return
     busy = await mail_records.on_its_way(ctx.conn, request.id)
-    if busy or (stamped := await mail_records.stamp(ctx.conn, request.id)) is None:
+    if busy or (stamped := await mail_records.stamp(ctx.conn, request.id, party.quote_email)) is None:
         await ctx.reply("CP-191", record=f"{request.number} · {party.short_name}")
         return
     draft = await _compose(ctx, request, party)

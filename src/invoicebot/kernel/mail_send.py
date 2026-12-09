@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -35,7 +35,7 @@ _LEASE_MINUTES = 5
 
 _INSERT_SQL = """
     INSERT INTO k_mail_sends (rfc_message_id, module, record, sent_by, thread_id, mail, attempts, next_try_at)
-    VALUES (%s, %s, %s, %s, %s, %s, 1, now() + make_interval(mins => %s))
+    VALUES (%s, %s, %s, %s, %s, %s, 1, clock_timestamp() + make_interval(mins => %s))
     ON CONFLICT (module, record) WHERE state = 'sending' DO NOTHING
     RETURNING created_at
 """
@@ -142,6 +142,14 @@ async def is_sending(conn: AsyncConnection[Any], module: str, record: str) -> bo
     return await (await conn.execute(_SENDING_SQL, (module, record))).fetchone() is not None
 
 
+_FAILED_SQL = "SELECT 1 FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'failed'"
+
+
+async def has_failed(conn: AsyncConnection[Any], module: str, record: str) -> bool:
+    """Whether a mail of the module's record was given up."""
+    return await (await conn.execute(_FAILED_SQL, (module, record))).fetchone() is not None
+
+
 class MailSender:
     """The one way a module's mail leaves. Long-lived: the mailbox and each module's mail handler."""
 
@@ -170,27 +178,58 @@ class MailSender:
         Raises:
             ValueError: ``module`` has no mail handler, so its send could never be settled.
         """
+        async with task.transaction() as conn:
+            row = await self._insert(conn, module, record, draft, sent_by, creator)
+        if row is None:
+            return None
+        await self._attempt(task, row)
+        return row.send_id
+
+    async def queue(
+        self,
+        conn: AsyncConnection[Any],
+        module: str,
+        record: str,
+        draft: MailDraft,
+        sent_by: str,
+        creator: str,
+    ) -> Callable[[TaskContext], Awaitable[None]] | None:
+        """:meth:`send` with the send written in the caller's transaction (E-D390).
+
+        Returns the delivery to run after the commit, or None when one is already on its way. If it
+        never runs, the sweep sends the mail once the lease is over.
+
+        Raises:
+            ValueError: ``module`` has no mail handler.
+        """
+        row = await self._insert(conn, module, record, draft, sent_by, creator)
+        if row is None:
+            return None
+
+        async def deliver(task: TaskContext) -> None:
+            await self._attempt(task, row)
+
+        return deliver
+
+    async def _insert(
+        self,
+        conn: AsyncConnection[Any],
+        module: str,
+        record: str,
+        draft: MailDraft,
+        sent_by: str,
+        creator: str,
+    ) -> _Row | None:
         if module not in self._handlers:
             raise ValueError(f"{module} has no mail handler")
         send_id = uuid4().hex
-        async with task.transaction() as conn:
-            draft = await self._with_copy(conn, draft, creator)
-            stored = _stored(draft)
-            values = (
-                send_id,
-                module,
-                record,
-                sent_by,
-                draft.thread_id,
-                Jsonb(stored),
-                _LEASE_MINUTES,
-            )
-            inserted = await (await conn.execute(_INSERT_SQL, values)).fetchone()
+        draft = await self._with_copy(conn, draft, creator)
+        stored = _stored(draft)
+        values = (send_id, module, record, sent_by, draft.thread_id, Jsonb(stored), _LEASE_MINUTES)
+        inserted = await (await conn.execute(_INSERT_SQL, values)).fetchone()
         if inserted is None:
             return None
-        row = _Row(send_id, module, record, sent_by, None, draft.thread_id, 1, inserted[0], stored)
-        await self._attempt(task, row)
-        return send_id
+        return _Row(send_id, module, record, sent_by, None, draft.thread_id, 1, inserted[0], stored)
 
     async def sweep(self, tasks: Mapping[str, TaskContext]) -> None:
         """Try again every send whose lease ran out; ``tasks`` is each module's task context."""
