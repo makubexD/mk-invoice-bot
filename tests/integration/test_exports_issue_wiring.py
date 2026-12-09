@@ -151,7 +151,7 @@ async def test_the_environment_moved_leaves_an_unresolved_attempt_unanswerable(
 async def test_a_missing_secret_offers_nothing_and_tells_the_admin_once(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-E40: a secret the store lacks leaves issuing off and EM-099 names it; the module still runs."""
+    """R-E40: a missing secret leaves issuing off and EM-099 names it as Ajustes does; the module runs."""
     section = _section(("invoice",))
     held = tuple(name for name in _HELD if name != "sunat_sol_user")
     deps = _wired(tmp_path, section, held)
@@ -163,7 +163,8 @@ async def test_a_missing_secret_offers_nothing_and_tells_the_admin_once(
     await run_gate(chat, db_pool, "issue_off")
 
     [notice] = await sent(db_pool, "EM-099")
-    assert "sunat_sol_user" in notice.text
+    assert notice.text.endswith("Para emitir desde aquí falta:\nUsuario SOL\nEmítela en SOL.")
+    assert "sunat_sol_user" not in notice.text
     assert "synthetic" not in notice.text
     invoice = _one(await chat.press(f"emb_invoice_{operation_id}"), "EM-047")
     assert _titles(invoice) == ["Subir factura"]

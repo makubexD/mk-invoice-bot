@@ -140,6 +140,9 @@ HISTORY_ACTIONS = {
     "setting_restored": "AD-719",
     "join_approved": "AD-720",
     "join_rejected": "AD-721",
+    # Written by the kernel when a person uses an invite or a WhatsApp code (kernel.invites).
+    "invite_used": "AD-722",
+    "whatsapp_linked": "AD-723",
 }
 
 ADMIN_CATALOG = Catalog(
@@ -393,6 +396,8 @@ ADMIN_CATALOG = Catalog(
         "AD-719": "restauró un ajuste",
         "AD-720": "aprobó una solicitud",
         "AD-721": "rechazó una solicitud",
+        "AD-722": "usó una invitación",
+        "AD-723": "vinculó su WhatsApp",
         "AD-682": "{module}: apagado. Antes de encenderlo:\n{lines}",
         READY: "listo",
         "AD-610": "¿Qué módulo quieres ver?",

@@ -61,7 +61,8 @@ NAME = ids.NAME
 _MAIL_FILES_EVERY = timedelta(minutes=1)
 #: The text id of each series setting's name (E-D610).
 _SERIES_LABELS: dict[IssuingKind, str] = {"guide": "EM-556", "invoice": "EM-557", "credit_note": "EM-558"}
-#: The text id of the name of each read-only row: the issuer's secrets and the issuer itself (E-D610).
+#: The text id of the name of each read-only row: the issuer's secrets and the issuer itself (E-D610). EM-099
+#: names a missing one with the same words.
 _STATUS_LABELS = {
     "sunat_certificate": "EM-560",
     "sunat_certificate_password": "EM-561",  # nosec B105 - a secret name mapped to its label id, not a password
@@ -176,5 +177,5 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
 def _off_notice(roles: Roles, reasons: tuple[str, ...]) -> tuple[PeriodicTask, ...]:
     if not reasons:
         return ()
-    notice = issue_off.OffNotice(admins(roles.owner_profile, roles.admin_profiles), reasons)
+    notice = issue_off.OffNotice(admins(roles.owner_profile, roles.admin_profiles), reasons, _STATUS_LABELS)
     return (PeriodicTask("issue_off", issue_task.EVERY, notice.tell),)

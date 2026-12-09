@@ -10,6 +10,13 @@ What was already fixed, because it was clearly wrong and did not change the mean
 - Compras and Ventas wrote the end of a long list (" y 3 más") in code. It is now CP-540 and VE-537, so you can change
   it in "Mensajes", like the same text in Gastos and Estados de cuenta.
 - BZ-035 now ends with "inténtalo en un rato", so the person knows what to do.
+- "Historial" showed the bot's own words ("invite_used", "whatsapp_linked") when someone joined with an invitation
+  or linked a WhatsApp with a code. It now says "usó una invitación" (AD-722) and "vinculó su WhatsApp" (AD-723).
+- EM-099, the notice that issuing from the bot is off, named the missing secrets by the server's names
+  (`sunat_sol_user`). It now uses the names "Ajustes" › "Embarques" shows: "Certificado SUNAT", "Clave certificado",
+  "Usuario SOL", "Clave SOL", "Emisor real".
+- EM-092 ("SUNAT aceptó …") copied SUNAT's observations as they came, however long. It now lists at most ten, one
+  line of up to 200 characters each, like a rejection (EM-093); the receipt filed in Drive keeps them all.
 
 The checks that were run (common missing accents and ñ, ¿? and ¡! pairs, spacing) found nothing else to fix; there
 was no full spell check, since no Spanish dictionary was at hand. Every button title whose text the code names directly
@@ -115,3 +122,40 @@ and the ¿? pairs.
     in the code. The expense history lines "Por reembolsar a {persona}" and "Comprobante enviado por {persona}" stay
     as written by design (R-U13).
     - Question: should the three document names be editable in "Mensajes"?
+
+## Historial
+
+17. **What a line of "Historial" names.** A line shows what changed by the bot's own name for it: a setting as
+    `exports.load_hour`, the SUNAT switch as `sunat/lookups`, a module as `switch/bank` or `setup/…`, an area as
+    `compras`, the channel as `whatsapp` or `telegram` (in small letters, unlike "WhatsApp" everywhere else), and a
+    yes/no value as "sí"/"no", which are written in the code. A message is named by its code (AD-012), which is how
+    "Mensajes" finds it.
+    - Problem: the setting and module names are not the words of "Ajustes" and "Módulos".
+    - Question: should "Historial" show each setting and module by the name its screen uses (for example "Hora de
+      carga" instead of `exports.load_hour`)? It is a bigger change than a text: each module's settings must lend their
+      names to the history.
+
+## Embarques (emitir en SUNAT)
+
+18. **EM-099 when the server is not in production.** When the ERP file asks for `production` but the server is not
+    set to production, EM-099 lists "env: production". The other missing items now use the "Ajustes" names (see
+    above), but this one has no name in the chat.
+    - Proposed: a new text, "Servidor en modo producción", or "Pásale este mensaje a quien administra el servidor", as
+      in question 5.
+19. **The values sent to SUNAT and the missing values.** EM-090 ("Vas a emitir en SUNAT:") lists the values with
+    names written in the code: "Cliente:", "Identificación:", "Moneda:", "Total:", "Factura · serie", "Guía de
+    remisión · serie", "Nota de crédito · serie", "Anula:", "Motivo: Exportación · DAM", "Motivo: Anulación de la
+    operación". EM-099 names what is missing the same way: "Precio de la línea 2", "Unidad de la línea 2", "Origen:
+    dirección", "Origen: anexo", "Peso bruto", "Cajas", and the unit data names ("Placa", "Precinto aduana"…), which
+    stay fixed because the bot reads them back when they are pasted.
+    - Question: like question 10, should these be editable in "Mensajes", or stay as they are because they read like
+      the SUNAT document?
+
+## Alertas
+
+20. **BR-O06 and BR-O08.** "La tarea diaria «{task}» falló…" and "La tarea periódica «{task}» falló {n} veces
+    seguidas. Mira el registro del bot." go to the administrators. `{task}` is the bot's own name for the task, such as
+    `exports_issue_off`, and "the bot's log" is only on the server. These texts belong to capture, so
+    "Mensajes" cannot change them.
+    - Proposed: keep the name, since whoever runs the server needs it, and end with "Pásale este mensaje a quien
+      administra el servidor.", as in question 5.

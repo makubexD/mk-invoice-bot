@@ -1,8 +1,15 @@
 """R-A40: the history masks secrets and keeps its lines short."""
 
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import cast
+
 import pytest
 
+from invoicebot.kernel import invites
+from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.admin import history
+from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
 
 
 @pytest.mark.parametrize(
@@ -73,3 +80,18 @@ def test_pages_hold_whole_lines_within_the_budget() -> None:
     assert [len(page) for page in pages] == [2, 2, 2, 1]
     assert all(sum(len(x) + 1 for x in page) <= history.PAGE_CHARS for page in pages)
     assert history._pages([]) == [[]]
+
+
+@pytest.mark.parametrize(
+    ("action", "label"),
+    [(invites.INVITE_USED, "usó una invitación"), (invites.WHATSAPP_LINKED, "vinculó su WhatsApp")],
+)
+def test_the_kernel_changes_show_a_text_not_their_action(action: str, label: str) -> None:
+    """R-A40: the rows the kernel writes for the admin module read as a text, never as the action's id."""
+    ctx = cast(ModuleContext, SimpleNamespace(texts=ADMIN_CATALOG.entries, timezone="America/Lima"))
+    row = (datetime(2026, 12, 9, 15, 0, tzinfo=UTC), "p-1", action, "p-1", {"areas": ["ventas"]})
+
+    shown = history.line(ctx, row, {"p-1": "Ana Pérez"})
+
+    assert shown.startswith(f"09/12 10:00 · Ana Pérez · {label}\n")
+    assert action not in shown
