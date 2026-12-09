@@ -219,7 +219,7 @@ async def test_a_claim_that_lost_its_request_is_not_current(db_pool: Pool, tmp_p
     """R-Q56: the job sends only while its own claim holds on a draft."""
     _, _, request, _ = await asking(db_pool, tmp_path)
     async with db_pool.connection() as conn:
-        stamped = await mail_records.stamp(conn, request)
+        stamped = await mail_records.stamp(conn, request, "ventas@example.com")
         assert stamped is not None
         assert await mail_records.stamp_is_current(conn, request, stamped)
         await conn.execute("UPDATE purchases_requests SET state = 'cancelled' WHERE id = %s", (request,))

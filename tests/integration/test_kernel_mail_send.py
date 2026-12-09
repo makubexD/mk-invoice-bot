@@ -361,3 +361,22 @@ async def test_send_over_a_saved_draft_sends_once_or_fails(rig: Rig, gone: bool)
     assert [call[0] for call in handler.calls] == (["failed"] if gone else ["sent"])
     assert len(mail.sent) == (0 if gone else 1)
     assert not mail.drafts
+
+
+async def test_a_queued_send_goes_with_its_transaction(rig: Rig) -> None:
+    """E-D390: the row is the caller's to commit or roll back, one at a time, and leaves once."""
+    async with rig.pool.connection() as conn, conn.transaction(force_rollback=True):
+        assert await rig.sender.queue(conn, "sales", "C-1", DRAFT, SELLER, CREATOR) is not None
+    assert await rig.states() == []
+
+    async with rig.pool.connection() as conn:
+        deliver = await rig.sender.queue(conn, "sales", "C-1", DRAFT, SELLER, CREATOR)
+        assert await rig.sender.queue(conn, "sales", "C-1", DRAFT, SELLER, CREATOR) is None
+    assert deliver is not None
+    assert rig.mail.sent == []
+
+    await deliver(rig.task)
+    await rig.sweep()
+
+    assert rig.mail.sent == [DRAFT]
+    assert await rig.states() == ["sent"]
