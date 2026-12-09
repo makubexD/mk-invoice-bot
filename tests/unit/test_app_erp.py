@@ -162,6 +162,25 @@ async def test_the_menu_listing_keeps_expenses_on(cfg: Config, tmp_path: Path) -
     assert registry.by_name("expenses").periodic
 
 
+async def test_the_menu_registry_client_gets_the_configured_timeout(
+    cfg: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K17: the HTTP client the menu listing builds has a timeout from config, not httpx's default."""
+    timeouts: list[object] = []
+    real = httpx.AsyncClient
+
+    def make(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        timeouts.append(kwargs.get("timeout", "unset"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("invoicebot.cli.httpx.AsyncClient", make)
+    _write_erp(tmp_path, "expenses")
+
+    await cli._menu_registry(Settings(config_path=tmp_path / "config.yaml", data_dir=tmp_path), cfg, _PORT)
+
+    assert timeouts == [float(cfg.sunat.timeout_seconds)]
+
+
 async def test_late_tokens_serve_the_source_filled_in_after_the_build() -> None:
     """D135: the modules share the app's one token source, which is built after them."""
 
