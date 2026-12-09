@@ -106,7 +106,7 @@ async def _accounts(ctx: ModuleContext) -> bool:
     if not codes:
         return False
     await ctx.set_focus(screens.VIEW_STEP, {})
-    # The newest first: a list longer than one page shows the ones just added.
+    # shortcut: one page, the newest first; older ones show as these are removed.
     rows = tuple(Button(id=f"{_ACCOUNT}{code}", title=code) for code in codes[::-1][:PAGE_ROWS])
     await ctx.reply("AD-649", buttons=(*rows, module_fields.cancel(ctx, bank_api.NAME)))
     return True
@@ -118,11 +118,16 @@ async def _remove(ctx: ModuleContext, control: ModuleControl) -> bool:
         return False
     removal = _removal(ctx, ctx.focus.state)
     await lock_settings(ctx.conn)
+    stored = await stored_settings(ctx.conn)
+    if not any(row.key in removal.choices for row in stored):
+        return False  # gone since the question
     if await _refused(ctx, removal, control):  # another change may have come since the question
         return True
-    for key in (*removal.choices, *removal.ajustes):
+    gone = (*removal.choices, *removal.ajustes)
+    before = {row.key: row.value for row in stored if row.key in gone}
+    for key in before:
         await delete_setting(ctx.conn, key)
-    await ctx.audit("module_choice_removed", removal.choices[0], {})
+    await ctx.audit("module_choice_removed", removal.choices[0], {"before": before})
     await ctx.set_focus(screens.VIEW_STEP, {})
     restart = removal.restarts(control.would_be_off(await stored_settings(ctx.conn)))
     back = (module_fields.list_back(ctx, removal.module),)

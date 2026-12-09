@@ -163,16 +163,19 @@ async def _switch(ctx: ModuleContext, name: str, on: bool, control: ModuleContro
     module_fields.restart_after_commit(ctx, control)
 
 
+def _enabled(name: str, rows: list[StoredSetting], control: ModuleControl) -> bool:
+    erp = control.in_use(rows)
+    return erp is not None and name in erp.enabled
+
+
 async def _without_switch(
     ctx: ModuleContext, name: str, control: ModuleControl
 ) -> tuple[list[StoredSetting], bool, bool]:
     """The rows without ``name``'s switch, whether it is then enabled, and whether that is a change."""
     stored = await stored_settings(ctx.conn)
     kept = [row for row in stored if row.key != f"{SWITCH}{name}"]
-    before, after = (
-        (erp := control.in_use(rows)) is not None and name in erp.enabled for rows in (stored, kept)
-    )
-    return kept, after, before != after
+    after = _enabled(name, kept, control)
+    return kept, after, _enabled(name, stored, control) != after
 
 
 async def _ask_original(ctx: ModuleContext, name: str, control: ModuleControl) -> None:
@@ -180,12 +183,12 @@ async def _ask_original(ctx: ModuleContext, name: str, control: ModuleControl) -
     kept, on, changes = await _without_switch(ctx, name, control)
     if changes and await _refused(ctx, name, on, kept, control):
         return
-    await ctx.set_focus(_ORIGINAL_STEP, {"module": name})
+    await ctx.set_focus(_ORIGINAL_STEP, {"module": name, "on": on, "changes": changes})
     yes = f"{_ORIGINAL_DO}{name}"
     no = Button(id=f"{_CARD}{name}", title=ctx.texts["AD-113"])
     if not changes:
         buttons = (Button(id=yes, title=ctx.texts["AD-114"]), no)
-        await ctx.reply("AD-078", buttons=buttons, setting=_name(ctx, name))
+        await ctx.reply("AD-652", buttons=buttons, module=_name(ctx, name))
         return
     buttons = (Button(id=yes, title=ctx.texts[texts.CONFIRM]), no)
     await ctx.reply("AD-620" if on else "AD-621", buttons=buttons, module=_name(ctx, name))
@@ -195,14 +198,19 @@ async def _remove_switch(ctx: ModuleContext, name: str, control: ModuleControl) 
     """Delete the confirmed switch with its audit row; restart when the module changes."""
     await lock_settings(ctx.conn)
     kept, on, changes = await _without_switch(ctx, name, control)
+    shown = None if ctx.focus is None else ctx.focus.state
+    if shown != {"module": name, "on": on, "changes": changes}:  # not what the question said
+        await _ask_original(ctx, name, control)
+        return
     if changes and await _refused(ctx, name, on, kept, control):
         await ctx.set_focus(screens.VIEW_STEP, {})
         return
     await delete_setting(ctx.conn, f"{SWITCH}{name}")
-    await ctx.audit("module_choice_removed", f"{SWITCH}{name}", {})
+    # The removed switch said the opposite of the file when it changes something, else the same.
+    await ctx.audit("module_choice_removed", f"{SWITCH}{name}", {"before": on != changes})
     await ctx.set_focus(screens.VIEW_STEP, {})
     back = (screens.back(ctx, f"{_CARD}{name}"),)
-    await ctx.reply("AD-647" if changes else "AD-646", buttons=back, setting=_name(ctx, name))
+    await ctx.reply("AD-654" if changes else "AD-653", buttons=back, module=_name(ctx, name))
     if changes:
         module_fields.restart_after_commit(ctx, control)
 
@@ -216,7 +224,7 @@ async def _press_original(
         if not button.startswith(prefix) or name not in states:
             continue
         focus = ctx.focus
-        waiting = focus is not None and focus.step == _ORIGINAL_STEP and focus.state == {"module": name}
+        waiting = focus is not None and focus.step == _ORIGINAL_STEP and focus.state["module"] == name
         stored = any(row.key == f"{SWITCH}{name}" for row in await stored_settings(ctx.conn))
         if stored and (waiting or prefix == _ORIGINAL):
             act = _remove_switch if prefix == _ORIGINAL_DO else _ask_original

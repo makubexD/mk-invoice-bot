@@ -23,7 +23,7 @@ from invoicebot.kernel.storage import FileFacts
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.admin import texts_es
+from invoicebot.modules.admin import module_accounts, texts_es
 from invoicebot.queue.outbox import OutboxSender
 
 pytestmark = pytest.mark.usefixtures("empty_settings")
@@ -602,7 +602,7 @@ async def test_another_admin_only_looks(switching: Chat) -> None:
     [data] = await switching.press(card, "Datos")
 
     assert titles(card) == ["Datos", "Volver"]
-    assert data.rule_id == "AD-623"
+    assert data.rule_id == "AD-651"
     assert "Nueva cuenta" not in titles(data)
     [answer] = await switching.press(data, "Cuenta Google")
     assert answer.rule_id == "AD-156"
@@ -682,7 +682,7 @@ async def test_another_admin_cannot_type_an_answer(switching: Chat, db_pool: Poo
     assert await _stored(db_pool) == {}
 
 
-async def _choose_switch(chat: Chat, db_pool: Pool, module: str, on: bool = False) -> None:
+async def _choose_switch(db_pool: Pool, module: str, on: bool = False) -> None:
     """Store a switch as an earlier choice would."""
     async with db_pool.connection() as conn:
         row = StoredSetting(f"{SWITCH}{module}", on, OWNER, datetime.now(UTC))
@@ -692,7 +692,7 @@ async def _choose_switch(chat: Chat, db_pool: Pool, module: str, on: bool = Fals
 @_ASYNC
 @pytest.mark.parametrize(
     "case",
-    [(False, "AD-620", "Confirmar", "AD-647", 1), (True, "AD-078", "Sí, volver", "AD-646", 0)],
+    [(False, "AD-620", "Confirmar", "AD-654", 1), (True, "AD-652", "Sí, volver", "AD-653", 0)],
     ids=["changes", "same"],
 )
 async def test_original_removes_a_stored_switch(
@@ -700,7 +700,7 @@ async def test_original_removes_a_stored_switch(
 ) -> None:
     """R-A36: asked again, audited, and a restart only when the module changes."""
     on, rule_id, button, done, restarts = case
-    await _choose_switch(switching, db_pool, "sales", on)
+    await _choose_switch(db_pool, "sales", on)
 
     [question] = await switching.press(await _card_of(switching, "Ventas"), "Original")
     assert question.rule_id == rule_id
@@ -718,7 +718,7 @@ async def test_original_is_refused_while_the_module_would_not_start(
     switching: Chat, control: _Control, db_pool: Pool
 ) -> None:
     """R-A36: back to "on" is refused with the reason, and the choice stays."""
-    await _choose_switch(switching, db_pool, "sales")
+    await _choose_switch(db_pool, "sales")
     control.broken = {"sales": ModuleProblem("missing", ("mail.account",))}
 
     refusal, _why = await switching.press(await _card_of(switching, "Ventas"), "Original")
@@ -733,7 +733,7 @@ async def test_original_is_refused_while_another_module_needs_the_choice(
     switching: Chat, control: _Control, db_pool: Pool
 ) -> None:
     """R-A36: removing an "on" choice that a running module needs is refused."""
-    await _choose_switch(switching, db_pool, "receipts", on=True)
+    await _choose_switch(db_pool, "receipts", on=True)
     control.needs = {"catalog": "receipts"}
 
     [refusal] = await switching.press(await _card_of(switching, "Recibos"), "Original")
@@ -746,7 +746,7 @@ async def test_original_is_refused_while_another_module_needs_the_choice(
 async def test_original_of_a_switch_is_only_for_a_stored_choice(switching: Chat, db_pool: Pool) -> None:
     """R-A36: no button without a choice, and an old confirmation removes nothing."""
     assert "Original" not in titles(await _card_of(switching, "Ventas"))
-    await _choose_switch(switching, db_pool, "sales")
+    await _choose_switch(db_pool, "sales")
 
     await switching.send(button_id="ad_mod_orig_yes_sw_sales")
 
@@ -756,7 +756,7 @@ async def test_original_of_a_switch_is_only_for_a_stored_choice(switching: Chat,
 @_ASYNC
 async def test_another_admin_cannot_confirm_an_original(switching: Chat, db_pool: Pool) -> None:
     """R-A35, R-A36: the confirmation of an open "Original" is refused."""
-    await _choose_switch(switching, db_pool, "sales")
+    await _choose_switch(db_pool, "sales")
     [question] = await switching.press(await _card_of(switching, "Ventas"), "Original")
     _as_another_admin(switching)
 
@@ -764,6 +764,12 @@ async def test_another_admin_cannot_confirm_an_original(switching: Chat, db_pool
 
     assert answer.rule_id == "AD-156"
     assert await _stored(db_pool) == {"switch/sales": False}
+
+
+async def _change_in_ajustes(db_pool: Pool, key: str) -> None:
+    """Store an Ajustes change that would stay on top of a "Datos" value."""
+    async with db_pool.connection() as conn:
+        await save_setting(conn, StoredSetting(key, {"name": "Otra"}, OWNER, datetime.now(UTC)))
 
 
 async def _original_of(chat: Chat, module: str, label: str) -> OutboundMessage:
@@ -785,6 +791,7 @@ async def test_original_removes_a_stored_sheet_and_its_tab(
 ) -> None:
     """R-A36: asked again, both rows go and it is audited; no restart while the module is off."""
     await _choose_sheet(switching)
+    await _change_in_ajustes(db_pool, "receipts.sheet")
 
     question = await _original_of(switching, "Recibos", "Hoja de recibos")
     assert question.rule_id == "AD-078"
@@ -867,6 +874,7 @@ async def _added_accounts(chat: Chat) -> OutboundMessage:
 async def test_original_removes_an_added_account(switching: Chat, control: _Control, db_pool: Pool) -> None:
     """R-A36: the code is picked and asked again; the row goes and it is audited."""
     await _add_account(switching)
+    await _change_in_ajustes(db_pool, "bank.accounts.BCP-S")
 
     offered = await _added_accounts(switching)
     assert offered.rule_id == "AD-649"
@@ -919,3 +927,51 @@ async def test_another_admin_cannot_remove_an_account(switching: Chat, db_pool: 
     [data] = await switching.press(await _card_of(switching, "Estados de cuenta"), "Datos")
     assert "Original" not in titles(data)
     assert await _stored(db_pool) == {"setup/modules.bank.accounts.BCP-S": _ACCOUNT}
+
+
+@_ASYNC
+async def test_original_of_an_account_a_running_module_reads_restarts(
+    switching: Chat, control: _Control, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-A36: removing an account that a running module reads restarts the bot."""
+    await _add_account(switching)
+    # ``sales`` runs in this fixture: let it stand for a module that reads the accounts.
+    monkeypatch.setattr(module_accounts, "_READERS", ("bank", "sales"))
+    [question] = await switching.press(await _added_accounts(switching), "BCP-S")
+
+    [done] = await switching.press(question, "Sí, volver")
+    await switching.settle()
+
+    assert done.rule_id == "AD-647"
+    assert control.restarts == 1
+
+
+@_ASYNC
+async def test_original_is_checked_again_at_the_confirmation(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A36: what changed since the question refuses the removal."""
+    await _pick_account(switching, "Ventas", "Correo de la empresa")
+    question = await _original_of(switching, "Ventas", "Correo de la empresa")
+    control.needs_value = {"sales": "setup/mail.account"}
+
+    [refusal] = await switching.press(question, "Sí, volver")
+
+    assert refusal.rule_id == "AD-648"
+    assert await _stored(db_pool) == {"setup/mail.account": "owner"}
+
+
+@_ASYNC
+async def test_a_switch_original_that_now_means_something_else_is_asked_again(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A36: the confirmation does only what its question said."""
+    await _choose_switch(db_pool, "sales", on=True)
+    [question] = await switching.press(await _card_of(switching, "Ventas"), "Original")
+    await _choose_switch(db_pool, "sales", on=False)
+
+    [again] = await switching.press(question, "Sí, volver")
+
+    assert again.rule_id == "AD-620"
+    assert await _stored(db_pool) == {"switch/sales": False}
+    assert control.restarts == 0

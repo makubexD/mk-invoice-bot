@@ -169,7 +169,8 @@ async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) 
         if any(row.key.startswith(ADDED_ACCOUNT) for row in await stored_settings(ctx.conn)):
             rows = (*rows, Button(id=ADDED_ACCOUNTS, title=ctx.texts["AD-111"]))
     name = ctx.texts[texts.MODULE_TITLES[module]]
-    await ctx.reply("AD-623", buttons=(*rows, screens.back(ctx, f"{CARD_PREFIX}{module}")), module=name)
+    text_id = "AD-623" if ctx.role == "owner" else "AD-651"
+    await ctx.reply(text_id, buttons=(*rows, screens.back(ctx, f"{CARD_PREFIX}{module}")), module=name)
 
 
 async def _ask(ctx: ModuleContext, module: str, number: int, control: ModuleControl) -> None:
