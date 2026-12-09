@@ -43,10 +43,13 @@ async def test_the_document_goes_to_the_outbox_with_its_caption(
     task = task_context(db_pool, MODULE, _NOW)
     async with db_pool.connection() as conn:
         ctx = await task.message_context(conn, msg)
+        # The session database keeps other tests' outbox rows: read only the ones this test adds.
+        before = await (await conn.execute("SELECT coalesce(max(id), 0) FROM outbox")).fetchone()
+        assert before is not None
 
         await ctx.send_file(owner, "DM-001", document, who="Ana")
 
-        cur = await conn.execute("SELECT payload_json FROM outbox")
+        cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s", (before[0],))
         [(payload,)] = await cur.fetchall()
         await conn.rollback()
     assert payload["document"]["path"] == "/data/receipts/1.jpg"
