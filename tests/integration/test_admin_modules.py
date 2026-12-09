@@ -251,17 +251,35 @@ async def test_a_confirmed_switch_is_stored_audited_and_restarts(
 
 
 @_ASYNC
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("Recibos", "receipts", ModuleProblem("needs", ("expenses",)), "AD-616", "Gastos"),
+        (
+            "Gastos",
+            "expenses",
+            ModuleProblem("missing", ("modules.expenses.account",)),
+            "AD-613",
+            "modules.expenses.account",
+        ),
+    ],
+    ids=["needs-a-module", "missing-a-key"],
+)
 async def test_on_is_refused_while_the_module_would_not_start(
-    switching: Chat, control: _Control, db_pool: Pool
+    switching: Chat,
+    control: _Control,
+    db_pool: Pool,
+    case: tuple[str, str, ModuleProblem, str, str],
 ) -> None:
-    """R-A32: the refusal gives the reason; nothing changes."""
-    control.broken = {"receipts": ModuleProblem("needs", ("expenses",))}
+    """R-A32: the refusal gives the reason, by module or key name; nothing changes."""
+    name, module, problem, rule_id, named = case
+    control.broken = {module: problem}
 
-    refusal, why = await switching.press(await _card_of(switching, "Recibos"), "Encender")
+    refusal, why = await switching.press(await _card_of(switching, name), "Encender")
 
     assert refusal.rule_id == "AD-618"
-    assert why.rule_id == "AD-616"
-    assert "Gastos" in why.text
+    assert why.rule_id == rule_id
+    assert named in why.text
     assert await _stored(db_pool) == {}
     assert control.restarts == 0
 

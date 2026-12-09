@@ -1029,8 +1029,8 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
 
 People added in the bot send the company's receipts. A person with the area `recibos` sends a photo or PDF of a
 factura or boleta to the company's RUC, says whether they paid it and what for, and it becomes a claim. An admin
-approves it into an expense; one the sender paid is repaid from that expense, and the sender is told. Another buyer is refused. It is off until you
-turn it on.
+approves it into an expense; one the sender paid is repaid from that expense, and the sender is told. Another buyer is
+refused. It is off until you turn it on.
 
 - **Turn it on.** Turn `expenses` on first. Then "Módulos" → "Recibos" → "Encender". It has no settings of its own.
 - **Who may send.** Give "Recibos" in "Permisos", in an invite, or when you approve a request to join.
