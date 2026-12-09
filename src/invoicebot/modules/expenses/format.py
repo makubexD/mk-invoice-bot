@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
 
 from invoicebot.modules.expenses import names
 from invoicebot.modules.expenses.records import Expense, Payment
@@ -23,6 +24,17 @@ def cut(text: str, limit: int = _TITLE_MAX) -> str:
 
 #: Marks money that came back among the payments (R-Q16).
 _BACK = "−"
+
+
+def payment_state(
+    paid: Decimal, currency: str, invoice_total: Decimal | None, texts: Mapping[str, str]
+) -> str:
+    """Return what the payments amount to against the invoice (R-G14), in the catalog's words."""
+    if invoice_total is None:
+        return texts[PIECES["paid_sum"]].format(amount=names.money(paid, currency))
+    if paid < invoice_total:
+        return texts[PIECES["paid_part"]]
+    return texts[PIECES["paid_full" if paid == invoice_total else "paid_more"]]
 
 
 def payments_text(payments: Sequence[Payment], state: str, texts: Mapping[str, str]) -> str:
