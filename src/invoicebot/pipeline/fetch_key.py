@@ -51,6 +51,7 @@ from invoicebot.rules.messages_es import (
     BUTTON_VOID,
     KEY_BAD_PDF_LINE,
     KEY_BLOCKED_LINE,
+    KEY_DOWNLOADS_OFF_LINE,
     KEY_GAVE_UP_LINE,
     KEY_MAY_HAVE_BILLED_LINE,
     KEY_NOT_DOWNLOADABLE_LINE,
@@ -83,6 +84,7 @@ from invoicebot.sunat.port import (
     DocFile,
     DocKey,
     SunatBlocked,
+    SunatDownloadsOff,
     SunatInvalid,
     SunatNotDownloadable,
     SunatNotFound,
@@ -319,7 +321,10 @@ async def _end_with(pool: Pool, setup: KeyFetchSetup, invoice_id: int, err: Suna
         if isinstance(err, SunatNotFound | SunatInvalid):
             await _not_found(conn, invoice_id)
         elif isinstance(err, SunatNotDownloadable):
-            await final_failure(conn, invoice_id, KEY_NOT_DOWNLOADABLE_LINE)
+            off = isinstance(err, SunatDownloadsOff)
+            await final_failure(
+                conn, invoice_id, KEY_DOWNLOADS_OFF_LINE if off else KEY_NOT_DOWNLOADABLE_LINE
+            )
         elif isinstance(err, SunatBlocked):
             await final_failure(conn, invoice_id, KEY_BLOCKED_LINE)
             entry = (await load_flow_data(conn, invoice_id)).get(KEY_DATA)

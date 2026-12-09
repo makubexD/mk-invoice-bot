@@ -559,3 +559,29 @@ async def test_the_app_registers_fetch_key_and_settles_the_records_at_shutdown(
     assert FETCH_KEY_STEP in registered
     assert stored is not None
     assert stored[0] == 99
+
+
+async def test_the_app_starts_the_real_port_without_a_perunio_key(
+    runtime_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S4, E-D660: no key, no flow listing perunio: the app starts and intake refuses typed keys."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    document["sunat"]["port"] = "mk_sunat"
+    for flow in document["flows"].values():
+        flow["fetchers"] = [name for name in flow.get("fetchers", []) if name != "perunio"]
+    (runtime_dir / "config.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    built: list[Any] = []
+    intake_deps = invoicebot.app._intake_deps
+
+    def keep_intake(*args: Any, **kwargs: Any) -> Any:
+        built.append(intake_deps(*args, **kwargs))
+        return built[-1]
+
+    monkeypatch.setattr(invoicebot.app, "_intake_deps", keep_intake)
+    monkeypatch.setattr(invoicebot.app, "_background", _idle)
+    app = create_app(_no_ping, lifespan=lifespan)
+
+    async with app.router.lifespan_context(app):
+        [deps] = built
+
+    assert deps.intake.roles.key_downloads is False

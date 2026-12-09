@@ -209,7 +209,7 @@ from invoicebot.store.gaps import get_gap
 from invoicebot.store.retention import prune
 from invoicebot.sunat import token as sunat
 from invoicebot.sunat.credits import RecordingPort
-from invoicebot.sunat.factory import build_port
+from invoicebot.sunat.factory import build_port, key_downloads
 from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
 from invoicebot.sunat_origins import SUNAT_SOL
@@ -486,7 +486,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                 store,
             ),
         )
-        intake_deps = _intake_deps(pool, cfg, reset, None if erp is None else erp.front_door)
+        intake_deps = _intake_deps(
+            pool, cfg, reset, None if erp is None else erp.front_door, key_downloads=key_downloads(cfg, store)
+        )
         wirings, channel_problem = _build_channels(
             cfg,
             _channel_builders(settings.data_dir, erp),
@@ -1575,13 +1577,15 @@ async def _owner_today(pool: Pool, timezone: str) -> date:
         return await owner_today(conn, timezone)
 
 
-def _intake_deps(pool: Pool, cfg: Config, reset: Resetter, front_door: FrontDoor | None) -> IntakeDeps:
+def _intake_deps(
+    pool: Pool, cfg: Config, reset: Resetter, front_door: FrontDoor | None, *, key_downloads: bool
+) -> IntakeDeps:
     """Return the intake the channels share, with ``/reiniciar``'s reset in its roles (D229).
 
     ``front_door`` is the ERP front door, or None when no module is enabled (E-D001).
     """
     intake = intake_settings(cfg)
-    roles = replace(intake.roles, reset=reset)
+    roles = replace(intake.roles, reset=reset, key_downloads=key_downloads)
     return IntakeDeps(pool=pool, intake=replace(intake, roles=roles), front_door=front_door)
 
 

@@ -185,3 +185,12 @@ async def test_lookup_that_times_out_on_a_locked_table_leaves_the_callers_connec
                 assert await cur.fetchone() == (1,)
         finally:
             await locker.rollback()
+
+
+async def test_lookup_works_without_a_perunio_key(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-S16, E-D660: the padrón lookup needs no key."""
+    await _seed_row(db_pool)
+    await _seed_loaded_at(db_pool)
+    port = MkSunatPort(SecretStore({}).scoped(ADAPTER, set(SECRETS)), 20, 5, db_pool)
+
+    assert (await port.lookup_ruc(RUC)).razon_social == "CAJAS EJEMPLO S.A.C."
