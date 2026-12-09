@@ -21,7 +21,7 @@ from invoicebot.store.db import Pool
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 SELLER = "p-mail-seller"
-CREATOR = "p-mail-creator"
+OTHER = "p-mail-other"
 DRAFT = MailDraft(
     ("buyer@example.com",), "Hola", "Cotizacion", files=(MediaFile(b"\x00pdf", "application/pdf", "C.pdf"),)
 )
@@ -36,7 +36,7 @@ class Rig:
         self.sender = MailSender(self.mail, {"sales": self.handler})
 
     async def send(self, record: str = "C-1", draft: MailDraft = DRAFT) -> str | None:
-        return await self.sender.send(self.task, "sales", record, draft, SELLER, CREATOR)
+        return await self.sender.send(self.task, "sales", record, draft, SELLER)
 
     async def sweep(self, *, due: bool = True) -> None:
         if due:
@@ -57,6 +57,8 @@ async def rig(db_pool: Pool) -> AsyncIterator[Rig]:
     await clear_mail_tables(db_pool)
     yield Rig(db_pool)
     await clear_mail_tables(db_pool)
+    async with db_pool.connection() as conn:  # the people a test gave an e-mail to
+        await conn.execute("DELETE FROM k_people WHERE profile_id = ANY(%s)", ([SELLER, OTHER],))
 
 
 async def test_a_send_leaves_once_and_registers_its_thread(rig: Rig) -> None:
@@ -70,14 +72,14 @@ async def test_a_send_leaves_once_and_registers_its_thread(rig: Rig) -> None:
     assert await rig.execute("SELECT module, record FROM k_mail_threads") == [("sales", "C-1")]
 
 
-@pytest.mark.parametrize("email", ["creator@example.com", None])
-async def test_the_creator_is_in_copy_when_they_have_an_email(rig: Rig, email: str | None) -> None:
-    """R-Q14: the record's creator is in copy."""
+@pytest.mark.parametrize("email", ["seller@example.com", None])
+async def test_the_sender_is_in_copy_when_they_have_an_email(rig: Rig, email: str | None) -> None:
+    """R-Q14: the person who pressed send is in copy."""
     await rig.execute(
         "INSERT INTO k_people (profile_id, display_name, source, email, created_at) "
-        "VALUES (%s, 'Creator', 'config', %s, now()) "
+        "VALUES (%s, 'Seller', 'config', %s, now()) "
         "ON CONFLICT (profile_id) DO UPDATE SET email = EXCLUDED.email",
-        CREATOR,
+        SELLER,
         email,
     )
 
@@ -86,19 +88,52 @@ async def test_the_creator_is_in_copy_when_they_have_an_email(rig: Rig, email: s
     assert rig.mail.sent[0].cc == ((email,) if email else ())
 
 
-async def test_a_removed_creator_gets_no_more_copies(rig: Rig) -> None:
+async def test_someone_else_with_an_email_is_not_copied(rig: Rig) -> None:
+    """R-Q14: only the sender is copied; another person, such as the record's creator, is not."""
+    await rig.execute(
+        "INSERT INTO k_people (profile_id, display_name, source, email, created_at) "
+        "VALUES (%s, 'Other', 'config', 'other@example.com', now()), "
+        "(%s, 'Seller', 'config', 'seller@example.com', now()) "
+        "ON CONFLICT (profile_id) DO UPDATE SET email = EXCLUDED.email",
+        OTHER,
+        SELLER,
+    )
+
+    await rig.send()
+
+    assert rig.mail.sent[0].cc == ("seller@example.com",)
+
+
+@pytest.mark.parametrize("field", ["to", "cc"])
+async def test_a_sender_already_addressed_is_not_copied_twice(rig: Rig, field: str) -> None:
+    """R-Q14: an address already in To or CC is not added again, and never goes in BCC."""
+    await rig.execute(
+        "INSERT INTO k_people (profile_id, display_name, source, email, created_at) "
+        "VALUES (%s, 'Seller', 'config', 'seller@example.com', now()) "
+        "ON CONFLICT (profile_id) DO UPDATE SET email = EXCLUDED.email",
+        SELLER,
+    )
+    mine = ("Seller@Example.com",)
+    draft = replace(DRAFT, to=mine) if field == "to" else replace(DRAFT, cc=mine)
+
+    await rig.send(draft=draft)
+
+    sent = rig.mail.sent[0]
+    assert [a.lower() for a in sent.to + sent.cc].count("seller@example.com") == 1
+
+
+async def test_a_removed_sender_gets_no_more_copies(rig: Rig) -> None:
     """R-K34, E-D441: their e-mail stays on the row but is not copied."""
     await rig.execute(
         "INSERT INTO k_people (profile_id, display_name, source, email, active, created_at) "
-        "VALUES (%s, 'Creator', 'db', 'creator@example.com', false, now()) "
+        "VALUES (%s, 'Seller', 'db', 'seller@example.com', false, now()) "
         "ON CONFLICT (profile_id) DO UPDATE SET email = EXCLUDED.email, active = false",
-        CREATOR,
+        SELLER,
     )
 
     await rig.send()
 
     assert rig.mail.sent[0].cc == ()
-    await rig.execute("DELETE FROM k_people WHERE profile_id = %s", CREATOR)
 
 
 async def test_gmail_down_before_the_draft_is_retried_with_the_same_mail(rig: Rig) -> None:
@@ -340,7 +375,7 @@ async def test_a_drafted_send_is_not_dropped_for_an_older_one(rig: Rig) -> None:
 async def test_a_module_without_a_mail_handler_cannot_send(rig: Rig) -> None:
     """R-Q9: its row could never be settled, and would block the record."""
     with pytest.raises(ValueError, match="no mail handler"):
-        await rig.sender.send(rig.task, "other", "C-1", DRAFT, SELLER, CREATOR)
+        await rig.sender.send(rig.task, "other", "C-1", DRAFT, SELLER)
 
     assert (await rig.states(), rig.mail.sent) == ([], [])
 
@@ -355,7 +390,7 @@ async def test_send_over_a_saved_draft_sends_once_or_fails(rig: Rig, gone: bool)
         mail.drafts.clear()
 
     await MailSender(mail, {"sales": handler}).send(
-        sales_task(rig.pool, handler), "sales", "1:1", replace(draft, replaces=saved.id), "p", "p"
+        sales_task(rig.pool, handler), "sales", "1:1", replace(draft, replaces=saved.id), "p"
     )
 
     assert [call[0] for call in handler.calls] == (["failed"] if gone else ["sent"])
@@ -366,12 +401,12 @@ async def test_send_over_a_saved_draft_sends_once_or_fails(rig: Rig, gone: bool)
 async def test_a_queued_send_goes_with_its_transaction(rig: Rig) -> None:
     """E-D390: the row is the caller's to commit or roll back, one at a time, and leaves once."""
     async with rig.pool.connection() as conn, conn.transaction(force_rollback=True):
-        assert await rig.sender.queue(conn, "sales", "C-1", DRAFT, SELLER, CREATOR) is not None
+        assert await rig.sender.queue(conn, "sales", "C-1", DRAFT, SELLER) is not None
     assert await rig.states() == []
 
     async with rig.pool.connection() as conn:
-        deliver = await rig.sender.queue(conn, "sales", "C-1", DRAFT, SELLER, CREATOR)
-        assert await rig.sender.queue(conn, "sales", "C-1", DRAFT, SELLER, CREATOR) is None
+        deliver = await rig.sender.queue(conn, "sales", "C-1", DRAFT, SELLER)
+        assert await rig.sender.queue(conn, "sales", "C-1", DRAFT, SELLER) is None
     assert deliver is not None
     assert rig.mail.sent == []
 

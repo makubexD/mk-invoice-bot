@@ -201,7 +201,7 @@ async def _hand_over(task: TaskContext, seams: Seams, claim: _Claim, pdf: MediaF
         version = await records.current_version(conn, quote)
         await mail_records.set_ready(conn, quote, drive.valid_until(version, today), subject)
     mail = replace(draft, files=(pdf,), thread_id=saved.thread_id, replaces=saved.id)
-    await sender.send(task, ids.NAME, claim.record, mail, claim.by.actor, quote.created_by)
+    await sender.send(task, ids.NAME, claim.record, mail, claim.by.actor)
     return None
 
 

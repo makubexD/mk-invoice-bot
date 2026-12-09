@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import partial
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import store
 from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.files import MediaFile, kind_of
 from invoicebot.kernel.mail import MailDraft
@@ -134,7 +135,9 @@ async def _reply_now(ctx: ModuleContext, seams: Seams, arg: str) -> _Ready | Non
         await card(ctx, seams, operation.id)
         return None
     try:
-        addressed = await mail_out.addressed(seams.mail, thread_id, seams.company_address)
+        addressed = await mail_out.addressed(
+            seams.mail, thread_id, seams.company_address, await store.people_emails(ctx.conn)
+        )
     except StorageUnavailable:
         addressed = None
     if addressed is None:
@@ -248,7 +251,7 @@ async def _send_mail(
     # Every mail carrying the documents shares one record, so two of them never leave at once.
     kind = "documents" if ready.letter.documents else ready.kind
     record = mail_out.record_of(operation.id, kind, ready.letter.documents)
-    await sender.send(task, ids.NAME, record, draft, person, creator="")
+    await sender.send(task, ids.NAME, record, draft, person)
 
 
 async def _attachment(seams: Seams, filed: letters.Attached) -> MediaFile:

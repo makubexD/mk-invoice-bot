@@ -242,7 +242,7 @@ async def _send_notice(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, a
 
 
 async def _post(task: TaskContext, sender: MailSender, record: str, draft: MailDraft, person: str) -> None:
-    await sender.send(task, ids.NAME, record, draft, person, creator="")
+    await sender.send(task, ids.NAME, record, draft, person)
 
 
 @screen("told")
