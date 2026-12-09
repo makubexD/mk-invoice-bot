@@ -211,9 +211,9 @@ async def _use_cleanup_tools(clerk: Chat) -> None:
 
     categories = ("/catalogo", ">Categorías")
     hidden = await _walk(clerk, *categories, ">Ocultar", ">Insumos", ">Ocultar")
-    assert "Insumos" not in hidden.text
+    assert "Insumos (" not in hidden.text
     back = await _walk(clerk, *categories, ">Ocultas", ">Insumos (Alimentos…")
-    assert "Insumos" in back.text
+    assert "Insumos (" in back.text
 
     await _walk(clerk, *quinoa, ">Cambiar nombre", "Quinua perlada 500 g")
     renamed = ("/catalogo", ">Productos", ">Quinua perlada 500 g")
@@ -278,7 +278,24 @@ async def test_catalog_is_turned_on_used_loaded_and_a_merge_undone(db_pool: Pool
 
     async with db_pool.connection() as conn:
         cursor = await conn.execute(
-            "SELECT action FROM k_audit WHERE actor_profile_id = %s ORDER BY at, id", (CLERK,)
+            "SELECT action, detail::text FROM k_audit WHERE actor_profile_id = %s ORDER BY at, id", (CLERK,)
         )
-        actions = [row[0] for row in await cursor.fetchall()]
-    assert {"product_merged", "product_unmerged", "supplier_added"} <= set(actions)
+        rows = await cursor.fetchall()
+    assert [row[0] for row in rows] == [
+        "category_added",
+        "supplier_added",
+        "doubt_answered",
+        "product_merged",
+        "product_unmerged",
+        "hidden",
+        "shown",
+        "hidden",
+        "shown",
+        "product_renamed",
+        "alias_removed",
+        "product_added",
+        "contact_added",
+        "contact_edited",
+        "contact_removed",
+    ]
+    assert not any("999000111" in str(row[1]) for row in rows)  # a contact's phone is never audited
