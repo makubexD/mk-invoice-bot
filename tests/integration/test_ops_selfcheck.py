@@ -245,7 +245,7 @@ async def _claimed(pool: AsyncConnectionPool[AsyncConnection[Any]], key: str, ag
 
 
 async def test_a_daily_task_not_run_for_over_26_hours_alerts_once(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
 ) -> None:
     """BR-O09: a stale daily key alerts with its name and the hours; a fresh one and a rerun add nothing."""
     cfg = load_config(EXAMPLE)
@@ -254,6 +254,7 @@ async def test_a_daily_task_not_run_for_over_26_hours_alerts_once(
     watch = Watch(
         ("test.daily.old", "test.daily.fresh"), started=-DAILY_STALE_AFTER.total_seconds(), clock=lambda: 0.0
     )
+    caplog.set_level(logging.INFO, logger="invoicebot.ops.selfcheck")
 
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0, watch)
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0, watch)
@@ -261,6 +262,8 @@ async def test_a_daily_task_not_run_for_over_26_hours_alerts_once(
     (text,) = await _alert_texts(db_pool, RULE_DAILY_STALE)
     assert "«test.daily.old»" in text
     assert "26 h" in text
+    (record,) = caplog.records
+    assert (record.__dict__["rule_id"], record.__dict__["task"]) == (RULE_DAILY_STALE, "test.daily.old")
 
 
 async def test_a_daily_task_that_never_ran_alerts_only_after_a_day_of_uptime(
@@ -287,17 +290,20 @@ async def _padron_loaded(pool: AsyncConnectionPool[AsyncConnection[Any]], ago: t
 
 
 async def test_a_padron_loaded_over_9_days_ago_alerts_once(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
 ) -> None:
     """BR-O10: ten days old alerts with the days; a repeat check adds none."""
     cfg = load_config(EXAMPLE)
     await _padron_loaded(db_pool, timedelta(days=10))
+    caplog.set_level(logging.INFO, logger="invoicebot.ops.selfcheck")
 
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
 
     (text,) = await _alert_texts(db_pool, RULE_PADRON_STALE)
     assert "10 días" in text
+    (record,) = caplog.records
+    assert (record.__dict__["rule_id"], record.__dict__["age_days"]) == (RULE_PADRON_STALE, 10)
 
 
 async def test_a_recent_or_never_loaded_padron_does_not_alert(
