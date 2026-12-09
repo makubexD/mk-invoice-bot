@@ -86,7 +86,14 @@ async def file_one(task: TaskContext, seams: Seams) -> bool:
         await task.notify(
             conn, issue.approved_by, "EM-092", record=operation.number, doc=doc_of(issue), notes=notes + tail
         )
+        for text_id in _notices(issue):
+            await task.notify(conn, issue.approved_by, text_id, record=operation.number, doc=doc_of(issue))
         return True
+
+
+def _notices(issue: issues.Issue) -> list[str]:
+    """What else the acceptance tells: it was found after it was left (EM-553, R-E45)."""
+    return ["EM-553"] if issue.given_up_at is not None else []
 
 
 async def _record(

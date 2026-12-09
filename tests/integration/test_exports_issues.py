@@ -116,25 +116,35 @@ async def test_attempt_life_sent_ticket_answer_filed(conn: Conn) -> None:
 
 
 async def test_due_to_ask_claims_watched_attempts_once_per_interval(conn: Conn) -> None:
-    """R-E45: ticketed, unclear and fresh given-up attempts are asked; others and just-asked ones are not."""
+    """R-E45: a ticket and an attempt being given up are asked on every run; an unclear one and one
+    abandoned under 24 hours ago once per interval; an older one, one ended with EM-555 and a waiting one
+    never.
+    """
     ids = []
-    for quote_id in range(1, 5):
+    for quote_id in range(1, 8):
         ids.append((await _reserve(conn, await _operation(conn, quote_id))).id)
-    ticketed, unclear, stale, waiting = ids
+    ticketed, unclear, giving_up, watched, old, duplicate, waiting = ids
     await issues.ticket(conn, ticketed, "T-1")
     await conn.execute("UPDATE exports_issues SET state = 'unclear' WHERE id = %s", (unclear,))
+    await conn.execute("UPDATE exports_issues SET state = 'giving_up' WHERE id = %s", (giving_up,))
     await conn.execute(
-        "UPDATE exports_issues SET state = 'giving_up', given_up_at = now() - interval '25 hours' "
-        "WHERE id = %s",
-        (stale,),
+        "UPDATE exports_issues SET state = 'abandoned', given_up_at = now() - interval '23 hours' "
+        "WHERE id = ANY(%s)",
+        ([watched, duplicate],),
     )
+    await conn.execute(
+        "UPDATE exports_issues SET state = 'abandoned', given_up_at = now() - interval '25 hours' "
+        "WHERE id = %s",
+        (old,),
+    )
+    await conn.execute("UPDATE exports_issues SET duplicate = true WHERE id = %s", (duplicate,))
 
     first = await issues.due_to_ask(conn, timedelta(minutes=5))
     second = await issues.due_to_ask(conn, timedelta(minutes=5))
 
-    assert {issue.id for issue in first} == {ticketed, unclear}
-    assert waiting not in {issue.id for issue in first}
-    assert second == []
+    assert {issue.id for issue in first} == {ticketed, unclear, giving_up, watched}
+    assert {issue.id for issue in second} == {ticketed, giving_up}
+    assert not {old, duplicate, waiting} & {issue.id for issue in first}
 
 
 async def test_two_connections_taking_waiting_rows_never_get_the_same_one(

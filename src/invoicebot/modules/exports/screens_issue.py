@@ -262,8 +262,7 @@ async def _store(
         issue_codec.encode(document),
         ctx.person,
     )
-    detail = {"kind": draft.kind, "environment": environment, "series": issue.series, "number": issue.number}
-    await audit_change(ctx.conn, By(ctx.person, ctx.now), "issue", operation.number, detail)
+    await audit_change(ctx.conn, By(ctx.person, ctx.now), "issue", operation.number, issues.detail(issue))
     await ctx.reply("EM-091", record=operation.number, doc=_doc(issue))
 
 
@@ -294,3 +293,62 @@ async def _issue_now(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg
         await _show(ctx, seams, operation, draft)
         return
     await _store(ctx, seams, operation, draft, draft.document)
+
+
+#: The states EM-096 is sent in, so its buttons still count (R-E45).
+_WARNED = ("ticketed", "unclear", "absent")
+
+
+async def _warned(
+    ctx: ModuleContext, seams: Seams, arg: str
+) -> tuple[records.Operation, issues.Issue] | None:
+    """The attempt EM-096 names, locked, for an admin while that message's buttons count; else answer, None.
+
+    Only the attempt is locked, and not the operation: a sale cancelled meanwhile does not stop these taps.
+    """
+    if not arg.isdecimal() or not rights.allowed(ctx.areas, "issue"):
+        await home(ctx)
+        return None
+    issue = await issues.lock(ctx.conn, int(arg))
+    operation = None if issue is None else await records.get_operation(ctx.conn, issue.operation_id)
+    if issue is None or operation is None:
+        await home(ctx)
+        return None
+    if issue.state not in _WARNED or issue.warned_at is None:  # tapped already, or no EM-096 for this send
+        if issue.state in issues.UNRESOLVED:
+            await ctx.reply("EM-098", record=operation.number, doc=_doc(issue))
+        else:
+            await card(ctx, seams, operation.id)
+        return None
+    return operation, issue
+
+
+@screen("issueretry")
+async def _retry(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """EM-096's "Reintentar": the task sends the same stored XML with the same number (R-E45, E-D605).
+
+    Refused, with EM-096 again and only "La haré en SOL", while no issuer of the attempt's environment is on.
+    """
+    if (found := await _warned(ctx, seams, arg)) is None:
+        return
+    operation, issue = found
+    if seams.issuer_for(issue.environment) is None:
+        give_up = (button("issuesol", ctx.texts["EM-546"], issue.id),)
+        await ctx.reply("EM-096", record=operation.number, buttons=give_up, doc=_doc(issue))
+        return
+    await issues.retry(ctx.conn, issue.id)
+    detail = issues.detail(issue)
+    await audit_change(ctx.conn, By(ctx.person, ctx.now), "issue_retry", operation.number, detail)
+    await ctx.reply("EM-091", record=operation.number, doc=_doc(issue))
+
+
+@screen("issuesol")
+async def _give_up(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """EM-096's "La haré en SOL": only ``giving_up``; the task asks once more and tells the end (R-E45)."""
+    if (found := await _warned(ctx, seams, arg)) is None:
+        return
+    operation, issue = found
+    await issues.give_up(ctx.conn, issue.id)
+    detail = issues.detail(issue)
+    await audit_change(ctx.conn, By(ctx.person, ctx.now), "issue_giving_up", operation.number, detail)
+    await card(ctx, seams, operation.id)

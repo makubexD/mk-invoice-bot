@@ -36,6 +36,12 @@ class Seams:
     company_address: str = ""
     issuer: Issuer | None = None  # None until the host builds one (R-E40)
 
+    def issuer_for(self, environment: str) -> Issuer | None:
+        """The issuer when the switch issues in ``environment``; None when none of it is on (R-E45)."""
+        if self.issuer is None or self.settings.current.issuing.environment != environment:
+            return None
+        return self.issuer
+
 
 #: This module's buttons (``emb_<name>[_<arg>]``) and the typed answers its focus steps wait for.
 TABLE: kernel_screens.ScreenTable[Seams] = kernel_screens.ScreenTable(ids.PREFIX)
