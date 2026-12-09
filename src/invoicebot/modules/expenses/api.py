@@ -7,7 +7,7 @@ the database when a failure must leave nothing behind; the book sheet is synced 
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
@@ -17,6 +17,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.storage import Folders, SheetValues, StorageUnavailable
 from invoicebot.modules.expenses import (
     book,
@@ -24,6 +25,7 @@ from invoicebot.modules.expenses import (
     containers,
     drive,
     expenses,
+    mail_filing,
     names,
     queries,
     rights,
@@ -48,6 +50,7 @@ from invoicebot.modules.expenses.door import (
     standings,
     sync,
 )
+from invoicebot.modules.expenses.mail_filing import MailFiled
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.reading import typed_amount, typed_date
 from invoicebot.modules.expenses.records import (
@@ -76,6 +79,7 @@ __all__ = [
     "Expense",
     "ExpensesDenied",
     "ExpensesEnv",
+    "MailFiled",
     "NewIncome",
     "NewPayment",
     "Payment",
@@ -95,6 +99,7 @@ __all__ = [
     "env_from",
     "file_document",
     "file_extension",
+    "file_mail",
     "get_expense",
     "income_facts",
     "load_book",
@@ -345,6 +350,55 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     await changes.file_invoice(conn, expense.id, filed, actor=person, now=now)
     documents = await expenses.documents(conn, expense.id)
     return next(d for d in documents if d.kind == "invoice" and d.file_id == file_id)
+
+
+async def file_mail(  # noqa: PLR0913  # the same shape as file_document (R-G24)
+    conn: Conn,
+    areas: Collection[str],
+    env: ExpensesEnv,
+    *,
+    person: str,
+    expense_id: int,
+    files: Sequence[MediaFile],
+    as_invoice: bool,
+    now: datetime,
+) -> MailFiled:
+    """File a mail's files on the expense: the invoice when asked and readable, the rest as other documents.
+
+    The caller holds ``env.lock`` as for :func:`file_document`, and runs ``sync`` after the commit when an
+    invoice was filed.
+
+    Raises:
+        ExpensesDenied: this person may not change the expense.
+        StorageUnavailable: Drive could not save a file; roll back, and a retry saves each once.
+    """
+    await expenses.lock_for_naming(conn, expense_id)
+    expense = await _require_change(conn, areas, person, expense_id)
+    taken, skipped = mail_filing.accepted(files)
+    invoice = await mail_filing.invoice_in(conn, expense, taken, env.reader) if as_invoice else None
+    if invoice is not None:
+        taken.sort(key=lambda file: file.data != invoice.pdf)  # first, so its folder is not a pending one
+    saved: list[str] = []
+    for file in taken:
+        is_invoice = invoice is not None and not saved
+        document = await file_document(
+            conn,
+            areas,
+            env,
+            person=person,
+            expense_id=expense_id,
+            kind="invoice" if is_invoice else "other",
+            label=None if is_invoice else mail_filing.label(file),
+            data=file.data,
+            ext=file_extension(file.mime) or "",
+            mime=file.mime,
+            invoice=(invoice.kind, invoice.doc, invoice.total, invoice.currency)
+            if invoice is not None and is_invoice
+            else None,
+            now=now,
+        )
+        saved.append(document.file_name or "")
+    return MailFiled(tuple(saved), invoice is not None, skipped)
 
 
 async def add_note(conn: Conn, now: datetime, person: str, expense_id: int, note: str) -> str:
