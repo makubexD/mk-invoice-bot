@@ -137,7 +137,7 @@ async def _found(
         merged = candidates.merge(
             candidates.captured(delivered), [m.candidate for m in mail if m.received >= since]
         )
-        return [c for c in merged if not await _filed(conn, expense.party_id, c.doc)]
+        return [c for c in merged if not await changes.number_taken(conn, expense.party_id, c.doc)]
 
 
 async def _again(
@@ -251,14 +251,6 @@ async def decline(conn: Conn, expense: Expense, *, person: str, now: datetime) -
     await audit_change(conn, now, person, _DECLINED, expense.number, {})
 
 
-async def _filed(conn: Conn, party_id: int, doc: str) -> bool:
-    """Whether this vendor's number is already on an expense."""
-    cur = await conn.execute(
-        "SELECT 1 FROM expenses_expenses WHERE party_id = %s AND invoice_doc = %s LIMIT 1", (party_id, doc)
-    )
-    return await cur.fetchone() is not None
-
-
 async def _certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
     """Whether nobody needs to look: not mailed, paid in full, and no other expense waiting (E-D093)."""
     if candidate.mailed or candidate.total is None or candidate.currency is None:
@@ -300,7 +292,7 @@ async def file_candidate(
     async with env.lock:
         async with task.transaction() as conn:
             locked = await (await conn.execute(_LOCK_SQL, (expense_id,))).fetchone()
-            if locked is None or await _filed(conn, locked[0], candidate.doc):
+            if locked is None or await changes.number_taken(conn, locked[0], candidate.doc):
                 return False
             if only_if is not None and not await only_if(conn, expense_id, candidate):
                 return False

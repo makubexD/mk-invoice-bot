@@ -8,6 +8,7 @@ enabled:
   # - bank
   # - receipts  # needs expenses: approved receipts become expenses to reimburse
   # - results  # needs sales; only the owner sees /resultados
+  # - inbox  # needs the mail section; /correo, admin only; linking a mail also needs expenses
 
 # Minutes of inactivity before a person's module focus ends (1 to 1440).
 focus_timeout_minutes: 120

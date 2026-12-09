@@ -113,6 +113,23 @@ async def _of_message(files: Sequence[MediaFile], reader: FileReader | None, ruc
     return found
 
 
+async def first_pdf(
+    files: Sequence[MediaFile], reader: FileReader | None, *, ruc: str | None
+) -> Candidate | None:
+    """Return the first real PDF of ``files`` as an XML beside it describes it, or None.
+
+    With ``ruc``, an XML of another issuer is no description of it.
+    """
+    pdfs = [file for file in files if _is_pdf(file) and file.data.startswith(_PDF_MAGIC)]
+    if not pdfs:
+        return None
+    xmls = [await _read(reader, file) for file in files if file.mime == "application/xml"]
+    own = reading.doc_from_name(pdfs[0].name) or reading.doc_from_text((await _read(reader, pdfs[0])).text)
+    xml = _xml_of(None if own is None else own[1], xmls, only_pair=len(pdfs) == 1 and len(xmls) == 1)
+    issuer = ruc or (None if xml is None else xml.issuer)
+    return None if xml is None or issuer is None else _from_xml(pdfs[0], xml, issuer)
+
+
 def _xml_of(number: str | None, xmls: Sequence[FileText], *, only_pair: bool) -> FileText | None:
     """Return the XML of this PDF: the one with its number, or the only one beside a PDF with none."""
     for xml in xmls:

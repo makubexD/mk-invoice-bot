@@ -1,0 +1,189 @@
+"""``/correo``: the list, one mail, "Ya está visto" and the ignored addresses (R-I6 to R-I9)."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Iterable
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.expenses import api as expenses_api
+from invoicebot.modules.inbox import ids, records, shown, texts_es
+
+type Screen = Callable[[ModuleContext, InboundMessage, str], Awaitable[None]]
+
+PAGE = 5
+
+#: Button screens by the word after ``bz_``.
+SCREENS: dict[str, Screen] = {}
+
+
+def button(name: str, title: str, arg: object) -> Button:
+    """A ``bz_`` button; ``arg`` reaches the screen as text."""
+    return Button(id=f"{ids.PREFIX}{name}_{arg}", title=title)
+
+
+async def reply(ctx: ModuleContext, text_id: str, buttons: Iterable[Button] = (), **values: object) -> None:
+    """Answer under the "Correo" heading."""
+    await ctx.reply(text_id, record=ctx.texts[texts_es.TITLE], buttons=tuple(buttons), **values)
+
+
+def number(arg: str) -> int:
+    """The id or page in a button's argument; -1 for anything else."""
+    return int(arg) if arg.isdecimal() and len(arg) < 18 else -1
+
+
+def sender_of(ctx: ModuleContext, entry: records.Entry) -> str:
+    """The address, or what is said when there is none."""
+    return shown.address(entry.sender) or ctx.texts[texts_es.NO_SENDER]
+
+
+def warning(ctx: ModuleContext, entry: records.Entry) -> str:
+    """The line added when the mailbox does not vouch for the sender (R-I7)."""
+    return "" if entry.verified else f"\n{ctx.texts[texts_es.UNVERIFIED]}"
+
+
+def _when(ctx: ModuleContext, at: datetime) -> str:
+    return f"{at.astimezone(ZoneInfo(ctx.timezone)):%d/%m %H:%M}"
+
+
+async def listing(ctx: ModuleContext, page: int = 0) -> None:
+    """The pending mails, newest first, five to a page (R-I6)."""
+    await ctx.close_focus()
+    entries, total = await records.page(ctx.conn, max(page, 0) * PAGE, PAGE)
+    if not entries and page > 0:
+        await listing(ctx)
+        return
+    ignored = button("ignored", ctx.texts[texts_es.IGNORED], 0)
+    if not entries:
+        await reply(ctx, "BZ-011", [ignored])
+        return
+    lines = [
+        ctx.texts[texts_es.MAIL_LINE].format(
+            n=n,
+            sender=sender_of(ctx, entry),
+            subject=entry.subject or ctx.texts[texts_es.NO_SUBJECT],
+            when=_when(ctx, entry.received_at),
+        )
+        for n, entry in enumerate(entries, 1)
+    ]
+    buttons = [button("open", str(n), entry.id) for n, entry in enumerate(entries, 1)]
+    if (max(page, 0) + 1) * PAGE < total:
+        buttons.append(button("list", ctx.texts[texts_es.MORE], max(page, 0) + 1))
+    await reply(ctx, "BZ-010", [*buttons, ignored], count=total, lines="\n".join(lines))
+
+
+async def open_entry(ctx: ModuleContext, arg: str) -> records.Entry | None:
+    """The pending mail of a button, or say it is no longer there and return None."""
+    entry = await records.get_open(ctx.conn, number(arg))
+    if entry is None:
+        await reply(ctx, "BZ-042", [button("list", ctx.texts[texts_es.SEE], 0)])
+    return entry
+
+
+async def _link_buttons(ctx: ModuleContext, entry: records.Entry) -> list[Button]:
+    """Vincular, with the expense linked before from this thread or address first (R-I11)."""
+    if not entry.files or not ctx.module_on("expenses"):
+        return []
+    buttons = [button("link", ctx.texts[texts_es.LINK], entry.id)]
+    if (last := await records.last_link(ctx.conn, entry)) is None:
+        return buttons
+    expense_id, expense_number = last
+    expense = await expenses_api.get_expense(ctx.conn, ctx.areas, person=ctx.person, expense_id=expense_id)
+    if expense is None or expense.state == "cancelled":
+        return buttons
+    title = ctx.texts[texts_es.LINK_TO].format(number=expense_number)
+    return [button("pick", title, f"{entry.id}-{expense_id}"), *buttons]
+
+
+async def card_buttons(ctx: ModuleContext, entry: records.Entry) -> list[Button]:
+    """What can be done with a mail (R-I8 to R-I11)."""
+    buttons = [*await _link_buttons(ctx, entry), button("seen", ctx.texts[texts_es.SEEN], entry.id)]
+    if entry.sender:
+        buttons.append(button("ign", ctx.texts[texts_es.IGNORE], entry.id))
+    buttons.append(button("list", ctx.texts[texts_es.BACK], 0))
+    return buttons
+
+
+async def card(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+    """One mail, with a warning when the mailbox does not vouch for its sender (R-I7)."""
+    if (entry := await open_entry(ctx, arg)) is None:
+        return
+    await reply(
+        ctx,
+        "BZ-020",
+        await card_buttons(ctx, entry),
+        sender=sender_of(ctx, entry),
+        subject=entry.subject or ctx.texts[texts_es.NO_SUBJECT],
+        when=_when(ctx, entry.received_at),
+        text=entry.snippet or ctx.texts[texts_es.NO_TEXT],
+        files=entry.files or ctx.texts[texts_es.NO_FILES],
+        warning=warning(ctx, entry),
+    )
+
+
+async def _list(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+    await listing(ctx, number(arg))
+
+
+async def _seen(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+    if not await records.mark_seen(ctx.conn, number(arg), ctx.person):
+        await open_entry(ctx, arg)
+        return
+    await listing(ctx)
+
+
+async def _ask_ignore(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+    if (entry := await open_entry(ctx, arg)) is None or not entry.sender:
+        return
+    buttons = [
+        button("ignok", ctx.texts[texts_es.CONFIRM], entry.id),
+        button("open", ctx.texts[texts_es.CANCEL], entry.id),
+    ]
+    await reply(ctx, "BZ-040", buttons, sender=sender_of(ctx, entry))
+
+
+async def _ignore(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+    if (entry := await open_entry(ctx, arg)) is None or not entry.sender:
+        return
+    await records.ignore(ctx.conn, entry.sender, ctx.person, verified=entry.verified)
+    await ctx.audit("inbox_ignore", str(entry.id), {})
+    await listing(ctx)
+
+
+async def _ignored(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+    page = max(number(arg), 0)
+    rows, total = await records.ignored(ctx.conn, page * PAGE, PAGE)
+    back = button("list", ctx.texts[texts_es.BACK], 0)
+    if not rows:
+        await reply(ctx, "BZ-043", [back])
+        return
+    line = ctx.texts[texts_es.SENDER_LINE]
+    lines = [line.format(n=n, sender=shown.address(address)) for n, (_, address) in enumerate(rows, 1)]
+    buttons = [button("unign", str(n), row_id) for n, (row_id, _) in enumerate(rows, 1)]
+    if (page + 1) * PAGE < total:
+        buttons.append(button("ignored", ctx.texts[texts_es.MORE], page + 1))
+    await reply(ctx, "BZ-041", [*buttons, back], lines="\n".join(lines))
+
+
+async def _unignore(ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
+    address = await records.unignore(ctx.conn, number(arg))
+    if address is None:
+        await _ignored(ctx, msg, "0")
+        return
+    await ctx.audit("inbox_unignore", arg, {})
+    await reply(ctx, "BZ-044", [button("list", ctx.texts[texts_es.SEE], 0)], sender=shown.address(address))
+
+
+SCREENS.update(
+    {
+        "list": _list,
+        "open": card,
+        "seen": _seen,
+        "ign": _ask_ignore,
+        "ignok": _ignore,
+        "ignored": _ignored,
+        "unign": _unignore,
+    }
+)

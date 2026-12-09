@@ -304,6 +304,7 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-179 | Catálogo                                                                                                                                                                           |
 | AD-180 | Estados de cuenta                                                                                                                                                                  |
 | AD-181 | Resultados                                                                                                                                                                         |
+| AD-199 | Correo sin atender                                                                                                                                                                 |
 | AD-182 | Encender                                                                                                                                                                           |
 | AD-183 | Apagar                                                                                                                                                                             |
 | AD-184 | Datos                                                                                                                                                                              |

@@ -9,7 +9,7 @@ otherwise); this page says what each step needs. Settings are named, never their
 ## Where things stand (2026-12-08)
 
 - On: capture and `admin`.
-- Off: `receipts`, `catalog`, `bank`, `expenses`, `sales`, `results`, `exports`, `purchases`.
+- Off: `receipts`, `catalog`, `bank`, `expenses`, `sales`, `results`, `exports`, `purchases`, `inbox`.
 - Set: the bot's Telegram name and WhatsApp number (so invites work).
 - Unset: every `modules.*` section a module needs, `mail`, `operations_folder_id`, `notices.whatsapp_template`. Each
   step also names the secrets and `google.accounts` entries it needs.
@@ -276,6 +276,19 @@ out. Afterwards "Anular" the request and hide the test supplier ("Ocultar provee
 
 **Decide before turning on:** the warehouse's difference mail names the purchase order, not the supplier who sold the
 goods. Keep it?
+
+## 10. `inbox` (Correo)
+
+**Before:** the company mailbox (`mail`), as for `sales`. Linking a mail to an expense also needs `expenses`.
+
+**You provide:** nothing.
+
+**[/admin]** "Módulos" → "Correo sin atender" → "Encender".
+
+**First check:** send the company mailbox a mail from outside, then `/correo`. Only the admin sees it. Mail from
+before the module was on is not listed.
+
+**Know before:** only mail that no other module takes is listed; "Vincular" files its attachments into an expense.
 
 ## Optional: WhatsApp notices outside the 24-hour window
 
