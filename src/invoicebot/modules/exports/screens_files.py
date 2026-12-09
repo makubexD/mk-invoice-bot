@@ -6,6 +6,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.files import FileText, MediaFile, MediaRefused, MediaUnavailable
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.sale_folder import MAX_BYTES, XML_EXTENSIONS
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import drive, records, rights
@@ -32,8 +33,7 @@ KINDS = {
 #: A photo or a PDF; anything else is refused before it is read.
 _EXTENSIONS = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}
 #: An invoice may also be its XML (R-E24).
-_INVOICE_EXTENSIONS = _EXTENSIONS | {"application/xml": "xml", "text/xml": "xml"}
-MAX_BYTES = 10 * 1024 * 1024
+_INVOICE_EXTENSIONS = _EXTENSIONS | XML_EXTENSIONS
 # shortcut: the newest files only, so the message stays under P1's 1024 characters.
 _LISTED = 6
 #: Filed without being compared, so never read (E-D410).

@@ -163,6 +163,13 @@ SALES = Catalog(
         "VE-099": "{number} tiene además otras compras abiertas ({n}). Pide a quien compra que las revise.",
         "VE-178": "El packing list ya se envió: la proforma no cambia.",
         "VE-179": "❗ No se pudo entregar a {to}: {reason}. La cotización sigue Aceptada.",
+        "VE-180": "Factura o guía",
+        "VE-181": "Factura",
+        "VE-182": "Guía",
+        "VE-183": "¿Qué vas a guardar?",
+        "VE-184": "Envíame la {kind} en PDF o XML.",
+        "VE-185": "No pude guardar ese archivo. Envía un PDF o un XML de hasta 10 MB.",
+        "VE-186": "{name}, guardado en Drive: {link}",
         "VE-100": (
             "Pagado {total} completo. Aún no pude guardar {file} en Drive; "
             "lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"
@@ -381,6 +388,9 @@ SALES = Catalog(
                 "VE-175",
                 "VE-176",
                 "VE-177",
+                "VE-180",
+                "VE-181",
+                "VE-182",
                 "VE-530",
                 "VE-531",
                 "VE-532",
@@ -460,6 +470,8 @@ SALES = Catalog(
         "VE-091.n": ("cuántas caben", "30"),
         "VE-094.source": ("la cotización copiada", "COT-2027-0001"),
         "VE-523.name": ("nombre del archivo", "pedido.pdf"),
+        "VE-184.kind": ("documento", "Factura"),
+        "VE-186.name": ("nombre del archivo", "COT-2027-007_Factura.pdf"),
         "n": ("cuántas", "3"),
         "supplier": ("proveedor", "Bebidas Alfa"),
         "customer": ("cliente", "Cliente Uno SL"),

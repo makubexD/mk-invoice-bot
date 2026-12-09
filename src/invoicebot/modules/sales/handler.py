@@ -14,6 +14,7 @@ from invoicebot.modules.sales import (
     replies,  # noqa: F401  registers its screens
     requests,  # noqa: F401  registers its screens
     rights,
+    screens_attach,  # noqa: F401  registers its screens
     screens_cancel,  # noqa: F401  registers its screens
     screens_card,  # noqa: F401  registers its screens
     screens_lines,  # noqa: F401  registers its screens

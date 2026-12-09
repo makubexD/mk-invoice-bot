@@ -78,6 +78,15 @@ async def visible_quote(ctx: ModuleContext, arg: str) -> records.Quote | None:
     return quote if rights.allowed(visible, quote.created_by) else None
 
 
+async def attachable(ctx: ModuleContext, quote: records.Quote) -> bool:
+    """Whether "Factura o guía" is offered: an accepted sale without a shipment (R-Q79)."""
+    if quote.state != "accepted":
+        return False
+    sale = await records.sale(ctx.conn, quote.id)
+    # Only a shipment holds a quotation, and only a held one has an agreed version (R-E20).
+    return sale is not None and sale.agreed_version is None
+
+
 async def payable(ctx: ModuleContext, quote: records.Quote, *, fixing: int | None = None) -> bool:
     """Whether "Registrar pago" is offered: never a gate on the state but "Anulada" (R-Q35).
 
@@ -106,14 +115,14 @@ async def _open(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
     if quote.state == "lapsed":
         await _lapsed(ctx, quote)
         return
-    await _card(ctx, quote)
+    await show_card(ctx, quote)
 
 
 @screen("lapsed")
 async def _leave_lapsed(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Dejar vencida": nothing changes, and the card gives the rest of what fits it."""
     if (quote := await visible_quote(ctx, arg)) is not None:
-        await _card(ctx, quote)
+        await show_card(ctx, quote)
 
 
 async def _lapsed(ctx: ModuleContext, quote: records.Quote) -> None:
@@ -133,7 +142,8 @@ async def _lapsed(ctx: ModuleContext, quote: records.Quote) -> None:
     )
 
 
-async def _card(ctx: ModuleContext, quote: records.Quote) -> None:
+async def show_card(ctx: ModuleContext, quote: records.Quote) -> None:
+    """VE-051."""
     version = await records.current_version(ctx.conn, quote)
     until = await _until(ctx, quote)
     await ctx.close_focus()
@@ -165,6 +175,8 @@ async def _choices(ctx: ModuleContext, quote: records.Quote, version: records.Ve
         rows.append(button("newver", ctx.texts["VE-147"], quote.id))
     if await payable(ctx, quote):
         rows.append(button("pay", ctx.texts["VE-154"], quote.id))
+    if await attachable(ctx, quote):
+        rows.append(button("attach", ctx.texts["VE-180"], quote.id))
     rows.append(button("copy", ctx.texts["VE-153"], quote.id))
     if quote.state != "cancelled":
         rows.append(button("cancel", ctx.texts["VE-155"], quote.id))

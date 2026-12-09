@@ -11,12 +11,12 @@ from invoicebot.kernel.files import MediaFile, kind_of
 from invoicebot.kernel.mail import MailDraft
 from invoicebot.kernel.mail_send import MailSender
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.sale_folder import MAX_BYTES
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.exports import documents, ids, letters, mail_out, records, rights
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen, step
 from invoicebot.modules.exports.screens_card import card, may_change_versions
-from invoicebot.modules.exports.screens_files import MAX_BYTES
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.sales import api as sales_api
