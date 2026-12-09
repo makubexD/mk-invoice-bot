@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from hashlib import sha256
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.mail import MailDraft
@@ -32,10 +34,15 @@ class Proposed:
 
 
 async def hold(ctx: ModuleContext, thread: thread_mail.Thread, mail: Proposed) -> str:
-    """Keep ``mail`` for "Enviar"; returns the argument of its buttons."""
-    state = {"request": thread.request.id, "kind": mail.kind, "text": mail.text_id}
-    await ctx.set_focus(_READY, {**state, "values": dict(mail.values)})
-    return f"{thread.request.id}_{mail.kind}"
+    """Keep ``mail`` for "Enviar"; returns the argument of its buttons.
+
+    The argument names what the mail says, so an older button never sends a newer mail.
+    """
+    values = dict(mail.values)
+    said = json.dumps([mail.kind, mail.text_id, values], sort_keys=True)
+    arg = f"{thread.request.id}_{sha256(said.encode()).hexdigest()[:12]}"
+    await ctx.set_focus(_READY, {"arg": arg, "kind": mail.kind, "text": mail.text_id, "values": values})
+    return arg
 
 
 async def draft_of(ctx: ModuleContext, thread: thread_mail.Thread, mail: Proposed) -> MailDraft:
@@ -47,16 +54,16 @@ async def _held(
     ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
 ) -> tuple[thread_mail.Thread, Proposed] | None:
     """The proposed mail ``arg`` names with its thread; an old button shows the card."""
-    request_id, _, kind = arg.partition("_")
+    request_id = arg.partition("_")[0]
     request = await visible_request(ctx, request_id, lock=True)
     state = state_at(ctx, _READY)
     thread = None
     if request is not None and request.state != "cancelled":
         thread = await thread_mail.of(ctx, request)
-    if thread is None or state is None or (str(state["request"]), state["kind"]) != (request_id, kind):
+    if thread is None or state is None or state["arg"] != arg:
         await SCREENS["card"](ctx, seams, msg, request_id)
         return None
-    return thread, Proposed(kind, state["text"], state["values"])
+    return thread, Proposed(state["kind"], state["text"], state["values"])
 
 
 @screen("postmail")

@@ -268,7 +268,9 @@ class PurchasesMail:
             return
         names = [_base_name(name) for name in mail.attachment_names[:_NAMES_KEPT]]
         snippet = mail.snippet[:_SNIPPET_CHARS]
-        event_id = await mail_records.add_event(conn, request.id, "reply", mail.id, snippet, names)
+        event_id = await mail_records.add_reply(
+            conn, request.id, mail.id, snippet, names, verified=mail.verified
+        )
         files = [(i, name) for i, name in enumerate(names) if name.lower().endswith((".pdf", ".xml"))]
         said: list[_Said] = []
         for place, name in files[:_FILES_SHOWN]:

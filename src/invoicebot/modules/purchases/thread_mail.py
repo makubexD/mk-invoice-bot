@@ -20,7 +20,8 @@ REMINDER = "reminder"
 PAYMENT = "payment"
 DIFFERENCE = "difference"
 #: The send job's deadline, well inside :data:`mail_records.STALE`.
-_JOB_SECONDS = 60.0
+#: Above the kernel's own deadline for one delivery attempt.
+_JOB_SECONDS = 300.0
 
 
 @dataclass(frozen=True)

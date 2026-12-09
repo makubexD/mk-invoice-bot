@@ -28,6 +28,7 @@ from integration.test_purchases_prices import _rows
 from integration.test_purchases_send import asking
 from integration.test_purchases_supplier import _press
 from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.storage import StorageRefused
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -176,3 +177,47 @@ async def test_a_pdf_that_arrives_after_paying_is_filed(db_pool: Pool, tmp_path:
     await _tick(chat)
 
     assert await _rows(db_pool, _FILED) == [(1,)]
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("gone", ["cancelled expense", "file gone from Drive"])
+async def test_a_quotation_that_can_never_be_filed_is_given_up(
+    db_pool: Pool, tmp_path: Path, gone: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E-D381: it is marked at the first try, so the module's task does not look again."""
+    world = Paying(db_pool, tmp_path)
+    chat = world.chat()
+    request = await ordered(chat, db_pool)
+    await pay(chat, request, "5")
+    await _keep_pdf(db_pool, world.folders)
+    reads: list[str] = []
+
+    async def refuse(file_id: str, max_bytes: int) -> bytes:
+        reads.append(file_id)
+        raise StorageRefused("404")
+
+    monkeypatch.setattr(world.folders, "read_file", refuse)
+    if gone == "cancelled expense":
+        async with db_pool.connection() as conn:
+            await conn.execute("UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = now()")
+
+    await _tick(chat)
+    await _tick(chat)
+
+    assert len(reads) == (0 if gone == "cancelled expense" else 1)
+    assert await _rows(db_pool, _MARKED) == [(1,)]
+    assert await _rows(db_pool, _FILED) == [(0,)]
+
+
+async def test_an_unverified_replys_file_is_not_read_by_a_hand_made_button(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D379: the check is made again at the press, not only when the buttons are drawn."""
+    chat, _mail, _folders, button = await _answered_with_a_pdf(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_events SET verified = false WHERE kind = 'reply'")
+
+    await _price(chat, button)
+
+    assert await _rows(db_pool, _SAVED) != [("P-15.pdf", True)]
+    assert await _rows(db_pool, "SELECT count(*) FROM purchases_versions WHERE file_id IS NOT NULL") == [(0,)]

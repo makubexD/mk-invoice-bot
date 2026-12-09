@@ -106,3 +106,22 @@ async def test_pedir_cambio_for_a_changed_sale_mails_the_quantities(db_pool: Poo
     assert "99 ×" in asked[-1].text
     assert sent_before == 1
     assert "por favor cambiar el pedido: 99 ×" in mail.sent[-1].body
+
+
+async def test_an_older_enviar_never_sends_the_newer_change(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D376: two changes proposed; the first one's button shows the card and sends nothing."""
+    chat, mail, request, _ = await asked_and_priced(db_pool, tmp_path)
+    await chat.press(f"com_change_{request}")
+    first = await chat.send("entrega el viernes")
+    await chat.press(f"com_change_{request}")
+    second = await chat.send("entrega el lunes")
+
+    stale = await chat.press(_press(first, "Enviar"))
+
+    assert stale[-1].rule_id == "CP-169"
+    assert len(mail.sent) == 1
+    await chat.press(f"com_change_{request}")
+    third = await chat.send("entrega el lunes")
+    await chat.press(_press(second, "Enviar"))
+    assert _press(third, "Enviar") == _press(second, "Enviar")
+    assert [draft.body.splitlines()[0] for draft in mail.sent[1:]] == ["Hola, entrega el lunes"]

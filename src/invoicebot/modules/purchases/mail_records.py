@@ -40,8 +40,8 @@ _BOUNCED_SQL = """
     RETURNING id
 """
 _EVENT_SQL = """
-    INSERT INTO purchases_events (request_id, kind, message_id, snippet, attachments)
-    VALUES (%s, %s, %s, %s, %s)
+    INSERT INTO purchases_events (request_id, kind, message_id, snippet, attachments, verified)
+    VALUES (%s, %s, %s, %s, %s, %s)
     RETURNING id
 """
 _HAS_BOUNCE_SQL = "SELECT 1 FROM purchases_events WHERE kind = 'bounce' AND message_id = %s"
@@ -94,16 +94,26 @@ async def has_bounced(conn: AsyncConnection[Any], send_id: str) -> bool:
     return await (await conn.execute(_HAS_BOUNCE_SQL, (send_id,))).fetchone() is not None
 
 
-async def add_event(
+async def add_event(conn: AsyncConnection[Any], request_id: int, kind: str, message_id: str) -> int:
+    """Record one thing the mailbox said about the request and return its id."""
+    return await _insert(conn, (request_id, kind, message_id, None, Jsonb([]), False))
+
+
+async def add_reply(
     conn: AsyncConnection[Any],
     request_id: int,
-    kind: str,
     message_id: str,
-    snippet: str | None = None,
-    attachments: Sequence[str] = (),
+    snippet: str,
+    attachments: Sequence[str],
+    *,
+    verified: bool,
 ) -> int:
-    """Record one thing the mailbox said about the request and return its id."""
-    values = (request_id, kind, message_id, snippet, Jsonb(list(attachments)))
+    """Record a supplier's reply and whether the mailbox vouched for it; returns its id."""
+    values = (request_id, "reply", message_id, snippet, Jsonb(list(attachments)), verified)
+    return await _insert(conn, values)
+
+
+async def _insert(conn: AsyncConnection[Any], values: tuple[object, ...]) -> int:
     row = await (await conn.execute(_EVENT_SQL, values)).fetchone()
     if row is None:
         raise LookupError("the event was not written")
@@ -112,14 +122,14 @@ async def add_event(
 
 _FILE_SQL = """
     SELECT message_id, attachments->>%s::integer FROM purchases_events
-    WHERE id = %s AND request_id = %s AND kind = 'reply'
+    WHERE id = %s AND request_id = %s AND kind = 'reply' AND verified
 """
 
 
 async def reply_file(
     conn: AsyncConnection[Any], request_id: int, event_id: int, place: int
 ) -> tuple[str, str] | None:
-    """The mail and the name of one file of a reply, or None."""
+    """The mail and the name of one file of a reply the mailbox vouched for, or None (E-D379)."""
     row = await (await conn.execute(_FILE_SQL, (place, event_id, request_id))).fetchone()
     return None if row is None or not row[1] else (row[0], row[1])
 

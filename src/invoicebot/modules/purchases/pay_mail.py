@@ -42,7 +42,10 @@ def _held(ctx: ModuleContext, key: str) -> dict[str, Any] | None:
 
 @screen("paykeep")
 async def _keep(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    await ctx.close_focus()
+    """ "Solo guardar": drop the held proof; an old button leaves other work in progress alone."""
+    state = state_at(ctx, _STEP)
+    if state is not None and state["key"].partition("_")[0] == arg:
+        await ctx.close_focus()
     await SCREENS["card"](ctx, seams, msg, arg)
 
 

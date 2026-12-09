@@ -9,7 +9,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel import numbers
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import ids, records
@@ -71,7 +71,18 @@ async def file_in_expenses(task: TaskContext, seams: Seams) -> None:
 async def _file_in_expense(
     task: TaskContext, seams: Seams, env: expenses_api.ExpensesEnv, quote: records.UnfiledQuote
 ) -> None:
-    data = await seams.folders.read_file(quote.file_id, _MAX_BYTES)
+    async with task.transaction() as conn:
+        if (await expenses_api.shown(conn, quote.expense_id)).cancelled:
+            await records.set_quote_filed(conn, quote.version_id)
+            return
+    try:
+        data = await seams.folders.read_file(quote.file_id, _MAX_BYTES)
+    except StorageRefused as err:
+        # Deleted or closed on Drive: no retry brings it back.
+        logger.warning("a quotation cannot be filed", extra={"error_type": type(err).__name__})
+        async with task.transaction() as conn:
+            await records.set_quote_filed(conn, quote.version_id)
+        return
     async with env.lock, task.transaction() as conn:
         if (await expenses_api.shown(conn, quote.expense_id)).cancelled:
             return
