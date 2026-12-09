@@ -10,7 +10,7 @@ OLD_NAME = "mk-invoice-bot"
 #: History, not references: specs, archived and dated plans, and test data.
 _SKIPPED_PREFIXES = ("specs/", "docs/archive/", "tests/")
 #: The OneDrive backup folder (live dumps stay where they are) and the ops-repo placeholder.
-KEPT = frozenset({"config/example.yaml", "docs/runbook.md"})
+KEPT = frozenset({"config/example.yaml", "docs/manual/host.md"})
 
 
 def _tracked() -> list[str]:
