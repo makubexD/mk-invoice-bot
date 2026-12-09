@@ -1,7 +1,6 @@
-"""The one-off Bot API calls the owner's setup runs: sender ids and the webhook (D186).
+"""The one-off Bot API setup calls: sender ids, the webhook and the Menú (D186, D187).
 
-Functions take a ``TelegramClient`` and use its ``call``; nothing here is
-imported by the running bot.
+Functions take a ``TelegramClient`` and use its ``call``.
 """
 
 from __future__ import annotations
@@ -184,18 +183,35 @@ async def publish_menus(
     entries, since a database person has no capture entries; the caller decides what one with
     no module commands gets (R-K15, R-K21). The returned names are ``"default"`` first,
     then the profile ids that got a chat menu.
+
+    A refused chat does not stop the others; its ``TelegramError`` is raised once all were
+    tried, one worth trying again before one that is refused for good.
     """
     extras = extra or {}
     await set_commands(client, user_entries)
-    names = ["default"]
+    chats: list[tuple[str, int, list[tuple[str, str]]]] = []
     for profile_id, profile in profiles.items():
         own = extras.get(profile_id, [])
         if profile.telegram_user_id is None or not (profile.admin or own):
             continue
         base = admin_entries if profile.admin else user_entries
-        await set_commands(client, [*base, *own], chat_id=profile.telegram_user_id)
-        names.append(profile_id)
+        chats.append((profile_id, profile.telegram_user_id, [*base, *own]))
     for profile_id, telegram_id in (extra_people or {}).items():
-        await set_commands(client, extras.get(profile_id) or [], chat_id=telegram_id)
-        names.append(profile_id)
+        chats.append((profile_id, telegram_id, list(extras.get(profile_id) or [])))
+    names = ["default"]
+    refused: list[TelegramError] = []
+    for profile_id, chat_id, entries in chats:
+        try:
+            await set_commands(client, entries, chat_id=chat_id)
+        except TelegramError as error:
+            refused.append(error)
+        else:
+            names.append(profile_id)
+    if refused:
+        raise next((error for error in refused if not refused_for_good(error)), refused[0])
     return names
+
+
+def refused_for_good(error: TelegramError) -> bool:
+    """Whether trying the same call again cannot help: a 4xx other than "too many requests"."""
+    return 400 <= error.status < 500 and error.status != 429

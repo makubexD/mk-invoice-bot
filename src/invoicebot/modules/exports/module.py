@@ -83,7 +83,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         ValueError: ``modules.exports`` holds a bad value or an unknown key.
     """
     if "sales" not in erp.enabled:
-        raise ModuleOff("sales is not enabled")
+        raise ModuleOff("sales is not enabled", "needs", ("sales",))
     if deps is None or deps.folders is None or erp.operations_folder_id is None:
         raise ModuleOff("Drive is not wired")
     if deps.sheets is None:

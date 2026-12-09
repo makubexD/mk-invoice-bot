@@ -26,6 +26,7 @@ from psycopg.errors import UniqueViolation
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
+from invoicebot.kernel.module_control import ModuleControl
 from invoicebot.kernel.people import new_invite_code, normalize_whatsapp
 from invoicebot.kernel.registry import (
     AREA_TITLES,
@@ -39,6 +40,7 @@ from invoicebot.kernel.registry import (
 from invoicebot.modules.admin import (
     join,
     messages,
+    module_screens,
     notices,
     person_email,
     remove,
@@ -154,6 +156,18 @@ _COVERED_LIST = _PeopleList(COVERED_STEP, "AD-019", COVERED_PREFIX, COVERED_MORE
 _HOLDER_LIST = _PeopleList(HOLDER_STEP, "AD-020", HOLDER_PREFIX, HOLDER_MORE_BUTTON)
 
 
+def _section(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl | None) -> _Picked | None:
+    """The screen set with its own buttons that the pressed one belongs to, if any."""
+    button = msg.button_id or ""
+    if button.startswith(messages.PREFIX):
+        return messages.press
+    if button.startswith(module_screens.PREFIX):
+        return partial(module_screens.press, msg=msg, control=control)
+    if button.startswith(notices.PREFIX) and notices.available(ctx):
+        return notices.press
+    return None
+
+
 class AdminHandler:
     """Answers each admin message; it needs capture's roles to show and protect everyone's areas.
 
@@ -161,7 +175,8 @@ class AdminHandler:
     by WhatsApp only (E-D012). With ``whatsapp_number``, WhatsApp codes are answered as links
     (R-K27). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3) and
     ``bank_enabled`` the "Estados de cuenta" row after it (R-G29). "Avisos" follows them when a
-    module sends notices (R-Q6).
+    module sends notices (R-Q6). "Módulos" is always there (R-A30);
+    with ``control`` its cards switch a module on or off (R-A32).
     """
 
     def __init__(
@@ -172,12 +187,14 @@ class AdminHandler:
         whatsapp_number: str | None = None,
         catalog_enabled: bool = False,
         bank_enabled: bool = False,
+        control: ModuleControl | None = None,
     ) -> None:
         self._roles = roles
         self._bot_username = bot_username
         self._whatsapp_number = whatsapp_number
         self._catalog_enabled = catalog_enabled
         self._bank_enabled = bank_enabled
+        self._control = control
         self._screens: dict[str, _Screen] = {
             PEOPLE_BUTTON: self._people,
             PERMISSIONS_BUTTON: _permissions,
@@ -223,14 +240,11 @@ class AdminHandler:
         if button is None:
             await self._typed(ctx, msg)
             return
-        if button.startswith(messages.PREFIX):
-            await messages.press(ctx, button)
-            return
         if button.startswith(settings_change.PREFIX):
             await settings_change.press(ctx, button, msg)
             return
-        if button.startswith(notices.PREFIX) and notices.available(ctx):
-            await notices.press(ctx, button)
+        if (section := _section(ctx, msg, self._control)) is not None:
+            await section(ctx, button)
             return
         if (screen := self._screens.get(button)) is not None:
             await screen(ctx)
@@ -251,7 +265,8 @@ class AdminHandler:
         others = tuple(button for button in (catalog, statements, avisos) if button is not None)
         find = Button(id=messages.HOME, title=ctx.texts["AD-105"])
         adjust = settings_screens.settings_button(ctx)
-        found = (find,) if adjust is None else (find, adjust)
+        modules = module_screens.menu_button(ctx)
+        found = tuple(button for button in (find, adjust, modules) if button is not None)
         await ctx.reply("AD-001", buttons=(*screens, *found, *others, leave))
 
     async def _typed(self, ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -272,6 +287,8 @@ class AdminHandler:
             await messages.typed(ctx, text)
         elif step in settings_change.TEXT_STEPS:
             await settings_change.typed(ctx, text, msg)
+        elif step in module_screens.TEXT_STEPS and self._control is not None:
+            await module_screens.typed(ctx, text, msg, self._control)
         else:
             await self._menu(ctx)
 

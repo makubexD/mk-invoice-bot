@@ -1,0 +1,196 @@
+"""Admin → Módulos: whether each module is on, off or "con error", why, and its switch (R-A30, R-A32).
+
+``admin`` is not listed, since it is on whenever the screen is. A switch is asked twice, stored
+as a choice (E-D520) and applied by a restart after the commit.
+"""
+
+from collections.abc import Mapping
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.module_control import ModuleControl
+from invoicebot.kernel.module_setup import SWITCH
+from invoicebot.kernel.registry import ModuleContext, ModuleProblem, ModuleState, TaskContext
+from invoicebot.kernel.setting_store import StoredSetting, lock_settings, save_setting, stored_settings
+from invoicebot.modules.admin import module_accounts, module_fields
+from invoicebot.modules.admin import settings_screens as screens
+from invoicebot.modules.admin import texts_es as texts
+
+PREFIX = "ad_mod_"
+HOME = f"{PREFIX}home"
+_CARD = module_fields.CARD_PREFIX
+#: "Encender" or "Apagar" on a card, then its "Confirmar".
+_ASK = {f"{PREFIX}on_": True, f"{PREFIX}off_": False}
+_DO = {f"{PREFIX}yes_on_": True, f"{PREFIX}yes_off_": False}
+#: The switch waiting for "Confirmar", so an old button changes nothing.
+_CONFIRM_STEP = "mod_confirm"
+#: Any ``ad_`` id the handler does not know shows the admin menu.
+_TO_MENU = "ad_back"
+#: The steps of "Datos" where typed text is the answer.
+TEXT_STEPS = module_fields.TEXT_STEPS | module_accounts.TEXT_STEPS
+
+
+def menu_button(ctx: ModuleContext) -> Button:
+    """The "Módulos" row of the admin menu."""
+    return Button(id=HOME, title=ctx.texts[texts.MODULES])
+
+
+def _state_word(state: ModuleState) -> str:
+    return {"on": texts.MODULE_ON, "off": texts.MODULE_OFF}.get(str(state), texts.MODULE_ERROR)
+
+
+def _name(ctx: ModuleContext, module: str) -> str:
+    return ctx.texts[texts.MODULE_TITLES[module]] if module in texts.MODULE_TITLES else module
+
+
+async def _home(ctx: ModuleContext, states: Mapping[str, ModuleState]) -> None:
+    await ctx.set_focus(screens.VIEW_STEP, {})
+    rows = tuple(
+        Button(
+            id=f"{_CARD}{name}",
+            title=_name(ctx, name),
+            description=ctx.texts[_state_word(state)],
+        )
+        for name, state in states.items()
+    )
+    await ctx.reply("AD-610", buttons=(*rows, screens.back(ctx, _TO_MENU)))
+
+
+async def _why(ctx: ModuleContext, name: str, problem: ModuleProblem, buttons: tuple[Button, ...]) -> None:
+    """Say why ``name`` does not start, by key and module names, never a value."""
+    module = _name(ctx, name)
+    if problem.kind == "needs":
+        needed = ", ".join(_name(ctx, other) for other in problem.names)
+        await ctx.reply("AD-616", buttons=buttons, module=module, needed=needed)
+        return
+    text_id = {"missing": "AD-613", "unknown_key": "AD-614", "invalid": "AD-615"}.get(problem.kind)
+    if text_id is None:
+        await ctx.reply("AD-617", buttons=buttons, module=module)
+        return
+    await ctx.reply(text_id, buttons=buttons, module=module, keys=", ".join(problem.names))
+
+
+async def _card(ctx: ModuleContext, name: str, state: ModuleState, control: ModuleControl | None) -> None:
+    await ctx.set_focus(screens.VIEW_STEP, {})
+    buttons: tuple[Button, ...] = (screens.back(ctx, HOME),)
+    if control is not None:
+        word, label = ("on", texts.SWITCH_ON) if state == "off" else ("off", texts.SWITCH_OFF)
+        buttons = (Button(id=f"{PREFIX}{word}_{name}", title=ctx.texts[label]), *buttons)
+        if (data := module_fields.button(ctx, name)) is not None:
+            buttons = (data, *buttons)
+    if isinstance(state, str):
+        await ctx.reply("AD-611" if state == "on" else "AD-612", buttons=buttons, module=_name(ctx, name))
+        return
+    await _why(ctx, name, state, buttons)
+
+
+async def _refused(ctx: ModuleContext, name: str, on: bool, control: ModuleControl) -> bool:
+    """Say why the switch cannot be made, if it cannot.
+
+    On is refused while the module would not start, off while a running module would stop with it.
+    """
+    stored = await stored_settings(ctx.conn)
+    after = control.would_be_off(_with_switch(ctx, stored, name, on))
+    back = (screens.back(ctx, f"{_CARD}{name}"),)
+    if on:
+        if (problem := after.get(name)) is None:
+            return False
+        await ctx.reply("AD-618", module=_name(ctx, name))
+        await _why(ctx, name, problem, back)
+        return True
+    before = control.would_be_off(stored)
+    states = ctx.module_states()
+    stopping = [
+        other for other in after if other not in before and other != name and states.get(other) == "on"
+    ]
+    if not stopping:
+        return False
+    needed = ", ".join(_name(ctx, other) for other in stopping)
+    await ctx.reply("AD-619", buttons=back, module=_name(ctx, name), needed=needed)
+    return True
+
+
+def _switch_row(ctx: ModuleContext, name: str, on: bool) -> StoredSetting:
+    return StoredSetting(f"{SWITCH}{name}", on, ctx.person, ctx.now)
+
+
+def _with_switch(ctx: ModuleContext, stored: list[StoredSetting], name: str, on: bool) -> list[StoredSetting]:
+    row = _switch_row(ctx, name, on)
+    return [*(kept for kept in stored if kept.key != row.key), row]
+
+
+async def _ask(ctx: ModuleContext, name: str, on: bool, control: ModuleControl) -> None:
+    await ctx.set_focus(screens.VIEW_STEP, {})
+    if await _refused(ctx, name, on, control):
+        return
+    await ctx.set_focus(_CONFIRM_STEP, {"module": name, "on": on})
+    word = "on" if on else "off"
+    yes = Button(id=f"{PREFIX}yes_{word}_{name}", title=ctx.texts[texts.CONFIRM])
+    no = Button(id=f"{_CARD}{name}", title=ctx.texts["AD-113"])
+    await ctx.reply("AD-620" if on else "AD-621", buttons=(yes, no), module=_name(ctx, name))
+
+
+async def _switch(ctx: ModuleContext, name: str, on: bool, control: ModuleControl) -> None:
+    """Store the confirmed switch with its audit row, and restart once it is committed."""
+    await lock_settings(ctx.conn)
+    if await _refused(ctx, name, on, control):  # another change may have come since the question
+        await ctx.set_focus(screens.VIEW_STEP, {})
+        return
+    row = _switch_row(ctx, name, on)
+    await save_setting(ctx.conn, row)
+    await ctx.audit("module_switched", row.key, {"on": on})
+    await ctx.set_focus(screens.VIEW_STEP, {})
+    await ctx.reply("AD-622", module=_name(ctx, name))
+
+    async def restart(_task: TaskContext) -> None:
+        control.restart()
+
+    ctx.after_commit(restart)
+
+
+def _picked(button: str, prefixes: Mapping[str, bool]) -> tuple[str, bool] | None:
+    return next(((button.removeprefix(p), on) for p, on in prefixes.items() if button.startswith(p)), None)
+
+
+def _is_waiting(ctx: ModuleContext, name: str, on: bool) -> bool:
+    focus = ctx.focus
+    return focus is not None and focus.step == _CONFIRM_STEP and focus.state == {"module": name, "on": on}
+
+
+async def typed(ctx: ModuleContext, text: str, msg: InboundMessage, control: ModuleControl) -> None:
+    """Give typed text to the question that asked for it."""
+    if ctx.focus is not None and ctx.focus.step in module_accounts.TEXT_STEPS:
+        await module_accounts.typed(ctx, text, control)
+        return
+    await module_fields.typed(ctx, text, msg, control)
+
+
+async def press(
+    ctx: ModuleContext, button: str, msg: InboundMessage, control: ModuleControl | None = None
+) -> None:
+    """Answer a Módulos button; one that names no module shows the list.
+
+    A switch and "Datos" need ``control``: without it the screens only show.
+    """
+    is_data = button.startswith(module_fields.PREFIX)
+    if control is not None and is_data and await module_fields.press(ctx, msg, control):
+        return
+    is_account = button.startswith(module_accounts.PREFIX)
+    if control is not None and is_account and await module_accounts.press(ctx, msg, control):
+        return
+    states = {n: s for n, s in ctx.module_states().items() if n in texts.MODULE_TITLES}
+    if control is not None:
+        for prefixes, act in ((_DO, _switch), (_ASK, _ask)):
+            if (picked := _picked(button, prefixes)) is None or picked[0] not in states:
+                continue
+            # An old card can offer what the module already is: that would restart for nothing.
+            current = picked[1] == (states[picked[0]] == "off")
+            if current if act is _ask else _is_waiting(ctx, *picked):
+                await act(ctx, *picked, control)
+            else:
+                await _card(ctx, picked[0], states[picked[0]], control)
+            return
+    name = button.removeprefix(_CARD)
+    if button.startswith(_CARD) and name in states:
+        await _card(ctx, name, states[name], control)
+    else:
+        await _home(ctx, states)

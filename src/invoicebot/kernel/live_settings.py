@@ -15,6 +15,7 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel
 
 from invoicebot.channels.base import Attachment, ChannelName
+from invoicebot.kernel.module_setup import is_choice
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.storage import FileFacts
 
@@ -366,7 +367,11 @@ class LiveSettings:
 
     def load(self, rows: Sequence[StoredSetting]) -> list[str]:
         """Use ``rows``; return the keys not in use: refused by a model or declared by no module."""
-        skipped = [row.key for row in rows if not any(section.reads(row.key) for section in self._all)]
+        skipped = [
+            row.key
+            for row in rows
+            if not is_choice(row.key) and not any(section.reads(row.key) for section in self._all)
+        ]
         for section in self._all:
             skipped += section.load(rows)
         return skipped

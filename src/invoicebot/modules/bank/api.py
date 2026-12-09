@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.access import Roles
@@ -26,7 +26,7 @@ from invoicebot.kernel.live_settings import (
     Setting,
     TimeKind,
 )
-from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module
+from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module, ModuleOff
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import ids, intake, store
@@ -34,7 +34,7 @@ from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
 from invoicebot.modules.bank.handler import BankHandler
 from invoicebot.modules.bank.names import month_name
 from invoicebot.modules.bank.reminder import reminder_task
-from invoicebot.modules.bank.settings import BankSettings
+from invoicebot.modules.bank.settings import BankAccount, BankSettings
 from invoicebot.modules.bank.texts_es import BANK, STATEMENTS
 
 __all__ = [
@@ -44,6 +44,8 @@ __all__ = [
     "AccountFacts",
     "BankLine",
     "BookTotals",
+    "account_value_fits",
+    "accounts_fit",
     "build",
     "host_accounts",
     "month_lines",
@@ -75,6 +77,25 @@ def host_accounts(erp: ErpConfig) -> Sequence[Any]:  # the host file's YAML
     return accounts
 
 
+def account_value_fits(field: str, value: str) -> bool:
+    """Whether one account's model takes ``value`` for ``field``, the other fields aside."""
+    try:
+        BankAccount.model_validate({field: value})
+    except ValidationError as err:
+        return all(error["loc"][:1] != (field,) for error in err.errors())
+    return True
+
+
+def accounts_fit(accounts: Sequence[Mapping[str, Any]]) -> bool:  # YAML
+    """Whether these accounts are valid together, as the bank's model checks them (R-G30)."""
+    try:
+        # Any folder: only the accounts are asked about here.
+        BankSettings.model_validate({"statements_folder_id": "-", "accounts": list(accounts)})
+    except ValidationError:
+        return False
+    return True
+
+
 def open_statements(areas: frozenset[str]) -> Button | None:
     """The "Estados de cuenta" button for a holder of ``admin``, else None (R-G29)."""
     return Button(id=OPEN_BUTTON_ID, title=STATEMENTS) if ids.AREA in areas else None
@@ -99,8 +120,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     Raises:
         ValueError: a seam the module needs is not wired, or ``modules.bank`` is missing or bad.
     """
+    BankSettings.from_erp(erp)  # a bad section is named before what the server lacks
     if deps is None or deps.folders is None or deps.pdf_unlocker is None or deps.media is None:
-        raise ValueError("bank needs Drive folders, the PDF unlocker and the media seam")
+        raise ModuleOff("bank needs Drive folders, the PDF unlocker and the media seam")
     items = (
         Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look)),
         Setting("bank.reminder_day", SCHEDULES, "BA-013", DayKind()),

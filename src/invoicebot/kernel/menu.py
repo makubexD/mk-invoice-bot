@@ -13,7 +13,7 @@ from invoicebot.channels.base import SenderRole
 from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import RECEIPTS_AREA, Registry
-from invoicebot.kernel.store import db_now, granted_areas
+from invoicebot.kernel.store import db_now, db_people, granted_areas
 from invoicebot.kernel.texts_es import AYUDA_MENU_DESCRIPTION
 from invoicebot.pipeline.commands import menu_entries
 
@@ -90,6 +90,27 @@ async def menu_extras(
         if entries := module_entries(registry, areas):
             extras[profile_id] = entries
     return extras
+
+
+async def module_menus(
+    conn: AsyncConnection[Any], registry: Registry, roles: Roles, profile_ids: Iterable[str]
+) -> tuple[dict[str, list[tuple[str, str]]], dict[str, int]]:
+    """Return each person's Menú entries beyond capture's, and the database people's Telegram ids.
+
+    Those are a profile's ERP module entries (R-K11). Database people count as senders, and each
+    one gets a list that is never empty: ``ayuda`` when it has no module commands (R-K15). Only reads.
+    """
+    now = await db_now(conn)
+    people = await db_people(conn)
+    by_role: dict[str, SenderRole] = {profile_id: roles.of(profile_id) for profile_id in profile_ids}
+    by_role.update({person.profile_id: "sender" for person in people})
+    extras = await menu_extras(conn, registry, by_role, now)
+    for person in people:
+        areas = await granted_areas(conn, person.profile_id, now)
+        entries = with_receipt_entries(registry, areas, extras.get(person.profile_id, []))
+        extras[person.profile_id] = db_person_menu(entries, registry.texts)
+    telegram_ids = {p.profile_id: p.telegram_user_id for p in people if p.telegram_user_id is not None}
+    return extras, telegram_ids
 
 
 @dataclass(frozen=True)

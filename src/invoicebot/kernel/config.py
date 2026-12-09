@@ -7,11 +7,15 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints, ValidationError
 
 from invoicebot.config.models import GOOGLE_DRIVE_ROOT_ID, GOOGLE_ID_PATTERN
 
 ERP_CONFIG_FILE = "erp.yaml"
+#: The modules whose Drive account is the expenses one (E-D120, E-D269).
+DRIVE_ACCOUNT_USERS = ("bank", "sales", "purchases", "exports")
+#: The keys a bad value of costs only itself, with the sections of ``modules`` (R-K17).
+_DROPPABLE = ("telegram_bot_username", "whatsapp_bot_number", "mail", "operations_folder_id", "notices")
 
 #: A spreadsheet id, as the Google adapters accept it: a pasted link or a placeholder is not one.
 GoogleId = Annotated[str, StringConstraints(pattern=GOOGLE_ID_PATTERN.pattern)]
@@ -85,6 +89,18 @@ class ErpConfig(BaseModel):
     #: The Drive folder that holds one folder per quotation and purchase (R-Q2, R-Q22).
     operations_folder_id: FolderId | None = None
     notices: NoticesConfig = Field(default_factory=NoticesConfig)
+    _rejected: tuple[str, ...] = PrivateAttr(default=())
+
+    @property
+    def rejected(self) -> tuple[str, ...]:
+        """The keys of the file that were left out for a bad value: ``mail``, ``modules.bank``."""
+        return self._rejected
+
+    @property
+    def drive_account(self) -> str | None:
+        """The ERP's Drive account, ``modules.expenses.account``; None when it is not set."""
+        account = self.modules.get("expenses", {}).get("account")
+        return account if isinstance(account, str) and account else None
 
 
 def read_erp_config(path: Path) -> ErpConfig:
@@ -93,8 +109,7 @@ def read_erp_config(path: Path) -> ErpConfig:
     Raises:
         pydantic.ValidationError: the file does not match ``ErpConfig``.
     """
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return ErpConfig.model_validate({} if document is None else document)
+    return ErpConfig.model_validate(_document(path))
 
 
 def load_erp_config(config_dir: Path) -> ErpConfig:
@@ -103,3 +118,56 @@ def load_erp_config(config_dir: Path) -> ErpConfig:
     if not path.exists():
         return ErpConfig()
     return read_erp_config(path)
+
+
+def load_usable_erp_config(config_dir: Path) -> ErpConfig:
+    """As :func:`load_erp_config`, leaving out only the key a bad value is in (R-K17).
+
+    ``rejected`` then names what was left out.
+
+    Raises:
+        pydantic.ValidationError: the file is wrong in a way no one key answers.
+    """
+    path = config_dir / ERP_CONFIG_FILE
+    if not path.exists():
+        return ErpConfig()
+    return usable_erp_config(path)
+
+
+def usable_erp_config(path: Path) -> ErpConfig:
+    """:func:`load_usable_erp_config` for the file at ``path``."""
+    document = _document(path)
+    try:
+        return ErpConfig.model_validate(document)
+    except ValidationError as err:
+        bad = _droppable(err)
+        if bad is None:
+            raise
+    for key in bad:
+        top, _, name = key.partition(".")
+        if name:
+            document[top] = {k: v for k, v in document[top].items() if k != name}
+        else:
+            del document[top]
+    erp = ErpConfig.model_validate(document)
+    erp._rejected = bad  # noqa: SLF001 -- the model's own attribute, set by its one reader
+    return erp
+
+
+def _document(path: Path) -> Any:  # the file's YAML
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {} if document is None else document
+
+
+def _droppable(err: ValidationError) -> tuple[str, ...] | None:
+    """The keys that, left out, answer every error of ``err``; None when one of them cannot be."""
+    keys: dict[str, None] = {}
+    for error in err.errors():
+        loc = error["loc"]
+        if loc and loc[0] in _DROPPABLE:
+            keys[str(loc[0])] = None
+        elif len(loc) > 1 and loc[0] == "modules" and isinstance(loc[1], str):
+            keys[f"modules.{loc[1]}"] = None
+        else:
+            return None
+    return tuple(keys)
