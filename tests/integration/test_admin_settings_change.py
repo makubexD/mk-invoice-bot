@@ -55,8 +55,7 @@ class Owner:
     async def audits(self) -> list[tuple[str, str, dict[str, object]]]:
         async with self.chat.pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT action, subject, detail - 'channel' FROM k_audit "
-                "WHERE action LIKE 'setting%' ORDER BY id"
+                "SELECT action, subject, detail - 'via' FROM k_audit WHERE action LIKE 'setting%' ORDER BY id"
             )
             return await cur.fetchall()
 

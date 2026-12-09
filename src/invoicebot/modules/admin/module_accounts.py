@@ -189,10 +189,16 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
         return True
     row = _row(ctx, answers)
     before = await history.stored(ctx, row.key)
+    ajustes = await history.stored(ctx, f"{bank_api.ACCOUNT_KEYS}{answers['code']}")  # on top of it (E-D520)
     await save_setting(ctx.conn, row)
     # A change made in Ajustes would stay on top of this one (E-D520).
     await delete_setting(ctx.conn, f"{bank_api.ACCOUNT_KEYS}{answers['code']}")
-    await history.record(ctx, "module_setting_changed", row.key, {"before": before, "after": row.value})
+    await history.record(
+        ctx,
+        "module_setting_changed",
+        row.key,
+        {"before": before if ajustes is None else ajustes, "after": row.value},
+    )
     await ctx.set_focus(screens.VIEW_STEP, {})
     restart = changes_what_runs(ctx, control.would_be_off(await stored_settings(ctx.conn)))
     back = module_fields.list_back(ctx, bank_api.NAME)

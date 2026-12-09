@@ -333,7 +333,7 @@ async def test_the_history_shows_a_switch_with_its_values_and_channel(chat: Chat
     assert f"{SUNAT_LOOKUPS}: — → no · {chat.channel}" in history.text
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT detail FROM k_audit WHERE action = 'sunat_switched'")
-        assert await cur.fetchall() == [({"before": None, "after": False, "channel": chat.channel},)]
+        assert await cur.fetchall() == [({"before": None, "after": False, "via": chat.channel},)]
 
 
 @_ASYNC
@@ -347,14 +347,16 @@ async def test_the_history_is_empty_and_owner_only(chat: Chat) -> None:
 
 
 @_ASYNC
-async def test_the_history_keeps_fifty_rows_in_pages_of_ten_and_a_year(chat: Chat, db_pool: Pool) -> None:
-    """R-A40: the newest 50 only, ten a page; rows past 12 months are not shown and retention drops them."""
+async def test_the_history_keeps_fifty_rows_whole_in_pages_and_a_year(chat: Chat, db_pool: Pool) -> None:
+    """R-A40: the newest 50, newest first, each page whole (no cut line); older than 12 months is dropped."""
+    long = "x" * 38
     async with db_pool.connection() as conn:
         await conn.execute(
             "INSERT INTO k_audit (at, actor_profile_id, module, action, subject, detail) "
-            "SELECT now() - make_interval(mins => n), %s, 'admin', 'setting_changed', 'row' || n, "
-            '\'{"before": 1, "after": 2, "channel": "telegram"}\' FROM generate_series(1, 60) n',
-            (OWNER,),
+            "SELECT now() - make_interval(mins => n), %s, 'admin', 'text_changed', 'row' || n, "
+            "jsonb_build_object('before', %s::text, 'after', %s::text, 'via', 'telegram') "
+            "FROM generate_series(1, 60) n",
+            (OWNER, long, long),
         )
         await conn.execute(
             "INSERT INTO k_audit (at, actor_profile_id, module, action, subject) "
@@ -362,16 +364,19 @@ async def test_the_history_keeps_fifty_rows_in_pages_of_ten_and_a_year(chat: Cha
             "(now() - interval '13 months', %s, 'expenses', 'grant', 'other')",
             (OWNER, OWNER),
         )
-    [first] = await chat.send(button_id="ad_s_hist_0")
-    assert "row1:" in first.text
-    assert "row10:" in first.text
-    assert "row11:" not in first.text
-    [last] = await chat.send(button_id="ad_s_hist_4")
-    assert "row50:" in last.text
-    assert "Más" not in titles(last)
+    seen: list[str] = []
+    [page] = await chat.send(button_id="ad_s_hist_0")
+    while True:
+        assert "…" not in page.text
+        assert len(page.text) <= 1024
+        seen += [word.removesuffix(":") for word in page.text.split() if word.startswith("row")]
+        more = [b for b in page.buttons if b.title == "Más"]
+        if not more:
+            break
+        [page] = await chat.send(button_id=more[0].id)
+    assert seen == [f"row{n}" for n in range(1, 51)]
     [clamped] = await chat.send(button_id="ad_s_hist_99")
     assert "row50:" in clamped.text
-    assert "old:" not in first.text + last.text
     async with db_pool.connection() as conn:
         await prune(conn, load_config(EXAMPLE_CONFIG).ops.retention_days)
         cur = await conn.execute("SELECT module, subject FROM k_audit WHERE subject IN ('old', 'other')")

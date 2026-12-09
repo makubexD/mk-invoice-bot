@@ -12,16 +12,22 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import Button
 from invoicebot.kernel import store
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.setting_store import stored_value
 from invoicebot.modules.admin import texts_es as texts
 
 PREFIX = "ad_s_hist_"
-#: How many changes the screen reaches, and how many one message lists.
+#: How many changes the screen reaches, and how many characters one message lists.
 KEPT_ROWS = 50
-PAGE_ROWS = 10
+#: A page holds the lines that fit this many characters: a message with buttons is cut at 1024, and the
+#: heading and the first text line take some of it.
+PAGE_CHARS = 850
 #: Characters of a value shown on a line.
 _VALUE_CHARS = 40
 MASK = "••••"
-_SECRET = re.compile(r"pass|secret|token|clave|contrase|key|credential", re.IGNORECASE)
+#: A key or setting that names a secret, as a whole word: "api_key" and "setup/bank.password", not "Keyla".
+_SECRET = re.compile(
+    r"(?<![^\W_])(pass(word)?|secret|token|clave|contrase\w*|key|credential\w*)(?![^\W_])", re.IGNORECASE
+)
 _NONE = "—"
 
 _ROWS_SQL = """
@@ -58,16 +64,14 @@ def _mask(value: Any) -> Any:  # JSON
 
 
 async def record(ctx: ModuleContext, action: str, subject: str, detail: dict[str, Any] | None = None) -> None:
-    """Write the audit row of a change, with the channel; secrets are masked."""
+    """Write the audit row of a change, with the channel it was made on (``via``); secrets are masked."""
     safe = masked(subject, detail or {})
-    await ctx.audit(action, subject, {**safe, "channel": ctx.channel})
+    await ctx.audit(action, subject, {**safe, "via": ctx.channel})
 
 
 async def stored(ctx: ModuleContext, key: str) -> Any:  # JSON
     """The value an admin stored for ``key``, None when there is none: the "before" of a change."""
-    cur = await ctx.conn.execute("SELECT value FROM k_settings WHERE key = %s", (key,))
-    row = await cur.fetchone()
-    return None if row is None else row[0]
+    return await stored_value(ctx.conn, key)
 
 
 def _short(value: Any) -> str:  # JSON
@@ -100,10 +104,11 @@ def line(ctx: ModuleContext, row: tuple[Any, ...], names: dict[str, str]) -> str
     at, actor, action, subject, detail = row
     when = at.astimezone(ZoneInfo(ctx.timezone)).strftime("%d/%m %H:%M")
     label = ctx.texts[texts.HISTORY_ACTIONS[action]] if action in texts.HISTORY_ACTIONS else action
-    channel = detail.get("channel", _NONE)
+    via = detail.get("via", detail.get("channel", _NONE))
     change = _change(detail)
     who = names.get(actor, actor)
-    return f"{when} · {who} · {label}\n   {_short(subject)}{': ' + change if change else ''} · {channel}"
+    what = _short(names.get(subject, subject)) + (f": {change}" if change else "")
+    return f"{when} · {who} · {label}\n   {what} · {via}"
 
 
 async def rows(ctx: ModuleContext) -> list[tuple[Any, ...]]:
@@ -121,20 +126,24 @@ async def show(ctx: ModuleContext, page: int, back: Button) -> None:
     if not found:
         await ctx.reply("AD-692", buttons=(back,))
         return
-    page = min(max(page, 0), (len(found) - 1) // PAGE_ROWS)
     names = await store.person_names(ctx.conn)
-    shown = found[page * PAGE_ROWS : (page + 1) * PAGE_ROWS]
-    more = (
-        (Button(id=f"{PREFIX}{page + 1}", title=ctx.texts[texts.MORE]),)
-        if (page + 1) * PAGE_ROWS < len(found)
-        else ()
-    )
-    await ctx.reply(
-        "AD-691",
-        buttons=(*more, back),
-        n=len(found),
-        lines="\n".join(line(ctx, row, names) for row in shown),
-    )
+    pages = _pages([line(ctx, row, names) for row in found])
+    page = min(max(page, 0), len(pages) - 1)
+    more = (Button(id=f"{PREFIX}{page + 1}", title=ctx.texts[texts.MORE]),) if page + 1 < len(pages) else ()
+    await ctx.reply("AD-691", buttons=(*more, back), n=len(found), lines="\n".join(pages[page]))
+
+
+def _pages(lines: list[str]) -> list[list[str]]:
+    """``lines`` in pages that each fit :data:`PAGE_CHARS`; a page holds at least one line."""
+    pages: list[list[str]] = [[]]
+    used = 0
+    for text in lines:
+        if pages[-1] and used + len(text) + 1 > PAGE_CHARS:
+            pages.append([])
+            used = 0
+        pages[-1].append(text)
+        used += len(text) + 1
+    return pages
 
 
 def button(ctx: ModuleContext) -> Button | None:

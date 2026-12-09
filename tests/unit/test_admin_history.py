@@ -25,9 +25,20 @@ from invoicebot.modules.admin import history
             {"token": history.MASK, "before": 1, "after": 2},
         ),
         ("setting/x", {"after": [{"Contraseña": "a"}]}, {"after": [{"Contraseña": history.MASK}]}),
+        ("Keyla", {"areas": ["expenses"]}, {"areas": ["expenses"]}),
+        ("setup/modules.bank.api_key", {"after": "k"}, {"after": history.MASK}),
         ("switch/bank", {"before": None, "after": True}, {"before": None, "after": True}),
     ],
-    ids=["subject", "empty-stays-empty", "nested-key", "top-key", "list-spanish", "plain"],
+    ids=[
+        "subject",
+        "empty-stays-empty",
+        "nested-key",
+        "top-key",
+        "list-spanish",
+        "a-name",
+        "api-key",
+        "plain",
+    ],
 )
 def test_secrets_are_masked(subject: str, detail: dict[str, object], expected: dict[str, object]) -> None:
     """R-A40: a value whose key or setting names a secret is never kept."""
@@ -53,3 +64,12 @@ def test_a_change_shows_its_old_and_new_value(detail: dict[str, object], expecte
 def test_the_page_of_a_button(button: str, page: int) -> None:
     """R-A40: a stale or odd button shows the first page."""
     assert history.page_of(button) == page
+
+
+def test_pages_hold_whole_lines_within_the_budget() -> None:
+    """R-A40: a message with buttons is cut at 1024 characters, so a page never passes its budget."""
+    lines = ["a" * 300] * 7
+    pages = history._pages(lines)
+    assert [len(page) for page in pages] == [2, 2, 2, 1]
+    assert all(sum(len(x) + 1 for x in page) <= history.PAGE_CHARS for page in pages)
+    assert history._pages([]) == [[]]

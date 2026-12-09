@@ -245,7 +245,7 @@ async def home(ctx: ModuleContext, *, later: bool = False) -> None:
     ]
     log = history.button(ctx)
     rows += [log] if log else []
-    leave = back(ctx, _TO_MENU)
+    leave = back(ctx, HOME if later else _TO_MENU)
     if len(rows) + 1 > LIST_ROWS:
         cut = LIST_ROWS - 2
         more = Button(id=HOME_MORE, title=ctx.texts[texts.MORE])

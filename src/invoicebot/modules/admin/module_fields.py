@@ -401,6 +401,10 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     field = FIELDS[module][number]
     await lock_settings(ctx.conn)
     before = {path: await history.stored(ctx, f"{SETUP}{path}") for path in values}
+    # What Ajustes had put on top of the value goes with this save (E-D520): it is part of the old value.
+    for key in ajustes_keys(field):
+        if (kept := await history.stored(ctx, key)) is not None:
+            before[key] = kept
     for path, value in values.items():
         await save_setting(ctx.conn, StoredSetting(f"{SETUP}{path}", value, ctx.person, ctx.now))
     for key in ajustes_keys(field):

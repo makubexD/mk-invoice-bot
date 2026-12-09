@@ -45,8 +45,7 @@ async def _emails(owner: Owner) -> list[str]:
 async def _audits(owner: Owner) -> list[tuple[str, str]]:
     async with owner.chat.pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT action, (detail - 'channel')::text FROM k_audit "
-            "WHERE action LIKE 'person_email%' ORDER BY id"
+            "SELECT action, (detail - 'via')::text FROM k_audit WHERE action LIKE 'person_email%' ORDER BY id"
         )
         return [(row[0], row[1]) for row in await cur.fetchall()]
 
