@@ -37,6 +37,8 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaLimits, StoreDirectory
 from invoicebot.fetchers.base import FetchReason
 from invoicebot.fetchers.chain import Attempt
+from invoicebot.kernel.module_setup import SUNAT_LOOKUPS
+from invoicebot.kernel.setting_store import StoredSetting, save_setting
 from invoicebot.pipeline.extract import ROUTE_STEP, ExtractInputs, flows_by_profile, make_extract_handler
 from invoicebot.pipeline.fetch_key import KeyFetchSetup, KeyRetry, make_fetch_key_handler
 from invoicebot.pipeline.gaps import GapContext
@@ -62,6 +64,7 @@ from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import FileRecord, add_file, set_state
 from invoicebot.sunat.credits import RecordingPort, credits_left
 from invoicebot.sunat.fake import FakeSunat
+from invoicebot.sunat.off import OffPort
 from invoicebot.sunat.port import DocKey, SunatNotDownloadable, SunatNotFound
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -534,8 +537,8 @@ async def test_the_app_registers_fetch_key_and_settles_the_records_at_shutdown(
     ports: list[RecordingPort] = []
     build_port, worker = invoicebot.app.build_port, invoicebot.app.Worker
 
-    def keep_port(*args: Any) -> RecordingPort:
-        ports.append(build_port(*args))
+    def keep_port(*args: Any, **kwargs: Any) -> RecordingPort:
+        ports.append(build_port(*args, **kwargs))
         return ports[-1]
 
     def keep_handlers(pool: Any, handlers: Mapping[str, Any], **kwargs: Any) -> Any:
@@ -584,4 +587,42 @@ async def test_the_app_starts_the_real_port_without_a_perunio_key(
     async with app.router.lifespan_context(app):
         [deps] = built
 
+    assert deps.intake.roles.key_downloads is False
+
+
+async def test_the_app_builds_the_port_the_owner_switched(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    runtime_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-A37: a stored "off" wins over ``config.yaml`` at start, and no key is fetched by hand."""
+    (runtime_dir / "config.yaml").write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    async with db_pool.connection() as conn:
+        await save_setting(conn, StoredSetting(SUNAT_LOOKUPS, False, "owner", datetime.now(UTC)))
+    ports: list[RecordingPort] = []
+    built: list[Any] = []
+    build_port, intake_deps = invoicebot.app.build_port, invoicebot.app._intake_deps
+
+    def keep_port(*args: Any, **kwargs: Any) -> RecordingPort:
+        ports.append(build_port(*args, **kwargs))
+        return ports[-1]
+
+    def keep_intake(*args: Any, **kwargs: Any) -> Any:
+        built.append(intake_deps(*args, **kwargs))
+        return built[-1]
+
+    monkeypatch.setattr(invoicebot.app, "build_port", keep_port)
+    monkeypatch.setattr(invoicebot.app, "_intake_deps", keep_intake)
+    monkeypatch.setattr(invoicebot.app, "_background", _idle)
+    app = create_app(_no_ping, lifespan=lifespan)
+
+    try:
+        async with app.router.lifespan_context(app):
+            [port] = ports
+            [deps] = built
+    finally:
+        async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM k_settings")
+
+    assert isinstance(port._inner, OffPort)
     assert deps.intake.roles.key_downloads is False

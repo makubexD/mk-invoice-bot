@@ -46,6 +46,7 @@ from invoicebot.modules.admin import (
     remove,
     settings_change,
     settings_screens,
+    sunat_screen,
 )
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.limits import LIST_ROWS, PAGE_ROWS, TITLE_MAX_CHARS
@@ -163,6 +164,8 @@ def _section(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl | N
         return messages.press
     if button.startswith(module_screens.PREFIX):
         return partial(module_screens.press, msg=msg, control=control)
+    if control is not None and button.startswith(sunat_screen.PREFIX):
+        return partial(sunat_screen.press, control=control)
     if button.startswith(notices.PREFIX) and notices.available(ctx):
         return notices.press
     return None
@@ -176,7 +179,8 @@ class AdminHandler:
     (R-K27). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3) and
     ``bank_enabled`` the "Estados de cuenta" row after it (R-G29). "Avisos" follows them when a
     module sends notices (R-Q6). "Módulos" is always there (R-A30);
-    with ``control`` its cards switch a module on or off (R-A32).
+    with ``control`` its cards switch a module on or off (R-A32)
+    and "SUNAT" follows it (R-A37).
     """
 
     def __init__(
@@ -266,7 +270,8 @@ class AdminHandler:
         find = Button(id=messages.HOME, title=ctx.texts["AD-105"])
         adjust = settings_screens.settings_button(ctx)
         modules = module_screens.menu_button(ctx)
-        found = tuple(button for button in (find, adjust, modules) if button is not None)
+        sunat = None if self._control is None else sunat_screen.menu_button()
+        found = tuple(button for button in (find, adjust, modules, sunat) if button is not None)
         await ctx.reply("AD-001", buttons=(*screens, *found, *others, leave))
 
     async def _typed(self, ctx: ModuleContext, msg: InboundMessage) -> None:

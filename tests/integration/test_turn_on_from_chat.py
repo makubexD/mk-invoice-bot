@@ -29,6 +29,7 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, Google
 from invoicebot.erp_seams import SeamInputs
 from invoicebot.kernel.files import FileText
+from invoicebot.kernel.module_control import SunatFacts
 from invoicebot.kernel.storage import FileFacts
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
@@ -106,7 +107,8 @@ class _Bot:
         def no_tokens(_account: str) -> Any:
             return None
 
-        control = _Control(FastAPI(), self.cfg, settings, sunat, self.http, no_tokens, ("bank_a",))
+        facts = SunatFacts(real=False, paid=False, starts=True)
+        control = _Control(FastAPI(), self.cfg, settings, sunat, self.http, no_tokens, ("bank_a",), facts)
         bare = ModuleDeps(
             sunat,
             self.cfg.owner.ruc,

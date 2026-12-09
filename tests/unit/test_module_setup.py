@@ -16,7 +16,8 @@ from invoicebot.auth.providers import DRIVE_SCOPE, SHEETS_SCOPE
 from invoicebot.config.loader import load_config
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import LiveSettings
-from invoicebot.kernel.module_setup import apply, effective_erp_config
+from invoicebot.kernel.module_control import SunatFacts
+from invoicebot.kernel.module_setup import apply, effective_erp_config, sunat_lookups
 from invoicebot.kernel.registry import ModuleProblem
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.modules import AVAILABLE
@@ -106,6 +107,7 @@ def _control(config_dir: Path) -> app_module._AppModuleControl:
         cast(Any, object()),
         cast(Any, object()),
         (),
+        SunatFacts(real=False, paid=False, starts=True),
     )
 
 
@@ -186,3 +188,14 @@ def test_a_chosen_value_answers_a_section_the_file_got_wrong() -> None:
     )
 
     assert apply(erp, [row]).rejected == ()
+
+
+@pytest.mark.parametrize(("value", "choice"), [(True, True), (False, False), ("on", None)])
+def test_the_sunat_switch_is_not_a_module_choice(value: object, choice: bool | None) -> None:
+    """R-A37, E-D528: ``sunat/lookups`` enables no module and is not reported as unused."""
+    rows = _rows(("sunat/lookups", value))
+    erp = ErpConfig(enabled=("admin",))
+
+    assert sunat_lookups(rows) is choice
+    assert apply(erp, rows) == erp
+    assert LiveSettings([]).load(rows) == []

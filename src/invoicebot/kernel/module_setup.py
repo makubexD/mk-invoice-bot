@@ -4,6 +4,9 @@ A choice is a row of ``k_settings``: ``switch/<module>`` (a boolean) turns a mod
 ``setup/<path>`` replaces the value at that dotted path of the file;
 ``setup/modules.bank.accounts.<code>`` adds the account with that code, or replaces it. Every reader of
 ``erp.yaml`` that decides what runs takes it through :func:`apply`, so they all agree.
+
+The one other row kept here is ``sunat/lookups``, the owner's switch of the real SUNAT lookups: it is over
+``config.yaml``, not ``erp.yaml``, and is read through :func:`sunat_lookups` (R-A37).
 """
 
 import logging
@@ -20,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 SWITCH = "switch/"
 SETUP = "setup/"
+#: The owner's switch of the real SUNAT lookups, a boolean (R-A37). It is over ``config.yaml``,
+#: not ``erp.yaml``, so :func:`apply` does not read it.
+SUNAT_LOOKUPS = "sunat/lookups"
 #: The one list of the file whose items a choice names, by their ``code``.
 _ACCOUNTS = ["modules", "bank", "accounts"]
 
@@ -27,6 +33,11 @@ _ACCOUNTS = ["modules", "bank", "accounts"]
 def is_choice(key: str) -> bool:
     """Whether ``key`` is a row read here, not a module's own setting."""
     return key.startswith((SWITCH, SETUP))
+
+
+def sunat_lookups(rows: Iterable[StoredSetting]) -> bool | None:
+    """The owner's choice for the SUNAT lookups, None when ``config.yaml`` decides (R-A37)."""
+    return next((row.value for row in rows if row.key == SUNAT_LOOKUPS and isinstance(row.value, bool)), None)
 
 
 def apply(erp: ErpConfig, rows: Iterable[StoredSetting]) -> ErpConfig:

@@ -160,14 +160,14 @@ class MkSunatPort:
 
     def __init__(
         self,
-        secrets: Secrets,
+        secrets: Secrets | None,
         timeout_seconds: float,
         lookup_timeout_seconds: float,
         pool: Pool,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         """Read the Perunio key at once; without one only the lookups work (E-D660)."""
-        key = "" if secrets.missing else secrets.get(PERUNIO_KEY)
+        key = "" if secrets is None or secrets.missing else secrets.get(PERUNIO_KEY)
         self._lookup_cfg = mk_sunat.SunatConfig(
             providers=("perunio",), sol_enabled=False, timeout_seconds=lookup_timeout_seconds
         )
