@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 import invoicebot.app
 import invoicebot.auth.providers
+import invoicebot.store.db
 from invoicebot.app import create_app, lifespan
 from invoicebot.secrets import SECRET_ENV_SUFFIXES, SecretStore
 
@@ -59,6 +60,9 @@ def runtime_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Pat
     monkeypatch.setenv("AGE_IDENTITY_PATH", str(tmp_path / "identity.key"))
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("PARSING_RULES_PATH", str(PARSING_RULES))
+    # The database never answers here, so waiting for it at startup or in /health only costs time.
+    monkeypatch.setattr(invoicebot.app, "CHOICES_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(invoicebot.store.db, "PING_TIMEOUT_S", 0.05)
     root = logging.getLogger()
     handlers, level = list(root.handlers), root.level
     yield tmp_path
