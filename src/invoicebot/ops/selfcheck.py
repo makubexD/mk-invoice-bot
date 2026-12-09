@@ -7,6 +7,7 @@ is down is exactly the signal BR-O01 exists to raise. Both alerts share the
 """
 
 import asyncio
+import logging
 import shutil
 from collections.abc import Callable, Mapping
 from datetime import timedelta
@@ -17,6 +18,8 @@ from invoicebot.config.models import Profile, SelfAlerts
 from invoicebot.pipeline.outgoing import queue_rate_limited_alert
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.store.db import Pool
+
+logger = logging.getLogger(__name__)
 
 #: How often the loop checks the outbox and the disk (S15.2).
 SELFCHECK_SWEEP_S = 300
@@ -87,20 +90,29 @@ async def check(
     too_many = count > backlog.max_rows
     too_old = oldest is not None and oldest > timedelta(minutes=backlog.max_age_min)
     every = timedelta(hours=alerts.realert_hours)
+    # Logged after the commit, so a line never claims an alert that was rolled back.
+    queued: list[dict[str, object]] = []
     async with pool.connection() as conn, conn.transaction():
         if too_many or too_old:
             text = MESSAGES[RULE_OUTBOX_BACKLOG].format(
                 n=count, age=_age_text(oldest) if oldest is not None else "0 min"
             )
-            await queue_rate_limited_alert(
+            if await queue_rate_limited_alert(
                 conn, profiles, RULE_OUTBOX_BACKLOG, every, RULE_OUTBOX_BACKLOG, text
-            )
+            ):
+                queued.append({"rule_id": RULE_OUTBOX_BACKLOG, "count": count})
         if overdue is not None and int(overdue[0]) > 0:
             text = MESSAGES[RULE_JOBS_OVERDUE].format(n=int(overdue[0]), age=_age_text(overdue[1]))
-            await queue_rate_limited_alert(conn, profiles, RULE_JOBS_OVERDUE, every, RULE_JOBS_OVERDUE, text)
+            if await queue_rate_limited_alert(
+                conn, profiles, RULE_JOBS_OVERDUE, every, RULE_JOBS_OVERDUE, text
+            ):
+                queued.append({"rule_id": RULE_JOBS_OVERDUE, "count": int(overdue[0])})
         if pct > alerts.disk_pct:
             text = MESSAGES[RULE_DISK].format(pct=round(pct))
-            await queue_rate_limited_alert(conn, profiles, RULE_DISK, every, RULE_DISK, text)
+            if await queue_rate_limited_alert(conn, profiles, RULE_DISK, every, RULE_DISK, text):
+                queued.append({"rule_id": RULE_DISK, "disk_pct": round(pct)})
+    for fields in queued:
+        logger.info("selfcheck_alert_queued", extra=fields)
 
 
 async def selfcheck_forever(

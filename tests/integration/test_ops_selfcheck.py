@@ -1,5 +1,6 @@
 """Integration tests for the self-alerts on the outbox backlog and the disk (BR-O01, BR-O02)."""
 
+import logging
 from collections.abc import AsyncIterator
 from datetime import timedelta
 from pathlib import Path
@@ -225,3 +226,21 @@ async def test_a_job_that_is_not_stuck_does_not_alert(
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
 
     assert await _alert_texts(db_pool, RULE_JOBS_OVERDUE) == []
+
+
+async def test_each_queued_self_alert_is_logged_once_with_its_count(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    cfg = _config_with_two_admins()
+    rows = cfg.ops.self_alerts.outbox_backlog.max_rows + 1
+    await _queue_pending(db_pool, rows)
+    caplog.set_level(logging.INFO, logger="invoicebot.ops.selfcheck")
+
+    for _ in range(2):  # the second run is rate limited: nothing queued, nothing logged
+        await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 99.0)
+
+    logged = {record.__dict__["rule_id"]: record.__dict__ for record in caplog.records}
+    assert len(caplog.records) == 2
+    assert logged[RULE_OUTBOX_BACKLOG]["count"] == rows
+    assert logged[RULE_DISK]["disk_pct"] == 99
+    assert "51977777777" not in str([record.__dict__ for record in caplog.records])

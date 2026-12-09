@@ -254,3 +254,30 @@ async def test_state_moved_completes_the_job_without_a_failure(
         row = await cur.fetchone()
     assert row is not None
     assert int(row[0]) == 0
+
+
+async def test_a_run_job_logs_its_ids_and_its_duration(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    invoice_id = await _reset(db_pool)
+    caplog.set_level(logging.INFO, logger="invoicebot.queue.worker")
+    done = asyncio.Event()
+
+    async def handler(job: Job) -> None:
+        done.set()
+
+    worker = Worker(db_pool, {"step_logs": handler}, on_dead=_ignore_dead)
+    task = asyncio.create_task(worker.run())
+    try:
+        job_id = await _enqueue(db_pool, invoice_id, "step_logs")
+        await asyncio.wait_for(done.wait(), 2)
+        await _wait_for_count(db_pool, job_id, 0)
+    finally:
+        await _stop(task)
+
+    running, finished = [record for record in caplog.records if hasattr(record, "job_id")]
+    for record in (running, finished):
+        fields = record.__dict__
+        assert (fields["job_id"], fields["step"], fields["invoice_id"]) == (job_id, "step_logs", invoice_id)
+    assert finished.getMessage() == "job_done"
+    assert finished.__dict__["duration_ms"] >= 0
