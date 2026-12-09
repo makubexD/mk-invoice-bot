@@ -24,7 +24,7 @@ from invoicebot.kernel.text_check import (
 )
 from invoicebot.kernel.text_store import StoredText, delete_text, lock_texts, save_text, stored_texts
 from invoicebot.kernel.texts import LiveTexts
-from invoicebot.modules.admin import texts_es
+from invoicebot.modules.admin import history, texts_es
 from invoicebot.modules.admin.limits import TITLE_MAX_CHARS
 from invoicebot.modules.admin.message_search import search
 from invoicebot.modules.admin.origin import origin
@@ -352,7 +352,7 @@ async def _store(ctx: ModuleContext, text_id: str, new: str, action: str) -> Non
         await delete_text(ctx.conn, text_id)
     else:
         await save_text(ctx.conn, row)
-    await ctx.audit(action, text_id, {"before": before, "after": new})
+    await history.record(ctx, action, text_id, {"before": before, "after": new})
     ctx.text_changed(text_id, row)
     if ctx.texts.kind(text_id) is MENU_DESCRIPTION:
         ctx.refresh_all_menus()

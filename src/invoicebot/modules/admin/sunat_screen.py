@@ -16,7 +16,7 @@ from invoicebot.kernel.setting_store import (
     save_setting,
     stored_settings,
 )
-from invoicebot.modules.admin import module_fields
+from invoicebot.modules.admin import history, module_fields
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
 
@@ -102,8 +102,9 @@ async def _switch(ctx: ModuleContext, on: bool, control: ModuleControl) -> None:
     if _is_on(await _choice(ctx), control) == on:  # done since the question
         await _card(ctx, control)
         return
+    before = await history.stored(ctx, SUNAT_LOOKUPS)
     await save_setting(ctx.conn, StoredSetting(SUNAT_LOOKUPS, on, ctx.person, ctx.now))
-    await ctx.audit("sunat_switched", SUNAT_LOOKUPS, {"on": on})
+    await history.record(ctx, "sunat_switched", SUNAT_LOOKUPS, {"before": before, "after": on})
     await ctx.set_focus(screens.VIEW_STEP, {})
     await ctx.reply("AD-622", module=texts.SUNAT)
     module_fields.restart_after_commit(ctx, control)
@@ -137,7 +138,7 @@ async def _remove(ctx: ModuleContext, control: ModuleControl) -> None:
     if await _refused(ctx, control):
         return
     await delete_setting(ctx.conn, SUNAT_LOOKUPS)
-    await ctx.audit("sunat_choice_removed", SUNAT_LOOKUPS, {"before": choice})
+    await history.record(ctx, "sunat_choice_removed", SUNAT_LOOKUPS, {"before": choice})
     await ctx.set_focus(screens.VIEW_STEP, {})
     await ctx.reply("AD-654", buttons=(screens.back(ctx, HOME),), module=texts.SUNAT)
     module_fields.restart_after_commit(ctx, control)
