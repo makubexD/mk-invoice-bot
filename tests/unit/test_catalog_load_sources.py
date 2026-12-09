@@ -240,6 +240,31 @@ async def test_the_purchases_folder_is_not_read_and_is_named_once() -> None:
     assert SKIPPED_FOLDER == "se omitió Compras - Pagos"
 
 
+async def test_a_purchases_folder_deep_in_the_tree_or_in_another_case_is_skipped_once_across_sources() -> (
+    None
+):
+    """R-G20: at Facturas/<year>/<month>/Compras - Pagos, in any case, over two sources: one note."""
+    tree = _facturas(_folder("folder-year-01", "2026"))
+    tree["folder-year-01"] = [_folder("folder-month-01", "03")]
+    tree["folder-month-01"] = [_folder("folder-pagos-01", "COMPRAS - pagos ")]
+    tree["folder-pagos-01"] = [_file("file-id-0002", "forged.xml")]
+    other = LoadSource(name="otra", path="Facturas/XML", kind="invoice_xml")
+
+    loaded = await _Drive(tree, {"file-id-0002": INVOICE}).files(XML_SOURCE, other)
+
+    assert [file.file_ref for file in loaded if file.problem is None] == []
+    assert [file.problem for file in loaded if file.problem] == [SKIPPED_FOLDER]
+
+
+async def test_a_source_path_through_the_purchases_folder_is_not_read() -> None:
+    """R-G20: a source path through Compras - Pagos is refused before any listing, with the note."""
+    source = LoadSource(name="pagos", path=f"Facturas/2026/03/{PURCHASES_FOLDER}", kind="invoice_xml")
+
+    loaded = await _Drive({}).files(source)
+
+    assert [file.problem for file in loaded] == [SKIPPED_FOLDER]
+
+
 async def test_no_purchases_folder_means_no_note() -> None:
     """R-G20: a tree without Compras - Pagos adds no skip note."""
     loaded = await _Drive(_facturas(_file("file-id-0001", "a.xml")), {"file-id-0001": INVOICE}).files(
