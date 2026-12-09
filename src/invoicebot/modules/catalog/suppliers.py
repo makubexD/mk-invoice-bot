@@ -163,7 +163,7 @@ async def _recheck(port: SunatPort, ctx: TaskContext) -> None:
         except SunatInvalid:
             logger.warning("supplier recheck: the port refused a stored RUC as invalid")
         except (SunatUnavailable, SunatBlocked) as err:
-            logger.warning("supplier recheck stopped, retrying tomorrow: %s", err)
+            logger.warning("supplier recheck stopped, retrying tomorrow: %s", type(err).__name__)
             break
         else:
             await _verify(ctx, supplier, taxpayer)

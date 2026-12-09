@@ -570,6 +570,18 @@ async def test_prober_exception_ends_the_probe_and_leaves_the_invoice_waiting(
     assert _leftovers(tmp_path, invoice_id) == []
 
 
+async def test_prober_exception_logs_no_error_text(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-9.12: the log line for a failed probe names the error class, not its text."""
+    invoice_id = await _world(db_pool)
+    prober = FakeProber(error=RuntimeError("fallo con +51999888777"))
+    with caplog.at_level("ERROR"):
+        await _handler(db_pool, prober, tmp_path)(_job(invoice_id))
+    assert "RuntimeError" in caplog.text
+    assert "+51999888777" not in caplog.text
+
+
 async def test_link_no_longer_approved_ends_the_probe_without_opening_it(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

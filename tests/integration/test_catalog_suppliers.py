@@ -293,6 +293,28 @@ async def test_recheck_port_unavailable_stops_at_the_first_supplier(db_pool: Poo
     assert await _notices(db_pool) == []
 
 
+class _LeakyUnavailable(SunatUnavailable):
+    """An outage whose text carries a phone number, to prove the log never prints it."""
+
+    def __str__(self) -> str:
+        return "sin respuesta para +51999888777"
+
+
+async def test_recheck_stop_logs_the_error_class_not_its_text(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-9.12: the recheck's stop warning names the error class and carries none of its text."""
+    await _add_supplier(db_pool, PADRON_RUC, "Pallets Ejemplo")
+    port = catalog_fake_sunat()
+    port.fail(PADRON_RUC, _LeakyUnavailable(None))
+
+    with caplog.at_level("WARNING"):
+        await _run_recheck(db_pool, port)
+
+    assert "_LeakyUnavailable" in caplog.text
+    assert "+51999888777" not in caplog.text
+
+
 async def test_recheck_ruc_the_port_refuses_as_invalid_is_warned_and_the_next_is_asked(
     db_pool: Pool, caplog: pytest.LogCaptureFixture
 ) -> None:
