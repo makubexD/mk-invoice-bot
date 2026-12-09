@@ -14,7 +14,7 @@ in so that "Más tarde" loses nothing.
 
 ## State
 
-- Done: Steps 1 to 17. Branch `erp/purchases-rest`; only the finish is left.
+- Done: Steps 1 to 17. Branch `erp/purchases-rest`; finished 2026-12-08.
 - Brief (`../brief-purchases-rest.md`): run to the end with no GO. Finish with `py-code-reviewer`,
   `py-security-auditor`, the full suite, merge `origin/main`, PR, merge on `pr-ready` 0. Other lanes are in
   `modules/admin`, `modules/exports` and receipts/expenses: stay inside purchases and its seams.
