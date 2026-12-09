@@ -23,6 +23,7 @@ from invoicebot.kernel.files import MediaSlot
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE
 from invoicebot.pdfunlock.unlock import HelperUnlocker
+from invoicebot.secrets import SecretStore
 from invoicebot.settings import Settings
 
 _EXAMPLE_CONFIG = Path(__file__).parents[2] / "config" / "example.yaml"
@@ -188,6 +189,23 @@ async def test_the_menu_listing_keeps_every_module_with_bank_on(cfg: Config, tmp
     assert built is not None
     assert built[0].by_name("bank").daily
     assert built[0].by_name("expenses").periodic
+
+
+async def test_the_app_and_its_tests_build_every_module_seam_in_one_place(
+    cfg: Config, tmp_path: Path, http: httpx.AsyncClient
+) -> None:
+    """R-K17: ``app._erp_deps`` is what the lifespan and the turn-on tests call, so they cannot differ."""
+    _write_erp(tmp_path, "admin", "bank", "expenses")
+    store = SecretStore({"bank_ba_pen": "synthetic"})
+    tokens = cast(Any, lambda account: object())
+
+    deps = app_module._erp_deps(_deps(tmp_path), SeamInputs(cfg, tmp_path, http, tokens, ("sandbox",)), store)
+
+    built = erp_registry(tmp_path, cfg, AVAILABLE, deps=deps)
+    assert built is not None
+    assert {m for m in ("admin", "bank", "expenses") if built[0].has(m)} == {"admin", "bank", "expenses"}
+    assert isinstance(deps.folders, GoogleFolders)
+    assert deps.pdf_unlocker is not None
 
 
 def test_signing_in_for_bank_asks_for_the_full_drive(tmp_path: Path) -> None:
