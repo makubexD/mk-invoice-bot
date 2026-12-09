@@ -17,12 +17,13 @@ from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable, kind_of
 from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.sale_folder import MAX_BYTES
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import drive, ids, mail_in, mail_text, records
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button
-from invoicebot.modules.exports.screens_files import KINDS, MAX_BYTES
+from invoicebot.modules.exports.screens_files import KINDS
 from invoicebot.modules.sales import api as sales_api
 
 logger = logging.getLogger(__name__)

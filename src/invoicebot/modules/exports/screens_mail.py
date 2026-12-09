@@ -10,6 +10,7 @@ from datetime import date, time
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.files import MediaFile, MediaRefused, kind_of
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.sale_folder import MAX_BYTES
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.exports import (
     drive,
@@ -26,7 +27,7 @@ from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.notice import offer_notice
 from invoicebot.modules.exports.screens import Seams, screen
 from invoicebot.modules.exports.screens_card import card
-from invoicebot.modules.exports.screens_files import MAX_BYTES, fileable, show_files, take
+from invoicebot.modules.exports.screens_files import fileable, show_files, take
 from invoicebot.modules.exports.screens_gate import refused, tell_confirmed
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import workable

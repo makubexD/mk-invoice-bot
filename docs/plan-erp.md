@@ -39,6 +39,8 @@ The only SUNAT needs, each with a way by hand that costs nothing:
 2. A dispatch guide is made by hand (SOL) and filed.
 3. Our own invoice is made by hand (SOL) and filed.
 
+Both are filed on the shipment, or on the sale card when there is no shipment (R-Q79).
+
 No step may wait for issuing, a Perunio key or SUNAT answering. Anything that asks SUNAT keeps its way by hand.
 
 ## Phases

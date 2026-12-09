@@ -40,6 +40,7 @@ from invoicebot.modules.sales import (
     mail_events,
     reply_files,
     screens,
+    screens_attach,
     screens_pay,
     summary,
 )
@@ -135,5 +136,5 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
             PeriodicTask("evidence", _EVIDENCE_EVERY, partial(_file_evidence, seams)),
             PeriodicTask("reply_files", _REPLY_FILES_EVERY, partial(_file_replies, seams)),
         ),
-        files=FileSteps(frozenset({screens_pay.PROOF}), _no_record, screens_pay.PROOF),
+        files=FileSteps(frozenset({screens_pay.PROOF, screens_attach.ATTACH}), _no_record, screens_pay.PROOF),
     )

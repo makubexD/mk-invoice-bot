@@ -776,7 +776,7 @@ async def test_cancelar_without_an_id_lists_cancellable_invoices_as_buttons(
     second = await _invoice_in(db_pool, profile_id, "EXTRACT_FAILED", rule_id="BR-E01")
     await _invoice_in(db_pool, profile_id, "DONE")
     await _number_invoice(db_pool, first, "F001", "123")
-    await _number_invoice(db_pool, second, "F001", "1234567890")
+    await _number_invoice(db_pool, second, "F001", "123456789012345")
     title = COMMAND_PICK_TITLE.format(id=first, serie="F001", numero="123")
 
     async with db_pool.connection() as conn:
