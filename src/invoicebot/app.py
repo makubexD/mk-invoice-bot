@@ -10,6 +10,7 @@ import hmac
 import logging
 import os
 import signal
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
@@ -1958,19 +1959,39 @@ async def _supervise(name: str, factory: TaskFactory) -> None:
         await asyncio.sleep(RESTART_DELAY_S)
 
 
-def create_app(db_ping: DbPing, *, lifespan: Lifespan | None = None) -> FastAPI:
-    """Build the application with the given database ping callable."""
+#: How long a ``/health`` answer, good or bad, is reused: the route is public and the pool is small.
+HEALTH_CACHE_S = 5.0
+
+
+def create_app(
+    db_ping: DbPing,
+    *,
+    lifespan: Lifespan | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> FastAPI:
+    """Build the application with the given database ping callable.
+
+    ``/health`` pings the database at most once every :data:`HEALTH_CACHE_S` seconds of ``clock``.
+    """
     # The Cloudflare tunnel forwards every path, so only the routes the bot needs are served (D201).
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db_ping = db_ping
 
+    ping_lock = asyncio.Lock()
+    last_ping: tuple[float, bool] | None = None
+
     @app.get("/health")
     async def health() -> JSONResponse:
         """Report service health, degrading when the database ping fails."""
-        try:
-            db_ok = await app.state.db_ping()
-        except Exception:  # any ping failure means degraded
-            db_ok = False
+        nonlocal last_ping
+        async with ping_lock:
+            if last_ping is None or clock() - last_ping[0] >= HEALTH_CACHE_S:
+                try:
+                    db_ok = bool(await app.state.db_ping())
+                except Exception:  # any ping failure means degraded
+                    db_ok = False
+                last_ping = (clock(), db_ok)
+            db_ok = last_ping[1]
         if db_ok:
             return JSONResponse({"status": "ok", "db": "ok"}, status_code=200)
         return JSONResponse({"status": "degraded", "db": "down"}, status_code=503)
