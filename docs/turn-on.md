@@ -39,7 +39,7 @@ otherwise); this page says what each step needs. Settings are named, never their
    `config/erp.example.yaml` shows the shape).
 3. **[server]** Sign the Google accounts in (runbook §1, copy the token into the container) when the module needs a new
    account or new permissions. The permissions asked cover the modules that are on or have saved "Datos", so choose the
-   account first, sign in, then paste the links.
+   account first, sign in, then paste the links. The host sign-in reads "Datos" choices from the `DATABASE_URL` it is given, which is the dev database, not the live one: so a mail chosen in live `/admin` is not seen. Put `mail.account` in the live `erp.yaml` as well before signing in, or the token has no mail scopes.
 4. **[/admin]** "Módulos" → the module → "Encender" → "Confirmar". It is refused with the reason while the module would
    not start. The bot restarts and publishes the Menú by itself.
 5. **[/admin]** Open the card again. "encendido" means the settings are in; "con error" says which key or module is the problem.
@@ -70,11 +70,11 @@ SUNAT list refresh with addresses (§9).
 
 **[/admin]** The owner's "SUNAT" row sits over `sunat.port`: "Encender" gives free RUC lookups only (downloads stay off
 even with `mk_sunat` and a Perunio key), "Apagar" answers nothing, and "Original" removes the choice so `config.yaml`
-decides again. It also shows the Perunio credits left.
+decides again. With a Perunio key stored it also shows the credits left.
 
 **Know before:** without a Perunio key nothing is paid: a document key (RUC, series and number) typed into capture is
 answered with "send the photo or the PDF". Storing `perunio_api_key` (runbook §20) turns **paid** downloads on for typed
-keys, even without the `perunio` fetcher (unless the owner switched "SUNAT" on with "Encender", which keeps downloads off).
+keys, even without the `perunio` fetcher (unless the owner set "SUNAT" in `/admin`, "Encender" or "Apagar", which keeps downloads off).
 
 **By hand, always:** SUNAT never blocks the work. A document that cannot be downloaded is sent as a photo, PDF or XML
 ("Ya la tengo" in Compras). The guide and the export invoice are made in SOL and sent to the shipment in `exports`. A

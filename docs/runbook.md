@@ -42,7 +42,9 @@ The bot asks for this with BR-D01: a revoked or expired token parks the invoice 
    uv run invoicebot auth-google --account owner   # then --account invoices_a
    ```
 
-   Approve every scope checkbox: an unticked scope is refused.
+   Approve every scope checkbox: an unticked scope is refused. The sign-in asks for the permissions of the modules
+   that are on and the "Datos" it can see; it reads them from that `DATABASE_URL` (the dev database), so a choice made
+   in live `/admin` is not seen. For the company mail, put `mail.account` in the live `erp.yaml` before signing in.
 
 3. Copy the tokens into the live app, then restart it:
 
@@ -204,8 +206,8 @@ The bot opens one issue per gap in the ops repo and sends a daily digest. `/gaps
    ```
 
    As written, these commands reach the **dev** Postgres on `localhost:5432` (the live one publishes no port, §1):
-   that is the rehearsal. For the live database run `createdb`, `pg_restore` (dump on stdin: `-i` and `-` instead of the
-   path) and `psql` inside the live Postgres container with `podman exec -i "$PG" ...` (`$PG` is set in §10; or look for it with `podman ps`).
+   that is the rehearsal. For the live database run `createdb`, `pg_restore` (dump on stdin: `podman exec -i` and no file
+   argument, e.g. `podman exec -i "$PG" pg_restore --no-owner -U invoicebot -d invoicebot_new < /tmp/db.dump`) and `psql` inside the live Postgres container with `podman exec -i "$PG" ...` (`$PG` is set in §10; or look for it with `podman ps`).
 
    `pg_restore` newer than the server prints one `transaction_timeout` error and exits 1; that is the only error to
    expect. Check `SELECT version_num FROM alembic_version`, then move the live database aside, rename
@@ -240,7 +242,7 @@ damaged, or a change older than the history). Nothing here touches the live data
    contacts and branches), so the version you want can be read from there.
 4. Bring it back with a plain `INSERT` or `UPDATE` on the live database, copying the values you read. For a
    few rows, `psql invoicebot_scratch -c "\\copy (SELECT ...) TO 'rows.csv' CSV"` and load them into a scratch
-   table on live first, then move them in one transaction. Run the `psql` for live as `podman exec -i "$PG" psql ...` (the live Postgres publishes no host port). Never restore over a live table, never `--clean` on live.
+   table on live first, then move them in one transaction. Run the `psql` for live as `podman exec -i "$PG" psql ...` (the live Postgres publishes no host port; load a CSV with `\copy <table> FROM STDIN CSV` and `< rows.csv`, since the container cannot read host paths). Never restore over a live table, never `--clean` on live.
    A hand fix writes no audit row and no version: afterwards make one small edit of the record in the chat, so its
    history has the state. A run of the previous image against the new schema also writes changes with no version.
 5. Drop the scratch copy: `dropdb -U invoicebot invoicebot_scratch`.
@@ -414,7 +416,7 @@ podman exec "$APP" invoicebot invoice forget <id> --drive --purge --yes # delete
   own Graph access. Flow A (Sheets) is not covered: delete its row and folder by hand.
 - **`--purge`** removes its host files (`tmp/<id>/`, `mail/<id>/`, `mail/<id>.eml`, `docs/<id>/`, `captchas/<id>/`, its photos) and
   deletes its database rows. `--purge` is refused (exit 2) for an invoice that is part of a payment; release its key
-  without `--purge`. It is also refused for a `BATCHED` invoice whose mail is not held for review.
+  without `--purge`.
 - The drive goes first, then the files, then the database. A drive failure stops before anything else changes, and
   a rerun is safe.
 - With `--drive --purge`, the month's next filing reuses the freed sequence number (D88); with `--drive` alone it
@@ -1213,7 +1215,7 @@ A RUC with the wrong length or check digit gets BR-K02. Text with no RUC, or wit
 - **BR-K04:** Perunio does not answer; the bot keeps trying and the sender can send other invoices.
 - **BR-K05:** the document could not be had, with the reason. Buttons: retry, send the PDF, or cancel.
 - **BR-K06:** asks for the corrected key.
-- **BR-K07:** no Perunio key is stored (or the owner kept "SUNAT" on lookups only), so nothing is downloaded by key; send the photo or the PDF.
+- **BR-K07:** no Perunio key is stored (or the owner set "SUNAT" in `/admin`, on or off), so nothing is downloaded by key; send the photo or the PDF.
 
 **Retries.** While Perunio does not answer, the fetch is tried again every `sunat.key_retry_minutes` (default 30)
 until `sunat.key_retry_until` (default 18:00, owner's timezone) of the next day, and then ends with BR-K05.
