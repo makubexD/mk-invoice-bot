@@ -339,7 +339,7 @@ async def test_rejecting_with_a_reason_frees_the_document_for_another_try(
 
 
 async def test_the_skip_button_closes_its_own_rejection_question(db_pool: Pool, tmp_path: Path) -> None:
-    """The skip button of card A ends the question asked about A, so the next line is not taken as a reason."""
+    """The skip button of card A ends the question asked about A; the next line is not a reason."""
     world = _World(db_pool, tmp_path, sender=DB_CHATTER)
     _, claim_id = await _sender_and_claim(world)
     await world.chat.press(f"rc_paid_{claim_id}")
