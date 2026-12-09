@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -14,7 +14,7 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import ids, owing, records, reminders
 from invoicebot.modules.purchases.settings import PurchasesSettings
 
-#: A line names this many, then " y {n} más" (§5).
+#: A line names this many, then CP-540 (§5).
 _NAMED = 9
 #: Who reads a supplier's name for a line: the records are already limited to the scope's.
 _READER = frozenset({"admin"})
@@ -24,10 +24,10 @@ def _creators(scope: SummaryScope) -> frozenset[str] | None:
     return None if scope.everyone else frozenset({scope.person})
 
 
-def _joined(items: Sequence[str], named: int = _NAMED) -> str:
+def _joined(items: Sequence[str], texts: Mapping[str, str], named: int = _NAMED) -> str:
     rest = len(items) - named
     text = ", ".join(items[:named])
-    return f"{text} y {rest} más" if rest > 0 else text
+    return f"{text} {texts['CP-540'].format(n=rest)}" if rest > 0 else text
 
 
 class PurchasesSummary:
@@ -63,13 +63,15 @@ class PurchasesSummary:
                 )
             )
         if owed:
-            lines.append(SummaryLine("CP-402", {"items": _joined(owed)}))
+            lines.append(SummaryLine("CP-402", {"items": _joined(owed, scope.texts)}))
         if folders := [entry.folder for entry in entries if entry.folder is not None]:
-            lines.append(SummaryLine("CP-403", {"folders": _joined(folders, 1)}))
+            lines.append(SummaryLine("CP-403", {"folders": _joined(folders, scope.texts, 1)}))
         if drafts := await records.drafts(conn, _creators(scope)):
             names = await records.people_names(conn)
             people = dict.fromkeys(names.get(draft.created_by, draft.created_by) for draft in drafts)
-            lines.append(SummaryLine("CP-404", {"n": len(drafts), "people": _joined(list(people))}))
+            lines.append(
+                SummaryLine("CP-404", {"n": len(drafts), "people": _joined(list(people), scope.texts)})
+            )
         sent, paid = await records.yesterday(conn, _creators(scope), scope.timezone)
         if sent or paid:
             lines.append(SummaryLine("CP-405", {"sent": sent, "paid": paid}))

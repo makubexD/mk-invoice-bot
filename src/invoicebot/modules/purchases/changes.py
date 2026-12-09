@@ -81,7 +81,7 @@ async def _from_sale(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg:
     """ "Pedir cambio" on CP-047: CP-048, and CP-207 goes only on "Enviar" (R-Q66)."""
     request = await visible_request(ctx, arg)
     thread = None if request is None else await _askable(ctx, request)
-    found = None if request is None else await sale_changes.difference(ctx.conn, request)
+    found = None if request is None else await sale_changes.difference(ctx.conn, request, ctx.texts)
     if thread is None or found is None:
         await SCREENS["card"](ctx, seams, msg, arg)
         return

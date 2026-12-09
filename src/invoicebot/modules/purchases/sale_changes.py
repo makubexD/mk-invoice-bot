@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from decimal import Decimal
 from typing import Any
@@ -31,7 +31,9 @@ async def _wanted(
     return wanted
 
 
-async def difference(conn: AsyncConnection[Any], request: records.Request) -> tuple[str, str] | None:
+async def difference(
+    conn: AsyncConnection[Any], request: records.Request, texts: Mapping[str, str]
+) -> tuple[str, str] | None:
     """What the sale now asks and what was ordered, for the products that differ; None when none do."""
     wanted = await records.sale_wanted(conn, request.id)
     version = await records.shown_version(conn, request)
@@ -51,7 +53,7 @@ async def difference(conn: AsyncConnection[Any], request: records.Request) -> tu
             bought.append(line)
     if not asked:
         return None
-    return await listing_of(conn, _AREAS, asked), await listing_of(conn, _AREAS, bought)
+    return await listing_of(conn, _AREAS, asked, texts), await listing_of(conn, _AREAS, bought, texts)
 
 
 async def tell(
@@ -66,7 +68,7 @@ async def tell(
     for request_id in await records.ordered_of(conn, number):
         await records.set_sale_wanted(conn, request_id, wanted)
         request = await records.get_request(conn, request_id)
-        if request is None or (found := await difference(conn, request)) is None:
+        if request is None or (found := await difference(conn, request, task.texts)) is None:
             continue
         supplier = await catalog_api.get_supplier(conn, _AREAS, request.supplier_id)
         name = "" if supplier is None else supplier.short_name

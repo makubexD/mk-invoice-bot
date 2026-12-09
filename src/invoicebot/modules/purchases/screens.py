@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date
@@ -40,7 +40,7 @@ from invoicebot.sunat.port import SunatPort
 ROWS = 10
 #: A button's number is never longer; a forged one would overflow the database.
 _ARG_DIGITS = 9
-#: A text lists this many lines, then " y {n} más", with names cut (§5).
+#: A text lists this many lines, then CP-540, with names cut (§5).
 _LINES_SHOWN = 9
 _NAME_CHARS = 20
 _DAY = re.compile(r"([0-9]{1,2})/([0-9]{1,2})")
@@ -165,11 +165,14 @@ def paged(
 
 async def listing(ctx: ModuleContext, lines: Sequence[records.Line]) -> str:
     """The ``{lines}`` of §5: a quantity and a product name each."""
-    return await listing_of(ctx.conn, ctx.areas, lines)
+    return await listing_of(ctx.conn, ctx.areas, lines, ctx.texts)
 
 
 async def listing_of(
-    conn: AsyncConnection[Any], areas: AbstractSet[str], lines: Sequence[records.Line]
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    lines: Sequence[records.Line],
+    texts: Mapping[str, str],
 ) -> str:
     """:func:`listing` where there is no message to answer."""
     shown = []
@@ -179,7 +182,7 @@ async def listing_of(
         shown.append(f"{plain(line.quantity)} × {name}")
     text = "\n".join(shown)
     rest = len(lines) - len(shown)
-    return f"{text} y {rest} más" if rest else text
+    return f"{text} {texts['CP-540'].format(n=rest)}" if rest else text
 
 
 def state_at(ctx: ModuleContext, name: str) -> dict[str, Any] | None:

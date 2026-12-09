@@ -6,6 +6,7 @@ import pytest
 
 from invoicebot.kernel.text_check import LABEL, check_edit, fields
 from invoicebot.kernel.texts import merge, spec_rows
+from invoicebot.modules.purchases import summary
 from invoicebot.modules.purchases.texts_es import PURCHASES
 
 SPEC = Path(__file__).parents[2] / "specs" / "erp" / "mvp2b" / "spec.md"
@@ -42,3 +43,10 @@ def test_each_default_is_within_the_limits_of_its_kind(text_id: str) -> None:
         assert len(_filled(text_id)) <= 20
     if kind is not None:
         assert check_edit(PURCHASES.entries[text_id], PURCHASES.entries[text_id], kind) is None
+
+
+def test_a_cut_list_ends_with_the_effective_cp_540() -> None:
+    """R-A3, spec §5: past the named entries a list ends with CP-540, as the admin may have changed it."""
+    texts = {"CP-540": "y {n} otros"}
+    assert summary._joined(["a", "b", "c"], texts, 1) == "a y 2 otros"
+    assert summary._joined(["a"], texts, 1) == "a"
