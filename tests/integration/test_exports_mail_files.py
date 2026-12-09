@@ -28,7 +28,7 @@ from integration.test_exports_mail_link import FORWARDER, Rig
 from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.mail_send import MailSender
 from invoicebot.kernel.mail_watch import MailWatch
-from invoicebot.kernel.registry import PeriodicTask, TaskContext
+from invoicebot.kernel.registry import PeriodicTask, TaskContext, TaskDegraded
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.store.db import Pool
 
@@ -227,7 +227,8 @@ async def test_a_missing_sign_in_gives_no_mail_up(files: Files) -> None:
     await files.arrives(("a.pdf", PDF))
     files.rig.mail.fail["read"] = [SignInNeeded("AuthRequired")]
 
-    await files.run()
+    with pytest.raises(TaskDegraded):  # R-E34: the run says it is stuck, so the third in a row alerts
+        await files.run()
     await files.run()
 
     assert await sent(files.rig.pool, "EM-088") == []

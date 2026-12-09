@@ -9,7 +9,7 @@ from typing import Any, cast
 import pytest
 
 from invoicebot.kernel.daily import DailySettings, module_periodic_loops
-from invoicebot.kernel.registry import Module, PeriodicTask, Registry, TaskContext
+from invoicebot.kernel.registry import Module, PeriodicTask, Registry, TaskContext, TaskDegraded
 
 _EVERY = timedelta(minutes=5)
 
@@ -255,3 +255,15 @@ async def test_a_cancel_inside_the_hook_ends_the_loop(monkeypatch: pytest.Monkey
     await _fail_with_hook(monkeypatch, hook, [RuntimeError()] * 5)
 
     assert calls == [3]
+
+
+async def test_three_degraded_runs_in_a_row_tell_the_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BR-O08: a task that ends with TaskDegraded counts as failed, though it caught each cause itself."""
+    heard: list[tuple[str, int]] = []
+
+    async def hook(name: str, failures: int) -> None:
+        heard.append((name, failures))
+
+    await _fail_with_hook(monkeypatch, hook, [TaskDegraded("Drive is unavailable")] * 3)
+
+    assert heard == [("demo_sync", 3)]

@@ -17,7 +17,7 @@ from invoicebot.channels.base import Button, Document, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel import store
 from invoicebot.kernel.amounts import money
-from invoicebot.kernel.registry import RECEIPTS_FOLDER, ModuleContext, TaskContext
+from invoicebot.kernel.registry import RECEIPTS_FOLDER, ModuleContext, TaskContext, TaskDegraded
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.receipts import claims
@@ -79,16 +79,24 @@ async def for_each_claim(
     due: Callable[[AsyncConnection[Any]], Awaitable[list[claims.Claim]]],
     act: Callable[[AsyncConnection[Any], claims.Claim], Awaitable[None]],
 ) -> None:
-    """Run ``act`` on each claim of ``due`` in its own transaction, so one failure holds no other."""
+    """Run ``act`` on each claim of ``due`` in its own transaction, so one failure holds no other.
+
+    Raises:
+        TaskDegraded: some claim failed, after the others were done.
+    """
     async with ctx.transaction() as conn:
         found = await due(conn)
+    failed = 0
     for claim in found:
         try:
             async with ctx.transaction() as conn:
                 await act(conn, claim)
         # The job runner's boundary: the claim is tried again on the next tick.
         except Exception as err:
+            failed += 1
             logger.error("receipt claim %d failed: %s", claim.id, type(err).__name__)
+    if failed:
+        raise TaskDegraded(f"{failed} claim(s) failed")
 
 
 async def ask(ctx: TaskContext, *, wait: timedelta) -> None:

@@ -18,7 +18,14 @@ from invoicebot.kernel.capture_lookup import delivered_count
 from invoicebot.kernel.context import KernelServices, fit, fit_buttons
 from invoicebot.kernel.daily import DailySettings, holders_of, repeat
 from invoicebot.kernel.notices import notice_settings
-from invoicebot.kernel.registry import AREA_TITLES, NOTICE_AREAS, Registry, SummaryScope, SummarySource
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    NOTICE_AREAS,
+    Registry,
+    SummaryScope,
+    SummarySource,
+    TaskDegraded,
+)
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.ops.daily import StuckHook
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -108,15 +115,20 @@ class Summary:
         local = self.settings.clock().astimezone(ZoneInfo(self.services.timezone))
         if local.time() < notice_settings(self.services.settings).summary_at:
             return
-        await self._bring_up_to_date(local)
+        failed = await self._bring_up_to_date(local)
         for person, areas in (await self._holders()).items():
             try:
                 await self._decide(person, areas, local.date())
             # The job runner's boundary: one person's failure must not leave the rest without theirs.
             except Exception as err:
+                failed += 1
                 logger.error("daily summary failed: %s", type(err).__name__, extra={"profile_id": person})
+        if failed:
+            raise TaskDegraded(f"{failed} summary step(s) failed")
 
-    async def _bring_up_to_date(self, local: datetime) -> None:
+    async def _bring_up_to_date(self, local: datetime) -> int:
+        """Run each module's step before the summary; return how many failed."""
+        failed = 0
         for module in self.registry.modules:
             if module.before_summary is None:
                 continue
@@ -125,7 +137,9 @@ class Summary:
                     await module.before_summary(conn, local)
             # The job runner's boundary: a module's failure must not leave everyone without a summary.
             except Exception as err:
+                failed += 1
                 logger.error("before the summary, %s failed: %s", module.name, type(err).__name__)
+        return failed
 
     async def _holders(self) -> dict[str, frozenset[str]]:
         """Each person who holds an area of the summary, with those areas."""

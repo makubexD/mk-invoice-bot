@@ -8,7 +8,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.kernel import numbers
-from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
@@ -28,35 +28,38 @@ _OWNER_AREAS = frozenset({"admin"})
 _MAX_BYTES = 20 * 1024 * 1024
 
 
-async def save(task: TaskContext, seams: Seams, version_id: int, *, tell: bool = True) -> None:
+async def save(task: TaskContext, seams: Seams, version_id: int, *, tell: bool = True) -> bool:
     """Save one version's PDF once; a file that is no PDF is given up and said.
 
     A mailbox or Drive that cannot be reached leaves it for :func:`save_waiting`, said when
-    ``tell``.
+    ``tell``. Return False when something is left waiting for storage.
     """
+    saved = True
     async with seams.filing:
         async with task.transaction() as conn:
             waiting = await records.waiting_file(conn, version_id)
         if waiting is None:
-            return
+            return True
         try:
             await _file(task, seams, waiting)
         except StorageUnavailable as err:
+            saved = False
             logger.warning("a supplier's PDF was not saved", extra={"error_type": type(err).__name__})
             if tell:
                 async with task.transaction() as conn:
                     await _say(task, conn, waiting, "CP-196")
-    await file_in_expenses(task, seams)
+    return await file_in_expenses(task, seams) and saved
 
 
-async def file_in_expenses(task: TaskContext, seams: Seams) -> None:
+async def file_in_expenses(task: TaskContext, seams: Seams) -> bool:
     """File each final quotation its expense does not hold yet, once (R-Q65).
 
     Whichever comes last, the saved PDF or the expense, calls this. What Drive does not take now
-    waits for the module's task.
+    waits for the module's task. Return False when Drive left one waiting.
     """
     if seams.expenses.held is None:
-        return
+        return True
+    complete = True
     env = expenses_api.env_from(seams.expenses, task.timezone)
     async with seams.filing:
         async with task.transaction() as conn:
@@ -65,7 +68,9 @@ async def file_in_expenses(task: TaskContext, seams: Seams) -> None:
             try:
                 await _file_in_expense(task, seams, env, quote)
             except StorageUnavailable as err:
+                complete = False
                 logger.warning("a quotation was not filed", extra={"error_type": type(err).__name__})
+    return complete
 
 
 async def _file_in_expense(
@@ -107,12 +112,18 @@ async def _file_in_expense(
 
 
 async def save_waiting(seams: Seams, task: TaskContext) -> None:
-    """The module's task: try again every PDF not saved or not filed yet, without saying it again."""
+    """The module's task: try again every PDF not saved or not filed yet, without saying it again.
+
+    Raises:
+        TaskDegraded: Drive or the mailbox left something waiting, after the rest was tried.
+    """
     async with task.transaction() as conn:
         pending = await records.waiting_files(conn)
+    complete = True
     for version_id in pending:
-        await save(task, seams, version_id, tell=False)
-    await file_in_expenses(task, seams)
+        complete = await save(task, seams, version_id, tell=False) and complete
+    if not await file_in_expenses(task, seams) or not complete:
+        raise TaskDegraded("a PDF or a quotation is waiting for storage")
 
 
 async def _file(task: TaskContext, seams: Seams, waiting: records.WaitingFile) -> None:

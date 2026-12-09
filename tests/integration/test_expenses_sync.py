@@ -184,8 +184,10 @@ async def test_the_job_after_a_message_and_the_run_together_write_one_row(world:
     assert len(world.sheet.writes) == 1
 
 
-async def test_one_refused_folder_does_not_stop_the_rest(world: _World) -> None:
-    """R-G9: the other expense, the append and the owner's rows still run."""
+async def test_one_refused_folder_does_not_stop_the_rest(
+    world: _World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G9: the other expense, the append and the owner's rows still run; the run says it is degraded."""
 
     class _Refusing(FakeFolders):
         async def ensure_folder(self, parent_id: str, name: str) -> str:
@@ -203,6 +205,8 @@ async def test_one_refused_folder_does_not_stop_the_rest(world: _World) -> None:
 
     await synced.run()
 
+    # The run ends with TaskDegraded (a periodic task counts it, BR-O08); as a job here it is logged.
+    assert [getattr(record, "error_type", None) for record in caplog.records].count("TaskDegraded") == 1
     assert _proofs(world, other) == {"Pago_01.jpg": b"other"}
     assert [state for state, _ in await world.book_states()] == ["present", "present"]
     async with world.pool.connection() as conn:

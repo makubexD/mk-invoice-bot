@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 
 from invoicebot.kernel import numbers
+from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
@@ -95,14 +96,22 @@ async def file_share(files: drive.Files, data_dir: Path, receipt_id: int, quote_
 
 
 async def file_waiting(files: drive.Files, data_dir: Path) -> None:
-    """File every evidence not yet in Drive; unreachable storage leaves the rest for the next run."""
+    """File every evidence not yet in Drive; unreachable storage leaves the rest for the next run.
+
+    Raises:
+        TaskDegraded: Drive was unavailable, or a receipt could not be filed, after the others were tried.
+    """
     async with files.transaction() as conn:
         waiting = await payments.waiting_evidence(conn)
+    failed = 0
     for receipt_id, quote_id in waiting:
         try:
             await file_share(files, data_dir, receipt_id, quote_id)
         except StorageUnavailable:
             logger.warning("sales evidence: Drive is unavailable; left for the next run")
-            return
+            raise TaskDegraded("Drive is unavailable") from None
         except (StorageRefused, FileNotFoundError):
+            failed += 1
             logger.exception("sales evidence: receipt %d cannot be filed", receipt_id)
+    if failed:
+        raise TaskDegraded(f"{failed} receipt(s) cannot be filed")

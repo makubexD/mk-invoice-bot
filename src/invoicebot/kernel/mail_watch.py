@@ -17,7 +17,7 @@ from psycopg import AsyncConnection
 from invoicebot.kernel.leftover_mail import LeftoverKeeper
 from invoicebot.kernel.mail import CompanyMail, HistoryGone, ReadMail, SentMail
 from invoicebot.kernel.mail_send import MailSender
-from invoicebot.kernel.registry import MailClaimer, MailHandler, MailSend, TaskContext
+from invoicebot.kernel.registry import MailClaimer, MailHandler, MailSend, TaskContext, TaskDegraded
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 
 logger = logging.getLogger(__name__)
@@ -74,6 +74,7 @@ class MailWatch:
 
         Raises:
             StorageUnavailable: the mailbox could not be listed; the next tick tries again.
+            TaskDegraded: a message could not be routed and the cursor is held.
         """
         await self._sender.sweep(self._tasks)
         async with self._transaction() as conn:
@@ -92,6 +93,10 @@ class MailWatch:
         settled = [await self._handle(message_id) for message_id in ids]
         if all(settled):
             await self._move(cursor)
+        else:
+            # A held cursor means a message keeps failing: the third check in a row tells the admins (BR-O08),
+            # before it is given up after MAX_ROUTE_ATTEMPTS.
+            raise TaskDegraded("a mail could not be routed; the cursor is held")
 
     async def _move(self, cursor: str) -> None:
         async with self._transaction() as conn:

@@ -11,6 +11,7 @@ from mail_rig import FakeMail, Records, clear_mail_tables, sales_task
 
 from invoicebot.kernel.mail_send import MailSender
 from invoicebot.kernel.mail_watch import MAX_ROUTE_ATTEMPTS, MailWatch
+from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.store.db import Pool
 
@@ -134,13 +135,16 @@ async def test_a_failing_handler_holds_the_cursor_then_is_given_up(rig: Rig) -> 
     bad = rig.mail.add("t1", subject="bad")
     good = rig.mail.add("t1", subject="good")
 
-    await rig.watch.tick()
+    with pytest.raises(TaskDegraded):
+        await rig.watch.tick()
 
     assert rig.handler.calls == [("message", "C-1", "good")]
     assert (await rig.seen(), await rig.cursor()) == ({good.id: "sales"}, before)
 
-    for _ in range(MAX_ROUTE_ATTEMPTS - 1):
-        await rig.watch.tick()
+    for _ in range(MAX_ROUTE_ATTEMPTS - 2):
+        with pytest.raises(TaskDegraded):  # held: each check counts as a failed run (BR-O08)
+            await rig.watch.tick()
+    await rig.watch.tick()  # the last try gives it up and the cursor moves
 
     assert await rig.seen() == {good.id: "sales", bad.id: None}
     assert await rig.cursor() == "2"
@@ -152,8 +156,10 @@ async def test_gmail_down_is_never_given_up(rig: Rig) -> None:
     rig.mail.add("t1", subject="si")
     rig.mail.fail["read"] = [StorageUnavailable()] * (MAX_ROUTE_ATTEMPTS + 1)
 
-    for _ in range(MAX_ROUTE_ATTEMPTS + 2):
-        await rig.watch.tick()
+    for _ in range(MAX_ROUTE_ATTEMPTS + 1):
+        with pytest.raises(TaskDegraded):
+            await rig.watch.tick()
+    await rig.watch.tick()
 
     assert rig.handler.calls == [("message", "C-1", "si")]
 
@@ -163,8 +169,10 @@ async def test_a_refused_mail_is_given_up(rig: Rig) -> None:
     rig.mail.add("t1", subject="si")
     rig.mail.fail["read"] = [StorageRefused()] * MAX_ROUTE_ATTEMPTS
 
-    for _ in range(MAX_ROUTE_ATTEMPTS):
-        await rig.watch.tick()
+    for _ in range(MAX_ROUTE_ATTEMPTS - 1):
+        with pytest.raises(TaskDegraded):
+            await rig.watch.tick()
+    await rig.watch.tick()
 
     assert await rig.cursor() == "1"
 

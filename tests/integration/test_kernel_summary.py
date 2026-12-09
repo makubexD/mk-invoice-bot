@@ -29,6 +29,7 @@ from invoicebot.kernel.registry import (
     Registry,
     SummaryLine,
     SummaryScope,
+    TaskDegraded,
 )
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.summary import PENDING_PRESS, Summary
@@ -290,7 +291,8 @@ async def test_modules_are_brought_up_to_date_before_the_summary(db_pool: Pool) 
 
     await _summary(db_pool, registry, hour=7).tick()
     assert seen == []
-    await _summary(db_pool, registry).tick()
+    with pytest.raises(TaskDegraded):  # the module's failure is told to repeat, not only logged
+        await _summary(db_pool, registry).tick()
 
     assert len(seen) == 1
     assert len(await _sent(db_pool, OWNER)) == 1

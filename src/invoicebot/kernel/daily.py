@@ -18,7 +18,13 @@ from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.context import KernelServices, context_for, fit, fit_buttons, heading
 from invoicebot.kernel.live_settings import LiveSettings
-from invoicebot.kernel.registry import Module, ModuleContext, PeriodicTask, Registry, TaskContext
+from invoicebot.kernel.registry import (
+    Module,
+    ModuleContext,
+    PeriodicTask,
+    Registry,
+    TaskContext,
+)
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.ops.daily import DailyTask, StuckHook
 from invoicebot.pipeline.intake import LOCK_PREFIX
