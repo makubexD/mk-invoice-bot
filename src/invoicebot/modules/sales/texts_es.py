@@ -314,6 +314,7 @@ SALES = Catalog(
         "VE-534": "El prefijo son de 1 a 8 letras o números.",
         "VE-535": "La validez va de 1 a 90 días.",
         "VE-536": "El margen va de 0 a 1000 %.",
+        "VE-537": "y {n} más",
     },
     title="Ventas",
     kinds={
@@ -466,6 +467,7 @@ SALES = Catalog(
                 "VE-524",
                 "VE-525",
                 "VE-526",
+                "VE-537",
             ),
             VALUE_WORD,
         ),
@@ -473,6 +475,7 @@ SALES = Catalog(
     samples={
         "name": ("nombre de la persona", "Daniel"),
         "VE-091.n": ("cuántas caben", "30"),
+        "VE-537.n": ("cuántos quedan sin nombrar", "3"),
         "VE-094.source": ("la cotización copiada", "COT-2027-0001"),
         "VE-523.name": ("nombre del archivo", "pedido.pdf"),
         "VE-184.kind": ("documento", "Factura"),

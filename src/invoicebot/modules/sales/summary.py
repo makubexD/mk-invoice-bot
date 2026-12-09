@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -14,7 +14,7 @@ from invoicebot.modules.sales import drafts, ids, payments, records
 from invoicebot.modules.sales.screens import button
 
 _LAPSED_NOTICE = "lapsed"
-#: A list inside a text names this many, then " y {n} más", its names cut to this (§5).
+#: A list inside a text names this many, then VE-537, its names cut to this (§5).
 _NAMED = 9
 _NAME_MAX = 20
 
@@ -53,11 +53,11 @@ def _params(scope: SummaryScope) -> dict[str, object]:
     return {"creators": None if creators is None else sorted(creators), "zone": scope.timezone}
 
 
-def _joined(items: Sequence[str], total: int | None = None) -> str:
-    """The first entries of ``total`` (default: all of ``items``), then how many are left."""
+def _joined(items: Sequence[str], texts: Mapping[str, str], total: int | None = None) -> str:
+    """The first entries of ``total`` (default: all of ``items``), then how many are left (VE-537)."""
     text = ", ".join(items[:_NAMED])
     rest = (len(items) if total is None else total) - _NAMED
-    return f"{text} y {rest} más" if rest > 0 else text
+    return f"{text} {texts['VE-537'].format(n=rest)}" if rest > 0 else text
 
 
 async def _rows(conn: AsyncConnection[Any], sql: str, scope: SummaryScope) -> list[tuple[Any, ...]]:
@@ -83,7 +83,7 @@ async def _draft_line(conn: AsyncConnection[Any], scope: SummaryScope) -> Summar
     one = len(found) == 1
     if not people:
         return SummaryLine("VE-407") if one else SummaryLine("VE-408", {"n": len(found)})
-    values: dict[str, object] = {"people": _joined(list(people))}
+    values: dict[str, object] = {"people": _joined(list(people), scope.texts)}
     return SummaryLine("VE-401", values) if one else SummaryLine("VE-402", values | {"n": len(found)})
 
 
@@ -104,7 +104,7 @@ async def _owed_line(conn: AsyncConnection[Any], scope: SummaryScope) -> Summary
             )
         )
     total = await records.count_owed(conn, creators)
-    return SummaryLine("VE-405", {"items": _joined(entries, total)})
+    return SummaryLine("VE-405", {"items": _joined(entries, scope.texts, total)})
 
 
 class SalesSummary:
@@ -115,7 +115,7 @@ class SalesSummary:
         said = [await _draft_line(conn, scope)]
         if numbers := [number for _, number in await _lapsed(conn, scope)]:
             text_id = "VE-403" if len(numbers) == 1 else "VE-404"
-            said.append(SummaryLine(text_id, {"numbers": _joined(numbers)}))
+            said.append(SummaryLine(text_id, {"numbers": _joined(numbers, scope.texts)}))
         said.append(await _owed_line(conn, scope))
         sent, accepted, paid = (await _rows(conn, _YESTERDAY_SQL, scope))[0]
         if sent or accepted or paid:

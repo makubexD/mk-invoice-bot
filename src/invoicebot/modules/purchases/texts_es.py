@@ -332,6 +332,7 @@ PURCHASES = Catalog(
         "CP-537": "La nota de crédito {doc} ya está guardada en la compra {number}. No guardé nada.",
         "CP-538": "⚠ Ojo: remitente desconocido o sin verificar",
         "CP-539": "de otra persona",
+        "CP-540": "y {n} más",
     },
     title="Compras",
     kinds={
@@ -462,12 +463,14 @@ PURCHASES = Catalog(
                 "CP-523",
                 "CP-524",
                 "CP-525",
+                "CP-540",
             ),
             VALUE_WORD,
         ),
         **dict.fromkeys(("CP-530", "CP-531"), LABEL),
     },
     samples={
+        "CP-540.n": ("cuántos quedan sin nombrar", "3"),
         "line": ("la línea escrita", "gaseosas"),
         "name": ("nombre de la persona", "Daniel"),
         "n": ("cuántos", "3"),
