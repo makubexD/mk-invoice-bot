@@ -20,7 +20,10 @@ class Guide:
 ADMIN = Guide("guia_admin", "K-021", "K-024")
 PURCHASES = Guide("guia_compras", "K-022", "K-025")
 EXPORTS = Guide("guia_embarques", "K-023", "K-026")
-GUIDES = (ADMIN, PURCHASES, EXPORTS)
+RECEIPTS = Guide("guia_recibos", "K-027", "K-030")
+EXPENSES = Guide("guia_gastos", "K-028", "K-031")
+SALES = Guide("guia_ventas", "K-029", "K-032")
+GUIDES = (ADMIN, PURCHASES, EXPORTS, RECEIPTS, EXPENSES, SALES)
 
 
 def entry(guide: Guide) -> MenuEntry:

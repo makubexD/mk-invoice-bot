@@ -120,9 +120,54 @@ KERNEL = Catalog(
             "Si falla: si el bot dice que falta un dato, envíalo de nuevo. Si tocas un botón viejo, "
             "escribe /embarques para empezar otra vez."
         ),
+        "K-027": (
+            "Guía de Recibos\n"
+            "\n"
+            "1. Envíame la foto o el PDF de tu comprobante a nombre de la empresa. Yo lo leo y te "
+            "pregunto lo que falte.\n"
+            '2. Responde "Sí, la pagué" o "No la pagué yo" y escribe en una línea para qué fue.\n'
+            "3. Te aviso cuando lo aprueben, lo rechacen o te reembolsen.\n"
+            "4. Para ver lo que sigue pendiente, escribe /reembolsos.\n"
+            "\n"
+            "Si falla: si dice que no se pudo guardar, envíalo otra vez en un momento. Si lo rechazan, "
+            "el mensaje trae el motivo."
+        ),
+        "K-028": (
+            "Guía de Gastos\n"
+            "\n"
+            '1. Escribe /gastos. Verás "Nuevo gasto", "Pendientes" y "Buscar gasto".\n'
+            '2. Para registrar uno toca "Nuevo gasto" y envíame la constancia de pago (foto o PDF). '
+            "Si aún no pagas, escribe el nombre del proveedor.\n"
+            "3. Responde lo que te pregunte, como la cuenta de la que salió el pago y la categoría. "
+            "El gasto queda guardado y su fila en el libro de bancos.\n"
+            '4. Para completarlo, abre el gasto y toca "Adjuntar" (la factura, la guía) o "Registrar '
+            'pago".\n'
+            '5. Para terminar, toca "Salir".\n'
+            "\n"
+            "Si falla: si no pude leer un dato de la constancia, escríbelo. Si falta la factura, el "
+            'gasto queda en "Pendientes" hasta que la adjuntes.'
+        ),
+        "K-029": (
+            "Guía de Ventas\n"
+            "\n"
+            '1. Escribe /ventas. Verás "Nueva cotización", "Mis cotizaciones" y "Por cobrar".\n'
+            '2. Para cotizar toca "Nueva cotización", escribe parte del nombre del cliente y elígelo. '
+            "Luego escribe los productos y las cantidades, uno por línea (por ejemplo, 100 gaseosa "
+            "500 ml).\n"
+            '3. Escribe los precios cuando te los pida. Revisa el borrador y toca "Enviar": el cliente '
+            "la recibe por correo.\n"
+            '4. Cuando el cliente responda, abre la cotización y toca "Aceptó y pagó" o "Aceptó, sin '
+            'pago". Si llega un pago, toca "Registrar pago".\n'
+            "\n"
+            "Si falla: si falta el precio de un producto, escríbelo antes de enviar. Si el cliente no "
+            "tiene correo, agrégalo en Catálogo y vuelve a enviar."
+        ),
         "K-024": "Guía del administrador",
         "K-025": "Guía de Compras y Catálogo",
         "K-026": "Guía de Embarques",
+        "K-030": "Guía de Recibos",
+        "K-031": "Guía de Gastos",
+        "K-032": "Guía de Ventas",
         RECEIPTS_HELP: "Envíame la foto o el PDF de tu comprobante a nombre de la empresa.",
         RECEIPTS_OFF: "Los recibos todavía no están listos. Avísale a quien te invitó.",
         BUTTON_ATTACH_HERE: "Adjuntar aquí",
@@ -161,8 +206,8 @@ KERNEL = Catalog(
         FILE_PHOTO: VALUE_WORD,
         FILE_OTHER: VALUE_WORD,
         AYUDA_MENU_DESCRIPTION: MENU_DESCRIPTION,
-        **dict.fromkeys(("K-024", "K-025", "K-026"), MENU_DESCRIPTION),
-        **dict.fromkeys(("K-021", "K-022", "K-023"), GUIDE),
+        **dict.fromkeys(("K-024", "K-025", "K-026", "K-030", "K-031", "K-032"), MENU_DESCRIPTION),
+        **dict.fromkeys(("K-021", "K-022", "K-023", "K-027", "K-028", "K-029"), GUIDE),
         **dict.fromkeys(
             (*_NOTICE_LABELS, ROUTE_NOW, ROUTE_SUMMARY, ROUTE_OFF, SUMMARY_AT_LABEL, IGV_LABEL), LABEL
         ),
