@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -107,11 +108,29 @@ async def test_the_report_message_has_the_counts_and_three_buttons() -> None:
 
     assert text == (
         "Catálogo\nTerminé de leer tu Drive (01/2026 – 11/2026):\n"
-        "· 3 proveedores, 2 verificados en SUNAT\n· 7 descripciones → 5 productos\n"
-        "· 6 precios con su origen\n· 2 dudas: ¿son el mismo producto?\n· 1 archivos que no pude leer"
-        "\n· 4 PDF o imágenes, que no leo"
+        "· Proveedores: 3 (verificados en SUNAT: 2)\n· Descripciones: 7 → productos: 5\n"
+        "· Precios con su origen: 6\n· Dudas (¿son el mismo producto?): 2\n"
+        "· Archivos que no pude leer: 1\n· PDF o imágenes (no los leo): 4"
     )
     assert [(b.id, b.title) for b in buttons] == BUTTONS
+
+
+async def test_a_load_of_one_of_each_reads_right() -> None:
+    """R-C24, E-D663: no plural noun follows a count of one."""
+    report = LoadReport(
+        files_skipped=[("x.xml", "XmlRejected")],
+        files_scans=1,
+        rows=1,
+        suppliers_new=1,
+        suppliers_verified=1,
+        products_new=1,
+        prices_new=1,
+        doubts_new=1,
+    )
+
+    text, _ = api.report_message(report, ())
+
+    assert re.search(r"\b1 \w+s\b", text) is None
 
 
 async def test_a_load_without_dates_shows_a_dash_for_its_period() -> None:
@@ -129,8 +148,8 @@ async def test_ver_resumen_shows_what_the_load_created(chat: CatalogChat, loaded
     assert (loaded.suppliers_new, loaded.suppliers_unverified, loaded.products_new) == (2, 1, 2)
     assert _rules(replies) == ["CA-031"]
     assert replies[0].text == (
-        "Catálogo\nCarga inicial de tu Drive:\n· 2 proveedores, 1 sin verificar en SUNAT\n"
-        "· 2 productos con 2 nombres\n· 2 precios de la carga\n· 1 dudas abiertas"
+        "Catálogo\nCarga inicial de tu Drive:\n· Proveedores: 2 (sin verificar en SUNAT: 1)\n"
+        "· Productos: 2 (nombres: 2)\n· Precios de la carga: 2\n· Dudas abiertas: 1"
     )
     assert [b.title for b in replies[0].buttons] == ["Revisar dudas", "Más tarde"]
 

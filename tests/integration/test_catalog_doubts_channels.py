@@ -112,7 +112,7 @@ async def test_a_review_keeps_apart_merges_and_stops(
     assert 'Unidos como "Galleta Menta".' in third[0].text
     assert "Catálogo · Duda 3 de 3" in third[1].text
     assert _rules(stopped) == ["CA-022", "CA-001"]
-    assert "Respondiste 2 de 3. Las otras 1 siguen como productos aparte" in stopped[0].text
+    assert "Respondiste 2 de 3. Siguen como productos aparte: 1" in stopped[0].text
     assert "Revisar dudas (1)" in [b.title for b in stopped[1].buttons]
     assert '"Panetón 900 g"' in again[0].text
     assert "Inca Kola" not in again[0].text
@@ -143,7 +143,7 @@ async def test_skipped_doubts_stay_open(chat: CatalogChat, three_doubts: dict[st
     assert "Catálogo · Duda 2 de 3" in repeated[0].text
     assert "Catálogo · Duda 3 de 3" in replies[0].text
     assert _rules(ended) == ["CA-022", "CA-001"]
-    assert "Respondiste 0 de 3. Las otras 3 siguen" in ended[0].text
+    assert "Respondiste 0 de 3. Siguen como productos aparte: 3" in ended[0].text
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
