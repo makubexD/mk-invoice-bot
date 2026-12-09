@@ -377,6 +377,8 @@ ADMIN_CATALOG = Catalog(
         "AD-668": "¿Dejo SUNAT como diga el servidor? El bot se reinicia y no contesta por un momento.",
         "AD-669": "¿Dejo SUNAT como diga el servidor? Ahí bajar facturas se paga. El bot se reinicia "
         "y no contesta por un momento.",
+        "AD-670": "No puedo volver a lo del servidor: ahí un flujo usa Perunio y falta su clave. "
+        "SUNAT sigue como está.",
         "AD-631": "Cuenta nueva. Escribe un código corto para ella, como BCP-S.",
         "AD-632": "Escribe el nombre de la cuenta.",
         "AD-633": "¿En qué moneda es la cuenta?",

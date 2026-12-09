@@ -33,7 +33,7 @@ class SunatFacts:
     #: That port also has the Perunio key, so it downloads documents, which is paid.
     paid: bool
     #: The bot can start on the file alone, without the owner's switch.
-    starts: bool = True
+    starts: bool
 
 
 class ModuleControl(Protocol):

@@ -99,7 +99,7 @@ async def _refused(ctx: ModuleContext, control: ModuleControl) -> bool:
     if control.sunat_facts().starts:
         return False
     await ctx.set_focus(screens.VIEW_STEP, {})
-    await ctx.reply("AD-617", buttons=(screens.back(ctx, HOME),), module=texts.SUNAT)
+    await ctx.reply("AD-670", buttons=(screens.back(ctx, HOME),))
     return True
 
 

@@ -116,7 +116,7 @@ async def _start(pool: Pool, settings: Settings, http: httpx.AsyncClient, app: F
     late = LateSeams()
     config_dir = settings.config_path.parent
     choices = await bot._module_choices(pool, config_dir)
-    facts = SunatFacts(real=False, paid=False)
+    facts = SunatFacts(real=False, paid=False, starts=True)
     control = bot._AppModuleControl(app, cfg, settings, port, http, late.tokens, (), facts)
     bare = ModuleDeps(port, cfg.owner.ruc, media=late.media, choices=choices, control=control)
     seams = SeamInputs(cfg, config_dir, http, late.tokens, (), bot._erp_in_use(config_dir, choices))
