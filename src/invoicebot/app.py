@@ -112,7 +112,7 @@ from invoicebot.net.graph_timing import TimingTransport
 from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
 from invoicebot.ops.backup import BackupError, BackupJob, BackupReason, pg_environment, run_backup
-from invoicebot.ops.daily import DailyTask, daily_forever
+from invoicebot.ops.daily import DailyTask, daily_forever, failure_alert
 from invoicebot.ops.google_watch import watch_google_tokens
 from invoicebot.ops.housekeeping import housekeep
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
@@ -668,7 +668,15 @@ def _background_tasks(
         "park": partial(_park_forever, started.steps.pool, started.cfg.limits.question_timeout_h),
         "reevaluate": partial(_reevaluate_at_start, started.steps.pool, started.cfg, started.steps.directory),
         "daily": partial(
-            daily_forever, started.steps.pool, started.cfg.owner.timezone, _with_erp_tasks(daily_tasks, erp)
+            daily_forever,
+            started.steps.pool,
+            started.cfg.owner.timezone,
+            _with_erp_tasks(daily_tasks, erp),
+            failure_alert(
+                started.steps.pool,
+                started.cfg.profiles,
+                timedelta(hours=started.cfg.ops.self_alerts.realert_hours),
+            ),
         ),
         "selfcheck": partial(
             selfcheck_forever,

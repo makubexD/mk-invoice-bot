@@ -96,3 +96,69 @@ async def test_a_cancel_during_a_run_ends_the_loop(waits: list[float]) -> None:
 def test_a_module_without_periodic_tasks_adds_no_loop() -> None:
     """E-D050: only declared tasks loop."""
     assert _loops(_module()) == ()
+
+
+async def test_failures_are_counted_in_a_row_and_a_recovery_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D050: a task that fails twice and then works logs the count, then that it works again."""
+    outcomes = iter([RuntimeError("secret detail"), RuntimeError("secret detail"), None])
+
+    async def run(context: TaskContext) -> None:
+        outcome = next(outcomes)
+        if outcome is not None:
+            raise outcome
+
+    waited: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waited.append(seconds)
+        if len(waited) > 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    [loop] = _loops(_module(PeriodicTask("sync", _EVERY, run)))
+
+    with caplog.at_level("INFO", logger="invoicebot.kernel.daily"), pytest.raises(asyncio.CancelledError):
+        await loop()
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages == [
+        "periodic task demo_sync failed: RuntimeError (1 in a row)",
+        "periodic task demo_sync failed: RuntimeError (2 in a row)",
+        "periodic task demo_sync works again after 2 failures",
+    ]
+    assert "secret detail" not in caplog.text
+
+
+async def test_a_run_over_its_limit_is_stopped_and_logged(
+    waits: list[float], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D050: a hung run is cancelled and counted as a failure, and the loop goes on."""
+    monkeypatch.setattr("invoicebot.kernel.daily.PERIODIC_RUN_TIMEOUT_S", 0.01)
+
+    async def run(context: TaskContext) -> None:
+        await asyncio.Event().wait()
+
+    [loop] = _loops(_module(PeriodicTask("sync", _EVERY, run)))
+
+    with caplog.at_level("ERROR", logger="invoicebot.kernel.daily"), pytest.raises(asyncio.CancelledError):
+        await loop()
+
+    assert "periodic task demo_sync timed out (1 in a row)" in caplog.text
+
+
+async def test_a_timeout_raised_by_the_task_is_logged_as_a_failure(
+    waits: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D050: a TimeoutError of the task's own is not reported as a run over the limit."""
+
+    async def run(context: TaskContext) -> None:
+        raise TimeoutError
+
+    [loop] = _loops(_module(PeriodicTask("sync", _EVERY, run)))
+
+    with caplog.at_level("ERROR", logger="invoicebot.kernel.daily"), pytest.raises(asyncio.CancelledError):
+        await loop()
+
+    assert "periodic task demo_sync failed: TimeoutError (1 in a row)" in caplog.text

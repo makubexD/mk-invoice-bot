@@ -1,7 +1,9 @@
 """Integration tests for the daily task loop (R-9.11, D114, BR-D05)."""
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import time
+from datetime import time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +15,8 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.app import _github_health
 from invoicebot.config.loader import load_config
 from invoicebot.github.app_token import GitHubTokenError, TokenFailure
-from invoicebot.ops.daily import DailyTask, run_due
+from invoicebot.ops import daily
+from invoicebot.ops.daily import DailyTask, failure_alert, run_due
 from invoicebot.pipeline.outgoing import RULE_GITHUB_ALERT
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -254,3 +257,134 @@ async def test_a_changed_time_is_read_at_the_next_sweep(
     now_at[0] = time(0, 1)
     assert await run_due(db_pool, TIMEZONE, [task]) == []
     assert calls == [key]
+
+
+async def _fails() -> None:
+    raise RuntimeError("synthetic failure")
+
+
+async def test_a_task_that_works_logs_its_start_and_end_and_tells_nobody(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """BR-O06: start and outcome are logged for every task; no failure hook call for a good run."""
+    key = f"{KEY_PREFIX}good"
+    told: list[str] = []
+
+    async def hook(task_key: str) -> None:
+        told.append(task_key)
+
+    with caplog.at_level(logging.INFO, logger="invoicebot.ops.daily"):
+        await run_due(db_pool, TIMEZONE, [DailyTask(key=key, at=ALL_DUE, run=_recorder([], key))], hook)
+
+    assert [r.getMessage() for r in caplog.records] == ["daily task started", "daily task finished"]
+    assert all(r.task == key for r in caplog.records)
+    assert told == []
+
+
+async def test_a_failing_task_is_logged_told_and_does_not_stop_the_next(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """BR-O06: a task that raises is logged with its key, the hook hears it, the next task still runs."""
+    bad, good = f"{KEY_PREFIX}bad", f"{KEY_PREFIX}next"
+    told: list[str] = []
+    calls: list[str] = []
+
+    async def hook(task_key: str) -> None:
+        told.append(task_key)
+
+    tasks = [
+        DailyTask(key=bad, at=ALL_DUE, run=_fails),
+        DailyTask(key=good, at=ALL_DUE, run=_recorder(calls, good)),
+    ]
+    with caplog.at_level(logging.INFO, logger="invoicebot.ops.daily"):
+        await run_due(db_pool, TIMEZONE, tasks, hook)
+
+    assert told == [bad]
+    assert calls == [good]
+    assert "daily task failed" in [r.getMessage() for r in caplog.records]
+
+
+async def test_a_task_that_hangs_is_stopped_and_counts_as_failed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BR-O06: a task over its limit is cancelled, the hook hears it and the next task still runs."""
+    monkeypatch.setattr(daily, "DAILY_TASK_TIMEOUT_S", 0.05)
+    hung, good = f"{KEY_PREFIX}hung", f"{KEY_PREFIX}after"
+    told: list[str] = []
+    calls: list[str] = []
+
+    async def hang() -> None:
+        await asyncio.sleep(10)
+
+    async def hook(task_key: str) -> None:
+        told.append(task_key)
+
+    tasks = [
+        DailyTask(key=hung, at=ALL_DUE, run=hang),
+        DailyTask(key=good, at=ALL_DUE, run=_recorder(calls, good)),
+    ]
+    await run_due(db_pool, TIMEZONE, tasks, hook)
+
+    assert told == [hung]
+    assert calls == [good]
+
+
+async def test_the_failure_alert_reaches_the_admins_once_per_window(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O06: the hook queues one admin alert naming the task, and a second failure adds none."""
+    cfg = load_config(EXAMPLE)
+    key = f"{KEY_PREFIX}alert"
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'BR-O06'")
+        await conn.execute("DELETE FROM ops_state WHERE key LIKE 'BR-O06:%'")
+    alert = failure_alert(db_pool, cfg.profiles, timedelta(hours=6))
+
+    await alert(key)
+    await alert(key)
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = 'BR-O06'"
+        )
+        texts = [str(row[0]) for row in await cur.fetchall()]
+        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'BR-O06'")
+        await conn.execute("DELETE FROM ops_state WHERE key LIKE 'BR-O06:%'")
+    assert len(texts) == 1
+    assert key in texts[0]
+
+
+async def test_a_timeout_raised_by_the_task_is_a_failure_not_a_stuck_run(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """BR-O06: a task's own TimeoutError is logged as failed, not as running over the daily limit."""
+    key = f"{KEY_PREFIX}own-timeout"
+
+    async def times_out() -> None:
+        raise TimeoutError
+
+    with caplog.at_level(logging.ERROR, logger="invoicebot.ops.daily"):
+        await run_due(db_pool, TIMEZONE, [DailyTask(key=key, at=ALL_DUE, run=times_out)])
+
+    assert [r.getMessage() for r in caplog.records] == ["daily task failed"]
+
+
+async def test_an_alert_that_fails_does_not_stop_the_next_task(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """BR-O06: if queuing the alert raises, it is logged and the following task still runs."""
+    bad, good = f"{KEY_PREFIX}alert-bad", f"{KEY_PREFIX}alert-next"
+    calls: list[str] = []
+
+    async def broken_hook(task_key: str) -> None:
+        raise ConnectionError("pool timeout")
+
+    tasks = [
+        DailyTask(key=bad, at=ALL_DUE, run=_fails),
+        DailyTask(key=good, at=ALL_DUE, run=_recorder(calls, good)),
+    ]
+    with caplog.at_level(logging.ERROR, logger="invoicebot.ops.daily"):
+        await run_due(db_pool, TIMEZONE, tasks, broken_hook)
+
+    assert calls == [good]
+    assert "daily task alert failed" in [r.getMessage() for r in caplog.records]

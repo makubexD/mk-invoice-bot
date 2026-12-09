@@ -1331,3 +1331,26 @@ The list's Sheet and PDF are in the quotation's `4_Documentos`. A change typed i
 "Nuevo PDF". "Corregir" and a new ticket rewrite only the lines and the gross total.
 
 After "Ya los envié" the proforma takes no new version. A closed operation only takes files.
+
+## 24. What to look at when something seems stuck (BR-O06, BR-O07)
+
+Read the log with `podman logs --since 1h "$APP" 2>&1 | grep "<words>"` (`$APP` as in §1). Lines name the task or job in
+plain words. Periodic and job lines hold only error classes; a daily task's traceback can hold more, so do not paste it
+in public.
+
+- **A daily job did not run** (backup, retention, housekeeping, padrón, digest, token checks, a module's
+  `erp_<module>_<task>`). Grep `daily task`. Each run logs `started`, then `finished` with its seconds, or `failed` or
+  `timed out` (over two hours). A failure or timeout also sends the admins BR-O06 with the task's key, once per
+  self-alert window for each task. `started` with no end means the app stopped mid-run.
+- **A module's periodic task** (mail poll, sync). Grep `periodic task`. It logs the failures in a row (the error's
+  class, never its text) and `works again` after the first good run. A run over 15 minutes is stopped. Log only, no
+  alert: look here when mail stops arriving.
+- **Jobs wait and nothing moves.** The admins get BR-O07 "trabajos atrasados": jobs due for longer than
+  `ops.self_alerts.outbox_backlog.max_age_min` while no worker holds any job (the self-check runs every five minutes,
+  the first one five minutes after a start). Grep `raised` and `background task` for the cause.
+- **Messages do not leave.** The admins get BR-O01 (the outbox backlog); the channel's token may be refused (BR-O03).
+- **A background task keeps dying.** Grep `background task`: `died` or `returned`. The supervisor restarts it every few
+  seconds and logs each time; the cause is the traceback above it.
+
+The padrón refresh logs its own download and import failures (`padron refresh failed`) as a warning and does not alert.
+The backup has its own alert (BR-O04), the disk BR-O02 and a bad config BR-O05.
