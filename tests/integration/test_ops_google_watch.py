@@ -101,7 +101,7 @@ async def test_a_refused_token_tells_the_admins_once_with_the_command(
 
     alerts = await _alerts(db_pool)
     assert len(alerts) == 1  # the one admin profile, told once over two days
-    assert all("auth-google --account owner" in text and "sección 1" in text for text in alerts)
+    assert all("owner" in text and "sección 1" in text for text in alerts)
     async with db_pool.connection() as conn:
         state = await token_state(conn, "owner")
     assert (state.checked_ok_at, state.needs_reauthorization) == (None, True)
@@ -148,16 +148,16 @@ async def test_an_inconclusive_check_says_nothing_and_stamps_nothing(
     assert (await _alerts(db_pool), state.checked_ok_at, state.needs_reauthorization) == ([], None, False)
 
 
-async def test_a_missing_token_file_tells_the_admins(
+async def test_an_account_never_signed_in_is_left_alone(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """R-6.7: an account whose token file is gone needs a sign-in, and Google is not asked."""
+    """R-6.7: an account with no token file is not checked, not told and not marked."""
     google = _Google()
     async with httpx.AsyncClient(transport=httpx.MockTransport(google)) as http:
         tokens = _tokens(http, tmp_path, ("owner",), signed_in=False)
         await watch_google_tokens(db_pool, _profiles(), tokens)
 
-    assert len(await _alerts(db_pool)) == 1
+    assert await _alerts(db_pool) == []
     assert google.requests == []
 
 
@@ -179,7 +179,9 @@ async def test_accounts_are_checked_apart(
         False,
         True,
     )
-    assert all("--account owner" in text for text in await _alerts(db_pool))
+    alerts = await _alerts(db_pool)
+    assert len(alerts) == 1
+    assert "owner" in alerts[0]
 
 
 async def test_the_check_calls_only_the_token_endpoint(

@@ -1,9 +1,10 @@
 """The daily Google token check: catch a dead grant before an invoice meets it (R-6.7, BR-D28).
 
 Each account's refresh token is exchanged at Google's token endpoint, which costs nothing and
-touches neither Drive nor Gmail. A refusal tells the admins once per break; a later good check
-re-arms the message. A check that could not reach Google, or that Google refused for another
-reason, says nothing and stamps nothing: re-authorizing would not mend it.
+touches neither Drive nor Gmail. An account with no token file was never signed in and is left
+alone. A refusal tells the admins once per break; a later good check re-arms the message.
+A check that could not reach Google, or that Google refused for another reason, says nothing
+and stamps nothing: re-authorizing would not mend it.
 """
 
 import logging
@@ -27,8 +28,14 @@ RULE_GRANT_REFUSED = "BR-D28"
 async def watch_google_tokens(
     pool: Pool, profiles: Mapping[str, Profile], tokens: Mapping[str, GoogleTokens]
 ) -> None:
-    """Check every account's token; one account's trouble never stops the next (R-6.7)."""
+    """Check every signed-in account's token; Google's trouble with one never stops the next (R-6.7).
+
+    A database failure ends the day's run: the daily claim stays and ``run_due`` logs it.
+    """
     for account, account_tokens in tokens.items():
+        if not account_tokens.is_signed_in():
+            logger.debug("Google token check skipped for %s: never signed in", account)
+            continue
         try:
             await account_tokens.check()
         except AuthRequired:

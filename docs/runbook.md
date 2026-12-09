@@ -61,10 +61,11 @@ The bot asks for this with BR-D01: a revoked or expired token parks the invoice 
 Once a day, at the digest time, the bot refreshes the token of every Google account in the config. It calls only
 Google's token endpoint: no Drive or Gmail request, nothing billed.
 
-- **A refusal** (`invalid_grant`, revoked or expired, or the token file gone) sends the admins one chat message with
-  the account and the command of the **Google** recipe above. It does not repeat while the account stays broken;
+- **A refusal** (`invalid_grant`, revoked or expired) sends the admins one chat message with
+  the account; follow the **Google** recipe above (an account consented with `--catalog-load` must be re-authorized with it, or its read scopes are dropped; steps for the catalog and bank accounts are in their own sections). It does not repeat while the account stays broken;
   after you re-authorize, the next daily check that succeeds clears the mark (up to a day later) and arms the message
   again. There is no command to run the check sooner.
+- **An account with no token file** was never signed in: it is not checked and nothing is said.
 - **A check Google did not answer** (5xx, no network) or refused for another reason (a wrong client secret) says
   nothing and stamps nothing; the log line `Google token check of <account> was inconclusive` names the account.
 - **On the card:** `/admin` → Módulos → a module → Datos shows the module's Google account as "puesto · Google bien el

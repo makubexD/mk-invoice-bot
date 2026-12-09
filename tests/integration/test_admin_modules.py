@@ -393,6 +393,8 @@ async def _drive_account_line(chat: Chat) -> str | None:
             },
             "puesto · Google: reautorizar",
         ),
+        ({"google_token_told:owner": "2026-12-05 10:00+00"}, "puesto · Google: reautorizar"),
+        ({"google_token_ok:owner": "2026-12-06 03:00+00"}, "puesto · Google bien el 05-12"),
         (
             {
                 "google_token_told:owner": "2026-12-05 10:00+00",
