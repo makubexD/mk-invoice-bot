@@ -191,9 +191,26 @@ The bot opens one issue per gap in the ops repo and sends a daily digest. `/gaps
    the bot host.
 2. First prove the dump restores: run the [restore drill](../deploy/README.md#restore-drill-r-911) into an empty
    database on the **dev** Postgres. Record the run in its table.
-3. Shortcut: a restore into the live database is not scripted yet. If it is ever needed, stop the live app first,
-   restore the drilled dump into an empty live database with `pg_restore --no-owner`, then run
-   `./deploy/deploy-live.sh <current tag>`. Rehearse it on dev before the first real use.
+3. A restore into the live database is not scripted. If it is ever needed, stop the live app first. The drill deletes
+   its plaintext, so decrypt the dump again (rehearsed on dev 2026-12-09, the `age` CLI works as well as `pyrage`):
+
+   ```sh
+   age -d -i ~/age-backup-identity.txt -o /tmp/db.dump /path/to/db-<date>.dump.age
+   createdb -U invoicebot invoicebot_new   # empty; the live one is replaced only after this checks out
+   pg_restore --no-owner -U invoicebot -d invoicebot_new /tmp/db.dump
+   shred -u /tmp/db.dump
+   ```
+
+   `pg_restore` newer than the server prints one `transaction_timeout` error and exits 1; that is the only error to
+   expect. Check `SELECT version_num FROM alembic_version`, then move the live database aside, rename
+   `invoicebot_new` to `invoicebot` and run `./deploy/deploy-live.sh <current tag>`.
+
+4. A nightly dump leaves out the data of `kv` and `padron` (D119). After a restore the padrón is empty until
+   section 9 has run, and the `kv` flags (for example the Perunio skip flag) start over.
+5. The pre-deploy dump `pre-<tag>.sql.gz` (see [deploy/README.md](../deploy/README.md#what-the-deploy-does)) is plain
+   SQL, not a custom archive, so `pg_restore` cannot read it. Into an empty database:
+   `gunzip -c pre-<tag>.sql.gz | psql -U invoicebot -v ON_ERROR_STOP=1 -d invoicebot_new`. It holds the data from just
+   before that deploy's migration, so it is newer than the nightly dump and includes the `padron` rows.
 
 ### 7b. Get one table or one record back from a dump (R-C27)
 
