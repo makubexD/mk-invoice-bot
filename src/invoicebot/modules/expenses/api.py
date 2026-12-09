@@ -34,6 +34,7 @@ from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.book import Correction, NewIncome
 from invoicebot.modules.expenses.book_load import BookLoad, Difference
 from invoicebot.modules.expenses.book_load import load as load_book
+from invoicebot.modules.expenses.copy import tab_refusal as refuse_copy_tab
 from invoicebot.modules.expenses.door import (
     PaymentShown,
     Standing,
@@ -103,6 +104,7 @@ __all__ = [
     "open_expense",
     "open_expenses",
     "proof_extension",
+    "refuse_copy_tab",
     "repayment",
     "save_once",
     "settle",

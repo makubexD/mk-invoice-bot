@@ -77,6 +77,15 @@ async def test_a_second_screen_of_one_name_is_refused() -> None:
         table.screen("card")(table.screens[HOME])
 
 
+@pytest.mark.parametrize("view", ["screens", "steps"])
+def test_a_table_cannot_be_written_into(view: str) -> None:
+    """R-K2: only registering adds a screen, so the duplicate check cannot be skipped."""
+    table = _table([])
+
+    with pytest.raises(TypeError):
+        getattr(table, view)["card"] = table.screens[HOME]
+
+
 def test_button_carries_the_prefix_and_cuts_the_description() -> None:
     """R-K2: the id routes back to the screen and a long description is cut."""
     table: ScreenTable[None] = ScreenTable("x_")

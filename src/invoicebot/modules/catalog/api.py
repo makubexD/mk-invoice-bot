@@ -21,7 +21,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import heading
 from invoicebot.kernel.live_settings import COMPANY, SCHEDULES, AnexoKind, LiveSection, Setting, TimeKind
 from invoicebot.kernel.mail_address import is_mail_address
-from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
+from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.wiring import ModuleDeps
@@ -192,7 +192,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         ValueError: no deps, a bad ``modules.catalog`` section, or a dictionary that cannot be read.
     """
     if deps is None:
-        raise ValueError("catalog needs the SUNAT port")
+        raise ModuleOff("catalog needs the SUNAT port")
     recheck = Setting("catalog.recheck_at", SCHEDULES, RECHECK_AT_LABEL, TimeKind())
     anexos = Setting(ANEXOS_KEY, COMPANY, ANEXOS_LABEL, AnexoKind(ANEXO_ADDRESS_MAX), ANEXOS_REFUSAL)
     live = LiveSection(erp.modules.get("catalog", {}), CatalogSettings.model_validate, (recheck, anexos))

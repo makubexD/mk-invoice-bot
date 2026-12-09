@@ -9,11 +9,11 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import typed_lines
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.screens import today
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drafts, drive, records, screens_lines
@@ -285,8 +285,7 @@ async def _export(
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         if (current := await drafts.draft(ctx, quote.id)) is not None:
-            today = ctx.now.astimezone(ZoneInfo(task.timezone)).date()
-            await show(ctx, current, _Preview(drive.pdf_link(pdf.file_id), today))
+            await show(ctx, current, _Preview(drive.pdf_link(pdf.file_id), today(ctx)))
 
 
 async def blocked(ctx: ModuleContext, quote: records.Quote) -> bool:

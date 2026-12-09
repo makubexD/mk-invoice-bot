@@ -40,7 +40,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         ModuleOff: ``expenses`` is not enabled (R-U2), or the files and capture's release are not given.
     """
     if "expenses" not in erp.enabled:
-        raise ModuleOff("expenses is not enabled")
+        raise ModuleOff("expenses is not enabled", "needs", ("expenses",))
     if deps is None or deps.data_dir is None or deps.receipt_release is None:
         raise ModuleOff("there is no data folder or capture release")
     seams = screens.Seams(

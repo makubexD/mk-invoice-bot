@@ -45,7 +45,7 @@ def build(erp: ErpConfig, _roles: Roles, _deps: ModuleDeps | None) -> Module:
         ModuleOff: ``sales`` is not enabled, so there are no containers.
     """
     if "sales" not in erp.enabled:
-        raise ModuleOff("sales is not enabled")
+        raise ModuleOff("sales is not enabled", "needs", ("sales",))
     return Module(
         name=NAME,
         area=ids.AREA,

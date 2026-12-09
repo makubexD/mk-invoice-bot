@@ -4,7 +4,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import AREA_TITLES, FileSteps, MenuEntry, Module
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.admin import NAME, join, messages, settings_change
+from invoicebot.modules.admin import NAME, join, messages, module_screens, settings_change
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.handler import COMMAND, PREFIX, AdminHandler
 from invoicebot.modules.admin.settings import live_section, paid_templates_on
@@ -12,7 +12,7 @@ from invoicebot.modules.admin.settings import live_section, paid_templates_on
 __all__ = ["NAME", "build", "paid_templates_on"]
 
 
-def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the admin module; from ``erp.yaml`` it reads the bot name, ``enabled`` and its own section."""
     return Module(
         name=NAME,
@@ -26,9 +26,10 @@ def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
             whatsapp_number=erp.whatsapp_bot_number,
             catalog_enabled="catalog" in erp.enabled,
             bank_enabled="bank" in erp.enabled,
+            control=None if deps is None else deps.control,
         ),
         catalog=texts.ADMIN_CATALOG,
-        text_steps=messages.TEXT_STEPS | settings_change.TEXT_STEPS,
+        text_steps=messages.TEXT_STEPS | settings_change.TEXT_STEPS | module_screens.TEXT_STEPS,
         files=FileSteps(
             frozenset({settings_change.IMAGE_STEP}),
             lambda _focus: None,

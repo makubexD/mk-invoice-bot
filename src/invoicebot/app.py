@@ -19,14 +19,16 @@ from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 
 import httpx
+import psycopg
 import pyrage  # type: ignore[import-untyped]  # pyrage ships no type information
+import yaml
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.register_invoice import CaptureRegistrar
 from invoicebot.auth.google_oauth import GOOGLE_CLIENT_SECRET, GoogleTokens, google_secrets
-from invoicebot.auth.msal_cache import TokenProvider
+from invoicebot.auth.msal_cache import AuthRequired, TokenProvider
 from invoicebot.auth.providers import (
     MAIL_READWRITE_SCOPE,
     build_token_provider,
@@ -59,11 +61,14 @@ from invoicebot.config.models import (
     SunatSolSite,
     smtp_send_accounts,
 )
+from invoicebot.erp_google.drive import GoogleFolders
+from invoicebot.erp_google.sheets import GoogleSheetRows
 from invoicebot.erp_seams import (
     LateSeams,
     SeamInputs,
-    bank_drive_account,
     company_mail_account,
+    drive_account,
+    dry_deps,
     expenses_settings,
     release_receipt,
     with_bank,
@@ -84,15 +89,23 @@ from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolF
 from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
 from invoicebot.kernel.access import Roles
-from invoicebot.kernel.files import ChannelMedia
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.files import ChannelMedia, MediaSlot
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.held import CHECKED_ON_RELEASE
+from invoicebot.kernel.module_control import SignInNeeded, Tx
+from invoicebot.kernel.module_health import build_modules
+from invoicebot.kernel.module_setup import effective_erp_config
 from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.readers import SendCheck
+from invoicebot.kernel.registry import ModuleProblem
+from invoicebot.kernel.setting_store import StoredSetting, stored_settings
+from invoicebot.kernel.storage import FileFacts
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.admin.api import paid_templates_on
+from invoicebot.modules.expenses.api import refuse_copy_tab
 from invoicebot.net.graph_timing import TimingTransport
 from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
@@ -181,6 +194,7 @@ from invoicebot.secrets import Secrets, SecretStore, assert_no_plain_secrets, lo
 from invoicebot.settings import Settings
 from invoicebot.sinks import mail_bounce
 from invoicebot.sinks.base import Drive
+from invoicebot.sinks.base import TokenSource as GoogleTokenSource
 from invoicebot.sinks.google_drive import GoogleDrive
 from invoicebot.sinks.google_sheets import GoogleSheets
 from invoicebot.sinks.mail_bounce import Bounce
@@ -208,7 +222,7 @@ from invoicebot.wiring.channels import (
     channel_secrets,
 )
 from invoicebot.wiring.console import ConsoleBuilder
-from invoicebot.wiring.telegram import TelegramBuilder
+from invoicebot.wiring.telegram import TelegramBuilder, menus_at_start
 from invoicebot.wiring.whatsapp import WhatsAppBuilder
 
 logger = logging.getLogger(__name__)
@@ -288,6 +302,8 @@ def _channel_builders(data_dir: Path, erp: ErpWiring | None = None) -> tuple[Cha
 
 
 #: Per-request timeout for the shared HTTP clients and the GitHub App (R-1.4, R-11.10).
+#: How long startup waits for the database to read the module choices.
+CHOICES_TIMEOUT_S = 5.0
 HTTP_TIMEOUT_S = 30.0
 #: The Microsoft account flow B files through and the backup uploads with (R-7.1, D119).
 MICROSOFT_ACCOUNT = PERSONAL_MICROSOFT_ACCOUNT
@@ -409,8 +425,6 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
     assert_no_plain_secrets(os.environ)
     runtime = _load_runtime(settings)
     cfg = runtime.cfg
-    directory = runtime.directory
-    rules = runtime.rules
     store = _load_secrets(settings)
     configure_logging(store.values())
     async with (
@@ -442,6 +456,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             settings.data_dir,
         )
         late = LateSeams()
+        choices = await _module_choices(pool, settings.config_path.parent)
         erp = await _erp_for(
             pool,
             settings.config_path.parent,
@@ -455,8 +470,19 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     data_dir=settings.data_dir,
                     receipt_release=release_receipt,
                     invoices=CaptureRegistrar(cfg, settings.data_dir),
+                    choices=choices,
+                    control=_AppModuleControl(
+                        app, cfg, settings, sunat_port, http, late.tokens, store.names("bank_")
+                    ),
                 ),
-                SeamInputs(cfg, settings.config_path.parent, http, late.tokens, prefixes.image),
+                SeamInputs(
+                    cfg,
+                    settings.config_path.parent,
+                    http,
+                    late.tokens,
+                    prefixes.image,
+                    _erp_in_use(settings.config_path.parent, choices),
+                ),
                 store,
             ),
         )
@@ -484,7 +510,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         _mount_routers(app, wirings)
         # One token source per Google account for the whole process: two instances on the
         # same token file would race on a refresh (D135).
-        google_tokens = _google_tokens(settings, cfg, http, store, _erp_google_accounts(settings))
+        google_tokens = _google_tokens(settings, cfg, http, store, _erp_google_accounts(settings, choices))
         sources = _media_sources(wirings)
         late.fill(ChannelMedia(sources, settings.data_dir / "erp" / "media", cfg.limits.media), google_tokens)
         started = _Started(
@@ -492,8 +518,8 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             cfg=cfg,
             pool=pool,
             store=store,
-            directory=directory,
-            rules=rules,
+            directory=runtime.directory,
+            rules=runtime.rules,
             prefixes=prefixes,
             sunat_port=sunat_port,
             sources=sources,
@@ -505,14 +531,14 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             probe_http=probe_http,
         )
         handlers = _job_handlers(started)
-        deliver = _deliver_handlers(settings, cfg, directory, graph_http, pool, store)
+        deliver = _deliver_handlers(settings, cfg, started.directory, graph_http, pool, store)
         handlers.update(_deliver_registry(cfg, deliver, http, pool, google_tokens, settings.data_dir))
         worker = Worker(
             pool,
             _for_receipt_users(
                 erp,
                 cfg,
-                _ViewSteps(pool, settings, prefixes, directory, http, sunat_secrets, sources),
+                _ViewSteps(pool, settings, prefixes, started.directory, http, sunat_secrets, sources),
                 handlers,
             ),
             on_dead=partial(notify_dead, profiles=cfg.profiles),
@@ -528,7 +554,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         _check_dump_url(settings.database_url)
         daily_tasks = _daily_tasks(cfg, _daily_runs(started, drive, github_app))
         background = _background_tasks(started, worker, sender, daily_tasks, erp)
-        background |= _optional_tasks(deliver, erp)
+        background |= _optional_tasks(deliver, erp, menus_at_start(cfg, store, http, pool, erp))
         async with (
             _settled(sunat_port),  # first in, last out: after the tasks that start records stopped
             _erp_settled(erp),
@@ -632,6 +658,69 @@ def _background_tasks(
     }
 
 
+@dataclass(frozen=True)
+class _AppModuleControl:
+    """The running app as the admin's :class:`ModuleControl` (R-A32)."""
+
+    app: FastAPI
+    cfg: Config
+    settings: Settings
+    sunat: SunatPort
+    http: httpx.AsyncClient
+    tokens: Callable[[str], GoogleTokenSource]
+    passwords: tuple[str, ...]
+
+    def password_names(self) -> Sequence[str]:
+        """The ``bank_*`` secrets of the store (E-D125)."""
+        return self.passwords
+
+    def in_use(self, stored: Sequence[StoredSetting]) -> ErpConfig | None:
+        """The ERP config with ``stored`` on top."""
+        return _erp_in_use(self.settings.config_path.parent, stored)
+
+    def accounts(self) -> Sequence[str]:
+        """The accounts of ``google.accounts``."""
+        return () if self.cfg.google is None else tuple(sorted(self.cfg.google.accounts))
+
+    async def look(self, account: str, file_id: str) -> FileFacts | None:
+        """What ``account`` may do with the file."""
+        await self._signed_in(account)
+        return await GoogleFolders(self.http, self.tokens(account), account=account).look(file_id)
+
+    async def tabs(self, account: str, spreadsheet_id: str) -> Sequence[str]:
+        """The tabs of a spreadsheet."""
+        await self._signed_in(account)
+        return await GoogleSheetRows(self.http, self.tokens(account), account=account).tabs(spreadsheet_id)
+
+    async def copy_tab_refusal(self, account: str, tx: Tx, spreadsheet_id: str, tab: str) -> str | None:
+        """Ask the expenses module whether it may overwrite ``tab``."""
+        await self._signed_in(account)
+        sheets = GoogleSheetRows(self.http, self.tokens(account), account=account)
+        return await refuse_copy_tab(sheets, tx, spreadsheet_id, tab)
+
+    async def _signed_in(self, account: str) -> None:
+        try:
+            await self.tokens(account).token()
+        except AuthRequired as err:
+            raise SignInNeeded(account) from err
+
+    def would_be_off(self, stored: Sequence[StoredSetting]) -> Mapping[str, ModuleProblem]:
+        """Build the modules ``stored`` enables, with seams of their own that are never used."""
+        config_dir = self.settings.config_path.parent
+        erp = _erp_in_use(config_dir, stored)
+        if erp is None:
+            return {}  # the file cannot be read, so no module is running either
+        # Fresh deps: a factory fills their slots, which the running modules must not see.
+        bare = ModuleDeps(self.sunat, self.cfg.owner.ruc, media=MediaSlot(), data_dir=self.settings.data_dir)
+        deps = dry_deps(bare, self.cfg, config_dir, self.http, erp)
+        roles = Roles(self.cfg.owner.profile, admin_profiles(self.cfg))
+        return build_modules(erp, roles, AVAILABLE_MODULES, deps, logging.DEBUG)[1]
+
+    def restart(self) -> None:
+        """Reload as SIGHUP does: check the config on disk, then stop so compose starts the bot again."""
+        _on_sighup(self.app)
+
+
 def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
     """Add what each enabled ERP module reaches outside with; bank's unlocker holds its passwords."""
     unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
@@ -645,9 +734,13 @@ def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:
             app.include_router(wiring.router)
 
 
-def _optional_tasks(deliver: DeliverHandlers | None, erp: ErpWiring | None) -> dict[str, TaskFactory]:
-    """Return the background loops only some setups have: the laptop sink's and the modules' own."""
+def _optional_tasks(
+    deliver: DeliverHandlers | None, erp: ErpWiring | None, menus: TaskFactory | None = None
+) -> dict[str, TaskFactory]:
+    """Return the tasks only some setups have: the laptop sink, the modules' own and the Menú."""
     tasks: dict[str, TaskFactory] = {}
+    if menus is not None:
+        tasks["menus"] = menus
     if deliver is not None and deliver.laptop is not None:
         tasks["laptop"] = deliver.laptop
     for number, loop in enumerate(() if erp is None else erp.periodic):
@@ -1197,15 +1290,42 @@ def _google_tokens(
             identity,
             google.timeout_s,
         )
-        for account in google_accounts(cfg) | set(erp_accounts)
+        # Every listed account: /admin checks a file before its module is on (R-A33).
+        for account in google_accounts(cfg) | set(erp_accounts) | set(google.accounts)
     }
 
 
-def _erp_google_accounts(settings: Settings) -> tuple[str, ...]:
-    expenses = expenses_settings(settings.config_path.parent)
-    bank = bank_drive_account(settings.config_path.parent)
+async def _module_choices(pool: Pool, config_dir: Path) -> tuple[StoredSetting, ...]:
+    """Return the stored ERP settings, which hold what the admin chose for the modules (E-D520).
+
+    Raises:
+        psycopg.OperationalError: no database while the file enables a module, which the admin
+            may have switched off: it must not start on the file alone.
+    """
+    try:
+        async with pool.connection(timeout=CHOICES_TIMEOUT_S) as conn:
+            return tuple(await stored_settings(conn))
+    except psycopg.OperationalError:
+        in_file = _erp_in_use(config_dir, ())
+        if in_file is not None and in_file.enabled:
+            raise
+        logger.warning("no database: the admin's module choices are not in use")
+        return ()
+
+
+def _erp_in_use(config_dir: Path, choices: Sequence[StoredSetting]) -> ErpConfig | None:
+    """Return the ERP config in use, None when the file cannot be used; the kernel logs why."""
+    try:
+        return effective_erp_config(config_dir, choices)
+    except (ValueError, yaml.YAMLError, OSError):
+        return None
+
+
+def _erp_google_accounts(settings: Settings, choices: Sequence[StoredSetting] = ()) -> tuple[str, ...]:
+    erp = _erp_in_use(settings.config_path.parent, choices)
+    expenses = expenses_settings(erp)
     accounts = () if expenses is None else (expenses.account, expenses.mailbox_account)
-    extra = (bank, company_mail_account(settings.config_path.parent))
+    extra = (None if erp is None else drive_account(erp), company_mail_account(erp))
     return tuple(dict.fromkeys((*accounts, *(account for account in extra if account is not None))))
 
 

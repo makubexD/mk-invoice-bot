@@ -34,6 +34,7 @@ from invoicebot.kernel.registry import (
     RECEIPTS_AREA,
     Focus,
     Module,
+    ModuleState,
     Registry,
     TaskContext,
     area_list,
@@ -258,6 +259,10 @@ class KernelContext:
     def module_on(self, name: str) -> bool:
         """Whether the module ``name`` is enabled (E-D292)."""
         return self.services.registry.has(name)
+
+    def module_states(self) -> Mapping[str, ModuleState]:
+        """Every module the bot has: on, off or why it did not start (R-A30)."""
+        return self.services.registry.states()
 
     def hand_over(self, name: str) -> KernelContext:
         """This person's context as the enabled module ``name``, in the same transaction (E-D283).

@@ -498,19 +498,28 @@ The order to turn the modules on, and what each one needs, is in [turn-on.md](tu
 
 The ERP modules sit in front of capture; capture works the same with every module off.
 
-1. **Turn a module on.** Copy `config/erp.example.yaml` to `$LIVE_ROOT/config/erp.yaml`, beside `config.yaml`, and
-   list the modules under `enabled`. Check it, then restart the app; `erp.yaml` is read only at startup:
+1. **Turn a module on.** `/admin` → **Módulos** → the module → **Datos** if it needs values, then **Encender**
+   ([turn-on.md](turn-on.md)). The bot restarts by itself. The first time, copy `config/erp.example.yaml` to
+   `$LIVE_ROOT/config/erp.yaml`, beside `config.yaml`, with `enabled: [admin]`. A hand edit of that file is read only
+   at startup: check it, then restart:
 
    ```sh
    uv run python scripts/check_erp_config.py "$LIVE_ROOT/config/erp.yaml"
    podman restart -t 90 "$APP"
    ```
 
-   The check prints `ok` or the reason. A missing file means no module is on; an invalid one starts the bot with
-   every module off.
+   The check reads the file only, not what was chosen in the chat; it prints `ok` or every module's problem. A missing file means no module is on; a bad value turns off its
+   module alone, and only a file wrong as a whole turns every module off.
 
-2. **Publish the Menú.** Run the command from §11 again. Each person with a Telegram id gets the commands of the
-   areas they hold:
+   What was chosen in the chat is a row of `k_settings` (`switch/<module>`, `setup/<path>`) and wins over the file.
+   To go back to the file, delete the row and restart (`PG` as in step 4):
+
+   ```sh
+   podman exec "$PG" psql -U invoicebot -d invoicebot -c "DELETE FROM k_settings WHERE key = 'switch/<module>'"
+   ```
+
+2. **Publish the Menú.** The bot does it at each start. By hand, each person with a Telegram id gets the commands
+   of the areas they hold:
 
    ```sh
    podman exec "$APP" invoicebot telegram commands
@@ -608,8 +617,9 @@ for. The values in `erp.yaml` are only the defaults (admin spec R-A25).
 
 Empresa holds the company's own anexos, added and removed one at a time (admin spec R-A26). Cuentas, shown with `bank`
 on, changes an account's name, book code and whether it is on (R-A27); rows already in the book keep their old code, so
-the check of a past month compares the new code with them. A new account, and every other field of one, is added in
-`erp.yaml` (E-D252). A changed account is stored as `bank.accounts.<code>` and Gastos reads it even with `bank` off.
+the check of a past month compares the new code with them. A new account is added in
+**Módulos** → Estados de cuenta → Datos → Nueva cuenta (R-A34) or in `erp.yaml`; its other fields are changed where it
+was added (a code added in the chat can be written again). A changed account is stored as `bank.accounts.<code>` and Gastos reads it even with `bank` off.
 
 ### A person's e-mail (admin spec R-A22)
 
@@ -670,7 +680,7 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
   120 characters, at most 8 entries and no repeated code. Take the real values from the company's Ficha RUC (SUNAT
   SOL) and put them only in the live `erp.yaml`. An empty or missing list means branches are saved without an anexo.
   `erp.yaml` is read only at startup: after an edit, run `scripts/check_erp_config.py` on the file, then restart. A
-  bad list makes `CatalogSettings.from_erp` raise `ValidationError`, and the ERP wiring turns every module off.
+  bad list makes `CatalogSettings.from_erp` raise `ValidationError`, and the catalog stays off.
 - **Prices are append-only (E-D026):** a correction is a new row. Today the `catalog_prices` triggers enforce this,
   because the bot connects as the Postgres superuser `invoicebot`, and grants don't bind a superuser. Once the bot
   runs as a non-superuser role, the revoked grant refuses changes too. This lists the table's grants (`PG` as in
@@ -1015,25 +1025,18 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
 - **Monthly check (R-G34).** It gets one line per active account: the book's money in and out equals the statement's,
   or it differs and by how much, or the statement is missing, or its totals could not be read.
 
-### Recibos (receipts spec R-U1 to R-U8)
+### Recibos (receipts spec R-U1 to R-U19)
 
 People added in the bot send the company's receipts. A person with the area `recibos` sends a photo or PDF of a
-factura or boleta to the company's RUC; it is filed in one Drive folder, under `<name> (<id>)/<year>/<month>`, with a
-row in one sheet tab. Nothing is fetched or mailed, and another buyer is refused. It is off until you turn it on.
+factura or boleta to the company's RUC, says whether they paid it and what for, and it becomes a claim. An admin
+approves it into an expense; one the sender paid is repaid from that expense, and the sender is told. Another buyer is refused. It is off until you
+turn it on.
 
-- **Turn it on.**
-  1. Make the Drive folder and the spreadsheet tab. Leave the tab empty: the bot writes the header in row 1 within a
-     minute of starting, and before it files the first receipt. A tab that already holds anything is left as it is.
-  2. In `$LIVE_ROOT/config/erp.yaml`, add `receipts` to `enabled` and fill `modules.receipts`, as in
-     `config/erp.example.yaml`.
-  3. Sign that Google account in again (§1): the module needs the `drive` and `spreadsheets` scopes.
-  4. Check the file with `scripts/check_erp_config.py` and restart.
-- **Who may send.** Give "Recibos" in "Permisos", in an invite, or when you approve a request to join. Removing it
-  stops new receipts at once; receipts already accepted are still filed.
-- **Do not share the sheet or the folder with senders.** Each sender's confirmation carries the row and folder
-  links, and the tab holds everyone's receipts: never set it to "anyone with the link".
-- **Read "Estado SUNAT" before you pay one back:** a sender can file a receipt SUNAT does not confirm.
-- **Later changes.** "Ajustes" changes the folder and the sheet. On an empty new tab the bot writes the header too.
+- **Turn it on.** Turn `expenses` on first. Then "Módulos" → "Recibos" → "Encender". It has no settings of its own.
+- **Who may send.** Give "Recibos" in "Permisos", in an invite, or when you approve a request to join.
+- **Check a receipt before you approve it:** the card warns about data typed by hand or not confirmed by SUNAT, and
+  approval is not blocked.
+- **Follow them** with `/reembolsos`.
 - **What the person can do.** `/estado`, `/pendientes`, `/cancelar` and `/reprocesar`, on their own receipts only.
 
 ### Quotations: the proforma template (R-Q30, P5, E-D270)

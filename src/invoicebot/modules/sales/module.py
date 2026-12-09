@@ -95,7 +95,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         ValueError: ``modules.sales`` holds a bad value or an unknown key.
     """
     if missing := missing_keys(erp):
-        raise ModuleOff(f"missing {', '.join(missing)}")
+        raise ModuleOff(f"missing {', '.join(missing)}", "missing", tuple(missing))
     if deps is None or deps.folders is None or deps.sheets is None or erp.operations_folder_id is None:
         raise ModuleOff("Drive and Sheets are not wired")
     if deps.media is None or deps.data_dir is None:

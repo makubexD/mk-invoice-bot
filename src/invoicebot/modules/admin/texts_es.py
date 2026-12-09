@@ -60,6 +60,42 @@ REMOVE_PERSON = "AD-170"
 YES_REMOVE_PERSON = "AD-172"
 EMAIL = "AD-103"
 CHANGE = "AD-110"
+#: Admin → Módulos (R-A30): the row, each state and each module's name.
+MODULES = "AD-174"
+MODULE_ON = "AD-175"
+MODULE_OFF = "AD-176"
+MODULE_ERROR = "AD-177"
+#: The switch on a module's card (R-A32).
+SWITCH_ON = "AD-182"
+SWITCH_OFF = "AD-183"
+#: "Datos" on a card: what a module needs, by name (R-A33).
+MODULE_DATA = "AD-184"
+GOOGLE_ACCOUNT = "AD-185"
+MAILBOX_ACCOUNT = "AD-186"
+INVOICES_FOLDER = "AD-189"
+EXPENSE_BOOK = "AD-190"
+ACCOUNTANTS_COPY = "AD-191"
+STATEMENTS_FOLDER = "AD-192"
+OPERATIONS_FOLDER = "AD-193"
+COMPANY_MAIL = "AD-194"
+PROFORMA_TEMPLATE = "AD-195"
+VALUE_MISSING = "AD-196"
+VALUE_SET = "AD-197"
+NEW_ACCOUNT = "AD-198"
+OPENS_WITHOUT = "AD-513"
+FORMAT_RANGE = "AD-514"
+FORMAT_MONTH = "AD-515"
+_DATA_LABELS = tuple(f"AD-{number}" for number in (184, 185, 186, *range(189, 196)))
+MODULE_TITLES = {
+    "receipts": "AD-178",
+    "catalog": "AD-179",
+    "bank": "AD-180",
+    "expenses": EXPENSES_GROUP,
+    "sales": SALES_GROUP,
+    "results": "AD-181",
+    "exports": EXPORTS_GROUP,
+    "purchases": PURCHASES_GROUP,
+}
 #: Channel names, which are not texts (E-D201).
 TELEGRAM = "Telegram"
 WHATSAPP = "WhatsApp"
@@ -260,6 +296,72 @@ ADMIN_CATALOG = Catalog(
         "AD-603": "Escribe el código del anexo: 4 números, como en la Ficha RUC.",
         "AD-604": "Escribe la dirección del anexo, en una sola línea de hasta {max} letras.",
         "AD-605": "Nombre: {name}\nCódigo del libro: {sheet_code}\nCuenta {state}",
+        "AD-174": "Módulos",
+        "AD-175": "encendido",
+        "AD-176": "apagado",
+        "AD-177": "con error",
+        "AD-178": "Recibos",
+        "AD-179": "Catálogo",
+        "AD-180": "Estados de cuenta",
+        "AD-181": "Resultados",
+        SWITCH_ON: "Encender",
+        SWITCH_OFF: "Apagar",
+        NEW_ACCOUNT: "Nueva cuenta",
+        OPENS_WITHOUT: "Sin contraseña",
+        FORMAT_RANGE: "Dos fechas",
+        FORMAT_MONTH: "Nombre del mes",
+        MODULE_DATA: "Datos",
+        GOOGLE_ACCOUNT: "Cuenta Google",
+        MAILBOX_ACCOUNT: "Correo de facturas",
+        INVOICES_FOLDER: "Carpeta de facturas",
+        EXPENSE_BOOK: "Libro de gastos",
+        ACCOUNTANTS_COPY: "Copia contable",
+        STATEMENTS_FOLDER: "Carpeta de estados",
+        OPERATIONS_FOLDER: "Carpeta operaciones",
+        COMPANY_MAIL: "Correo de la empresa",
+        PROFORMA_TEMPLATE: "Plantilla proforma",
+        VALUE_MISSING: "falta",
+        VALUE_SET: "puesto",
+        "AD-610": "¿Qué módulo quieres ver?",
+        "AD-611": "{module}: encendido.",
+        "AD-612": "{module}: apagado.",
+        "AD-613": "{module}: con error. Faltan datos en la configuración del servidor: {keys}",
+        "AD-614": "{module}: con error. La configuración tiene datos que el bot no conoce: {keys}",
+        "AD-615": "{module}: con error. La configuración tiene un valor que no sirve en: {keys}",
+        "AD-616": "{module}: con error. Antes tiene que funcionar: {needed}.",
+        "AD-617": "{module}: con error. Falta algo en el servidor, como una clave o el permiso de "
+        "Google. El detalle está en el registro del bot.",
+        "AD-618": "Todavía no se puede encender {module}.",
+        "AD-619": "No se puede apagar {module}: lo necesita {needed}. Apaga eso primero.",
+        "AD-620": "¿Encender {module}? El bot se reinicia y no contesta por un momento.",
+        "AD-621": "¿Apagar {module}? El bot se reinicia y no contesta por un momento.",
+        "AD-622": "{module}: guardado. El bot se está reiniciando.",
+        "AD-623": "{module}: ¿qué dato quieres poner?",
+        "AD-624": "Pega el enlace de la carpeta de Drive para «{setting}».",
+        "AD-625": "Pega el enlace de la hoja de cálculo para «{setting}».",
+        "AD-626": "¿Qué cuenta Google para «{setting}»?",
+        "AD-627": "Primero elige la cuenta Google de este módulo.",
+        "AD-628": "Falta iniciar la sesión de esa cuenta en el servidor. Cuando esté, pega el enlace "
+        "otra vez.",
+        "AD-629": "Listo: guardé {setting}.",
+        "AD-630": "Listo: guardé {setting}. El bot se está reiniciando.",
+        "AD-631": "Cuenta nueva. Escribe un código corto para ella, como BCP-S.",
+        "AD-632": "Escribe el nombre de la cuenta.",
+        "AD-633": "¿En qué moneda es la cuenta?",
+        "AD-634": "Escribe los 4 últimos dígitos de la cuenta.",
+        "AD-635": "Escribe el nombre de la carpeta del banco, dentro de la carpeta de estados.",
+        "AD-636": "Escribe el nombre de la carpeta de la moneda, dentro de la del banco.",
+        "AD-637": "¿Cómo dice el estado de cuenta de qué mes es?",
+        "AD-638": "Escribe el primer mes que se archiva, como 2026-01.",
+        "AD-639": "Escribe el código del libro de esta cuenta.",
+        "AD-640": "¿Con qué contraseña se abre el PDF? Las contraseñas se ponen en el servidor.",
+        "AD-641": "No lo puedo usar así. Escríbelo de otra forma o elige una opción.",
+        "AD-642": "El servidor ya tiene una cuenta {account}. Escribe otro código.",
+        "AD-643": "Cuenta {account}: {name}\nMoneda: {currency}\nTermina en: {digits}\n"
+        "Carpetas: {folders}\nEl mes sale de: {kind}\nDesde: {month}\n"
+        "Código del libro: {sheet}\nContraseña: {password}",
+        "AD-644": "No guardé la cuenta: choca con otra. Dos cuentas activas de la misma moneda no "
+        "comparten los 4 dígitos ni el código del libro, y el del efectivo tampoco se repite.",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -327,6 +429,22 @@ ADMIN_CATALOG = Catalog(
             ),
             LABEL,
         ),
+        **dict.fromkeys(
+            (
+                MODULES,
+                SWITCH_ON,
+                SWITCH_OFF,
+                "AD-178",
+                "AD-179",
+                "AD-180",
+                "AD-181",
+                NEW_ACCOUNT,
+                *_DATA_LABELS,
+            ),
+            LABEL,
+        ),
+        **dict.fromkeys((MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET), VALUE_WORD),
+        **dict.fromkeys((OPENS_WITHOUT, FORMAT_RANGE, FORMAT_MONTH), VALUE_WORD),
         NO_CONTACT: VALUE_WORD,
         "AD-510": VALUE_WORD,
         "AD-511": VALUE_WORD,
@@ -358,6 +476,9 @@ ADMIN_CATALOG = Catalog(
         "n": ("cuántas esperan", "2"),
         "channel": ("por dónde escribió", "WhatsApp"),
         "contact": ("su número o usuario", "+51987654321"),
+        "module": ("el módulo", "Ventas"),
+        "keys": ("los datos del servidor", "modules.sales.account"),
+        "needed": ("los módulos que faltan", "Ventas"),
         "link": ("el enlace de invitación", "https://t.me/ejemplo_bot?start=inv-ABCD2345"),
         "invite": ("el texto que debe enviar", "inv-ABCD2345"),
         "name": ("el nombre de la persona", "Ana"),
@@ -385,5 +506,14 @@ ADMIN_CATALOG = Catalog(
         "AD-062.text": ("lo que dice el botón", "Cambiar"),
         "AD-502.date": ("la fecha del cambio", "20/12"),
         "AD-502.name": ("quien lo cambió", "Ana"),
+        "account": ("el código de la cuenta", "BCP-S"),
+        "AD-643.name": ("el nombre de la cuenta", "Banco A"),
+        "currency": ("la moneda", "PEN"),
+        "digits": ("los 4 últimos dígitos", "1234"),
+        "folders": ("las carpetas de la cuenta", "Banco A/Soles"),
+        "kind": ("de dónde sale el mes", "Dos fechas"),
+        "month": ("el primer mes", "2026-01"),
+        "sheet": ("el código del libro", "BCA"),
+        "password": ("el nombre de la contraseña", "bank_a"),
     },
 )

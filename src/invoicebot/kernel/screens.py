@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import date
+from types import MappingProxyType
 from typing import Final
 from zoneinfo import ZoneInfo
 
@@ -26,18 +27,21 @@ class ScreenTable[S]:
 
     def __init__(self, prefix: str) -> None:
         self._prefix = prefix
+        self._screens: dict[str, Screen[S]] = {}
+        self._steps: dict[str, Screen[S]] = {}
+        # Read-only views: a direct write would skip the duplicate check.
         #: Button screens by the word after the prefix.
-        self.screens: dict[str, Screen[S]] = {}
+        self.screens: Mapping[str, Screen[S]] = MappingProxyType(self._screens)
         #: Typed-answer screens by focus step.
-        self.steps: dict[str, Screen[S]] = {}
+        self.steps: Mapping[str, Screen[S]] = MappingProxyType(self._steps)
 
     def screen(self, name: str) -> Callable[[Screen[S]], Screen[S]]:
         """Register the screen the button ``<prefix><name>[_<arg>]`` opens."""
-        return _registering(self.screens, name)
+        return _registering(self._screens, name)
 
     def step(self, name: str) -> Callable[[Screen[S]], Screen[S]]:
         """Register the screen that takes what a person sends at the focus step ``name``."""
-        return _registering(self.steps, name)
+        return _registering(self._steps, name)
 
     def button(self, name: str, title: str, arg: object = "", description: str | None = None) -> Button:
         """A button of this module; ``arg`` reaches the screen as text, a long description is cut."""

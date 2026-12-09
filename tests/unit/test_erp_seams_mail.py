@@ -36,7 +36,7 @@ def test_a_mail_section_gives_the_mailbox_and_its_account(tmp_path: Path) -> Non
 
     assert isinstance(deps.company_mail, GmailCompanyMail)
     assert deps.company_address == "ventas@empresa.example"  # R-E32: left out of a reply to all
-    assert company_mail_account(tmp_path) == "company"
+    assert company_mail_account(inputs.erp_or_none()) == "company"
 
 
 def test_no_mail_section_or_no_google_gives_none(tmp_path: Path) -> None:

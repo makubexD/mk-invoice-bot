@@ -27,7 +27,7 @@ import json
 import secrets
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -72,7 +72,6 @@ from invoicebot.auth.providers import (
     smtp_scopes_for,
 )
 from invoicebot.catalog_load.command import LoadRun, google_files, run_load
-from invoicebot.channels.base import SenderRole
 from invoicebot.channels.telegram.client import (
     TelegramClient,
     TelegramError,
@@ -105,12 +104,8 @@ from invoicebot.config.models import (
     whatsapp_channel,
 )
 from invoicebot.erp_seams import (
-    SeamInputs,
     drive_account,
-    release_receipt,
-    with_bank,
-    with_expenses,
-    with_sales,
+    dry_deps,
 )
 from invoicebot.expenses_load import LoadRun as BookLoadRun
 from invoicebot.expenses_load import google_seams
@@ -118,11 +113,12 @@ from invoicebot.expenses_load import run_load as run_book_load
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
-from invoicebot.kernel.config import ErpConfig, load_erp_config
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaSlot
-from invoicebot.kernel.menu import db_person_menu, menu_extras, with_receipt_entries
+from invoicebot.kernel.menu import module_menus
+from invoicebot.kernel.module_setup import SETUP, effective_erp_config
 from invoicebot.kernel.registry import Registry
-from invoicebot.kernel.store import db_now, db_people, granted_areas
+from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
@@ -130,13 +126,11 @@ from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
-from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
 from invoicebot.pipeline.pending_auth import GOOGLE, MICROSOFT
 from invoicebot.queue.jobs import enqueue
-from invoicebot.queue.worker import HEAVY
 from invoicebot.secrets import Secrets, SecretStore, load_identity
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
@@ -540,7 +534,7 @@ def _catalog_load(
     Refuses before reading anything when ``modules.catalog.load`` has no account or no sources.
     """
     try:
-        catalog = CatalogSettings.from_erp(load_erp_config(settings.config_path.parent))
+        catalog = CatalogSettings.from_erp(_erp_in_use(settings))
     except (ValueError, OSError, yaml.YAMLError) as error:
         parser.error(f"erp.yaml cannot be read for the load ({type(error).__name__})")
     if catalog.load.account is None:
@@ -566,7 +560,7 @@ def _book_load(
 ) -> int:
     """Run the book's first load (R-G36); exit 2 when it is not configured, 1 when it fails."""
     try:
-        erp = load_erp_config(settings.config_path.parent)
+        erp = _erp_in_use(settings)
         ExpenseSettings.from_erp(erp)
     except (ValueError, OSError, yaml.YAMLError) as error:
         parser.error(f"erp.yaml cannot be read for the load ({type(error).__name__})")
@@ -596,7 +590,7 @@ def _auth_google(
     sign-in exits 1, writes no token and resumes nothing, so no invoice leaves
     ``PENDING_AUTH`` without a working token.
     """
-    erp_scopes = _erp_google_scopes(settings.config_path.parent)
+    erp_scopes = _erp_google_scopes(settings.config_path.parent, _stored_choices(settings))
     account: str = args.account
     catalog_load: bool = args.catalog_load
     accounts = google_accounts(cfg, erp_scopes)
@@ -847,31 +841,20 @@ async def _telegram_commands(
         show(f"menu set: {name}")
 
 
-class _NoSignIn:
-    """A token source for the Menú listing, which builds the modules but never calls Google."""
-
-    def __init__(self, account: str) -> None:
-        self._account = account
-
-    async def token(self) -> str:
-        """Refuse: nothing here may reach Google."""
-        raise AuthRequired(self._account)
-
-
 async def _menu_registry(
-    settings: Settings, cfg: Config, port: SunatPort
+    settings: Settings, cfg: Config, port: SunatPort, choices: Sequence[StoredSetting] = ()
 ) -> tuple[Registry, ErpConfig] | None:
     """Return the registry as startup builds it, with seams that exist and are never used (R-K17)."""
     config_dir = settings.config_path.parent
-    deps = ModuleDeps(
-        port, cfg.owner.ruc, media=MediaSlot(), data_dir=settings.data_dir, receipt_release=release_receipt
+    bare = ModuleDeps(
+        port, cfg.owner.ruc, media=MediaSlot(), data_dir=settings.data_dir, choices=tuple(choices)
     )
     async with httpx.AsyncClient() as http:
-        seams = SeamInputs(cfg, config_dir, http, _NoSignIn, ())
-        # No password is loaded: the Menús never open a PDF.
-        unlocker = HelperUnlocker(passwords=(), slot=HEAVY)
-        deps = with_bank(with_expenses(deps, seams), seams, lambda _section: unlocker, runs_helper=False)
-        deps = with_sales(deps, seams)
+        try:
+            erp = effective_erp_config(config_dir, choices)
+        except (ValueError, yaml.YAMLError, OSError):
+            erp = None  # erp_registry says why
+        deps = dry_deps(bare, cfg, config_dir, http, erp)
         return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
 
 
@@ -893,26 +876,16 @@ async def _module_menu_extras(
     await pool.open(wait=True)
     try:
         store = SecretStore.load(secrets_path, identity_path)
-        built = await _menu_registry(settings, cfg, build_port(cfg, store, pool))
+        async with pool.connection() as conn:
+            choices = await stored_settings(conn)
+        built = await _menu_registry(settings, cfg, build_port(cfg, store, pool), choices)
         if built is None:
             return {}, {}
         registry, _erp = built
-        roles = Roles(cfg.owner.profile, admin_profiles(cfg))
         async with pool.connection() as conn:
             registry.texts.load(await stored_texts(conn))
-            now = await db_now(conn)
-            people = await db_people(conn)
-            by_role: dict[str, SenderRole] = {pid: roles.of(pid) for pid in cfg.profiles}
-            by_role.update({person.profile_id: "sender" for person in people})
-            extras = await menu_extras(conn, registry, by_role, now)
-            for person in people:
-                areas = await granted_areas(conn, person.profile_id, now)
-                entries = with_receipt_entries(registry, areas, extras.get(person.profile_id, []))
-                extras[person.profile_id] = db_person_menu(entries, registry.texts)
-            telegram_ids = {
-                p.profile_id: p.telegram_user_id for p in people if p.telegram_user_id is not None
-            }
-            return extras, telegram_ids
+            roles = Roles(cfg.owner.profile, admin_profiles(cfg))
+            return await module_menus(conn, registry, roles, cfg.profiles)
     finally:
         await pool.close()
 
@@ -1101,14 +1074,34 @@ class _SignIn:
     scopes: list[str]
 
 
-def _erp_google_scopes(config_dir: Path) -> dict[str, list[str]]:
+def _stored_choices(settings: Settings) -> list[StoredSetting]:
+    """Return the stored ERP settings, which hold the admin's module choices; none without a database."""
+    url = settings.database_url
+    if url is None:
+        return []
+
+    async def read() -> list[StoredSetting]:
+        async with create_pool(url) as pool, pool.connection() as conn:
+            return await stored_settings(conn)
+
+    return asyncio.run(read())
+
+
+def _erp_in_use(settings: Settings) -> ErpConfig:
+    """Return the ERP config the bot runs with: ``erp.yaml`` and the admin's choices (E-D520)."""
+    return effective_erp_config(settings.config_path.parent, _stored_choices(settings))
+
+
+def _erp_google_scopes(config_dir: Path, choices: Sequence[StoredSetting] = ()) -> dict[str, list[str]]:
     """Return what the ERP needs of each Google account: its modules' and the company mailbox's.
 
-    E-D049 for the enabled modules; R-Q9 for ``mail``, which needs no module.
+    E-D049 for the enabled modules; R-Q9 for ``mail``, which needs no module. A module with
+    settings saved from /admin counts too, so its files can be checked before it is on (R-A33).
     """
-    erp = load_erp_config(config_dir)
+    erp = effective_erp_config(config_dir, choices)
     needs: dict[str, list[str]] = {}
-    if "expenses" in erp.enabled:
+    # A half-filled section of an enabled module must not stop the sign-in that completes it.
+    if "expenses" in erp.enabled and _complete(ExpenseSettings, erp):
         expenses = ExpenseSettings.from_erp(erp)
         needs[expenses.account] = [DRIVE_SCOPE, SHEETS_SCOPE]
         needs.setdefault(expenses.mailbox_account, []).append(GMAIL_READ_SCOPE)
@@ -1120,7 +1113,32 @@ def _erp_google_scopes(config_dir: Path) -> dict[str, list[str]]:
     if erp.mail is not None:
         scopes = needs.setdefault(erp.mail.account, [])
         scopes.extend(scope for scope in (GMAIL_READ_SCOPE, GMAIL_COMPOSE_SCOPE) if scope not in scopes)
+    for account, scope in _setup_scopes(erp, choices):
+        if scope not in needs.setdefault(account, []):
+            needs[account].append(scope)
     return needs
+
+
+def _complete(model: type[ExpenseSettings], erp: ErpConfig) -> bool:
+    try:
+        model.from_erp(erp)
+    except ValueError:
+        return False
+    return True
+
+
+def _setup_scopes(erp: ErpConfig, choices: Sequence[StoredSetting]) -> Iterator[tuple[str, str]]:
+    """Yield what the accounts of a module with saved settings need, complete or not."""
+    paths = [row.key.removeprefix(SETUP).split(".") for row in choices if row.key.startswith(SETUP)]
+    touched = {path[1] for path in paths if path[0] == "modules" and len(path) > 1}
+    if ["operations_folder_id"] in paths:
+        touched.add("expenses")  # its account is the ERP's Drive account
+    for module in touched:
+        section = erp.modules.get(module, {})
+        if account := section.get("account") or erp.drive_account:
+            yield from ((account, DRIVE_SCOPE), (account, SHEETS_SCOPE))
+        if mailbox := section.get("mailbox_account"):
+            yield mailbox, GMAIL_READ_SCOPE
 
 
 async def _google_sign_in(
