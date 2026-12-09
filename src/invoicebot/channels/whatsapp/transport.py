@@ -32,7 +32,6 @@ from invoicebot.channels.whatsapp.payloads import (
     text_payload,
 )
 from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
-from invoicebot.logging import error_where
 from invoicebot.queue.outbox import (
     OutboxRow,
     OutsideWindow,
@@ -236,9 +235,8 @@ async def _send_paid(
         logger.warning("outbox row %d: Meta refused the template, code %s", row.id, exc.code)
         raise OutsideWindow from exc
     except PermanentSendError as exc:
-        logger.warning(
-            "outbox row %d: Meta refused the template: %s at %s", row.id, type(exc).__name__, error_where(exc)
-        )
+        # ``exc`` is the fixed "status: code" text of ``_deliver``, never Meta's own words.
+        logger.warning("outbox row %d: Meta refused the template: %s", row.id, exc)
         raise OutsideWindow from exc
 
 
