@@ -13,7 +13,8 @@ otherwise); this page says what each step needs. Settings are named, never their
 - Set: the bot's Telegram name and WhatsApp number (so invites work).
 - Unset: every `modules.*` section a module needs, `mail`, `operations_folder_id`, `notices.whatsapp_template`. Each
   step also names the secrets and `google.accounts` entries it needs.
-- SUNAT lookups use the fake port (`sunat.port` is not set) and the SUNAT validity check is off
+- SUNAT lookups use the fake port (`sunat.port` is not set, and the owner has not stored a choice under "SUNAT" in
+  `/admin`) and the SUNAT validity check is off
   (`sunat.validez_api.enabled: false`).
 - The live image is behind `main` (no "Módulos" screen yet). Deploy before the first step.
 
@@ -45,8 +46,8 @@ otherwise); this page says what each step needs. Settings are named, never their
    A missing password or sign-in usually shows only on first use, as K-001 "No pude completar eso…"; other server gaps
    show here as "con error" with AD-617 "Falta algo en el servidor…". Check it with the first use.
 
-A wrong or missing value turns off **that module alone**. Only a bad `enabled` list, an unknown top-level key or an
-unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with
+A wrong or missing value turns off **that module alone**. Only a bad `enabled` list, an unknown top-level key, a bad
+`focus_timeout_minutes` or `join_requests` value, or an unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with
 `uv run python scripts/check_erp_config.py <erp.yaml>` (**[server]**; it reads the file only, not what was chosen in the
 chat).
 
@@ -67,9 +68,13 @@ accountants' copy and an account's name, book code or on/off.
 fetcher without a stored `perunio_api_key`, or the whole app does not start. Check the free disk space, then run one
 SUNAT list refresh with addresses (§9).
 
+**[/admin]** The owner's "SUNAT" row sits over `sunat.port`: "Encender" gives free RUC lookups only (downloads stay off
+even with `mk_sunat` and a Perunio key), "Apagar" answers nothing, and "Original" removes the choice so `config.yaml`
+decides again. It also shows the Perunio credits left.
+
 **Know before:** without a Perunio key nothing is paid: a document key (RUC, series and number) typed into capture is
 answered with "send the photo or the PDF". Storing `perunio_api_key` (runbook §20) turns **paid** downloads on for typed
-keys, even without the `perunio` fetcher.
+keys, even without the `perunio` fetcher (unless the owner switched "SUNAT" on with "Encender", which keeps downloads off).
 
 **By hand, always:** SUNAT never blocks the work. A document that cannot be downloaded is sent as a photo, PDF or XML
 ("Ya la tengo" in Compras). The guide and the export invoice are made in SOL and sent to the shipment in `exports`. A
@@ -198,11 +203,13 @@ without Gastos there is nowhere to write a customer's money, so "Registrar pago"
 - The company mailbox, and a Drive folder for quotations and purchases in the Gastos account's Drive.
 - Customers with their e-mail in the catalog.
 
-**[server]** Pin the mailbox's address under `google.accounts` in `config.yaml` and sign it in; that sign-in lets the bot
-read and send mail.
+**[server]** Pin the mailbox's address under `google.accounts` in `config.yaml`.
 
 **[/admin]** "Módulos" → "Ventas" → "Datos": the Google account, the company mail, the operations folder and the
 proforma with its tab.
+
+**[server]** Now sign the mailbox in; the mail permissions are asked only once the company mail is chosen, and that
+sign-in lets the bot read and send mail.
 
 **[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Ventas" and "Correo". "Ajustes" → "Ventas" (number prefix,
 validity days, margin, usual account). "Mensajes": payment terms (VE-303), the mail texts (VE-201 to VE-203) and the
@@ -228,8 +235,8 @@ sign-in, the real proforma sheet and Gmail itself.
 2. Choose the mailbox the quotations go from, and the Drive folder for quotations.
 3. Make sure each customer has an e-mail in Catálogo, and keep one throwaway address of yours for the test.
 4. Answer the four questions under "Decide before turning on".
-5. Ask whoever looks after the server to pin the mailbox and sign it in. Then in `/admin`: "Módulos" → "Ventas" →
-   "Datos" (four items), "Encender", "Confirmar".
+5. Ask whoever looks after the server to pin the mailbox. Then in `/admin`: "Módulos" → "Ventas" → "Datos" (four
+   items); then the server person signs the mailbox in; then "Encender", "Confirmar".
 6. Give "Ventas" to each person who sells, from "Permisos".
 7. Do the first check with the throwaway address, then clean up as above.
 
@@ -279,7 +286,7 @@ MB; send transparent ones as files). The spec expects the images; the bot makes 
 Ventas; nothing new to paste. Then "Encender" → "Confirmar". No new sign-in: what Ventas signed in covers it.
 
 **[/admin]** "Mensajes": EM-301 (letterhead) and EM-304 (seller; without it no packing PDF). "Ajustes" → "Embarques"
-(loading time, weight, Incoterm, port, notice hours, who sees amounts, the images). "Permisos" → "Ver permisos" → the
+(loading time, weight, Incoterm, port, notice hours, who sees amounts, the images, "Forma de pago", "Correos de agencia"). "Permisos" → "Ver permisos" → the
 person → "Dar Embarques" or "Dar Contenedor".
 
 **First check:** accept a test quotation; within 5 minutes the admin is asked to confirm the container (on their usual
@@ -291,7 +298,7 @@ embarque" (the quotation then waits in `/embarques` again), then "Anular" the qu
 A quotation accepted in the last 7 days is asked about too.
 
 **Know before:** issuing guides or invoices is not available (R-E36, E6d): issue in SOL. Mail to the forwarder works once
-`exports.forwarder_emails` is set and the mailbox is signed in. Check the first real DAM reading by eye, and a seal made only of digits is never flagged.
+"Correos de agencia" ("Ajustes" → "Embarques") is set and the mailbox is signed in. Check the first real DAM reading by eye, and a seal made only of digits is never flagged.
 
 **Decide:** should a typed number or invoice total wait for the admin; should results show the proforma amount while a
 typed one waits?
@@ -341,7 +348,7 @@ pagar" back to zero. It cannot show the real mailbox or what a real supplier's m
 ## 10. `inbox` (Correo)
 
 **Before:** the company mailbox. It is the same `mail` as for `sales`, so after step 6 the card's "Datos" already shows
-"Correo de la empresa" as "puesto"; without Ventas, choose it there (**[server]**: pin the mailbox under `google.accounts` and sign it in, as in §6). Linking a mail to an expense also needs `expenses`.
+"Correo de la empresa" as "puesto"; without Ventas, choose it there (**[server]**: pin the mailbox under `google.accounts`, choose it in "Datos", then sign it in, as in §6). Linking a mail to an expense also needs `expenses`.
 
 **You provide:** nothing.
 
@@ -356,7 +363,7 @@ can read it.
 
 **Owner checklist:**
 
-1. "Módulos" → "Correo sin atender" → "Datos": the company mail is "puesto". Without Ventas, first pin and sign in the mailbox as in §6 (**[server]**).
+1. "Módulos" → "Correo sin atender" → "Datos": the company mail is "puesto". Without Ventas, first pin the mailbox, choose it in "Datos" and then sign it in, as in §6 (**[server]**).
 2. "Encender".
 3. From another address, mail the company mailbox an invoice.
 4. `/correo` → the mail → "Vincular a un gasto" → the expense → "Es la factura".
