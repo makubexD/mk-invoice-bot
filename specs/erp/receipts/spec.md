@@ -83,6 +83,7 @@ K-018 and K-019 are the kernel's. The `RC-` texts are the module's and are edite
 | RC-039 | Más categorías                                                                                                               |
 | RC-040 | Ojo: quien lo envió escribió datos a mano. Compáralos con el archivo.                                                        |
 | RC-041 | Ojo: SUNAT no confirmó este documento.                                                                                       |
+| RC-042 | Aún no hay categorías de gasto. Créalas en Catálogo → Categorías y vuelve a pulsar Aprobar. La solicitud sigue pendiente.   |
 
 Capture's own replies (`BR-`) are not editable in `/admin`, as for everyone.
 
