@@ -95,6 +95,7 @@ MODULE_TITLES = {
     "expenses": EXPENSES_GROUP,
     "sales": SALES_GROUP,
     "results": "AD-181",
+    "inbox": "AD-199",
     "exports": EXPORTS_GROUP,
     "purchases": PURCHASES_GROUP,
 }
@@ -306,6 +307,7 @@ ADMIN_CATALOG = Catalog(
         "AD-179": "Catálogo",
         "AD-180": "Estados de cuenta",
         "AD-181": "Resultados",
+        "AD-199": "Correo",
         SWITCH_ON: "Encender",
         SWITCH_OFF: "Apagar",
         NEW_ACCOUNT: "Nueva cuenta",
@@ -442,6 +444,7 @@ ADMIN_CATALOG = Catalog(
                 "AD-179",
                 "AD-180",
                 "AD-181",
+                "AD-199",
                 NEW_ACCOUNT,
                 *_DATA_LABELS,
             ),

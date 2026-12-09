@@ -499,6 +499,40 @@ source_modules =
 forbidden_modules =
     invoicebot.modules.results
 
+[importlinter:contract:inbox-uses-module-apis]
+name = Inbox reaches other ERP modules only through the expenses api (R-K2, R-I10)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.inbox
+forbidden_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.bank
+    invoicebot.modules.catalog
+    invoicebot.modules.expenses
+    invoicebot.modules.exports
+    invoicebot.modules.receipts
+    invoicebot.modules.purchases
+    invoicebot.modules.results
+    invoicebot.modules.sales
+
+[importlinter:contract:inbox-private]
+name = No other ERP module imports inbox (R-K2)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.bank
+    invoicebot.modules.catalog
+    invoicebot.modules.expenses
+    invoicebot.modules.exports
+    invoicebot.modules.receipts
+    invoicebot.modules.purchases
+    invoicebot.modules.results
+    invoicebot.modules.sales
+forbidden_modules =
+    invoicebot.modules.inbox
+
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)
 type = forbidden

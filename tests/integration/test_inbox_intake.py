@@ -1,0 +1,65 @@
+"""Mail nobody took reaches the inbox, in plain words (R-I1 to R-I5)."""
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from mail_rig import FakeMail
+
+from integration.inbox_chat import (
+    Pool,
+    _empty_inbox,  # noqa: F401  autouse
+    arrive,
+    chat_for,
+    said,
+    watching,
+)
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.mail import ReadMail
+from invoicebot.kernel.registry import ModuleOff
+from invoicebot.modules.inbox import module
+from invoicebot.modules.inbox.intake import entry_of
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+
+async def test_a_new_mail_is_listed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I2: what the watcher found no taker for is on the list."""
+    mail = FakeMail()
+    chat = chat_for(db_pool, tmp_path, "telegram", mail)
+    await watching(chat)
+    mail.add("t1", subject="Factura F002-318", sender="facturas@servicios.example")
+
+    await arrive(chat)
+    replies = await chat.send("/correo")
+
+    assert "facturas@servicios.example" in said(replies)
+    assert "Factura F002-318" in said(replies)
+
+
+async def test_what_is_kept_of_a_mail_is_plain() -> None:
+    """R-I5: a link and formatting go; a sender that is no plain address is dropped."""
+    kept = entry_of(
+        ReadMail(
+            "m1",
+            "t1",
+            frozenset({"INBOX"}),
+            datetime.now(UTC),
+            sender="a@b.example, c@d.example",
+            subject="*Paga* en https://mal.example",
+            snippet="uno\ndos",
+            attachment_names=("a_b.pdf",),
+        )
+    )
+
+    assert (kept.sender, kept.subject, kept.snippet) == ("", "Paga en", "uno dos")
+    assert kept.files == "a b․pdf"
+
+
+async def test_the_module_needs_the_company_mailbox() -> None:
+    """R-I1: without the mail section it does not start."""
+    with pytest.raises(ModuleOff) as off:
+        module.build(ErpConfig(enabled=("inbox",)), Roles("o", frozenset()), None)
+
+    assert off.value.problem.names == ("mail",)

@@ -25,6 +25,7 @@ MAIL_LINE = "BZ-505"
 SENDER_LINE = "BZ-506"
 EXPENSE_LINE = "BZ-507"
 SKIPPED = "BZ-508"
+TITLE = "BZ-509"
 
 INBOX = Catalog(
     "BZ-",
@@ -72,6 +73,7 @@ INBOX = Catalog(
         "BZ-506": "{n}. {sender}",
         "BZ-507": "{n}. {number} · {name} · {amount}",
         "BZ-508": "\nNo guardé: {files}.",
+        "BZ-509": "Correo",
     },
     title="Correo",
     kinds={
@@ -87,6 +89,7 @@ INBOX = Catalog(
         "BZ-506": SUMMARY_LINE,
         "BZ-507": SUMMARY_LINE,
         "BZ-508": SUMMARY_LINE,
+        "BZ-509": VALUE_WORD,
     },
     samples={
         "count": ("cuántos correos", "3"),

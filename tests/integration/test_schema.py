@@ -64,6 +64,8 @@ EXPECTED_TABLES = {
     "k_notice_sent",
     "k_numbers",
     "results_rates",
+    "inbox_mail",
+    "inbox_ignored",
     "whatsapp_user_ids",
     "k_join_requests",
     "k_code_failures",
