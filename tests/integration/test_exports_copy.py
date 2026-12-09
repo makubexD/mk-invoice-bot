@@ -11,11 +11,12 @@ from integration.catalog_chat import (
 )
 from integration.exports_chat import (
     clean_exports,  # noqa: F401  autouse once imported
+    sent,
 )
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.test_exports_mail_link import FORWARDER
 from integration.test_exports_mail_send import BOSS, COMPANY, Reply
-from invoicebot.modules.exports import mail_out
+from invoicebot.modules.exports import letters, mail_out
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -88,6 +89,19 @@ async def test_a_notice_bounce_naming_only_the_copy_changes_nothing(reply: Reply
     await screens._hook(reply, screens._bounced, record, failed_to=(PERSONAL,))
 
     assert (await screens._operation(reply)).noticed_at is not None
+    assert await sent(reply.rig.pool, "EM-079") == []
+
+
+async def test_a_documents_bounce_naming_only_the_copy_stays_silent(reply: Reply) -> None:
+    """R-E32, R-Q14: only the sender's copy came back, so the documents stay sent and no EM-079."""
+    await _give_owner_an_email(reply)
+    record = mail_out.record_of(reply.operation.id, "documents", letters.stamp(await screens._noted(reply)))
+    await screens._hook(reply, mail_out.sent, record)
+
+    await screens._hook(reply, screens._bounced, record, failed_to=(PERSONAL,))
+
+    assert (await screens._noted(reply)).sent_at is not None
+    assert await sent(reply.rig.pool, "EM-079") == []
 
 
 async def test_a_notice_bounce_naming_the_contact_is_offered_again(reply: Reply) -> None:

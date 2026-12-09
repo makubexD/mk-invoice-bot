@@ -124,7 +124,14 @@ async def _noted(
 async def bounced(
     task: TaskContext, conn: AsyncConnection[Any], send: MailSend, forwarders: Collection[str]
 ) -> None:
-    """The mail came back: what it told is offered again, and EM-079."""
+    """The mail came back: what it told is offered again, and EM-079.
+
+    A report that names only Personas addresses, the sender's own copy (R-Q14), changes nothing and
+    tells no one: the mail reached its recipients.
+    """
+    ours = await store.people_emails(conn)
+    if send.failed_to and all(a.lower() in ours for a in send.failed_to):
+        return
     operation = await records.get_operation(conn, operation_of(send.record), lock=True)
     if operation is not None:
         by = By(send.sent_by, task.now())
@@ -132,9 +139,6 @@ async def bounced(
         # A report that names only copied addresses says the forwarder has the documents.
         missed = not send.failed_to or any(a in forwarders for a in send.failed_to)
         if kind == NOTICE:
-            ours = await store.people_emails(conn)
-            if send.failed_to and all(a.lower() in ours for a in send.failed_to):
-                return  # only the sender's copy came back: the forwarder has the notice
             await records.reopen_notice(conn, by, operation)
         elif carried != "0" and missed and operation.state == "open":
             await _unsend(conn, by, operation, carried)
