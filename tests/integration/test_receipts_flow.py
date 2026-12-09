@@ -72,7 +72,6 @@ async def _state(world: _World, claim_id: int) -> tuple[str, bool | None, str | 
 async def _sender_and_claim(world: _World) -> tuple[str, int]:
     """``ana`` holds ``recibos`` and has one claim nobody has asked about yet."""
     person, claim_id = await _seed(world)
-    await world.rows("SELECT 1")
     async with world.pool.connection() as conn:
         await conn.execute("UPDATE receipts_claims SET asked_at = NULL WHERE id = %s", (claim_id,))
     return person, claim_id
@@ -339,6 +338,19 @@ async def test_rejecting_with_a_reason_frees_the_document_for_another_try(
     assert world.released == [1]
 
 
+async def test_the_skip_button_closes_its_own_rejection_question(db_pool: Pool, tmp_path: Path) -> None:
+    """The skip button of card A ends the question asked about A, so the next line is not taken as a reason."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    _, claim_id = await _sender_and_claim(world)
+    await world.chat.press(f"rc_paid_{claim_id}")
+    await world.chat.send("Cinta")
+    owner = world.owner_chat("telegram")
+    await owner.press(f"rc_no_{claim_id}")
+
+    assert _ids(await owner.press(f"rc_noreason_{claim_id}"))[0] == "RC-024"
+    assert await _focus(world, OWNER) is None
+
+
 async def test_a_second_rejection_question_is_not_closed_by_the_first_ones_skip_button(
     db_pool: Pool, tmp_path: Path
 ) -> None:
@@ -419,7 +431,7 @@ async def test_a_second_claim_of_the_same_document_is_flagged_and_cannot_be_appr
     assert await world.rows("SELECT count(*) FROM expenses_expenses") == [(1,)]
 
 
-async def test_more_categories_and_a_bad_category(db_pool: Pool, tmp_path: Path) -> None:
+async def test_a_category_not_on_the_list_is_refused(db_pool: Pool, tmp_path: Path) -> None:
     """A category that is not on the list is refused (RC-008) and the claim stays pending."""
     world = _World(db_pool, tmp_path, sender=DB_CHATTER)
     _person, claim_id = await _sender_and_claim(world)

@@ -60,7 +60,7 @@ async def _categories(ctx: ModuleContext) -> list[tuple[int, str, str]]:
 async def _close_question(ctx: ModuleContext, claim_id: int) -> None:
     """End the rejection question when it is about this claim; one about another card stays open."""
     focus = ctx.focus
-    if focus is not None and focus.step == REJECT_STEP and focus.state["claim"] == claim_id:
+    if focus is not None and focus.step == REJECT_STEP and focus.state.get("claim") == claim_id:
         await ctx.close_focus()
 
 
