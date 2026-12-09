@@ -259,19 +259,6 @@ before a request counts as unanswered, assembly pairs).
 of yours → "Enviar" → reply with a price → "Confirmar pedido" → "Ver hilo". Paying writes a real Gastos row, so leave it
 out. Afterwards "Anular" the request and hide the test supplier ("Ocultar proveedor" in Catálogo).
 
-**Know before:**
-
-- If the bot stops right after "Confirmar pedido", "Pedir el original" or a payment's "Enviar", that mail can be lost
-  with no notice. After a restart, look in the mailbox. A failed order mail says the request is unchanged although the
-  order stays confirmed, and the bot cannot send it again.
-- "Ver hilo" does not mark a sender who is not the supplier or could not be verified. Never take a new bank account from
-  it.
-- Later mails, the payment proof included, go to the supplier's address as the catalog has it that day.
-- The same credit note can be recorded on two requests.
-
-**Decide before turning on:** the warehouse's difference mail names the purchase order, not the supplier who sold the
-goods. Keep it?
-
 ## Optional: WhatsApp notices outside the 24-hour window
 
 Leave `notices.whatsapp_template` unset: each template message is paid. If ever wanted, it needs a template approved by
