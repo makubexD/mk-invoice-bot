@@ -46,7 +46,7 @@ from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_people
 from invoicebot.kernel.summary import Summary
 from invoicebot.kernel.text_store import stored_texts
-from invoicebot.ops.daily import DailyTask
+from invoicebot.ops.daily import DailyTask, stuck_alert
 from invoicebot.pipeline.commands import COMMANDS
 from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
@@ -201,9 +201,10 @@ async def erp_wiring(
     after = AfterCommit(pool, services, texts, settings)
     front_door = FrontDoor(registry, focus_timeout, texts, services, after, cfg.limits.held_notices)
     daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
-    periodic = module_periodic_loops(registry, pool, services, texts, settings)
+    on_stuck = stuck_alert(pool, cfg.profiles, timedelta(hours=cfg.ops.self_alerts.realert_hours))
+    periodic = module_periodic_loops(registry, pool, services, texts, settings, on_stuck)
     if any(module.summary is not None for module in registry.modules):
-        periodic = (*periodic, Summary(registry, pool, texts, services, settings).run)
+        periodic = (*periodic, Summary(registry, pool, texts, services, settings, on_stuck).run)
     if erp.mail is not None and deps is not None and deps.company_mail is not None:
         handlers = {m.name: m.mail for m in registry.modules if m.mail is not None}
         tasks = {
@@ -216,7 +217,7 @@ async def erp_wiring(
             deps.mail_sender.held = sender
             watch = MailWatch(deps.company_mail, sender, erp.mail.account, tasks, handlers)
             every = timedelta(minutes=erp.mail.poll_minutes)
-            periodic = (*periodic, partial(repeat, "mail_watch", every, watch.tick))
+            periodic = (*periodic, partial(repeat, "mail_watch", every, watch.tick, on_stuck))
     template = erp.notices.whatsapp_template
     notice = None if template is None else HeldNotice(pool, texts, template)
     return ErpWiring(front_door, services, daily_tasks, periodic, notice)

@@ -162,3 +162,68 @@ async def test_a_timeout_raised_by_the_task_is_logged_as_a_failure(
         await loop()
 
     assert "periodic task demo_sync failed: TimeoutError (1 in a row)" in caplog.text
+
+
+async def _fail_with_hook(
+    monkeypatch: pytest.MonkeyPatch, hook: Any, outcomes: list[Exception | None]
+) -> None:
+    pending = iter(outcomes)
+
+    async def run(context: TaskContext) -> None:
+        outcome = next(pending)
+        if outcome is not None:
+            raise outcome
+
+    waited: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waited.append(seconds)
+        if len(waited) > len(outcomes):
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    settings = DailySettings("owner", lambda: datetime.now(UTC), timedelta(minutes=30))
+    registry = cast(Registry, _Registry(_module(PeriodicTask("sync", _EVERY, run))))
+    [loop] = module_periodic_loops(registry, cast(Any, None), cast(Any, None), {}, settings, hook)
+    with pytest.raises(asyncio.CancelledError):
+        await loop()
+
+
+async def test_three_failures_in_a_row_tell_the_hook_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BR-O08: the third failure in a row alerts once; a fourth does not repeat it."""
+    heard: list[tuple[str, int]] = []
+
+    async def hook(name: str, failures: int) -> None:
+        heard.append((name, failures))
+
+    await _fail_with_hook(monkeypatch, hook, [RuntimeError()] * 4)
+
+    assert heard == [("demo_sync", 3)]
+
+
+async def test_a_success_between_failures_resets_the_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BR-O08: failures that are not in a row do not alert."""
+    heard: list[tuple[str, int]] = []
+
+    async def hook(name: str, failures: int) -> None:
+        heard.append((name, failures))
+
+    outcomes: list[Exception | None] = [RuntimeError(), RuntimeError(), None, RuntimeError(), RuntimeError()]
+    await _fail_with_hook(monkeypatch, hook, outcomes)
+
+    assert heard == []
+
+
+async def test_a_failing_hook_does_not_end_the_loop(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """BR-O08: an alert that cannot be queued is logged by type and the loop carries on."""
+
+    async def hook(name: str, failures: int) -> None:
+        raise ValueError("private detail")
+
+    with caplog.at_level("ERROR", logger="invoicebot.kernel.daily"):
+        await _fail_with_hook(monkeypatch, hook, [RuntimeError()] * 4)
+
+    assert "periodic task demo_sync alert failed: ValueError" in caplog.text
+    assert "private detail" not in caplog.text

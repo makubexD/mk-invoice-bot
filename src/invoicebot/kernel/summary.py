@@ -20,6 +20,7 @@ from invoicebot.kernel.daily import DailySettings, holders_of, repeat
 from invoicebot.kernel.notices import notice_settings
 from invoicebot.kernel.registry import AREA_TITLES, NOTICE_AREAS, Registry, SummaryScope, SummarySource
 from invoicebot.kernel.texts import LiveTexts
+from invoicebot.ops.daily import StuckHook
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.db import Pool
 
@@ -93,10 +94,11 @@ class Summary:
     texts: LiveTexts
     services: KernelServices
     settings: DailySettings
+    on_stuck: StuckHook | None = None
 
     async def run(self) -> None:
         """Tick until cancelled."""
-        await repeat("kernel_summary", _EVERY, self.tick)
+        await repeat("kernel_summary", _EVERY, self.tick, self.on_stuck)
 
     async def tick(self) -> None:
         """After ``notices.summary_at``, send today's summary to whoever has not been decided yet.
