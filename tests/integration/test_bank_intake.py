@@ -245,7 +245,7 @@ async def test_plain_statement_is_kept_and_recorded(bank: _Bank) -> None:
     replies = await bank.send(data)
 
     assert [r.text for r in replies] == [
-        f"{HEADING}Banco A · soles · noviembre 2026. Lo guardé como {NAME_PEN}.\nFaltan 1."
+        f"{HEADING}Banco A · soles · noviembre 2026. Lo guardé como {NAME_PEN}.\nPor enviar: 1."
     ]
     [(folder_id, name, stored, mime)] = bank.uploads()
     assert (folder_id, name, stored, mime) == (
@@ -333,16 +333,36 @@ async def test_same_month_twice_changes_nothing(bank: _Bank) -> None:
 
 @pytest.mark.parametrize("name", ["EC noviembre 2026.pdf", NAME_PEN], ids=["legacy", "standard"])
 async def test_file_without_a_row_is_recorded_not_uploaded(bank: _Bank, name: str) -> None:
-    """R-G33, D11: Drive already has the month, so only the row is added."""
+    """R-G33, D11, E-D670: Drive already has the month, so only the row is added, and it is confirmed."""
     folder_id = await bank.year_folder("Banco A", "Soles")
     file_id = await bank.folders.put_file(folder_id, name, b"synthetic", PDF)
 
     replies = await bank.send(_pen())
 
-    assert [r.text for r in replies] == [f"{HEADING}Ya tenía {name}. No cambié nada."]
+    assert [r.rule_id for r in replies] == ["BA-002"]
+    assert f"Lo guardé como {name}.\nPor enviar: 1." in replies[0].text
     assert len(bank.uploads()) == 1  # the one above
     row = (await bank.rows())["BA-PEN"]
     assert (row.file_id, row.file_name, row.total_in) == (file_id, name, Decimal("1200.00"))
+
+
+async def test_a_month_only_in_drive_still_takes_its_pdf_and_makes_no_second_copy(bank: _Bank) -> None:
+    """R-G31, R-G33, E-D670: both files are in Drive with no rows; the PDF still records totals."""
+    for bank_folder, currency_folder, name in (
+        ("Banco A", "Soles", NAME_PEN),
+        ("Banco B", "Dolares", NAME_USD),
+    ):
+        await bank.folders.put_file(await bank.year_folder(bank_folder, currency_folder), name, b"x", PDF)
+    uploads = len(bank.uploads())
+
+    bank.chat.at(NOW)
+    opened = await bank.chat.press(ids.OPEN)
+    replies = await bank.send(_pen())
+
+    assert [r.rule_id for r in opened] == ["BA-004"]
+    assert [r.rule_id for r in replies] == ["BA-011"]
+    assert len(bank.uploads()) == uploads
+    assert (await bank.rows())["BA-PEN"].total_in == Decimal("1200.00")
 
 
 async def test_a_file_already_in_drive_keeps_its_row_when_the_answer_fails(

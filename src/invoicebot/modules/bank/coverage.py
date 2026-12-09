@@ -64,11 +64,18 @@ def _files_reading_as(account: BankAccount, items: list[DriveItem]) -> set[tuple
 
 
 async def missing(
-    conn: store.Conn, folders: Folders, settings: BankSettings, last: tuple[int, int]
+    conn: store.Conn,
+    folders: Folders,
+    settings: BankSettings,
+    last: tuple[int, int],
+    *,
+    drive_counts: bool = True,
 ) -> dict[str, list[tuple[int, int]]]:
     """Per active account, the months from its first to ``last`` that nothing shows as filed.
 
-    Each year folder is listed once and never created; an account with nothing missing is left out.
+    Each year folder is listed once and never created; an account with nothing missing is left out. With
+    ``drive_counts`` off only ``bank_statements`` counts, so a month whose file is in Drive but whose totals
+    were never recorded is listed too (R-G31, E-D670); Drive is not read then.
 
     Raises:
         StorageUnavailable: Drive failed in a way a retry may fix.
@@ -80,7 +87,7 @@ async def missing(
     for account in accounts:
         wanted = [month for month in _months(account.first, last) if month not in filed[account.code]]
         in_drive: set[tuple[int, int]] = set()
-        for year in sorted({year for year, _ in wanted}):
+        for year in sorted({year for year, _ in wanted} if drive_counts else ()):
             folder_id = await year_folder(folders, settings, account, year, create=False)
             if folder_id is None:
                 continue

@@ -55,7 +55,7 @@ SETTINGS = {
         }
     ],
 }
-MISSING = "Admin · Estados de cuenta · noviembre\nFaltan 1:\nBanco A · soles\n"
+MISSING = "Admin · Estados de cuenta · noviembre\nFaltan por enviar (1):\nBanco A · soles\n"
 ALL_FILED = "Admin · Estados de cuenta\nEstán todos los estados de cuenta hasta noviembre."
 
 

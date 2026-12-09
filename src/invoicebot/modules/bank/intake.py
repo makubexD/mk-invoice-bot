@@ -266,7 +266,7 @@ async def _record(
     settings: BankSettings,
     drive: _Drive,
 ) -> None:
-    """Put the statement in Drive and record it, unless its month is already filed (D10, D11).
+    """Record the statement and put it in Drive unless its file is already there (D10, D11, E-D670).
 
     Nothing is read from Drive after the upload. The person's lock comes with ``message_context``, after
     the last Drive call, so a slow upload never holds up their next message.
@@ -282,9 +282,8 @@ async def _record(
             await ctx.reply("BA-008", record=ids.RECORD, name=row.file_name)
             return
         folder_id, kept = await _find_in_drive(found, settings, folders)
-        gaps = None
+        gaps = await _missing_besides(conn, folders, settings, found, last)
         if kept is None:
-            gaps = await _missing_besides(conn, folders, settings, found, last)
             name = statement_file_name(account, year, month)
             drive.uploading = True
             file_id = await folders.put_file(folder_id, name, unlocked.data, _PDF_MIME)
@@ -309,10 +308,7 @@ async def _record(
             f"statement:{account.code}:{year}-{month:02d}",
             {"file_name": name, "was_locked": unlocked.was_locked},
         )
-        if gaps is None:
-            await ctx.reply("BA-008", record=ids.RECORD, name=name)
-        else:
-            await _confirm(ctx, found, name, unlocked.was_locked, gaps, last)
+        await _confirm(ctx, found, name, unlocked.was_locked, gaps, last)
 
 
 async def _find_in_drive(

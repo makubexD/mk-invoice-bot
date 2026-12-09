@@ -13,7 +13,7 @@ from invoicebot.kernel.storage import Folders
 from invoicebot.modules.bank import coverage, ids
 from invoicebot.modules.bank.names import account_list_label, capped, month_name, month_runs
 from invoicebot.modules.bank.settings import BankSettings
-from invoicebot.modules.bank.texts_es import FOLDER, LATER, SEND
+from invoicebot.modules.bank.texts_es import ALSO_LAST, FOLDER, LATER, SEND
 
 _ALL_FILED = "BA-004"
 _LAST_MONTH_MISSING = "BA-001"
@@ -48,7 +48,8 @@ def status_message(
             if older[account.code]
         ]
         count = sum(len(months) for months in older.values())
-        values: dict[str, object] = {"n": count, "month": month, "lines": "\n".join(capped(texts, lines))}
+        also = f" {texts[ALSO_LAST].format(month=month)}" if any(last in m for m in missing.values()) else ""
+        values: dict[str, object] = {"n": count, "also": also, "lines": "\n".join(capped(texts, lines))}
         return Status(_OLDER_MISSING, values, ids.RECORD)
     lines = [account_list_label(texts, account) for account in accounts]
     values = {"n": len(lines), "lines": "\n".join(capped(texts, lines))}
