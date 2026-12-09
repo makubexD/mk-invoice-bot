@@ -103,10 +103,16 @@ class SalesMail:
     async def message(
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
     ) -> None:
-        """A message of the quotation's thread."""
+        """A message of the quotation's thread.
+
+        What one of our people writes, such as an answer on the copy the sender receives, is only recorded
+        (E-D692); a sender on a customer's card is the customer.
+        """
         quote_id = int(record.partition(":")[0])
         if mail.sent:
             await sent_from_gmail(task, conn, quote_id, mail)
+        elif await _is_staff(conn, mail.sender):
+            await mail_records.add_event(conn, quote_id, "gmail_sent", mail.id)
         else:
             await replies.arrived(task, conn, self._admins(), quote_id, mail)
 
@@ -193,6 +199,13 @@ async def _partly(
     """VE-108: some addresses did not get it."""
     for person in dict.fromkeys((send.sent_by, quote.created_by)):
         await task.notify(conn, person, "VE-108", record=quote.number, number=quote.number, to=to)
+
+
+async def _is_staff(conn: AsyncConnection[Any], sender: str) -> bool:
+    """Say whether ``sender`` is one of our people and on no customer's card (E-D692)."""
+    if sender not in await store.people_emails(conn):
+        return False
+    return not await catalog_api.customers_by_email(conn, _AREAS, sender)
 
 
 async def sent_from_gmail(

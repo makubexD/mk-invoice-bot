@@ -67,6 +67,13 @@ async def _replied(desk: Desk, watch: MailWatch, *files: MediaFile) -> OutboundM
     return notice
 
 
+async def _staff_replied(desk: Desk, watch: MailWatch) -> list[OutboundMessage]:
+    ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
+    await desk.sql("UPDATE k_people SET email = 'Duena@Example.com' WHERE profile_id = %s", OWNER)
+    desk.mail.add(thread, sender="duena@example.com", snippet="Lo vemos mañana")
+    return await _told(desk, watch)
+
+
 def _titles(message: Any) -> list[str]:
     return [b.title for b in message.buttons]
 
@@ -307,3 +314,27 @@ async def test_a_reply_file_named_in_capitals_is_filed(sent: Sent) -> None:
     await _file_replies(desk)
 
     assert _in_drive(desk) == ["voucher.jpg"]
+
+
+async def test_a_staff_reply_on_the_copy_is_not_the_customers_reply(sent: Sent) -> None:
+    """R-Q38, E-D692: an answer from a Personas mailbox on the CC copy tells no one and keeps no reply; the
+    customer's own reply still does."""
+    desk, watch = sent
+
+    assert await _staff_replied(desk, watch) == []
+    assert await _answers(desk) == []
+    assert await desk.sql("SELECT 1 FROM sales_events WHERE kind = 'reply'") == []
+    notice = await _replied(desk, watch)
+
+    assert notice.rule_id == "VE-044"
+    assert _titles(notice) == _ALL
+
+
+async def test_a_sender_who_is_staff_and_on_the_customers_card_is_the_customer(sent: Sent) -> None:
+    """E-D692: an address both in Personas and on the customer's card still gets its reply told."""
+    desk, watch = sent
+    await desk.sql("UPDATE k_people SET email = %s WHERE profile_id = %s", _BUYER, OWNER)
+
+    notice = await _replied(desk, watch)
+
+    assert notice.rule_id == "VE-044"
