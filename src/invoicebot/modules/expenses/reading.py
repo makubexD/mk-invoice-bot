@@ -11,9 +11,11 @@ from typing import Final, Literal
 
 from invoicebot.modules.expenses.names import doc_text, parse_date_text
 
-# A decimal comma ("S/ 15,50") is matched as money too, so it can be told apart: it is never read as 15.
+# A decimal comma ("S/ 15,50") or a comma with four digits or more ("S/ 12,3456") is matched as money too, so
+# it can be told apart: it is never read as 15 or 12345.
 _MONEY: Final = re.compile(
-    r"(S/\.?|US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(,\d{1,2}(?!\d))?", re.IGNORECASE
+    r"(S/\.?|US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(,\d{1,2}(?!\d)|,\d{4,})?(?!\d)",
+    re.IGNORECASE,
 )
 _AMOUNT_LABELS: Final = ("monto", "importe", "total")
 _DATE: Final = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+([a-z]{3})\s+(\d{4})\b")
