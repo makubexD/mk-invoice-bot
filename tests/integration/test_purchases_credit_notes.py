@@ -24,7 +24,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
 )
 from integration.test_purchases_payments import ordered, pay
 from integration.test_purchases_prices import _draft, _rows
-from integration.test_purchases_supplier import _press, _ruc, _titles
+from integration.test_purchases_supplier import _press, _ruc, _seed, _titles
 from invoicebot.kernel.files import CreditNote, FileText
 from invoicebot.store.db import Pool
 
@@ -64,6 +64,18 @@ def _world(pool: Pool, tmp_path: Path) -> Paying:
 async def _overpaid(chat: CatalogChat, pool: Pool) -> int:
     """30 paid on an order of 23.60: the supplier owes 6.40 back."""
     request = await ordered(chat, pool)
+    await pay(chat, request, "30")
+    return request
+
+
+async def _overpaid_to(chat: CatalogChat, pool: Pool, supplier: int, product: int) -> int:
+    """:func:`_overpaid` for a supplier and product that already exist."""
+    request = await _draft(pool, OWNER, supplier, [product], 10)
+    asked = await chat.press(f"com_price_{request}")
+    await chat.press(_press(asked, "Sin IGV"))
+    replies = await chat.send("2")
+    offered = await chat.press(_press(replies, "No dice"))
+    await chat.press(_press(offered, "Solo pagar"))
     await pay(chat, request, "30")
     return request
 
@@ -154,13 +166,7 @@ async def test_a_number_on_another_request_of_the_supplier_is_refused(db_pool: P
     await _send(chat, first, _XML)
     ((supplier,),) = await _rows(db_pool, "SELECT supplier_id FROM purchases_requests")
     ((product,),) = await _rows(db_pool, "SELECT DISTINCT asked_product_id FROM purchases_lines")
-    second = await _draft(db_pool, OWNER, supplier, [product], 10)
-    asked = await chat.press(f"com_price_{second}")
-    await chat.press(_press(asked, "Sin IGV"))
-    replies = await chat.send("2")
-    offered = await chat.press(_press(replies, "No dice"))
-    await chat.press(_press(offered, "Solo pagar"))
-    await pay(chat, second, "30")
+    second = await _overpaid_to(chat, db_pool, supplier, product)
 
     twice = await _send(chat, second, _XML)
 
@@ -169,6 +175,23 @@ async def test_a_number_on_another_request_of_the_supplier_is_refused(db_pool: P
     assert number in twice[-1].text
     assert len(await _rows(db_pool, _NOTES)) == 1
     assert len(await _rows(db_pool, _FILED)) == 1
+
+
+async def test_the_same_number_from_another_supplier_is_recorded(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q71, E-D390: each supplier numbers its own notes."""
+    chat = _world(db_pool, tmp_path).chat()
+    (alfa, beta), (product,) = await _seed(db_pool, ["Bebidas Alfa", "Bebidas Beta"], ["Gaseosa A 500 ml"])
+    first = await _overpaid_to(chat, db_pool, alfa, product)
+    await _send(chat, first, _XML)
+    second = await _overpaid_to(chat, db_pool, beta, product)
+
+    await chat.press(f"com_creditnote_{second}")
+    await chat.send_file(*_PDF)
+    await chat.send("FC01-7")
+    saved = await chat.send("5")
+
+    assert saved[-1].rule_id == "CP-073"
+    assert [doc for doc, _, _ in await _rows(db_pool, _NOTES)] == ["FC01-7", "FC01-7"]
 
 
 async def test_a_note_while_money_is_still_owed_does_not_lower_it(db_pool: Pool, tmp_path: Path) -> None:

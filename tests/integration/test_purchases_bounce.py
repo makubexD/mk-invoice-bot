@@ -16,7 +16,9 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     clean_purchases,
     mail_tick,
 )
+from integration.test_purchases_order import _priced
 from integration.test_purchases_send import asking, state_of
+from integration.test_purchases_supplier import _press
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.store.db import Pool
 
@@ -72,6 +74,11 @@ async def test_a_bounce_puts_the_request_back_and_tells_sender_and_creator(
     await chat.choose("com_send")
     assert [draft.to for draft in mail.sent] == [("ventas@example.com",), ("compras@example.com",)]
     assert await state_of(db_pool, request) == "sent"
+    # E-D390: what follows goes where the request was sent again.
+    offered = await _priced(chat, request)
+    await chat.press(_press(offered, "Confirmar pedido"))
+    assert mail.sent[-1].to == ("compras@example.com",)
+    assert len(mail.sent) == 3
 
 
 async def test_a_second_report_of_an_old_send_changes_nothing(db_pool: Pool, tmp_path: Path) -> None:

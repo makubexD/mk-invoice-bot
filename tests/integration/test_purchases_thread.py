@@ -101,4 +101,10 @@ async def test_ver_hilo_marks_only_what_cannot_be_vouched_for(db_pool: Pool, tmp
         db_pool, "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = 'CP-010'"
     )
     entries = shown.split("\n\n")[-5:]
-    assert ["Remitente sin verificar" in entry for entry in entries] == [False, False, True, True, False]
+    assert ["remitente desconocido o sin verificar" in entry for entry in entries] == [
+        False,
+        False,
+        True,
+        True,
+        False,
+    ]
