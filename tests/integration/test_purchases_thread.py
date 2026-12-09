@@ -108,3 +108,21 @@ async def test_ver_hilo_marks_only_what_cannot_be_vouched_for(db_pool: Pool, tmp
         True,
         False,
     ]
+
+
+async def test_ver_hilo_marks_a_colleague_who_left(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D390: someone no longer active is not one of our people."""
+    chat, mail, request, thread = await _sent(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        left = await conn.execute(
+            "UPDATE k_people SET email = 'ex@example.org', active = false WHERE profile_id = 'daniel'"
+        )
+        assert left.rowcount == 1
+    mail.add(thread, sender="ex@example.org", verified=True, body="uno")
+
+    await chat.press(f"com_thread_{request}")
+
+    ((shown,),) = await _rows(
+        db_pool, "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = 'CP-010'"
+    )
+    assert "remitente desconocido o sin verificar" in shown.split("\n\n")[-1]
