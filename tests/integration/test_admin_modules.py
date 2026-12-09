@@ -374,6 +374,14 @@ async def test_datos_lists_what_the_module_needs(switching: Chat) -> None:
     }
 
 
+@_ASYNC
+async def test_inbox_datos_has_the_company_mail(switching: Chat) -> None:
+    """R-A33: inbox needs the company mailbox, so its card offers it as Ventas' does."""
+    [data] = await switching.press(await _card_of(switching, "Correo sin atender"), "Datos")
+
+    assert {b.title: b.description for b in data.buttons[:-1]} == {"Correo de la empresa": "falta"}
+
+
 async def _drive_account_line(chat: Chat) -> str | None:
     """The description of "Cuenta Google" in Gastos' "Datos"."""
     [data] = await chat.press(await _card_of(chat, "Gastos"), "Datos")

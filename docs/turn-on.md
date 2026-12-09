@@ -242,40 +242,70 @@ sign-in, the real proforma sheet and Gmail itself.
 
 ## 7. `results` (Resultados)
 
-**Before:** `sales` on and working (the bot only checks that it is listed).
+**Before:** `sales` on and working (the bot only checks that it is listed). "Encender" before that is refused, and the
+card says "Antes tiene que funcionar: Ventas".
 
 **You provide:** nothing.
 
-**[/admin]** "Módulos" → "Resultados" → "Encender".
+**[/admin]** "Módulos" → "Resultados" → "Encender" → "Confirmar".
 
 **[/admin]** "Ajustes" → "Gastos" → "Categorías embarque" (owner only): expenses in these categories ask for their
-container.
+container. Transporte, Pallets, Fumigación and Agencia de carga come marked; tap a category to mark or unmark it.
 
-**First check:** `/resultados`. Only the owner sees it.
+**First check:** `/resultados`. With no accepted quotation it says so. With one, a quotation without an exchange rate
+asks for it once (soles per 1 USD) and keeps it; then the newest container's result shows, "provisional" with what is
+still missing. "Otros embarques" lists each container with its result, "Mes" the month. Only the owner sees it: another
+admin is refused.
+
+**Owner checklist:**
+
+1. Ventas is on.
+2. "Módulos" → "Resultados" → "Encender".
+3. "Ajustes" → "Gastos" → "Categorías embarque": mark the categories that are a container's cost.
+4. `/resultados`: type the exchange rate if it asks, then look at "Otros embarques" and "Mes".
 
 ## 8. `exports` (Embarques)
 
-**Before:** `sales` on with an accepted quotation; `expenses` on (it provides the document reading); the loading places
-and anexo codes in the catalog (no anexo, no guide).
+**Before:** `sales` on with an accepted quotation; `expenses` on (it provides the document reading); the company's
+anexo in "Ajustes" → "Empresa" → "Anexos" → "Agregar" (the 4-digit code and the address, as in the Ficha RUC); each
+loading place in the catalog as a supplier's branch that loads containers, marked with that anexo. Add the anexo first:
+a branch added before it is saved without one and has to be edited. A place without it is warned about when it is
+picked, and no guide can start there.
 
 **You provide:** the letterhead lines, the seller block, and a logo, header and signature image (PNG or JPEG, up to 3
 MB; send transparent ones as files). The spec expects the images; the bot makes the PDF without them.
 
-**[/admin]** "Módulos" → "Embarques" → "Datos", then "Encender". **[server]** Sign in again.
+**[/admin]** "Módulos" → "Embarques" → "Datos": the Google account and the operations folder already show "puesto" from
+Ventas; nothing new to paste. Then "Encender" → "Confirmar". No new sign-in: what Ventas signed in covers it.
 
 **[/admin]** "Mensajes": EM-301 (letterhead) and EM-304 (seller; without it no packing PDF). "Ajustes" → "Embarques"
 (loading time, weight, Incoterm, port, notice hours, who sees amounts, the images). "Permisos" → "Ver permisos" → the
 person → "Dar Embarques" or "Dar Contenedor".
 
-**First check:** accept a test quotation; within minutes the admin is asked to confirm the container. "Confirmar", pick
-the loading place, open it in `/embarques`. Afterwards "Anular embarque", then "Anular" the quotation in Ventas (files
-stay in Drive). A quotation accepted in the last 7 days is asked about too.
+**First check:** accept a test quotation; within 5 minutes the admin is asked to confirm the container (on their usual
+channel). "Confirmar", pick the loading place and its contact, then open it in `/embarques`. The card leads the way:
+"Datos de carga", "Datos de unidad", then "Hacer guía", which asks what the guide still lacks one at a time (DAM,
+carrier, driver, plates, seals, terminal, then the pallets) and shows the data to type in SOL; send it the guide's PDF.
+Then "Subir ticket", "Ver packing list" with the net weight per unit, and "Correcto". Afterwards "Más" → "Anular
+embarque" (the quotation then waits in `/embarques` again), then "Anular" the quotation in Ventas (files stay in Drive).
+A quotation accepted in the last 7 days is asked about too.
 
 **Know before:** mail to the forwarder and issuing guides or invoices are not available: send documents by hand and
 issue in SOL. Check the first real DAM reading by eye, and a seal made only of digits is never flagged.
 
 **Decide:** should a typed number or invoice total wait for the admin; should results show the proforma amount while a
 typed one waits?
+
+**Owner checklist:**
+
+1. Ventas and Gastos are on; a quotation was accepted.
+2. "Ajustes" → "Empresa" → "Anexos": add the company's anexo. In Catálogo, the loading place carries it.
+3. "Mensajes": write EM-301 (letterhead) and EM-304 (seller).
+4. "Módulos" → "Embarques": check "Datos", then "Encender".
+5. When the bot asks about the container: "Confirmar", the place, the contact.
+6. In `/embarques`: load data, unit data, "Hacer guía" (answer it, issue the guide in SOL, send its PDF), the ticket,
+   the packing list.
+7. Clean up the test: "Anular embarque", then "Anular" the quotation in Ventas.
 
 ## 9. `purchases` (Compras)
 
@@ -310,16 +340,26 @@ pagar" back to zero. It cannot show the real mailbox or what a real supplier's m
 
 ## 10. `inbox` (Correo)
 
-**Before:** the company mailbox (`mail`), as for `sales`. Linking a mail to an expense also needs `expenses`.
+**Before:** the company mailbox. It is the same `mail` as for `sales`, so after step 6 the card's "Datos" already shows
+"Correo de la empresa" as "puesto"; without Ventas, choose it there (**[server]**: pin the mailbox under `google.accounts` and sign it in, as in §6). Linking a mail to an expense also needs `expenses`.
 
 **You provide:** nothing.
 
-**[/admin]** "Módulos" → "Correo sin atender" → "Encender".
+**[/admin]** "Módulos" → "Correo sin atender" → "Datos" (check the mailbox) → "Encender" → "Confirmar".
 
-**First check:** send the company mailbox a mail from outside, then `/correo`. Only the admin sees it. Mail from
-before the module was on is not listed.
+**First check:** send the company mailbox a mail with an invoice attached from an address that is no customer or
+supplier, then `/correo`. Only an admin sees it. Mail from before the module was on is not listed. Open it → "Vincular a
+un gasto" → the expense → "Es la factura": the files go into that expense's folder, and the invoice is filed when the bot
+can read it.
 
 **Know before:** only mail that no other module takes is listed; "Vincular" files its attachments into an expense.
+
+**Owner checklist:**
+
+1. "Módulos" → "Correo sin atender" → "Datos": the company mail is "puesto". Without Ventas, first pin and sign in the mailbox as in §6 (**[server]**).
+2. "Encender".
+3. From another address, mail the company mailbox an invoice.
+4. `/correo` → the mail → "Vincular a un gasto" → the expense → "Es la factura".
 
 ## Optional: WhatsApp notices outside the 24-hour window
 
