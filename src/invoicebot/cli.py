@@ -24,6 +24,7 @@ import asyncio
 import base64
 import hmac
 import json
+import logging
 import secrets
 import sys
 import tempfile
@@ -899,7 +900,11 @@ async def _telegram_commands(
 
 
 async def _menu_registry(
-    settings: Settings, cfg: Config, port: SunatPort, choices: Sequence[StoredSetting] = ()
+    settings: Settings,
+    cfg: Config,
+    port: SunatPort,
+    choices: Sequence[StoredSetting] = (),
+    level: int = logging.ERROR,
 ) -> tuple[Registry, ErpConfig] | None:
     """Return the registry as startup builds it, with seams that exist and are never used (R-K17)."""
     config_dir = settings.config_path.parent
@@ -912,7 +917,7 @@ async def _menu_registry(
         except (ValueError, yaml.YAMLError, OSError):
             erp = None  # erp_registry says why
         deps = dry_deps(bare, cfg, config_dir, http, erp)
-        return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
+        return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps, level=level)
 
 
 def _module_switch(
@@ -938,10 +943,10 @@ async def _run_module_switch(
     await pool.open(wait=True)
     try:
         store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
-        port = build_port(cfg, store, pool, lookups=None)
+        port = build_port(cfg, store, pool, lookups=False)  # no module reads the port: reach nothing
 
         async def states_for(rows: Sequence[StoredSetting]) -> Mapping[str, ModuleState]:
-            built = await _menu_registry(settings, cfg, port, rows)
+            built = await _menu_registry(settings, cfg, port, rows, logging.DEBUG)
             return {} if built is None else built[0].states()  # None: no module runs
 
         request = SwitchRequest(args.name, args.state == "on", cfg.owner.profile, args.dry_run)

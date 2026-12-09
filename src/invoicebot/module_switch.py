@@ -1,45 +1,37 @@
 """``invoicebot module on|off <name>``: the owner's switch from the server, audited (R-A32).
 
 The chat's Módulos screen is owner only. This command does the same on the host: it stores the same
-``switch/<name>`` row, refuses what the screen refuses (a module that would not start, a running module
-that needs the one being turned off) and writes the same ``module_switched`` audit row, marked ``via: cli``.
-It changes nothing until the bot restarts, as in the chat; ``--dry-run`` only says what would happen.
+``switch/<name>`` row, refuses what the screen refuses (a module that would not start, a module that would
+stop with it) and writes the same ``module_switched`` audit row, marked ``via: cli``.
+Unlike the chat it does not restart the bot: a stored switch applies at the next start, and the person
+restarts. ``--dry-run`` only says what would happen.
 """
 
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Final
+from typing import Final
 
-from psycopg import AsyncConnection
-
+from invoicebot.kernel.module_control import cannot_start, would_stop
 from invoicebot.kernel.module_setup import SWITCH
 from invoicebot.kernel.registry import ModuleProblem, ModuleState
 from invoicebot.kernel.setting_store import StoredSetting, lock_settings, save_setting, stored_settings
-from invoicebot.kernel.store import AuditEntry, audit
+from invoicebot.kernel.store import AuditEntry, audit, db_now
 from invoicebot.store.db import Pool
 
 #: The states the modules would have with the given stored rows; empty when none would run.
 StatesFor = Callable[[Sequence[StoredSetting]], Awaitable[Mapping[str, ModuleState]]]
 
 REFUSED_EXIT: Final = 1
-_NOW_SQL = "SELECT now()"
 _ADMIN: Final = "admin"
 
 
-async def _db_now(conn: AsyncConnection[Any]) -> datetime:
-    """The database clock, as every kernel time is (E-D007)."""
-    row = await (await conn.execute(_NOW_SQL)).fetchone()
-    if row is None:
-        raise RuntimeError("the database gave no time")
-    now: datetime = row[0]
-    return now
+def _problems(states: Mapping[str, ModuleState]) -> dict[str, ModuleProblem]:
+    """The modules that are enabled but would not start, with why."""
+    return {name: state for name, state in states.items() if isinstance(state, ModuleProblem)}
 
 
-def _off_text(state: ModuleState) -> str:
-    if isinstance(state, ModuleProblem):
-        return f"{state.kind}: {', '.join(state.names)}" if state.names else state.kind
-    return "not asked for"
+def _off_text(problem: ModuleProblem) -> str:
+    return f"{problem.kind}: {', '.join(problem.names)}" if problem.names else problem.kind
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,19 +71,19 @@ async def switch_module(
         await lock_settings(conn)
         stored = await stored_settings(conn)
         row_key = f"{SWITCH}{name}"
-        now = await _db_now(conn)
+        now = await db_now(conn)
         row = StoredSetting(row_key, on, request.actor, now)
         rows = [*(kept for kept in stored if kept.key != row_key), row]
         before = await states_for(stored)
         after = await states_for(rows)
         if on and after.get(name) != "on":
-            show(f"{name} would not start: {_off_text(after.get(name, 'off'))}. Nothing changed")
+            problem = cannot_start(name, _problems(after))
+            reason = (
+                _off_text(problem) if problem else "the ERP would not start with this change (see the log)"
+            )
+            show(f"{name} would not start: {reason}. Nothing changed")
             return REFUSED_EXIT
-        stopping = [
-            other
-            for other, state in before.items()
-            if other != name and state == "on" and after.get(other) != "on"
-        ]
+        stopping = would_stop(name, _problems(before), _problems(after), before)
         if not on and stopping:
             show(f"{name} cannot go off while {', '.join(sorted(stopping))} needs it. Nothing changed")
             return REFUSED_EXIT

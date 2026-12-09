@@ -644,3 +644,19 @@ The list's Sheet and PDF are in the quotation's `4_Documentos`. A change typed i
 "Nuevo PDF". "Corregir" and a new ticket rewrite only the lines and the gross total.
 
 After "Ya los envié" the proforma takes no new version. A closed operation only takes files.
+
+### Switching a module from the server
+
+The Módulos screen of `/admin` is owner only. The host does the same with one command, run as the app's user:
+
+```bash
+podman exec "$APP" invoicebot module on catalog --dry-run   # says what would happen, stores nothing
+podman exec "$APP" invoicebot module on catalog             # stores switch/catalog = on
+podman exec "$APP" invoicebot module off catalog
+```
+
+It builds the modules as startup does and refuses what the screen refuses: a module that would not start (it says why,
+by setting name, never a value) or one that a running module needs. It writes the same `switch/<name>` row and the audit
+row `module_switched` with `via: cli`, authored by the owner's profile, the same row the admin history (R-A40) reads. Unlike the chat's
+switch, the command does not restart the bot: nothing applies until you run `podman compose restart`. The admin module cannot be switched.
+Turn one module on at a time, in the order of `docs/turn-on.md`, and check each with its "first check" before the next.

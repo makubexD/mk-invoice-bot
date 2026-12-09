@@ -276,8 +276,11 @@ def erp_registry(
     available: Mapping[str, ModuleFactory],
     *,
     deps: ModuleDeps | None = None,
+    level: int = logging.ERROR,
 ) -> tuple[Registry, ErpConfig] | None:
     """Return the registry of the enabled modules and their config, or None; no database access.
+
+    ``level`` is how loudly a module that stays off is logged; a build that only asks is not an error.
 
     ERP config never stops capture (R-K17). A module that cannot start is left out and the
     others still start; ``registry.off`` says why. Every module stays off, with an error log,
@@ -287,7 +290,7 @@ def erp_registry(
     if erp is None or not erp.enabled:
         return None
     roles = Roles(cfg.owner.profile, admin_profiles(cfg))
-    modules, off = build_modules(erp, roles, available, deps)
+    modules, off = build_modules(erp, roles, available, deps, level)
     if not modules:
         return None
     try:

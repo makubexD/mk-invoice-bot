@@ -12,7 +12,7 @@ owner's alone; another admin only looks (R-A35).
 from collections.abc import Mapping
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.kernel.module_control import ModuleControl
+from invoicebot.kernel.module_control import ModuleControl, cannot_start, would_stop
 from invoicebot.kernel.module_setup import SWITCH
 from invoicebot.kernel.registry import ModuleContext, ModuleProblem, ModuleState
 from invoicebot.kernel.setting_store import (
@@ -118,16 +118,14 @@ async def _refused(
     after = control.would_be_off(rows)
     back = (screens.back(ctx, f"{_CARD}{name}"),)
     if on:
-        if (problem := after.get(name)) is None:
+        if (problem := cannot_start(name, after)) is None:
             return False
         await ctx.reply("AD-618", module=_name(ctx, name))
         await _why(ctx, name, problem, back)
         return True
     before = control.would_be_off(stored)
     states = ctx.module_states()
-    stopping = [
-        other for other in after if other not in before and other != name and states.get(other) == "on"
-    ]
+    stopping = would_stop(name, before, after, states)
     if not stopping:
         return False
     needed = ", ".join(_name(ctx, other) for other in stopping)

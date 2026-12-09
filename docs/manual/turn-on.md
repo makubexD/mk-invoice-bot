@@ -33,9 +33,9 @@ otherwise; this page says what each step needs. Settings are named, never their 
 
 ## What only the owner can do, per module (2026-12-09)
 
-The switch itself is no longer one of them: the host can run `invoicebot module on|off <name>` (runbook, "Switching a
+The switch itself is no longer one of them: the host can run `invoicebot module on|off <name>` (manual, ERP modules, "Switching a
 module from the server"), which stores the same switch as the chat, audited as `module_switched` with `via: cli`. What
-remains is data the bot cannot invent. Each line is the one thing that waits for a person:
+remains is data the bot cannot invent. This is a summary, not the list: each module's own section below has every item.
 
 | Module | Waits for the owner | Why the bot cannot do it |
 | ------ | ------------------- | ------------------------ |

@@ -20,11 +20,12 @@ KNOWN = ("admin", "catalog", "bank")
 
 
 @pytest_asyncio.fixture(loop_scope="session")
-async def clean(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
-    """Remove the switch rows and audit rows a test made: the session database outlives it."""
+async def clean(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], empty_settings: None
+) -> AsyncIterator[None]:
+    """Remove the audit rows a test made; ``empty_settings`` removes the settings."""
     yield
     async with db_pool.connection() as conn:
-        await conn.execute("DELETE FROM k_settings")
         await conn.execute("DELETE FROM k_audit WHERE actor_profile_id = %s", (OWNER,))
 
 
@@ -37,7 +38,7 @@ def _states(*, catalog: ModuleState = "on", bank: ModuleState = "off", needs: bo
         state["catalog"] = catalog if switched.get("catalog") else "off"
         state["bank"] = bank if switched.get("bank") else "off"
         if needs and not switched.get("catalog"):
-            state["bank"] = "off"  # bank needs the catalog
+            state["bank"] = ModuleProblem("needs", ("catalog",))  # bank needs the catalog
         return state
 
     return states_for
@@ -130,6 +131,7 @@ async def test_off_is_refused_while_a_running_module_needs_it(
 
     assert code == REFUSED_EXIT
     assert shown == ["catalog cannot go off while bank needs it. Nothing changed"]
+    assert await _audit(db_pool) == []
     async with db_pool.connection() as conn:
         assert {r.key: r.value for r in await stored_settings(conn)} == {
             "switch/catalog": True,
@@ -148,3 +150,16 @@ async def test_admin_and_unknown_names_are_not_switched(
     assert code == REFUSED_EXIT
     assert shown == [f"module {name}: not a module that can be switched"]
     assert await _audit(db_pool) == []
+
+
+@pytest.mark.usefixtures("clean")
+async def test_off_stores_false_and_an_audit_row(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-A32: turning a module off stores switch/<name> = false and audits on false via cli."""
+    code, shown = await _switch(db_pool, "catalog", False, _states())
+
+    assert (code, shown) == (0, ["catalog: off. Restart the bot for it to apply"])
+    async with db_pool.connection() as conn:
+        assert [(r.key, r.value) for r in await stored_settings(conn)] == [("switch/catalog", False)]
+    assert await _audit(db_pool) == [
+        ("admin", "module_switched", "switch/catalog", {"on": False, "via": "cli"})
+    ]
