@@ -1,7 +1,8 @@
 """Admin → SUNAT: the owner's switch of the real lookups, over ``config.yaml`` (R-A37).
 
 The switch is asked twice, stored as one row and applied by a restart after the commit, as in
-Módulos. "Original" removes the row. It never enables anything paid (E-D528).
+Módulos. "On" looks taxpayers up and downloads nothing; "Original" removes the row, and says so
+first when the file's own port pays for downloads (E-D528).
 """
 
 from invoicebot.channels.base import Button
@@ -41,8 +42,11 @@ async def _choice(ctx: ModuleContext) -> bool | None:
     return sunat_lookups(await stored_settings(ctx.conn))
 
 
-def _is_on(choice: bool | None, control: ModuleControl) -> bool:
-    return control.sunat_facts().real if choice is None else choice
+def _is_on(choice: bool | None, control: ModuleControl) -> bool | None:
+    """Whether real lookups run; None for the file's test port, which is neither on nor off."""
+    if choice is not None:
+        return choice
+    return True if control.sunat_facts().real else None
 
 
 async def _card(ctx: ModuleContext, control: ModuleControl) -> None:
@@ -51,15 +55,21 @@ async def _card(ctx: ModuleContext, control: ModuleControl) -> None:
     on = _is_on(choice, control)
     buttons: tuple[Button, ...] = (screens.back(ctx, _TO_MENU),)
     if ctx.role == "owner":
-        word, label = ("off", texts.SWITCH_OFF) if on else ("on", texts.SWITCH_ON)
         if choice is not None:
             buttons = (Button(id=_ORIGINAL, title=ctx.texts["AD-111"]), *buttons)
-        buttons = (Button(id=f"{PREFIX}{word}", title=ctx.texts[label]), *buttons)
-    paid = on and control.sunat_facts().paid
+        switches = (("on", True, texts.SWITCH_ON), ("off", False, texts.SWITCH_OFF))
+        offered = tuple(
+            Button(id=f"{PREFIX}{word}", title=ctx.texts[label])
+            for word, wanted, label in switches
+            if wanted != on
+        )
+        buttons = (*offered, *buttons)
+    word = {True: texts.LOOKUPS_ON, False: texts.LOOKUPS_OFF, None: texts.LOOKUPS_TEST}[on]
+    paid = choice is None and control.sunat_facts().paid
     await ctx.reply(
         "AD-660",
         buttons=buttons,
-        lookups=ctx.texts[texts.MODULE_ON if on else texts.MODULE_OFF],
+        lookups=ctx.texts[word],
         downloads=ctx.texts[texts.DOWNLOADS_ON if paid else texts.DOWNLOADS_OFF],
     )
 
@@ -68,7 +78,7 @@ async def _ask(ctx: ModuleContext, on: bool) -> None:
     await ctx.set_focus(_CONFIRM_STEP, {"on": on})
     yes = Button(id=f"{PREFIX}yes_{'on' if on else 'off'}", title=ctx.texts[texts.CONFIRM])
     no = Button(id=HOME, title=ctx.texts["AD-113"])
-    await ctx.reply("AD-620" if on else "AD-621", buttons=(yes, no), module=texts.SUNAT)
+    await ctx.reply("AD-666" if on else "AD-667", buttons=(yes, no))
 
 
 async def _switch(ctx: ModuleContext, on: bool, control: ModuleControl) -> None:
@@ -84,35 +94,38 @@ async def _switch(ctx: ModuleContext, on: bool, control: ModuleControl) -> None:
     module_fields.restart_after_commit(ctx, control)
 
 
+async def _refused(ctx: ModuleContext, control: ModuleControl) -> bool:
+    """Say so when the bot could not start on the file alone, so the switch must stay."""
+    if control.sunat_facts().starts:
+        return False
+    await ctx.set_focus(screens.VIEW_STEP, {})
+    await ctx.reply("AD-617", buttons=(screens.back(ctx, HOME),), module=texts.SUNAT)
+    return True
+
+
 async def _ask_original(ctx: ModuleContext, control: ModuleControl) -> None:
-    choice = await _choice(ctx)
-    on = control.sunat_facts().real
-    await ctx.set_focus(_ORIGINAL_STEP, {"before": choice})
-    no = Button(id=HOME, title=ctx.texts["AD-113"])
-    if on == choice:
-        yes = Button(id=_ORIGINAL_DO, title=ctx.texts["AD-114"])
-        await ctx.reply("AD-652", buttons=(yes, no), module=texts.SUNAT)
+    if await _refused(ctx, control):
         return
+    await ctx.set_focus(_ORIGINAL_STEP, {"before": await _choice(ctx)})
     yes = Button(id=_ORIGINAL_DO, title=ctx.texts[texts.CONFIRM])
-    await ctx.reply("AD-620" if on else "AD-621", buttons=(yes, no), module=texts.SUNAT)
+    no = Button(id=HOME, title=ctx.texts["AD-113"])
+    await ctx.reply("AD-669" if control.sunat_facts().paid else "AD-668", buttons=(yes, no))
 
 
 async def _remove(ctx: ModuleContext, control: ModuleControl) -> None:
-    """Delete the confirmed switch with its audit row; restart when the port changes."""
+    """Delete the confirmed switch with its audit row, and restart on the file alone."""
     await lock_settings(ctx.conn)
     choice = await _choice(ctx)
     if choice is None or ctx.focus is None or ctx.focus.state != {"before": choice}:
         await _card(ctx, control)
         return
+    if await _refused(ctx, control):
+        return
     await delete_setting(ctx.conn, SUNAT_LOOKUPS)
     await ctx.audit("sunat_choice_removed", SUNAT_LOOKUPS, {"before": choice})
     await ctx.set_focus(screens.VIEW_STEP, {})
-    # "On" over the real port builds what the file alone does.
-    restarts = not (choice and control.sunat_facts().real)
-    back = (screens.back(ctx, HOME),)
-    await ctx.reply("AD-654" if restarts else "AD-653", buttons=back, module=texts.SUNAT)
-    if restarts:
-        module_fields.restart_after_commit(ctx, control)
+    await ctx.reply("AD-654", buttons=(screens.back(ctx, HOME),), module=texts.SUNAT)
+    module_fields.restart_after_commit(ctx, control)
 
 
 async def press(ctx: ModuleContext, button: str, control: ModuleControl) -> None:

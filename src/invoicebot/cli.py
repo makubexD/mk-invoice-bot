@@ -116,7 +116,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaSlot
 from invoicebot.kernel.menu import module_menus
-from invoicebot.kernel.module_setup import SETUP, effective_erp_config
+from invoicebot.kernel.module_setup import SETUP, effective_erp_config, sunat_lookups
 from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.text_store import stored_texts
@@ -879,7 +879,8 @@ async def _module_menu_extras(
         store = SecretStore.load(secrets_path, identity_path)
         async with pool.connection() as conn:
             choices = await stored_settings(conn)
-        built = await _menu_registry(settings, cfg, build_port(cfg, store, pool), choices)
+        port = build_port(cfg, store, pool, lookups=sunat_lookups(choices))
+        built = await _menu_registry(settings, cfg, port, choices)
         if built is None:
             return {}, {}
         registry, _erp = built

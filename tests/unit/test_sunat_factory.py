@@ -11,7 +11,7 @@ from invoicebot.config.models import Config
 from invoicebot.secrets import SecretMissing, SecretStore
 from invoicebot.store.db import Pool
 from invoicebot.sunat.credits import RecordingPort
-from invoicebot.sunat.factory import build_port, key_downloads
+from invoicebot.sunat.factory import build_port, file_starts, key_downloads
 from invoicebot.sunat.mk_adapter import MkSunatPort
 from invoicebot.sunat.perunio_state import PerunioEvent, PerunioNotices
 from invoicebot.sunat.port import DocKey, SunatDownloadsOff, SunatNotFound, SunatUnavailable
@@ -132,22 +132,28 @@ async def test_switched_off_asks_nothing_and_invents_nothing(configured: str) ->
     assert not key_downloads(_config(configured, None), SecretStore({"perunio_api_key": "k"}), False)
 
 
+@pytest.mark.parametrize("configured", ["fake", "mk_sunat"])
 @pytest.mark.parametrize("secrets", [{}, {"perunio_api_key": "test-key"}], ids=["no-key", "key"])
-async def test_switched_on_over_the_fake_never_downloads(secrets: dict[str, str]) -> None:
-    """R-A37: the real lookups without the Perunio key, even when it is stored and a flow lists perunio."""
-    port = _switched("fake", True, secrets)
+async def test_switched_on_never_downloads(configured: str, secrets: dict[str, str]) -> None:
+    """R-A37: real lookups without the Perunio key, even when it is stored and a flow lists perunio."""
+    port = _switched(configured, True, secrets)
 
     assert isinstance(port._inner, MkSunatPort)
     with pytest.raises(SunatDownloadsOff):
         await port._inner.fetch_document(DocKey(RUC, "01", "E001", 1, "recibido"), frozenset({"pdf"}))
-    assert not key_downloads(_config("fake", None), SecretStore(secrets), True)
+    assert not key_downloads(_config(configured, None), SecretStore(secrets), True)
 
 
-def test_switched_on_over_the_real_port_is_the_file_s_own() -> None:
-    """R-A37: on over ``mk_sunat`` keeps its key, and still fails when a flow needs one that is missing."""
-    secrets = {"perunio_api_key": "test-key"}
-
-    assert _switched("mk_sunat", True, secrets)._inner._fetch_cfg is not None
-    assert key_downloads(_config("mk_sunat", None), SecretStore(secrets), True)
-    with pytest.raises(SecretMissing):
-        _switched("mk_sunat", True)
+@pytest.mark.parametrize(
+    ("configured", "secrets", "starts"),
+    [
+        ("mk_sunat", {}, False),
+        ("mk_sunat", {"perunio_api_key": "test-key"}, True),
+        ("fake", {}, True),
+    ],
+)
+def test_file_starts_says_whether_the_switch_can_be_removed(
+    configured: str, secrets: dict[str, str], starts: bool
+) -> None:
+    """R-A37: the file alone cannot start with a perunio flow on ``mk_sunat`` and no key."""
+    assert file_starts(_config(configured, None), SecretStore(secrets)) is starts

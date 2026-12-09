@@ -14,12 +14,17 @@ from invoicebot.sunat.port import SunatPort
 def key_downloads(cfg: Config, store: SecretStore, lookups: bool | None = None) -> bool:
     """Whether a document can be downloaded by its key: not on ``mk_sunat`` without its key (E-D660).
 
-    ``lookups`` is the owner's switch (R-A37): off, or on over a file that does not name
-    ``mk_sunat``, downloads nothing.
+    Never with the owner's switch set, either way (``lookups``, R-A37).
     """
-    if lookups is False or (lookups and cfg.sunat.port != "mk_sunat"):
+    if lookups is not None:
         return False
     return cfg.sunat.port != "mk_sunat" or PERUNIO_KEY in store.names(PERUNIO_KEY)
+
+
+def file_starts(cfg: Config, store: SecretStore) -> bool:
+    """Whether the port of ``config.yaml`` alone can be built: no flow wants files it cannot get."""
+    wants_files = any(PERUNIO_FETCHER in flow.fetchers for flow in cfg.flows.values())
+    return not wants_files or key_downloads(cfg, store)
 
 
 def build_port(
@@ -36,11 +41,12 @@ def build_port(
 
     ``mk_sunat`` starts without a Perunio key and then only looks taxpayers up (E-D660).
 
-    ``lookups`` is the owner's switch (R-A37): False reaches nothing; True over a file that
-    does not name ``mk_sunat`` looks taxpayers up and never reads the Perunio key.
+    ``lookups`` is the owner's switch (R-A37): False reaches nothing; True looks taxpayers up
+    and never reads the Perunio key; None leaves it to the file.
 
     Raises:
-        SecretMissing: a flow lists the ``perunio`` fetcher and ``mk_sunat`` has no key for it.
+        SecretMissing: the file decides, a flow lists the ``perunio`` fetcher and ``mk_sunat``
+            has no key for it.
     """
     return RecordingPort(_inner(cfg, store, pool, lookups), pool, notices)
 
@@ -48,16 +54,14 @@ def build_port(
 def _inner(cfg: Config, store: SecretStore, pool: Pool, lookups: bool | None) -> SunatPort:
     if lookups is False:
         return OffPort()
-    configured = cfg.sunat.port == "mk_sunat"
-    if configured or lookups:
-        wants_files = any(PERUNIO_FETCHER in flow.fetchers for flow in cfg.flows.values())
-        if configured and wants_files and not key_downloads(cfg, store):
-            raise SecretMissing(f"a flow lists {PERUNIO_FETCHER}, which needs the secret {PERUNIO_KEY!r}")
-        return MkSunatPort(
-            store.scoped(ADAPTER, set(SECRETS)) if configured else None,
-            timeout_seconds=cfg.sunat.timeout_seconds,
-            lookup_timeout_seconds=cfg.sunat.lookup_timeout_seconds,
-            pool=pool,
-        )
-    data = cfg.sunat.fake_data
-    return FakeSunat({}, {}) if data is None else FakeSunat.from_yaml(data)
+    if lookups is None and cfg.sunat.port != "mk_sunat":
+        data = cfg.sunat.fake_data
+        return FakeSunat({}, {}) if data is None else FakeSunat.from_yaml(data)
+    if lookups is None and not file_starts(cfg, store):
+        raise SecretMissing(f"a flow lists {PERUNIO_FETCHER}, which needs the secret {PERUNIO_KEY!r}")
+    return MkSunatPort(
+        store.scoped(ADAPTER, set(SECRETS)) if lookups is None else None,
+        timeout_seconds=cfg.sunat.timeout_seconds,
+        lookup_timeout_seconds=cfg.sunat.lookup_timeout_seconds,
+        pool=pool,
+    )

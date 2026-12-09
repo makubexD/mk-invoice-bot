@@ -83,9 +83,9 @@ async def _confirmed(chat: Chat, button: str) -> OutboundMessage:
 @pytest.mark.parametrize(
     ("facts", "state", "downloads"),
     [
-        (SunatFacts(real=False, paid=False), "SUNAT: apagado.", "Descargas ahora: apagadas."),
-        (SunatFacts(real=True, paid=False), "SUNAT: encendido.", "Descargas ahora: apagadas."),
-        (SunatFacts(real=True, paid=True), "SUNAT: encendido.", "Descargas ahora: activas, y se pagan."),
+        (SunatFacts(real=False, paid=False), "SUNAT: de prueba", "Descargas ahora: apagadas."),
+        (SunatFacts(real=True, paid=False), "SUNAT: encendidas.", "Descargas ahora: apagadas."),
+        (SunatFacts(real=True, paid=True), "SUNAT: encendidas.", "Descargas ahora: activas y se pagan."),
     ],
     ids=["fake", "free", "paid"],
 )
@@ -111,7 +111,7 @@ async def test_a_confirmed_switch_is_stored_audited_and_restarts(
     """R-A37: asked twice, stored with its audit row, then one restart; paid shows off with it."""
     control.facts = SunatFacts(real=True, paid=True)
     [question] = await chat.press(await _card(chat), "Apagar")
-    assert question.rule_id == "AD-621"
+    assert question.rule_id == "AD-667"
     assert await _stored(db_pool) == {}
 
     [done] = await chat.press(question, "Confirmar")
@@ -132,38 +132,50 @@ async def test_a_confirmed_switch_is_stored_audited_and_restarts(
 
 
 @_ASYNC
+@pytest.mark.parametrize(("paid", "rule_id"), [(False, "AD-668"), (True, "AD-669")], ids=["free", "paid"])
 async def test_original_gives_the_choice_back_to_the_file(
-    chat: Chat, control: _Control, db_pool: Pool
+    chat: Chat, control: _Control, db_pool: Pool, paid: bool, rule_id: str
 ) -> None:
-    """R-A37: "Original" asks, removes the row and restarts when the port changes."""
+    """R-A37: "Original" says when the file pays, removes the row and restarts; "on" never pays."""
+    control.facts = SunatFacts(real=True, paid=paid)
     await _confirmed(chat, "Apagar")
+    await _confirmed(chat, "Encender")
+    assert "Descargas ahora: apagadas." in (await _card(chat)).text
     [question] = await chat.press(await _card(chat), "Original")
-    assert question.rule_id == "AD-620"
+    assert question.rule_id == rule_id
 
     [done] = await chat.press(question, "Confirmar")
     await chat.settle()
 
     assert done.rule_id == "AD-654"
     assert await _stored(db_pool) == {}
-    assert control.restarts == 2
+    assert control.restarts == 3
+    [again] = await chat.press(question, "Confirmar")  # the old button
+    assert again.rule_id == "AD-660"
+    assert control.restarts == 3
 
 
 @_ASYNC
-async def test_original_that_changes_nothing_does_not_restart(
+async def test_original_is_refused_while_the_file_alone_cannot_start(
     chat: Chat, control: _Control, db_pool: Pool
 ) -> None:
-    """R-A37: "on" over a real port is the file's own, so removing it needs no restart."""
+    """R-A37: removing the switch would leave a bot that does not start, so the row stays."""
     await _confirmed(chat, "Apagar")
-    await _confirmed(chat, "Encender")
-    [question] = await chat.press(await _card(chat), "Original")
-    assert question.rule_id == "AD-652"
+    control.facts = SunatFacts(real=True, paid=False, starts=False)
 
-    [done] = await chat.press(question, "Sí, volver")
-    await chat.settle()
+    [refused] = await chat.press(await _card(chat), "Original")
 
-    assert done.rule_id == "AD-653"
-    assert await _stored(db_pool) == {}
-    assert control.restarts == 2
+    assert refused.rule_id == "AD-617"
+    assert await _stored(db_pool) == {SUNAT_LOOKUPS: False}
+    assert control.restarts == 1
+
+
+@_ASYNC
+async def test_the_file_s_test_port_can_be_switched_either_way(chat: Chat, control: _Control) -> None:
+    """R-A37: neither on nor off, so both switches are offered."""
+    control.facts = SunatFacts(real=False, paid=False)
+
+    assert titles(await _card(chat)) == ["Encender", "Apagar", "Volver"]
 
 
 @_ASYNC

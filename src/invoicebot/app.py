@@ -209,7 +209,7 @@ from invoicebot.store.gaps import get_gap
 from invoicebot.store.retention import prune
 from invoicebot.sunat import token as sunat
 from invoicebot.sunat.credits import RecordingPort
-from invoicebot.sunat.factory import build_port, key_downloads
+from invoicebot.sunat.factory import build_port, file_starts, key_downloads
 from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
 from invoicebot.sunat_origins import SUNAT_SOL
@@ -749,7 +749,7 @@ class _AppModuleControl:
 def _sunat_facts(cfg: Config, store: SecretStore) -> SunatFacts:
     """What ``config.yaml`` and the secrets say about SUNAT, for the admin's switch (R-A37)."""
     real = cfg.sunat.port == "mk_sunat"
-    return SunatFacts(real, paid=real and key_downloads(cfg, store))
+    return SunatFacts(real, paid=real and key_downloads(cfg, store), starts=file_starts(cfg, store))
 
 
 def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
