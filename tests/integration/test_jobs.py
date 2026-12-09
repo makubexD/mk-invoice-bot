@@ -526,6 +526,29 @@ async def test_a_failing_on_dead_in_claim_still_parks_the_job(
     assert invoice == ("FAILED", "BR-S03")
 
 
+async def test_a_failing_on_dead_logs_no_error_text(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-9.12: the log line for a failed BR-S03 notice names the error class, not its text."""
+
+    async def leaky_dead(conn: AsyncConnection[Any], invoice_id: int, step: str, error: str) -> None:
+        raise DeathRaisedError("no se pudo avisar a +51999888777")
+
+    async with db_pool.connection() as conn:
+        await _clear_jobs(conn)
+        invoice_id = await _insert_invoice(conn)
+        job_id = await _enqueue(conn, invoice_id)
+
+    for _ in range(MAX_CRASHES):
+        assert await _claim(db_pool, "worker-a", on_dead=leaky_dead) is not None
+        await _expire_lease(db_pool, job_id)
+    with caplog.at_level("ERROR"):
+        await _claim(db_pool, "worker-last", on_dead=leaky_dead)
+
+    assert "DeathRaisedError" in caplog.text
+    assert "+51999888777" not in caplog.text
+
+
 async def test_a_dead_job_leaves_a_done_invoice_done(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

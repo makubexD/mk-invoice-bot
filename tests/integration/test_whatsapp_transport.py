@@ -686,6 +686,24 @@ async def test_a_free_form_send_returns_metas_message_id(db_pool: Pool) -> None:
         assert await transport(_row(_message())) == "wamid.A"
 
 
+async def test_a_refused_template_logs_its_code_and_no_error_text(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-9.12: the warning for a template Meta refused keeps its code, never Meta's text or a number."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": {"code": 131026, "message": "no entregado a +51999888777"}})
+
+    await _prepare(db_pool, window_hours_ago=None)
+    with caplog.at_level(logging.WARNING, logger="invoicebot.channels.whatsapp.transport"):
+        async with _transport(db_pool, handler) as (transport, _sent):
+            with pytest.raises(OutsideWindow):
+                await transport(_row(_message(rule_id="BR-F07")))
+
+    assert "code 131026" in caplog.text
+    assert "+51999888777" not in caplog.text
+
+
 async def test_a_send_without_messages_returns_none_and_warns_with_the_row_id(
     db_pool: Pool, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -235,6 +235,7 @@ async def _send_paid(
         logger.warning("outbox row %d: Meta refused the template, code %s", row.id, exc.code)
         raise OutsideWindow from exc
     except PermanentSendError as exc:
+        # ``exc`` is the fixed "status: code" text of ``_deliver``, never Meta's own words.
         logger.warning("outbox row %d: Meta refused the template: %s", row.id, exc)
         raise OutsideWindow from exc
 

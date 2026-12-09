@@ -12,6 +12,7 @@ import httpx
 from psycopg import AsyncConnection
 
 from invoicebot.auth.msal_cache import AuthRequired
+from invoicebot.logging import error_where
 from invoicebot.pipeline.captcha import CAPTCHA_DIRECTORY
 from invoicebot.pipeline.chat_docs import DOCS_DIRECTORY
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
@@ -235,7 +236,7 @@ class BackgroundReset:
         """Forget the ended reset and log an answer that could not be queued."""
         self._active = None
         if not task.cancelled() and (error := task.exception()) is not None:
-            logger.error("reset answer failed", exc_info=error)
+            logger.error("reset answer failed: %s at %s", type(error).__name__, error_where(error))
 
     async def _run(self, addressee: Addressee) -> None:
         """Apply the reset and answer ``addressee`` with how it ended."""
@@ -243,8 +244,8 @@ class BackgroundReset:
             applied = await _apply(self._pool, self._data_dir, self._drive)
         except ResetBusy:
             text = RESET_BUSY
-        except Exception:  # top-level task boundary: log it and answer instead of dying silently
-            logger.exception("reset failed")
+        except Exception as err:  # top-level task boundary: log it and answer instead of dying silently
+            logger.error("reset failed: %s at %s", type(err).__name__, error_where(err))
             text = RESET_UNAVAILABLE
         else:
             text = (
