@@ -100,7 +100,7 @@ async def test_a_hidden_supplier_leaves_the_lists_and_comes_back(chat: CatalogCh
     shown, again = await chat.press(f"cat_suphide_show_{supplier}")
 
     assert asked.rule_id == "CA-012"
-    assert "Su historial (1 precios) se queda. ¿Oculto?" in asked.text
+    assert "Su historial (1 precio) se queda. ¿Oculto?" in asked.text
     assert [b.title for b in asked.buttons] == ["Ocultar", "Cancelar"]
     assert done.rule_id == "CA-195"
     assert "Oculto. Lo puedes mostrar de nuevo desde Proveedores → Ocultos." in done.text
@@ -113,6 +113,24 @@ async def test_a_hidden_supplier_leaves_the_lists_and_comes_back(chat: CatalogCh
     assert shown.rule_id == "CA-196"
     assert "Visible de nuevo en Proveedores." in shown.text
     assert f"cat_supplier_{supplier}" in _ids(Replies([again]))
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_hide_question_counts_two_prices_in_the_plural(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C16, E-D663: more than one price keeps the plural."""
+    supplier = await _supplier_with_price(db_pool)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM catalog_products")
+        row = await cur.fetchone()
+        assert row is not None
+        price = prices.NewPrice(
+            row[0], supplier, Decimal("32.00"), "PEN", "caja", date(2026, 10, 1), "typed", OWNER
+        )
+        await prices.add_price(conn, price, actor=OWNER, now=NOW)
+
+    [asked] = await chat.press(f"cat_suphide_{supplier}")
+
+    assert "Su historial (2 precios) se queda." in asked.text
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

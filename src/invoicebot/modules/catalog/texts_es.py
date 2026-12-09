@@ -83,6 +83,7 @@ PIECES = {
     "more_rows": "CA-518",
     "expenses_group": "CA-519",
     "history_prices": "CA-520",
+    "history_one_price": "CA-552",
     "no_history": "CA-521",
     "hidden_title": "CA-522",
     "doubt_heading": "CA-523",
@@ -263,7 +264,7 @@ CATALOG = Catalog(
         "CA-013": 'No tengo "{text}". ¿Lo creo?',
         "CA-014": "Creado en {category}. Compra: {purchase_unit} · Exporta: {export_unit}.",
         "CA-015": (
-            'Queda "{kept}". El otro nombre pasa a alias y sus {prices} precios se suman al historial. ¿Unir?'
+            'Queda "{kept}". El otro nombre pasa a alias y su historial (precios: {prices}) se suma. ¿Unir?'
         ),
         "CA-016": "Guardado: {supplier} · {amount} · {month} · {source}.",
         "CA-020": '¿Son el mismo producto?\nA · "{a}" ({a_source})\nB · "{b}" ({b_source})',
@@ -276,19 +277,19 @@ CATALOG = Catalog(
         ),
         "CA-030": (
             "Terminé de leer tu Drive ({period}):\n"
-            "· {suppliers} proveedores, {verified} verificados en SUNAT\n"
-            "· {descriptions} descripciones → {products} productos\n"
-            "· {prices} precios con su origen\n"
-            "· {doubts} dudas: ¿son el mismo producto?\n"
-            "· {skipped} archivos que no pude leer\n"
-            "· {scans} PDF o imágenes, que no leo"
+            "· Proveedores: {suppliers} (verificados en SUNAT: {verified})\n"
+            "· Descripciones: {descriptions} → productos: {products}\n"
+            "· Precios con su origen: {prices}\n"
+            "· Dudas de «¿son el mismo producto?»: {doubts}\n"
+            "· Archivos que no pude leer: {skipped}\n"
+            "· PDF o imágenes, que no leo: {scans}"
         ),
         "CA-031": (
             "Carga inicial de tu Drive:\n"
-            "· {suppliers} proveedores, {unverified} sin verificar en SUNAT\n"
-            "· {products} productos con {names} nombres\n"
-            "· {prices} precios de la carga\n"
-            "· {doubts} dudas abiertas"
+            "· Proveedores: {suppliers} (sin verificar en SUNAT: {unverified})\n"
+            "· Productos: {products} (nombres: {names})\n"
+            "· Precios de la carga: {prices}\n"
+            "· Dudas abiertas: {doubts}"
         ),
         # CA-1xx come from the mock-up or are derived from it (plan-erp-catalog-2).
         "CA-101": "Encontré:\n{lines}",
@@ -554,6 +555,7 @@ CATALOG = Catalog(
         "CA-549": "tiene {length} dígitos; debe tener {needed}",
         "CA-550": "el dígito verificador no cuadra",
         "CA-551": "Hora revisión SUNAT",
+        "CA-552": "1 precio",
     },
     title=AREA_TITLES["catalogo"],
     kinds={
