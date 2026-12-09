@@ -1143,7 +1143,7 @@ Perunio credits.
    Then **reload**. Store the key first: with `port: mk_sunat`, a flow that lists `perunio` and no `perunio_api_key`,
    the app does not start (`SecretMissing`).
 
-4. **Read the credits left.** After each download the app stores what Perunio reports:
+4. **Read the credits left.** `/admin` → "SUNAT" shows them, with a warning at `sunat.perunio_low_credits` or fewer. The app stores what Perunio reports after each download; to read it from the server:
 
    ```sh
    PG=$(podman ps -q --filter label=com.docker.compose.project=invoicebot-live \

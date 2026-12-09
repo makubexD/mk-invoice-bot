@@ -27,11 +27,15 @@ class _Control:
     """The port's fake: only what the SUNAT screen asks."""
 
     def __init__(self) -> None:
-        self.facts = SunatFacts(real=True, paid=False, starts=True)
+        self.facts = SunatFacts(real=True, paid=False, starts=True, low_credits=20)
         self.restarts = 0
+        self.credits: int | None = None
 
     def sunat_facts(self) -> SunatFacts:
         return self.facts
+
+    async def perunio_credits(self, conn: Any) -> int | None:
+        return self.credits
 
     def restart(self) -> None:
         self.restarts += 1
@@ -84,10 +88,18 @@ async def _confirmed(chat: Chat, button: str) -> OutboundMessage:
 @pytest.mark.parametrize(
     ("facts", "state", "downloads"),
     [
-        (SunatFacts(real=False, paid=False, starts=True), "SUNAT: de prueba", "Descargas ahora: apagadas."),
-        (SunatFacts(real=True, paid=False, starts=True), "SUNAT: encendidas.", "Descargas ahora: apagadas."),
         (
-            SunatFacts(real=True, paid=True, starts=True),
+            SunatFacts(real=False, paid=False, starts=True, low_credits=20),
+            "SUNAT: de prueba",
+            "Descargas ahora: apagadas.",
+        ),
+        (
+            SunatFacts(real=True, paid=False, starts=True, low_credits=20),
+            "SUNAT: encendidas.",
+            "Descargas ahora: apagadas.",
+        ),
+        (
+            SunatFacts(real=True, paid=True, starts=True, low_credits=20),
             "SUNAT: encendidas.",
             "Descargas ahora: activas y se pagan.",
         ),
@@ -110,11 +122,39 @@ async def test_the_card_says_what_is_free_and_what_is_paid(
 
 
 @_ASYNC
+@pytest.mark.parametrize(
+    ("paid", "stored", "expected", "absent"),
+    [
+        (True, 150, "Créditos de Perunio: 150.", "Quedan pocos"),
+        (True, 20, "Créditos de Perunio: 20.", None),
+        (True, None, "aún no se leyó ninguno", "Quedan pocos"),
+        (False, None, None, "Créditos de Perunio"),
+    ],
+    ids=["plenty", "at_threshold_warns", "paid_never_read", "free_no_perunio"],
+)
+async def test_the_card_shows_perunio_credits_and_warns_when_low(
+    chat: Chat, control: _Control, paid: bool, stored: int | None, expected: str | None, absent: str | None
+) -> None:
+    """R-S13, R-A37: the credits left, and the low warning at ``low_credits`` or fewer."""
+    control.facts = SunatFacts(real=True, paid=paid, starts=True, low_credits=20)
+    control.credits = stored
+
+    card = await _card(chat)
+
+    if expected is not None:
+        assert expected in card.text
+    if absent is not None:
+        assert absent not in card.text
+    if stored == 20:
+        assert "Quedan pocos créditos (el aviso salta con 20 o menos)" in card.text
+
+
+@_ASYNC
 async def test_a_confirmed_switch_is_stored_audited_and_restarts(
     chat: Chat, control: _Control, db_pool: Pool
 ) -> None:
     """R-A37: asked twice, stored with its audit row, then one restart; paid shows off with it."""
-    control.facts = SunatFacts(real=True, paid=True, starts=True)
+    control.facts = SunatFacts(real=True, paid=True, starts=True, low_credits=20)
     [question] = await chat.press(await _card(chat), "Apagar")
     assert question.rule_id == "AD-667"
     assert await _stored(db_pool) == {}
@@ -142,7 +182,7 @@ async def test_original_gives_the_choice_back_to_the_file(
     chat: Chat, control: _Control, db_pool: Pool, paid: bool, rule_id: str
 ) -> None:
     """R-A37: "Original" says when the file pays, removes the row and restarts; "on" never pays."""
-    control.facts = SunatFacts(real=True, paid=paid, starts=True)
+    control.facts = SunatFacts(real=True, paid=paid, starts=True, low_credits=20)
     await _confirmed(chat, "Apagar")
     await _confirmed(chat, "Encender")
     assert "Descargas ahora: apagadas." in (await _card(chat)).text
@@ -166,7 +206,7 @@ async def test_original_is_refused_while_the_file_alone_cannot_start(
 ) -> None:
     """R-A37: removing the switch would leave a bot that does not start, so the row stays."""
     await _confirmed(chat, "Apagar")
-    control.facts = SunatFacts(real=True, paid=False, starts=False)
+    control.facts = SunatFacts(real=True, paid=False, starts=False, low_credits=20)
 
     [refused] = await chat.press(await _card(chat), "Original")
 
@@ -178,7 +218,7 @@ async def test_original_is_refused_while_the_file_alone_cannot_start(
 @_ASYNC
 async def test_the_file_s_test_port_can_be_switched_either_way(chat: Chat, control: _Control) -> None:
     """R-A37: neither on nor off, so both switches are offered."""
-    control.facts = SunatFacts(real=False, paid=False, starts=True)
+    control.facts = SunatFacts(real=False, paid=False, starts=True, low_credits=20)
 
     assert titles(await _card(chat)) == ["Encender", "Apagar", "Volver"]
 
@@ -246,7 +286,7 @@ async def test_original_confirmed_after_the_file_stopped_starting_keeps_the_row(
     """R-A37: the file alone could not start any more at "Confirmar", so the row stays."""
     await _confirmed(chat, "Apagar")
     [question] = await chat.press(await _card(chat), "Original")
-    control.facts = SunatFacts(real=True, paid=False, starts=False)
+    control.facts = SunatFacts(real=True, paid=False, starts=False, low_credits=20)
 
     [refused] = await chat.press(question, "Confirmar")
 

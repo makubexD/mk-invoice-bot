@@ -107,7 +107,7 @@ def _control(config_dir: Path) -> app_module._AppModuleControl:
         cast(Any, object()),
         cast(Any, object()),
         (),
-        SunatFacts(real=False, paid=False, starts=True),
+        SunatFacts(real=False, paid=False, starts=True, low_credits=20),
     )
 
 
