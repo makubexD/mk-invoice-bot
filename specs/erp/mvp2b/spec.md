@@ -239,7 +239,7 @@ Amounts are written as in E4a: `S/ 1,200.00`, `USD 1,200.00`. Examples use inven
 SL" (Spain, USD) and "Cliente Dos SAC" (Peru, PEN), suppliers "Bebidas Alfa", "Cajas Beta" and the warehouse
 "Depósito Gama", numbers such as `COT-2027-007`. Headings (R-K10): `Ventas`, `Ventas · COT-2027-007`, `Ventas ·
 COT-2027-007 v2`, `Compras · COT-2027-007 · Bebidas Alfa`, `Admin · Avisos`, `Resumen`. Lists inside a text show at most
-9 entries, then VE-537 or CP-540 (` y {n} más`); names in them are cut to 20 characters. `{lines}` are `200 × Gaseosa A 500 ml` lines.
+9 entries, then VE-537 or CP-540 (`y {n} más`); names in them are cut to 20 characters. `{lines}` are `200 × Gaseosa A 500 ml` lines.
 
 ### Kernel and Admin (E5a)
 
