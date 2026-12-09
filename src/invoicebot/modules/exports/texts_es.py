@@ -25,7 +25,7 @@ EXPORTS = Catalog(
         "EM-014": "Fecha de carga (dd/mm):",
         "EM-015": "¿Hora de carga?",
         "EM-016": "Puerto de destino:",
-        "EM-017": "Envíame el {kind} (foto o PDF).",
+        "EM-017": "Envíame el archivo ({kind}), en foto o PDF.",
         "EM-018": "Aviso de carga para {contact} ({supplier}):\n{text}",
         "EM-019": "Unidad asignada:\n{unit}",
         "EM-020": "Pégame los datos de la unidad, uno por línea (Contenedor: …, Placa: …).",

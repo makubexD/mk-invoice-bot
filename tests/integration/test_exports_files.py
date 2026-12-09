@@ -88,6 +88,15 @@ async def test_a_file_joins_the_operation_in_its_folder(
     assert "COT-2027-001_Booking_2.pdf\nhttps://drive.google.com/file/d/" in listed.text
 
 
+async def test_the_question_reads_well_for_a_feminine_kind(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E9: EM-017 names the kind without an article of its own, so "Guía" is not "el Guía"."""
+    chat, _, _, op = await _confirmed(db_pool, tmp_path, "telegram")
+
+    asked = _one(await chat.press(f"emb_kind_{op}_guide"), "EM-017")
+
+    assert asked.text.endswith("Envíame el archivo (Guía), en foto o PDF.")
+
+
 @pytest.mark.parametrize("breaks", ["drive", "media"])
 async def test_a_failure_records_nothing_and_keeps_the_step(
     db_pool: Pool, tmp_path: Path, breaks: str
