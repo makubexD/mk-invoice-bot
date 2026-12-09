@@ -191,6 +191,8 @@ async def _save(ctx: ModuleContext, seams: Seams, request: records.Request, note
         await ctx.close_focus()
         at, number = held
         text_id = "CP-215" if at == request.id else "CP-537"
+        if await visible_request(ctx, str(at)) is None:  # R-Q77: not this person's to know
+            number = ctx.texts["CP-539"]
         await ctx.reply(text_id, record=record, doc=note.doc, number=number)
         return
     env = seams.expenses_env(ctx)

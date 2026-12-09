@@ -59,6 +59,12 @@ _PUBLIC_DOMAINS = frozenset(
         "live.com.mx",
         "qq.com",
         "163.com",
+        "ymail.com",
+        "rocketmail.com",
+        "hotmail.fr",
+        "outlook.com.br",
+        "yahoo.com.br",
+        "web.de",
     ]
 )
 
@@ -127,9 +133,12 @@ async def post(ctx: ModuleContext, seams: Seams, thread: Thread, kind: str, draf
     makes a second press harmless: a state it changes or a focus it closes.
     """
     record = mail_records.record_of(thread.request.id, kind)
-    sender = _sender(seams)
-    creator = thread.request.created_by
-    leave = await sender.queue(ctx.conn, ids.NAME, record, draft, ctx.person, creator)
+    leave = None
+    # Looked at first: the insert alone would wait for the kernel's transaction that is closing the
+    # earlier mail, which waits for the request's lock held here.
+    if not await is_sending(ctx.conn, ids.NAME, record):
+        creator = thread.request.created_by
+        leave = await _sender(seams).queue(ctx.conn, ids.NAME, record, draft, ctx.person, creator)
     if leave is None:
         await ctx.reply("CP-191", record=thread.heading)
         return False

@@ -35,7 +35,7 @@ _LEASE_MINUTES = 5
 
 _INSERT_SQL = """
     INSERT INTO k_mail_sends (rfc_message_id, module, record, sent_by, thread_id, mail, attempts, next_try_at)
-    VALUES (%s, %s, %s, %s, %s, %s, 1, now() + make_interval(mins => %s))
+    VALUES (%s, %s, %s, %s, %s, %s, 1, clock_timestamp() + make_interval(mins => %s))
     ON CONFLICT (module, record) WHERE state = 'sending' DO NOTHING
     RETURNING created_at
 """
@@ -140,6 +140,14 @@ async def sent_by_bot(conn: AsyncConnection[Any], message_ids: Sequence[str]) ->
 async def is_sending(conn: AsyncConnection[Any], module: str, record: str) -> bool:
     """Whether a mail of the module's record is still on its way."""
     return await (await conn.execute(_SENDING_SQL, (module, record))).fetchone() is not None
+
+
+_FAILED_SQL = "SELECT 1 FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'failed'"
+
+
+async def has_failed(conn: AsyncConnection[Any], module: str, record: str) -> bool:
+    """Whether a mail of the module's record was given up."""
+    return await (await conn.execute(_FAILED_SQL, (module, record))).fetchone() is not None
 
 
 class MailSender:

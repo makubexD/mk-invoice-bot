@@ -311,9 +311,14 @@ async def person_names(conn: AsyncConnection[Any]) -> dict[str, str]:
     return {str(profile_id): str(name) for profile_id, name in await cur.fetchall()}
 
 
-async def people_emails(conn: AsyncConnection[Any]) -> frozenset[str]:
-    """Return the e-mail of everyone who has one, lower-cased. Does not commit."""
-    cur = await conn.execute("SELECT lower(email) FROM k_people WHERE email IS NOT NULL")
+async def people_emails(conn: AsyncConnection[Any], *, active_only: bool = False) -> frozenset[str]:
+    """Return the e-mail of everyone who has one, lower-cased; ``active_only`` leaves out who left.
+
+    Does not commit.
+    """
+    cur = await conn.execute(
+        "SELECT lower(email) FROM k_people WHERE email IS NOT NULL AND (active OR NOT %s)", (active_only,)
+    )
     return frozenset(row[0] for row in await cur.fetchall())
 
 

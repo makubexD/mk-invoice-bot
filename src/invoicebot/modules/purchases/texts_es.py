@@ -327,9 +327,10 @@ PURCHASES = Catalog(
         "CP-533": "Armado (servicio y producto)",
         "CP-534": "Servicio de armado",
         "CP-535": "Producto armado",
-        "CP-536": "No pude enviar el pedido a {supplier}. El pedido sigue confirmado.",
-        "CP-537": "La nota de crédito {doc} ya está guardada en {number}. No guardé nada.",
-        "CP-538": "⚠️ Ojo: remitente desconocido o sin verificar",
+        "CP-536": "No pude enviar el correo del pedido a {supplier}. El pedido sigue confirmado.",
+        "CP-537": "La nota de crédito {doc} ya está guardada en la compra {number}. No guardé nada.",
+        "CP-538": "⚠ Ojo: remitente desconocido o sin verificar",
+        "CP-539": "de otra persona",
     },
     title="Compras",
     kinds={

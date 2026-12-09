@@ -32,7 +32,7 @@ async def _thread(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         return
     person, thread_id, heading = ctx.person, thread.thread_id, thread.heading
     address, mark = thread.supplier.quote_email or "", ctx.texts["CP-538"]
-    ours = await store.people_emails(ctx.conn)
+    ours = await store.people_emails(ctx.conn, active_only=True)
 
     def entry(mail: ReadMail, zone: ZoneInfo) -> str:
         """Marked unless it left from our mailbox, or its sender is vouched for and known."""

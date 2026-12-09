@@ -162,3 +162,15 @@ async def test_later_mails_keep_the_address_the_thread_started_with(db_pool: Poo
 
     assert mail.sent[1].to == ("ventas@example.com",)
     assert not await _queued(db_pool, "CP-193")
+
+
+async def test_an_order_with_no_mail_asked_is_not_sent_by_an_old_button(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D390: "Solo pagar" asks for no mail, so a forged or stale "Enviar" sends none."""
+    chat, mail, request, offered = await asked_and_priced(db_pool, tmp_path)
+    await chat.press(_press(offered, "Solo pagar"))
+
+    await chat.press(f"com_reorder_{request}")
+
+    assert len(mail.sent) == 1
