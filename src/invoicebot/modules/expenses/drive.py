@@ -90,6 +90,14 @@ def lacks_invoice(expense: Expense) -> bool:
     return expense.invoice_state == "missing" and expense.state != "cancelled"
 
 
+def folder_name_to_show(expense: Expense) -> str:
+    """The name the expense's new folder gets, with its ending while an invoice is awaited (E-D144, E-D671).
+
+    A folder that already exists under the plain name keeps it; only a folder made later is suffixed.
+    """
+    return names.pending_folder_name(expense.folder_name) if lacks_invoice(expense) else expense.folder_name
+
+
 async def _drop_suffix(tx: Tx, env: ExpensesEnv, expense_id: int) -> None:
     """Give a folder the bot suffixed its plain name once no invoice is awaited (R-G16, E-D144).
 

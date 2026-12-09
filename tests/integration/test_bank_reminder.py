@@ -123,7 +123,7 @@ async def test_last_month_missing_sends_ba_001_and_opens_the_focus(db_pool: Pool
     (payload,) = await _sent(db_pool)
     assert payload["text"] == (
         "Admin · Estados de cuenta · noviembre\n"
-        "Faltan 2:\nBanco A · soles\nBanco B · dólares\nEnvíamelos como PDF, en cualquier orden."
+        "Faltan por enviar (2):\nBanco A · soles\nBanco B · dólares\nEnvíamelos como PDF, en cualquier orden."
     )
     assert _titles(payload) == ["Recordarme mañana", "Ver carpeta"]
     assert await _focus(db_pool) == ("bank", ids.WAITING)
@@ -137,7 +137,7 @@ async def test_older_months_missing_send_ba_003(db_pool: Pool) -> None:
 
     (payload,) = await _sent(db_pool)
     assert payload["text"].endswith(
-        "Faltan 7 estados de cuenta anteriores además de noviembre:\n"
+        "Faltan estados de cuenta de meses anteriores (7) además de noviembre:\n"
         "Banco A · soles: ago, set, oct\nBanco B · dólares: jul a oct"
     )
 
@@ -163,7 +163,8 @@ async def test_november_filed_but_older_missing_still_sends_ba_003(db_pool: Pool
     await _run(db_pool, settings, _lima(1))
 
     (payload,) = await _sent(db_pool)
-    assert "Faltan 2 estados de cuenta anteriores además de noviembre" in payload["text"]
+    assert "Faltan estados de cuenta de meses anteriores (2):\n" in payload["text"]
+    assert "noviembre" not in payload["text"].split("\n")[1]
 
 
 async def test_everything_filed_queues_nothing(db_pool: Pool) -> None:

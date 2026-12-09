@@ -13,11 +13,12 @@ from invoicebot.kernel.storage import Folders
 from invoicebot.modules.bank import coverage, ids
 from invoicebot.modules.bank.names import account_list_label, capped, month_name, month_runs
 from invoicebot.modules.bank.settings import BankSettings
-from invoicebot.modules.bank.texts_es import FOLDER, LATER, SEND
+from invoicebot.modules.bank.texts_es import ALSO_LAST, FOLDER, LATER, SEND
 
 _ALL_FILED = "BA-004"
 _LAST_MONTH_MISSING = "BA-001"
 _OLDER_MISSING = "BA-003"
+_NO_TOTALS = "BA-018"
 
 
 @dataclass(frozen=True)
@@ -34,9 +35,16 @@ def status_message(
     missing: dict[str, list[tuple[int, int]]],
     last: tuple[int, int],
     settings: BankSettings,
+    unrecorded: Mapping[str, object] | None = None,
 ) -> Status:
-    """Pick the BA text for ``missing`` (per account code) given the last closed month ``last`` (D3)."""
+    """Pick the BA text for ``missing`` (per account code) given the last closed month ``last`` (D3).
+
+    ``unrecorded`` names the accounts whose last month is only in Drive, with no totals (E-D670).
+    """
     month = month_name(last[1])
+    if not missing and unrecorded:
+        lines = [account_list_label(texts, a) for a in settings.active_accounts if a.code in unrecorded]
+        return Status(_NO_TOTALS, {"month": month, "lines": "\n".join(capped(texts, lines))}, ids.RECORD)
     if not missing:
         return Status(_ALL_FILED, {"month": month}, ids.RECORD)
     accounts = [account for account in settings.active_accounts if account.code in missing]
@@ -48,7 +56,8 @@ def status_message(
             if older[account.code]
         ]
         count = sum(len(months) for months in older.values())
-        values: dict[str, object] = {"n": count, "month": month, "lines": "\n".join(capped(texts, lines))}
+        also = f" {texts[ALSO_LAST].format(month=month)}" if any(last in m for m in missing.values()) else ""
+        values: dict[str, object] = {"n": count, "also": also, "lines": "\n".join(capped(texts, lines))}
         return Status(_OLDER_MISSING, values, ids.RECORD)
     lines = [account_list_label(texts, account) for account in accounts]
     values = {"n": len(lines), "lines": "\n".join(capped(texts, lines))}

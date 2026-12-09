@@ -41,8 +41,9 @@ otherwise); this page says what each step needs. Settings are named, never their
    account first, sign in, then paste the links.
 4. **[/admin]** "Módulos" → the module → "Encender" → "Confirmar". It is refused with the reason while the module would
    not start. The bot restarts and publishes the Menú by itself.
-5. **[/admin]** Open the card again. "encendido" is good; "con error" says which key or module is the problem. What only
-   the server holds (a password, a sign-in) shows here, after the restart.
+5. **[/admin]** Open the card again. "encendido" means the settings are in; "con error" says which key or module is the problem.
+   What only the server holds (a password, a sign-in) does not show here: a missing one shows when the module is first
+   used, as "No pude completar eso". Check it with the first use.
 
 A wrong or missing value turns off **that module alone**. Only a bad `enabled` list, an unknown top-level key or an
 unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with
@@ -119,7 +120,8 @@ months compare the new code with old rows (E-D254, still open). Give "Admin" onl
 statement passwords.
 
 **First check:** `/admin` → "Estados de cuenta" lists the missing months. Send one PDF: it answers with the account, the
-month and the saved name. Have the first real one checked on the server.
+month and the saved name. A month whose statement is already in Drive still takes its PDF: the totals are recorded and
+no second copy is made. Have the first real one checked on the server.
 
 ## 4. `expenses` (Gastos)
 

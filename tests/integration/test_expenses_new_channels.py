@@ -275,7 +275,7 @@ async def test_the_category_press_creates_the_expense_once(
     assert asked.texts_with("GA-003") == ["Gastos\nTransferencia de S/ 1,200.00 a Grifo Sur. ¿Qué es?"]
     assert [b.title for b in asked[-1].buttons] == ["Combustible", "Otra categoría"]
     saved = done.texts_with("GA-008")[0]
-    assert "/Compras - Pagos/01_Grifo Sur" in saved
+    assert "/Compras - Pagos/01_Grifo Sur -- FACTURA PENDIENTE" in saved  # E-D671: the name the folder gets
     assert CONCEPT in saved
     month = saved.split("Facturas/")[1].split("/Compras")[0]
     proofs = folders.mkdir(f"root/{month}/Compras - Pagos/01_Grifo Sur -- FACTURA PENDIENTE/Comprobantes")

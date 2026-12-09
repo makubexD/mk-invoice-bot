@@ -10,9 +10,13 @@ STATEMENTS = "Estados de cuenta"
 SEND = "BA-101"
 LATER = "BA-102"
 FOLDER = "BA-103"
+#: The piece of BA-003 for when the last closed month is missing too.
+ALSO_LAST = "BA-017"
 #: ``{action}`` of BA-002 and BA-011: whether a password was removed.
 ACTION_UNLOCKED = "BA-501"
 ACTION_PLAIN = "BA-502"
+#: The file was already in Drive, so nothing was saved.
+ACTION_IN_DRIVE = "BA-512"
 #: The bank lines of GA-023 (R-G34, E-D038): ``title`` is ``Banco A · PEN``.
 BANK_LINE_SAME = "BA-503"
 BANK_LINE_DIFFERS = "BA-504"
@@ -28,9 +32,9 @@ CURRENCY_WORDS = {"PEN": "BA-510", "USD": "BA-511"}
 BANK = Catalog(
     "BA-",
     {
-        "BA-001": "Faltan {n}:\n{lines}\nEnvíamelos como PDF, en cualquier orden.",
-        "BA-002": "{account} · {month} {year}. {action} {name}.\nFaltan {n}.",
-        "BA-003": "Faltan {n} estados de cuenta anteriores además de {month}:\n{lines}",
+        "BA-001": "Faltan por enviar ({n}):\n{lines}\nEnvíamelos como PDF, en cualquier orden.",
+        "BA-002": "{account} · {month} {year}. {action} {name}.\nPor enviar: {n}.",
+        "BA-003": "Faltan estados de cuenta de meses anteriores ({n}){also}:\n{lines}",
         "BA-004": "Están todos los estados de cuenta hasta {month}.",
         "BA-005": "No pude abrirlo con las claves guardadas. Envíamelo sin clave.",
         "BA-006": "Este PDF no parece un estado de cuenta de tus cuentas.",
@@ -46,11 +50,17 @@ BANK = Catalog(
         "BA-014": "Aviso estados: hora",
         "BA-015": "Cuenta {code}",
         "BA-016": "Ese código del libro ya lo usa otra cuenta o el efectivo, o el texto no es válido.",
+        "BA-017": "además de {month}",
+        "BA-018": (
+            "Están todos los estados hasta {month}, pero falta registrar sus totales:\n{lines}\n"
+            "Envía el PDF para registrarlos."
+        ),
         "BA-101": "Enviar estados",
         "BA-102": "Recordarme mañana",
         "BA-103": "Ver carpeta",
         "BA-501": "Quité la clave y lo guardé como",
         "BA-502": "Lo guardé como",
+        "BA-512": "Ya estaba en Drive como",
         "BA-503": ("{title}: entradas {amount_in} y salidas {amount_out}, igual que el estado de cuenta."),
         "BA-504": "✗ {title}: el libro difiere del estado de cuenta en {diffs}.",
         "BA-505": "✗ {title}: falta el estado de cuenta.",
@@ -91,6 +101,7 @@ BANK = Catalog(
         "lines": ("los estados que faltan", "· Cuenta soles: octubre"),
         "link": ("el enlace a la carpeta", "https://drive.google.com/ejemplo"),
         "month": ("el mes del estado", "noviembre"),
+        "also": ("lo que se añade si falta el último mes", " además de noviembre"),
         "n": ("cuántos faltan", "2"),
         "name": ("el nombre del archivo", "2026-11_soles.pdf"),
         "BA-509.n": ("cuántas líneas más hay", "2"),

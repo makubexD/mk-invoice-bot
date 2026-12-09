@@ -37,7 +37,7 @@ from invoicebot.modules.bank.names import (
     statement_file_name,
 )
 from invoicebot.modules.bank.settings import BankSettings
-from invoicebot.modules.bank.texts_es import ACTION_PLAIN, ACTION_UNLOCKED
+from invoicebot.modules.bank.texts_es import ACTION_IN_DRIVE, ACTION_PLAIN, ACTION_UNLOCKED
 
 logger = logging.getLogger(__name__)
 
@@ -266,7 +266,7 @@ async def _record(
     settings: BankSettings,
     drive: _Drive,
 ) -> None:
-    """Put the statement in Drive and record it, unless its month is already filed (D10, D11).
+    """Record the statement and put it in Drive unless its file is already there (D10, D11, E-D670).
 
     Nothing is read from Drive after the upload. The person's lock comes with ``message_context``, after
     the last Drive call, so a slow upload never holds up their next message.
@@ -282,9 +282,8 @@ async def _record(
             await ctx.reply("BA-008", record=ids.RECORD, name=row.file_name)
             return
         folder_id, kept = await _find_in_drive(found, settings, folders)
-        gaps = None
+        gaps = await _missing_besides(conn, folders, settings, found, last)
         if kept is None:
-            gaps = await _missing_besides(conn, folders, settings, found, last)
             name = statement_file_name(account, year, month)
             drive.uploading = True
             file_id = await folders.put_file(folder_id, name, unlocked.data, _PDF_MIME)
@@ -309,10 +308,10 @@ async def _record(
             f"statement:{account.code}:{year}-{month:02d}",
             {"file_name": name, "was_locked": unlocked.was_locked},
         )
-        if gaps is None:
-            await ctx.reply("BA-008", record=ids.RECORD, name=name)
-        else:
-            await _confirm(ctx, found, name, unlocked.was_locked, gaps, last)
+        action = (
+            ACTION_IN_DRIVE if kept is not None else ACTION_UNLOCKED if unlocked.was_locked else ACTION_PLAIN
+        )
+        await _confirm(ctx, found, name, action, gaps, last)
 
 
 async def _find_in_drive(
@@ -335,8 +334,10 @@ async def _missing_besides(
     found: statement.Matched,
     last: tuple[int, int],
 ) -> dict[str, list[tuple[int, int]]]:
-    """What stays missing once the statement being filed is in."""
+    """What stays missing or without totals once the statement being filed is in (E-D670)."""
     gaps = await coverage.missing(conn, folders, settings, last)
+    for code, months in (await coverage.unrecorded(conn, settings, last)).items():
+        gaps[code] = sorted({*gaps.get(code, []), *months})
     left = [month for month in gaps.pop(found.account.code, []) if month != (found.year, found.month)]
     if left:
         gaps[found.account.code] = left
@@ -347,7 +348,7 @@ async def _confirm(
     ctx: ModuleContext,
     found: statement.Matched,
     name: str,
-    was_locked: bool,
+    action: str,
     gaps: dict[str, list[tuple[int, int]]],
     last: tuple[int, int],
 ) -> None:
@@ -356,7 +357,7 @@ async def _confirm(
         "account": account_label(ctx.texts, found.account),
         "month": month_name(found.month),
         "year": found.year,
-        "action": ctx.texts[ACTION_UNLOCKED if was_locked else ACTION_PLAIN],
+        "action": ctx.texts[action],
         "name": name,
     }
     if gaps:

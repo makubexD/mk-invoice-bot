@@ -190,7 +190,7 @@ async def test_reminder_then_both_statements(owner: _Owner) -> None:
 
     assert [r.rule_id for r in asked] == ["BA-001"]
     assert [r.rule_id for r in first] == ["BA-002"]
-    assert first[0].text.endswith("Faltan 1.")
+    assert first[0].text.endswith("Por enviar: 1.")
     assert [r.rule_id for r in second] == ["BA-011"]
     assert await owner.focus() is None
     assert await owner.remind(NOW + timedelta(days=1)) == []

@@ -280,7 +280,8 @@ async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: i
 
 
 async def _confirm(ctx: ModuleContext, expense: Expense, *, paid: bool) -> None:
-    path = f"Facturas/{expense.year}/{expense.month:02d}/{drive.MONTH_FOLDER}/{expense.folder_name}"
+    month = f"{expense.year}/{expense.month:02d}"
+    path = f"Facturas/{month}/{drive.MONTH_FOLDER}/{drive.folder_name_to_show(expense)}"
     if not paid:
         await ctx.reply("GA-025", buttons=(button("home", ctx.texts[PIECES["back"]]),), path=path)
         return
