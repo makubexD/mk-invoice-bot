@@ -366,6 +366,9 @@ EM-174. Its value words: EM-547 "PRUEBA: no es un documento real.", and the reas
 EM-552, also a reason: "No sé si salió: revisa primero en SOL que no esté." And three notices: EM-553 "SUNAT sí
 tiene {doc}, que dejaste. Si hiciste otra en SOL, anula una.", EM-554 "SUNAT aceptó {doc} y la venta ya está
 anulada.", EM-555 "{doc} ya existe en SUNAT y no puedo saber si es la que envié. No guardé nada: revisa en SOL."
+The series settings of E-D610: EM-556 "Serie de la guía", EM-557 "Serie de la factura", EM-558 "Serie nota
+crédito", and their refusal EM-559 "Escribe la serie: F y 3 caracteres para factura y nota de crédito, T y 3 números
+para guía."
 
 ### E-mail
 

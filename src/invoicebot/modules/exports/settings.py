@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.mail_address import is_mail_address
@@ -14,6 +15,25 @@ _TimeOfDay = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 _Word = Annotated[str, Field(min_length=1, max_length=60)]
 #: The longest list of forwarder addresses, as typed in /admin.
 FORWARDERS_MAX_CHARS = 300
+#: What the bot may issue through SUNAT (R-E40); a document kind, as the issuer port names it.
+IssuingKind = Literal["guide", "invoice", "credit_note"]
+#: The series of each kind: ``F`` and 3 characters, or ``T`` and 3 digits for a guide (R-E40).
+SERIES_FORMATS: dict[IssuingKind, str] = {
+    "guide": r"^T\d{3}$",
+    "invoice": r"^F[A-Z0-9]{3}$",
+    "credit_note": r"^F[A-Z0-9]{3}$",
+}
+#: The setting field that holds each kind's series (E-D610).
+SERIES_FIELDS: dict[IssuingKind, str] = {kind: f"issuing_series_{kind}" for kind in SERIES_FORMATS}
+
+
+class IssuingConfig(BaseModel):
+    """``modules.exports.issuing``: the switch of R-E40, read from the host file and never from /admin."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kinds: frozenset[IssuingKind] = frozenset()
+    environment: Literal["test", "production"] = "test"
 
 
 #: Who besides the admin sees the amount collected: nobody, or whoever holds ``embarques``.
@@ -39,6 +59,33 @@ class ExportsSettings(BaseModel):
     #: The forwarder's addresses, comma separated: one text in /admin, a list or text in the host file.
     forwarder_emails: str = Field("", max_length=FORWARDERS_MAX_CHARS)
     company_anexos: tuple[catalog_api.CompanyAnexo, ...] = ()
+    #: The switch is the host file's alone: no /admin item or stored row reaches it (R-E40, E-D602).
+    issuing: IssuingConfig = IssuingConfig()
+    #: Empty until the owner types it: "falta" (E-D610).
+    issuing_series_guide: str = ""
+    issuing_series_invoice: str = ""
+    issuing_series_credit_note: str = ""
+
+    @field_validator(
+        "issuing_series_guide", "issuing_series_invoice", "issuing_series_credit_note", mode="before"
+    )
+    @classmethod
+    def _series_upper(cls, value: object) -> object:
+        return value.strip().upper() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def _series_fit(self) -> ExportsSettings:
+        taken: set[str] = set()
+        for kind, field in SERIES_FIELDS.items():
+            series: str = getattr(self, field)
+            if not series:
+                continue
+            if not re.fullmatch(SERIES_FORMATS[kind], series):
+                raise ValueError(f"{field} does not fit the series format of a {kind}")
+            if series in taken:
+                raise ValueError(f"{field} is already the series of another kind")
+            taken.add(series)
+        return self
 
     @field_validator("forwarder_emails", mode="before")
     @classmethod
