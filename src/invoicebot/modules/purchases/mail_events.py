@@ -209,7 +209,8 @@ class PurchasesMail:
         if mail.sent or mail.sender in await store.people_emails(conn):
             await mail_records.add_event(conn, request.id, "gmail_sent", mail.id)
             return
-        address = "" if about.supplier is None else about.supplier.quote_email or ""
+        current = None if about.supplier is None else about.supplier.quote_email
+        address = await mail_records.address_of(conn, request.id, current)
         if not thread_mail.is_suppliers(mail.sender, address):
             shown = 0 < len(mail.sender) <= _ADDRESS_CHARS
             writer = mail.sender if shown else task.texts["CP-525"]
@@ -277,8 +278,8 @@ class PurchasesMail:
                 button("later", task.texts["CP-131"], request.id),
             )
         await mail_records.add_event(conn, request.id, "bounce", send.send_id)
-        known = "" if about.supplier is None else about.supplier.quote_email or ""
-        to = failed[0] if failed else known
+        current = None if about.supplier is None else about.supplier.quote_email
+        to = failed[0] if failed else await mail_records.address_of(conn, request.id, current)
         for profile_id in dict.fromkeys((send.sent_by, request.created_by)):
             await task.notify(
                 conn,

@@ -21,7 +21,7 @@ REQUEST_MAIL = "request"
 STALE = timedelta(minutes=15)
 
 _STAMP_SQL = """
-    UPDATE purchases_requests SET send_started_at = clock_timestamp()
+    UPDATE purchases_requests SET send_started_at = clock_timestamp(), sent_to = %s
     WHERE id = %s AND state = 'draft' AND (send_started_at IS NULL OR send_started_at < now() - %s)
     RETURNING send_started_at
 """
@@ -32,6 +32,7 @@ _SENT_SQL = """
         sent_at = now(), send_started_at = NULL, bounced_at = NULL
     WHERE id = %s
 """
+_SENT_TO_SQL = "SELECT sent_to FROM purchases_requests WHERE id = %s"
 _UNSTAMP_SQL = "UPDATE purchases_requests SET send_started_at = NULL WHERE id = %s"
 _STAMPED_SQL = "SELECT 1 FROM purchases_requests WHERE id = %s AND send_started_at >= now() - %s"
 _BOUNCED_SQL = """
@@ -63,10 +64,20 @@ async def on_its_way(conn: AsyncConnection[Any], request_id: int) -> bool:
     return await (await conn.execute(_STAMPED_SQL, (request_id, STALE))).fetchone() is not None
 
 
-async def stamp(conn: AsyncConnection[Any], request_id: int) -> datetime | None:
-    """Claim the send of a draft; None when it is no draft or a send of it is live."""
-    row = await (await conn.execute(_STAMP_SQL, (request_id, STALE))).fetchone()
+async def stamp(conn: AsyncConnection[Any], request_id: int, to: str) -> datetime | None:
+    """Claim the send of a draft to ``to``; None when it is no draft or a send of it is live."""
+    row = await (await conn.execute(_STAMP_SQL, (to, request_id, STALE))).fetchone()
     return None if row is None else row[0]
+
+
+async def address_of(conn: AsyncConnection[Any], request_id: int, current: str | None) -> str:
+    """Where the request's thread goes: where it was asked, else ``current``, the catalog's (E-D390).
+
+    shortcut: when a send given up as failed had left after all, a later try to a new address leaves
+    that new one here (E-D180).
+    """
+    row = await (await conn.execute(_SENT_TO_SQL, (request_id,))).fetchone()
+    return (None if row is None else row[0]) or current or ""
 
 
 async def stamp_is_current(conn: AsyncConnection[Any], request_id: int, stamped: datetime) -> bool:

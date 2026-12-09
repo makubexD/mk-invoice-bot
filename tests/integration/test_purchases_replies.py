@@ -224,6 +224,8 @@ async def test_only_the_suppliers_address_speaks_for_it(
     chat, mail, _ = await _sent_request(db_pool, tmp_path)
     async with db_pool.connection() as conn:
         await conn.execute("UPDATE catalog_parties SET quote_email = %s", (quote_email,))
+        # E-D390: the address compared is the one the request was asked at.
+        await conn.execute("UPDATE purchases_requests SET sent_to = %s", (quote_email,))
 
     told = await _answered(db_pool, chat, mail, "a.pdf", sender=sender)
 

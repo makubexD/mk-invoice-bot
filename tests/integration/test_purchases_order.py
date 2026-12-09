@@ -131,7 +131,7 @@ async def test_no_order_while_a_request_mail_may_still_leave(
     await _priced(chat, requests[0])
     async with db_pool.connection() as conn:
         if held_by == "stamp":
-            await mail_records.stamp(conn, requests[blocked])
+            await mail_records.stamp(conn, requests[blocked], "ventas@example.com")
         else:
             await conn.execute(
                 "INSERT INTO k_mail_sends "

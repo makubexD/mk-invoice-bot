@@ -67,7 +67,6 @@ def is_suppliers(sender: str, address: str) -> bool:
     """Whether ``sender`` is the supplier's quote ``address``, or of its own domain (E-D374).
 
     ``sender`` is the mail's ``From``, which is not authenticated.
-    shortcut: the address is the catalog's of today, since a send does not keep where it went.
     """
     known = address.lower()
     if not known:
@@ -80,7 +79,7 @@ def is_suppliers(sender: str, address: str) -> bool:
 
 @dataclass(frozen=True)
 class Thread:
-    """Where a follow-up mail of a request goes."""
+    """Where a follow-up mail of a request goes: ``supplier`` holds the thread's address (E-D390)."""
 
     request: records.Request
     supplier: catalog_api.Party
@@ -99,9 +98,12 @@ async def of(ctx: ModuleContext, request: records.Request) -> Thread | None:
     if (thread_id := await thread_of(ctx.conn, ids.NAME, record)) is None:
         return None
     supplier = await catalog_api.get_supplier(ctx.conn, ctx.areas, request.supplier_id)
-    if supplier is None or not supplier.quote_email:
+    if supplier is None:
         return None
-    return Thread(request, supplier, thread_id)
+    address = await mail_records.address_of(ctx.conn, request.id, supplier.quote_email)
+    if not address:
+        return None
+    return Thread(request, replace(supplier, quote_email=address), thread_id)
 
 
 async def compose(ctx: ModuleContext, thread: Thread, text_id: str, **values: str) -> MailDraft:

@@ -147,3 +147,18 @@ async def test_a_follow_up_left_by_a_stop_is_sent_by_the_sweep(
     assert len(mail.sent) == 2
     assert mail.sent[1].body.startswith("Hola, está todo conforme.")
     assert len(await _queued(db_pool, "CP-064")) == 1
+
+
+async def test_later_mails_keep_the_address_the_thread_started_with(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D390: the catalog's address changes after asking; the order still goes to the first one."""
+    chat, mail, _request, offered = await asked_and_priced(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET quote_email = 'nuevo@example.net'")
+
+    await chat.press(_press(offered, "Confirmar pedido"))
+    thread = next(m.thread_id for m in mail.messages.values() if m.sent)
+    mail.add(thread, sender="ventas@example.com", body="Conforme.")
+    await mail_tick(chat)
+
+    assert mail.sent[1].to == ("ventas@example.com",)
+    assert not await _queued(db_pool, "CP-193")
