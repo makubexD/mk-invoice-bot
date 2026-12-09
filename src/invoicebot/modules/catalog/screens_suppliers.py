@@ -22,6 +22,7 @@ from invoicebot.modules.catalog.format import CURRENCY_CODES, currency_word, day
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.rights import Action, allowed
 from invoicebot.modules.catalog.ruc import RUC_LENGTH, rucs_in_text
+from invoicebot.modules.catalog.screens_history import history_row
 from invoicebot.modules.catalog.suppliers import (
     Existing,
     Found,
@@ -50,6 +51,8 @@ _PRODUCT_ROWS: Final = 8
 _TERMS_MAX: Final = 200
 _BANK_NAME_MAX: Final = 40
 _ACCOUNT_MAX: Final = 34
+#: The card's rows but "Volver" fill a list's 10 rows with this many.
+_CARD_ROWS_MAX: Final = 9
 #: The card's rows and the screen each opens; "Volver" is added after them.
 _CARD_ROWS: Final = (
     ("supedit", texts_es.CARD_EDIT),
@@ -435,6 +438,10 @@ async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
         if banker or name != "supbank"
     ]
     rows.append(hide_row(ctx, "suphide", party.id, ctx.texts[texts_es.CARD_HIDE], party.hidden_at))
+    # shortcut: the bank row fills the 10 rows; that person opens "Historial" from the home.
+    history = history_row(ctx, party.kind, party.id)
+    if history is not None and len(rows) < _CARD_ROWS_MAX:
+        rows.append(history)
     mark = _mark(party)
     await show(
         ctx,

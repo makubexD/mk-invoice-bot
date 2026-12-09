@@ -30,6 +30,7 @@ EXPECTED_TABLES = {
     "catalog_party_categories",
     "catalog_prices",
     "catalog_products",
+    "catalog_versions",
     "bank_statements",
     "expenses_containers",
     "exports_asked",

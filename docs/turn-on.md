@@ -187,7 +187,8 @@ flows):
 
 ## 6. `sales` (Ventas)
 
-**Before:** `catalog`, `bank` and `expenses` on; the book up to date.
+**Before:** `catalog`, `bank` and `expenses` on; the book up to date. The bot lets you turn `sales` on earlier, but
+without Gastos there is nowhere to write a customer's money, so "Registrar pago" is not offered until it is on.
 
 **You provide:**
 
@@ -210,8 +211,27 @@ signature (VE-204).
 **First check:** this uses real data (a quotation number, a catalog customer). `/ventas` → "Nueva cotización" to a test
 customer with a throwaway address of yours → "Ver PDF" → "Enviar" → reply to the mail → "Aceptó, sin pago". Also send
 one with "Enviar" to an address that does not exist and see that the bounce is reported (a bounce of a mail sent from
-Gmail itself is not seen). Afterwards "Anular" the test quotations and hide the test customer ("Ocultar cliente" in
-Catálogo; an address cannot be removed): otherwise later mail from it counts as that customer's.
+Gmail itself is not seen). If the first "Enviar" answers "No pude preparar o enviar el correo ahora" and the quotation stays Borrador, look in the
+server log: `SignInNeeded` means the company mailbox is not signed in (step 3 of "Every time a module is turned on").
+Afterwards "Anular" the test quotations ("Anular" again to confirm a draft, "Solo anular" for one already sent) and
+hide the test customer ("Ocultar cliente" in Catálogo, then "Ocultar"; an address cannot be removed): otherwise later
+mail from it counts as that customer's.
+
+A rehearsal on fakes (`tests/integration/test_turn_on_sales_purchases.py`) turns `sales` on from the chat as above and
+walks this check: the quotation and its proforma, the mail, the customer's reply, a part payment into the Gastos book,
+"Por cobrar", a bounce, "Anular" and "Ocultar cliente". What it cannot show is what only the server holds: the mailbox
+sign-in, the real proforma sheet and Gmail itself.
+
+**Checklist for the owner (plain words):**
+
+1. Have the proforma sheet ready, shared with the Gastos Google account, and know the name of its tab.
+2. Choose the mailbox the quotations go from, and the Drive folder for quotations.
+3. Make sure each customer has an e-mail in Catálogo, and keep one throwaway address of yours for the test.
+4. Answer the four questions under "Decide before turning on".
+5. Ask whoever looks after the server to pin the mailbox and sign it in. Then in `/admin`: "Módulos" → "Ventas" →
+   "Datos" (four items), "Encender", "Confirmar".
+6. Give "Ventas" to each person who sells, from "Permisos".
+7. Do the first check with the throwaway address, then clean up as above.
 
 **Decide before turning on:**
 
@@ -297,11 +317,26 @@ typed one waits?
 set. **[server]** Sign in again.
 
 **[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Compras". "Ajustes" → "Compras" (usual account, hours
-before a request counts as unanswered, assembly pairs).
+before a request counts as unanswered, assembly pairs, IGV).
 
 **First check:** this uses real data. `/compras` → "Por producto", ask a test supplier whose address is a throwaway one
-of yours → "Enviar" → reply with a price → "Confirmar pedido" → "Ver hilo". Paying writes a real Gastos row, so leave it
-out. Afterwards "Anular" the request and hide the test supplier ("Ocultar proveedor" in Catálogo).
+of yours → "Enviar" → reply with a price → "Confirmar pedido" → "Ver hilo". Paying opens a real Gastos expense and a
+row in the book, so leave it out. Afterwards "Anular" the request and hide the test supplier ("Ocultar proveedor" in
+Catálogo, then "Ocultar").
+
+A rehearsal on fakes (`tests/integration/test_turn_on_sales_purchases.py`) turns `purchases` on from the chat and walks
+the whole path: the request, its mail, the supplier's reply with a quotation PDF, "Escribir precios", "Confirmar
+pedido" (a second mail in the thread), the payment that opens its Gastos expense, the supplier's invoice, and "Por
+pagar" back to zero. It cannot show the real mailbox or what a real supplier's mail looks like.
+
+**Checklist for the owner (plain words):**
+
+1. Step 6 (`sales`) done first: Compras uses the same mailbox, folder and Google account.
+2. Give each supplier you will ask a quotation e-mail in Catálogo, and keep one throwaway address of yours for the test.
+3. In `/admin`: "Módulos" → "Compras" → "Datos" (already filled if Ventas is set up), "Encender", "Confirmar".
+4. Ask whoever looks after the server to sign the mailbox in again, so it can read replies.
+5. Give "Compras" to each person who buys, from "Permisos".
+6. Do the first check with the throwaway address and no payment, then clean up as above.
 
 ## 10. `inbox` (Correo)
 
