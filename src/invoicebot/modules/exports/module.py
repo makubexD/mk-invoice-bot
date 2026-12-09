@@ -40,13 +40,21 @@ from invoicebot.modules.exports import (
     screens,
     screens_files,
 )
-from invoicebot.modules.exports.settings import FORWARDERS_MAX_CHARS, ExportsSettings, exports_section
+from invoicebot.modules.exports.settings import (
+    FORWARDERS_MAX_CHARS,
+    SERIES_FIELDS,
+    ExportsSettings,
+    IssuingKind,
+    exports_section,
+)
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
 NAME = ids.NAME
 
 
 _MAIL_FILES_EVERY = timedelta(minutes=1)
+#: The text id of each series setting's name (E-D610).
+_SERIES_LABELS: dict[IssuingKind, str] = {"guide": "EM-556", "invoice": "EM-557", "credit_note": "EM-558"}
 
 
 def _collected_choices(words: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
@@ -71,6 +79,10 @@ def _live(erp: ErpConfig, media: Media, slots: SlowSlots) -> LiveSection[Exports
         Setting("exports.header", EXPORTS, "EM-531", images.kind("header", media, slots)),
         Setting("exports.signature", EXPORTS, "EM-532", images.kind("signature", media, slots)),
         Setting("exports.forwarder_emails", EXPORTS, "EM-540", TextKind(FORWARDERS_MAX_CHARS), "EM-541"),
+        *(
+            Setting(f"exports.{SERIES_FIELDS[kind]}", EXPORTS, label, word, "EM-559")
+            for kind, label in _SERIES_LABELS.items()
+        ),
     )
     follows = catalog_api.ANEXOS_KEY
     return LiveSection(exports_section(erp), ExportsSettings.model_validate, items, follows=follows)
