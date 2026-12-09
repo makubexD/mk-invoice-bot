@@ -84,6 +84,8 @@ VALUE_SET = "AD-197"
 #: What "Datos" adds to a Google account's row from the daily token check (R-A38).
 GRANT_OK = "AD-680"
 GRANT_REFUSED = "AD-681"
+#: The word for a "Datos" setting that is in, next to "falta" (R-A39, on AD-682's card list).
+READY = "AD-683"
 NEW_ACCOUNT = "AD-198"
 OPENS_WITHOUT = "AD-513"
 FORMAT_RANGE = "AD-514"
@@ -338,6 +340,8 @@ ADMIN_CATALOG = Catalog(
         VALUE_SET: "puesto",
         GRANT_OK: "Google bien el {date}",
         GRANT_REFUSED: "Google: reautorizar",
+        "AD-682": "{module}: apagado. Antes de encenderlo:\n{lines}",
+        READY: "listo",
         "AD-610": "¿Qué módulo quieres ver?",
         "AD-611": "{module}: encendido.",
         "AD-612": "{module}: apagado.",
@@ -490,7 +494,7 @@ ADMIN_CATALOG = Catalog(
             LABEL,
         ),
         **dict.fromkeys(
-            (MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET, GRANT_OK, GRANT_REFUSED),
+            (MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET, GRANT_OK, GRANT_REFUSED, READY),
             VALUE_WORD,
         ),
         **dict.fromkeys((OPENS_WITHOUT, FORMAT_RANGE, FORMAT_MONTH), VALUE_WORD),
@@ -554,6 +558,10 @@ ADMIN_CATALOG = Catalog(
         "route": ("cómo llega el aviso", "en el resumen"),
         "side": ("lo que se busca", "el servicio"),
         "row": ("el par de la lista", "Armado de caja → Caja armada"),
+        "AD-682.lines": (
+            "cada dato, listo o falta, uno por línea",
+            "• Cuenta Google: listo\n• Libro de gastos: falta",
+        ),
         "AD-037.text": ("lo que escribiste", "ana@ejemplo"),
         "AD-081.max": ("el máximo de letras", "40"),
         "AD-604.max": ("el máximo de letras", "120"),

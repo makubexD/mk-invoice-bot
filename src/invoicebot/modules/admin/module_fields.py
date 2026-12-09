@@ -187,6 +187,22 @@ async def _description(ctx: ModuleContext, field: Field, value: Any) -> str:  # 
     return f"{word} · {ctx.texts[texts.GRANT_OK].format(date=day)}"
 
 
+async def readiness(ctx: ModuleContext, module: str, control: ModuleControl) -> str | None:
+    """``module``'s "Datos" settings as "listo" or "falta", a line each; None if it has none (R-A39)."""
+    if module not in FIELDS:
+        return None
+    erp = await _in_use(ctx, control)
+    lines = []
+    for field in FIELDS[module]:
+        value = _value(erp, field.path)
+        ready = bool(value) and (not field.tab_path or bool(_value(erp, field.tab_path)))
+        if ready and field.kind == "account":
+            ready = not (await token_state(ctx.conn, str(value))).needs_reauthorization
+        word = texts.READY if ready else texts.VALUE_MISSING
+        lines.append(f"• {ctx.texts[field.label]}: {ctx.texts[word]}")
+    return "\n".join(lines)
+
+
 async def _ask(ctx: ModuleContext, module: str, number: int, control: ModuleControl) -> None:
     """Offer the accounts, or ask for the link of a file; a stored value also offers "Original"."""
     field = FIELDS[module][number]
