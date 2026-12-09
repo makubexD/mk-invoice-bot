@@ -32,7 +32,7 @@ async def hold(
     key = f"{request_id}_{payment_id or 0}"
     kept = {"channel": msg.channel, "attachment": msg.attachments[0].model_dump(mode="json")}
     await ctx.set_focus(_STEP, {"key": key, "amount": amount, "name": name, **kept})
-    return (button("paysend", ctx.texts["CP-115"], key), button("paykeep", ctx.texts["CP-140"], request_id))
+    return (button("paysend", ctx.texts["CP-115"], key), button("paykeep", ctx.texts["CP-140"], key))
 
 
 def _held(ctx: ModuleContext, key: str) -> dict[str, Any] | None:
@@ -43,10 +43,9 @@ def _held(ctx: ModuleContext, key: str) -> dict[str, Any] | None:
 @screen("paykeep")
 async def _keep(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Solo guardar": drop the held proof; an old button leaves other work in progress alone."""
-    state = state_at(ctx, _STEP)
-    if state is not None and state["key"].partition("_")[0] == arg:
+    if _held(ctx, arg) is not None:
         await ctx.close_focus()
-    await SCREENS["card"](ctx, seams, msg, arg)
+    await SCREENS["card"](ctx, seams, msg, arg.partition("_")[0])
 
 
 @screen("paysend")

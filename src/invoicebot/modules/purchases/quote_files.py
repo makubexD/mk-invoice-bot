@@ -9,7 +9,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel import numbers
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import ids, records
@@ -77,6 +77,8 @@ async def _file_in_expense(
             return
     try:
         data = await seams.folders.read_file(quote.file_id, _MAX_BYTES)
+    except SignInNeeded:
+        raise  # nothing is wrong with the file: the next try reads it
     except StorageRefused as err:
         # Deleted or closed on Drive: no retry brings it back.
         logger.warning("a quotation cannot be filed", extra={"error_type": type(err).__name__})

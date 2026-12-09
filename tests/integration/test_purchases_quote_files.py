@@ -28,7 +28,7 @@ from integration.test_purchases_prices import _rows
 from integration.test_purchases_send import asking
 from integration.test_purchases_supplier import _press
 from invoicebot.kernel.files import MediaFile
-from invoicebot.kernel.storage import StorageRefused
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -180,7 +180,7 @@ async def test_a_pdf_that_arrives_after_paying_is_filed(db_pool: Pool, tmp_path:
 
 
 @pytest.mark.usefixtures("clean_paying")
-@pytest.mark.parametrize("gone", ["cancelled expense", "file gone from Drive"])
+@pytest.mark.parametrize("gone", ["cancelled expense", "file gone from Drive", "sign-in needed"])
 async def test_a_quotation_that_can_never_be_filed_is_given_up(
     db_pool: Pool, tmp_path: Path, gone: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -194,7 +194,7 @@ async def test_a_quotation_that_can_never_be_filed_is_given_up(
 
     async def refuse(file_id: str, max_bytes: int) -> bytes:
         reads.append(file_id)
-        raise StorageRefused("404")
+        raise SignInNeeded("sign in") if gone == "sign-in needed" else StorageRefused("404")
 
     monkeypatch.setattr(world.folders, "read_file", refuse)
     if gone == "cancelled expense":
@@ -204,8 +204,11 @@ async def test_a_quotation_that_can_never_be_filed_is_given_up(
     await _tick(chat)
     await _tick(chat)
 
-    assert len(reads) == (0 if gone == "cancelled expense" else 1)
-    assert await _rows(db_pool, _MARKED) == [(1,)]
+    looked, marked = {"cancelled expense": (0, 1), "file gone from Drive": (1, 1), "sign-in needed": (2, 0)}[
+        gone
+    ]
+    assert len(reads) == looked
+    assert await _rows(db_pool, _MARKED) == [(marked,)]
     assert await _rows(db_pool, _FILED) == [(0,)]
 
 
