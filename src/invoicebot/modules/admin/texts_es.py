@@ -351,7 +351,7 @@ ADMIN_CATALOG = Catalog(
         "AD-630": "Listo: guardé {setting}. El bot se está reiniciando.",
         "AD-646": "Listo: {setting} vuelve al original.",
         "AD-647": "Listo: {setting} vuelve al original. El bot se está reiniciando.",
-        "AD-648": "No puedo volver al original de {setting}: lo necesita {needed}.",
+        "AD-648": "No puedo volver al original de {setting}. Lo usan: {needed}.",
         "AD-649": "¿De qué cuenta quito lo que se guardó aquí?",
         "AD-650": "¿Quito la cuenta {account} que se agregó aquí? Los estados de cuenta ya "
         "guardados se quedan.",

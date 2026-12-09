@@ -18,7 +18,12 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.module_control import SignInNeeded
 from invoicebot.kernel.module_setup import SWITCH, apply
 from invoicebot.kernel.registry import Module, ModuleProblem
-from invoicebot.kernel.setting_store import StoredSetting, save_setting, stored_settings
+from invoicebot.kernel.setting_store import (
+    StoredSetting,
+    delete_setting,
+    save_setting,
+    stored_settings,
+)
 from invoicebot.kernel.storage import FileFacts
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
@@ -682,6 +687,13 @@ async def test_another_admin_cannot_type_an_answer(switching: Chat, db_pool: Poo
     assert await _stored(db_pool) == {}
 
 
+async def _removed(db_pool: Pool) -> list[dict[str, Any]]:
+    """What each "Original" says it took away."""
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT detail FROM k_audit WHERE action = 'module_choice_removed'")
+        return [row[0] for row in await cur.fetchall()]
+
+
 async def _choose_switch(db_pool: Pool, module: str, on: bool = False) -> None:
     """Store a switch as an earlier choice would."""
     async with db_pool.connection() as conn:
@@ -710,6 +722,7 @@ async def test_original_removes_a_stored_switch(
     assert answer.rule_id == done
     assert await _stored(db_pool) == {}
     assert await _audited(db_pool) == [("module_choice_removed", "switch/sales")]
+    assert await _removed(db_pool) == [{"before": on}]
     assert control.restarts == restarts
 
 
@@ -800,6 +813,9 @@ async def test_original_removes_a_stored_sheet_and_its_tab(
 
     assert done.rule_id == "AD-646"
     assert await _stored(db_pool) == {"setup/modules.receipts.account": "owner"}
+    [removed] = await _removed(db_pool)
+    assert removed["before"]["setup/modules.receipts.sheet.tab"] == "Gastos"
+    assert "receipts.sheet" in removed["before"]
     assert ("module_choice_removed", "setup/modules.receipts.sheet.spreadsheet_id") in await _audited(db_pool)
     assert control.restarts == 0
 
@@ -931,7 +947,7 @@ async def test_another_admin_cannot_remove_an_account(switching: Chat, db_pool: 
 
 @_ASYNC
 async def test_original_of_an_account_a_running_module_reads_restarts(
-    switching: Chat, control: _Control, monkeypatch: pytest.MonkeyPatch
+    switching: Chat, control: _Control, db_pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R-A36: removing an account that a running module reads restarts the bot."""
     await _add_account(switching)
@@ -943,6 +959,7 @@ async def test_original_of_an_account_a_running_module_reads_restarts(
     await switching.settle()
 
     assert done.rule_id == "AD-647"
+    assert await _stored(db_pool) == {}
     assert control.restarts == 1
 
 
@@ -975,3 +992,21 @@ async def test_a_switch_original_that_now_means_something_else_is_asked_again(
     assert again.rule_id == "AD-620"
     assert await _stored(db_pool) == {"switch/sales": False}
     assert control.restarts == 0
+
+
+@_ASYNC
+async def test_original_of_a_value_gone_since_the_question_removes_nothing(
+    switching: Chat, db_pool: Pool
+) -> None:
+    """R-A36: the confirmation of a value already gone leaves the Ajustes change alone."""
+    await _pick_account(switching, "Recibos", "Cuenta Google")
+    question = await _original_of(switching, "Recibos", "Cuenta Google")
+    await _change_in_ajustes(db_pool, "receipts.account")
+    async with db_pool.connection() as conn:
+        await delete_setting(conn, "setup/modules.receipts.account")
+
+    [answer] = await switching.press(question, "Sí, volver")
+
+    assert answer.rule_id == "AD-610"
+    assert list(await _stored(db_pool)) == ["receipts.account"]
+    assert await _removed(db_pool) == []

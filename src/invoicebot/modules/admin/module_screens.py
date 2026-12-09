@@ -197,6 +197,11 @@ async def _ask_original(ctx: ModuleContext, name: str, control: ModuleControl) -
 async def _remove_switch(ctx: ModuleContext, name: str, control: ModuleControl) -> None:
     """Delete the confirmed switch with its audit row; restart when the module changes."""
     await lock_settings(ctx.conn)
+    key = f"{SWITCH}{name}"
+    found = [row.value for row in await stored_settings(ctx.conn) if row.key == key]
+    if not found:  # gone since the question
+        await _card(ctx, name, ctx.module_states()[name], control)
+        return
     kept, on, changes = await _without_switch(ctx, name, control)
     shown = None if ctx.focus is None else ctx.focus.state
     if shown != {"module": name, "on": on, "changes": changes}:  # not what the question said
@@ -205,9 +210,8 @@ async def _remove_switch(ctx: ModuleContext, name: str, control: ModuleControl) 
     if changes and await _refused(ctx, name, on, kept, control):
         await ctx.set_focus(screens.VIEW_STEP, {})
         return
-    await delete_setting(ctx.conn, f"{SWITCH}{name}")
-    # The removed switch said the opposite of the file when it changes something, else the same.
-    await ctx.audit("module_choice_removed", f"{SWITCH}{name}", {"before": on != changes})
+    await delete_setting(ctx.conn, key)
+    await ctx.audit("module_choice_removed", key, {"before": found[0]})
     await ctx.set_focus(screens.VIEW_STEP, {})
     back = (screens.back(ctx, f"{_CARD}{name}"),)
     await ctx.reply("AD-654" if changes else "AD-653", buttons=back, module=_name(ctx, name))

@@ -289,7 +289,7 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-644 | No guardé la cuenta: choca con otra. Dos cuentas activas de la misma moneda no comparten los 4 dígitos ni el código del libro, y el del efectivo tampoco se repite.                |
 | AD-646 | Listo: {setting} vuelve al original.                                                                                                                                               |
 | AD-647 | Listo: {setting} vuelve al original. El bot se está reiniciando.                                                                                                                   |
-| AD-648 | No puedo volver al original de {setting}: lo necesita {needed}.                                                                                                                    |
+| AD-648 | No puedo volver al original de {setting}. Lo usan: {needed}.                                                                                                                       |
 | AD-649 | ¿De qué cuenta quito lo que se guardó aquí?                                                                                                                                        |
 | AD-650 | ¿Quito la cuenta {account} que se agregó aquí? Los estados de cuenta ya guardados se quedan.                                                                                       |
 | AD-651 | {module}: así están sus datos. Solo el dueño los cambia.                                                                                                                           |
