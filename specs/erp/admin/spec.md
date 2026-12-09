@@ -287,6 +287,15 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-642 | El servidor ya tiene una cuenta {account}. Escribe otro código.                                                                                                                    |
 | AD-643 | Cuenta {account}: {name}\nMoneda: {currency}\nTermina en: {digits}\nCarpetas: {folders}\nEl mes sale de: {kind}\nDesde: {month}\nCódigo del libro: {sheet}\nContraseña: {password} |
 | AD-644 | No guardé la cuenta: choca con otra. Dos cuentas activas de la misma moneda no comparten los 4 dígitos ni el código del libro, y el del efectivo tampoco se repite.                |
+| AD-646 | Listo: {setting} vuelve al original.                                                                                                                                               |
+| AD-647 | Listo: {setting} vuelve al original. El bot se está reiniciando.                                                                                                                   |
+| AD-648 | No puedo volver al original de {setting}: lo necesita {needed}.                                                                                                                    |
+| AD-649 | ¿De qué cuenta quito lo que se guardó aquí?                                                                                                                                        |
+| AD-650 | ¿Quito la cuenta {account} que se agregó aquí? Los estados de cuenta ya guardados se quedan.                                                                                       |
+| AD-651 | {module}: así están sus datos. Solo el dueño los cambia.                                                                                                                           |
+| AD-652 | ¿Quito lo elegido aquí para encender o apagar {module}? Queda igual que ahora.                                                                                                     |
+| AD-653 | Listo: {module} queda como diga el servidor.                                                                                                                                       |
+| AD-654 | Listo: {module} queda como diga el servidor. El bot se está reiniciando.                                                                                                           |
 | AD-174 | Módulos                                                                                                                                                                            |
 | AD-175 | encendido                                                                                                                                                                          |
 | AD-176 | apagado                                                                                                                                                                            |
