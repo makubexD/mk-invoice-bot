@@ -231,7 +231,19 @@ def _raw_headers(message: Message, name: str) -> list[str]:
 
 
 def _sender(values: list[str]) -> str:
-    return next(iter(_addresses(values[:1])), "")
+    """Return the From address, or "" unless the first From value holds exactly one address (strict parser).
+
+    The lax parser reads ``cliente@x.com <attacker@x.com>`` as two addresses, the first only a display name,
+    while the verdict covers the real mailbox: the same domain passes, so a forged sender would be verified."""
+    if not values:
+        return ""
+    try:
+        found = getaddresses([_line_of_addresses(values[0])])
+    except RecursionError:
+        return ""
+    if len(found) != 1 or not is_mail_address(found[0][1]):
+        return ""
+    return found[0][1].lower()
 
 
 def _bounded_parse(raw: bytes) -> Message:
