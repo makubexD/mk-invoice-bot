@@ -4,6 +4,9 @@ A choice is a row of ``k_settings``: ``switch/<module>`` (a boolean) turns a mod
 ``setup/<path>`` replaces the value at that dotted path of the file;
 ``setup/modules.bank.accounts.<code>`` adds the account with that code, or replaces it. Every reader of
 ``erp.yaml`` that decides what runs takes it through :func:`apply`, so they all agree.
+
+The one other row kept here is ``sunat/lookups``, the owner's switch of the real SUNAT lookups: it is over
+``config.yaml``, not ``erp.yaml``, and is read through :func:`sunat_lookups` (R-A37).
 """
 
 import logging

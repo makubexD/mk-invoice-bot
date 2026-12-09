@@ -1,6 +1,7 @@
 """Admin → SUNAT: the owner's switch of the real lookups, over ``config.yaml`` (R-A37)."""
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,7 +15,7 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.kernel.module_control import SunatFacts
 from invoicebot.kernel.module_setup import SUNAT_LOOKUPS
-from invoicebot.kernel.setting_store import stored_settings
+from invoicebot.kernel.setting_store import StoredSetting, delete_setting, save_setting, stored_settings
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 
@@ -195,3 +196,60 @@ async def test_another_admin_only_looks(chat: Chat, control: _Control, db_pool: 
     assert titles(await _card(chat)) == ["Volver"]
     assert await _stored(db_pool) == {}
     assert control.restarts == 0
+
+
+async def _store(db_pool: Pool, value: bool | None) -> None:
+    """Change the stored switch behind the owner's back, as a second chat or a restart would."""
+    async with db_pool.connection() as conn:
+        if value is None:
+            await delete_setting(conn, SUNAT_LOOKUPS)
+        else:
+            await save_setting(conn, StoredSetting(SUNAT_LOOKUPS, value, OWNER, datetime.now(UTC)))
+
+
+@_ASYNC
+async def test_a_switch_made_since_the_question_changes_nothing(
+    chat: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A37: the same switch stored since the question is not stored again, nor restarted."""
+    [question] = await chat.press(await _card(chat), "Apagar")
+    await _store(db_pool, False)
+
+    [card] = await chat.press(question, "Confirmar")
+
+    assert card.rule_id == "AD-660"
+    assert await _stored(db_pool) == {SUNAT_LOOKUPS: False}
+    assert control.restarts == 0
+
+
+@_ASYNC
+@pytest.mark.parametrize("changed", [True, None], ids=["other-value", "deleted"])
+async def test_original_confirmed_after_the_choice_changed_keeps_the_row(
+    chat: Chat, control: _Control, db_pool: Pool, changed: bool | None
+) -> None:
+    """R-A37: a stale "Confirmar" never deletes a row that changed since the question."""
+    await _confirmed(chat, "Apagar")
+    [question] = await chat.press(await _card(chat), "Original")
+    await _store(db_pool, changed)
+
+    [card] = await chat.press(question, "Confirmar")
+
+    assert card.rule_id == "AD-660"
+    assert await _stored(db_pool) == ({} if changed is None else {SUNAT_LOOKUPS: changed})
+    assert control.restarts == 1
+
+
+@_ASYNC
+async def test_original_confirmed_after_the_file_stopped_starting_keeps_the_row(
+    chat: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A37: the file alone could not start any more at "Confirmar", so the row stays."""
+    await _confirmed(chat, "Apagar")
+    [question] = await chat.press(await _card(chat), "Original")
+    control.facts = SunatFacts(real=True, paid=False, starts=False)
+
+    [refused] = await chat.press(question, "Confirmar")
+
+    assert refused.rule_id == "AD-670"
+    assert await _stored(db_pool) == {SUNAT_LOOKUPS: False}
+    assert control.restarts == 1
