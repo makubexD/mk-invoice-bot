@@ -35,7 +35,7 @@ Everything runs through [uv](https://docs.astral.sh/uv/); never call `pytest`,
 `ruff` or `mypy` bare.
 
 ```sh
-uv sync                                                        # the virtualenv from uv.lock (Python 3.12.4+)
+uv sync                                                        # the virtualenv from uv.lock (Python 3.12.5+)
 podman compose -f deploy/docker-compose.yml up -d postgres     # integration tests need it
 uv run pytest -q tests/unit                                    # no database, no network
 uv run pytest -q --cov                                         # full suite, 90% branch floor
