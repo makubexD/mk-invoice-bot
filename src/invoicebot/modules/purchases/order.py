@@ -5,9 +5,10 @@ from __future__ import annotations
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import notices
 from invoicebot.kernel.amounts import money
+from invoicebot.kernel.mail import MailDraft
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import compare, mail_records, records
+from invoicebot.modules.purchases import compare, mail_records, records, screens_versions, thread_mail
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
     OPEN_STATES,
@@ -19,11 +20,12 @@ from invoicebot.modules.purchases.screens import (
     supplier_name,
     visible_request,
 )
+from invoicebot.modules.purchases.send import SHOWN_CHARS
 
 
 async def _ask_pending(ctx: ModuleContext, request: records.Request) -> bool:
     """CP-027 for the first REEMPLAZO of the newest version not answered; False when there is none."""
-    if (version := await records.shown_version(ctx.conn, request)) is None:
+    if (version := await records.newest_version(ctx.conn, request)) is None:
         return False
     lines = await records.version_lines(ctx.conn, version.id)
     pending = ((index, line) for index, line in enumerate(lines) if line.replacement == "pending")
@@ -31,10 +33,12 @@ async def _ask_pending(ctx: ModuleContext, request: records.Request) -> bool:
     if line is None or line.price is None:
         return False
     arg = f"{request.id}_{version.version}_{index}"
-    buttons = (
+    buttons: tuple[Button, ...] = (
         button("accept", ctx.texts["CP-125"], arg),
         button("refuse", ctx.texts["CP-126"], arg),
     )
+    if await thread_mail.of(ctx, request) is not None:
+        buttons = (*buttons, button("original", ctx.texts["CP-127"], arg))
     await ctx.reply(
         "CP-027",
         buttons=buttons,
@@ -47,8 +51,14 @@ async def _ask_pending(ctx: ModuleContext, request: records.Request) -> bool:
 
 
 async def after_prices(ctx: ModuleContext, request: records.Request) -> None:
-    """The next question of a priced request: an open REEMPLAZO, the comparison or the order."""
+    """The next question of a priced request: an open REEMPLAZO, the comparison or the order.
+
+    An ordered request's new version is compared with its final one instead (R-Q63).
+    """
     if await _ask_pending(ctx, request):
+        return
+    if request.state == "accepted":
+        await screens_versions.show(ctx, request)
         return
     if len(asked := await compare.rivals(ctx, request)) > 1:
         await compare.show(ctx, asked)
@@ -56,11 +66,25 @@ async def after_prices(ctx: ModuleContext, request: records.Request) -> None:
     version = await records.shown_version(ctx.conn, request)
     if version is None or not version.total_net:
         return
-    supplier = await catalog_api.get_supplier(ctx.conn, ctx.areas, request.supplier_id)
-    name = "" if supplier is None else supplier.short_name
+    await _offer(ctx, request, version)
+
+
+async def _offer(ctx: ModuleContext, request: records.Request, version: records.Version) -> None:
+    """CP-033: "Confirmar pedido" by mail when there is a thread, and "Solo pagar" (R-Q60)."""
+    if version.total_net is None:
+        return
+    arg = f"{request.id}_{version.version}"
+    buttons: tuple[Button, ...] = (button("order", ctx.texts["CP-129"], arg),)
+    if await thread_mail.of(ctx, request) is not None:
+        by_mail = (
+            button("confirm", ctx.texts["CP-128"], arg),
+            button("confirmmail", ctx.texts["CP-114"], arg),
+        )
+        buttons = (*by_mail, *buttons)
+    name = await supplier_name(ctx, request.supplier_id)
     await ctx.reply(
         "CP-033",
-        buttons=(button("order", ctx.texts["CP-129"], f"{request.id}_{version.version}"),),
+        buttons=buttons,
         record=f"{request.number} · {name}",
         reference=version.reference or ctx.texts["CP-523"],
         net=money(version.total_net, request.currency),
@@ -68,39 +92,100 @@ async def after_prices(ctx: ModuleContext, request: records.Request) -> None:
     )
 
 
-@screen("order")
-async def _confirm(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    """ "Solo pagar" or a row of CP-038: accepted with no mail, its rivals rejected (R-Q61)."""
+async def _shown(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str, *, lock: bool = False
+) -> tuple[records.Request, records.Version, list[records.Request]] | None:
+    """The open request and priced version ``arg`` names, with its rivals; else the card.
+
+    An open REEMPLAZO is asked first. ``lock`` holds the request and every rival.
+    """
     request_id, _, number = arg.partition("_")
     request = await visible_request(ctx, request_id)
     asked: list[records.Request] = []
     if request is not None:
         # Every rival's row is locked first, in id order, so two choices cannot cross.
-        asked = await compare.rivals(ctx, request, lock=True)
-        request = await records.get_request(ctx.conn, request.id, lock=True)
+        asked = await compare.rivals(ctx, request, lock=lock)
+        request = await records.get_request(ctx.conn, request.id, lock=lock)
     version = None
     if request is not None and request.state in OPEN_STATES:
         version = await records.shown_version(ctx.conn, request)
     if request is None or version is None or str(version.version) != number:
         await SCREENS["card"](ctx, seams, msg, request_id)
-        return
+        return None
     if await _ask_pending(ctx, request):
-        return
+        return None
     if version.total_net is None or version.total_gross is None or not version.total_net:
         await SCREENS["card"](ctx, seams, msg, request_id)
-        return
+        return None
+    return request, version, asked
+
+
+async def _accept(
+    ctx: ModuleContext,
+    seams: Seams,
+    request: records.Request,
+    version: records.Version,
+    asked: list[records.Request],
+) -> bool:
+    """Accept the version and reject its rivals (R-Q61); False while a mail may still leave."""
     # Neither the chosen request nor a rival changes while its mail may still leave.
     for waiting in (request, *asked):
         if await mail_records.on_its_way(ctx.conn, waiting.id):
             name = await supplier_name(ctx, waiting.supplier_id) or ctx.texts["CP-185"]
             await ctx.reply("CP-191", record=f"{waiting.number} · {name}")
-            return
+            return False
     by = By(ctx.person, ctx.now)
     await records.set_final(ctx.conn, by, request, version.version)
     for rival in asked:
         if rival.id != request.id:
             await records.reject(ctx.conn, by, rival)
     await _announce(ctx, seams, request, version)
+    return True
+
+
+@screen("choose")
+async def _choose(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """A row of CP-038: that offer, with the ways to order it (R-Q61)."""
+    if (found := await _shown(ctx, seams, msg, arg)) is not None:
+        await _offer(ctx, found[0], found[1])
+
+
+@screen("order")
+async def _only_pay(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Solo pagar": accepted with no mail."""
+    if (found := await _shown(ctx, seams, msg, arg, lock=True)) is not None:
+        await _accept(ctx, seams, *found)
+
+
+async def _order_mail(ctx: ModuleContext, thread: thread_mail.Thread, version: records.Version) -> MailDraft:
+    reference = version.reference or ctx.texts["CP-523"]
+    return await thread_mail.compose(ctx, thread, "CP-204", reference=reference)
+
+
+@screen("confirm")
+async def _confirm(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Confirmar pedido": accepted, and CP-204 in the supplier's thread (R-Q60)."""
+    if (found := await _shown(ctx, seams, msg, arg, lock=True)) is None:
+        return
+    request, version, asked = found
+    if (thread := await thread_mail.of(ctx, request)) is None:
+        await _offer(ctx, request, version)
+        return
+    draft = await _order_mail(ctx, thread, version)
+    if await _accept(ctx, seams, request, version, asked):
+        await thread_mail.post(ctx, seams, thread, thread_mail.ORDER, draft)
+
+
+@screen("confirmmail")
+async def _show_order_mail(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Ver correo": the order mail as it would leave, then the offer again."""
+    if (found := await _shown(ctx, seams, msg, arg)) is None:
+        return
+    request, version, _ = found
+    if (thread := await thread_mail.of(ctx, request)) is not None:
+        draft = await _order_mail(ctx, thread, version)
+        await ctx.reply("CP-010", record=thread.heading, mail=draft.body[:SHOWN_CHARS])
+    await _offer(ctx, request, version)
 
 
 async def _announce(

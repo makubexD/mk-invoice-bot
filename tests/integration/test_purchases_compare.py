@@ -51,7 +51,9 @@ async def test_the_second_priced_offer_opens_the_comparison(
     assert "Respondieron 2 de 2" in compared[-1].text
     assert _titles(compared) == ["Bebidas Beta", "Bebidas Alfa"]
     assert _described(compared) == ["S/ 20.00 · la menor", "S/ 30.00"]
-    done = await chat.press(_press(compared, "Bebidas Alfa"))
+    chosen = await chat.press(_press(compared, "Bebidas Alfa"))
+    assert chosen[-1].rule_id == "CP-033"
+    done = await chat.press(_press(chosen, "Solo pagar"))
     assert "CP-036" in [reply.rule_id for reply in done]
     assert await _states(db_pool) == [("accepted", 1), ("rejected", None)]
 

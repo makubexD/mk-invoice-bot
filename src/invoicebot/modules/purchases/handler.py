@@ -9,23 +9,29 @@ from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.kernel.screens import HOME
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import (
+    changes,  # noqa: F401  registers its screens
+    confirm_send,  # noqa: F401  registers its screens
     ids,
     order,  # noqa: F401  registers its screens
     owing,
     records,
+    reminders,  # noqa: F401  registers its screens
     replace,  # noqa: F401  registers its screens
     replies,  # noqa: F401  registers its screens
     rights,
     screens_cancel,  # noqa: F401  registers its screens
     screens_card,  # noqa: F401  registers its screens
+    screens_credit,  # noqa: F401  registers its screens
     screens_invoice,  # noqa: F401  registers its screens
     screens_new,  # noqa: F401  registers its screens
     screens_owed,  # noqa: F401  registers its screens
     screens_pay,  # noqa: F401  registers its screens
     screens_place,  # noqa: F401  registers its screens
     screens_prices,  # noqa: F401  registers its screens
+    screens_refund,  # noqa: F401  registers its screens
     screens_supplier,  # noqa: F401  registers its screens
     send,  # noqa: F401  registers its screens
+    thread_view,  # noqa: F401  registers its screens
 )
 from invoicebot.modules.purchases.screens import TABLE, Seams, button, screen
 

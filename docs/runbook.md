@@ -1200,11 +1200,10 @@ printf 'Authorization: Bearer %s\n' "$WA_TOKEN" |
 
 It answers `{"success": true}`. The same command without `-X POST` lists the subscribed apps. Then `unset WA_TOKEN`.
 
-### Compras (`purchases`): keep it off
+### Compras (`purchases`)
 
-Do not add `purchases` to the host config yet. What is still to build is listed in [turn-on.md](turn-on.md), step 9.
-When it is done, turn it on after P1 to P8 of
-`specs/erp/mvp2b/spec.md`; it needs `expenses` and `bank` enabled (P8) and `operations_folder_id` and `mail`.
+Off until the owner turns it on: [turn-on.md](turn-on.md), step 9. It needs `expenses` and `bank` enabled,
+`operations_folder_id` and `mail` (P1 to P8 of `specs/erp/mvp2b/spec.md`).
 
 ### Embarques (`exports`)
 

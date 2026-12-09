@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
@@ -105,17 +105,45 @@ class Offer:
     includes_igv: bool
     reference: str | None = None
     valid_until: date | None = None
+    #: The mail and the place in it of the PDF the prices were read from (E-D380).
+    source: tuple[str, int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WaitingFile:
+    """A version whose PDF is still in the mail; ``person`` wrote its prices."""
+
+    version_id: int
+    request_id: int
+    number: str
+    reference: str
+    person: str
+    message_id: str
+    place: int
+
+
+@dataclass(frozen=True, slots=True)
+class UnfiledQuote:
+    """A final version's saved PDF that its request's expense does not hold yet."""
+
+    version_id: int
+    expense_id: int
+    file_id: str
 
 
 @dataclass(frozen=True, slots=True)
 class Payment:
-    """One payment to the supplier: ``amount`` in the request's currency, the account's in its own."""
+    """Money moved with the supplier: ``amount`` in the request's currency, the account's in its own.
+
+    ``direction`` is ``out`` for a payment and ``in`` for money that came back.
+    """
 
     amount: Decimal
     paid_on: date
     account_code: str
     account_amount: Decimal
     expense_payment_id: int | None
+    direction: Literal["out", "in"] = "out"
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,9 +225,11 @@ _REQUEST_SQL = """
 _LOCK_REQUEST_SQL = _REQUEST_SQL + " FOR UPDATE"
 _INSERT_VERSION_SQL = """
     INSERT INTO purchases_versions
-        (request_id, version, reference, includes_igv, valid_until, total_net, total_gross, created_by)
+        (request_id, version, reference, includes_igv, valid_until, total_net, total_gross, created_by,
+         source_message_id, source_attachment)
     SELECT %(request_id)s, coalesce(max(version) + 1, 0), %(reference)s, %(includes_igv)s,
-           %(valid_until)s, %(total_net)s, %(total_gross)s, %(created_by)s
+           %(valid_until)s, %(total_net)s, %(total_gross)s, %(created_by)s,
+           %(source_message_id)s, %(source_attachment)s
     FROM purchases_versions WHERE request_id = %(request_id)s
     RETURNING id, version, reference, includes_igv, valid_until, total_net, total_gross, state
 """
@@ -293,11 +323,23 @@ _MOVED_SQL = """
     WHERE r.id = %s GROUP BY r.id
 """
 _EXPENSE_SQL = "UPDATE purchases_requests SET expense_id = %s WHERE id = %s AND expense_id IS NULL"
+_HAS_NOTE_SQL = "SELECT 1 FROM purchases_credit_notes WHERE request_id = %s AND doc = %s"
+_INSERT_NOTE_SQL = """
+    INSERT INTO purchases_credit_notes (request_id, doc, amount, file_id, created_by)
+    VALUES (%s, %s, %s, %s, %s)
+"""
+_MONEY_BACK_SQL = "UPDATE purchases_requests SET money_back = money_back + %s WHERE id = %s"
+_ORDERED_OF_SQL = """
+    SELECT id FROM purchases_requests
+    WHERE number = %s AND from_sale AND state = 'accepted' ORDER BY id FOR UPDATE
+"""
+_SET_WANTED_SQL = "UPDATE purchases_requests SET sale_wanted = %s WHERE id = %s"
+_WANTED_SQL = "SELECT sale_wanted FROM purchases_requests WHERE id = %s"
 _INSERT_PAYMENT_SQL = """
     INSERT INTO purchases_payments
         (request_id, direction, amount, currency, paid_on, account_code, account_amount,
          expense_payment_id, created_by)
-    VALUES (%(request_id)s, 'out', %(amount)s, %(currency)s, %(paid_on)s, %(account_code)s,
+    VALUES (%(request_id)s, %(direction)s, %(amount)s, %(currency)s, %(paid_on)s, %(account_code)s,
             %(account_amount)s, %(expense_payment_id)s, %(created_by)s)
 """
 _INVOICE_SQL = (
@@ -440,6 +482,36 @@ async def shown_version(conn: AsyncConnection[Any], request: Request) -> Version
         return await cursor.fetchone()
 
 
+async def newest_version(conn: AsyncConnection[Any], request: Request) -> Version | None:
+    """The newest priced version, final or not."""
+    return await shown_version(conn, replace(request, final_version=None))
+
+
+_LATER_FINAL_SQL = """
+    UPDATE purchases_versions SET state = CASE WHEN version = %(version)s THEN 'final' ELSE 'open' END
+    WHERE request_id = %(request)s AND (version = %(version)s OR state = 'final')
+"""
+_MOVE_FINAL_SQL = "UPDATE purchases_requests SET final_version = %s WHERE id = %s AND state = 'accepted'"
+_REJECT_VERSION_SQL = """
+    UPDATE purchases_versions SET state = 'rejected' WHERE request_id = %s AND version = %s
+"""
+
+
+async def set_later_final(conn: AsyncConnection[Any], by: By, request: Request, version: int) -> None:
+    """Move an order to ``version`` (R-Q63); the caller holds the request's lock."""
+    await conn.execute(_LATER_FINAL_SQL, {"version": version, "request": request.id})
+    await conn.execute(_MOVE_FINAL_SQL, (version, request.id))
+    detail = {"request": request.id, "version": version}
+    await audit_change(conn, by, "confirm", request.number, detail)
+
+
+async def reject_version(conn: AsyncConnection[Any], by: By, request: Request, version: int) -> None:
+    """Turn down a later version; the caller holds the request's lock."""
+    await conn.execute(_REJECT_VERSION_SQL, (request.id, version))
+    detail = {"request": request.id, "version": version}
+    await audit_change(conn, by, "reject_version", request.number, detail)
+
+
 async def moved(conn: AsyncConnection[Any], request_id: int) -> tuple[Decimal, Decimal, Decimal]:
     """What was paid, refunded and credited on the request, in its currency."""
     async with conn.cursor() as cur:
@@ -470,6 +542,8 @@ async def add_version(
         "total_net": totals.net,
         "total_gross": totals.gross,
     }
+    if offer.source is not None:
+        priced["source_message_id"], priced["source_attachment"] = offer.source[0], str(offer.source[1])
     version = await _insert_version(conn, by, request, offer.lines, priced)
     detail = {
         "request": request.id,
@@ -562,7 +636,8 @@ async def _insert_version(
     conn: AsyncConnection[Any], by: By, request: Request, lines: Sequence[Line], priced: dict[str, Any]
 ) -> Version:
     """Insert the next version number; ``priced`` is empty for what was asked."""
-    params = dict.fromkeys(("reference", "includes_igv", "valid_until", "total_net", "total_gross"))
+    keys = ("reference", "includes_igv", "valid_until", "total_net", "total_gross")
+    params = dict.fromkeys((*keys, "source_message_id", "source_attachment"))
     params |= {**priced, "request_id": request.id, "created_by": by.actor}
     async with conn.cursor(row_factory=class_row(Version)) as cursor:
         await cursor.execute(_INSERT_VERSION_SQL, params)
@@ -605,11 +680,52 @@ async def set_expense(conn: AsyncConnection[Any], by: By, request: Request, expe
 
 
 async def add_payment(conn: AsyncConnection[Any], by: By, request: Request, payment: Payment) -> None:
-    """Record a payment to the supplier (R-Q65); the caller holds the request's lock."""
+    """Record a payment or a refund (R-Q65, R-Q70); the caller holds the request's lock."""
     params = {**asdict(payment), "request_id": request.id, "currency": request.currency}
     await conn.execute(_INSERT_PAYMENT_SQL, {**params, "created_by": by.actor})
     detail = {"request": request.id, "amount": str(payment.amount), "account": payment.account_code}
-    await audit_change(conn, by, "payment", request.number, detail)
+    action = "refund" if payment.direction == "in" else "payment"
+    await audit_change(conn, by, action, request.number, detail)
+
+
+async def ordered_of(conn: AsyncConnection[Any], number: str) -> list[int]:
+    """The sale's confirmed purchases, locked."""
+    async with conn.cursor() as cur:
+        await cur.execute(_ORDERED_OF_SQL, (number,))
+        return [row[0] for row in await cur.fetchall()]
+
+
+async def set_sale_wanted(conn: AsyncConnection[Any], request_id: int, wanted: Mapping[int, Decimal]) -> None:
+    """Keep what the sale asks now, by product, in purchase units (R-Q66)."""
+    kept = {str(product): str(quantity) for product, quantity in wanted.items()}
+    await conn.execute(_SET_WANTED_SQL, (Jsonb(kept), request_id))
+
+
+async def sale_wanted(conn: AsyncConnection[Any], request_id: int) -> dict[int, Decimal] | None:
+    """What the sale asked at its last new version; None while it sent none."""
+    async with conn.cursor() as cur:
+        await cur.execute(_WANTED_SQL, (request_id,))
+        row = await cur.fetchone()
+    if row is None or row[0] is None:
+        return None
+    return {int(product): Decimal(quantity) for product, quantity in row[0].items()}
+
+
+async def has_credit_note(conn: AsyncConnection[Any], request_id: int, doc: str) -> bool:
+    """Whether the request already holds a credit note with this number."""
+    async with conn.cursor() as cur:
+        await cur.execute(_HAS_NOTE_SQL, (request_id, doc))
+        return await cur.fetchone() is not None
+
+
+async def add_credit_note(  # one row of the table, and who wrote it
+    conn: AsyncConnection[Any], by: By, request: Request, doc: str, amount: Decimal, file_id: str | None
+) -> None:
+    """Record a credit note and count it as money back (R-Q71); the caller holds the request's lock."""
+    await conn.execute(_INSERT_NOTE_SQL, (request.id, doc, amount, file_id, by.actor))
+    await conn.execute(_MONEY_BACK_SQL, (amount, request.id))
+    detail = {"request": request.id, "doc": doc, "amount": str(amount)}
+    await audit_change(conn, by, "credit_note", request.number, detail)
 
 
 async def invoice_of(conn: AsyncConnection[Any], request_id: int) -> Invoice | None:
@@ -678,3 +794,58 @@ async def yesterday(
     params = {"creators": None if creators is None else sorted(creators), "zone": timezone}
     row = await (await conn.execute(_YESTERDAY_SQL, params)).fetchone()
     return (0, 0) if row is None else (int(row[0]), int(row[1]))
+
+
+_WAITING_FILE_SQL = """
+    SELECT v.id AS version_id, r.id AS request_id, r.number, v.reference, v.created_by AS person,
+           v.source_message_id AS message_id, v.source_attachment::integer AS place
+    FROM purchases_versions v JOIN purchases_requests r ON r.id = v.request_id
+    WHERE v.id = %s AND v.file_id IS NULL AND v.source_message_id IS NOT NULL
+"""
+_WAITING_FILES_SQL = """
+    SELECT id FROM purchases_versions
+    WHERE file_id IS NULL AND source_message_id IS NOT NULL ORDER BY id
+"""
+
+
+async def waiting_file(conn: AsyncConnection[Any], version_id: int) -> WaitingFile | None:
+    """What is needed to save the version's PDF; None once saved or given up."""
+    async with conn.cursor(row_factory=class_row(WaitingFile)) as cursor:
+        await cursor.execute(_WAITING_FILE_SQL, (version_id,))
+        return await cursor.fetchone()
+
+
+async def waiting_files(conn: AsyncConnection[Any]) -> list[int]:
+    """The versions whose PDF is still to be saved, oldest first."""
+    return [row[0] for row in await (await conn.execute(_WAITING_FILES_SQL)).fetchall()]
+
+
+async def set_version_file(conn: AsyncConnection[Any], version_id: int, file_id: str) -> None:
+    """Keep the Drive id of the version's PDF."""
+    await conn.execute("UPDATE purchases_versions SET file_id = %s WHERE id = %s", (file_id, version_id))
+
+
+async def drop_file(conn: AsyncConnection[Any], version_id: int) -> None:
+    """The mail holds no PDF to save: stop looking."""
+    await conn.execute("UPDATE purchases_versions SET source_message_id = NULL WHERE id = %s", (version_id,))
+
+
+_UNFILED_QUOTES_SQL = """
+    SELECT v.id AS version_id, r.expense_id, v.file_id
+    FROM purchases_requests r
+    JOIN purchases_versions v ON v.request_id = r.id AND v.version = r.final_version
+    WHERE r.expense_id IS NOT NULL AND v.file_id IS NOT NULL AND v.expense_filed_at IS NULL
+    ORDER BY v.id
+"""
+
+
+async def unfiled_quotes(conn: AsyncConnection[Any]) -> list[UnfiledQuote]:
+    """The quotations still to be filed in their expense, oldest first (R-Q65)."""
+    async with conn.cursor(row_factory=class_row(UnfiledQuote)) as cursor:
+        await cursor.execute(_UNFILED_QUOTES_SQL)
+        return await cursor.fetchall()
+
+
+async def set_quote_filed(conn: AsyncConnection[Any], version_id: int) -> None:
+    """The version's PDF is in the expense, or never will be: stop looking."""
+    await conn.execute("UPDATE purchases_versions SET expense_filed_at = now() WHERE id = %s", (version_id,))
