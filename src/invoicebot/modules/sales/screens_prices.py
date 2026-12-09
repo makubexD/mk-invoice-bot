@@ -18,6 +18,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import typed_lines
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.screens import today
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import api as purchases_api
 from invoicebot.modules.sales import drafts, pricing, records, screens_send
@@ -253,7 +254,7 @@ async def _suggest(
         products = {line.product_id for line in await drafts.lines_of(ctx, quote) if line.product_id}
         found = {one: await catalog_api.cost_prices(conn, ctx.areas, one) for one in products}
         igv = igv_pct(ctx.settings)
-        today = ctx.now.astimezone(ZoneInfo(task.timezone)).date()
+        asked_on = today(ctx)
         if ctx.module_on("purchases"):
             found = await _ordered(ctx, quote.number, found, igv)
     days = {price.priced_on for one in found.values() for price in one.prices if price.currency == "USD"}
@@ -262,7 +263,7 @@ async def _suggest(
     if quote.currency == _SOLES:
         rate = None
     elif rate is None and quote.currency == "USD":
-        rate = await _rate(seams, today)
+        rate = await _rate(seams, asked_on)
     costs = {one: pricing.line_cost(prices, igv, usd_rates) for one, prices in found.items()}
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
