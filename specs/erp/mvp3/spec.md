@@ -463,6 +463,10 @@ Added in E6b step 11: EM-534 "{lines}", the message without buttons with the inv
 Added in E6c step 4, the name and the refusal of `exports.forwarder_emails`: EM-540 "Correos de agencia" and EM-541
 "Escribe los correos de la agencia completos, separados por comas.".
 
+Added in the message-copy pass, the words of the invoice check that were written in code: EM-560 "Identificación",
+EM-561 "Moneda", EM-562 "Total", EM-563 "Línea {n}", EM-564 "Líneas", EM-565 "Número de líneas" and EM-566
+"{read}, la factura tiene {count}".
+
 Added in E6c step 9: EM-542 "Correos del embarque:\n{link}", what "Correos" answers (R-E7). EM-207 is offered with
 EM-053 when "Datos de carga" has the day, hour and place of a booking with a mail thread; EM-208 is offered on EM-052
 after a credit note and a new invoice, when the old documents had been sent.

@@ -234,6 +234,10 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-549 | coinciden en todos los bancos y monedas                                                                                                                                            |
 | GA-550 | difieren en {pairs}                                                                                                                                                                |
 | GA-551 | Categorías embarque                                                                                                                                                                |
+| GA-552 | pagado {amount}                                                                                                                                                                    |
+| GA-553 | pago parcial                                                                                                                                                                       |
+| GA-554 | pagado                                                                                                                                                                             |
+| GA-555 | pagado de más                                                                                                                                                                      |
 | GA-041 | ¿De qué embarque es?                                                                                                                                                               |
 | GA-042 | Listo: es del embarque {number}.                                                                                                                                                   |
 | GA-043 | Listo: queda sin embarque.                                                                                                                                                         |

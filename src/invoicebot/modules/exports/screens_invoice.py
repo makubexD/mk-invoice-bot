@@ -113,22 +113,30 @@ def _report(ctx: ModuleContext, proforma: Proforma, result: invoice.Result) -> s
         return f"{mark} {label}: {expected}{unread}"
 
     rows = [
-        line(result.tax_id, "Identificación", proforma.tax_id or "—"),
-        line(result.currency, "Moneda", proforma.currency),
-        line(result.total, "Total", money(proforma.total, proforma.currency)),
+        line(result.tax_id, ctx.texts["EM-560"], proforma.tax_id or "—"),
+        line(result.currency, ctx.texts["EM-561"], proforma.currency),
+        line(result.total, ctx.texts["EM-562"], money(proforma.total, proforma.currency)),
     ]
     wrong = [(n, mark) for n, mark in enumerate(result.lines) if mark != "✓"]
     expected = proforma.wanted().lines
     for position, mark in wrong[:_SHOWN_LINES]:
         wanted = expected[position]
         amount = "—" if wanted.amount is None else money(wanted.amount, proforma.currency)
-        rows.append(line(mark, f"Línea {position + 1}", f"{plain(wanted.quantity)} = {amount}"))
+        rows.append(
+            line(mark, ctx.texts["EM-563"].format(n=position + 1), f"{plain(wanted.quantity)} = {amount}")
+        )
     if len(wrong) > _SHOWN_LINES:
         rows.append(ctx.texts["EM-528"].format(n=len(wrong) - _SHOWN_LINES))
     if not wrong:
-        rows.append(line("✓", "Líneas", str(len(result.lines))))
+        rows.append(line("✓", ctx.texts["EM-564"], str(len(result.lines))))
     if result.count is not None:
-        rows.append(line("✗", "Número de líneas", f"{len(result.lines)}, la factura tiene {result.count}"))
+        rows.append(
+            line(
+                "✗",
+                ctx.texts["EM-565"],
+                ctx.texts["EM-566"].format(read=len(result.lines), count=result.count),
+            )
+        )
     return "\n".join(rows)
 
 

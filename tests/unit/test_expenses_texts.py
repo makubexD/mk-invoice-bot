@@ -77,6 +77,20 @@ def test_payments_text_joins_the_payments_and_adds_the_state() -> None:
     assert text == "S/ 1,200.00 · 14/11/2026, S/ 5.50 · 15/11/2026 (pago parcial)"
 
 
+@pytest.mark.parametrize(
+    ("total", "expected"),
+    [
+        (None, "pagado S/ 1,200.00"),
+        (Decimal(1500), "pago parcial"),
+        (Decimal(1200), "pagado"),
+        (Decimal(1000), "pagado de más"),
+    ],
+)
+def test_payment_state_compares_the_payments_with_the_invoice(total: Decimal | None, expected: str) -> None:
+    """R-G14, R-K5: no total names the amount; else below, equal or above it, in the catalog."""
+    assert fmt.payment_state(Decimal(1200), "PEN", total, EXPENSES.entries) == expected
+
+
 def _expense(state: InvoiceState) -> Expense:
     filed = state == "filed"
     return Expense(
