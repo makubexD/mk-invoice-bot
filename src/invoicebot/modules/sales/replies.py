@@ -116,9 +116,14 @@ async def arrived(
     else:
         values["valid_until"] = f"{until:%d/%m/%Y}"
     buttons = _choices(task, quote, event_id, until is not None)
+    text_id = "VE-044" if until is None else "VE-045"
+    if not mail.verified:
+        # R-Q24: nobody is offered an acceptance on a sender the mailbox could not authenticate.
+        # shortcut: the event stores no verified flag, so a hand-made "racc"/"rpay" press still works.
+        text_id = "VE-527"
+        buttons = () if quote.state == "cancelled" else (button("rother", task.texts["VE-146"], event_id),)
 
     async def tell(profile_id: str) -> None:
-        text_id = "VE-044" if until is None else "VE-045"
         await task.notify(conn, profile_id, text_id, record=quote.number, buttons=buttons, **values)
 
     await notices.send_notice(task.settings, "reply", (quote.created_by, *admins), tell)

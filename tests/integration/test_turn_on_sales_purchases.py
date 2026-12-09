@@ -206,7 +206,7 @@ async def test_sales_turned_on_from_the_chat_sells_gets_paid_and_lists_what_is_o
     assert [f.name for f in draft.files] == [f"{_NUMBER}_proforma_v1.pdf"]
 
     ((thread,),) = await _sql(rig, "SELECT thread_id FROM sales_quotes")
-    rig.mail.add(thread, sender=_BUYER, snippet="Conforme, gracias")
+    rig.mail.add(thread, sender=_BUYER, snippet="Conforme, gracias", verified=True)
     [notice] = await _told(rig, watch)
     assert notice.rule_id == "VE-044"
     rig.last = [notice]

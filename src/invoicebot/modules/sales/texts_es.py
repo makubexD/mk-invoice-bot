@@ -307,6 +307,10 @@ SALES = Catalog(
         "VE-524": "enviado desde Gmail directamente",
         "VE-525": "un Excel",
         "VE-526": "este archivo",
+        "VE-527": (
+            '{customer} escribió en el hilo: "{snippet}"\n⚠ No pude verificar que venga de su dirección. '
+            "Revísalo en Gmail antes de aceptar o registrar un pago."
+        ),
         "VE-530": "Prefijo de número",
         "VE-531": "Días de validez",
         "VE-532": "Margen sugerido",

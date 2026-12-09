@@ -30,7 +30,7 @@ type Watched = tuple[Desk, MailWatch]
 
 
 async def _asked(desk: Desk, watch: MailWatch, body: str = _BODY, thread: str = "t-asks") -> OutboundMessage:
-    desk.mail.add(thread, sender=_BUYER, subject="Pedido", body=body)
+    desk.mail.add(thread, sender=_BUYER, subject="Pedido", body=body, verified=True)
     (notice,) = await _told(desk, watch)
     return notice
 
@@ -93,7 +93,15 @@ async def test_later_mail_of_a_waiting_thread_asks_nothing_more(watched: Watched
     """R-Q24: one request a thread until someone answers it."""
     desk, watch = watched
     await _asked(desk, watch)
-    desk.mail.add("t-asks", sender=_BUYER, body="2 agua ejemplo 1 l")
+    desk.mail.add("t-asks", sender=_BUYER, body="2 agua ejemplo 1 l", verified=True)
+
+    assert await _told(desk, watch) == []
+
+
+async def test_a_mail_whose_sender_is_not_verified_is_not_a_request(watched: Watched) -> None:
+    """R-Q24: a customer's address on an unauthenticated mail creates no request and tells nobody."""
+    desk, watch = watched
+    desk.mail.add("t-forged", sender=_BUYER, subject="Pedido", body=_BODY)
 
     assert await _told(desk, watch) == []
 
