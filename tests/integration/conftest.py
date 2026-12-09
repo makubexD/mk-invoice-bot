@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import itertools
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +23,7 @@ from psycopg import AsyncConnection, conninfo, sql
 from psycopg_pool import AsyncConnectionPool
 
 from db_slots import DEFAULT_TEST_DATABASE_URL
+from integration.reply_shapes import refusal
 from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.channels.fake import FakeChannel
 from invoicebot.config.loader import load_config
@@ -35,6 +36,7 @@ from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.route import make_route_handler
 from invoicebot.pipeline.summary_post import post_summary
 from invoicebot.pipeline.validate import VALIDATE_STEP, make_validate_handler
+from invoicebot.queue import outbox
 from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.queue.outbox import OutboxSender
 from invoicebot.routing.router import compile_rules
@@ -348,3 +350,25 @@ def _job(job_id: int, invoice_id: int, step: str) -> Job:
     return Job(
         id=job_id, invoice_id=invoice_id, step=step, attempts=0, crashes=0, lease_until=datetime.now(UTC)
     )
+
+
+@pytest.fixture(autouse=True)
+def reply_shapes(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fail a test that queued a reply WhatsApp would refuse, naming the text id and its module (R-G3).
+
+    Every message goes through ``outbox.add``; Telegram has looser limits, so the same reply must fit
+    the stricter channel. The limits themselves are checked by ``integration.reply_shapes.refusal``.
+    """
+    real_add = outbox.add
+    refused: list[str] = []
+
+    async def add(
+        conn: AsyncConnection[Any], channel: str, to: str, payload: dict[str, Any], **kwargs: Any
+    ) -> int:
+        if (found := refusal(to, payload)) is not None:
+            refused.append(found)
+        return await real_add(conn, channel, to, payload, **kwargs)
+
+    monkeypatch.setattr(outbox, "add", add)
+    yield
+    assert not refused, "replies over a WhatsApp limit:\n" + "\n".join(sorted(set(refused)))
