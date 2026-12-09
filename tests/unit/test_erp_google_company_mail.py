@@ -702,3 +702,52 @@ async def test_a_message_over_the_cap_keeps_its_verified_sender(
 
     assert read is not None
     assert (read.verified, read.oversized) == (True, True)
+
+
+@pytest.mark.parametrize(
+    "from_line",
+    [
+        "cliente@example.com <attacker@example.com>",
+        "ana@example.com, attacker@example.com",
+        "<ana@example.com> <attacker@example.com>",
+    ],
+    ids=["address as display name", "two addresses", "two bracketed"],
+)
+async def test_a_from_with_more_than_one_address_has_no_sender(
+    gmail: FakeGmail, mail: GmailCompanyMail, from_line: str
+) -> None:
+    """R-E31: a display name that looks like an address must not pass for the sender the verdict covered."""
+    text = f"Authentication-Results: {_VOUCHED}\nFrom: {from_line}\n\nHola\n"
+
+    read = await _read(gmail, mail, text)
+
+    assert (read.sender, read.verified) == ("", False)
+
+
+async def test_a_quoted_display_name_that_looks_like_an_address_keeps_the_real_sender(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    text = f'Authentication-Results: {_VOUCHED}\nFrom: "cliente@example.com" <ana@example.com>\n\nHola\n'
+
+    read = await _read(gmail, mail, text)
+
+    assert (read.sender, read.verified) == ("ana@example.com", True)
+
+
+@pytest.mark.parametrize(
+    "from_line",
+    [
+        "cliente@example.com" + " ()" * 3400 + " <attacker@example.com>",
+        "(" * 1500 + ")" * 1500 + "ana@example.com",
+    ],
+    ids=["padded past the cap", "balanced deep nesting"],
+)
+async def test_a_from_too_long_or_too_deep_has_no_sender(
+    gmail: FakeGmail, mail: GmailCompanyMail, from_line: str
+) -> None:
+    """R-E31: cutting the header could drop the real address; nesting past the parser gives no sender."""
+    text = f"Authentication-Results: {_VOUCHED}\nFrom: {from_line}\n\nHola\n"
+
+    read = await _read(gmail, mail, text)
+
+    assert (read.sender, read.verified) == ("", False)
