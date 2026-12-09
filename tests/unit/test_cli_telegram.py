@@ -319,7 +319,7 @@ def test_check_and_info_together_exit_two(tmp_path: Path) -> None:
 def test_the_telegram_client_gets_the_configured_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-9.16: the Bot API client of a helper command has a timeout from config, not httpx's default."""
+    """D186: the Bot API client of a helper command has a timeout from config, not httpx's default."""
     timeouts: list[object] = []
     real = httpx.AsyncClient
 

@@ -9,6 +9,8 @@ per-record rights on every button, SQL, Drive queries and media limits all held.
 
 | Severity | Finding                                                                                                                           | Fix                                                                             |
 | -------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Low      | `GET /health` was public through the tunnel and used the webhooks' small pool: a flood slowed the webhooks | The ping result is reused for 5 s behind a lock: 100 concurrent calls make one database ping (`app.py`, `HEALTH_CACHE_S`) |
+| Low      | `requires-python` allowed 3.12.4, where an encoded-word subject could add a header to a reply (CVE-2024-6923) | The floor is `>=3.12.5` in `pyproject.toml` and `uv.lock` |
 | Medium   | A mailed invoice XML's supplier name replaced SUNAT's name and the supplier was saved "verified" (`catalog-load`, mailbox source) | The name from a mailed XML is a claim: for a RUC SUNAT knows, SUNAT's name wins |
 | Low      | Text from XML and sheets reached product and supplier names without the unsafe-character cleaning (R-12.8)                        | `replace_unsafe_chars` on the description and supplier name in the load         |
 | Low      | A zip's XML members were held together with no total cap                                                                          | A total cap of 4 × `MAX_XML_BYTES` per zip, then the zip is one problem file    |

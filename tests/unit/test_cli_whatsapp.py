@@ -156,7 +156,7 @@ def test_usage_errors_exit_2_before_any_call(
 def test_the_whatsapp_client_gets_the_configured_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-9.16: the Graph client of the webhook command has a timeout from config, not httpx's default."""
+    """D237: the Graph client of the webhook command has a timeout from config, not httpx's default."""
     timeouts: list[object] = []
     real = httpx.AsyncClient
 

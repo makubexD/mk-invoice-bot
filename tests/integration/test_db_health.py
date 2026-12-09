@@ -174,7 +174,7 @@ async def test_health_returns_503_with_closed_pool_then_200_after_it_opens(
         app = create_app(partial(ping, pool), clock=lambda: now[0])
         down = await _get_health(app)
         await pool.open(wait=True)
-        now[0] = HEALTH_CACHE_S  # the 503 is reused inside the window
+        now[0] = HEALTH_CACHE_S  # the end of the window: /health pings again
         up = await _get_health(app)
     finally:
         await pool.close()

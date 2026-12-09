@@ -222,7 +222,7 @@ class _Pings:
 
 @pytest.mark.asyncio
 async def test_hundred_concurrent_health_calls_make_one_database_ping() -> None:
-    """R-9.9: a flood of public /health calls reaches the small pool once per window."""
+    """R-9.14: a flood of public /health calls reaches the small pool once per window."""
     pings = _Pings([True])
     app = create_app(pings.ping, clock=pings.clock)
     transport = httpx.ASGITransport(app=app)
@@ -235,7 +235,7 @@ async def test_hundred_concurrent_health_calls_make_one_database_ping() -> None:
 
 @pytest.mark.asyncio
 async def test_failed_health_ping_is_not_cached_past_the_window() -> None:
-    """R-9.9: a down answer is reused inside the window and pinged again once it has passed."""
+    """R-9.14: a down answer is reused inside the window and pinged again once it has passed."""
     pings = _Pings([False, True])
     app = create_app(pings.ping, clock=pings.clock)
     transport = httpx.ASGITransport(app=app)
