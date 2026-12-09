@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from invoicebot.cli import _parser
+from invoicebot.kernel.guides import GUIDES, Guide
 
 ROOT = Path(__file__).resolve().parents[2]
 MANUAL = ROOT / "docs" / "manual"
@@ -133,3 +134,16 @@ def test_section_links_point_at_their_own_number(path: Path) -> None:
         if wrong_page or not anchor.startswith(number):
             bad.append(target)
     assert not bad, f"{path.name}: section links that open the wrong place: {bad}"
+
+
+@pytest.mark.parametrize("guide", GUIDES, ids=[guide.command for guide in GUIDES])
+def test_every_how_to_card_is_in_the_manual(guide: Guide) -> None:
+    """R-K41 the index and the module page name each card's command; the module page lists its text ids."""
+    command = f"/{guide.command}"
+    modules = (MANUAL / "erp-modules.md").read_text(encoding="utf-8")
+    index = (MANUAL / "README.md").read_text(encoding="utf-8")
+
+    assert command in index
+    assert command in modules
+    assert guide.card in modules
+    assert guide.menu in modules

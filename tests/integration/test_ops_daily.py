@@ -16,7 +16,7 @@ from invoicebot.app import _github_health
 from invoicebot.config.loader import load_config
 from invoicebot.github.app_token import GitHubTokenError, TokenFailure
 from invoicebot.ops import daily
-from invoicebot.ops.daily import DailyTask, failure_alert, run_due
+from invoicebot.ops.daily import DailyTask, failure_alert, run_due, stuck_alert
 from invoicebot.pipeline.outgoing import RULE_GITHUB_ALERT
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -352,6 +352,32 @@ async def test_the_failure_alert_reaches_the_admins_once_per_window(
         await conn.execute("DELETE FROM ops_state WHERE key LIKE 'BR-O06:%'")
     assert len(texts) == 1
     assert key in texts[0]
+
+
+async def test_the_stuck_alert_reaches_the_admins_once_per_window(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O08: the hook queues one admin alert naming the task and the count; a second adds none."""
+    cfg = load_config(EXAMPLE)
+    name = f"{KEY_PREFIX}mail_watch"
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'BR-O08'")
+        await conn.execute("DELETE FROM ops_state WHERE key LIKE 'BR-O08:%'")
+    alert = stuck_alert(db_pool, cfg.profiles, timedelta(hours=6))
+
+    await alert(name, 3)
+    await alert(name, 3)
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = 'BR-O08'"
+        )
+        texts = [str(row[0]) for row in await cur.fetchall()]
+        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'BR-O08'")
+        await conn.execute("DELETE FROM ops_state WHERE key LIKE 'BR-O08:%'")
+    assert len(texts) == 1
+    assert name in texts[0]
+    assert "3 veces" in texts[0]
 
 
 async def test_a_timeout_raised_by_the_task_is_a_failure_not_a_stuck_run(

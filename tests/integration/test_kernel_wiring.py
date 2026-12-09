@@ -4,8 +4,9 @@ import logging
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import time
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import pytest_asyncio
@@ -329,3 +330,7 @@ async def test_the_mail_is_watched_only_for_a_module_that_has_a_handler(
     assert erp is not None
     names = [getattr(loop, "args", ("",))[0] for loop in erp.periodic]
     assert names.count("mail_watch") == loops
+    watches = [
+        cast(partial[Any], loop) for loop in erp.periodic if getattr(loop, "args", ("",))[0] == "mail_watch"
+    ]
+    assert all(watch.args[3] is not None for watch in watches)  # BR-O08: the watch needs its stuck hook

@@ -20,7 +20,7 @@ from invoicebot.kernel.context import KernelServices, context_for, fit, fit_butt
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.registry import Module, ModuleContext, PeriodicTask, Registry, TaskContext
 from invoicebot.kernel.texts import LiveTexts
-from invoicebot.ops.daily import DailyTask
+from invoicebot.ops.daily import DailyTask, StuckHook
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.db import Pool
@@ -158,10 +158,14 @@ def module_periodic_loops(
     services: KernelServices,
     texts: LiveTexts,
     settings: DailySettings,
+    on_stuck: StuckHook | None = None,
 ) -> tuple[Callable[[], Awaitable[None]], ...]:
-    """Return one forever-loop per periodic module task, for the app to run and cancel (E-D050)."""
+    """Return one forever-loop per periodic module task, for the app to run and cancel (E-D050).
+
+    ``on_stuck`` hears a task that has failed ``PERIODIC_STUCK_AFTER`` times or more in a row (BR-O08).
+    """
     return tuple(
-        partial(_forever, module.name, task, task_context(module, pool, services, texts, settings))
+        partial(_forever, module.name, task, task_context(module, pool, services, texts, settings), on_stuck)
         for module in registry.modules
         for task in module.periodic
     )
@@ -179,8 +183,10 @@ def task_context(
     return KernelTaskContext(pool, module, services, texts, s.owner, s.clock, s.focus_timeout, s.admins)
 
 
-async def _forever(module_name: str, task: PeriodicTask, context: TaskContext) -> None:
-    await repeat(f"{module_name}_{task.key}", task.every, partial(task.run, context))
+async def _forever(
+    module_name: str, task: PeriodicTask, context: TaskContext, on_stuck: StuckHook | None
+) -> None:
+    await repeat(f"{module_name}_{task.key}", task.every, partial(task.run, context), on_stuck)
 
 
 #: A periodic run that lasts longer than this is stopped and counts as a failure, so a hung call
@@ -188,11 +194,22 @@ async def _forever(module_name: str, task: PeriodicTask, context: TaskContext) -
 PERIODIC_RUN_TIMEOUT_S = 900
 
 
-async def repeat(name: str, every: timedelta, run: Callable[[], Awaitable[None]]) -> None:
+#: Failures in a row from which each failed run tells ``on_stuck``; its rate limit dedupes (BR-O08).
+PERIODIC_STUCK_AFTER = 3
+
+
+async def repeat(
+    name: str,
+    every: timedelta,
+    run: Callable[[], Awaitable[None]],
+    on_stuck: StuckHook | None = None,
+) -> None:
     """Wait ``every``, run, and repeat; only cancellation ends it.
 
     A failure or timeout is logged with the count of runs failed in a row, and the first run that
     works again says so, so a task that keeps failing shows in the log without a message per success.
+    From the ``PERIODIC_STUCK_AFTER``-th failure in a row, each failed run also tells ``on_stuck``,
+    whose alert is rate-limited per task (BR-O08).
     """
     failures = 0
     while True:
@@ -211,3 +228,13 @@ async def repeat(name: str, every: timedelta, run: Callable[[], Awaitable[None]]
             if failures:
                 logger.info("periodic task %s works again after %d failures", name, failures)
             failures = 0
+            continue
+        if failures >= PERIODIC_STUCK_AFTER and on_stuck is not None:
+            await _tell_stuck(name, failures, on_stuck)
+
+
+async def _tell_stuck(name: str, failures: int, on_stuck: StuckHook) -> None:
+    try:
+        await on_stuck(name, failures)
+    except Exception as err:  # the job runner's boundary: a failed alert must not end the loop
+        logger.error("periodic task %s alert failed: %s", name, type(err).__name__)

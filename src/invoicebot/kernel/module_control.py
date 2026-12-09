@@ -38,6 +38,29 @@ class SunatFacts:
     low_credits: int
 
 
+def cannot_start(name: str, off_after: Mapping[str, ModuleProblem]) -> ModuleProblem | None:
+    """Why ``name`` would not start once the choices are stored, None when it would (R-A32)."""
+    return off_after.get(name)
+
+
+def would_stop(
+    name: str,
+    off_before: Mapping[str, ModuleProblem],
+    off_after: Mapping[str, ModuleProblem],
+    running: Mapping[str, object],
+) -> list[str]:
+    """The running modules other than ``name`` that the stored choices would stop.
+
+    ``running`` maps each module to its state (``"on"`` for a running one); a module is stopped when it
+    is running and the choices newly keep it from starting.
+    """
+    return [
+        other
+        for other in off_after
+        if other not in off_before and other != name and running.get(other) == "on"
+    ]
+
+
 class ModuleControl(Protocol):
     """What the admin screens ask of the running app about its modules and their files.
 
