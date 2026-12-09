@@ -67,6 +67,7 @@ def test_two_lines_are_two_rows_with_every_field() -> None:
     assert (first.description, first.unit_code, first.amount) == ("Aceite Demo 1 L", "NIU", Decimal("10.50"))
     assert (first.currency, first.priced_on, first.includes_igv) == ("PEN", date(2026, 1, 5), False)
     assert (second.line, second.unit_code, second.amount) == (2, "KGM", Decimal("22.9"))
+    assert not first.name_is_claimed
 
 
 def test_a_line_without_a_price_has_no_amount() -> None:

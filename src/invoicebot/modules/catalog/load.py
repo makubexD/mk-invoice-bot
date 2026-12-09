@@ -19,6 +19,7 @@ import psycopg
 from psycopg import AsyncConnection
 from psycopg.pq import TransactionStatus
 
+from invoicebot.kernel.untrusted import replace_unsafe_chars
 from invoicebot.modules.catalog import adding, doubts, parties, prices, suppliers
 from invoicebot.modules.catalog.adding import CandidatePool, Matching, ProductRequest
 from invoicebot.modules.catalog.normalize import Dictionary
@@ -83,6 +84,8 @@ class LoadRow:
     #: A seed row names its supplier by the seed's key and may name its category; a source row does neither.
     supplier_key: str | None = None
     category: str | None = None
+    #: True when the name is only the sender's claim (a mailed XML): SUNAT's wins for a known RUC.
+    name_is_claimed: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,6 +138,11 @@ class LoadReport:
     names_cut: int = 0
     first_date: date | None = None
     last_date: date | None = None
+
+
+def clean_text(text: str) -> str:
+    """Return ``text`` with unsafe characters replaced (R-12.8) and its whitespace collapsed."""
+    return " ".join(replace_unsafe_chars(text).split())
 
 
 def cut_at_word(text: str, limit: int) -> str:
@@ -228,7 +236,9 @@ class Loader:
             return None
         if ruc in self.suppliers_by_ruc:
             return self.suppliers_by_ruc[ruc]
-        party_id = await self._resolve(ruc, row.supplier_name, self.category_name_for(row))
+        party_id = await self._resolve(
+            ruc, row.supplier_name, self.category_name_for(row), claimed=row.name_is_claimed
+        )
         self.suppliers_by_ruc[ruc] = party_id
         return party_id
 
@@ -259,6 +269,7 @@ class Loader:
         return party_id
 
     async def _vendor(self, name: str) -> int:
+        name = clean_text(name)
         cur = await self.conn.execute(
             "SELECT id FROM catalog_parties "
             "WHERE kind = 'vendor' AND ruc IS NULL AND catalog_fold(short_name) = catalog_fold(%s)",
@@ -279,7 +290,10 @@ class Loader:
         name: str | None,
         category_name: str,
         reusable: frozenset[str] = frozenset({"supplier"}),
+        *,
+        claimed: bool = False,
     ) -> int | None:
+        name = clean_text(name or "") or None
         outcome = await suppliers.lookup_supplier(self.conn, self.port, ruc, port_on_conn=False)
         match outcome:
             case suppliers.Invalid():
@@ -291,7 +305,7 @@ class Loader:
                 self.report.suppliers_refused += 1
                 return None
             case suppliers.Found(facts=facts):
-                short = cut_at_word(name or facts.legal_name, SHORT_NAME_MAX)
+                short = cut_at_word(facts.legal_name if claimed else name or facts.legal_name, SHORT_NAME_MAX)
                 new = NewSupplier(
                     ruc=ruc,
                     short_name=short,
@@ -328,7 +342,7 @@ class Loader:
         ignored RUC, of a service provider (which is still saved, E-D076), with the service unit ``ZZ``
         (E-D063) or naming a hidden product only is counted as ignored.
         """
-        description = row.description.strip()[:DESCRIPTION_MAX].rstrip()
+        description = clean_text(row.description)[:DESCRIPTION_MAX].rstrip()
         if not description:
             return
         ruc = _digits(row.supplier_ruc or "")

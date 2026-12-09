@@ -23,27 +23,36 @@ XML_SUFFIX: Final = ".xml"
 ZIP_SUFFIX: Final = ".zip"
 _MAX_ZIP_ENTRIES: Final = 100
 _MAX_ZIP_RATIO: Final = 100
+#: All the XML of one zip, held at once.
+_MAX_ZIP_XML_BYTES: Final = 4 * MAX_XML_BYTES
 _NOT_AN_INVOICE: Final = "not an invoice"
 
 
-async def xml_files(data: bytes, name: str, *, source: str, ref: str) -> list[LoadFile]:
+async def xml_files(
+    data: bytes, name: str, *, source: str, ref: str, name_is_claimed: bool = False
+) -> list[LoadFile]:
     """Return one ``LoadFile`` per XML of the file ``name``; a zip that cannot be opened is one problem file.
 
     A zip member's ``file_ref`` is ``ref/<member>``; ``file_name`` is always the outer file's ``name``.
     """
     if not name.lower().endswith(ZIP_SUFFIX):
-        return [xml_file(data, source=source, ref=ref, name=name)]
+        return [xml_file(data, source=source, ref=ref, name=name, name_is_claimed=name_is_claimed)]
     try:
         members = await asyncio.to_thread(_unzip, data)
     except (MediaRejected, zipfile.BadZipFile, ValueError, RuntimeError) as err:
         return [LoadFile(source, ref, name, (), problem=type(err).__name__)]
-    return [xml_file(content, source=source, ref=f"{ref}/{member}", name=name) for member, content in members]
+    return [
+        xml_file(content, source=source, ref=f"{ref}/{member}", name=name, name_is_claimed=name_is_claimed)
+        for member, content in members
+    ]
 
 
-def xml_file(content: bytes, *, source: str, ref: str, name: str) -> LoadFile:
+def xml_file(content: bytes, *, source: str, ref: str, name: str, name_is_claimed: bool = False) -> LoadFile:
     """Return the invoice's rows, or the reason the XML has none."""
     try:
-        rows = invoice_rows(content, source=source, file_ref=ref, file_name=name)
+        rows = invoice_rows(
+            content, source=source, file_ref=ref, file_name=name, name_is_claimed=name_is_claimed
+        )
     except NotAnInvoice:
         return LoadFile(source, ref, name, (), ignored=_NOT_AN_INVOICE)
     except XmlRejected as err:
@@ -56,13 +65,14 @@ def _unzip(data: bytes) -> list[tuple[str, bytes]]:
 
     Raises:
         MediaRejected: too many entries or too much compression.
-        ValueError: an XML member is over the size cap.
+        ValueError: an XML member, or all of them together, is over the size cap.
     """
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "attachment.zip"
         path.write_bytes(data)
         check_zip(path, _MAX_ZIP_ENTRIES, _MAX_ZIP_RATIO)
     found: list[tuple[str, bytes]] = []
+    total = 0
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         for entry in archive.infolist():
             if not entry.filename.lower().endswith(XML_SUFFIX):
@@ -71,5 +81,8 @@ def _unzip(data: bytes) -> list[tuple[str, bytes]]:
                 content = member.read(MAX_XML_BYTES + 1)
             if len(content) > MAX_XML_BYTES:
                 raise ValueError("a zipped XML is too big")
+            total += len(content)
+            if total > _MAX_ZIP_XML_BYTES:
+                raise ValueError("the zipped XML files are too big together")
             found.append((entry.filename, content))
     return found
