@@ -259,6 +259,8 @@ name = An ERP module imports only the kernel and its seams (R-C2)
 type = forbidden
 # A module may reach capture through the kernel; only its own imports are checked.
 allow_indirect_imports = True
+# The exports -> issue_port ignore has no importer until the issuing step lands.
+unmatched_ignore_imports_alerting = none
 source_modules =
     invoicebot.modules
 forbidden_modules =
@@ -300,6 +302,7 @@ forbidden_modules =
     invoicebot.wiring
 ignore_imports =
     invoicebot.modules.** -> invoicebot.sunat.port
+    invoicebot.modules.exports.** -> invoicebot.sunat.issue_port
     # The Button and InboundMessage a handler receives and replies with.
     invoicebot.modules.** -> invoicebot.channels.base
 

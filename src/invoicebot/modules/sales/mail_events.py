@@ -40,7 +40,9 @@ class SalesMail:
         return notices.admins(self.roles.owner_profile, self.roles.admin_profiles)
 
     async def claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
-        """Take a new mail whose sender is on exactly one customer's card (R-Q10, R-Q24)."""
+        """Take a new mail whose sender is verified and on exactly one customer's card (R-Q10, R-Q24)."""
+        if not mail.verified:
+            return False
         found = await catalog_api.customers_by_email(conn, _AREAS, mail.sender)
         if len(found) > 1:
             logger.warning("mail %s left: its sender is on more than one customer card", mail.id)

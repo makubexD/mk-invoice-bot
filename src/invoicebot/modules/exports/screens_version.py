@@ -19,7 +19,8 @@ from invoicebot.modules.exports.screens_card import (
     waiting_version,
 )
 from invoicebot.modules.exports.screens_home import home
-from invoicebot.modules.exports.screens_invoice import recheck_invoice
+from invoicebot.modules.exports.screens_invoice import INVOICING, recheck_invoice
+from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_packing import new_lines
 from invoicebot.modules.exports.screens_send import send_button
 from invoicebot.modules.sales import api as sales_api
@@ -48,8 +49,11 @@ async def _changeable(
 async def _settled(
     ctx: ModuleContext, seams: Seams, arg: str
 ) -> tuple[records.Operation, sales_api.Sale] | None:
-    """As :func:`_changeable`, and EM-039 while the version's mail is on its way."""
+    """As :func:`_changeable`, and EM-039 while the version's mail is on its way, or EM-098 while an
+    invoice or credit note attempt waits (R-E46)."""
     if (found := await _changeable(ctx, seams, arg)) is None:
+        return None
+    if await waits(ctx, found[0], INVOICING):
         return None
     if await sales_api.sending(ctx.conn, found[1].id):
         await ctx.reply("EM-039", record=found[0].number, version=found[1].current_version)

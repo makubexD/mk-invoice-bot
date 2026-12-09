@@ -321,11 +321,36 @@ Then "Subir ticket", "Ver packing list" with the net weight per unit, and "Corre
 embarque" (the quotation then waits in `/embarques` again), then "Anular" the quotation in Ventas (files stay in Drive).
 A quotation accepted in the last 7 days is asked about too.
 
-**Know before:** issuing guides or invoices is not available (R-E36, E6d): issue in SOL. Mail to the forwarder works once
+**Know before:** issuing from the bot (R-E36, E6d) is off until the host file says otherwise, and today it can only be
+tried against a fake issuer that signs and sends nothing to SUNAT: issue in SOL. Mail to the forwarder works once
 "Correos de agencia" ("Ajustes" → "Embarques") is set and the mailbox is signed in. Check the first real DAM reading by eye, and a seal made only of digits is never flagged.
 
 **Decide:** should a typed number or invoice total wait for the admin; should results show the proforma amount while a
 typed one waits?
+
+**Turning a kind of document on (R-E40, E6d).** The guide, the invoice and the credit note are separate kinds. Nothing
+here is built for the real SUNAT yet: no real issuer exists (E-D610), so a kind can only be tried in `test` against the
+fake, and `production` stays off until the real one is built and its live check is done with you present.
+
+1. In the ERP file add `issuing` under `modules.exports`, with `kinds: [invoice]` (any of `guide`, `invoice`,
+   `credit_note`) and `environment: test`; see `config/erp.example.yaml`. Only this file turns issuing on: no chat or
+   /admin screen can.
+2. Put the secrets in the encrypted store, never in a chat: `sunat_certificate`, `sunat_certificate_password`,
+   `sunat_sol_user`, `sunat_sol_password`. Without all four, issuing stays off, the other parts of the module run, and the
+   admins get one notice naming what is missing (names only, never a value). For a rehearsal against the fake, put four
+   made-up values (any text, such as `ensayo`) under those names with `scripts/secrets_edit.py`
+   ([accounts](accounts.md), step 1 of its secrets procedure), then restart. Never a real certificate or SOL password
+   until the real issuer exists. "Ajustes" → "Embarques" then shows each secret, and "Emisor real", as "puesto" or
+   "falta" (never the value); "Emisor real" stays "falta" until the real issuer is built.
+3. In /admin, "Ajustes", "Embarques", type the series of each kind: `T` and 3 digits for the guide, `F` and 3
+   characters for the invoice and the credit note, each one different. Until they are typed "Emitir" is not offered.
+4. Restart the bot. On a shipment with every value, the admin sees "Emitir" on the guide and invoice screens. In `test`
+   every document says it is a test and files nothing as real; the step stays open.
+5. Live check, with the owner present: one document per kind in `test`, compared with the SOL sample; only then, on
+   your word, change `environment` to `production` (this also needs `env: production` in `config.yaml`; without it the
+   bot leaves issuing off and tells the admins) and issue one real document on a real shipment, checked in SOL.
+6. To stop a kind, remove it from `kinds` and keep the `issuing` key: documents already sent are still asked about.
+   Removing the key makes them unanswerable (the bot then says so and asks you to check in SOL).
 
 **Owner checklist:**
 

@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, NamedTuple
 
 import pytest_asyncio
 
@@ -21,6 +22,15 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.exports import module
 from invoicebot.store.db import Pool
+from invoicebot.sunat.issue_port import Issuer
+
+
+class Issuing(NamedTuple):
+    """What an exports chat issues with: the SUNAT doorway and the host file's ``modules.exports``."""
+
+    issuer: Issuer | None
+    section: dict[str, Any]
+
 
 FACTORIES = SALES_FACTORIES | {module.NAME: module.build}
 _NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
@@ -45,12 +55,20 @@ async def _empty(pool: Pool) -> None:
 
 
 def exports_chat(
-    pool: Pool, tmp_path: Path, channel: Channel, sender: str = OWNER, deps: ModuleDeps | None = None
+    pool: Pool,
+    tmp_path: Path,
+    channel: Channel,
+    sender: str = OWNER,
+    deps: ModuleDeps | None = None,
+    issuing: Issuing | None = None,
 ) -> CatalogChat:
-    """One person chatting with admin, the catalog, sales and exports."""
+    """One person chatting with admin, the catalog, sales and exports; ``issuing`` is set at the start."""
     deps = deps or with_data_dir(sales_deps(), tmp_path)
+    issuer, exports_section = (issuing.issuer, issuing.section) if issuing else (None, None)
+    if issuer is not None:  # else the deps' own issuer stays, as the host wiring built it
+        deps = replace(deps, issuer=issuer)
     chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
-    chat.erp_modules = {"sales": SALES_SECTION}
+    chat.erp_modules = {"sales": SALES_SECTION} | ({"exports": exports_section} if exports_section else {})
     chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo"}}
     return chat
 

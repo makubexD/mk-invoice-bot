@@ -1,8 +1,7 @@
 # Plan: E6d, issuing the guide, the export invoice and its credit note
 
-**Do not run this plan yet.** `mk-sunat-api` cannot issue. Step 1 is a gate: it stops the plan until a tagged release
-can, and the owner has the items it lists. No step before the last one may reach SUNAT, and the last one only with the
-owner present.
+Owner GO 2026-12-09 (E-D610): run on the happy path, against the fake issuer. The gate is waived, step 14 (the real
+adapter) is deferred, and step 17 stays open. Nothing reaches SUNAT: the only issuer is the fake, refused in production.
 
 Spec: `specs/erp/mvp3/spec.md` R-E36 and R-E40 to R-E48, with "What `mk-sunat-api` lacks" (L1 to L9), "What the owner
 must provide" (O1 to O6) and E-D600 to E-D609. Roadmap: `docs/plan-erp.md`, E6.
@@ -10,11 +9,11 @@ must provide" (O1 to O6) and E-D600 to E-D609. Roadmap: `docs/plan-erp.md`, E6.
 Rules for every step: tests use the fake issuer only; no certificate, credential, real RUC or real XML enters the
 repository; the CLAUDE.md "Done means" commands pass. A step that adds an import contract adds it in `.importlinter`.
 
-## Step 1: Gate on the library and the owner `[inline: gate]`
+## Step 1: Gate on the library and the owner `[inline: gate waived by E-D610]`
 
 Files: `docs/plan-erp-exports-d.md`.
 
-Check, and stop with the missing items named if any fails:
+Waived by the owner (E-D610); see "Gate record" at the end. Original text, for the day a real issuer exists: check, and stop with the missing items named if any fails:
 
 - `mk-sunat-api` has a tag whose `docs/contract-erp.md` covers L1 to L9.
 - The series formats of R-E40, and what the test service can be asked (L5), are confirmed.
@@ -59,15 +58,30 @@ Test: `uv run pytest -q tests/unit/test_fake_issuer.py`.
 
 Files: `src/invoicebot/modules/exports/settings.py`, `tests/unit/test_exports_issuing_config.py`.
 
-`modules.exports.issuing`: `kinds` (default empty), `environment` (`test` default, `production`), `series` (mapping
-kind to its series, in R-E40's formats). It is read from the ERP config file and is none of the /admin items. The
+`modules.exports.issuing`: `kinds` (default empty) and `environment` (`test` default, `production`). It is read from the
+ERP config file and is none of the /admin items. The series are /admin settings (E-D610, step 3b). The
 `env` cross-check is step 15's, where both configs meet.
 
-Tests: no key gives no kinds and `test`; a listed kind with no series is refused; a series shared by two kinds is
-refused; `E001`, `EG07`, an `F` series for a guide and a `T` series for an invoice are refused; an unknown kind or key
-is refused; `issuing` is not among the module's /admin settings and a stored setting row cannot change it.
+Tests: no key gives no kinds and `test`; an unknown kind or key is refused; `issuing` is not among the module's /admin settings and a stored setting row
+cannot change it.
 
 Test: `uv run pytest -q tests/unit/test_exports_issuing_config.py`.
+
+## Step 3b: The series and the "falta" rows (E-D610) `[worker]`
+
+Files: `src/invoicebot/modules/exports/settings.py`, `module.py`, `issue_setup.py`,
+`tests/unit/test_exports_issue_setup.py`.
+
+Three /admin settings (Ajustes → Embarques) `exports.issuing_series_guide`, `_invoice`, `_credit_note`, empty until the
+owner types them, validated to R-E40's formats (`F` and 3 characters for an invoice and a credit note, `T` and 3 digits
+for a guide; `E001` and `EG07` refused; one series not shared by two kinds). `issue_setup.missing(...)` is a pure function
+returning what is "falta" per kind: the series, each secret name of the issuer (certificate, its password, SOL user,
+SOL password) and the real issuer; /admin shows one read-only row per item, "falta" or "puesto", never a value.
+
+Tests: no series is "falta"; a valid one is accepted and a malformed one refused; a shared series is refused; a
+secret name absent from the store is listed "falta" and its value never appears in the text.
+
+Test: `uv run pytest -q tests/unit/test_exports_issue_setup.py`.
 
 ## Step 4: The attempts and numbers (R-E43) `[worker]`
 
@@ -214,7 +228,9 @@ Tests: an accepted `test` document is saved with `_PRUEBA` in its name; the step
 
 Test: `uv run pytest -q tests/integration/test_exports_issue_test_env.py`.
 
-## Step 14: The adapter over the released library (R-E48) `[inline: secrets and an outbound request]`
+## Step 14: The adapter over the released library (R-E48) `[inline: secrets and an outbound request]` DEFERRED (E-D610)
+
+No tagged `mk-sunat-api` can issue, so there is nothing to pin. Not built in this run.
 
 Files: `src/invoicebot/sunat/mk_issuer.py`, `src/invoicebot/sunat/mk_adapter.py`, `pyproject.toml`, `uv.lock`,
 `.importlinter`, `tests/unit/test_mk_issuer.py`.
@@ -272,3 +288,12 @@ Test: `plan-next --check docs/plan-erp-exports-d.md`.
 ## Finish
 
 `py-code-reviewer` and `py-security-auditor` on the whole diff (Opus), before step 17.
+
+## Gate record
+
+Waived by the owner's GO of 2026-12-09 (E-D610). Not available today, each one a "falta" in the bot, never a blocker:
+
+- L1 to L9: a tagged `mk-sunat-api` release whose `docs/contract-erp.md` covers issuing.
+- O1 to O4: the owner's series, the digital certificate and its password, the SOL user and password.
+- O5: the SOL sample XML in the private samples folder.
+- The test service answers (L5) and the series formats as SUNAT states them.

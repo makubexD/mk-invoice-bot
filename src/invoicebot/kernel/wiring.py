@@ -51,6 +51,7 @@ from invoicebot.pipeline.commands import COMMANDS
 from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
 from invoicebot.store.db import Pool
+from invoicebot.sunat.issue_port import Issuer
 from invoicebot.sunat.port import SunatPort
 
 logger = logging.getLogger(__name__)
@@ -123,6 +124,12 @@ class ModuleDeps:
     choices: tuple[StoredSetting, ...] = ()
     #: How the admin turns a module on or off; None where nothing can restart (R-A32).
     control: ModuleControl | None = None
+    #: The SUNAT doorway for issuing (R-E40); None when the host has no ``issuing`` key or cannot issue.
+    issuer: Issuer | None = None
+    #: What stops issuing while a kind is listed: secret names, ``env: production`` or ``issuer`` (R-E40).
+    issuing_off: tuple[str, ...] = ()
+    #: The names of the issuer's secrets the encrypted store holds, for /admin's read-only rows (E-D610).
+    secrets_held: frozenset[str] = frozenset()
 
 
 #: Builds the receipt users' intake from the enabled modules and the database people (R-U3).

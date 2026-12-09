@@ -77,6 +77,7 @@ from invoicebot.erp_seams import (
     with_bank,
     with_company_mail,
     with_expenses,
+    with_issuer,
     with_sales,
 )
 from invoicebot.extract.fields import Reading, reading_from_json
@@ -777,7 +778,7 @@ def _erp_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> Module
     # Bank's unlocker holds its passwords, read from the store through the HEAVY helper slot.
     unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
     banked = with_bank(with_expenses(bare, seams), seams, unlocker)
-    return with_company_mail(with_sales(banked, seams), seams)
+    return with_issuer(with_company_mail(with_sales(banked, seams), seams), seams, store.names("sunat_"))
 
 
 def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:

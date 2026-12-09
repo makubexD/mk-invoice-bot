@@ -89,9 +89,13 @@ class PercentKind:
 
 @dataclass(frozen=True)
 class TextKind:
-    """A line of text; ``max_chars`` is for one longer than /admin's usual short line."""
+    """A line of text; ``max_chars`` is for one longer than /admin's usual short line.
+
+    ``falta_if_empty``: an empty value is shown as "falta" (a value the owner has yet to type, E-D610).
+    """
 
     max_chars: int | None = None
+    falta_if_empty: bool = False
 
 
 @dataclass(frozen=True)
@@ -167,6 +171,16 @@ class ImageKind:
     stored: Callable[[AsyncConnection[Any]], Awaitable[tuple[str, datetime] | None]]
 
 
+@dataclass(frozen=True)
+class StatusKind:
+    """A row the admin only reads: "puesto" when ``put()`` is true, else "falta", never a value.
+
+    It has no stored setting and no host value, and nothing can change it from /admin.
+    """
+
+    put: Callable[[], bool]
+
+
 type SettingKind = (
     FolderKind
     | SheetKind
@@ -181,6 +195,7 @@ type SettingKind = (
     | AccountKind
     | AnexoKind
     | ImageKind
+    | StatusKind
 )
 
 

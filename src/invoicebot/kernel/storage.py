@@ -17,6 +17,10 @@ from invoicebot.config.models import SHEETS_TAB_MAX_CHARS, SHEETS_TAB_PATTERN
 #: A tab title Sheets accepts, as capture's sheet sink checks it (R-6.2).
 SheetTab = Annotated[str, Field(min_length=1, max_length=SHEETS_TAB_MAX_CHARS, pattern=SHEETS_TAB_PATTERN)]
 
+#: The Drive folder of a month's purchases, under ``Facturas/<YYYY>/<MM>/`` (R-G9).
+#: Mailed files are filed here, so the catalog load never reads it (R-G20, E-D093).
+PURCHASES_FOLDER = "Compras - Pagos"
+
 #: One spreadsheet cell: a number, text, or empty.
 type Cell = str | Decimal | None
 

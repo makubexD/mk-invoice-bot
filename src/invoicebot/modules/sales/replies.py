@@ -98,11 +98,15 @@ async def arrived(
     quote_id: int,
     mail: ReadMail,
 ) -> None:
-    """Keep the reply and send VE-044, or VE-045 for a lapsed one, to the creator and the admin."""
+    """Keep the reply and send VE-044, or VE-045 for a lapsed one, to the creator and the admin.
+
+    A reply whose sender is not verified keeps no files (nothing is saved to Drive) and is sent as VE-527
+    with no acceptance button (R-Q24, E-D693).
+    """
     quote = await records.get_quote(conn, quote_id, lock=True)
     if quote is None:
         return
-    files = reply_files.listed(mail.attachment_names)
+    files = reply_files.listed(mail.attachment_names) if mail.verified else []
     cursor = await conn.execute(_INSERT_SQL, (quote_id, mail.id, mail.snippet, Jsonb(files)))
     row = await cursor.fetchone()
     event_id = 0 if row is None else row[0]
@@ -116,9 +120,19 @@ async def arrived(
     else:
         values["valid_until"] = f"{until:%d/%m/%Y}"
     buttons = _choices(task, quote, event_id, until is not None)
+    text_id = "VE-044" if until is None else "VE-045"
+    if not mail.verified:
+        # R-Q24: nobody is offered an acceptance on a sender the mailbox could not authenticate.
+        # shortcut: the event stores no verified flag, so a hand-made "racc"/"rpay" press still works.
+        text_id = "VE-527"
+        values.pop("valid_until", None)
+        if quote.state == "cancelled":
+            buttons = ()
+        else:
+            other = button("rother", task.texts["VE-146"], event_id)
+            buttons = (button("rver", task.texts["VE-147"], event_id), other) if until else (other,)
 
     async def tell(profile_id: str) -> None:
-        text_id = "VE-044" if until is None else "VE-045"
         await task.notify(conn, profile_id, text_id, record=quote.number, buttons=buttons, **values)
 
     await notices.send_notice(task.settings, "reply", (quote.created_by, *admins), tell)

@@ -78,6 +78,10 @@ class _Passwords:
         assert name == "bank_a", name
         return PASSWORD
 
+    def names(self, _prefix: str) -> tuple[str, ...]:
+        """No ``sunat_*`` secret: the issuer is not built (R-E48)."""
+        return ()
+
 
 @dataclass
 class Bot:

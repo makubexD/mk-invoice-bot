@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import timedelta
 from functools import partial
+from operator import contains
 
 from invoicebot.kernel import guides
 from invoicebot.kernel.access import Roles
@@ -16,9 +17,11 @@ from invoicebot.kernel.live_settings import (
     LiveSection,
     NumberKind,
     Setting,
+    StatusKind,
     TextKind,
     TimeKind,
 )
+from invoicebot.kernel.notices import admins
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     FileSteps,
@@ -34,27 +37,52 @@ from invoicebot.modules.exports import (
     handler,
     ids,
     images,
+    issue_off,
+    issue_setup,
+    issue_task,
     mail_files,
     mail_in,
     reminders,
     screens,
     screens_files,
 )
-from invoicebot.modules.exports.settings import FORWARDERS_MAX_CHARS, ExportsSettings, exports_section
+from invoicebot.modules.exports.settings import (
+    FORWARDERS_MAX_CHARS,
+    SERIES_FIELDS,
+    ExportsSettings,
+    IssuingKind,
+    exports_section,
+)
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
 NAME = ids.NAME
 
 
 _MAIL_FILES_EVERY = timedelta(minutes=1)
+#: The text id of each series setting's name (E-D610).
+_SERIES_LABELS: dict[IssuingKind, str] = {"guide": "EM-556", "invoice": "EM-557", "credit_note": "EM-558"}
+#: The text id of the name of each read-only row: the issuer's secrets and the issuer itself (E-D610).
+_STATUS_LABELS = {
+    "sunat_certificate": "EM-560",
+    "sunat_certificate_password": "EM-561",  # nosec B105 - a secret name mapped to its label id, not a password
+    "sunat_sol_user": "EM-562",
+    "sunat_sol_password": "EM-563",  # nosec B105 - a secret name mapped to its label id, not a password
+    issue_setup.ISSUER: "EM-564",
+}
+#: Only the fake issuer exists until the adapter of plan step 14 (E-D610).
+_REAL_ISSUER = False
 
 
 def _collected_choices(words: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
     return (("admin", words["EM-526"]), (ids.AREA, words["EM-527"]))
 
 
-def _live(erp: ErpConfig, media: Media, slots: SlowSlots) -> LiveSection[ExportsSettings]:
+def _live(
+    erp: ErpConfig, media: Media, slots: SlowSlots, secrets_held: frozenset[str]
+) -> LiveSection[ExportsSettings]:
     time, word = TimeKind(), TextKind()
+    series = TextKind(falta_if_empty=True)
+    put = issue_setup.put_names(secrets_held, _REAL_ISSUER)
     items = (
         Setting("exports.load_hour", EXPORTS, "EM-184", time),
         Setting("exports.guide_gross_kg", EXPORTS, "EM-185", NumberKind(), "EM-036"),
@@ -71,6 +99,14 @@ def _live(erp: ErpConfig, media: Media, slots: SlowSlots) -> LiveSection[Exports
         Setting("exports.header", EXPORTS, "EM-531", images.kind("header", media, slots)),
         Setting("exports.signature", EXPORTS, "EM-532", images.kind("signature", media, slots)),
         Setting("exports.forwarder_emails", EXPORTS, "EM-540", TextKind(FORWARDERS_MAX_CHARS), "EM-541"),
+        *(
+            Setting(f"exports.{SERIES_FIELDS[kind]}", EXPORTS, label, series, "EM-559")
+            for kind, label in _SERIES_LABELS.items()
+        ),
+        *(
+            Setting(f"exports.{name}", EXPORTS, label, StatusKind(partial(contains, put, name)))
+            for name, label in _STATUS_LABELS.items()
+        ),
     )
     follows = catalog_api.ANEXOS_KEY
     return LiveSection(exports_section(erp), ExportsSettings.model_validate, items, follows=follows)
@@ -78,6 +114,9 @@ def _live(erp: ErpConfig, media: Media, slots: SlowSlots) -> LiveSection[Exports
 
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the exports module.
+
+    ``deps.issuer`` is the SUNAT doorway, None when the host builds none (R-E40); ``deps.issuing_off``
+    is told to the admins once.
 
     Raises:
         ModuleOff: Drive or ``sales`` is missing; the others still start.
@@ -91,7 +130,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("Sheets is not wired")
     if deps.media is None:
         raise ModuleOff("the channels' files are not wired")
-    settings = _live(erp, deps.media, deps.slots)
+    settings = _live(erp, deps.media, deps.slots, deps.secrets_held)
+    issuer = deps.issuer
     seams = screens.Seams(
         roles,
         settings,
@@ -104,6 +144,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         deps.company_mail,
         deps.mail_sender,
         deps.company_address,
+        issuer,
     )
     return Module(
         name=NAME,
@@ -122,5 +163,18 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
             PeriodicTask("gate", gate.EVERY, gate.ask),
             PeriodicTask("mail_files", _MAIL_FILES_EVERY, partial(mail_files.run, seams=seams)),
             PeriodicTask("reminders", reminders.EVERY, partial(reminders.run, settings=settings)),
+            PeriodicTask(
+                "issue",
+                issue_task.EVERY,
+                partial(issue_task.run, settings=settings, issuer=issuer, seams=seams),
+            ),
+            *_off_notice(roles, deps.issuing_off),
         ),
     )
+
+
+def _off_notice(roles: Roles, reasons: tuple[str, ...]) -> tuple[PeriodicTask, ...]:
+    if not reasons:
+        return ()
+    notice = issue_off.OffNotice(admins(roles.owner_profile, roles.admin_profiles), reasons)
+    return (PeriodicTask("issue_off", issue_task.EVERY, notice.tell),)

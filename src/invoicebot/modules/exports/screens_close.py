@@ -12,9 +12,11 @@ from invoicebot.modules.exports import documents, packing_data, records, unit
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_card import card, collected
+from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_load import load_day
 from invoicebot.modules.exports.screens_packing import SEALS, change_seals
 from invoicebot.modules.exports.screens_place import workable
+from invoicebot.modules.exports.screens_unit import GUIDE
 from invoicebot.modules.sales import api as sales_api
 
 #: The seals a port inspection replaces.
@@ -46,6 +48,8 @@ async def _seal_of(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg:
     operation_arg, _, column = arg.partition("_")
     if column not in SEALS or (operation := await workable(ctx, operation_arg)) is None:
         return
+    if await waits(ctx, operation, GUIDE):
+        return
     await ctx.set_focus("new_seal", {"operation": operation.id, "column": column})
     await ctx.reply("EM-062", record=operation.number)
 
@@ -57,6 +61,9 @@ async def _new_seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text
     column = str(state.get("column"))
     operation = await workable(ctx, str(state.get("operation", "")))
     if operation is None or column not in SEALS:
+        await ctx.close_focus()
+        return
+    if await waits(ctx, operation, GUIDE):
         await ctx.close_focus()
         return
     noted = await records.get_unit(ctx.conn, operation.id)

@@ -7,7 +7,7 @@ setup that cannot be built leaves the deps as they were, so the module refuses i
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -30,12 +30,15 @@ from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.modules.exports.issue_setup import ISSUER, SECRET_NAMES
+from invoicebot.modules.exports.settings import IssuingConfig
 from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.pipeline.questions import RULE_CAP
 from invoicebot.queue.worker import HEAVY
 from invoicebot.sinks.base import TokenSource
 from invoicebot.states import CANCELLED, DONE
 from invoicebot.store.invoices import set_state
+from invoicebot.sunat.fake_issuer import FakeIssuer
 
 logger = logging.getLogger(__name__)
 
@@ -228,6 +231,33 @@ def with_bank(
         return deps
     folders = deps.folders or GoogleFolders(inputs.http, inputs.tokens(account), account=account)
     return replace(deps, folders=folders, pdf_unlocker=unlocker(section))
+
+
+def with_issuer(deps: ModuleDeps, inputs: SeamInputs, secrets_held: Collection[str]) -> ModuleDeps:
+    """Return ``deps`` with the SUNAT issuer when ``modules.exports`` has an ``issuing`` key (R-E40, R-E45).
+
+    The issuer is built even with no kind listed, so attempts already sent are still asked about. A host
+    without the key builds none. Only the fake issuer exists (E-D610): it is refused with ``env: production``,
+    and ``environment: production`` needs ``env: production``. While a kind is listed, what keeps issuing off
+    is named in ``issuing_off``: the missing secrets by name (never a value), ``env: production``, ``issuer``.
+    """
+    deps = replace(deps, secrets_held=frozenset(secrets_held))  # /admin shows these whatever the key says
+    erp = inputs.erp_or_none()
+    if erp is None or "exports" not in erp.enabled or "issuing" not in erp.modules.get("exports", {}):
+        return deps
+    try:
+        issuing = IssuingConfig.model_validate(erp.modules["exports"]["issuing"] or {})
+    except ValueError:
+        return deps  # the module refuses the bad value itself
+    host_production = inputs.cfg.env == "production"
+    off = (
+        *(name for name in SECRET_NAMES if name not in secrets_held),
+        *(("env: production",) if issuing.environment == "production" and not host_production else ()),
+        *((ISSUER,) if host_production else ()),
+    )
+    if off:
+        return replace(deps, issuing_off=off) if issuing.kinds else deps
+    return replace(deps, issuer=FakeIssuer(issuing.environment))
 
 
 class _NoSignIn:

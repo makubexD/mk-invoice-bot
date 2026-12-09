@@ -83,7 +83,6 @@ then read the notes for the migrations in between: an older image can refuse a n
 (see the notes on migration `0033` and on unknown settings further down). Restoring the database ([§7](#7-restore-a-backup)) is the last resort, not part of a
 rollback.
 
-
 ## 8. Postgres is down
 
 1. `/health` answers 503 `{"db": "down"}`, and the uptime monitor alerts.
@@ -95,12 +94,11 @@ rollback.
 5. Messages Meta retried in the meantime are stored once. Jobs that were running are picked up again after their
    lease expires.
 
-
 ## 24. What to look at when something seems stuck (BR-O06, BR-O07, BR-O08)
 
 Read the log with `podman logs --since 1h "$APP" 2>&1 | grep "<words>"` (`$APP` as in [§1](accounts.md#1-re-authorize-google-and-microsoft)). Lines name the task or job in
-plain words. Periodic and job lines hold only error classes; a daily task's traceback can hold more, so do not paste it
-in public.
+plain words. Periodic task lines hold only error classes. A traceback can hold more (a daily task's, a job's `last_error`,
+a dead outbox row's error, a sales file that cannot be filed), so do not paste a log line or a traceback in public.
 
 - **A daily job did not run** (backup, retention, housekeeping, padrón, digest, token checks, a module's
   `erp_<module>_<task>`). Grep `daily task`. Each run logs `started`, then `finished` with its seconds, or `failed` or
@@ -117,5 +115,15 @@ in public.
 - **A background task keeps dying.** Grep `background task`: `died` or `returned`. The supervisor restarts it every few
   seconds and logs each time; the cause is the traceback above it.
 
-The padrón refresh logs its own download and import failures (`padron refresh failed`) as a warning and does not alert.
+- **Some failures raise no alert; they are log only.** Grep for the words in quotes:
+  - `dead after` (outbox): a message that never left. BR-O01 counts only rows still waiting, so a dead row alerts nobody.
+  - `given up after` and `not routed` (mail watch): a mail the company mailbox could not route. After five checks it is
+    given up for good.
+  - `after-commit job failed` (a module's follow-up, such as filing or a notice, lost after its message was saved).
+  - `daily summary failed` (a person stops getting the daily summary).
+  - `expenses sync:` and `sales evidence:` (Drive or the sheet is unavailable or refused: left for the next run, so a
+    lasting fault repeats every run and BR-O08 never fires).
+    Look for these when something is missing and no alert came.
+- **The padrón** refresh logs its own download and import failures (`padron refresh failed`) as a warning and does not alert.
+
 The backup has its own alert (BR-O04), the disk BR-O02 and a bad config BR-O05.
