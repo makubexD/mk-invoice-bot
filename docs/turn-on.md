@@ -19,7 +19,7 @@ otherwise); this page says what each step needs. Settings are named, never their
 
 | Order | What               | Why here                                                    |
 | ----- | ------------------ | ----------------------------------------------------------- |
-| 1     | Real SUNAT lookups | Without them no supplier can be added by RUC.               |
+| 1     | Real SUNAT lookups | Without them a supplier added by RUC stays "sin verificar". |
 | 2     | `catalog`          | Suppliers, customers and products for everything after it.  |
 | 3     | `bank`             | Statements in place before the first month check of Gastos. |
 | 4     | `expenses`         | The Gastos book; sales and purchases pay into it.           |
@@ -95,7 +95,8 @@ afterwards.
 **[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Catálogo". "Ajustes" → "Empresa" → anexos; "Horarios" →
 "Hora revisión SUNAT".
 
-**First check:** `/catalogo` shows the counts of suppliers, customers, products and doubts. Add one supplier by RUC.
+**First check:** `/catalogo` shows the counts of suppliers, customers, products and doubts. First make one category
+("Categorías" → "Nueva categoría"): with none, the bot says so and does not save a supplier. Then add one supplier by RUC.
 
 ## 3. `bank` (Estados de cuenta)
 

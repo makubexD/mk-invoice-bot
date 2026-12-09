@@ -157,11 +157,8 @@ async def _ask(ctx: CatalogContext, kind: _Kind, record: _Record) -> None:
     """Say what hiding keeps, and ask for it (CA-012)."""
     await ctx.set_focus(_STEP, focus_state(kind.list_screen, record=record.id))
     count = await kind.history(ctx, record.id)
-    history = (
-        ctx.texts[texts_es.PIECES["history_prices"]].format(count=count)
-        if count
-        else ctx.texts[texts_es.PIECES["no_history"]]
-    )
+    piece = {0: "no_history", 1: "history_one_price"}.get(count, "history_prices")
+    history = ctx.texts[texts_es.PIECES[piece]].format(count=count)
     rows = [
         button(ids.button_id(kind.hide_screen, "yes", record.id), ctx.texts[texts_es.HIDE]),
         button(ids.button_id(kind.card, record=record.id), ctx.texts[texts_es.CANCEL]),

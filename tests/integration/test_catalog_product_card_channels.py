@@ -196,7 +196,7 @@ async def test_merge_moves_aliases_and_prices_to_the_kept_product(
         f"cat_product_{seeded.kept}",
     ]
     assert (
-        f'Queda "{KEPT}". El otro nombre pasa a alias y sus 2 precios se suman al historial. ¿Unir?'
+        f'Queda "{KEPT}". El otro nombre pasa a alias y su historial (precios: 2) se suma al de este. ¿Unir?'
         in confirm.text
     )
     assert [b.title for b in confirm.buttons] == ["Unir", "Cancelar"]

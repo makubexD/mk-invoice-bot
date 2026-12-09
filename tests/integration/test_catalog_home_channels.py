@@ -130,7 +130,7 @@ async def test_typed_text_lists_the_hits(chat: CatalogChat, seeded: None) -> Non
     rule_id, text, titles = _only(await chat.send("bebidas"))
 
     assert rule_id == "CA-101"
-    assert text.endswith("Encontré:\n1. Proveedor · Bebidas Ejemplo\n2. Categoría · Bebidas (2 productos)")
+    assert text.endswith("Encontré:\n1. Proveedor · Bebidas Ejemplo\n2. Categoría · Bebidas (productos: 2)")
     assert titles == ["Bebidas Ejemplo", "Bebidas", "Nuevo proveedor", "Volver"]
 
 
