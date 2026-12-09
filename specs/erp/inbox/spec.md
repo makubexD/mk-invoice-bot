@@ -86,6 +86,10 @@ module ships off. Every name, number and address here and in the tests is invent
 - A mail the watcher gave up on after five tries is not listed.
 - An invoice the daily search (R-G20) files does not take its mail off this list; "Ya está visto" does.
 - Mails still on file after 30 days are kept in the database; they are only not shown.
+- A filing that lost its hold (E-D649) ends with no message.
+- An address ignored from an unverified mail looks like any other in the ignored list.
+- A mail held while its address is ignored comes back on the list if the filing fails.
+- Any file named XML that starts with `<` is filed as XML.
 
 ## Not in E7
 
