@@ -1,5 +1,6 @@
 """Integration tests for raising gaps, their alerts and the issue callback (R-11.2, R-11.5, R-11.8)."""
 
+import logging
 import re
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -699,3 +700,24 @@ async def test_a_queued_issue_row_carries_its_own_ref(
         payload = await _create_issue_payload(conn)
 
     assert re.fullmatch(r"[a-p]{32}", payload["ref"])
+
+
+async def test_daily_digest_logs_how_many_alerts_it_queued_and_no_subject(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    ctx = _context(github_enabled=False)
+    async with db_pool.connection() as conn:
+        await _insert_raised_gap(conn, "PARSER_MISS", "parser_miss:issuer-a", "20100000001")
+        await _insert_raised_gap(conn, "PORTAL_MISSING", GAP_FINGERPRINT, "20100000002")
+        await conn.execute(
+            "UPDATE gaps SET raised_at = now() - interval '25 hours' WHERE fingerprint = %s",
+            (GAP_FINGERPRINT,),
+        )
+    caplog.set_level(logging.INFO, logger="invoicebot.pipeline.gaps")
+
+    await daily_digest(db_pool, ctx.profiles, ctx.gaps_cfg)
+    await daily_digest(db_pool, ctx.profiles, ctx.gaps_cfg)
+
+    counts = [(record.__dict__["digests"], record.__dict__["overdue"]) for record in caplog.records]
+    assert counts == [(1, 1), (0, 0)]
+    assert "2010000000" not in str([record.__dict__ for record in caplog.records])

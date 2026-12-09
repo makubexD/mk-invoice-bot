@@ -11,6 +11,7 @@ transport's callback.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
@@ -39,6 +40,8 @@ from invoicebot.store.gaps import (
     unreported_overdue,
     upsert_gap,
 )
+
+logger = logging.getLogger(__name__)
 
 #: The message key and rule id of one gap's owner alert (spec 06 §3).
 RULE_GAP_ADMIN = "GAP_admin"
@@ -144,8 +147,9 @@ async def daily_digest(pool: Pool, profiles: Mapping[str, Profile], gaps_cfg: Ga
     nor an alert is alerted on its own, without a link.
     """
     async with pool.connection() as conn, conn.transaction():
-        await _queue_digest(conn, profiles, gaps_cfg)
-        await _queue_overdue(conn, profiles, gaps_cfg)
+        digests = await _queue_digest(conn, profiles, gaps_cfg)
+        overdue = await _queue_overdue(conn, profiles, gaps_cfg)
+    logger.info("gap_alerts_queued", extra={"digests": digests, "overdue": overdue})
 
 
 async def close_gap(conn: AsyncConnection[Any], gap: GapRow, repo: str) -> None:
@@ -175,27 +179,32 @@ async def close_if_fixed(conn: AsyncConnection[Any], invoice_id: int, kind: str,
         await close_gap(conn, gap, repo)
 
 
-async def _queue_digest(conn: AsyncConnection[Any], profiles: Mapping[str, Profile], gaps_cfg: Gaps) -> None:
-    """Queue one digest per admin listing every due digest gap, then stamp them (R-11.8)."""
+async def _queue_digest(conn: AsyncConnection[Any], profiles: Mapping[str, Profile], gaps_cfg: Gaps) -> int:
+    """Queue one digest per admin listing every due digest gap, then stamp them (R-11.8).
+
+    Return the number of digests queued per admin, 0 or 1.
+    """
     due = await alert_due(conn, gaps_cfg.realert_days, gaps_cfg.digest_kinds)
     if not due:
-        return
+        return 0
     lines = "\n".join(
         GAP_DIGEST_LINE.format(kind_desc=KIND_DESC[gap.kind], subject=gap.subject) for gap in due
     )
     text = MESSAGES[RULE_GAP_DIGEST].format(gap_lines=lines)
     await queue_admin_alert(conn, profiles, RULE_GAP_DIGEST, text)
     await mark_alerted(conn, [gap.fingerprint for gap in due])
+    return 1
 
 
-async def _queue_overdue(conn: AsyncConnection[Any], profiles: Mapping[str, Profile], gaps_cfg: Gaps) -> None:
-    """Queue an alert for each overdue non-digest gap that was never alerted (R-11.11)."""
+async def _queue_overdue(conn: AsyncConnection[Any], profiles: Mapping[str, Profile], gaps_cfg: Gaps) -> int:
+    """Queue an alert for each overdue non-digest gap never alerted; return how many (R-11.11)."""
     overdue = [gap for gap in await unreported_overdue(conn) if gap.kind not in gaps_cfg.digest_kinds]
     if not overdue:
-        return
+        return 0
     for gap in overdue:
         await queue_admin_alert(conn, profiles, RULE_GAP_ADMIN, _gap_admin_text(gap.kind, gap.subject, None))
     await mark_alerted(conn, [gap.fingerprint for gap in overdue])
+    return len(overdue)
 
 
 async def writes_today(pool: Pool, tz: str) -> int:

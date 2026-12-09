@@ -1,5 +1,6 @@
 """Integration tests for the self-alerts on the outbox backlog and the disk (BR-O01, BR-O02)."""
 
+import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -244,7 +245,7 @@ async def _claimed(pool: AsyncConnectionPool[AsyncConnection[Any]], key: str, ag
 
 
 async def test_a_daily_task_not_run_for_over_26_hours_alerts_once(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
 ) -> None:
     """BR-O09: a stale daily key alerts with its name and the hours; a fresh one and a rerun add nothing."""
     cfg = load_config(EXAMPLE)
@@ -253,6 +254,7 @@ async def test_a_daily_task_not_run_for_over_26_hours_alerts_once(
     watch = Watch(
         ("test.daily.old", "test.daily.fresh"), started=-DAILY_STALE_AFTER.total_seconds(), clock=lambda: 0.0
     )
+    caplog.set_level(logging.INFO, logger="invoicebot.ops.selfcheck")
 
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0, watch)
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0, watch)
@@ -260,6 +262,8 @@ async def test_a_daily_task_not_run_for_over_26_hours_alerts_once(
     (text,) = await _alert_texts(db_pool, RULE_DAILY_STALE)
     assert "«test.daily.old»" in text
     assert "26 h" in text
+    (record,) = caplog.records
+    assert (record.__dict__["rule_id"], record.__dict__["task"]) == (RULE_DAILY_STALE, "test.daily.old")
 
 
 async def test_a_daily_task_that_never_ran_alerts_only_after_a_day_of_uptime(
@@ -286,17 +290,20 @@ async def _padron_loaded(pool: AsyncConnectionPool[AsyncConnection[Any]], ago: t
 
 
 async def test_a_padron_loaded_over_9_days_ago_alerts_once(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
 ) -> None:
     """BR-O10: ten days old alerts with the days; a repeat check adds none."""
     cfg = load_config(EXAMPLE)
     await _padron_loaded(db_pool, timedelta(days=10))
+    caplog.set_level(logging.INFO, logger="invoicebot.ops.selfcheck")
 
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
 
     (text,) = await _alert_texts(db_pool, RULE_PADRON_STALE)
     assert "10 días" in text
+    (record,) = caplog.records
+    assert (record.__dict__["rule_id"], record.__dict__["age_days"]) == (RULE_PADRON_STALE, 10)
 
 
 async def test_a_recent_or_never_loaded_padron_does_not_alert(
@@ -309,3 +316,35 @@ async def test_a_recent_or_never_loaded_padron_does_not_alert(
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
 
     assert await _alert_texts(db_pool, RULE_PADRON_STALE) == []
+
+
+async def test_each_queued_self_alert_is_logged_once_with_its_count(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    cfg = _config_with_two_admins()
+    rows = cfg.ops.self_alerts.outbox_backlog.max_rows + 1
+    await _queue_pending(db_pool, rows)
+    caplog.set_level(logging.INFO, logger="invoicebot.ops.selfcheck")
+
+    for _ in range(2):  # the second run is rate limited: nothing queued, nothing logged
+        await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 99.0)
+
+    logged = {record.__dict__["rule_id"]: record.__dict__ for record in caplog.records}
+    assert len(caplog.records) == 2
+    assert logged[RULE_OUTBOX_BACKLOG]["count"] == rows
+    assert logged[RULE_DISK]["disk_pct"] == 99
+    assert "51977777777" not in str([record.__dict__ for record in caplog.records])
+
+
+async def test_a_queued_overdue_jobs_alert_is_logged_with_its_count(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    for _ in range(3):
+        await _queue_job(db_pool, -timedelta(minutes=20))
+    cfg = _config_with_two_admins()
+    caplog.set_level(logging.INFO, logger="invoicebot.ops.selfcheck")
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    logged = [(record.__dict__["rule_id"], record.__dict__["count"]) for record in caplog.records]
+    assert logged == [(RULE_JOBS_OVERDUE, 3)]

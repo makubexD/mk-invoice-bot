@@ -7,13 +7,16 @@ is down is exactly the signal BR-O01 exists to raise. Both alerts share the
 """
 
 import asyncio
+import logging
 import shutil
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
+
+from psycopg import AsyncConnection
 
 from invoicebot.config.models import Profile, SelfAlerts
 from invoicebot.pipeline.outgoing import queue_rate_limited_alert
@@ -21,6 +24,8 @@ from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.store import padron
 from invoicebot.store.db import Pool
 from invoicebot.store.ops_state import not_claimed_since
+
+logger = logging.getLogger(__name__)
 
 #: How often the loop checks the outbox and the disk (S15.2).
 SELFCHECK_SWEEP_S = 300
@@ -114,32 +119,52 @@ async def check(
     too_many = count > backlog.max_rows
     too_old = oldest is not None and oldest > timedelta(minutes=backlog.max_age_min)
     every = timedelta(hours=alerts.realert_hours)
+    # Logged after the commit, so a line never claims an alert that was rolled back.
+    queued: list[dict[str, object]] = []
     async with pool.connection() as conn, conn.transaction():
         if too_many or too_old:
             text = MESSAGES[RULE_OUTBOX_BACKLOG].format(
                 n=count, age=_age_text(oldest) if oldest is not None else "0 min"
             )
-            await queue_rate_limited_alert(
+            if await queue_rate_limited_alert(
                 conn, profiles, RULE_OUTBOX_BACKLOG, every, RULE_OUTBOX_BACKLOG, text
-            )
+            ):
+                queued.append({"rule_id": RULE_OUTBOX_BACKLOG, "count": count})
         if overdue is not None and int(overdue[0]) > 0:
             text = MESSAGES[RULE_JOBS_OVERDUE].format(n=int(overdue[0]), age=_age_text(overdue[1]))
-            await queue_rate_limited_alert(conn, profiles, RULE_JOBS_OVERDUE, every, RULE_JOBS_OVERDUE, text)
+            if await queue_rate_limited_alert(
+                conn, profiles, RULE_JOBS_OVERDUE, every, RULE_JOBS_OVERDUE, text
+            ):
+                queued.append({"rule_id": RULE_JOBS_OVERDUE, "count": int(overdue[0])})
         if pct > alerts.disk_pct:
             text = MESSAGES[RULE_DISK].format(pct=round(pct))
-            await queue_rate_limited_alert(conn, profiles, RULE_DISK, every, RULE_DISK, text)
-        for key in stopped:
-            text = MESSAGES[RULE_DAILY_STALE].format(
-                task=key, hours=int(DAILY_STALE_AFTER.total_seconds() // 3600)
-            )
-            await queue_rate_limited_alert(
-                conn, profiles, f"{RULE_DAILY_STALE}:{key}", every, RULE_DAILY_STALE, text
-            )
-        loaded = await padron.loaded_at(conn)
-        db_now = (await (await conn.execute("SELECT now()")).fetchone() or (None,))[0]
-        if loaded is not None and db_now is not None and db_now - loaded > PADRON_STALE_AFTER:
-            text = MESSAGES[RULE_PADRON_STALE].format(days=(db_now - loaded).days)
-            await queue_rate_limited_alert(conn, profiles, RULE_PADRON_STALE, every, RULE_PADRON_STALE, text)
+            if await queue_rate_limited_alert(conn, profiles, RULE_DISK, every, RULE_DISK, text):
+                queued.append({"rule_id": RULE_DISK, "disk_pct": round(pct)})
+        queued += await _queue_stale_alerts(conn, profiles, every, stopped)
+    for fields in queued:
+        logger.info("selfcheck_alert_queued", extra=fields)
+
+
+async def _queue_stale_alerts(
+    conn: AsyncConnection[Any], profiles: Mapping[str, Profile], every: timedelta, stopped: list[str]
+) -> list[dict[str, object]]:
+    """Queue BR-O09 for each stopped daily task and BR-O10 for an old padron; return their log fields."""
+    queued: list[dict[str, object]] = []
+    for key in stopped:
+        text = MESSAGES[RULE_DAILY_STALE].format(
+            task=key, hours=int(DAILY_STALE_AFTER.total_seconds() // 3600)
+        )
+        if await queue_rate_limited_alert(
+            conn, profiles, f"{RULE_DAILY_STALE}:{key}", every, RULE_DAILY_STALE, text
+        ):
+            queued.append({"rule_id": RULE_DAILY_STALE, "task": key})
+    loaded = await padron.loaded_at(conn)
+    db_now = (await (await conn.execute("SELECT now()")).fetchone() or (None,))[0]
+    if loaded is not None and db_now is not None and db_now - loaded > PADRON_STALE_AFTER:
+        text = MESSAGES[RULE_PADRON_STALE].format(days=(db_now - loaded).days)
+        if await queue_rate_limited_alert(conn, profiles, RULE_PADRON_STALE, every, RULE_PADRON_STALE, text):
+            queued.append({"rule_id": RULE_PADRON_STALE, "age_days": (db_now - loaded).days})
+    return queued
 
 
 async def _daily_stopped(pool: Pool, watch: Watch) -> list[str]:

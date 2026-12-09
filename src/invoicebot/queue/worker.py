@@ -14,6 +14,7 @@ re-claims it once the lease expires.
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -33,6 +34,11 @@ Handler = Callable[[Job], Awaitable[None]]
 #: The single heavy-work slot of this process. Heavy handlers (OCR, LLM calls)
 #: must hold it with ``async with HEAVY:`` so at most one runs at a time.
 HEAVY = asyncio.Semaphore(1)
+
+
+def _context(job: Job) -> dict[str, object]:
+    """The correlation fields of one job's log lines."""
+    return {"job_id": job.id, "step": job.step, "invoice_id": job.invoice_id}
 
 
 class Worker:
@@ -101,9 +107,13 @@ class Worker:
         if handler is None:
             await self._record_failure(job, f"unknown step: {job.step}")
             return
-        logger.info("worker %s: running job %d (%s)", self._worker_id, job.id, job.step)
+        context = _context(job)
+        logger.info("worker %s: running job %d (%s)", self._worker_id, job.id, job.step, extra=context)
+        started = time.perf_counter()
+        succeeded = False
         try:
             await handler(job)
+            succeeded = True
         except asyncio.CancelledError:
             # Keep the lease: the job is re-claimed once it expires (R-1.11).
             raise
@@ -111,8 +121,7 @@ class Worker:
             logger.info(
                 "invoice_moved_on",
                 extra={
-                    "job_id": job.id,
-                    "invoice_id": job.invoice_id,
+                    **context,
                     "expected": moved.expected,
                     "actual": moved.actual,
                 },
@@ -125,18 +134,33 @@ class Worker:
                 job.step,
                 type(exc).__name__,
                 error_where(exc),
+                extra=context,
             )
             await self._record_failure(job, describe_error(exc))
             return
         async with self._pool.connection() as conn:
             if not await complete(conn, job):
-                logger.warning("worker %s: job %d finished after losing its lease", self._worker_id, job.id)
+                logger.warning(
+                    "worker %s: job %d finished after losing its lease",
+                    self._worker_id,
+                    job.id,
+                    extra=context,
+                )
+                return
+        if succeeded:
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            logger.info("job_done", extra={**context, "duration_ms": duration_ms})
 
     async def _record_failure(self, job: Job, error: str) -> None:
         """Record a failed attempt; a lost lease is only logged (R-9.4)."""
         async with self._pool.connection() as conn:
             if not await fail(conn, job, error, on_dead=self._on_dead):
-                logger.warning("worker %s: job %d failed after losing its lease", self._worker_id, job.id)
+                logger.warning(
+                    "worker %s: job %d failed after losing its lease",
+                    self._worker_id,
+                    job.id,
+                    extra=_context(job),
+                )
 
     async def _wait_for_notification(self, conn: AsyncConnection[Any]) -> None:
         """Wait for one ``jobs`` notification, or the idle timeout (R-9.4)."""
