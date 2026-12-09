@@ -512,7 +512,8 @@ The ERP modules sit in front of capture; capture works the same with every modul
    module alone, and only a file wrong as a whole turns every module off.
 
    What was chosen in the chat is a row of `k_settings` (`switch/<module>`, `setup/<path>`) and wins over the file.
-   To go back to the file, delete the row and restart (`PG` as in step 4):
+   To go back to the file, the owner uses **Original** on the module's card or in its **Datos**. If the chat cannot be
+   used, delete the row and restart (`PG` as in step 4):
 
    ```sh
    podman exec "$PG" psql -U invoicebot -d invoicebot -c "DELETE FROM k_settings WHERE key = 'switch/<module>'"
