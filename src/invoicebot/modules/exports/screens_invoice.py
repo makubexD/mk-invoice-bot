@@ -13,11 +13,12 @@ from invoicebot.kernel import export_amounts
 from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import checks, documents, invoice, records, rights
+from invoicebot.modules.exports import checks, documents, invoice, issue_data, records, rights
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
+from invoicebot.modules.exports.screens import FILED, GATHER, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import FILE_STEP, ask_file
+from invoicebot.modules.exports.screens_issue import issue_button
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.exports.screens_send import send_button
 from invoicebot.modules.sales import api as sales_api
@@ -39,6 +40,7 @@ class Proforma:
     name: str
     tax_id: str | None
     address: str | None
+    country: str | None
 
     def wanted(self) -> invoice.Wanted:
         lines = tuple(
@@ -66,7 +68,33 @@ async def agreed_proforma(ctx: ModuleContext, operation: records.Operation) -> P
         name=customer.legal_name or customer.short_name,
         tax_id=customer.tax_id or customer.ruc,
         address=customer.address,
+        country=customer.country,
     )
+
+
+async def _issue_facts(
+    ctx: ModuleContext, seams: Seams, operation: records.Operation
+) -> issue_data.InvoiceFacts:
+    """What the invoice sends: what EM-047 shows, gathered the same way (R-E42)."""
+    proforma, settings = await agreed_proforma(ctx, operation), seams.settings.current
+    return issue_data.InvoiceFacts(
+        customer_name=proforma.name,
+        tax_id=proforma.tax_id,
+        address=proforma.address,
+        country=proforma.country,
+        currency=proforma.currency,
+        total=proforma.total,
+        lines=tuple(
+            issue_data.ProformaLine(line.text, line.quantity, line.unit, line.price)
+            for line in proforma.lines
+        ),
+        incoterm=settings.incoterm,
+        loading_port=settings.loading_port,
+        payment_terms=settings.payment_terms,
+    )
+
+
+GATHER["invoice"] = _issue_facts
 
 
 def _described(proforma: Proforma, position: int) -> str:
@@ -87,7 +115,7 @@ async def _data(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     proforma = await agreed_proforma(ctx, operation)
     settings = seams.settings.current
     lines = [_described(proforma, position) for position in range(len(proforma.lines))]
-    cases = plain(sum((line.quantity for line in proforma.lines), Decimal(0)))
+    cases = sum((line.quantity for line in proforma.lines), Decimal(0))
     text = [
         f"Cliente: {proforma.name}",
         f"Identificación: {proforma.tax_id or '—'}",
@@ -95,10 +123,13 @@ async def _data(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
         f"Moneda: {proforma.currency}",
         *lines[:_SHOWN_LINES],
         f"Total: {money(proforma.total, proforma.currency)} · IGV 0.00",
-        f"Observación: {cases} CAJAS -- {settings.incoterm} {settings.loading_port}",
+        f"Observación: {issue_data.observation(cases, settings.incoterm, settings.loading_port)}",
         f"Forma de pago: {settings.payment_terms}",
     ]
-    upload = (button("kind", ctx.texts["EM-133"], f"{operation.id}_invoice"),)
+    upload = (
+        button("kind", ctx.texts["EM-133"], f"{operation.id}_invoice"),
+        *await issue_button(ctx, seams, operation, "invoice"),
+    )
     await ctx.reply("EM-047", record=operation.number, buttons=upload, invoice="\n".join(text))
     for start in range(_SHOWN_LINES, len(lines), _LINES_PER_MESSAGE):
         rest = "\n".join(lines[start : start + _LINES_PER_MESSAGE])
@@ -318,12 +349,13 @@ async def _totals_stand(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, 
 
 
 @screen("correct")
-async def _correct(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _correct(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Corregir factura": it is done in SOL, then the credit note is sent."""
     if (operation := await workable(ctx, arg)) is None:
         return
     await ctx.set_focus(FILE_STEP, {"operation": operation.id, "kind": _NOTE})
-    await ctx.reply("EM-050", record=operation.number)
+    buttons = await issue_button(ctx, seams, operation, "credit_note")
+    await ctx.reply("EM-050", record=operation.number, buttons=buttons)
 
 
 async def _noted_credit(

@@ -48,6 +48,7 @@ from invoicebot.modules.exports.settings import (
     exports_section,
 )
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
+from invoicebot.sunat.issue_port import Issuer
 
 NAME = ids.NAME
 
@@ -88,8 +89,10 @@ def _live(erp: ErpConfig, media: Media, slots: SlowSlots) -> LiveSection[Exports
     return LiveSection(exports_section(erp), ExportsSettings.model_validate, items, follows=follows)
 
 
-def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None, *, issuer: Issuer | None = None) -> Module:
     """Return the exports module.
+
+    ``issuer`` is the SUNAT doorway; None until the host builds one (R-E40).
 
     Raises:
         ModuleOff: Drive or ``sales`` is missing; the others still start.
@@ -116,6 +119,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         deps.company_mail,
         deps.mail_sender,
         deps.company_address,
+        issuer,
     )
     return Module(
         name=NAME,

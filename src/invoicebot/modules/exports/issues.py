@@ -185,3 +185,10 @@ async def unresolved(conn: Conn, operation_id: int, kind: Kind) -> Issue | None:
         "SELECT * FROM exports_issues WHERE operation_id = %s AND kind = %s AND state = ANY(%s)",
         (operation_id, kind, list(UNRESOLVED)),
     )
+
+
+async def of_operation(conn: Conn, operation_id: int) -> list[Issue]:
+    """Every attempt of the operation, of any kind and state, oldest first (R-E41, R-E42)."""
+    async with conn.cursor(row_factory=class_row(Issue)) as cur:
+        await cur.execute("SELECT * FROM exports_issues WHERE operation_id = %s ORDER BY id", (operation_id,))
+        return await cur.fetchall()
