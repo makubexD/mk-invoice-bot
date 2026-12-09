@@ -108,6 +108,7 @@ FIELDS: Mapping[str, tuple[Field, ...]] = {
     ),
     "purchases": (_DRIVE_ACCOUNT, _OPERATIONS, _MAIL),
     "exports": (_DRIVE_ACCOUNT, _OPERATIONS),
+    "inbox": (_MAIL,),
 }
 
 
