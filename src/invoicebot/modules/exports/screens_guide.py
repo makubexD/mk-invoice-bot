@@ -11,11 +11,12 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.amounts import plain
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import checks, records, unit
+from invoicebot.modules.exports import checks, issue_data, records, unit
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
+from invoicebot.modules.exports.screens import FILED, GATHER, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import show_files
+from invoicebot.modules.exports.screens_issue import issue_button
 from invoicebot.modules.exports.screens_place import refuse_origin, workable
 from invoicebot.modules.exports.screens_unit import facts, note
 from invoicebot.modules.sales import api as sales_api
@@ -73,14 +74,14 @@ async def _carry_on(ctx: ModuleContext, seams: Seams, operation: records.Operati
         await _data(ctx, seams, operation, noted, known)
 
 
-async def _cases(ctx: ModuleContext, operation: records.Operation) -> str:
+async def _cases(ctx: ModuleContext, operation: records.Operation) -> Decimal:
     """The cases of the agreed proforma."""
     sale = await sales_api.sale(ctx.conn, operation.quote_id)
     if sale is None:
         raise RuntimeError("an operation without its quotation")
     version = sale.agreed_version or sale.current_version
     lines = await sales_api.sale_lines(ctx.conn, sale.id, version)
-    return plain(sum((line.quantity for line in lines), Decimal(0)))
+    return sum((line.quantity for line in lines), Decimal(0))
 
 
 async def _data(
@@ -109,7 +110,7 @@ async def _data(
         f"Contenedor: {noted.container}",
         f"Precintos: {seals}",
         f"Peso bruto: {plain(gross)} kg",
-        f"Pallets: {noted.pallets} · Cajas: {await _cases(ctx, operation)}",
+        f"Pallets: {noted.pallets} · Cajas: {plain(await _cases(ctx, operation))}",
         f"Transportista: {noted.carrier_name}, RUC {noted.carrier_ruc}, MTC {known['mtc']}",
         f"Placa: {noted.plate_tractor} (TUC {known['tuc_tractor']})",
         f"Carreta: {noted.plate_trailer} (TUC {known['tuc_trailer']})",
@@ -119,8 +120,39 @@ async def _data(
         button("kind", ctx.texts["EM-155"], f"{operation.id}_guide"),
         button("gross", ctx.texts["EM-126"], operation.id),
         button("sol", ctx.texts["EM-127"], operation.id),
+        *await issue_button(ctx, seams, operation, "guide"),
     )
     await ctx.reply("EM-024", record=operation.number, buttons=buttons, guide="\n".join(lines))
+
+
+async def _issue_facts(
+    ctx: ModuleContext, seams: Seams, operation: records.Operation
+) -> issue_data.GuideFacts:
+    """What the guide sends: what EM-024 shows, gathered the same way (R-E42)."""
+    noted = await records.get_unit(ctx.conn, operation.id)
+    known = await facts(ctx, noted)
+    branch = (
+        await catalog_api.get_branch(ctx.conn, ctx.areas, operation.branch_id)
+        if operation.branch_id is not None
+        else None
+    )
+    kept = {
+        name: None if known[name] is None else str(known[name])
+        for name in ("mtc", "tuc_tractor", "tuc_trailer")
+    }
+    return issue_data.GuideFacts(
+        unit=noted,
+        mtc=kept["mtc"],
+        tuc_tractor=kept["tuc_tractor"],
+        tuc_trailer=kept["tuc_trailer"],
+        origin_address=branch.address if branch else None,
+        origin_annex=branch.anexo_code if branch else None,
+        gross_kg=(noted.gross_kg if noted else None) or Decimal(seams.settings.current.guide_gross_kg),
+        cases=await _cases(ctx, operation),
+    )
+
+
+GATHER["guide"] = _issue_facts
 
 
 @screen("guide")

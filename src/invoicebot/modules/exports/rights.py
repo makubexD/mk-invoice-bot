@@ -12,7 +12,8 @@ from invoicebot.modules.exports import ids
 from invoicebot.modules.exports.settings import CollectedVisibleTo
 
 #: ``work`` is seeing every operation and doing any step that is not named here.
-Action = Literal["work", "confirm", "cancel", "accept", "approve"]
+#: ``issue`` is "Emitir" (R-E36).
+Action = Literal["work", "confirm", "cancel", "accept", "approve", "issue"]
 
 
 def sees_collected(areas: frozenset[str], visible_to: CollectedVisibleTo) -> bool:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.access import Roles
@@ -15,6 +16,7 @@ from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.wiring import MailSenderSlot
 from invoicebot.modules.exports import ids, records
 from invoicebot.modules.exports.settings import ExportsSettings
+from invoicebot.sunat.issue_port import Issuer
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +34,7 @@ class Seams:
     mail: CompanyMail | None = None
     mail_sender: MailSenderSlot | None = None
     company_address: str = ""
+    issuer: Issuer | None = None  # None until the host builds one (R-E40)
 
 
 #: This module's buttons (``emb_<name>[_<arg>]``) and the typed answers its focus steps wait for.
@@ -51,3 +54,8 @@ class Upload:
 #: What takes a filed document, by its kind, and answers in place of the file list.
 type Filed = Callable[[ModuleContext, Seams, records.Operation, Upload], Awaitable[None]]
 FILED: dict[str, Filed] = {}
+
+
+#: What each issued kind sends, as its own screen gathers it for EM-024 and EM-047 (R-E42).
+type Gather = Callable[[ModuleContext, Seams, records.Operation], Awaitable[Any]]
+GATHER: dict[str, Gather] = {}
