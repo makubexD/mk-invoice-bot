@@ -23,7 +23,7 @@ Answered = Literal["accepted", "rejected"]
 UNRESOLVED = ("waiting", "sent", "ticketed", "unclear", "absent", "giving_up")
 # States the task still asks SUNAT about.
 _WATCHED = ("ticketed", "unclear", "absent", "giving_up")
-_GIVING_UP_WATCH = timedelta(hours=24)
+GIVING_UP_WATCH = timedelta(hours=24)
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,7 +173,7 @@ async def due_to_ask(conn: Conn, every: timedelta) -> list[Issue]:
                 ORDER BY id FOR UPDATE SKIP LOCKED)
             RETURNING *
             """,
-            (list(_WATCHED), _GIVING_UP_WATCH, every),
+            (list(_WATCHED), GIVING_UP_WATCH, every),
         )
         return await cur.fetchall()
 
