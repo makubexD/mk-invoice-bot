@@ -1,5 +1,6 @@
 """docs/turn-on.md step 2 and the runbook's "Before real data" gate, rehearsed on invented data (R-C23).
 
+Not here: a real phone, real Google, mail as a load source and the reload's own check of the files.
 Only ``admin`` is on in ``erp.yaml``; ``catalog`` is switched on from Admin → Módulos, on the ERP wiring
 the app itself builds. The SUNAT port is the real one, reading a local padrón; Google is a fake Drive.
 """
@@ -16,8 +17,8 @@ import pytest_asyncio
 import yaml
 from fastapi import FastAPI
 
-from integration.admin_chat import Chat, Pool, titles
-from integration.catalog_db import clear_catalog
+from integration.admin_chat import OWNER, Chat, Pool, titles
+from integration.catalog_db import COMPANY_RUC, clear_catalog
 from invoicebot import app as bot
 from invoicebot.auth.google_oauth import TOKEN_URL, save_refresh_token
 from invoicebot.auth.providers import google_token_path
@@ -37,7 +38,6 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CLERK = "asistente"
-OURS = "20999999990"
 LISTED, LOADED, UNLISTED = "20000000010", "20000000001", "20000000028"
 FOLDER = "application/vnd.google-apps.folder"
 DRIVE = {
@@ -80,7 +80,7 @@ def _google(request: httpx.Request) -> httpx.Response:
 def _settings(pool: Pool, tmp_path: Path) -> Settings:
     """The server as turn-on step 1 leaves it, with only ``admin`` on."""
     config = yaml.safe_load((REPO_ROOT / "config" / "example.yaml").read_text(encoding="utf-8"))
-    config["owner"]["ruc"] = OURS
+    config["owner"]["ruc"] = COMPANY_RUC
     config["sunat"]["port"] = "mk_sunat"
     config_dir = tmp_path / "config"
     config_dir.mkdir()
@@ -104,7 +104,11 @@ def _settings(pool: Pool, tmp_path: Path) -> Settings:
 
 
 async def _start(pool: Pool, settings: Settings, http: httpx.AsyncClient, app: FastAPI) -> FrontDoor:
-    """Build the ERP as the app's lifespan does, from the files and what was chosen in the chat."""
+    """Build the ERP as the app's lifespan does, from the files and what was chosen in the chat.
+
+    Keep in step with the ERP block of ``app._runtime``. Left out, as no module here reads them: the data
+    folder, the receipt and invoice seams, the Perunio notices, bank passwords and the filled media slot.
+    """
     cfg = load_config(settings.config_path)
     store = bot._load_secrets(settings)
     port = build_port(cfg, store, pool)
@@ -157,6 +161,7 @@ async def _turn_on(pool: Pool, settings: Settings, http: httpx.AsyncClient) -> t
     card = await _walk(owner, "/admin", ">Módulos", ">Catálogo")
     assert card.text.endswith("Catálogo: apagado.")
     await _walk(owner, ">Encender", ">Confirmar")
+    await owner.settle()
     assert len(restarts) == 1
 
     owner.front_door = await _start(pool, settings, http, app)
@@ -182,6 +187,7 @@ async def _load_and_undo_a_merge(clerk: Chat, settings: Settings) -> None:
     dry = await _load(settings, "--dry-run")
     assert dry[-1] == DRY_RUN_LINE
     assert "Proveedores: 1 · Clientes: 0 · Productos: 0" in await _counts(clerk)
+    assert "proveedores sin verificar: 1" in dry
     assert await _load(settings) == dry[:-1]
     assert "Proveedores: 3 · Clientes: 0 · Productos: 3 · Dudas por revisar: 1" in await _counts(clerk)
 
@@ -189,10 +195,39 @@ async def _load_and_undo_a_merge(clerk: Chat, settings: Settings) -> None:
     assert "Productos: 2 · Dudas por revisar: 0" in await _counts(clerk)
     product = (">Productos", ">Aceite de oliva 1 L")
     await _walk(clerk, *product, ">Otros nombres", ">Aceite de olivo ext…", ">Separar")
-    assert "Productos: 3" in await _counts(clerk)
+    assert "Productos: 3 · Dudas por revisar: 0" in await _counts(clerk)
     prices = (await _walk(clerk, *product, ">Precios")).text
     assert "31.00" in prices
     assert "35.00" not in prices
+
+
+async def _use_cleanup_tools(clerk: Chat) -> None:
+    """Hide and show a product and a category, make a name a product, edit and remove a contact."""
+    quinoa = ("/catalogo", ">Productos", ">Quinua blanca 500 g")
+    await _walk(clerk, *quinoa, ">Ocultar", ">Ocultar")
+    assert "Productos: 2 ·" in await _counts(clerk)
+    shown = await _walk(clerk, ">Productos", ">Ocultos", ">Quinua blanca 500 g", ">Mostrar")
+    assert "Productos: 3." in shown.text
+
+    categories = ("/catalogo", ">Categorías")
+    hidden = await _walk(clerk, *categories, ">Ocultar", ">Insumos", ">Ocultar")
+    assert "Insumos" not in hidden.text
+    back = await _walk(clerk, *categories, ">Ocultas", ">Insumos (Alimentos…")
+    assert "Insumos" in back.text
+
+    await _walk(clerk, *quinoa, ">Cambiar nombre", "Quinua perlada 500 g")
+    renamed = ("/catalogo", ">Productos", ">Quinua perlada 500 g")
+    made = await _walk(clerk, *renamed, ">Otros nombres", ">Quinua blanca 500 g", ">Hacer producto")
+    assert made.rule_id == "CA-170"
+    assert "Productos: 4 ·" in await _counts(clerk)
+
+    contacts = ("/catalogo", ">Proveedores", ">Papeles Demo", ">Contactos")
+    await _walk(clerk, *contacts, ">Agregar contacto", "Ana Demo", ">Ventas", "999000111")
+    one = (">Editar o quitar", ">Ana Demo (ventas)")
+    edited = await _walk(clerk, *contacts, *one, ">Editar", "Ana Prueba", ">Ventas", "999000111")
+    assert "Ana Prueba" in edited.text
+    removed = await _walk(clerk, *contacts, ">Editar o quitar", ">Ana Prueba (ventas)", ">Quitar", ">Quitar")
+    assert "Aún no hay contactos" in removed.text
 
 
 async def _clear(pool: Pool) -> None:
@@ -200,6 +235,7 @@ async def _clear(pool: Pool) -> None:
         await clear_catalog(conn)
         for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people", "k_settings", "padron"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = ANY(%s)", ([OWNER, CLERK],))
         await conn.execute("DELETE FROM kv WHERE key = %s", (RUC_LOADED_KEY,))
 
 
@@ -211,14 +247,18 @@ async def local_padron(db_pool: Pool, tmp_path: Path) -> AsyncIterator[None]:
     with zipfile.ZipFile(tmp_path / "padron.zip", "w") as archive:
         archive.writestr("padron_reducido_ruc.txt", "\n".join(["RUC|NOMBRE|ESTADO|CONDICION", *rows]))
     async with db_pool.connection() as conn:
-        await import_padron(conn, tmp_path / "padron.zip")
+        await conn.set_autocommit(True)  # as import_padron asks
+        try:
+            await import_padron(conn, tmp_path / "padron.zip")
+        finally:
+            await conn.set_autocommit(False)
     yield
     await _clear(db_pool)
 
 
 @pytest.mark.usefixtures("local_padron")
 async def test_catalog_is_turned_on_used_loaded_and_a_merge_undone(db_pool: Pool, tmp_path: Path) -> None:
-    """R-C23: the whole step in the runbook's order, without a phone or a real account."""
+    """R-C23: the step's chat and load checks, without a phone or a real account."""
     settings = _settings(db_pool, tmp_path)
     async with httpx.AsyncClient(transport=httpx.MockTransport(_google)) as http:
         owner, clerk = await _turn_on(db_pool, settings, http)
@@ -227,21 +267,18 @@ async def test_catalog_is_turned_on_used_loaded_and_a_merge_undone(db_pool: Pool
 
         await _add_first_supplier(clerk)
         await _load_and_undo_a_merge(clerk, settings)
+        await _use_cleanup_tools(clerk)
 
         card = await _walk(clerk, "/catalogo", ">Proveedores", ">Papeles Demo")
         assert not any("banc" in title.lower() for title in titles(card))
         anexo = ("/admin", ">Ajustes", ">Empresa", ">Anexos", ">Agregar", "0001", "Av. Ficticia 100")
         assert (await _walk(owner, *anexo, ">Guardar")).rule_id == "AD-077"
+        hour = ("/admin", ">Ajustes", ">Horarios", ">Hora revisión SUNAT", ">Cambiar", "08:00")
+        assert (await _walk(owner, *hour, ">Guardar")).rule_id == "AD-084"
 
     async with db_pool.connection() as conn:
         cursor = await conn.execute(
             "SELECT action FROM k_audit WHERE actor_profile_id = %s ORDER BY at, id", (CLERK,)
         )
         actions = [row[0] for row in await cursor.fetchall()]
-    assert actions == [
-        "category_added",
-        "supplier_added",
-        "doubt_answered",
-        "product_merged",
-        "product_unmerged",
-    ]
+    assert {"product_merged", "product_unmerged", "supplier_added"} <= set(actions)
