@@ -1,8 +1,10 @@
 """Integration tests for the reset operation, dry run and apply (D229)."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -363,6 +365,45 @@ async def test_background_unexpected_error_queues_unavailable(asker_pool: Pool, 
     background.start(ASKER)
     await background.wait()
     assert await _replies(asker_pool) == [RESET_UNAVAILABLE]
+
+
+class _LeakyDrive:
+    """A drive whose unexpected error text carries a phone number."""
+
+    async def delete(self, path: str) -> None:
+        """Raise an error outside the drive's own."""
+        raise RuntimeError("sin acceso para +51999888777")
+
+
+async def test_background_unexpected_error_logs_no_error_text(
+    asker_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-9.12: the log line for a failed reset names the error class, not its text."""
+    await _seed(asker_pool)
+    background = _background(asker_pool, tmp_path, _LeakyDrive())
+    with caplog.at_level(logging.ERROR, logger="invoicebot.ops.reset"):
+        background.start(ASKER)
+        await background.wait()
+    assert "RuntimeError" in caplog.text
+    assert "+51999888777" not in caplog.text
+
+
+async def test_background_answer_that_cannot_be_queued_logs_no_error_text(
+    asker_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-9.12: the log line for an answer that failed to queue names the error class, not its text."""
+
+    async def leaky_queue(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("sin cola para +51999888777")
+
+    await _seed(asker_pool)
+    background = BackgroundReset(asker_pool, tmp_path, None, leaky_queue)
+    with caplog.at_level(logging.ERROR, logger="invoicebot.ops.reset"):
+        background.start(ASKER)
+        await background.wait()
+        await asyncio.sleep(0)
+    assert "RuntimeError" in caplog.text
+    assert "+51999888777" not in caplog.text
 
 
 async def test_background_preview_counts_the_invoices(asker_pool: Pool, tmp_path: Path) -> None:

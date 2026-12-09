@@ -683,13 +683,20 @@ async def test_a_job_whose_batch_is_sent_gets_neither_alert(
     assert outbox == []
 
 
-@pytest.mark.parametrize("error", [RuntimeError("bad +51999888777"), ValueError("bad +51999888777")])
+@pytest.mark.parametrize(
+    ("error", "level"),
+    [
+        (RuntimeError("bad +51999888777"), logging.ERROR),
+        (ValueError("bad +51999888777"), logging.WARNING),
+    ],
+)
 async def test_a_receipt_error_logs_its_class_and_not_its_text(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     caplog: pytest.LogCaptureFixture,
     error: Exception,
+    level: int,
 ) -> None:
-    """R-7.14: a failing or skipped receipt is logged by file name and error class, not error text."""
+    """R-7.14: a failing (ERROR) or skipped (WARNING) receipt logs its file name and error class only."""
     name = f"{uuid4().hex}.json"
     drive = _drive(name, b"{}")
 
@@ -702,5 +709,6 @@ async def test_a_receipt_error_logs_its_class_and_not_its_text(
 
     assert name in caplog.text
     assert type(error).__name__ in caplog.text
+    assert [r.levelno for r in caplog.records if name in r.getMessage()] == [level]
     assert "+51999888777" not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)

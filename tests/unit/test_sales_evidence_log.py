@@ -40,6 +40,7 @@ async def test_an_unfilable_receipt_logs_its_class_and_not_its_text(
         await evidence.file_waiting(_Files(), Path("/nonexistent"))  # type: ignore[arg-type]
 
     assert f"receipt 7 cannot be filed: {type(error).__name__}" in caplog.text
+    assert [r.levelno for r in caplog.records if "cannot be filed" in r.getMessage()] == [logging.ERROR]
     assert "+51999888777" not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
 

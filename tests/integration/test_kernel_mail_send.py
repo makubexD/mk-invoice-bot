@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
@@ -226,6 +227,7 @@ async def test_an_unexpected_error_is_retried_later(rig: Rig, caplog: pytest.Log
     assert (await rig.states(), rig.mail.sent) == (["sending"], [])
     logged = [r for r in caplog.records if r.name == "invoicebot.kernel.mail_send"]
     assert [r.exc_info for r in logged] == [None]
+    assert [r.levelno for r in logged] == [logging.ERROR]
     assert "RuntimeError" in caplog.text
     assert "+51999888777" not in caplog.text
     await rig.sweep()
@@ -431,5 +433,6 @@ async def test_a_failed_look_up_logs_its_class_and_not_its_text(
         await rig.sweep()
 
     assert "could not be looked up: RuntimeError" in caplog.text
+    assert [r.levelno for r in caplog.records if "looked up" in r.getMessage()] == [logging.WARNING]
     assert "+51999888777" not in caplog.text
     assert all(r.exc_info is None for r in caplog.records if r.name == "invoicebot.kernel.mail_send")

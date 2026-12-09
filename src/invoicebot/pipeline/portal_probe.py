@@ -32,6 +32,7 @@ from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome, ProbeReport
 from invoicebot.fetchers.portal_draft import draft_portal
 from invoicebot.fetchers.portal_probe import Probe
 from invoicebot.gaps.kinds import portal_gap_fingerprint
+from invoicebot.logging import error_where
 from invoicebot.net.taught_url import without_session
 from invoicebot.pipeline.fetch import fetch_invoice, run_after_delay
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
@@ -136,8 +137,13 @@ def make_portal_probe_handler(deps: ProbeDeps) -> Handler:
         try:
             await _run(deps, job, queued)
         # The probe is a side job: whatever breaks it ends the probe, never the invoice (D193, BR-S03).
-        except Exception:
-            logger.exception("portal probe failed", extra={"invoice_id": job.invoice_id})
+        except Exception as err:
+            logger.error(
+                "portal probe failed: %s at %s",
+                type(err).__name__,
+                error_where(err),
+                extra={"invoice_id": job.invoice_id},
+            )
             await _end_technical(deps, queued, job.invoice_id, tell_admins=True)
 
     return handle

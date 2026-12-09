@@ -276,5 +276,6 @@ async def test_a_raising_handler_logs_its_class_and_not_its_text(
 
     assert "+51999888777" in last_error
     assert "raised RuntimeError" in caplog.text
+    assert [r.levelno for r in caplog.records if "raised" in r.getMessage()] == [logging.WARNING]
     assert "+51999888777" not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)

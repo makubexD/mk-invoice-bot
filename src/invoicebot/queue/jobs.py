@@ -19,6 +19,7 @@ from typing import Any, cast
 
 from psycopg import AsyncConnection
 
+from invoicebot.logging import error_where
 from invoicebot.queue.retry import backoff_minutes
 from invoicebot.states import SETTLED
 
@@ -76,8 +77,13 @@ async def _notify_parked(conn: AsyncConnection[Any], on_dead: OnDead, invoice_id
     try:
         async with conn.transaction():
             await on_dead(conn, invoice_id, step, CRASH_LOOP_ERROR)
-    except Exception:  # the queue's boundary: no notice failure may stop it
-        logger.exception("job for invoice %d parked without its BR-S03 notice", invoice_id)
+    except Exception as err:  # the queue's boundary: no notice failure may stop it
+        logger.error(
+            "job for invoice %d parked without its BR-S03 notice: %s at %s",
+            invoice_id,
+            type(err).__name__,
+            error_where(err),
+        )
 
 
 async def db_now_plus(
