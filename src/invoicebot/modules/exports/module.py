@@ -64,9 +64,9 @@ _SERIES_LABELS: dict[IssuingKind, str] = {"guide": "EM-556", "invoice": "EM-557"
 #: The text id of the name of each read-only row: the issuer's secrets and the issuer itself (E-D610).
 _STATUS_LABELS = {
     "sunat_certificate": "EM-560",
-    "sunat_certificate_password": "EM-561",
+    "sunat_certificate_password": "EM-561",  # nosec B105 - a secret name mapped to its label id, not a password
     "sunat_sol_user": "EM-562",
-    "sunat_sol_password": "EM-563",
+    "sunat_sol_password": "EM-563",  # nosec B105 - a secret name mapped to its label id, not a password
     issue_setup.ISSUER: "EM-564",
 }
 #: Only the fake issuer exists until the adapter of plan step 14 (E-D610).
