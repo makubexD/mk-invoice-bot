@@ -9,12 +9,12 @@ import os
 import time
 from pathlib import Path
 
-from invoicebot.kernel.storage import Folders, StorageUnavailable
+from invoicebot.kernel.storage import PURCHASES_FOLDER, Folders, StorageUnavailable
 from invoicebot.modules.expenses import changes, expenses, names
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, StagedFile, Tx
 
 #: The expenses folder of a month, under ``<YYYY>/<MM>``.
-MONTH_FOLDER = "Compras - Pagos"
+MONTH_FOLDER = PURCHASES_FOLDER
 
 #: The subfolder each document kind goes into; ``invoice`` and ``other`` sit in the expense folder itself.
 SUBFOLDERS = {"payment_proof": "Comprobantes", "quote": "Cotizaciones", "guia": "Guias"}

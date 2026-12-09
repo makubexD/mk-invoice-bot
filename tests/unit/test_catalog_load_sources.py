@@ -12,11 +12,13 @@ from invoicebot.catalog_load.drive import FOLDER_MIME, DriveReader
 from invoicebot.catalog_load.sources import (
     FOLDER_NOT_FOUND,
     GOOGLE_SHEET_MIME,
+    SKIPPED_FOLDER,
     UNREAD_FORMAT,
     _csv_table,
     drive_files,
 )
 from invoicebot.catalog_load.xlsx import MAX_COLUMNS, TooBig
+from invoicebot.kernel.storage import PURCHASES_FOLDER
 from invoicebot.modules.catalog.load import LoadFile
 from invoicebot.modules.catalog.settings import LoadSource
 from invoicebot.sinks.google_api import GoogleError
@@ -213,6 +215,38 @@ async def test_a_missing_folder_is_one_problem() -> None:
     (loaded,) = await drive.files(XML_SOURCE)
 
     assert (loaded.source, loaded.problem, loaded.rows) == ("facturas", FOLDER_NOT_FOUND, ())
+
+
+async def test_the_purchases_folder_is_not_read_and_is_named_once() -> None:
+    """R-G20, E-D093: mailed files filed under Compras - Pagos are not read, a sibling folder is, one note."""
+    tree = _facturas(
+        _file("file-id-0001", "a.xml"),
+        _folder("folder-pagos-01", PURCHASES_FOLDER),
+        _folder("folder-pagos-02", PURCHASES_FOLDER),
+        _folder("folder-otra-01", "Otra"),
+    )
+    tree["folder-pagos-01"] = [_file("file-id-0002", "forged.xml")]
+    tree["folder-pagos-02"] = [_file("file-id-0004", "forged2.xml")]
+    tree["folder-otra-01"] = [_file("file-id-0003", "b.xml")]
+    contents = dict.fromkeys(("file-id-0001", "file-id-0002", "file-id-0003", "file-id-0004"), INVOICE)
+
+    loaded = await _Drive(tree, contents).files(XML_SOURCE)
+
+    assert sorted(file.file_ref for file in loaded if file.problem is None) == [
+        "file-id-0001",
+        "file-id-0003",
+    ]
+    assert [file.problem for file in loaded if file.problem] == [SKIPPED_FOLDER]
+    assert SKIPPED_FOLDER == "se omitió Compras - Pagos"
+
+
+async def test_no_purchases_folder_means_no_note() -> None:
+    """R-G20: a tree without Compras - Pagos adds no skip note."""
+    loaded = await _Drive(_facturas(_file("file-id-0001", "a.xml")), {"file-id-0001": INVOICE}).files(
+        XML_SOURCE
+    )
+
+    assert [file.problem for file in loaded] == [None]
 
 
 async def test_a_file_that_raises_gives_its_problem_and_the_next_is_read() -> None:

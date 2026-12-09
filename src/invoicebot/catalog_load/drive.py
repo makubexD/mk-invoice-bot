@@ -145,13 +145,25 @@ class DriveReader:
             current = folders[0].id
         return current
 
-    async def walk(self, folder_id: str, *, depth: int = 1) -> AsyncIterator[DriveEntry]:
-        """Yield the files under the folder, depth first and by name, down to ``MAX_DEPTH`` levels."""
+    async def walk(
+        self,
+        folder_id: str,
+        *,
+        skip: frozenset[str] = frozenset(),
+        on_skip: Callable[[DriveEntry], None] = lambda _entry: None,
+        depth: int = 1,
+    ) -> AsyncIterator[DriveEntry]:
+        """Yield the files under the folder, depth first and by name, down to ``MAX_DEPTH`` levels.
+
+        A folder named in ``skip`` is not entered; ``on_skip`` is told about it.
+        """
         for entry in sorted(await self.children(folder_id), key=lambda found: found.name):
             if not entry.is_folder:
                 yield entry
+            elif entry.name in skip:
+                on_skip(entry)
             elif depth < MAX_DEPTH:
-                async for inner in self.walk(entry.id, depth=depth + 1):
+                async for inner in self.walk(entry.id, skip=skip, on_skip=on_skip, depth=depth + 1):
                     yield inner
 
     async def download(self, file_id: str, max_bytes: int) -> bytes:

@@ -22,12 +22,15 @@ from invoicebot.catalog_load.sheet_rows import MissingColumns, sheet_rows
 from invoicebot.catalog_load.xlsx import MAX_COLUMNS, MAX_ROWS, TooBig, first_sheet
 from invoicebot.catalog_load.xml_files import XML_SUFFIX, ZIP_SUFFIX, xml_files
 from invoicebot.extract.ubl import MAX_XML_BYTES
+from invoicebot.kernel.storage import PURCHASES_FOLDER
 from invoicebot.modules.catalog.api import LoadFile, LoadSource
 from invoicebot.sinks.google_api import GoogleError
 from invoicebot.sinks.xlsx_patch import TemplateError
 
 GOOGLE_SHEET_MIME: Final = "application/vnd.google-apps.spreadsheet"
 FOLDER_NOT_FOUND: Final = "carpeta no encontrada"
+#: Mailed invoices are filed under this folder by Gastos; their sender was never checked (R-G20).
+SKIPPED_FOLDER: Final = f"se omitió {PURCHASES_FOLDER}"
 UNREAD_FORMAT: Final = "formato no leído"
 NOT_A_PRICE_SHEET: Final = "no es una hoja de precios"
 _PDF_MIME: Final = "application/pdf"
@@ -49,13 +52,16 @@ async def drive_files(
         GoogleError: Drive refused a listing, e.g. a 403 on the root.
         ValueError: ``root_id`` is not a Drive id.
     """
+    skipped: list[DriveEntry] = []
     for source in sources:
         folder_id = await reader.resolve(root_id, source.path.split("/"))
         if folder_id is None:
             yield LoadFile(source.name, source.path, source.path, (), problem=FOLDER_NOT_FOUND)
             continue
-        async for entry in reader.walk(folder_id):
+        async for entry in reader.walk(folder_id, skip=frozenset({PURCHASES_FOLDER}), on_skip=skipped.append):
             yield await _read(reader, source, entry)
+    if skipped:
+        yield LoadFile("drive", skipped[0].id, "carpeta", (), problem=SKIPPED_FOLDER)
 
 
 async def _read(reader: DriveReader, source: LoadSource, entry: DriveEntry) -> LoadFile:
