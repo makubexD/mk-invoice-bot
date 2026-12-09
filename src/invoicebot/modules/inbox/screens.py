@@ -152,9 +152,12 @@ async def _ignore(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     await listing(ctx)
 
 
-async def _ignored(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+async def _ignored(ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
     page = max(number(arg), 0)
     rows, total = await records.ignored(ctx.conn, page * PAGE, PAGE)
+    if not rows and page > 0:
+        await _ignored(ctx, msg, "0")
+        return
     back = button("list", ctx.texts[texts_es.BACK], 0)
     if not rows:
         await reply(ctx, "BZ-043", [back])

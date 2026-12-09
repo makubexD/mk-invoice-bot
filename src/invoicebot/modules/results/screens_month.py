@@ -20,6 +20,8 @@ from invoicebot.modules.sales import api as sales_api
 
 #: The oldest year a button may ask for; the system holds nothing before it.
 _FIRST_YEAR = 2000
+#: The year after a month's is still a date, as the next-month bound of its loads needs.
+_LAST_YEAR = date.max.year - 1
 
 
 @dataclass(frozen=True)
@@ -34,7 +36,7 @@ def _asked(ctx: ModuleContext, arg: str) -> date:
     """The first day of the month in ``YYYYMM``; this month for anything else."""
     if len(arg) == 6 and arg.isdecimal():
         year, month = int(arg[:4]), int(arg[4:])
-        if year >= _FIRST_YEAR and 1 <= month <= 12:
+        if _FIRST_YEAR <= year <= _LAST_YEAR and 1 <= month <= 12:
             return date(year, month, 1)
     return _today(ctx).replace(day=1)
 

@@ -1,0 +1,73 @@
+"""R-G33, D14: a statement's text that is empty, huge, malformed or in another language is never filed."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+from invoicebot.modules.bank.settings import BankAccount
+from invoicebot.modules.bank.statement import Matched, NotOneMonth, NotStatement, match
+
+PEN = BankAccount.model_validate(
+    {
+        "code": "BA-PEN",
+        "name": "Banco A",
+        "currency": "PEN",
+        "last4": "1234",
+        "bank_folder": "Banco A",
+        "currency_folder": "Soles",
+        "format": "range",
+        "first_month": "2026-01",
+        "sheet_code": "BA",
+    }
+)
+HEAD = "Cuenta 1234\nMoneda SOLES\n"
+NOVEMBER = "Periodo del 01/11/2026 al 30/11/2026\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        " \n\t\n  ",
+        "x\n" * 200_000 + "Cuenta 1234",
+        "Account 1234\nCurrency SOLES\nPeriod 01/11/2026 to 30/11/2026",
+        "Cuenta ١٢٣٤\nMoneda SOLES\nPeriodo del 01/11/2026 al 30/11/2026",
+    ],
+    ids=["empty", "blank", "huge-without-header", "english", "arabic-digits"],
+)
+def test_match_text_with_no_readable_statement_is_not_a_statement(text: str) -> None:
+    """R-G33, D13: none of these reads as a statement of an active account, and none raises."""
+    assert match(text, [PEN]) == NotStatement()
+
+
+@pytest.mark.parametrize(
+    "period",
+    [
+        "Periodo del 31/02/2026 al 30/11/2026",
+        "Periodo del 30/11/2026 al 01/11/2026",
+        "Periodo del 01/11/2026 al 31/12/2026",
+        "Periodo del 02/11/2026 al 30/11/2026",
+    ],
+    ids=["impossible-date", "reversed", "two-months", "late-start"],
+)
+def test_match_a_malformed_range_is_not_one_month(period: str) -> None:
+    """R-G33: a range that is not exactly one calendar month is BA-007's NotOneMonth, never a month."""
+    assert isinstance(match(f"{HEAD}{period}", [PEN]), NotOneMonth)
+
+
+def test_match_a_nul_character_in_the_header_does_not_hide_the_statement() -> None:
+    """R-G33: a stray NUL in the text layer (PDF extractors emit them) leaves the month readable."""
+    found = match(f"Cuenta \x00 1234\nMoneda SOLES\n{NOVEMBER}", [PEN])
+
+    assert isinstance(found, Matched)
+    assert (found.year, found.month) == (2026, 11)
+
+
+def test_match_an_amount_with_more_digits_than_the_column_holds_is_unread_not_cut() -> None:
+    """R-G33: a 40-digit amount must not come back as its last digits; the total stays unread."""
+    found = match(f"{HEAD}{NOVEMBER}Total abonos {'9' * 40}.00\nTotal cargos 5.00", [PEN])
+
+    assert isinstance(found, Matched)
+    assert (found.total_in, found.total_out) == (None, Decimal("5.00"))
