@@ -50,10 +50,12 @@ def _is_on(choice: bool | None, control: ModuleControl) -> bool | None:
 
 
 async def _credits_text(ctx: ModuleContext, control: ModuleControl, facts: SunatFacts) -> str:
-    """The credits left and, at or under the notice level, the warning; empty without Perunio (R-S13)."""
+    """The credits left and, at or under the notice level, the warning; empty without the key (R-A37)."""
+    if not facts.paid:
+        return ""
     left = await control.perunio_credits(ctx.conn)
     if left is None:
-        return "\n" + ctx.texts[texts.CREDITS_NONE] if facts.paid else ""
+        return "\n" + ctx.texts[texts.CREDITS_NONE]
     lines = [ctx.texts[texts.CREDITS_LEFT].format(credits=left)]
     if left <= facts.low_credits:
         lines.append(ctx.texts[texts.CREDITS_LOW].format(threshold=facts.low_credits))

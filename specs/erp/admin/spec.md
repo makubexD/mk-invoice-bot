@@ -311,7 +311,7 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-670 | No puedo volver a lo del servidor: ahí un flujo usa Perunio y falta su clave. SUNAT sigue como está. |
 | AD-671 | Créditos de Perunio: {credits}. |
 | AD-672 | Créditos de Perunio: aún no se leyó ninguno; se leen con cada descarga. |
-| AD-673 | ⚠ Quedan pocos créditos (el aviso salta con {threshold} o menos). |
+| AD-673 | ⚠️ Quedan pocos créditos (el aviso salta con {threshold} o menos). |
 | AD-174 | Módulos                                                                                                                                                                            |
 | AD-175 | encendido                                                                                                                                                                          |
 | AD-176 | apagado                                                                                                                                                                            |

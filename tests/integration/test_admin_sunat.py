@@ -8,9 +8,11 @@ from typing import Any, cast
 import pytest
 import pytest_asyncio
 from code_key import CODE_KEY
+from fastapi import FastAPI
 
 from integration.admin_chat import OWNER, Channel, Chat, Pool, titles
 from integration.settings_shop import EXAMPLE_CONFIG
+from invoicebot import app
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.kernel.module_control import SunatFacts
@@ -18,6 +20,9 @@ from invoicebot.kernel.module_setup import SUNAT_LOOKUPS
 from invoicebot.kernel.setting_store import StoredSetting, delete_setting, save_setting, stored_settings
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
+from invoicebot.settings import Settings
+from invoicebot.store import kv
+from invoicebot.sunat.credits import CREDITS_KEY, record_credits
 
 pytestmark = pytest.mark.usefixtures("empty_settings")
 _ASYNC = pytest.mark.asyncio(loop_scope="session")
@@ -123,30 +128,51 @@ async def test_the_card_says_what_is_free_and_what_is_paid(
 
 @_ASYNC
 @pytest.mark.parametrize(
-    ("paid", "stored", "expected", "absent"),
+    ("paid", "stored", "shown", "warns"),
     [
-        (True, 150, "Créditos de Perunio: 150.", "Quedan pocos"),
-        (True, 20, "Créditos de Perunio: 20.", None),
-        (True, None, "aún no se leyó ninguno", "Quedan pocos"),
-        (False, None, None, "Créditos de Perunio"),
+        (True, 150, "Créditos de Perunio: 150.", False),
+        (True, 21, "Créditos de Perunio: 21.", False),
+        (True, 20, "Créditos de Perunio: 20.", True),
+        (True, 5, "Créditos de Perunio: 5.", True),
+        (True, None, "aún no se leyó ninguno", False),
+        (False, 5, "", False),
+        (False, None, "", False),
     ],
-    ids=["plenty", "at_threshold_warns", "paid_never_read", "free_no_perunio"],
+    ids=["plenty", "just_above", "at_threshold", "below", "paid_never_read", "no_key_old_reading", "no_key"],
 )
 async def test_the_card_shows_perunio_credits_and_warns_when_low(
-    chat: Chat, control: _Control, paid: bool, stored: int | None, expected: str | None, absent: str | None
+    chat: Chat, control: _Control, paid: bool, stored: int | None, shown: str, warns: bool
 ) -> None:
-    """R-S13, R-A37: the credits left, and the low warning at ``low_credits`` or fewer."""
+    """R-S13, R-A37: with the key, the credits left and the warning at ``low_credits`` or fewer."""
     control.facts = SunatFacts(real=True, paid=paid, starts=True, low_credits=20)
     control.credits = stored
 
     card = await _card(chat)
 
-    if expected is not None:
-        assert expected in card.text
-    if absent is not None:
-        assert absent not in card.text
-    if stored == 20:
-        assert "Quedan pocos créditos (el aviso salta con 20 o menos)" in card.text
+    assert ("Créditos de Perunio" in card.text) is bool(shown)
+    assert shown in card.text
+    assert ("Quedan pocos créditos (el aviso salta con 20 o menos)" in card.text) is warns
+
+
+@_ASYNC
+async def test_the_app_control_reads_the_stored_credits(db_pool: Pool) -> None:
+    """R-S7, R-A37: the running app's control gives the credits the last download recorded."""
+    control = app._AppModuleControl(
+        FastAPI(),
+        load_config(EXAMPLE_CONFIG),
+        Settings(config_path=EXAMPLE_CONFIG, data_dir=EXAMPLE_CONFIG.parent),
+        cast(Any, object()),
+        cast(Any, object()),
+        cast(Any, object()),
+        (),
+        SunatFacts(real=True, paid=True, starts=True, low_credits=20),
+    )
+    async with db_pool.connection() as conn:
+        await kv.delete(conn, CREDITS_KEY)
+        assert await control.perunio_credits(conn) is None
+        await record_credits(conn, 42, datetime.now(UTC))
+        assert await control.perunio_credits(conn) == 42
+        await kv.delete(conn, CREDITS_KEY)
 
 
 @_ASYNC

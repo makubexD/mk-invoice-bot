@@ -199,3 +199,13 @@ def test_the_sunat_switch_is_not_a_module_choice(value: object, choice: bool | N
     assert sunat_lookups(rows) is choice
     assert apply(erp, rows) == erp
     assert LiveSettings([]).load(rows) == []
+
+
+def test_the_server_facts_carry_the_configured_low_credits_level() -> None:
+    """R-S13, R-A37: the card warns at ``sunat.perunio_low_credits``, not at a built-in number."""
+    cfg = load_config(_EXAMPLE_CONFIG)
+    cfg = cfg.model_copy(update={"sunat": cfg.sunat.model_copy(update={"perunio_low_credits": 7})})
+
+    facts = app_module._sunat_facts(cfg, cast(Any, object()))
+
+    assert facts.low_credits == 7
