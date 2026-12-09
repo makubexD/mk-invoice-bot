@@ -217,15 +217,17 @@ async def test_the_retries_end_in_failed(rig: Rig) -> None:
 
 
 async def test_an_unexpected_error_is_retried_later(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
-    """R-Q9: an error nobody foresaw is logged with its traceback and waits like a known one."""
-    rig.mail.fail["save_draft"] = [RuntimeError("boom")]
+    """R-Q9: an error nobody foresaw is logged by class, never its text, and waits like a known one."""
+    rig.mail.fail["save_draft"] = [RuntimeError("boom +51999888777")]
 
     await rig.send()
     await rig.sweep(due=False)
 
     assert (await rig.states(), rig.mail.sent) == (["sending"], [])
     logged = [r for r in caplog.records if r.name == "invoicebot.kernel.mail_send"]
-    assert [r.exc_info is not None for r in logged] == [True]
+    assert [r.exc_info for r in logged] == [None]
+    assert "RuntimeError" in caplog.text
+    assert "+51999888777" not in caplog.text
     await rig.sweep()
     assert (await rig.states(), len(rig.mail.sent)) == (["sent"], 1)
 
@@ -415,3 +417,19 @@ async def test_a_queued_send_goes_with_its_transaction(rig: Rig) -> None:
 
     assert rig.mail.sent == [DRAFT]
     assert await rig.states() == ["sent"]
+
+
+async def test_a_failed_look_up_logs_its_class_and_not_its_text(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The look-up error is logged by class only, so a phone number in it never reaches the log."""
+    rig.mail.fail["save_draft"] = [RuntimeError("boom")] * MAX_ATTEMPTS
+    rig.mail.fail["find_sent"] = [RuntimeError("no mail for +51999888777")]
+    await rig.send()
+
+    for _ in range(MAX_ATTEMPTS - 1):
+        await rig.sweep()
+
+    assert "could not be looked up: RuntimeError" in caplog.text
+    assert "+51999888777" not in caplog.text
+    assert all(r.exc_info is None for r in caplog.records if r.name == "invoicebot.kernel.mail_send")

@@ -104,5 +104,5 @@ async def file_waiting(files: drive.Files, data_dir: Path) -> None:
         except StorageUnavailable:
             logger.warning("sales evidence: Drive is unavailable; left for the next run")
             return
-        except (StorageRefused, FileNotFoundError):
-            logger.exception("sales evidence: receipt %d cannot be filed", receipt_id)
+        except (StorageRefused, FileNotFoundError) as err:
+            logger.error("sales evidence: receipt %d cannot be filed: %s", receipt_id, type(err).__name__)

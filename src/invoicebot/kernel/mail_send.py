@@ -23,6 +23,7 @@ from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import CompanyMail, DraftGone, MailDraft, SentMail
 from invoicebot.kernel.registry import MailHandler, MailSend, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.logging import error_where
 from invoicebot.queue.retry import backoff_minutes
 
 logger = logging.getLogger(__name__)
@@ -281,8 +282,10 @@ class MailSender:
             logger.warning("mail send %s did not go: %s", row.send_id, type(err).__name__)
             await self._later(task, row)
         # An error nobody foresaw counts as an attempt too, so a send that keeps failing is given up.
-        except Exception:
-            logger.exception("mail send %s did not go", row.send_id)
+        except Exception as err:
+            logger.error(
+                "mail send %s did not go: %s at %s", row.send_id, type(err).__name__, error_where(err)
+            )
             await self._later(task, row)
 
     async def _deliver(self, task: TaskContext, row: _Row) -> None:
@@ -339,8 +342,8 @@ class MailSender:
         try:
             sent = await self._find(row)
         # Any failure to look: E-D180, the next "Enviar" looks again before it sends.
-        except Exception:
-            logger.warning("mail send %s could not be looked up", row.send_id, exc_info=True)
+        except Exception as err:
+            logger.warning("mail send %s could not be looked up: %s", row.send_id, type(err).__name__)
             sent = None
         if sent is None:
             await self._give_up(task, row)
