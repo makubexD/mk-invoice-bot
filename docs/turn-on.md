@@ -53,8 +53,8 @@ What is chosen in "Módulos" or "Ajustes" wins over `erp.yaml`.
 
 Only the owner changes "Módulos" and "Datos" (modules on or off, which mailbox is read and which account sends, the
 folders and sheets); others with "Admin" can look. Still give "Admin" only to trusted people: in "Ajustes" they can
-change the Facturas folder, the Gastos book, the accountants' copy and an account's name, book code or on/off, which win
-over what "Datos" holds.
+change, over what "Datos" holds, the Facturas folder, the bank statements folder, the Gastos book and its first row, the
+accountants' copy and an account's name, book code or on/off.
 
 ## 1. Real SUNAT lookups (a setting, not a module)
 
@@ -69,6 +69,10 @@ SUNAT list refresh with addresses (§9).
 **Know before:** without a Perunio key nothing is paid: a document key (RUC, series and number) typed into capture is
 answered with "send the photo or the PDF". Storing `perunio_api_key` (runbook §20) turns **paid** downloads on for typed
 keys, even without the `perunio` fetcher.
+
+**By hand, always:** SUNAT never blocks the work. A document that cannot be downloaded is sent as a photo, PDF or XML
+("Ya la tengo" in Compras). The guide and the export invoice are made in SOL and sent to the shipment in `exports`. A
+supplier the SUNAT list does not give is saved "sin verificar", and a missing exchange rate is typed.
 
 **First check:** in step 2, adding a supplier by RUC shows its legal name.
 

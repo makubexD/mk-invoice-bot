@@ -290,6 +290,7 @@ PURCHASES = Catalog(
         ),
         "CP-213": "{sender} · Compras",
         "CP-214": "Ese XML no es una nota de crédito de {supplier} que pueda leer. Envíame otro archivo.",
+        "CP-216": "No puedo descargar de SUNAT. Envíame la factura que tengas.",
         "CP-215": "La nota de crédito {doc} ya está guardada en esta compra.",
         "CP-401": "{supplier} no respondió la solicitud de {number}.",
         "CP-402": "Debes {items}.",

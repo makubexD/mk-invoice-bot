@@ -318,7 +318,7 @@ def test_intake_deps_put_the_reset_in_the_command_roles() -> None:
     """D229: the intake the app builds carries the reset /reiniciar runs, and the rest of its roles stay."""
     cfg = load_config(EXAMPLE)
     reset = _FakeResetter()
-    deps = _intake_deps(cast(Pool, object()), cfg, reset, None)
+    deps = _intake_deps(cast(Pool, object()), cfg, reset, None, key_downloads=True)
     assert deps.intake.roles.reset is reset
     assert deps.intake.roles.admins == intake_settings(cfg).roles.admins
 

@@ -31,6 +31,16 @@ Rules every lane follows:
 | Real data (Drive, Gmail, SUNAT)                                                                       | Never sent to the `mk-exec` worker (DeepSeek keeps data). The worker gets specs and synthetic data only; the initial bulk load runs inline in a Claude session.                                                                                                                                                                   |
 | Merges                                                                                                | Small pull requests to `main`, one at a time, each behind a config switch that keeps the module off until its MVP goes live. A lane merges its own pull request at its plan's finish, after its reviewer agents, when `pr-ready` exits 0; the "Waits for" column below sets the order.                                            |
 
+## SUNAT never blocks a workflow (owner, 2026-12-08)
+
+The only SUNAT needs, each with a way by hand that costs nothing:
+
+1. A document that cannot be looked up or downloaded: the person sends the file.
+2. A dispatch guide is made by hand (SOL) and filed.
+3. Our own invoice is made by hand (SOL) and filed.
+
+No step may wait for issuing, a Perunio key or SUNAT answering. Anything that asks SUNAT keeps its way by hand.
+
 ## Phases
 
 Each MVP starts with its spec (requirement and rule IDs, data model, public contract), reviewed by the owner, then its

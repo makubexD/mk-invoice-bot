@@ -30,7 +30,14 @@ from integration.test_purchases_supplier import _press, _ruc, _seed, _titles
 from invoicebot.kernel.files import FileText, InvoiceLine, MediaFile
 from invoicebot.store.db import Pool
 from invoicebot.sunat.fake import FakeSunat
-from invoicebot.sunat.port import DocKey, Fetched, SunatUnavailable
+from invoicebot.sunat.port import (
+    DocKey,
+    Fetched,
+    SunatDownloadsOff,
+    SunatNotDownloadable,
+    SunatPortError,
+    SunatUnavailable,
+)
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("clean_paying")]
 
@@ -155,6 +162,32 @@ async def test_buscar_en_sunat(db_pool: Pool, tmp_path: Path, failure: str | Non
     assert [sent.rule_id for sent in replies] == [text]
     filed = await _rows(db_pool, "SELECT file_name FROM expenses_documents WHERE kind = 'invoice'")
     assert [name.endswith(".pdf") for (name,) in filed] == ([True] if failure is None else [])
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (SunatDownloadsOff("no Perunio key"), "CP-216"),
+        (SunatNotDownloadable("guia"), "CP-077"),
+        (SunatUnavailable(), "CP-078"),
+    ],
+)
+async def test_a_failed_search_leaves_the_file_to_be_sent_by_hand(
+    db_pool: Pool, tmp_path: Path, error: SunatPortError, text: str
+) -> None:
+    """R-Q67, E-D661: the failure offers "Ya la tengo", and that files what the person sends."""
+    sunat = FakeSunat({}, {})
+    sunat.fail(f"{_ruc(1)}-01-F001-123", error)
+    chat = _world(db_pool, tmp_path, sunat=sunat).chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invsunat_{request}")
+
+    [failed] = await chat.send("F001-123")
+    asked = await chat.press(f"com_invhave_{request}")
+
+    assert failed.rule_id == text
+    assert [button.id for button in failed.buttons] == [f"com_invhave_{request}"]
+    assert [sent.rule_id for sent in asked] == ["CP-075"]
 
 
 async def test_a_search_made_while_both_slots_are_busy_is_filed(db_pool: Pool, tmp_path: Path) -> None:

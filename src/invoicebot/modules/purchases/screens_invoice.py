@@ -51,6 +51,7 @@ from invoicebot.modules.purchases.screens_pay import typed_amount
 from invoicebot.sunat.port import (
     DocKey,
     SunatBlocked,
+    SunatDownloadsOff,
     SunatInvalid,
     SunatNotDownloadable,
     SunatNotFound,
@@ -525,6 +526,8 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
     failed = None
     try:
         fetched = await seams.sunat.fetch_document(key, frozenset({"pdf", "xml"}))
+    except SunatDownloadsOff:
+        failed = "CP-216"
     except (SunatNotFound, SunatNotDownloadable, SunatInvalid):
         failed = "CP-077"
     except (SunatUnavailable, SunatBlocked) as err:
@@ -544,7 +547,9 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
         record = await _record(ctx, request)
         supplier = await supplier_name(ctx, request.supplier_id)
         if failed is not None:
-            await ctx.reply(failed, record=record, doc=doc, supplier=supplier)
+            # SUNAT never blocks the filing: the file can always be sent by hand (E-D661).
+            by_hand = (button("invhave", ctx.texts["CP-146"], request.id),)
+            await ctx.reply(failed, record=record, doc=doc, supplier=supplier, buttons=by_hand)
             return
         files = {file.kind: file for file in fetched.files}
         xml = MediaFile(files["xml"].content, "application/xml", files["xml"].filename)
