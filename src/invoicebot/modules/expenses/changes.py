@@ -116,6 +116,14 @@ async def file_document(conn: Conn, new: NewDocument, *, actor: str, now: dateti
     return document
 
 
+async def number_taken(conn: Conn, party_id: int, doc: str) -> bool:
+    """Whether this vendor's number is already on an expense."""
+    cur = await conn.execute(
+        "SELECT 1 FROM expenses_expenses WHERE party_id = %s AND invoice_doc = %s LIMIT 1", (party_id, doc)
+    )
+    return await cur.fetchone() is not None
+
+
 async def file_invoice(
     conn: Conn, expense_id: int, invoice: InvoiceFile, *, actor: str, now: datetime
 ) -> None:

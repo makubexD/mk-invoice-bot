@@ -9,6 +9,7 @@ from invoicebot.modules.bank import api as bank
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import module as expenses
 from invoicebot.modules.exports import module as exports
+from invoicebot.modules.inbox import module as inbox
 from invoicebot.modules.purchases import module as purchases
 from invoicebot.modules.receipts import api as receipts
 from invoicebot.modules.results import module as results
@@ -22,6 +23,7 @@ AVAILABLE: Mapping[str, ModuleFactory] = {
     catalog.NAME: catalog.build,
     expenses.NAME: partial(expenses.build, containers=sales_api.containers),
     exports.NAME: exports.build,
+    inbox.NAME: inbox.build,
     purchases.NAME: partial(purchases.build, sale_cancelled=sales_api.is_cancelled),
     receipts.NAME: receipts.build,
     results.NAME: results.build,

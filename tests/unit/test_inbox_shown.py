@@ -1,0 +1,47 @@
+"""A stranger's words in a chat (R-I5)."""
+
+import pytest
+
+from invoicebot.modules.inbox.shown import address, file_name, line
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("Paga en https://mal.example/x hoy", "Paga en hoy"),
+        ("entra a www.mal.example ya", "entra a ya"),
+        ("uno\ndos‮tres", "uno dos tres"),
+        ("*urgente* _ya_ ~no~ `x`", "urgente ya no x"),
+        ("mal.example", "mal․example"),
+        ("/admin @alguien", "∕admin alguien"),
+        ("S/ 10 del 08/12", "S∕ 10 del 08∕12"),
+        ("mal。example．pe｡x", "mal․example․pe․x"),
+        ("", ""),
+    ],
+)
+def test_untrusted_text_is_made_plain(text: str, shown: str) -> None:
+    """R-I5: no link, formatting, command or hidden character survives."""
+    assert line(text, 80) == shown
+
+
+def test_long_text_is_cut_to_the_limit() -> None:
+    """R-I5: the result never passes the limit."""
+    shown = line("palabra " * 50, 20)
+
+    assert len(shown) <= 20
+    assert shown.endswith("…")
+
+
+def test_a_long_file_name_keeps_its_type() -> None:
+    """R-I5, R-I12: cut in the middle, so a PDF is still known as one."""
+    shown = file_name("FACTURA ELECTRONICA F001-00012345 SERVICIOS EJEMPLO.pdf", 40)
+
+    assert len(shown) <= 40
+    assert shown.endswith("․pdf")
+
+
+def test_a_shown_address_is_cut_and_not_formatted() -> None:
+    """R-I5: no formatting or command, and never longer than the cut."""
+    assert address("*a*_b@x.example") == " a _b@x.example"
+    assert address("/gastos@bot.example") == "∕gastos@bot.example"
+    assert len(address("a" * 200 + "@x.example")) == 64

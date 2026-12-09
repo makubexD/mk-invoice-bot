@@ -640,12 +640,12 @@ async def _switch_question(chat: Chat) -> str:
 
 
 async def _account_offer(chat: Chat) -> str:
-    offered = await _field(chat, "Recibos", "Cuenta Google")
+    offered = await _field(chat, "Gastos", "Correo de facturas")
     return next(b.id for b in offered.buttons if b.title == "owner")
 
 
 async def _value_preview(chat: Chat) -> str:
-    [preview] = await chat.press(await _field(chat, "Recibos", "Cuenta Google"), "owner")
+    [preview] = await chat.press(await _field(chat, "Gastos", "Correo de facturas"), "owner")
     return next(b.id for b in preview.buttons if b.title == "Guardar")
 
 
@@ -812,8 +812,8 @@ async def _original_of(chat: Chat, module: str, label: str) -> OutboundMessage:
 
 
 async def _choose_sheet(chat: Chat) -> None:
-    await _pick_account(chat, "Recibos", "Cuenta Google")
-    await _field(chat, "Recibos", "Hoja de recibos")
+    await _pick_account(chat, "Gastos", "Cuenta Google")
+    await _field(chat, "Gastos", "Libro de gastos")
     [tabs] = await _checked(chat, _SHEET_LINK)
     [preview] = await chat.press(tabs, "Gastos")
     await chat.press(preview, "Guardar")
@@ -825,20 +825,22 @@ async def test_original_removes_a_stored_sheet_and_its_tab(
 ) -> None:
     """R-A36: asked again, both rows go and it is audited; no restart while the module is off."""
     await _choose_sheet(switching)
-    await _change_in_ajustes(db_pool, "receipts.sheet")
+    await switching.settle()
+    before = control.restarts  # the Drive account is also read by the running "sales"
+    await _change_in_ajustes(db_pool, "expenses.book")
 
-    question = await _original_of(switching, "Recibos", "Hoja de recibos")
+    question = await _original_of(switching, "Gastos", "Libro de gastos")
     assert question.rule_id == "AD-078"
     [done] = await switching.press(question, "Sí, volver")
     await switching.settle()
 
     assert done.rule_id == "AD-646"
-    assert await _stored(db_pool) == {"setup/modules.receipts.account": "owner"}
+    assert await _stored(db_pool) == {"setup/modules.expenses.account": "owner"}
     [removed] = await _removed(db_pool)
-    assert removed["before"]["setup/modules.receipts.sheet.tab"] == "Gastos"
-    assert "receipts.sheet" in removed["before"]
-    assert ("module_choice_removed", "setup/modules.receipts.sheet.spreadsheet_id") in await _audited(db_pool)
-    assert control.restarts == 0
+    assert removed["before"]["setup/modules.expenses.book.tab"] == "Gastos"
+    assert "expenses.book" in removed["before"]
+    assert ("module_choice_removed", "setup/modules.expenses.book.spreadsheet_id") in await _audited(db_pool)
+    assert control.restarts == before
 
 
 @_ASYNC
@@ -877,8 +879,8 @@ async def test_original_of_a_value_a_running_module_needs_is_refused(
 @_ASYNC
 async def test_original_of_a_value_is_only_for_a_stored_one(switching: Chat, db_pool: Pool) -> None:
     """R-A36: no button without a stored value, and an old button removes nothing."""
-    assert "Original" not in titles(await _field(switching, "Recibos", "Cuenta Google"))
-    for button_id in ("ad_mod_orig_val_ask_0_receipts", "ad_mod_orig_val_yes"):
+    assert "Original" not in titles(await _field(switching, "Gastos", "Correo de facturas"))
+    for button_id in ("ad_mod_orig_val_ask_1_expenses", "ad_mod_orig_val_yes"):
         [answer] = await switching.send(button_id=button_id)
         assert answer.rule_id == "AD-610"
     assert await _stored(db_pool) == {}
@@ -887,14 +889,14 @@ async def test_original_of_a_value_is_only_for_a_stored_one(switching: Chat, db_
 @_ASYNC
 async def test_another_admin_cannot_remove_a_value(switching: Chat, db_pool: Pool) -> None:
     """R-A35, R-A36: the confirmation of an open "Original" is refused."""
-    await _pick_account(switching, "Recibos", "Cuenta Google")
-    question = await _original_of(switching, "Recibos", "Cuenta Google")
+    await _pick_account(switching, "Gastos", "Correo de facturas")
+    question = await _original_of(switching, "Gastos", "Correo de facturas")
     _as_another_admin(switching)
 
     [answer] = await switching.press(question, "Sí, volver")
 
     assert answer.rule_id == "AD-156"
-    assert await _stored(db_pool) == {"setup/modules.receipts.account": "owner"}
+    assert await _stored(db_pool) == {"setup/modules.expenses.mailbox_account": "owner"}
 
 
 async def _add_account(chat: Chat) -> None:
@@ -1020,14 +1022,14 @@ async def test_original_of_a_value_gone_since_the_question_removes_nothing(
     switching: Chat, db_pool: Pool
 ) -> None:
     """R-A36: the confirmation of a value already gone leaves the Ajustes change alone."""
-    await _pick_account(switching, "Recibos", "Cuenta Google")
-    question = await _original_of(switching, "Recibos", "Cuenta Google")
-    await _change_in_ajustes(db_pool, "receipts.account")
+    await _pick_account(switching, "Gastos", "Correo de facturas")
+    question = await _original_of(switching, "Gastos", "Correo de facturas")
+    await _change_in_ajustes(db_pool, "expenses.mailbox_account")
     async with db_pool.connection() as conn:
-        await delete_setting(conn, "setup/modules.receipts.account")
+        await delete_setting(conn, "setup/modules.expenses.mailbox_account")
 
     [answer] = await switching.press(question, "Sí, volver")
 
     assert answer.rule_id == "AD-610"
-    assert list(await _stored(db_pool)) == ["receipts.account"]
+    assert list(await _stored(db_pool)) == ["expenses.mailbox_account"]
     assert await _removed(db_pool) == []

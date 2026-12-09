@@ -274,6 +274,11 @@ flowchart LR
 
 Exports reaches sales only through `sales.api` and the catalog through `catalog.api`.
 
+## ERP inbox (specs/erp/inbox, R-I1 to R-I13)
+
+The mail watcher offers a mail to the modules that claim it first, and only then to the inbox, which keeps what it
+shows of it. Nothing is downloaded until the admin links it; `expenses.api` files the attachments after the commit.
+
 ## Deploy topology (local MVP host)
 
 The MVP runs on the owner's Ubuntu machine (D141) as the rootless Podman

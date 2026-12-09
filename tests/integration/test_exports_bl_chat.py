@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -47,6 +47,8 @@ async def empty_outbox(db_pool: Pool) -> AsyncIterator[None]:
 async def _ready(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, int]:
     deps = replace(with_data_dir(sales_deps(sheet=NewFileSheets()), tmp_path), reader=FakeReader(dict(_READ)))
     chat = exports_chat(pool, tmp_path, "telegram", deps=deps)
+    # The reminder window holds whenever the test runs; set before the chat opens, which reads it.
+    chat.erp_modules = {**chat.erp_modules, "exports": {"bl_from": "00:00", "bl_until": "23:59"}}
     return chat, await _operation(pool, chat, _UNIT | _SEALS)
 
 
@@ -167,21 +169,9 @@ async def _due_now(pool: Pool, chat: CatalogChat) -> datetime | None:
     return None if row is None else row[0]
 
 
-async def _all_day(pool: Pool) -> None:
-    """The window holds whenever the test runs."""
-    async with pool.connection() as conn:
-        for key, value in (("exports.bl_from", time(0, 0)), ("exports.bl_until", time(23, 59, 59))):
-            await conn.execute(
-                "INSERT INTO k_settings (key, value, changed_by, changed_at)"
-                " VALUES (%s, to_jsonb(%s::text), 'test', now())",
-                (key, value.strftime("%H:%M")),
-            )
-
-
 async def test_the_admin_is_reminded_every_four_hours(db_pool: Pool, tmp_path: Path) -> None:
     """R-E28: EM-059 with "Ver comparación" and "Ya lo aprobé", which stops it."""
     chat, operation_id = await _ready(db_pool, tmp_path)
-    await _all_day(db_pool)
     await _upload(chat, operation_id, _CLEAN)
 
     due = await _due_now(db_pool, chat)
@@ -199,7 +189,6 @@ async def test_the_admin_is_reminded_every_four_hours(db_pool: Pool, tmp_path: P
 async def test_a_seal_change_retires_ya_lo_aprobe(db_pool: Pool, tmp_path: Path) -> None:
     """R-E29: the reminder sent before the change approves nothing."""
     chat, operation_id = await _ready(db_pool, tmp_path)
-    await _all_day(db_pool)
     await _upload(chat, operation_id, _CLEAN)
     await _due_now(db_pool, chat)
     [reminder] = await sent(db_pool, "EM-059")
