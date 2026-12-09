@@ -112,7 +112,7 @@ async def _setup(
     await chat.ready()
     door = chat._intake.front_door  # type: ignore[union-attr]  # ready() builds the intake
     assert door is not None
-    env = door.registry.by_name("expenses").handle.seams.env("America/Lima")  # type: ignore[attr-defined]  # the module's own handler
+    env = door.registry.by_name("expenses").handle._handle.seams.env("America/Lima")  # type: ignore[attr-defined]  # the module's own handler, inside its guide wrapper
     async with pool.connection() as conn:
         expense, _staged = await api.create_expense(
             conn,
