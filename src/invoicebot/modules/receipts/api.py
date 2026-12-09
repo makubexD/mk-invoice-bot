@@ -10,6 +10,7 @@ from datetime import timedelta
 from functools import partial
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel import guides
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.notices import admins
@@ -28,7 +29,7 @@ from invoicebot.modules.receipts.texts_es import COMMAND_LIST, RECEIPTS
 
 NAME = "receipts"
 #: The Menú command, which the screens take as "open the list".
-_COMMAND = "reembolsos"
+COMMAND = "reembolsos"
 #: The summary's counts go out with this area's lines (E-D496).
 _SUMMARY_AREA = "gastos"
 
@@ -52,16 +53,16 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     )
 
     async def handle(ctx: ModuleContext, msg: InboundMessage) -> None:
-        await screens.TABLE.dispatch(ctx, seams, msg, _COMMAND)
+        await screens.TABLE.dispatch(ctx, seams, msg, COMMAND)
 
     wait = timedelta(minutes=erp.focus_timeout_minutes)
     return Module(
         name=NAME,
         area=RECEIPTS_AREA,
         title=AREA_TITLES[RECEIPTS_AREA],
-        commands=(MenuEntry(_COMMAND, COMMAND_LIST),),
+        commands=(MenuEntry(COMMAND, COMMAND_LIST), guides.entry(guides.RECEIPTS)),
         button_prefix=screens.PREFIX,
-        handle=handle,
+        handle=guides.WithGuide(handle, guides.RECEIPTS),
         catalog=RECEIPTS,
         text_steps=frozenset({screens.REASON_STEP, approval.REJECT_STEP}),
         periodic=(
