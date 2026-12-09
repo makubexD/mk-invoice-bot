@@ -2552,6 +2552,31 @@ async def test_a_typed_key_without_downloads_answers_br_k07_and_creates_nothing(
         assert [rule for _, rule in await _replies(conn, profile_id)] == ["BR-K07"]
 
 
+async def test_a_typed_key_correction_without_downloads_answers_br_k07_and_changes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """E-D660, BR-K07: a key typed after "Corregir" leaves the waiting invoice and its key as they were."""
+    profile_id = _profile()
+    invoice_id = await _key_invoice_waiting(db_pool, profile_id)
+
+    result = await _inbound(
+        db_pool, profile_id, "20000000001 E002-41", replace(NO_ROLES, key_downloads=False)
+    )
+
+    assert (result.status, result.invoice_id) == ("stored", None)
+    assert await _invoice_count(db_pool, profile_id) == 1
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT state, flow_data_json->'clave' FROM invoices WHERE id = %s", (invoice_id,)
+        )
+        assert await cur.fetchone() == (
+            "MANUAL_REQUIRED",
+            {"ruc": "20000000001", "tipo": "01", "serie": "E001", "numero": "40", "fixing": True},
+        )
+        assert await _jobs(conn, invoice_id) == []
+        assert [rule for _, rule in await _replies(conn, profile_id)] == ["BR-K07"]
+
+
 async def test_a_key_with_a_short_ruc_is_refused_with_br_k02(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
