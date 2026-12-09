@@ -1,5 +1,6 @@
 """Integration tests for the rows a channel cannot send free: moved, held and released (E-D220)."""
 
+import logging
 from datetime import timedelta
 from typing import Any
 
@@ -110,6 +111,31 @@ async def test_a_person_reachable_elsewhere_gets_the_row_there(
     assert other.sent == ["aviso"]
     [(channel, state, _, payload)] = await _rows(db_pool)
     assert (channel, state, payload["channel"]) == ("telegram", "sent", "telegram")
+
+
+async def test_a_moved_row_the_other_channel_refuses_is_held_again_and_logs_only_the_class(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D220, R-11.10: the take-back path logs a WARNING with the error's class, never its text."""
+    await _reset(db_pool)
+    await _queue(db_pool, "aviso")
+    caplog.set_level(logging.WARNING)
+
+    async def refuses(_row: OutboxRow) -> str | None:
+        raise PermanentSendError("no puedo enviar a +51999888777")
+
+    sender = OutboxSender(
+        db_pool,
+        {"whatsapp": _WindowedChannel(), "telegram": refuses},
+        policy=HoldPolicy(reachable={"telegram": {PERSON}}),
+    )
+    await sender.send_pending()
+
+    (record,) = [r for r in caplog.records if "held again" in r.getMessage()]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage().endswith("held again: PermanentSendError")
+    assert "+51999888777" not in caplog.text
+    assert await _waiting(db_pool) == ["aviso"]
 
 
 async def test_a_person_the_other_channel_does_not_know_is_held(
