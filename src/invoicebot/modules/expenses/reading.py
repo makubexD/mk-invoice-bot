@@ -11,8 +11,9 @@ from typing import Final, Literal
 
 from invoicebot.modules.expenses.names import doc_text, parse_date_text
 
+# The amount may not run on into a decimal comma ("S/ 15,50"): that would read as 15 and drop the cents.
 _MONEY: Final = re.compile(
-    r"(S/\.?|US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)", re.IGNORECASE
+    r"(S/\.?|US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?![.,]?\d)", re.IGNORECASE
 )
 _AMOUNT_LABELS: Final = ("monto", "importe", "total")
 _DATE: Final = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+([a-z]{3})\s+(\d{4})\b")
