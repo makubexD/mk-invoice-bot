@@ -57,6 +57,13 @@ async def _categories(ctx: ModuleContext) -> list[tuple[int, str, str]]:
     return [(category.id, category.name, category.group_name) for category in found]
 
 
+async def _close_question(ctx: ModuleContext, claim_id: int) -> None:
+    """End the rejection question when it is about this claim; one about another card stays open."""
+    focus = ctx.focus
+    if focus is not None and focus.step == REJECT_STEP and focus.state["claim"] == claim_id:
+        await ctx.close_focus()
+
+
 async def _approved_before(ctx: ModuleContext, claim: claims.Claim) -> bool:
     others = await claims.others(ctx.conn, claim)
     return any(other.state in (claims.APPROVED, claims.CLOSED) for other in others)
@@ -181,8 +188,7 @@ async def _category(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
     except StorageUnavailable:
         await ctx.reply(t.NOT_SAVED)
         return
-    if ctx.focus is not None and ctx.focus.step == REJECT_STEP and ctx.focus.state["claim"] == claim.id:
-        await ctx.close_focus()
+    await _close_question(ctx, claim.id)
     await ctx.audit("receipt_approved", f"claim:{claim.id}", {"expense": expense.number})
     ctx.after_commit(expenses_api.sync(env, expense.id, person=ctx.person))
     paid = bool(claim.paid_by_sender)
@@ -229,7 +235,7 @@ async def _no_reason(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg
     if claim is None:
         await ctx.reply(t.SETTLED)
         return
-    await ctx.close_focus()
+    await _close_question(ctx, claim.id)
     await _reject(ctx, seams, claim, "")
 
 
