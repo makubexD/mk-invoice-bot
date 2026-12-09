@@ -237,8 +237,11 @@ def _sender(values: list[str]) -> str:
     while the verdict covers the real mailbox: the same domain passes, so a forged sender looked verified."""
     if not values:
         return ""
+    line = " ".join(values[0].split())
+    if len(line) > _MAX_ADDRESS_CHARS:
+        return ""  # a cut could land before the real address and leave the display name as the only one
     try:
-        found = getaddresses([_line_of_addresses(values[0])])
+        found = getaddresses([line], strict=True)
     except RecursionError:
         return ""
     if len(found) != 1 or not is_mail_address(found[0][1]):
