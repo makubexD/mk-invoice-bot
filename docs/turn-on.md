@@ -42,8 +42,8 @@ otherwise); this page says what each step needs. Settings are named, never their
 4. **[/admin]** "Módulos" → the module → "Encender" → "Confirmar". It is refused with the reason while the module would
    not start. The bot restarts and publishes the Menú by itself.
 5. **[/admin]** Open the card again. "encendido" means the settings are in; "con error" says which key or module is the problem.
-   What only the server holds (a password, a sign-in) does not show here: a missing one shows when the module is first
-   used, as "No pude completar eso". Check it with the first use.
+   A missing password or sign-in usually shows only on first use, as K-001 "No pude completar eso…"; other server gaps
+   show here as "con error" with AD-617 "Falta algo en el servidor…". Check it with the first use.
 
 A wrong or missing value turns off **that module alone**. Only a bad `enabled` list, an unknown top-level key or an
 unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with

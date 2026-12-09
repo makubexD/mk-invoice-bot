@@ -12,25 +12,25 @@ Order: admin first, then the modules in the order of turn-on.md.
 
 Roles: owner (el dueño; config profile, always holds every area), admin (a person with the `admin` area), user (a person with only a business area), guest (unknown sender). Precondition: `admin` is on (it is always on, no switch, R-A32). Second Telegram or WhatsApp account needed for the user and guest steps. Texts: `src/invoicebot/modules/admin/texts_es.py`.
 
-1. Owner: type `/admin`. Expect the list AD-001 "¿Qué quieres ver?" with rows "Personas", "Permisos", "Mensajes", "Ajustes", "Avisos", "Módulos", "SUNAT", "Salir" (plus "Catálogo" when `catalog` is on).
+1. Owner: type `/admin`. Expect the list AD-001 "¿Qué quieres ver?" with rows "Personas", "Permisos", "Mensajes", "Ajustes", "Módulos", "SUNAT", "Salir"; "Catálogo", "Estados de cuenta" and "Avisos" appear only when that module is on or sends notices, and "Ajustes" only when some setting exists.
 2. Owner: "Personas". Expect AD-002 "Personas: ..." and the buttons "Invitar", "Salir" (and "Solicitudes (n)" when requests wait, AD-168).
 3. Owner: "Invitar". Expect AD-008 "¿Cómo se llama la persona?". Type a placeholder name (Ana).
 4. Owner: expect AD-009 "¿Qué áreas tendrá Ana? Toca cada una y luego "Listo"." Tap "Recibos" (shows "✓ Recibos") and "Listo". Pressing "Listo" with none gives AD-010 "Elige al menos un área."
 5. Owner: expect AD-011 "¿Por dónde usará el bot Ana?" Pick Telegram: AD-012 "Envía este enlace a Ana. Sirve una vez y vence en 24 h:" with `t.me/<bot>?start=inv-...`. For WhatsApp: AD-013 asks the number (placeholder 51XXXXXXXXX); "No tengo el número" gives a code, AD-095 (or the `wa.me` link, AD-012, when `whatsapp_bot_number` is set).
 6. Edge, owner: type a 9-digit number starting with 9 (no 51). Expect AD-014 "Ese número no sirve. Escribe solo dígitos, con código de país." Nothing saved.
-7. User (Ana, second account): open the link and press Start (or send the `inv-...` text on WhatsApp). Expect K-007 "Hola, Ana. Ya puedes usar el bot: ..." or K-008 when the area has no commands yet; the owner is told AD-017/AD-096 "Ana ya puede escribir al bot desde su WhatsApp." Reuse the same link: K-003 "Este enlace ya no sirve."
-8. Owner: "Permisos". Expect AD-003 "¿De quién son los permisos?"; pick Ana. Expect AD-004 "Ana tiene: Recibos." with "Dar <área>" / "Quitar <área>".
+7. User (Ana, second account): open the link and press Start (or send the `inv-...` text on WhatsApp). Expect K-018 "Envíame la foto o el PDF de tu comprobante a nombre de la empresa." (K-019 if `receipts` is off); the owner is told AD-017 "Ana ya está en el bot." (AD-096 only for a WhatsApp code.) Reuse the same link: K-003 "Este enlace ya no sirve."
+8. Owner: "Permisos". Expect AD-018 "¿Qué quieres hacer con los permisos?" with "Ver permisos", "Dejar a cargo", "Salir". Press "Ver permisos": AD-003 "¿De quién son los permisos?"; pick Ana. Expect AD-004 "Ana tiene: Recibos." with "Dar <área>" / "Quitar <área>".
 9. Owner: "Dar Catálogo". Expect AD-005 "Listo: Ana ahora tiene Catálogo." Then "Quitar Catálogo": AD-006 "Listo: Ana ya no tiene Catálogo." Ana's Telegram Menú refreshes (R-K24).
-10. Edge, owner: open the owner's own card. Expect AD-007 "El administrador siempre tiene todas las áreas." (no buttons to remove `admin`).
+10. Edge, owner: open the owner's own card. Expect AD-004 with "Quitar <área>" rows; pressing any "Quitar" answers AD-007 "El administrador siempre tiene todas las áreas."
 11. Edge, user: Ana types `/admin`. Expect K-002 "No tienes acceso a Admin." and nothing else (R-A1). An old admin button pressed by Ana: K-002, nothing changes.
-12. Optional, owner: on Ana's card press "Dejar a cargo" (AD-124), pick the holder (AD-020), type a date like 15/12 (AD-021; a bad date gives AD-022), "Confirmar" (AD-125): AD-025 "Listo: Luis queda a cargo hasta el 15/12." Both are told (AD-026, AD-027). "Terminar encargo": AD-028. A cover never gives `admin` (AD-023 says so).
+12. Optional, owner: "Permisos" → "Dejar a cargo" (AD-019 "¿El trabajo de quién?"), pick Ana, then the one who covers (AD-020), type a date like 15/12 (AD-021; a bad date gives AD-022), "Confirmar" (AD-125): AD-025 "Listo: Luis queda a cargo hasta el 15/12." Both are told (AD-026, AD-027). "Terminar encargo": AD-028. A cover never gives `admin` (AD-023 says so).
 13. Guest (a third account, unknown to the bot): write any text. Expect K-017 "Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré." A further message gets nothing.
 14. Owner: expect AD-140 "<nombre> quiere usar el bot por Telegram (<contacto>). Aprueba solo si sabes quién es." with "Aprobar" and "Rechazar". "Personas" now shows "Solicitudes (1)" (AD-168), listing them (AD-169).
-15. Owner: "Aprobar". Expect the areas question (as step 4); pick "Recibos", "Listo". Guest gets K-007/K-008, owner gets AD-017 "<nombre> ya está en el bot."
+15. Owner: "Aprobar". Expect the areas question (as step 4); pick "Recibos", "Listo". Guest gets K-018 (or K-019), owner gets AD-017 "<nombre> ya está en el bot."
 16. Edge, owner: press "Aprobar" or "Rechazar" again on the old card. Expect AD-142 "Esa solicitud ya fue respondida o venció."
 17. Owner: for a second guest press "Rechazar". Expect AD-141 "Listo: no se te preguntará de nuevo por esa persona." The guest is told nothing.
 18. Edge, guest: press an old button as an unknown sender. Expect K-020 "Ya no tienes acceso. Escríbeme si quieres pedirlo de nuevo.", no request filed (R-K35).
-19. Owner: on a person added in chat, "Permisos" → person → "Dar de baja". Expect AD-171 "¿Dar de baja a Ana? ...", then "Sí, dar de baja": AD-173 "Listo: Ana ya no tiene acceso." Not offered for the owner or yourself.
+19. Owner: on a person added in chat, "Permisos" → "Ver permisos" → person → "Dar de baja". Expect AD-171 "¿Dar de baja a Ana? ...", then "Sí, dar de baja": AD-173 "Listo: Ana ya no tiene acceso." Not offered for the owner or yourself.
 20. Check afterwards in `/admin` → "Permisos": the person is gone from the list; their records stay under their name. Audit rows are in the database (R-K13), not in chat.
 
 ## /admin: Módulos y Datos, SUNAT
@@ -38,16 +38,16 @@ Roles: owner (el dueño; config profile, always holds every area), admin (a pers
 Roles: owner changes; other admin only looks (R-A35). Precondition: module's secrets and `google.accounts` set on the server (docs/turn-on.md, "Every time a module is turned on"); for Recibos, `expenses` must be on first.
 
 1. Owner: `/admin` → "Módulos". Expect AD-610 "¿Qué módulo quieres ver?" with one row per module and its state: "encendido", "apagado" or "con error" (AD-175 to AD-177), e.g. "Recibos", "Catálogo", "Estados de cuenta", "Gastos", "Ventas".
-2. Owner: open "Recibos". Expect AD-611 "Recibos: apagado." (or AD-612/AD-611 per state) with "Encender" and "Datos" (Datos shows only for modules that need data; Recibos has none of its own).
-3. Edge, owner: with "Gastos" still off press "Encender" on "Recibos". Expect AD-616 "Recibos: con error. Antes tiene que funcionar: Gastos." or AD-618 "Todavía no se puede encender Recibos." Nothing stored.
+2. Owner: open "Recibos". Expect AD-612 "Recibos: apagado." with "Encender" and "Datos" (Datos shows only for modules that need data; Recibos has none of its own).
+3. Edge, owner: with "Gastos" still off press "Encender" on "Recibos". Expect both messages: AD-618 "Todavía no se puede encender Recibos." then AD-616 "… Antes tiene que funcionar: Gastos." Nothing stored.
 4. Owner: turn "Gastos" on first (its "Datos" per step 7), then "Recibos" → "Encender". Expect AD-620 "¿Encender Recibos? El bot se reinicia y no contesta por un momento." with "Confirmar" and "Cancelar".
 5. Owner: "Confirmar". Expect AD-622 "Recibos: guardado. El bot se está reiniciando." Wait about a minute, send `/admin` again.
 6. Check: "Módulos" → "Recibos" now says AD-611 "Recibos: encendido." The Telegram Menú of a Recibos user lists `/reembolsos`.
-7. Owner, a module with Datos (e.g. "Gastos", turn-on §4): "Datos". Expect AD-623 "Gastos: ¿qué dato quieres poner?" and rows "Cuenta Google", "Libro de gastos", "Carpeta de facturas", ... each marked "falta" or "puesto". Pick "Carpeta de facturas": AD-624 "Pega el enlace de la carpeta de Drive para «...»". Paste a placeholder Drive folder link.
+7. Owner, a module with Datos (e.g. "Gastos", turn-on §4): "Datos". Expect AD-623 "Gastos: ¿qué dato quieres poner?" and rows, in order, "Cuenta Google", "Correo de facturas", "Carpeta de facturas", "Libro de gastos", "Copia contable" each marked "falta" or "puesto". Pick "Carpeta de facturas": AD-624 "Pega el enlace de la carpeta de Drive para «...»". Paste a placeholder Drive folder link.
 8. Owner: expect a preview then "Guardar"; AD-629 "Listo: guardé Carpeta de facturas." (AD-630 when a restart follows). A foreign or locked folder gives AD-093/AD-094; a non-link gives AD-070; picking a folder before the Google account gives AD-627 "Primero elige la cuenta Google de este módulo."
 9. Owner: on a Google account row, check the token line: "Google bien el dd-mm" or "Google: reautorizar" (AD-680, AD-681).
-10. Owner: open an already-set field and press "Original". Expect AD-652 or AD-646 "Listo: ... vuelve al original." Refused with AD-648 when a running module uses it.
-11. Edge, other admin (not owner): `/admin` → "Módulos" → "Recibos". Expect AD-651-style read-only card ("Solo el dueño los cambia."), no "Encender"/"Apagar"; an old button press answers AD-156 "Solo el dueño puede cambiar «...»." and stores nothing.
+10. Owner: open an already-set field and press "Original". Expect AD-646 "Listo: ... vuelve al original." (AD-647 when the bot restarts). Refused with AD-648 when a running module uses it.
+11. Edge, other admin (not owner): `/admin` → "Módulos" → "Recibos". Expect the plain AD-612/AD-611 card with only "Volver", no "Encender"/"Apagar"; an old switch press answers AD-156 "Solo el dueño puede cambiar «...»." and stores nothing.
 12. Edge, owner: "Apagar" "Gastos" while "Recibos" is on. Expect AD-619 "No se puede apagar Gastos: lo necesita Recibos. Apaga eso primero."
 13. Owner: `/admin` → "SUNAT". Expect AD-660 "Búsquedas en SUNAT: ... Buscar un RUC es gratis. Bajar una factura se paga ... Encender y apagar nunca activan nada de pago." With the fake port it says "de prueba, sin consultar a SUNAT" (AD-665). "Encender" asks AD-666 and restarts the bot; do not press it unless turn-on §1 is done.
 14. Check: other admin sees the SUNAT card but no change buttons.
@@ -67,8 +67,8 @@ Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensaje
 9. Admin: `/admin` → "Avisos". Expect AD-030 "¿Qué aviso cambio?" with one row per notice type, route as description; pick one: AD-031 "<tipo>: <ruta>. ¿Cómo lo quieres?" with "Al momento", "En el resumen", "Silencio". Pick one: AD-032 "Listo: <tipo>, <ruta>."
 10. Admin: `/admin` → "Mensajes". Expect AD-039 "Escribe una palabra del mensaje o su código. Ejemplo: enlace, o AD-012." with "Cambiados", "Por área", "Volver".
 11. Admin: type `AD-012`. Expect "Así se ve:" (AD-041) then the card AD-047 "AD-012 · Admin / Texto (original): ..." with "Cambiar" and "Volver". A search word with no hit: AD-042 "No encontré nada con «...». Prueba otra palabra."
-12. Admin: "Cambiar". Expect AD-048 "Escribe el texto nuevo. Deja {link} tal cual." Type the text without `{link}`: AD-056 "Falta {link}. Escríbelo otra vez con {link}." Nothing saved.
-13. Admin: type a valid text with `{link}`. Expect AD-050 "Así quedará:" with "Guardar", "Cambiar", "Cancelar". "Guardar": AD-051 "Listo: AD-012 cambiado. Se usa desde ahora."
+12. Admin: "Cambiar". Expect AD-048 "Escribe el texto nuevo. Deja {name} y {link} tal cual." Type the text without `{link}`: AD-056 "Falta {link}. Escríbelo otra vez con {name} y {link}." Nothing saved.
+13. Admin: type a valid text keeping both `{name}` and `{link}`. Expect AD-050 "Así quedará:" with "Guardar", "Cambiar", "Cancelar". "Guardar": AD-051 "Listo: AD-012 cambiado. Se usa desde ahora."
 14. Check: "Mensajes" → "Cambiados" lists AD-012 (AD-044 "Mensajes cambiados: 1."); the card says "cambiado el dd/mm por <nombre>" (AD-502). Making a new invite uses the new text, with no restart.
 15. Admin: open AD-012 → "Original". Expect AD-052 "¿Vuelvo al texto original?" → "Sí, volver": AD-053 "Listo: AD-012 vuelve al original." "Cambiados" now empty: AD-043 "No hay mensajes cambiados."
 16. Admin: "Mensajes" → "Por área" (AD-045 "¿De qué área?"): pick "Recibos" or "Catálogo" to see their `RC-`/`CA-` texts (AD-046).
@@ -82,7 +82,7 @@ Roles: sender = a person with only the `recibos` area (use a second account; you
 2. Sender: send a photo or PDF of a factura or boleta in the company's name (placeholder RUC, not a real one). Expect RC-003 "<doc> de <proveedor> por <total>. ¿La pagaste tú?" with "Sí, la pagué" and "No la pagué yo".
 3. Sender: "Sí, la pagué". Expect RC-006 "¿Para qué fue? Escríbelo en una línea." Type a reason (max 200 characters).
 4. Sender: expect RC-007 "Enviado para aprobación. Te aviso cuando lo revisen."
-5. Owner: expect the file, then a card RC-009 "<persona> pide reembolso / <doc> de <proveedor> / Total / Para: <motivo>" with "Aprobar" and "Rechazar". Warnings may follow: RC-040 "Ojo: quien lo envió escribió datos a mano...", RC-041 "Ojo: SUNAT no confirmó este documento." (always with the check off, per turn-on).
+5. Owner: expect the file, then a card RC-009 "<persona> pide reembolso / <doc> de <proveedor> / Total / Para: <motivo>" with "Aprobar" and "Rechazar". Warnings may follow: RC-040 "Ojo: quien lo envió escribió datos a mano...", RC-041 "Ojo: SUNAT no confirmó este documento." (only when SUNAT answered and did not confirm; with the check off no SUNAT warning appears, turn-on §5).
 6. Owner: "Aprobar". Expect RC-015 "¿En qué categoría va el gasto?" (buttons, "Más categorías"). Pick one.
 7. Owner: expect RC-017 "Aprobado: G-... . Por reembolsar a Ana." Sender gets RC-019 "Aprobaron <doc>. Queda pendiente tu reembolso de <total>."
 8. Check in Drive/Sheets: the expense exists in Gastos with the file as its invoice, folder of the approval month (E-D499); the Gastos book has no row yet (R-U12, R-G15).
@@ -102,8 +102,8 @@ Roles: sender = a person with only the `recibos` area (use a second account; you
 
 Roles: user with `catalogo` (and `admin`) holds every action; only `admin` edits a supplier's bank account (R-C18); Compras may add suppliers/products/prices but not merge, hide, manage categories or answer doubts; Ventas adds customers and products. Precondition: `catalog` on (Módulos; every setting has a default), person given "Catálogo" (Permisos), real SUNAT lookups optional (turn-on §1; with the fake port a supplier saves as "sin verificar"). Texts: `src/invoicebot/modules/catalog/texts_es.py`, specs/erp/mvp2a R-C1 to R-C27.
 
-1. Catalog user: `/catalogo`. Expect CA-001 "Proveedores: N · Clientes: N · Productos: N · Dudas por revisar: N" with "Proveedores", "Clientes", "Productos", "Categorías", "Revisar dudas (n)", "Historial", "Salir".
-2. Edge, user: "Proveedores" → "Nuevo proveedor" with no category yet. Expect CA-115 "Aún no hay categorías. Créalas en Catálogo → Categorías." and the supplier is not saved.
+1. Catalog user: `/catalogo`. Expect CA-001 "Proveedores: N · Clientes: N · Productos: N · Dudas por revisar: N" with "Proveedores", "Clientes", "Productos", "Categorías", "Revisar dudas (n)", "Historial", then "Volver" (an `admin` holder) or "Salir".
+2. Edge, user: "Proveedores" → "Nuevo proveedor" with no category yet. Type a RUC and a short name; at the category step expect CA-115 "Aún no hay categorías. Créalas en Catálogo → Categorías." and the supplier is not saved.
 3. Catalog user: "Categorías" → "Nueva categoría". Expect CA-191 "¿En qué grupo?"; pick a group, type a name (placeholder "Embalaje demo"). Expect CA-192 "<nombre> creada en <grupo>."
 4. Catalog user: "Proveedores" → "Nuevo proveedor". Expect CA-002 "Envíame su RUC, o reenvíame un correo suyo ..." Type a placeholder valid RUC (11 digits).
 5. Edge, user: type `123`. Expect CA-003 "Ese RUC no es válido (...). Envíamelo de nuevo."
@@ -111,12 +111,12 @@ Roles: user with `catalogo` (and `admin`) holds every action; only `admin` edits
 7. Catalog user: expect CA-113 "Categorías:"; mark one, "Listo". Expect CA-011 "Guardado en <categorías>. Falta: <lo que falta>." (CA-114 if none marked).
 8. Edge, user: use a RUC that SUNAT lists as not ACTIVO/HABIDO. Expect CA-008 "⚠ <nombre> SUNAT: ..., ..." with "Guardar igual" and "No guardar"; saved ones carry "⚠" in lists (CA-116).
 9. Edge, user: repeat the same RUC. Expect CA-006 "Ese RUC ya es <nombre corto> (desde ...). Te muestro su ficha."
-10. Catalog user: open the supplier card: "Contactos" → "Agregar contacto": CA-131 "Nombre:", CA-132/133 "Cargo", CA-134 'Correo y celular (uno por línea, o "no"):' (placeholder ana@ejemplo.com); expect CA-136 "Contacto ... guardado." Also "Correo cotizaciones" (CA-122, CA-123 on a bad address).
+10. Catalog user: open the supplier card: "Contactos" → "Agregar contacto": CA-131 "Nombre:", CA-132/133 "Cargo", CA-134 'Correo y celular (uno por línea, o "no"):' (placeholder ana@example.com); expect CA-136 "Contacto ... guardado." Also "Correo cotizaciones" (CA-122, CA-123 on a bad address).
 11. Catalog user: "Productos" → "Nuevo producto": type a name. Expect CA-163 "¿En qué categoría?", CA-164 "¿Cómo lo compras?", CA-165 "¿Cómo lo exportas?", then CA-014 "Creado en <cat>. Compra: ... · Exporta: ...". A similar name first gives CA-102 'Parecidos a "..."' with "Crear producto" or "Buscar parecido".
 12. Catalog user: product card → "Agregar precio". Expect CA-182 "¿Proveedor?", CA-184 "Precio por <unidad>, sin IGV, en <moneda>:" (placeholder 119.90; CA-185 if text), then CA-016 "Guardado: <proveedor> · <monto> · <mes> · <origen>." Wrong one: "Corregir" → CA-188 "Corregido: ... El anterior queda tachado."
 13. Catalog user: "Revisar dudas" when two products look alike. Expect CA-020 '¿Son el mismo producto? A · "..." B · "..."' with "Sí, unir", "Son distintos", "Saltar", "Más tarde"; "Sí, unir": CA-021 'Unidos como "...". ...'. No doubts: CA-197 "No quedan dudas por revisar."
 14. Catalog user: supplier card → "Ocultar proveedor". Expect CA-012 "Deja de salir en las listas. Su historial (...) se queda. ¿Oculto?" → "Ocultar": CA-195 "Oculto. Lo puedes mostrar de nuevo desde <lista> → Ocultos." "Ocultos" → "Mostrar": CA-196 "Visible de nuevo en ...".
-15. Edge, Compras-only user: try to hide, merge or open "Categorías". Expect CA-219 "No tienes permiso para eso." (or the button is absent). Only `admin` sees the bank-account edit ("Cuenta bancaria").
+15. Edge, Compras-only user: type `/catalogo`. Expect K-002 "No tienes acceso a Catálogo." (the area is checked at the front door, so hide, merge and "Categorías" are out of reach). Only `admin` sees the bank-account edit ("Cuenta bancaria").
 16. Edge, no area: a person without "Catálogo" types `/catalogo`. Expect K-002 "No tienes acceso a Catálogo."
 17. Catalog user: supplier card → "Historial" (CA-553). Expect CA-556 "Historial de <nombre>. Toca un cambio para verlo; el de arriba es el último." Open the hide version: "Restaurar versión" → asks "¿Restauro «<nombre>» como estaba el <fecha>? ..." → "Sí, restaurar": CA-559 "Restauré «<nombre>» como estaba el <fecha>." The restore is a new version, marked "restaurado" (CA-570). The chat shows time, person, action and field count, never values.
 18. Check in Drive/Sheets and /admin: the Catálogo counts (CA-001) went up by one supplier/product; `/admin` → "Ajustes" → "Empresa" → anexos (company's own anexos) and "Horarios" → "Hora revisión SUNAT" exist; "Mensajes" → "Por área" → "Catálogo" lists `CA-` texts. Hide the test supplier, customer and category afterwards (turn-on §6, "Ocultar cliente").
@@ -124,7 +124,7 @@ Roles: user with `catalogo` (and `admin`) holds every action; only `admin` edits
 
 ## Gastos (`/gastos`, area `gastos`; R-G1..R-G23, spec mvp4a; texts `GA-`)
 
-Precondition: `bank` on first with last month's statements filed, then `expenses` on (docs/turn-on.md §3-4); both Google accounts signed in, book/copy/invoices folder set in /admin "Módulos" > "Gastos" > "Datos". Run on copies with a test bot; a real payment writes real book rows and cannot be cancelled. The user holds `gastos` (admin "Permisos" > "Ver permisos" > person > "Dar Gastos"); owner and admins always hold it.
+Precondition: `bank` on first with last month's statements filed, then `expenses` on (docs/turn-on.md §3-4); both Google accounts signed in, book/copy/invoices folder set in /admin "Módulos" > "Gastos" > "Datos". Run on copies with a test bot; a real payment writes real book rows and cannot be cancelled. The user holds `gastos` (admin "Permisos" > "Ver permisos" > person > "Dar Gastos"); the owner and config admins always hold it (a person given `admin` in the chat does not).
 
 1. [user with gastos] Type `/gastos`: menu GA-001 "¿Qué hacemos?" with "Nuevo gasto", "Pendientes ({n})", "Buscar gasto", "Salir" (R-G3).
 2. [user] Tap "Nuevo gasto": GA-002 "Envíame la constancia de pago (foto o PDF)..." (R-G4).
@@ -157,9 +157,8 @@ Precondition: `bank` on (turn-on §3): Google account, statements folder and one
 7. [admin] Missing months: with a month missing, wait for the reminder (day "Aviso estados: día", time "Aviso estados: hora", defaults day 1, 09:00; set in "Ajustes" > "Horarios"): owner receives BA-001/BA-003 with buttons "Enviar estados" (only if no flow open), "Recordarme mañana", "Ver carpeta".
 8. [admin] Tap "Recordarme mañana": no reply, the waiting step closes; the next day asks again (R-G32). Nothing is sent if all accounts are in sync.
 9. [admin] "Nueva cuenta" (/admin "Módulos" > "Estados de cuenta" > "Datos" > "Nueva cuenta", owner only to change): asks in order AD-631 "Cuenta nueva. Escribe un código corto... como BCP-S.", AD-632 name, AD-633 moneda (PEN/USD buttons), AD-634 last 4 digits, AD-635 bank folder, AD-636 currency folder, AD-637 statement format, AD-638 first month (like 2026-01), AD-639 book code, AD-640 password secret name; then summary AD-643 with "Guardar" (save) and the bot restarts (AD-630). Edge: duplicate code AD-642 "El servidor ya tiene una cuenta {account}. Escribe otro código."; two active same-currency accounts AD-644.
-10. [check /admin] "Estados de cuenta" > "Cuentas" lists the new account (name, "Código del libro", on/off); old-file-name patterns (legacy_pattern) cannot be set here, only in erp.yaml.
+10. [check /admin] "Ajustes" > "Cuentas" (AD-161) lists the new account (name, "Código del libro", on/off); old-file-name patterns (legacy_pattern) cannot be set here, only in erp.yaml.
 11. [check Sheets/chat] Next month check (Gastos step 16) shows per-account BA-503 "{title}: entradas {x} y salidas {y}, igual que el estado de cuenta." or BA-504/505/506 failures.
-    (unchecked) exact button labels of the Nueva cuenta confirm step (AD-643 buttons) were not read; check admin/texts_es.py AD-6xx before finalising step 9.
 
 ## Correo sin atender (`/correo`, inbox; R-I1..R-I13; texts `BZ-`)
 
@@ -178,7 +177,7 @@ Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin a
 
 ## Ventas (`/ventas`)
 
-**Precondition:** `sales` on and set up (docs/turn-on.md section 6: proforma sheet, company mailbox signed in, operations folder, "Ventas" and "Correo" given in "Permisos"); `expenses` on (else no "Registrar pago"). Use a throwaway customer in Catálogo with your own test e-mail (placeholder `prueba@example.com`). Role: a user with Ventas unless stated; the admin sees all quotations (R-Q49).
+**Precondition:** `sales` on and set up (docs/turn-on.md section 6: proforma sheet, company mailbox signed in, operations folder, "Ventas" given in "Permisos" and the person's e-mail (AD-103 "Correo") on their card); `expenses` on (else no "Registrar pago"). Use a throwaway customer in Catálogo with your own test e-mail (placeholder `prueba@example.com`). Role: a user with Ventas unless stated; the admin sees all quotations (R-Q49).
 
 1. User (Ventas): type `/ventas`. Expect VE-001 "Hola {name}. ¿Qué hacemos?" with "Nueva cotización", "Mis cotizaciones" (admin: "Cotizaciones"), "Por cobrar (n)".
 2. Press "Nueva cotización". Expect VE-002 "¿Para qué cliente? Escribe parte del nombre." Type part of the test customer's name.
@@ -241,7 +240,7 @@ Precondition: `catalog`, `bank`, `expenses`, `sales` on and set up (turn-on step
 13. Buyer: `/compras` → "Mis compras ({n})" → the request; expect the card CP-093 with state "Aceptada" (CP-506); press "Ver hilo" (needs the mailbox read sign-in).
 14. Admin in /admin: "Módulos" → "Compras" shows "encendido"; "Ajustes" → "Compras" shows the usual account and unanswered hours (CP-530, CP-531).
 15. Refusal A (CP-012): request from the supplier with no quotation e-mail; expect "{supplier} no tiene correo de cotizaciones." with "Escribir correo" and "Precio a mano"; type `no-es-correo` and expect CP-014 `"no-es-correo" no parece un correo. Escríbelo de nuevo.`
-16. Refusal B: a person without `compras` types `/compras`; expect the kernel's "no area" answer (K-006), not the screen (R-5 rule: nothing is named).
+16. Refusal B: a person with another business area but not `compras` types `/compras`; expect K-002 "No tienes acceso a Compras." (K-006 is only for someone whose areas are all guest areas, such as Contenedor).
 17. Clean up: card → "Anular" → CP-080 "¿Anulo la solicitud a {supplier}? No le escribo." → "Solo anular" (a sent request; CP-084 "Anulada."); then "Ocultar proveedor" in Catálogo and "Ocultar".
 
 ## Embarques (exports): shipment, container data, forwarder, proforma amounts
@@ -258,7 +257,7 @@ Precondition: `sales` on with a quotation that can be accepted (Ventas flow, end
 8. Expect EM-018 "Aviso de carga para {contact} ({supplier})" with the EM-201 text, "Ya avisé", "No avisar", and "Enviar" (mail as a new thread, R-E33; the forwarder address must be on the card).
 9. Press "Datos de unidad" (EM-120): EM-020; paste `Contenedor: ABCD1234567` / `Placa: ABC-123` lines (EM-021 "Falta: {field}." for gaps); expect EM-019 "Unidad asignada".
 10. Press "Hacer guía" (EM-125): answer seals (EM-022) and pallets (EM-023); expect EM-024 "Datos de la guía… Emítela en SOL y envíame el PDF."; "Cambiar peso" tests EM-036 (1 to 100000 kg); issue it in SOL by hand and press "Subir guía" or "Ya la hice en SOL", send the PDF; expect EM-025 "Guía {doc} guardada." or EM-026 "⚠ La guía dice {field} {found}; anotado: {expected}." with "Haré otra" / "Vale la guía" (R-E17).
-11. Optional rest (ticket, packing list, invoice, BL, "Zarpó", DAM): "Subir ticket" → EM-041; EM-045 packing list; "Subir factura" → EM-048/049 (invoice equals proforma v{n}); EM-053 reply for the agency with "Ya los envié"; "Subir BL" → EM-055 "Conforme" (admin approves, EM-058); "Zarpó" EM-060; "Subir DAM" EM-069; admin/embarques "Cerrar operación" → EM-061 "Llegó la DAM regularizada. Operación cerrada." (cannot reopen).
+11. Optional rest (ticket, packing list, invoice, BL, "Zarpó", DAM): "Subir ticket" → EM-041; EM-045 packing list; "Subir factura" → EM-048/049 (invoice equals proforma v{n}); EM-053 reply for the agency with "Ya los envié"; "Subir BL" → EM-055 "Borrador del BL" with the button "Conforme" (EM-139; admin approves, EM-058); "Zarpó" EM-060; "Subir DAM" EM-069; admin/embarques "Cerrar operación" → EM-061 "Llegó la DAM regularizada. Operación cerrada." (cannot reopen).
 12. Proforma change (amounts): in the card press "Más" → "Cambiar proforma": EM-030 "La agencia ya tiene la proforma v{version}. Un cambio crea la v{next}." (or only after documents are sent) → "Crear v2" (EM-175); after the Ventas edit EM-031 "v2: {cases} cajas, {total} (antes {old_total})" and "Usar v2" (EM-129). Someone without Ventas rights gets EM-034 "Eso se hace en Ventas…".
 13. Check Drive: folder `<number>_<customer>` has `3_Carga`, `4_Documentos`, `5_Correos`; files named `<number>_<kind>[_<doc>].<ext>` (R-E9); the packing list Sheet and PDF; mail in the booking thread via "Más" → "Correos" (EM-542). Check /admin: "Permisos" → "Ver permisos" shows the forwarder with only "Contenedor".
 14. Clean up: "Más" → "Anular embarque" (admin; EM-012 "¿Anular este embarque? Los archivos se conservan."), then "Anular" the quotation in Ventas (EM-033 "Venta anulada en Ventas." on the card).
@@ -283,12 +282,12 @@ Precondition: capture is always on; the sender has a profile allowed to use a fl
 
 Spec and code disagree here; the script follows the code. Fix the spec (or the code) when the run settles it.
 
-- R-K22 (mvp0) lists only ventas, compras and embarques for invites; E-D241 and R-C1 add recibos and catalogo, and the
-  code allows them.
+- R-K22 (mvp0) lists only ventas, compras and embarques for invites; E-D241 adds recibos, gastos and contenedor, and the
+  code allows them (`catalogo` is left out on purpose, R-C1).
 - R-A2 and R-K18 omit the /admin rows "Módulos", "SUNAT" and "Solicitudes (n)"; the code has them.
 - The receipts spec says the RC texts are edited in "Textos"; the screen is "Mensajes" (AD-105).
-- R-C3 omits the catalog's "Historial" (CA-553, R-C27); "Revisar dudas" is CA-363 on the card and CA-368 on the home.
-- R-G3 says E4c adds "Libro de bancos" to /gastos; the menu has four entries (GA-101 to GA-125).
+- R-C3 omits the catalog's "Historial" (CA-553, R-C27); "Revisar dudas" is CA-368 on the home and CA-363 on the first-load summary.
+- R-G3 says E4c adds "Libro de bancos" to /gastos; the menu has four entries (GA-101 to GA-104).
 - R-G4 says nothing is saved before a confirmation; the Gastos flow has no "Confirmar" and ends at GA-028, then GA-008.
 - R-Q48 lists "Enviar" and "Ver hilo" on the quotation card (VE-051); "Enviar" is on the send card VE-032 and
   "Ver hilo" appears after a customer reply (VE-046, VE-047).
