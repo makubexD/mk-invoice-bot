@@ -1,5 +1,7 @@
 """Admin → Módulos: whether each module is on, off or "con error", why, and its switch (R-A30, R-A32).
 
+An off card also lists what its "Datos" still lack (R-A39).
+
 "Original" removes a stored switch, so the server file decides again (R-A36).
 
 ``admin`` is not listed, since it is on whenever the screen is. A switch is asked twice, stored
@@ -93,7 +95,9 @@ async def _card(ctx: ModuleContext, name: str, state: ModuleState, control: Modu
         buttons = (switch, *buttons)
     if control is not None and (data := module_fields.button(ctx, name)) is not None:
         buttons = (data, *buttons)
-    lines = await module_fields.readiness(ctx, name, control) if state == "off" and control else None
+    lines = (
+        await module_fields.readiness(ctx, name, control) if state == "off" and control is not None else None
+    )
     if lines:
         await ctx.reply("AD-682", buttons=buttons, module=_name(ctx, name), lines=lines)
         return

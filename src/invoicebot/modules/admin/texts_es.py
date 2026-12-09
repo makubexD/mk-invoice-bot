@@ -84,7 +84,7 @@ VALUE_SET = "AD-197"
 #: What "Datos" adds to a Google account's row from the daily token check (R-A38).
 GRANT_OK = "AD-680"
 GRANT_REFUSED = "AD-681"
-#: The card's list of what a module still lacks before it can be switched on (R-A39).
+#: The word for a "Datos" setting that is in, next to "falta" (R-A39, on AD-682's card list).
 READY = "AD-683"
 NEW_ACCOUNT = "AD-198"
 OPENS_WITHOUT = "AD-513"
@@ -558,6 +558,10 @@ ADMIN_CATALOG = Catalog(
         "route": ("cómo llega el aviso", "en el resumen"),
         "side": ("lo que se busca", "el servicio"),
         "row": ("el par de la lista", "Armado de caja → Caja armada"),
+        "AD-682.lines": (
+            "cada dato, listo o falta, uno por línea",
+            "• Cuenta Google: listo\n• Libro de gastos: falta",
+        ),
         "AD-037.text": ("lo que escribiste", "ana@ejemplo"),
         "AD-081.max": ("el máximo de letras", "40"),
         "AD-604.max": ("el máximo de letras", "120"),

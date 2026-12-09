@@ -195,7 +195,7 @@ async def readiness(ctx: ModuleContext, module: str, control: ModuleControl) -> 
     lines = []
     for field in FIELDS[module]:
         value = _value(erp, field.path)
-        ready = bool(value)
+        ready = bool(value) and (not field.tab_path or bool(_value(erp, field.tab_path)))
         if ready and field.kind == "account":
             ready = not (await token_state(ctx.conn, str(value))).needs_reauthorization
         word = texts.READY if ready else texts.VALUE_MISSING

@@ -679,6 +679,7 @@ async def test_another_admin_only_looks(switching: Chat) -> None:
     [data] = await switching.press(card, "Datos")
 
     assert titles(card) == ["Datos", "Volver"]
+    assert card.rule_id == "AD-682"
     assert data.rule_id == "AD-651"
     assert "Nueva cuenta" not in titles(data)
     [answer] = await switching.press(data, "Cuenta Google")
@@ -1111,8 +1112,9 @@ async def test_an_off_card_lists_what_the_module_lacks(switching: Chat, db_pool:
 
 
 @_ASYNC
-async def test_a_module_without_data_keeps_its_plain_card(chat: Chat) -> None:
-    """R-A39: nothing is added to a module that needs no "Datos"."""
-    [card] = await chat.press(await _modules(chat), "Ventas")
+async def test_a_module_without_data_keeps_its_plain_card(switching: Chat) -> None:
+    """R-A39: nothing is added to a module that has no "Datos" (Recibos)."""
+    card = await _card_of(switching, "Recibos")
 
     assert card.rule_id == "AD-612"
+    assert "Antes de encenderlo" not in card.text
