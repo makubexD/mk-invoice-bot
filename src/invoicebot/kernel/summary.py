@@ -31,6 +31,8 @@ _HEADING = "Resumen"
 _MAX_ROWS = 9
 _EVERY = timedelta(minutes=1)
 _WEEKDAYS = tuple(texts_es.WEEKDAYS)
+#: The areas a summary speaks of: those with notices, then the admin's own (R-I13).
+_AREAS = (*NOTICE_AREAS, "admin")
 _ADMIN_ROLES = ("owner", "admin")
 #: What the button names for an owner's or admin's summary: its lines count everyone's records.
 _ADMIN_MARK = "admin"
@@ -57,7 +59,7 @@ def may_still_read(button_ids: Sequence[str], role: SenderRole, areas: frozenset
 
 def _sources(registry: Registry, areas: frozenset[str]) -> Iterator[tuple[str, SummarySource]]:
     """The summary sources of the modules in ``areas``, each with its area, in the summary's order."""
-    for area in NOTICE_AREAS:
+    for area in _AREAS:
         for module in registry.modules:
             if module.area == area and area in areas and module.summary is not None:
                 yield area, module.summary
@@ -127,7 +129,7 @@ class Summary:
         roles = Roles(self.settings.owner, self.settings.admins)
         held: dict[str, set[str]] = {}
         async with self.pool.connection() as conn:
-            for area in NOTICE_AREAS:
+            for area in _AREAS:
                 for person in await holders_of(conn, roles, area):
                     held.setdefault(person, set()).add(area)
         return {person: frozenset(areas) for person, areas in held.items()}

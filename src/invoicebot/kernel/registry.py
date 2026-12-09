@@ -592,7 +592,7 @@ class Registry:
     def settings(self) -> LiveSettings:
         """The settings the modules declare, plus the notices' when one of them has notices (R-A16, R-Q6)."""
         own = [module.settings for module in self.modules if module.settings is not None]
-        if any(module.area in NOTICE_AREAS for module in self.modules):
+        if any(module.area in NOTICE_AREAS or module.summary is not None for module in self.modules):
             own.append(notice_section())
         if any(module.reads_igv for module in self.modules):
             own.append(igv_section())

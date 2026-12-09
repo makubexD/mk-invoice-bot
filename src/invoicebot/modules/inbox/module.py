@@ -12,6 +12,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.inbox import ids, screens, texts_es
 from invoicebot.modules.inbox.intake import Intake
 from invoicebot.modules.inbox.screens_link import Linking
+from invoicebot.modules.inbox.summary import InboxSummary
 
 NAME = ids.NAME
 
@@ -51,4 +52,5 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         handle=_handler(screens.SCREENS | Linking(deps.company_mail, deps.expenses_seams).screens),
         catalog=texts_es.INBOX,
         mail=Intake(),
+        summary=InboxSummary(),
     )
