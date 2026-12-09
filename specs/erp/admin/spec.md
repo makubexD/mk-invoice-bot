@@ -77,6 +77,7 @@ definitions; backups, retention, size and rate limits and other operations setti
 | R-A34 | The bank's "Datos" has "Nueva cuenta" (amends R-A27): each field of an account is asked and checked by the bank's model, then the account is previewed, saved (E-D523) and audited. One that clashes with the others, or would stop a module that reads the accounts, is refused. The old files' name pattern and the password itself stay on the server.                                                                                   |
 | R-A35 | Every change in "Módulos" and "Datos" (a switch, an account, a folder, a sheet and tab, a bank account, "Original") is the owner's alone (amends R-A32 to R-A34; Ajustes is not part of it, E-D525). Another admin sees the list, the cards and what "Datos" has or misses; a card and a list offer them no change, and a field or an old button answers AD-156 and stores nothing. |
 | R-A36 | "Original" removes a choice made in "Módulos" or "Datos" (E-D520), asked again before it counts: on a card with a stored switch, on the question of a field with a stored value, and in the bank's "Datos" for an account added there. It is refused where a running module would stop, or a module to be turned on would not start. It is audited, and the bot restarts only when what runs changes. |
+| R-A37 | `/admin` has "SUNAT": whether the real lookups are on, off or the file's test port, that a lookup is free, that a download is paid and needs the Perunio key typed on the server, and whether downloads run now. The owner turns lookups on or off, asked again before it counts; another admin only looks. Neither enables anything paid: "on" downloads nothing. "Original" gives the choice back to `sunat.port` of `config.yaml`, says first when that pays for downloads, and is refused while the bot could not start on the file alone. A change restarts the bot, as a module's switch does (E-D528). |
 | R-A38 | A Google account's row in "Datos" says what the daily token check (R-6.7) found: "Google bien el dd-mm" after a good check, "Google: reautorizar" while the last check was refused and no good one came since. Nothing is added before the first check, or to a row that is not a Google account. Every admin sees it; it changes nothing. Accounts no module names (the capture flows') get only the chat message (BR-D28). |
 
 Other value kinds (amount, e-mail list) get their screen with the first setting of that
@@ -297,6 +298,17 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-652 | ¿Quito lo elegido aquí para encender o apagar {module}? Queda igual que ahora.                                                                                                     |
 | AD-653 | Listo: {module} queda como diga el servidor.                                                                                                                                       |
 | AD-654 | Listo: {module} queda como diga el servidor. El bot se está reiniciando.                                                                                                           |
+| AD-660 | Búsquedas en SUNAT: {lookups}.\nBuscar un RUC es gratis. Bajar una factura se paga y necesita una clave de Perunio puesta en el servidor. Encender y apagar nunca activan nada de pago.\nDescargas ahora: {downloads}. |
+| AD-661 | activas y se pagan |
+| AD-662 | apagadas |
+| AD-663 | encendidas |
+| AD-664 | apagadas |
+| AD-665 | de prueba, sin consultar a SUNAT |
+| AD-666 | ¿Encender las búsquedas en SUNAT? Solo busca RUC, que es gratis, y no baja facturas. El bot se reinicia y no contesta por un momento. |
+| AD-667 | ¿Apagar las búsquedas en SUNAT? El bot se reinicia y no contesta por un momento. |
+| AD-668 | ¿Dejo SUNAT como diga el servidor? El bot se reinicia y no contesta por un momento. |
+| AD-669 | ¿Dejo SUNAT como diga el servidor? Ahí bajar facturas se paga. El bot se reinicia y no contesta por un momento. |
+| AD-670 | No puedo volver a lo del servidor: ahí un flujo usa Perunio y falta su clave. SUNAT sigue como está. |
 | AD-174 | Módulos                                                                                                                                                                            |
 | AD-175 | encendido                                                                                                                                                                          |
 | AD-176 | apagado                                                                                                                                                                            |
@@ -371,6 +383,7 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | E-D525 | 2026-12-08. Switching modules and setting their accounts, files and bank accounts is for the owner only (R-A35; answers the first question of the modules PR). Ajustes keeps its own rules: another admin can still change there what R-A20 and R-A27 list. |
 | E-D526 | 2026-12-08. A Google account picked in "Datos" is still asked for that module's permissions while the module is off: E-D522 stays. |
 | E-D527 | 2026-12-08. "Original" (R-A36) deletes the `switch/` or `setup/` rows, and with a value or an account also the Ajustes change of the same key, so the host file's value is the one in use. Statements and book rows filed under a removed account stay. |
+| E-D528 | 2026-12-08, owner: SUNAT lookups are switched from /admin (R-A37). The choice is the `k_settings` row `sunat/lookups`, read at start over `config.yaml`; it is not a `switch/` row, which names an ERP module. Off, nothing is asked of SUNAT or Perunio: a lookup and a rate answer "unavailable", never the fake port's data, so each screen offers its typed way (E-D661), and no key is downloaded. On, taxpayers are looked up in the padrón and the Perunio key is not read, whatever the file names; only "Original" returns to a file that downloads. With the switch set, either way, the start guard of E-D660 does not apply: a flow that lists `perunio` passes to its next fetcher. The catalog's first load follows the same choice. Invoice validation (`sunat.validez_api`) and the padrón refresh are not part of it. |
 
 ## 6. Capture (A7)
 

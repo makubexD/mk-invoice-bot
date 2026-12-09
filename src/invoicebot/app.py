@@ -93,9 +93,9 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import ChannelMedia, MediaSlot
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.held import CHECKED_ON_RELEASE
-from invoicebot.kernel.module_control import SignInNeeded, Tx
+from invoicebot.kernel.module_control import SignInNeeded, SunatFacts, Tx
 from invoicebot.kernel.module_health import build_modules
-from invoicebot.kernel.module_setup import effective_erp_config
+from invoicebot.kernel.module_setup import effective_erp_config, sunat_lookups
 from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.readers import SendCheck
 from invoicebot.kernel.registry import ModuleProblem
@@ -210,7 +210,7 @@ from invoicebot.store.gaps import get_gap
 from invoicebot.store.retention import prune
 from invoicebot.sunat import token as sunat
 from invoicebot.sunat.credits import RecordingPort
-from invoicebot.sunat.factory import build_port, key_downloads
+from invoicebot.sunat.factory import build_port, file_starts, key_downloads
 from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
 from invoicebot.sunat_origins import SUNAT_SOL
@@ -442,7 +442,8 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         notices = PerunioNotices(
             partial(queue_perunio_notice, profiles=cfg.profiles), cfg.sunat.perunio_low_credits
         )
-        sunat_port = build_port(cfg, store, pool, notices)
+        choices = await _module_choices(pool, settings.config_path.parent)
+        sunat_port = build_port(cfg, store, pool, notices, lookups=sunat_lookups(choices))
         prefixes = helper_prefixes(
             settings.helper_sandbox,
             hidden_dirs(
@@ -457,7 +458,6 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             settings.data_dir,
         )
         late = LateSeams()
-        choices = await _module_choices(pool, settings.config_path.parent)
         erp = await _erp_for(
             pool,
             settings.config_path.parent,
@@ -473,7 +473,14 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     invoices=CaptureRegistrar(cfg, settings.data_dir),
                     choices=choices,
                     control=_AppModuleControl(
-                        app, cfg, settings, sunat_port, http, late.tokens, store.names("bank_")
+                        app,
+                        cfg,
+                        settings,
+                        sunat_port,
+                        http,
+                        late.tokens,
+                        store.names("bank_"),
+                        _sunat_facts(cfg, store),
                     ),
                 ),
                 SeamInputs(
@@ -488,7 +495,11 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             ),
         )
         intake_deps = _intake_deps(
-            pool, cfg, reset, None if erp is None else erp.front_door, key_downloads=key_downloads(cfg, store)
+            pool,
+            cfg,
+            reset,
+            None if erp is None else erp.front_door,
+            key_downloads=key_downloads(cfg, store, sunat_lookups(choices)),
         )
         wirings, channel_problem = _build_channels(
             cfg,
@@ -679,6 +690,11 @@ class _AppModuleControl:
     http: httpx.AsyncClient
     tokens: Callable[[str], GoogleTokenSource]
     passwords: tuple[str, ...]
+    server_sunat: SunatFacts
+
+    def sunat_facts(self) -> SunatFacts:
+        """What ``config.yaml`` and the secrets said at this start."""
+        return self.server_sunat
 
     def password_names(self) -> Sequence[str]:
         """The ``bank_*`` secrets of the store (E-D125)."""
@@ -729,6 +745,12 @@ class _AppModuleControl:
     def restart(self) -> None:
         """Reload as SIGHUP does: check the config on disk, then stop so compose starts the bot again."""
         _on_sighup(self.app)
+
+
+def _sunat_facts(cfg: Config, store: SecretStore) -> SunatFacts:
+    """What ``config.yaml`` and the secrets say about SUNAT, for the admin's switch (R-A37)."""
+    real = cfg.sunat.port == "mk_sunat"
+    return SunatFacts(real, paid=real and key_downloads(cfg, store), starts=file_starts(cfg, store))
 
 
 def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:

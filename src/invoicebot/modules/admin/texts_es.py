@@ -89,6 +89,11 @@ OPENS_WITHOUT = "AD-513"
 FORMAT_RANGE = "AD-514"
 FORMAT_MONTH = "AD-515"
 _DATA_LABELS = tuple(f"AD-{number}" for number in (184, 185, 186, *range(189, 196)))
+DOWNLOADS_ON = "AD-661"
+DOWNLOADS_OFF = "AD-662"
+LOOKUPS_ON = "AD-663"
+LOOKUPS_OFF = "AD-664"
+LOOKUPS_TEST = "AD-665"
 MODULE_TITLES = {
     "receipts": "AD-178",
     "catalog": "AD-179",
@@ -100,7 +105,8 @@ MODULE_TITLES = {
     "exports": EXPORTS_GROUP,
     "purchases": PURCHASES_GROUP,
 }
-#: Channel names, which are not texts (E-D201).
+#: Channel names and SUNAT's, which are not texts (E-D201).
+SUNAT = "SUNAT"
 TELEGRAM = "Telegram"
 WHATSAPP = "WhatsApp"
 
@@ -362,6 +368,22 @@ ADMIN_CATALOG = Catalog(
         "AD-652": "¿Quito lo elegido aquí para encender o apagar {module}? Queda igual que ahora.",
         "AD-653": "Listo: {module} queda como diga el servidor.",
         "AD-654": "Listo: {module} queda como diga el servidor. El bot se está reiniciando.",
+        "AD-660": "Búsquedas en SUNAT: {lookups}.\nBuscar un RUC es gratis. Bajar una factura se paga "
+        "y necesita una clave de Perunio puesta en el servidor. Encender y apagar nunca activan nada "
+        "de pago.\nDescargas ahora: {downloads}.",
+        DOWNLOADS_ON: "activas y se pagan",
+        DOWNLOADS_OFF: "apagadas",
+        LOOKUPS_ON: "encendidas",
+        LOOKUPS_OFF: "apagadas",
+        LOOKUPS_TEST: "de prueba, sin consultar a SUNAT",
+        "AD-666": "¿Encender las búsquedas en SUNAT? Solo busca RUC, que es gratis, y no baja "
+        "facturas. El bot se reinicia y no contesta por un momento.",
+        "AD-667": "¿Apagar las búsquedas en SUNAT? El bot se reinicia y no contesta por un momento.",
+        "AD-668": "¿Dejo SUNAT como diga el servidor? El bot se reinicia y no contesta por un momento.",
+        "AD-669": "¿Dejo SUNAT como diga el servidor? Ahí bajar facturas se paga. El bot se reinicia "
+        "y no contesta por un momento.",
+        "AD-670": "No puedo volver a lo del servidor: ahí un flujo usa Perunio y falta su clave. "
+        "SUNAT sigue como está.",
         "AD-631": "Cuenta nueva. Escribe un código corto para ella, como BCP-S.",
         "AD-632": "Escribe el nombre de la cuenta.",
         "AD-633": "¿En qué moneda es la cuenta?",
@@ -467,6 +489,9 @@ ADMIN_CATALOG = Catalog(
         ),
         **dict.fromkeys((OPENS_WITHOUT, FORMAT_RANGE, FORMAT_MONTH), VALUE_WORD),
         NO_CONTACT: VALUE_WORD,
+        DOWNLOADS_ON: VALUE_WORD,
+        DOWNLOADS_OFF: VALUE_WORD,
+        **dict.fromkeys((LOOKUPS_ON, LOOKUPS_OFF, LOOKUPS_TEST), VALUE_WORD),
         "AD-510": VALUE_WORD,
         "AD-511": VALUE_WORD,
         "AD-512": VALUE_WORD,
@@ -498,6 +523,8 @@ ADMIN_CATALOG = Catalog(
         "channel": ("por dónde escribió", "WhatsApp"),
         "contact": ("su número o usuario", "+51987654321"),
         "module": ("el módulo", "Ventas"),
+        "lookups": ("si las búsquedas están encendidas", "encendidas"),
+        "downloads": ("si se bajan facturas", "apagadas"),
         "keys": ("los datos del servidor", "modules.sales.account"),
         "needed": ("los módulos que faltan", "Ventas"),
         "link": ("el enlace de invitación", "https://t.me/ejemplo_bot?start=inv-ABCD2345"),

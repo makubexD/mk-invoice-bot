@@ -31,7 +31,7 @@ def built_with(monkeypatch: pytest.MonkeyPatch) -> list[Config]:
     """Fake the secret store and ``build_port``; return the configs ``build_port`` was called with."""
     calls: list[Config] = []
 
-    def fake_build_port(cfg: Config, _store: SecretStore, _pool: Pool) -> FakeSunat:
+    def fake_build_port(cfg: Config, _store: SecretStore, _pool: Pool, *, lookups: bool | None) -> FakeSunat:
         calls.append(cfg)
         return FakeSunat({}, {})
 

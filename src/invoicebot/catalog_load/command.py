@@ -21,7 +21,9 @@ from invoicebot.catalog_load.mailbox import mail_files
 from invoicebot.catalog_load.sources import drive_files
 from invoicebot.config.models import Config
 from invoicebot.kernel.context import fit, fit_buttons, recipient_channel_for
+from invoicebot.kernel.module_setup import sunat_lookups
 from invoicebot.kernel.people import DbSenders
+from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.store import db_now, db_people
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.modules.catalog.api import (
@@ -152,9 +154,10 @@ async def run_load(
     await pool.open(wait=True)
     try:
         store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
-        port = build_port(cfg, store, pool)
         async with pool.connection() as conn:
             now = await db_now(conn)
+            lookups = sunat_lookups(await stored_settings(conn))
+        port = build_port(cfg, store, pool, lookups=lookups)
         context = LoadContext(catalog, load_dictionary(catalog.dictionary), LOAD_ACTOR, now, cfg.owner.ruc)
         try:
             async with (

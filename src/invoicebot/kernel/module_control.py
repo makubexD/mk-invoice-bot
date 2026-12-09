@@ -6,6 +6,7 @@ the modules are built and how the process restarts, so it implements this.
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from psycopg import AsyncConnection
@@ -23,6 +24,18 @@ class SignInNeeded(StorageRefused):
     """The account has no token: its sign-in is done on the server."""
 
 
+@dataclass(frozen=True, slots=True)
+class SunatFacts:
+    """What the server says about SUNAT (R-A37)."""
+
+    #: ``config.yaml`` names the real port.
+    real: bool
+    #: That port also has the Perunio key, so it downloads documents, which is paid.
+    paid: bool
+    #: The bot can start on the file alone, without the owner's switch.
+    starts: bool
+
+
 class ModuleControl(Protocol):
     """What the admin screens ask of the running app about its modules and their files.
 
@@ -36,6 +49,10 @@ class ModuleControl(Protocol):
 
     def accounts(self) -> Sequence[str]:
         """The Google accounts a setting may name."""
+        ...
+
+    def sunat_facts(self) -> SunatFacts:
+        """What ``config.yaml`` and the secrets say about SUNAT, never a value."""
         ...
 
     def password_names(self) -> Sequence[str]:
