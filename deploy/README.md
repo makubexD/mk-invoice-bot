@@ -19,7 +19,7 @@ nothing, and a cleanup that fails only logs a warning: the deploy still succeeds
 The engine's build cache and untagged images are not cleaned up here.
 
 Day-to-day procedures on the live host (re-auth, portals, secrets, gaps, restore,
-outages, the padrón) are in the [runbook](../docs/runbook.md).
+outages, the padrón) are in the [manual](../docs/manual/README.md).
 
 Everything works the same with Podman and Docker. The script picks the engine from
 `CONTAINER_ENGINE`; when it is unset it uses `podman` if present, else `docker`.
@@ -255,7 +255,7 @@ the app. A WhatsApp failure is logged and notified, and never changes the
 Telegram repair. Without the channel the step is silent. Deploy an app image
 that has the command before the checkout gets this script, or every run
 notifies. A new WhatsApp Business Account also needs `subscribed_apps` once
-([runbook §23](../docs/runbook.md#23-whatsapp-the-webhook-and-a-new-business-account-d237)).
+([manual §23](../docs/manual/channels.md#23-whatsapp-the-webhook-and-a-new-business-account-d237)).
 
 ```sh
 systemctl --user enable --now invoicebot-webhook-watch.timer
@@ -392,7 +392,7 @@ What rollback **does not** do:
   image works on the new schema; there is no down migration;
 - restore the pre-deploy database backup automatically. The dump is at
   `BACKUP_DIR/pre-<tag>.sql.gz` if a manual restore is ever needed (plain SQL: the steps are in
-  [runbook section 7](../docs/runbook.md#7-restore-a-backup));
+  [manual section 7](../docs/manual/host.md#7-restore-a-backup));
 - rebuild or pull images. Both tags must already exist.
 
 If no previous tag is recorded, the failure is reported and nothing is restarted.

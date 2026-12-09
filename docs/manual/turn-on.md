@@ -1,7 +1,7 @@
 # Turning on the ERP modules
 
-What is built but off, in the order to turn it on. The server commands are in [the runbook](runbook.md) (§19 unless said
-otherwise); this page says what each step needs. Settings are named, never their values.
+What is built but off, in the order to turn it on. The server commands are in [erp-modules](erp-modules.md) unless said
+otherwise; this page says what each step needs. Settings are named, never their values.
 
 - **[server]**: only possible on the server. Whoever looks after the server does it.
 - **[/admin]**: done in the chat, by the owner or an admin. Changes in "Módulos" and "Datos" are the owner's alone.
@@ -37,7 +37,7 @@ otherwise); this page says what each step needs. Settings are named, never their
 2. **[/admin]** "Módulos" → the module → "Datos": pick the Google accounts, paste the folder and sheet links. The bot
    checks each file before saving it. Settings not listed there still go in `erp.yaml` (**[server]**;
    `config/erp.example.yaml` shows the shape).
-3. **[server]** Sign the Google accounts in (runbook §1, copy the token into the container) when the module needs a new
+3. **[server]** Sign the Google accounts in ([§1](accounts.md#1-re-authorize-google-and-microsoft), copy the token into the container) when the module needs a new
    account or new permissions. The permissions asked cover the modules that are on or have saved "Datos", so choose the
    account first, sign in, then paste the links. The host sign-in reads "Datos" choices from the `DATABASE_URL` it is given, which is the dev database, not the live one: so a mail chosen in live `/admin` is not seen. Put `mail.account` in the live `erp.yaml` as well before signing in, or the token has no mail scopes.
 4. **[/admin]** "Módulos" → the module → "Encender" → "Confirmar". It is refused with the reason while the module would
@@ -64,16 +64,16 @@ accountants' copy and an account's name, book code or on/off.
 
 **You provide:** nothing.
 
-**[server]** Set `sunat.port: mk_sunat` in `config.yaml` and reload (runbook §22). No flow may list the `perunio`
+**[server]** Set `sunat.port: mk_sunat` in `config.yaml` and reload ([§22](sunat.md#22-sunat-port-r-s1-r-s4-r-s5)). No flow may list the `perunio`
 fetcher without a stored `perunio_api_key`, or the whole app does not start. Check the free disk space, then run one
-SUNAT list refresh with addresses (§9).
+SUNAT list refresh with addresses ([§9](sunat.md#9-refresh-the-padrón-by-hand)).
 
 **[/admin]** The owner's "SUNAT" row sits over `sunat.port`: "Encender" gives free RUC lookups only (downloads stay off
 even with `mk_sunat` and a Perunio key), "Apagar" answers nothing, and "Original" removes the choice so `config.yaml`
 decides again. With a Perunio key stored it also shows the credits left.
 
 **Know before:** without a Perunio key nothing is paid: a document key (RUC, series and number) typed into capture is
-answered with "send the photo or the PDF". Storing `perunio_api_key` (runbook §20) turns **paid** downloads on for typed
+answered with "send the photo or the PDF". Storing `perunio_api_key` ([§20](sunat.md#20-perunio-r-s6-r-s7-e-d018)) turns **paid** downloads on for typed
 keys, even without the `perunio` fetcher (unless the owner set "SUNAT" in `/admin`, "Encender" or "Apagar", which keeps downloads off).
 
 **By hand, always:** SUNAT never blocks the work. A document that cannot be downloaded is sent as a photo, PDF or XML
@@ -84,7 +84,7 @@ supplier the SUNAT list does not give is saved "sin verificar", and a missing ex
 
 ## 2. `catalog` (Catálogo)
 
-**Before:** step 1. Before real data, the runbook's pre-prod gate (§19, "Before real data"): a test bot with its own
+**Before:** step 1. Before real data, the pre-prod gate ([§19](erp-modules.md#19-erp-modules-r-k17-r-k18-r-k24), "Before real data"): a test bot with its own
 database, a hand test on the phone of whoever will keep the catalog, one trial load and one merge undone.
 
 **You provide:**
@@ -198,7 +198,7 @@ without Gastos there is nowhere to write a customer's money, so "Registrar pago"
 **You provide:**
 
 - The proforma as a Google Sheet, with your letterhead and bank details drawn in it, and the named ranges listed in the
-  runbook ("Quotations: the proforma template"), shared with the Gastos Google account. The name of the tab that becomes
+  the manual ("Quotations: the proforma template", [erp-modules](erp-modules.md#quotations-the-proforma-template-r-q30-p5-e-d270)), shared with the Gastos Google account. The name of the tab that becomes
   the PDF.
 - The company mailbox, and a Drive folder for quotations and purchases in the Gastos account's Drive.
 - Customers with their e-mail in the catalog.
@@ -348,7 +348,7 @@ pagar" back to zero. It cannot show the real mailbox or what a real supplier's m
 ## 10. `inbox` (Correo)
 
 **Before:** the company mailbox. It is the same `mail` as for `sales`, so after step 6 the card's "Datos" already shows
-"Correo de la empresa" as "puesto"; without Ventas, choose it there (**[server]**: pin the mailbox under `google.accounts`, choose it in "Datos", then sign it in, as in §6). Linking a mail to an expense also needs `expenses`.
+"Correo de la empresa" as "puesto"; without Ventas, choose it there (**[server]**: pin the mailbox under `google.accounts`, choose it in "Datos", then sign it in, as in [§6](capture.md#6-handle-a-gap-issue)). Linking a mail to an expense also needs `expenses`.
 
 **You provide:** nothing.
 
@@ -363,7 +363,7 @@ can read it.
 
 **Owner checklist:**
 
-1. "Módulos" → "Correo sin atender" → "Datos": the company mail is "puesto". Without Ventas, first pin the mailbox, choose it in "Datos" and then sign it in, as in §6 (**[server]**).
+1. "Módulos" → "Correo sin atender" → "Datos": the company mail is "puesto". Without Ventas, first pin the mailbox, choose it in "Datos" and then sign it in, as in [§6](capture.md#6-handle-a-gap-issue) (**[server]**).
 2. "Encender".
 3. From another address, mail the company mailbox an invoice.
 4. `/correo` → the mail → "Vincular a un gasto" → the expense → "Es la factura".

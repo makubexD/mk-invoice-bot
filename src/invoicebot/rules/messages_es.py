@@ -212,7 +212,7 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-D28": (
         "🔑 Google ya no acepta la cuenta {account}: la autorización se revocó o venció. "
-        "Reautorízala en el servidor, siguiendo docs/runbook.md, sección 1."
+        "Reautorízala en el servidor, siguiendo docs/manual/accounts.md, sección 1."
     ),
     "BR-D02": (
         "No pude llenar la plantilla de Excel (configuración incompleta). "
