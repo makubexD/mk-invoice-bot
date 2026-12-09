@@ -1,7 +1,8 @@
 """Admin → Módulos: whether each module is on, off or "con error", why, and its switch (R-A30, R-A32).
 
 ``admin`` is not listed, since it is on whenever the screen is. A switch is asked twice, stored
-as a choice (E-D520) and applied by a restart after the commit.
+as a choice (E-D520) and applied by a restart after the commit. Every change under Módulos is the
+owner's alone; another admin only looks (R-A35).
 """
 
 from collections.abc import Mapping
@@ -72,11 +73,11 @@ async def _why(ctx: ModuleContext, name: str, problem: ModuleProblem, buttons: t
 async def _card(ctx: ModuleContext, name: str, state: ModuleState, control: ModuleControl | None) -> None:
     await ctx.set_focus(screens.VIEW_STEP, {})
     buttons: tuple[Button, ...] = (screens.back(ctx, HOME),)
-    if control is not None:
+    if control is not None and ctx.role == "owner":
         word, label = ("on", texts.SWITCH_ON) if state == "off" else ("off", texts.SWITCH_OFF)
         buttons = (Button(id=f"{PREFIX}{word}_{name}", title=ctx.texts[label]), *buttons)
-        if (data := module_fields.button(ctx, name)) is not None:
-            buttons = (data, *buttons)
+    if control is not None and (data := module_fields.button(ctx, name)) is not None:
+        buttons = (data, *buttons)
     if isinstance(state, str):
         await ctx.reply("AD-611" if state == "on" else "AD-612", buttons=buttons, module=_name(ctx, name))
         return
@@ -156,8 +157,21 @@ def _is_waiting(ctx: ModuleContext, name: str, on: bool) -> bool:
     return focus is not None and focus.step == _CONFIRM_STEP and focus.state == {"module": name, "on": on}
 
 
+def _only_looks(button: str) -> bool:
+    return button == HOME or button.startswith((_CARD, module_fields.LIST_PREFIX))
+
+
+async def _not_owner(ctx: ModuleContext) -> None:
+    await ctx.set_focus(screens.VIEW_STEP, {})
+    back = (screens.back(ctx, HOME),)
+    await ctx.reply("AD-156", buttons=back, setting=ctx.texts[texts.MODULES])
+
+
 async def typed(ctx: ModuleContext, text: str, msg: InboundMessage, control: ModuleControl) -> None:
     """Give typed text to the question that asked for it."""
+    if ctx.role != "owner":
+        await _not_owner(ctx)
+        return
     if ctx.focus is not None and ctx.focus.step in module_accounts.TEXT_STEPS:
         await module_accounts.typed(ctx, text, control)
         return
@@ -171,6 +185,9 @@ async def press(
 
     A switch and "Datos" need ``control``: without it the screens only show.
     """
+    if ctx.role != "owner" and not _only_looks(button):
+        await _not_owner(ctx)
+        return
     is_data = button.startswith(module_fields.PREFIX)
     if control is not None and is_data and await module_fields.press(ctx, msg, control):
         return

@@ -33,7 +33,7 @@ from invoicebot.modules.admin.limits import PAGE_ROWS
 #: A module's card, where "Datos" is and where its list goes back to.
 CARD_PREFIX = "ad_mod_card_"
 PREFIX = "ad_mod_data_"
-_LIST = f"{PREFIX}list_"
+LIST_PREFIX = f"{PREFIX}list_"
 _FIELD = f"{PREFIX}field_"
 _OPTION = f"{PREFIX}option_"
 _SAVE = f"{PREFIX}save"
@@ -113,7 +113,7 @@ def button(ctx: ModuleContext, module: str) -> Button | None:
     """The "Datos" button of ``module``'s card, or None when it needs nothing."""
     if module not in FIELDS:
         return None
-    return Button(id=f"{_LIST}{module}", title=ctx.texts[texts.MODULE_DATA])
+    return Button(id=f"{LIST_PREFIX}{module}", title=ctx.texts[texts.MODULE_DATA])
 
 
 def _value(erp: ErpConfig, path: str) -> Any:  # JSON
@@ -129,12 +129,12 @@ async def _in_use(ctx: ModuleContext, control: ModuleControl) -> ErpConfig:
 
 def cancel(ctx: ModuleContext, module: str) -> Button:
     """The "Cancelar" button, back to ``module``'s list."""
-    return Button(id=f"{_LIST}{module}", title=ctx.texts["AD-113"])
+    return Button(id=f"{LIST_PREFIX}{module}", title=ctx.texts["AD-113"])
 
 
 def list_back(ctx: ModuleContext, module: str) -> Button:
     """The "Volver" button to ``module``'s list."""
-    return screens.back(ctx, f"{_LIST}{module}")
+    return screens.back(ctx, f"{LIST_PREFIX}{module}")
 
 
 async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) -> None:
@@ -148,7 +148,7 @@ async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) 
         )
         for number, field in enumerate(FIELDS[module])
     )
-    if module == "bank":
+    if module == "bank" and ctx.role == "owner":
         rows = (*rows, Button(id=NEW_ACCOUNT, title=ctx.texts[texts.NEW_ACCOUNT]))
     name = ctx.texts[texts.MODULE_TITLES[module]]
     await ctx.reply("AD-623", buttons=(*rows, screens.back(ctx, f"{CARD_PREFIX}{module}")), module=name)
@@ -379,7 +379,7 @@ def _numbered(rest: str) -> tuple[str, int] | None:
 async def press(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl) -> bool:
     """Answer a "Datos" button; False when it is not one that can still be used."""
     pressed = msg.button_id or ""
-    if pressed.startswith(_LIST) and (module := pressed.removeprefix(_LIST)) in FIELDS:
+    if pressed.startswith(LIST_PREFIX) and (module := pressed.removeprefix(LIST_PREFIX)) in FIELDS:
         await _show_fields(ctx, module, control)
         return True
     if pressed.startswith(_FIELD) and (found := _numbered(pressed.removeprefix(_FIELD))):

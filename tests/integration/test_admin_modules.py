@@ -1,6 +1,6 @@
 """Admin → Módulos: each module's state, why one is off, and its switch (R-A30, R-A32)."""
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -578,3 +578,96 @@ async def test_an_old_card_does_not_switch_what_is_already_so(
     assert answer.rule_id == "AD-611"
     assert await _stored(db_pool) == {}
     assert control.restarts == 0
+
+
+def _as_another_admin(chat: Chat) -> None:
+    chat.role = "admin"
+
+
+@_ASYNC
+async def test_another_admin_only_looks(switching: Chat) -> None:
+    """R-A35: the list, the cards and "Datos" show, with no switch and no new account."""
+    _as_another_admin(switching)
+
+    card = await _card_of(switching, "Estados de cuenta")
+    [data] = await switching.press(card, "Datos")
+
+    assert titles(card) == ["Datos", "Volver"]
+    assert data.rule_id == "AD-623"
+    assert "Nueva cuenta" not in titles(data)
+    [answer] = await switching.press(data, "Cuenta Google")
+    assert answer.rule_id == "AD-156"
+
+
+async def _switch_question(chat: Chat) -> str:
+    [question] = await chat.press(await _card_of(chat, "Ventas"), "Apagar")
+    return next(b.id for b in question.buttons if b.title == "Confirmar")
+
+
+async def _account_offer(chat: Chat) -> str:
+    offered = await _field(chat, "Recibos", "Cuenta Google")
+    return next(b.id for b in offered.buttons if b.title == "owner")
+
+
+async def _value_preview(chat: Chat) -> str:
+    [preview] = await chat.press(await _field(chat, "Recibos", "Cuenta Google"), "owner")
+    return next(b.id for b in preview.buttons if b.title == "Guardar")
+
+
+async def _currency_question(chat: Chat) -> str:
+    asked = await _new_account(chat)
+    for value in ("BCP-S", "Banco A"):
+        [asked] = await chat.send(value)
+    return next(b.id for b in asked.buttons if b.title == "PEN")
+
+
+async def _account_preview(chat: Chat) -> str:
+    return next(b.id for b in (await _answered(chat)).buttons if b.title == "Guardar")
+
+
+@_ASYNC
+@pytest.mark.parametrize(
+    "opened",
+    [_switch_question, _account_offer, _value_preview, _currency_question, _account_preview],
+)
+async def test_another_admin_cannot_press_an_open_change(
+    switching: Chat, control: _Control, db_pool: Pool, opened: Callable[[Chat], Awaitable[str]]
+) -> None:
+    """R-A35: a button of an open change stores, audits and restarts nothing for another admin."""
+    button_id = await opened(switching)
+    _as_another_admin(switching)
+
+    [answer] = await switching.send(button_id=button_id)
+    await switching.settle()
+
+    assert answer.rule_id == "AD-156"
+    assert await _stored(db_pool) == {}
+    assert await _audited(db_pool) == []
+    assert control.restarts == 0
+
+
+@_ASYNC
+@pytest.mark.parametrize(
+    "button_id",
+    ["ad_mod_off_sales", "ad_mod_data_field_0_receipts", "ad_mod_acc_new"],
+)
+async def test_another_admin_cannot_start_a_change(switching: Chat, db_pool: Pool, button_id: str) -> None:
+    """R-A35: a forged or old button that would ask for a change is refused."""
+    _as_another_admin(switching)
+
+    [answer] = await switching.send(button_id=button_id)
+
+    assert answer.rule_id == "AD-156"
+    assert await _stored(db_pool) == {}
+
+
+@_ASYNC
+async def test_another_admin_cannot_type_an_answer(switching: Chat, db_pool: Pool) -> None:
+    """R-A35: typed text in an open question changes nothing for another admin."""
+    await _new_account(switching)
+    _as_another_admin(switching)
+
+    [answer] = await switching.send("BCP-S")
+
+    assert answer.rule_id == "AD-156"
+    assert await _stored(db_pool) == {}
