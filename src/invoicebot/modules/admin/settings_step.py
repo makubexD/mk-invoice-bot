@@ -8,6 +8,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel.live_settings import AccountKind, AnexoKind, LiveSection, Setting
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.setting_store import StoredSetting, delete_setting, save_setting, stored_settings
+from invoicebot.modules.admin import history
 from invoicebot.modules.admin import settings_screens as screens
 
 #: Separates a button id from the mark of what it was shown with; no setting key holds it.
@@ -122,6 +123,6 @@ async def store(
         await delete_setting(ctx.conn, key)
     else:
         await save_setting(ctx.conn, row)
-    await ctx.audit(action, key, detail)
+    await history.record(ctx, action, key, detail)
     ctx.setting_changed(key, row)
     await ctx.set_focus(screens.VIEW_STEP, {})

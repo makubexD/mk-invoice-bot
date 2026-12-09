@@ -23,6 +23,7 @@ from invoicebot.modules.catalog.load import (
     LoadError,
     LoadFile,
     LoadRow,
+    LoadSupplier,
     cut_at_word,
     first_load,
 )
@@ -130,6 +131,19 @@ async def test_unverified_supplier_without_a_name_takes_the_ruc_as_its_short_nam
     stored = await parties.get_party(conn, party_id or 0)
     assert stored is not None
     assert stored.short_name == NOT_IN_PADRON_RUC
+
+
+async def test_seed_supplier_without_a_ruc_is_stored_with_a_cleaned_name(conn: Conn) -> None:
+    """R-12.8, R-C28: a seed vendor's name loses a bidi override and a line break before it is stored."""
+    loader = _loader(conn)
+    supplier = LoadSupplier(key="k1", name="Ferreteria\u202e Demo\nSur", ruc=None, kind="goods")
+
+    party_id = await loader.load_supplier(supplier)
+
+    assert party_id is not None
+    stored = await parties.get_party(conn, party_id)
+    assert stored is not None
+    assert stored.short_name == "Ferreteria Demo Sur"
 
 
 async def test_ruc_the_port_refuses_as_invalid_saves_nothing(conn: Conn) -> None:
@@ -724,3 +738,40 @@ async def test_a_hidden_product_is_not_added_again(conn: Conn) -> None:
 
     assert await _product_names(conn) == ["Arroz Demo"]
     assert (loader.report.lines_ignored, loader.report.products_new) == (1, 0)
+
+
+async def test_a_claimed_name_gives_way_to_the_registers_for_a_known_ruc(conn: Conn) -> None:
+    """R-C23: a mailed XML's supplier name is a claim; SUNAT's legal name wins for a known RUC."""
+    loader = _loader(conn)
+    row = replace(_row(KNOWN_RUC, "Nueva cuenta BCP 123"), name_is_claimed=True)
+
+    party_id = await loader.supplier_for(row)
+
+    assert party_id is not None
+    stored = await parties.get_party(conn, party_id)
+    assert stored is not None
+    assert stored.short_name == "CAJAS EJEMPLO S.A.C."
+
+
+async def test_unsafe_characters_in_a_description_and_a_name_are_replaced(conn: Conn) -> None:
+    """R-12.8: a right-to-left mark or a line break in a loaded text becomes a space."""
+    loader = _loader(conn)
+    row = replace(_row(NOT_IN_PADRON_RUC, "Prov\u202eedor\nDemo"), description="Aceite\u202e\nDemo 1 L")
+
+    await _load(loader, row)
+
+    assert await _product_names(conn) == ["Aceite Demo 1 L"]
+    cur = await conn.execute("SELECT short_name FROM catalog_parties")
+    assert await cur.fetchall() == [("Prov edor Demo",)]
+
+
+async def test_unsafe_characters_in_the_name_of_a_known_ruc_are_replaced_too(conn: Conn) -> None:
+    """R-12.8: a Drive XML or sheet name for a RUC SUNAT knows is cleaned before it is saved."""
+    loader = _loader(conn)
+
+    party_id = await loader.supplier_for(_row(KNOWN_RUC, "Prov\u202eedor\nDemo"))
+
+    assert party_id is not None
+    stored = await parties.get_party(conn, party_id)
+    assert stored is not None
+    assert stored.short_name == "Prov edor Demo"

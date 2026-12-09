@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Mapping
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -20,9 +22,11 @@ from invoicebot.config.models import Config
 from invoicebot.erp_google.drive import GoogleFolders
 from invoicebot.erp_seams import SeamInputs, with_bank, with_expenses
 from invoicebot.kernel.files import MediaSlot
+from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE
 from invoicebot.pdfunlock.unlock import HelperUnlocker
+from invoicebot.secrets import SecretStore
 from invoicebot.settings import Settings
 
 _EXAMPLE_CONFIG = Path(__file__).parents[2] / "config" / "example.yaml"
@@ -188,6 +192,22 @@ async def test_the_menu_listing_keeps_every_module_with_bank_on(cfg: Config, tmp
     assert built is not None
     assert built[0].by_name("bank").daily
     assert built[0].by_name("expenses").periodic
+
+
+async def test_a_module_switched_on_in_the_chat_gets_its_seams(
+    cfg: Config, tmp_path: Path, http: httpx.AsyncClient
+) -> None:
+    """R-K17: ``app._erp_deps`` reads the ERP config in use, so a choice turns a module's seams on."""
+    _write_erp(tmp_path, "admin")
+    choice = StoredSetting("switch/bank", True, "owner", datetime(2026, 12, 9, tzinfo=UTC))
+    bare = replace(_deps(tmp_path), choices=(choice,))
+    store = SecretStore({"bank_ba_pen": "synthetic"})
+
+    deps = app_module._erp_deps(bare, _inputs(cfg, tmp_path, http), store)
+
+    assert isinstance(deps.folders, GoogleFolders)
+    assert deps.pdf_unlocker is not None
+    assert app_module._erp_deps(_deps(tmp_path), _inputs(cfg, tmp_path, http), store).pdf_unlocker is None
 
 
 def test_signing_in_for_bank_asks_for_the_full_drive(tmp_path: Path) -> None:

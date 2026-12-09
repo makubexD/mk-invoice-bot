@@ -1,6 +1,6 @@
 """R-A32, R-A33: ``results``, ``exports`` and ``inbox`` switched on from the chat as turn-on §7, §8, §10 say.
 
-Each test turns on, in the chat and in turn-on.md's order, what the module needs before it, then walks the
+Each test turns on, in the chat and in manual/turn-on.md's order, what the module needs, then walks the
 module's first check once. Google, the company mailbox and the channel's files are faked; every name,
 number and address is invented. The accepted quotation is seeded: accepting one is the sales rehearsal's.
 """

@@ -160,15 +160,6 @@ def proof_file_name(pp: int, ext: str, direction: str = "out") -> str:
     return f"{PROOF_PREFIXES[direction]}{pp:02d}.{ext}"
 
 
-def payment_state(paid: Decimal, currency: str, invoice_total: Decimal | None) -> str:
-    """Return what the payments amount to against the invoice (R-G14)."""
-    if invoice_total is None:
-        return f"pagado {money(paid, currency)}"
-    if paid < invoice_total:
-        return "pago parcial"
-    return "pagado" if paid == invoice_total else "pagado de más"
-
-
 def number_query(text: str, today: date) -> tuple[int, int, int] | None:
     """Read an expense number typed in full or short, filling the year and month from ``today`` (R-G22)."""
     typed = text.strip().upper()

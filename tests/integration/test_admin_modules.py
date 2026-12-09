@@ -679,6 +679,7 @@ async def test_another_admin_only_looks(switching: Chat) -> None:
     [data] = await switching.press(card, "Datos")
 
     assert titles(card) == ["Datos", "Volver"]
+    assert card.rule_id == "AD-682"
     assert data.rule_id == "AD-651"
     assert "Nueva cuenta" not in titles(data)
     [answer] = await switching.press(data, "Cuenta Google")
@@ -762,7 +763,7 @@ async def test_another_admin_cannot_type_an_answer(switching: Chat, db_pool: Poo
 async def _removed(db_pool: Pool) -> list[dict[str, Any]]:
     """What each "Original" says it took away."""
     async with db_pool.connection() as conn:
-        cur = await conn.execute("SELECT detail FROM k_audit WHERE action = 'module_choice_removed'")
+        cur = await conn.execute("SELECT detail - 'via' FROM k_audit WHERE action = 'module_choice_removed'")
         return [row[0] for row in await cur.fetchall()]
 
 
@@ -1084,3 +1085,45 @@ async def test_original_of_a_value_gone_since_the_question_removes_nothing(
     assert answer.rule_id == "AD-610"
     assert list(await _stored(db_pool)) == ["expenses.mailbox_account"]
     assert await _removed(db_pool) == []
+
+
+@_ASYNC
+async def test_an_off_card_lists_what_the_module_lacks(switching: Chat, db_pool: Pool) -> None:
+    """R-A39: "apagado" with each "Datos" setting as listo or falta; a refused Google account is falta."""
+    card = await _card_of(switching, "Gastos")
+
+    assert card.rule_id == "AD-682"
+    assert "Gastos: apagado. Antes de encenderlo:" in card.text
+    assert "• Cuenta Google: falta" in card.text
+    assert "• Libro de gastos: falta" in card.text
+    assert "listo" not in card.text
+
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM ops_state WHERE key LIKE 'google_token_%'")
+    await _pick_account(switching, "Gastos", "Cuenta Google")
+    assert "• Cuenta Google: listo" in (await _card_of(switching, "Gastos")).text
+
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM ops_state WHERE key LIKE 'google_token_%'")
+        await conn.execute(
+            "INSERT INTO ops_state (key, last_at) VALUES ('google_token_told:owner', '2026-12-05 10:00+00')"
+        )
+    assert "• Cuenta Google: falta" in (await _card_of(switching, "Gastos")).text
+
+
+@_ASYNC
+async def test_a_module_without_data_keeps_its_plain_card(switching: Chat) -> None:
+    """R-A39: nothing is added to a module that has no "Datos" (Recibos)."""
+    card = await _card_of(switching, "Recibos")
+
+    assert card.rule_id == "AD-612"
+    assert "Antes de encenderlo" not in card.text
+
+
+@_ASYNC
+async def test_the_admin_guide_answers_its_command(chat: Chat) -> None:
+    """R-K41: /guia_admin gives the Admin card from the kernel texts."""
+    [card] = await chat.send(text="/guia_admin")
+
+    assert card.rule_id == "K-021"
+    assert "Guía del administrador" in card.text

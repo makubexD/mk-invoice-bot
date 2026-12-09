@@ -151,3 +151,21 @@ def test_usage_errors_exit_2_before_any_call(
     assert raised.value.code == 2
     assert message in capsys.readouterr().err
     assert graph.requests == []
+
+
+def test_the_whatsapp_client_gets_the_configured_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D237: the Graph client of the webhook command has a timeout from config, not httpx's default."""
+    timeouts: list[object] = []
+    real = httpx.AsyncClient
+
+    def make(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        timeouts.append(kwargs.get("timeout", "unset"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("invoicebot.cli.httpx.AsyncClient", make)
+
+    code, _shown = _run(tmp_path, ["--info"], Graph())
+
+    assert (code, timeouts) == (0, [20.0])

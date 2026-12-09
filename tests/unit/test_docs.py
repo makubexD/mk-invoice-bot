@@ -18,7 +18,7 @@ _FENCE = "```"
 _EXCLUDED_PACKAGES = frozenset({"events"})
 _SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
-_DOC_LINKS = ("README.md", "docs/architecture.md", "docs/runbook.md", "deploy/README.md")
+_DOC_LINKS = ("README.md", "docs/architecture.md", "deploy/README.md")
 
 
 def _mermaid_blocks(text: str) -> list[str]:

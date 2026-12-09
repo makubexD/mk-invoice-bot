@@ -1,0 +1,155 @@
+# Google sign-in link in the chat
+
+Owner GO 2026-12-09. Mock-ups: `docs/mockups-chat-signin.md`. The server path (`auth-google`, Desktop client, loopback)
+stays as the fallback and is not touched.
+
+## What the research found (2026-12-09)
+
+- **Fixed web address, zero cost.** Tailscale Funnel gives the host a stable name
+  (`<host>.<tailnet>.ts.net`), free, no card. The tunnel in use now is a Cloudflare quick tunnel, whose address changes
+  at each start, so it cannot be a Google redirect URI. The Funnel serves only the paths `deploy/tunnel.sh` lists
+  (`FUNNEL_PATHS`); `/google/callback` is added there. Switching the live tunnel to Funnel is an owner/host action
+  (`deploy/tunnel.sh up funnel`), listed in the runbook, not done by a step.
+- **Google client type.** A Desktop client accepts only loopback redirects. An `https` redirect needs a **Web
+  application** client with the redirect URI registered in Cloud Console, and its client secret. Device flow is no
+  option: Google does not allow the Gmail and full Drive scopes there. The Web client id is config
+  (`google.web_client_id`, like the Desktop `client_id`); its secret is `google_web_client_secret` in the age store.
+- **Consent screen in "Testing"** expires refresh tokens after 7 days. For this to fix "expired token" it must be "In
+  production". Both items are owner-only and go in the PR as one line each.
+- **Funnel path check:** only `GET /google/callback` is public. It answers with a plain page and a status code, never
+  with Google's text.
+
+## Design
+
+- Table `google_signin` (state hash, account, scopes, PKCE verifier, asker, `expires_at`, `used_at`), expiry from the
+  database clock (10 minutes). A state works once; a used or expired row is refused. Rows older than a day are deleted
+  by the existing housekeeping.
+- Pure functions build the consent URL (reuse `auth/google_consent.py`) with `redirect_uri` from config and check the
+  callback; the code exchange and the account check move from `cli.py` into `auth/google_oauth.py` so the CLI and the
+  route share them (one home, no copy). The account is pinned: the signed-in address must equal
+  `google.accounts[<account>]`.
+- Route `GET /google/callback` in `api/google_callback.py`, mounted like the other routers. It only delegates.
+- Admin screen "Ajustes → Google" lists the accounts and their state and sends the link. The existing token-check
+  alert gets the same button.
+- Tokens, codes and states never appear in chat text, logs or exceptions: logs hold the account name and an outcome
+  word only.
+
+## Step 1: table and store functions `[inline: schema and one-time-use logic, security relevant]`
+
+Files: `migrations/versions/<next>_google_signin.py`, `src/invoicebot/store/google_signin.py`,
+`tests/integration/test_google_signin_store.py`.
+
+Change: expand-only migration for `google_signin`; functions `create(conn, account, scopes, verifier, asker)` returning
+the raw state, `redeem(conn, state)` returning the row once, and `purge(conn)`. The state is stored as a SHA-256 hash;
+the callers pass the caller's connection and never commit.
+
+Cases (R-6.5):
+
+- `redeem` of a fresh state returns account, scopes, verifier and asker, and a second `redeem` returns nothing.
+- `redeem` after 10 minutes (database clock) returns nothing.
+- `redeem` of an unknown state returns nothing.
+- The raw state is not in the table (only its hash).
+- `purge` deletes rows older than a day and keeps newer ones.
+
+Test: `uv run pytest -q tests/integration/test_google_signin_store.py`
+
+## Step 2: share the code exchange and the account check `[inline: moves security code between modules]`
+
+Files: `src/invoicebot/auth/google_oauth.py`, `src/invoicebot/cli.py`, `tests/unit/test_auth_google_oauth.py`.
+
+Change: move the authorization-code exchange and the address check that `cli.py` holds into `auth/google_oauth.py`
+as functions taking the client, the client id and secret, the redirect URI and the verifier; `cli.py` calls them
+unchanged in behavior.
+
+Cases (R-6.5):
+
+- A good exchange returns the refresh token and the signed-in address (`httpx.MockTransport`).
+- A response without a refresh token raises the same error `auth-google` raises today.
+- An address that differs from the pinned one is refused and no token is returned.
+- A transport error and a non-200 answer raise, and the message holds no code, token or response body.
+
+Test: `uv run pytest -q tests/unit/test_auth_google_oauth.py tests/unit/test_cli_auth_google.py`
+
+## Step 3: config and secret for the Web client `[worker]`
+
+Files: `src/invoicebot/config/models.py`, `config/example.yaml`, `tests/unit/test_config_google_web.py`.
+
+Change: optional `google.web_client_id` and `google.signin_redirect_url` (must be `https`, path `/google/callback`);
+both or neither. The secret name `google_web_client_secret` is read through the `Secrets` view, never the environment
+(R-9.9). With neither set, the chat sign-in is off and nothing else changes.
+
+Cases:
+
+- Neither key set: config loads and the feature is off.
+- Only one key set: config is refused with a message naming both.
+- A redirect URL with `http` or another path is refused.
+- A valid pair loads.
+
+Test: `uv run pytest -q tests/unit/test_config_google_web.py`
+
+## Step 4: the callback route `[inline: public endpoint on untrusted input]`
+
+Files: `src/invoicebot/api/google_callback.py`, `src/invoicebot/app.py`, `tests/integration/test_google_callback.py`.
+
+Change: `GET /google/callback` reads `code`, `state` and `error` (each capped at 2 KB), redeems the state, exchanges the
+code, saves the refresh token with `save_refresh_token`, resumes the parked invoices, queues the chat message through
+the outbox to the asker, and answers a fixed plain page. Failures map to the pages and messages of mock-up 4. Mounted
+only when step 3's keys are set.
+
+Cases (R-6.5, mock-up 3 and 4), with a fake Google and the fake channel:
+
+- A good callback saves the token, resumes the waiting invoices, queues `AD-802` and answers the success page.
+- The same callback twice: the second gets "ya no sirve" and queues nothing.
+- An expired state answers the expiry page and queues `AD-803`.
+- `error=access_denied` answers its page and queues `AD-804`; the code is never exchanged.
+- A different Google account answers its page, queues `AD-805` and saves no token.
+- No refresh token and an exchange failure each queue their message and save nothing.
+- A `code` or `state` over 2 KB is refused with 400 before the database is touched.
+- No page, log line or queued message contains the code, the state or a token (the test greps all three).
+
+Test: `uv run pytest -q tests/integration/test_google_callback.py`
+
+## Step 5: the admin screen and the button `[inline: user-facing flow, owner-only copy]`
+
+Files: `src/invoicebot/modules/admin/google_screen.py`, `src/invoicebot/modules/admin/texts_es.py`,
+`tests/integration/test_admin_google.py`.
+
+Change: "Ajustes → Google" lists each account and its state (connected, missing permission, expired) from the token
+store and the config; "Conectar <cuenta>" creates a request (step 1) and sends `AD-801` with the URL button. Texts
+`AD-800` to `AD-808` are editable in "Mensajes" like the others; ids are checked against the sibling branches first.
+
+Cases (R-K areas, mock-up 1 and 2):
+
+- A connected account shows no button; an account missing a scope shows "falta el permiso" and a button.
+- The button creates one row and sends a URL with the account's `login_hint`, `state`, PKCE challenge and the
+  configured redirect; the URL has no verifier and no secret.
+- A person without access to Ajustes cannot open the screen or press the button.
+- With the feature off (no Web client) the screen says so and shows no button.
+
+Test: `uv run pytest -q tests/integration/test_admin_google.py`
+
+## Step 6: the expiry alert gets the button `[worker]`
+
+Files: `src/invoicebot/ops/google_watch.py`, `src/invoicebot/rules/messages_es.py`,
+`tests/unit/test_ops_google_watch.py`.
+
+Change: the alert for a refused token carries "Conectar <cuenta>" when the feature is on; the text is `AD-808`.
+
+Cases:
+
+- A refused token alerts the admins once per the existing window, with the button; the text holds no token.
+- The feature off: the alert is as before, without the button.
+
+Test: `uv run pytest -q tests/unit/test_ops_google_watch.py`
+
+## Step 7: Funnel path, runbook and spec `[worker]`
+
+Files: `deploy/tunnel.sh`, `docs/runbook.md`, `specs/erp/mvp0/spec.md`.
+
+Change: add `/google/callback` to `FUNNEL_PATHS`; a runbook section "Conectar Google desde el chat" with the two owner
+items (Web client and its secret, consent screen in production), the Funnel switch, and the server fallback; spec
+requirements and decisions with ids taken after checking the sibling branches.
+
+Cases: none by hand; `bash -n deploy/tunnel.sh` and `plan-next`/prettier checks pass.
+
+Test: `bash -n deploy/tunnel.sh`

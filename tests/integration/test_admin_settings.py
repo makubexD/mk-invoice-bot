@@ -34,7 +34,7 @@ async def test_the_menu_offers_ajustes_after_mensajes(chat: Chat) -> None:
     assert shown[shown.index("Mensajes") + 1] == "Ajustes"
 
     [home] = await chat.press(menu, "Ajustes")
-    assert titles(home) == ["Archivos", "WhatsApp", "Volver"]
+    assert titles(home) == ["Archivos", "WhatsApp", "Historial", "Volver"]
     [again] = await chat.press(home, "Volver")
     assert again.rule_id == "AD-001"
 

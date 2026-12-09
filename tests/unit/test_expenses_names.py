@@ -27,7 +27,6 @@ from invoicebot.modules.expenses.names import (
     number_text,
     parse_concept,
     parse_date_text,
-    payment_state,
     proof_file_name,
     short_name_of,
 )
@@ -124,20 +123,6 @@ def test_document_and_file_names() -> None:
     assert invoice_file_name("Factura", "F001-123") == "Factura_F001-123.pdf"
     assert invoice_file_name("Boleta", "B001-9") == "Boleta_B001-9.pdf"
     assert proof_file_name(1, "jpg") == "Pago_01.jpg"
-
-
-@pytest.mark.parametrize(
-    ("total", "expected"),
-    [
-        (None, "pagado S/ 1,200.00"),
-        (Decimal(1500), "pago parcial"),
-        (Decimal(1200), "pagado"),
-        (Decimal(1000), "pagado de más"),
-    ],
-)
-def test_payment_state_compares_the_payments_with_the_invoice(total: Decimal | None, expected: str) -> None:
-    """R-G14: no invoice total names the amount; otherwise below, equal or above the total."""
-    assert payment_state(Decimal(1200), "PEN", total) == expected
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,4 @@
-"""docs/turn-on.md step 2 and the runbook's "Before real data" gate, rehearsed on invented data (R-C23).
+"""docs/manual/turn-on.md step 2 and the manual's "Before real data" gate, rehearsed on invented data (R-C23).
 
 Not here: a real phone, real Google, mail as a load source and the reload's own check of the files.
 Only ``admin`` is on in ``erp.yaml``; ``catalog`` is switched on from Admin → Módulos, on the ERP wiring
@@ -107,8 +107,8 @@ def _settings(pool: Pool, tmp_path: Path) -> Settings:
 async def _start(pool: Pool, settings: Settings, http: httpx.AsyncClient, app: FastAPI) -> FrontDoor:
     """Build the ERP as the app's lifespan does, from the files and what was chosen in the chat.
 
-    Keep in step with the ERP block of ``app._runtime``. Left out, as no module here reads them: the data
-    folder, the receipt and invoice seams, the Perunio notices, bank passwords and the filled media slot.
+    Left out, as no module here reads them: the data folder, the receipt and invoice seams, the Perunio
+    notices, bank passwords and the filled media slot.
     """
     cfg = load_config(settings.config_path)
     store = bot._load_secrets(settings)
@@ -119,8 +119,8 @@ async def _start(pool: Pool, settings: Settings, http: httpx.AsyncClient, app: F
     facts = SunatFacts(real=False, paid=False, starts=True, low_credits=20)
     control = bot._AppModuleControl(app, cfg, settings, port, http, late.tokens, (), facts)
     bare = ModuleDeps(port, cfg.owner.ruc, media=late.media, choices=choices, control=control)
-    seams = SeamInputs(cfg, config_dir, http, late.tokens, (), bot._erp_in_use(config_dir, choices))
-    erp = await bot._erp_for(pool, config_dir, cfg, store, bot._module_deps(bare, seams, store))
+    deps = bot._erp_deps(bare, SeamInputs(cfg, config_dir, http, late.tokens, ()), store)
+    erp = await bot._erp_for(pool, config_dir, cfg, store, deps)
     assert erp is not None
     return erp.front_door
 

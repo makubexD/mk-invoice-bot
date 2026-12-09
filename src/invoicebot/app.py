@@ -10,6 +10,7 @@ import hmac
 import logging
 import os
 import signal
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
@@ -112,7 +113,7 @@ from invoicebot.net.graph_timing import TimingTransport
 from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
 from invoicebot.ops.backup import BackupError, BackupJob, BackupReason, pg_environment, run_backup
-from invoicebot.ops.daily import DailyTask, daily_forever
+from invoicebot.ops.daily import DailyTask, daily_forever, failure_alert
 from invoicebot.ops.google_watch import watch_google_tokens
 from invoicebot.ops.housekeeping import housekeep
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
@@ -465,7 +466,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             settings.config_path.parent,
             cfg,
             store,
-            _module_deps(
+            _erp_deps(
                 ModuleDeps(
                     sunat_port,
                     cfg.owner.ruc,
@@ -485,14 +486,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                         _sunat_facts(cfg, store),
                     ),
                 ),
-                SeamInputs(
-                    cfg,
-                    settings.config_path.parent,
-                    http,
-                    late.tokens,
-                    prefixes.image,
-                    _erp_in_use(settings.config_path.parent, choices),
-                ),
+                SeamInputs(cfg, settings.config_path.parent, http, late.tokens, prefixes.image),
                 store,
             ),
         )
@@ -668,7 +662,15 @@ def _background_tasks(
         "park": partial(_park_forever, started.steps.pool, started.cfg.limits.question_timeout_h),
         "reevaluate": partial(_reevaluate_at_start, started.steps.pool, started.cfg, started.steps.directory),
         "daily": partial(
-            daily_forever, started.steps.pool, started.cfg.owner.timezone, _with_erp_tasks(daily_tasks, erp)
+            daily_forever,
+            started.steps.pool,
+            started.cfg.owner.timezone,
+            _with_erp_tasks(daily_tasks, erp),
+            failure_alert(
+                started.steps.pool,
+                started.cfg.profiles,
+                timedelta(hours=started.cfg.ops.self_alerts.realert_hours),
+            ),
         ),
         "selfcheck": partial(
             selfcheck_forever,
@@ -765,8 +767,14 @@ def _sunat_facts(cfg: Config, store: SecretStore) -> SunatFacts:
     )
 
 
-def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
-    """Add what each enabled ERP module reaches outside with; bank's unlocker holds its passwords."""
+def _erp_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
+    """Return ``bare`` with the seams of every enabled module; the app and its tests build them here.
+
+    ``seams`` names where the modules reach out from; the ERP config in use is filled in from the choices,
+    so a ``seams.override`` is replaced.
+    """
+    seams = replace(seams, override=_erp_in_use(seams.config_dir, bare.choices))
+    # Bank's unlocker holds its passwords, read from the store through the HEAVY helper slot.
     unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
     banked = with_bank(with_expenses(bare, seams), seams, unlocker)
     return with_company_mail(with_sales(banked, seams), seams)
@@ -1950,19 +1958,39 @@ async def _supervise(name: str, factory: TaskFactory) -> None:
         await asyncio.sleep(RESTART_DELAY_S)
 
 
-def create_app(db_ping: DbPing, *, lifespan: Lifespan | None = None) -> FastAPI:
-    """Build the application with the given database ping callable."""
+#: How long a ``/health`` answer, good or bad, is reused: the route is public and the pool is small.
+HEALTH_CACHE_S = 5.0
+
+
+def create_app(
+    db_ping: DbPing,
+    *,
+    lifespan: Lifespan | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> FastAPI:
+    """Build the application with the given database ping callable.
+
+    ``/health`` pings the database at most once every :data:`HEALTH_CACHE_S` seconds of ``clock``.
+    """
     # The Cloudflare tunnel forwards every path, so only the routes the bot needs are served (D201).
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db_ping = db_ping
 
+    ping_lock = asyncio.Lock()
+    last_ping: tuple[float, bool] | None = None
+
     @app.get("/health")
     async def health() -> JSONResponse:
         """Report service health, degrading when the database ping fails."""
-        try:
-            db_ok = await app.state.db_ping()
-        except Exception:  # any ping failure means degraded
-            db_ok = False
+        nonlocal last_ping
+        async with ping_lock:
+            if last_ping is None or clock() - last_ping[0] >= HEALTH_CACHE_S:
+                try:
+                    db_ok = bool(await app.state.db_ping())
+                except Exception:  # any ping failure means degraded
+                    db_ok = False
+                last_ping = (clock(), db_ok)
+            db_ok = last_ping[1]
         if db_ok:
             return JSONResponse({"status": "ok", "db": "ok"}, status_code=200)
         return JSONResponse({"status": "degraded", "db": "down"}, status_code=503)

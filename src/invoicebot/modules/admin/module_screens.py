@@ -1,5 +1,7 @@
 """Admin → Módulos: whether each module is on, off or "con error", why, and its switch (R-A30, R-A32).
 
+An off card also lists what its "Datos" still lack (R-A39).
+
 "Original" removes a stored switch, so the server file decides again (R-A36).
 
 ``admin`` is not listed, since it is on whenever the screen is. A switch is asked twice, stored
@@ -20,7 +22,7 @@ from invoicebot.kernel.setting_store import (
     save_setting,
     stored_settings,
 )
-from invoicebot.modules.admin import module_accounts, module_fields, module_original
+from invoicebot.modules.admin import history, module_accounts, module_fields, module_original
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
 
@@ -93,6 +95,12 @@ async def _card(ctx: ModuleContext, name: str, state: ModuleState, control: Modu
         buttons = (switch, *buttons)
     if control is not None and (data := module_fields.button(ctx, name)) is not None:
         buttons = (data, *buttons)
+    lines = (
+        await module_fields.readiness(ctx, name, control) if state == "off" and control is not None else None
+    )
+    if lines:
+        await ctx.reply("AD-682", buttons=buttons, module=_name(ctx, name), lines=lines)
+        return
     if isinstance(state, str):
         await ctx.reply("AD-611" if state == "on" else "AD-612", buttons=buttons, module=_name(ctx, name))
         return
@@ -156,8 +164,9 @@ async def _switch(ctx: ModuleContext, name: str, on: bool, control: ModuleContro
         await ctx.set_focus(screens.VIEW_STEP, {})
         return
     row = _switch_row(ctx, name, on)
+    before = await history.stored(ctx, row.key)
     await save_setting(ctx.conn, row)
-    await ctx.audit("module_switched", row.key, {"on": on})
+    await history.record(ctx, "module_switched", row.key, {"before": before, "after": on})
     await ctx.set_focus(screens.VIEW_STEP, {})
     await ctx.reply("AD-622", module=_name(ctx, name))
     module_fields.restart_after_commit(ctx, control)
@@ -211,7 +220,7 @@ async def _remove_switch(ctx: ModuleContext, name: str, control: ModuleControl) 
         await ctx.set_focus(screens.VIEW_STEP, {})
         return
     await delete_setting(ctx.conn, key)
-    await ctx.audit("module_choice_removed", key, {"before": found[0]})
+    await history.record(ctx, "module_choice_removed", key, {"before": found[0]})
     await ctx.set_focus(screens.VIEW_STEP, {})
     back = (screens.back(ctx, f"{_CARD}{name}"),)
     await ctx.reply("AD-654" if changes else "AD-653", buttons=back, module=_name(ctx, name))

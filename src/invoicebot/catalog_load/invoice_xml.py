@@ -25,7 +25,9 @@ class NotAnInvoice(Exception):
     """The XML is safe but its root is not an ``Invoice``: a note, a CDR or something else."""
 
 
-def invoice_rows(data: bytes, *, source: str, file_ref: str, file_name: str) -> tuple[LoadRow, ...]:
+def invoice_rows(
+    data: bytes, *, source: str, file_ref: str, file_name: str, name_is_claimed: bool = False
+) -> tuple[LoadRow, ...]:
     """Return one row per ``InvoiceLine`` of the invoice, in document order.
 
     Raises:
@@ -54,6 +56,7 @@ def invoice_rows(data: bytes, *, source: str, file_ref: str, file_name: str) -> 
             currency=currency,
             priced_on=priced_on,
             includes_igv=False,
+            name_is_claimed=name_is_claimed,
         )
         for position, line in enumerate(_children(root, "InvoiceLine"), start=1)
     )

@@ -1,4 +1,4 @@
-"""The self-alerts: outbox backlog (BR-O01) and disk usage (BR-O02) (S15.2).
+"""The self-alerts: outbox backlog (BR-O01), disk usage (BR-O02) and overdue jobs (BR-O07) (S15.2).
 
 Gap ``github`` rows waiting on a ``SendLater`` stay ``pending`` in the outbox, so
 they count toward BR-O01 with no special case: a backlog that grows while GitHub
@@ -24,9 +24,18 @@ SELFCHECK_SWEEP_S = 300
 #: The outbox state of a row that has not been sent yet (migrations/versions/0003_outbox_retry.py).
 PENDING = "pending"
 
-#: The rule ids, which are also the ``ops_state`` rate-limit keys (BR-O01, BR-O02).
+#: The rule ids, which are also the ``ops_state`` rate-limit keys (BR-O01, BR-O02, BR-O07).
 RULE_OUTBOX_BACKLOG = "BR-O01"
 RULE_DISK = "BR-O02"
+RULE_JOBS_OVERDUE = "BR-O07"
+
+#: Jobs overdue while no worker holds any job (BR-O07): the one worker takes its jobs in turn, so a
+#: queue behind a busy worker is not stuck. The age is the oldest ``run_after``.
+OVERDUE_JOBS_SQL = """
+    SELECT count(*), now() - min(run_after) FROM jobs
+    WHERE run_after < now() - %s
+      AND NOT EXISTS (SELECT 1 FROM jobs WHERE lease_until > now())
+"""
 
 
 def disk_used_pct(path: Path) -> float:
@@ -50,7 +59,7 @@ async def check(
     data_dir: Path,
     disk_usage: Callable[[Path], float],
 ) -> None:
-    """Queue BR-O01 and BR-O02's rate-limited admin alerts when a threshold is crossed.
+    """Queue BR-O01, BR-O02 and BR-O07's rate-limited admin alerts when a threshold is crossed.
 
     The pending count and the oldest pending age come from one query on the
     database clock. Gap ``github`` rows waiting on a ``SendLater`` are still
@@ -69,6 +78,9 @@ async def check(
         raise RuntimeError("SELECT count(*), now() - min(created_at) FROM outbox yielded no row")
     count = int(row[0])
     oldest = cast(timedelta | None, row[1])
+    async with pool.connection() as conn:
+        cur = await conn.execute(OVERDUE_JOBS_SQL, (timedelta(minutes=alerts.outbox_backlog.max_age_min),))
+        overdue = await cur.fetchone()
     pct = await asyncio.to_thread(disk_usage, data_dir)
 
     backlog = alerts.outbox_backlog
@@ -83,6 +95,9 @@ async def check(
             await queue_rate_limited_alert(
                 conn, profiles, RULE_OUTBOX_BACKLOG, every, RULE_OUTBOX_BACKLOG, text
             )
+        if overdue is not None and int(overdue[0]) > 0:
+            text = MESSAGES[RULE_JOBS_OVERDUE].format(n=int(overdue[0]), age=_age_text(overdue[1]))
+            await queue_rate_limited_alert(conn, profiles, RULE_JOBS_OVERDUE, every, RULE_JOBS_OVERDUE, text)
         if pct > alerts.disk_pct:
             text = MESSAGES[RULE_DISK].format(pct=round(pct))
             await queue_rate_limited_alert(conn, profiles, RULE_DISK, every, RULE_DISK, text)
@@ -95,7 +110,7 @@ async def selfcheck_forever(
     data_dir: Path,
     disk_usage: Callable[[Path], float],
 ) -> None:
-    """Run the self-check now and every ``SELFCHECK_SWEEP_S`` seconds (S15.2)."""
+    """Run the self-check every ``SELFCHECK_SWEEP_S`` seconds (S15.2)."""
     while True:
+        await asyncio.sleep(SELFCHECK_SWEEP_S)  # first, so the worker has taken its queue after a start
         await check(pool, profiles, alerts, data_dir, disk_usage)
-        await asyncio.sleep(SELFCHECK_SWEEP_S)

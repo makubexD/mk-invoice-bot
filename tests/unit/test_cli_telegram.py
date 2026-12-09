@@ -314,3 +314,21 @@ def test_check_and_info_together_exit_two(tmp_path: Path) -> None:
 
     assert exit_info.value.code == 2
     assert api.requests == []
+
+
+def test_the_telegram_client_gets_the_configured_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D186: the Bot API client of a helper command has a timeout from config, not httpx's default."""
+    timeouts: list[object] = []
+    real = httpx.AsyncClient
+
+    def make(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        timeouts.append(kwargs.get("timeout", "unset"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("invoicebot.cli.httpx.AsyncClient", make)
+
+    assert _run(_settings(tmp_path), BotApi("getUpdates", result=[]), "ids") == 0
+
+    assert timeouts == [20.0]

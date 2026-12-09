@@ -17,7 +17,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.webhook import WebhookDeps, make_router
-from invoicebot.app import create_app
+from invoicebot.app import HEALTH_CACHE_S, create_app
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.config.models import MediaMaxBytes, Profile
 from invoicebot.pipeline.handlers import MEGABYTE
@@ -170,9 +170,11 @@ async def test_health_returns_503_with_closed_pool_then_200_after_it_opens(
     """R-9.14: /health answers 503 while the pool is closed and 200 once it opens."""
     pool = create_pool(test_database_url)
     try:
-        app = create_app(partial(ping, pool))
+        now = [0.0]
+        app = create_app(partial(ping, pool), clock=lambda: now[0])
         down = await _get_health(app)
         await pool.open(wait=True)
+        now[0] = HEALTH_CACHE_S  # the end of the window: /health pings again
         up = await _get_health(app)
     finally:
         await pool.close()

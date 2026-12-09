@@ -16,7 +16,7 @@ from invoicebot.kernel.typed_lines import LINE_ROWS
 from invoicebot.kernel.untrusted import has_unsafe_char
 from invoicebot.modules.sales.records import Line, line_amount, total_of
 
-#: The ranges the template must define (docs/runbook.md, P5).
+#: The ranges the template must define (docs/manual/erp-modules.md, P5).
 NUMBER, DATE, CUSTOMER, LINES = "quote_number", "quote_date", "customer", "lines"
 TOTAL, TERMS, VALID_UNTIL = "total", "terms", "valid_until"
 #: The height of ``lines``; its columns are quantity, unit, product, price and amount (E-D270).

@@ -30,6 +30,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 ADMIN_ENTRY = ("admin", "Personas y permisos")
+ADMIN_GUIDE_ENTRY = ("guia_admin", "Guía del administrador")
 VENTAS_ENTRY = ("ventas", "Ventas")
 RECEIPT_NAMES = ["estado", "pendientes", "cancelar", "reprocesar"]
 
@@ -58,7 +59,7 @@ async def no_people(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> Async
 
 async def test_module_entries_lists_the_commands_of_the_given_areas() -> None:
     """R-K11 only the commands whose module area is held appear."""
-    assert module_entries(_registry(), frozenset({"admin"})) == [ADMIN_ENTRY]
+    assert module_entries(_registry(), frozenset({"admin"})) == [ADMIN_ENTRY, ADMIN_GUIDE_ENTRY]
 
 
 async def test_module_entries_without_areas_is_empty() -> None:
@@ -76,7 +77,7 @@ async def test_menu_extras_follows_role_and_grants(
         await grant(conn, "s", "ventas", "o", NOW)
         extras = await menu_extras(conn, _registry(), roles, NOW)
 
-    assert extras == {"o": [VENTAS_ENTRY, ADMIN_ENTRY], "s": [VENTAS_ENTRY]}
+    assert extras == {"o": [VENTAS_ENTRY, ADMIN_ENTRY, ADMIN_GUIDE_ENTRY], "s": [VENTAS_ENTRY]}
 
 
 async def test_menu_extras_leaves_out_a_sender_without_grants(

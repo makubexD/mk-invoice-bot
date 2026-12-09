@@ -576,6 +576,32 @@ async def test_back_pressure_replies_and_keeps_the_message(
     assert "2" in back_pressure[0]
 
 
+async def test_a_burst_of_photos_at_once_queues_no_more_than_the_cap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-S01: 50 photos of one sender delivered at the same time leave exactly the cap queued."""
+    profile_id = _profile()
+    messages = [_message(profile_id, external_id=_external_id(), attachments=[_photo()]) for _ in range(50)]
+
+    async def deliver(msg: InboundMessage) -> IntakeResult:
+        async with db_pool.connection() as conn:
+            return await handle_inbound(
+                conn,
+                msg,
+                max_queued_per_sender=MAX_QUEUED,
+                media_max_bytes=MEDIA_MAX_BYTES,
+                timezone=TIMEZONE,
+            )
+
+    results = await asyncio.gather(*(deliver(msg) for msg in messages))
+
+    statuses = [result.status for result in results]
+    assert statuses.count("queued") == MAX_QUEUED
+    assert statuses.count("back_pressure") == 50 - MAX_QUEUED
+    async with db_pool.connection() as conn:
+        assert (await _counts(conn, profile_id))[1] == MAX_QUEUED
+
+
 async def test_back_pressure_is_per_profile(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

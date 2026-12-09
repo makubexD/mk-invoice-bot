@@ -155,7 +155,7 @@ class PurchasesMail:
         await task.notify(conn, send.sent_by, "CP-011", record=about.heading, supplier=about.name)
         asked = await records.get_version(conn, request.id, 0)
         lines = [] if asked is None else await records.version_lines(conn, asked.id)
-        listed = await listing_of(conn, _AREAS, lines)
+        listed = await listing_of(conn, _AREAS, lines, task.texts)
         who = (await records.people_names(conn)).get(send.sent_by, send.sent_by)
 
         async def tell(profile_id: str) -> None:

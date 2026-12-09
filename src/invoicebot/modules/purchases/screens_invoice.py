@@ -332,7 +332,7 @@ async def _worded(ctx: ModuleContext, request: records.Request, gap: check.Gap) 
 async def _difference(ctx: ModuleContext, request: records.Request, gaps: tuple[check.Gap, ...]) -> str:
     amount, of = await _worded(ctx, request, gaps[0])
     rest = len(gaps) - 1
-    return f"{amount} · {of}" + (f" y {rest} más" if rest else "")
+    return f"{amount} · {of}" + (f" {ctx.texts['CP-540'].format(n=rest)}" if rest else "")
 
 
 async def _buttons(ctx: ModuleContext, request: records.Request, product_id: int = 0) -> tuple[Button, ...]:

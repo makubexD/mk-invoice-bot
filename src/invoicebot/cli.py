@@ -749,11 +749,16 @@ def _whatsapp(
     if missing:
         parser.error(f"the secret store lacks {', '.join(sorted(missing))}")
     try:
-        asyncio.run(_run_whatsapp_webhook(channel, secrets, args.url, show, transport))
+        asyncio.run(_run_whatsapp_webhook(channel, secrets, args.url, show, transport, _http_timeout_s(cfg)))
     except WhatsAppError as error:
         sys.stderr.write(f"{error}\n")
         return 1
     return 0
+
+
+def _http_timeout_s(cfg: Config) -> float:
+    """The timeout of every HTTP client a helper command opens: the config's per-call timeout (SUNAT port)."""
+    return float(cfg.sunat.timeout_seconds)
 
 
 async def _run_whatsapp_webhook(
@@ -762,9 +767,10 @@ async def _run_whatsapp_webhook(
     url: str | None,
     show: Callable[[str], None],
     transport: httpx.AsyncBaseTransport | None,
+    timeout_s: float,
 ) -> None:
     """Print the registered callback (``url`` is None), or register ``url`` (D237)."""
-    async with httpx.AsyncClient(transport=transport) as http:
+    async with httpx.AsyncClient(transport=transport, timeout=timeout_s) as http:
         api = CallbackApi(
             http,
             graph_api_version=channel.graph_api_version,
@@ -838,7 +844,7 @@ async def _run_telegram(
     transport: httpx.AsyncBaseTransport | None,
 ) -> int:
     """Run the chosen Telegram command over one Bot API client (D186)."""
-    async with httpx.AsyncClient(transport=transport) as http:
+    async with httpx.AsyncClient(transport=transport, timeout=_http_timeout_s(cfg)) as http:
         client = TelegramClient(http, token=secrets.get("telegram_bot_token"))
         if args.telegram_command == "ids":
             return await _telegram_ids(client, show)
@@ -883,7 +889,7 @@ async def _menu_registry(
     bare = ModuleDeps(
         port, cfg.owner.ruc, media=MediaSlot(), data_dir=settings.data_dir, choices=tuple(choices)
     )
-    async with httpx.AsyncClient() as http:
+    async with httpx.AsyncClient(timeout=_http_timeout_s(cfg)) as http:
         try:
             erp = effective_erp_config(config_dir, choices)
         except (ValueError, yaml.YAMLError, OSError):
