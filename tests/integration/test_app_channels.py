@@ -95,7 +95,7 @@ def runtime_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, test_database_u
 
 
 @contextlib.asynccontextmanager
-async def _no_background(factories: dict[str, Any]) -> AsyncIterator[None]:
+async def _no_background(app: Any, factories: dict[str, Any]) -> AsyncIterator[None]:
     """Stand in for ``_background`` so a test start never runs a daily task or worker."""
     yield
 

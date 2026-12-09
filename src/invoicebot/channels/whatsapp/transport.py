@@ -77,6 +77,8 @@ TEMPLATE_SLOT_BY_RULE: dict[str, str] = {
     "BR-O06": "admin_alert",
     "BR-O07": "admin_alert",
     "BR-O08": "admin_alert",
+    "BR-O09": "admin_alert",
+    "BR-O10": "admin_alert",
     "BR-D05": "admin_alert",
 }
 

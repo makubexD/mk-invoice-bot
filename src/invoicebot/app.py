@@ -119,7 +119,8 @@ from invoicebot.ops.google_watch import watch_google_tokens
 from invoicebot.ops.housekeeping import housekeep
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
 from invoicebot.ops.reset import BackgroundReset
-from invoicebot.ops.selfcheck import disk_used_pct, selfcheck_forever
+from invoicebot.ops.selfcheck import Watch, disk_used_pct, selfcheck_forever
+from invoicebot.ops.supervision import Supervision
 from invoicebot.pdfunlock.unlock import build_unlocker
 from invoicebot.pipeline.bounce_watch import BounceReader, make_bounce_check_handler
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
@@ -561,7 +562,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             _erp_settled(erp),
             _drained(reset),
             _reload_ready(app, settings, pool, cfg),
-            _background(background),
+            _background(app, background),
         ):
             yield
 
@@ -657,6 +658,7 @@ def _background_tasks(
     erp: ErpWiring | None,
 ) -> dict[str, TaskFactory]:
     """The tasks every running process keeps alive."""
+    daily = _with_erp_tasks(daily_tasks, erp)
     return {
         "worker": worker.run,
         "outbox": partial(_send_forever, sender),
@@ -666,7 +668,7 @@ def _background_tasks(
             daily_forever,
             started.steps.pool,
             started.cfg.owner.timezone,
-            _with_erp_tasks(daily_tasks, erp),
+            daily,
             failure_alert(
                 started.steps.pool,
                 started.cfg.profiles,
@@ -680,6 +682,7 @@ def _background_tasks(
             started.cfg.ops.self_alerts,
             started.steps.settings.data_dir,
             disk_used_pct,
+            Watch(tuple(task.key for task in daily)),
         ),
     }
 
@@ -797,8 +800,22 @@ def _optional_tasks(
     if deliver is not None and deliver.laptop is not None:
         tasks["laptop"] = deliver.laptop
     for number, loop in enumerate(() if erp is None else erp.periodic):
-        tasks[f"erp-periodic-{number}"] = loop
+        tasks[_periodic_name(loop, number)] = loop
     return tasks
+
+
+def _periodic_name(loop: TaskFactory, number: int) -> str:
+    """The name a module's periodic loop is supervised and logged under: ``<module>_<task key>``.
+
+    ``module_periodic_loops`` builds ``partial(_forever, module, task, ...)`` and the others
+    ``partial(repeat, name, ...)``; any other shape keeps its number.
+    """
+    args = loop.args if isinstance(loop, partial) else ()
+    if len(args) > 1 and isinstance(args[0], str) and isinstance(getattr(args[1], "key", None), str):
+        return f"erp-{args[0]}_{args[1].key}"
+    if args and isinstance(args[0], str):
+        return f"erp-{args[0]}"
+    return f"erp-periodic-{number}"
 
 
 def _key_fetch_handler(pool: Pool, cfg: Config, port: SunatPort, data_dir: Path) -> Handler:
@@ -1937,10 +1954,16 @@ async def _drained(reset: BackgroundReset) -> AsyncIterator[None]:
 
 
 @asynccontextmanager
-async def _background(factories: dict[str, TaskFactory]) -> AsyncIterator[None]:
-    """Run each factory as a supervised task; cancel and await them all on exit."""
+async def _background(app: FastAPI, factories: dict[str, TaskFactory]) -> AsyncIterator[None]:
+    """Run each factory as a supervised task, noted in ``app.state.supervision`` for ``/health``.
+
+    Cancels and awaits them all on exit.
+    """
+    app.state.supervision = supervision = Supervision()
     async with asyncio.TaskGroup() as group:
-        tasks = [group.create_task(_supervise(name, factory)) for name, factory in factories.items()]
+        tasks = [
+            group.create_task(_supervise(name, factory, supervision)) for name, factory in factories.items()
+        ]
         try:
             yield
         finally:
@@ -1948,14 +1971,18 @@ async def _background(factories: dict[str, TaskFactory]) -> AsyncIterator[None]:
                 task.cancel()
 
 
-async def _supervise(name: str, factory: TaskFactory) -> None:
-    """Run ``factory`` until cancelled, restarting it after a failure or return."""
+async def _supervise(name: str, factory: TaskFactory, supervision: Supervision) -> None:
+    """Run ``factory`` until cancelled, restarting it after a failure or return.
+
+    Every end is noted in ``supervision``, so ``/health`` can say a task is restarting in a loop.
+    """
     while True:
         try:
             await factory()
             logger.error("background task %s returned; restarting", name)
         except Exception:  # top-level boundary: log, wait, restart
             logger.exception("background task %s died; restarting", name)
+        supervision.ended(name)
         await asyncio.sleep(RESTART_DELAY_S)
 
 
@@ -1992,9 +2019,14 @@ def create_app(
                     db_ok = False
                 last_ping = (clock(), db_ok)
             db_ok = last_ping[1]
-        if db_ok:
+        supervision: Supervision | None = getattr(app.state, "supervision", None)
+        looping = [] if supervision is None else supervision.looping()
+        if db_ok and not looping:
             return JSONResponse({"status": "ok", "db": "ok"}, status_code=200)
-        return JSONResponse({"status": "degraded", "db": "down"}, status_code=503)
+        body: dict[str, Any] = {"status": "degraded", "db": "ok" if db_ok else "down"}
+        if looping:
+            body["restarting"] = looping
+        return JSONResponse(body, status_code=503)
 
     return app
 

@@ -12,7 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, Profile
-from invoicebot.ops.selfcheck import check
+from invoicebot.ops.selfcheck import DAILY_STALE_AFTER, Watch, check
 from invoicebot.queue import outbox
 from invoicebot.queue.outbox import OutboxRow, OutboxSender, OutsideWindow
 
@@ -23,6 +23,8 @@ DATA_DIR = Path("/data")
 RULE_OUTBOX_BACKLOG = "BR-O01"
 RULE_DISK = "BR-O02"
 RULE_JOBS_OVERDUE = "BR-O07"
+RULE_DAILY_STALE = "BR-O09"
+RULE_PADRON_STALE = "BR-O10"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -35,9 +37,12 @@ async def clean_outbox_and_selfcheck_claims(
         await conn.execute("DELETE FROM jobs")
         await conn.execute("DELETE FROM invoices WHERE profile_id = 'yo' AND state = 'FETCHING'")
         await conn.execute(
-            "DELETE FROM ops_state WHERE key IN (%s, %s, %s)",
+            "DELETE FROM ops_state WHERE key IN (%s, %s, %s) "
+            "OR key LIKE 'BR-O09:%%' OR key LIKE 'test.daily.%%'",
             (RULE_OUTBOX_BACKLOG, RULE_DISK, RULE_JOBS_OVERDUE),
         )
+        await conn.execute("DELETE FROM ops_state WHERE key = %s", (RULE_PADRON_STALE,))
+        await conn.execute("DELETE FROM kv WHERE key = 'padron.ruc_loaded_at'")
     yield
 
 
@@ -225,3 +230,82 @@ async def test_a_job_that_is_not_stuck_does_not_alert(
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
 
     assert await _alert_texts(db_pool, RULE_JOBS_OVERDUE) == []
+
+
+async def _claimed(pool: AsyncConnectionPool[AsyncConnection[Any]], key: str, ago: timedelta) -> None:
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO ops_state (key, last_at) VALUES (%s, now() - %s) "
+            "ON CONFLICT (key) DO UPDATE SET last_at = EXCLUDED.last_at",
+            (key, ago),
+        )
+
+
+async def test_a_daily_task_not_run_for_over_26_hours_alerts_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O09: a stale daily key alerts with its name and the hours; a fresh one and a rerun add nothing."""
+    cfg = load_config(EXAMPLE)
+    await _claimed(db_pool, "test.daily.old", timedelta(hours=27))
+    await _claimed(db_pool, "test.daily.fresh", timedelta(hours=2))
+    watch = Watch(("test.daily.old", "test.daily.fresh"))
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0, watch)
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0, watch)
+
+    (text,) = await _alert_texts(db_pool, RULE_DAILY_STALE)
+    assert "«test.daily.old»" in text
+    assert "26 h" in text
+
+
+async def test_a_daily_task_that_never_ran_alerts_only_after_a_day_of_uptime(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O09: no claim row is a fault only once the process has been up 26 hours."""
+    cfg = load_config(EXAMPLE)
+    now = [0.0]
+    watch = Watch(("test.daily.never",), started=0.0, clock=lambda: now[0])
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0, watch)
+    assert await _alert_texts(db_pool, RULE_DAILY_STALE) == []
+
+    now[0] = DAILY_STALE_AFTER.total_seconds() + 1
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0, watch)
+
+    (text,) = await _alert_texts(db_pool, RULE_DAILY_STALE)
+    assert "«test.daily.never»" in text
+
+
+async def _padron_loaded(pool: AsyncConnectionPool[AsyncConnection[Any]], ago: timedelta) -> None:
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO kv (key, value) VALUES ('padron.ruc_loaded_at', (now() - %s)::text) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            (ago,),
+        )
+
+
+async def test_a_padron_loaded_over_9_days_ago_alerts_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O10: ten days old alerts with the days; a repeat check adds none."""
+    cfg = load_config(EXAMPLE)
+    await _padron_loaded(db_pool, timedelta(days=10))
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    (text,) = await _alert_texts(db_pool, RULE_PADRON_STALE)
+    assert "10 días" in text
+
+
+async def test_a_recent_or_never_loaded_padron_does_not_alert(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O10: the padrón is optional, so no load at all is quiet, and so is one from two days ago."""
+    cfg = load_config(EXAMPLE)
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+    await _padron_loaded(db_pool, timedelta(days=2))
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    assert await _alert_texts(db_pool, RULE_PADRON_STALE) == []

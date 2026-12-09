@@ -8,7 +8,9 @@ is down is exactly the signal BR-O01 exists to raise. Both alerts share the
 
 import asyncio
 import shutil
+import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from typing import cast
@@ -16,7 +18,9 @@ from typing import cast
 from invoicebot.config.models import Profile, SelfAlerts
 from invoicebot.pipeline.outgoing import queue_rate_limited_alert
 from invoicebot.rules.messages_es import MESSAGES
+from invoicebot.store import padron
 from invoicebot.store.db import Pool
+from invoicebot.store.ops_state import not_claimed_since
 
 #: How often the loop checks the outbox and the disk (S15.2).
 SELFCHECK_SWEEP_S = 300
@@ -28,6 +32,14 @@ PENDING = "pending"
 RULE_OUTBOX_BACKLOG = "BR-O01"
 RULE_DISK = "BR-O02"
 RULE_JOBS_OVERDUE = "BR-O07"
+RULE_DAILY_STALE = "BR-O09"
+RULE_PADRON_STALE = "BR-O10"
+
+#: A daily task whose last claim is older than this has stopped running (BR-O09): a day and two hours.
+DAILY_STALE_AFTER = timedelta(hours=26)
+
+#: The padrón is refreshed daily; older than this it has stopped (BR-O10).
+PADRON_STALE_AFTER = timedelta(days=9)
 
 #: Jobs overdue while no worker holds any job (BR-O07): the one worker takes its jobs in turn, so a
 #: queue behind a busy worker is not stuck. The age is the oldest ``run_after``.
@@ -36,6 +48,19 @@ OVERDUE_JOBS_SQL = """
     WHERE run_after < now() - %s
       AND NOT EXISTS (SELECT 1 FROM jobs WHERE lease_until > now())
 """
+
+
+@dataclass(frozen=True)
+class Watch:
+    """The daily tasks the self-check expects to run, and when this process started (BR-O09)."""
+
+    daily_keys: tuple[str, ...] = ()
+    started: float = field(default_factory=time.monotonic)
+    clock: Callable[[], float] = time.monotonic
+
+    def up_for(self) -> timedelta:
+        """How long this process has been running."""
+        return timedelta(seconds=self.clock() - self.started)
 
 
 def disk_used_pct(path: Path) -> float:
@@ -58,8 +83,9 @@ async def check(
     alerts: SelfAlerts,
     data_dir: Path,
     disk_usage: Callable[[Path], float],
+    watch: Watch | None = None,
 ) -> None:
-    """Queue BR-O01, BR-O02 and BR-O07's rate-limited admin alerts when a threshold is crossed.
+    """Queue BR-O01, BR-O02, BR-O07, BR-O09 and BR-O10's rate-limited admin alerts at a threshold.
 
     The pending count and the oldest pending age come from one query on the
     database clock. Gap ``github`` rows waiting on a ``SendLater`` are still
@@ -82,6 +108,10 @@ async def check(
         cur = await conn.execute(OVERDUE_JOBS_SQL, (timedelta(minutes=alerts.outbox_backlog.max_age_min),))
         overdue = await cur.fetchone()
     pct = await asyncio.to_thread(disk_usage, data_dir)
+    stopped = [] if watch is None else await _daily_stopped(pool, watch)
+    async with pool.connection() as conn:
+        loaded = await padron.loaded_at(conn)
+        age = (await (await conn.execute("SELECT now()")).fetchone() or (None,))[0]
 
     backlog = alerts.outbox_backlog
     too_many = count > backlog.max_rows
@@ -101,6 +131,23 @@ async def check(
         if pct > alerts.disk_pct:
             text = MESSAGES[RULE_DISK].format(pct=round(pct))
             await queue_rate_limited_alert(conn, profiles, RULE_DISK, every, RULE_DISK, text)
+        for key in stopped:
+            text = MESSAGES[RULE_DAILY_STALE].format(
+                task=key, hours=int(DAILY_STALE_AFTER.total_seconds() // 3600)
+            )
+            await queue_rate_limited_alert(
+                conn, profiles, f"{RULE_DAILY_STALE}:{key}", every, RULE_DAILY_STALE, text
+            )
+        if loaded is not None and age is not None and age - loaded > PADRON_STALE_AFTER:
+            text = MESSAGES[RULE_PADRON_STALE].format(days=(age - loaded).days)
+            await queue_rate_limited_alert(conn, profiles, RULE_PADRON_STALE, every, RULE_PADRON_STALE, text)
+
+
+async def _daily_stopped(pool: Pool, watch: Watch) -> list[str]:
+    """The daily keys last claimed over :data:`DAILY_STALE_AFTER` ago, or never in that much uptime."""
+    async with pool.connection() as conn:
+        old, never = await not_claimed_since(conn, watch.daily_keys, DAILY_STALE_AFTER)
+    return [*old, *(never if watch.up_for() >= DAILY_STALE_AFTER else [])]
 
 
 async def selfcheck_forever(
@@ -109,8 +156,9 @@ async def selfcheck_forever(
     alerts: SelfAlerts,
     data_dir: Path,
     disk_usage: Callable[[Path], float],
+    watch: Watch | None = None,
 ) -> None:
     """Run the self-check every ``SELFCHECK_SWEEP_S`` seconds (S15.2)."""
     while True:
         await asyncio.sleep(SELFCHECK_SWEEP_S)  # first, so the worker has taken its queue after a start
-        await check(pool, profiles, alerts, data_dir, disk_usage)
+        await check(pool, profiles, alerts, data_dir, disk_usage, watch)
