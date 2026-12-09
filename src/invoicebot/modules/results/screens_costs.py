@@ -106,12 +106,14 @@ async def _pick(
     await ctx.reply(text_id, record=_record(ctx, sold), buttons=tuple(buttons), lines=lines)
 
 
-async def _show_costs(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+@screens.screen("costs")
+async def _show_costs(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
     if opened := await _opened(ctx, arg):
         await _costs(ctx, opened[0])
 
 
-async def _add(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+@screens.screen("add")
+async def _add(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
     if not (opened := await _opened(ctx, arg)):
         return
     sold, offset = opened
@@ -126,7 +128,8 @@ async def _add(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     await _pick(ctx, sold, offered, offset, ("link", "add", "RS-005"))
 
 
-async def _drop(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+@screens.screen("drop")
+async def _drop(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
     if not (opened := await _opened(ctx, arg)):
         return
     sold, offset = opened
@@ -138,7 +141,8 @@ async def _drop(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     await _pick(ctx, sold, offered, offset, ("unlink", "drop", "RS-013"))
 
 
-async def _link(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+@screens.screen("link")
+async def _link(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
     if not (opened := await _opened(ctx, arg)):
         return
     sold, expense_id = opened
@@ -155,7 +159,8 @@ async def _link(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     await _costs(ctx, sold)
 
 
-async def _unlink(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+@screens.screen("unlink")
+async def _unlink(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
     if not (opened := await _opened(ctx, arg)):
         return
     sold, expense_id = opened
@@ -167,9 +172,7 @@ async def _unlink(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     await _costs(ctx, sold)
 
 
-async def _card(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+@screens.screen("card")
+async def _card(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
     if opened := await _opened(ctx, arg):
         await screens.show(ctx, opened[0])
-
-
-screens.SCREENS.update(costs=_show_costs, add=_add, drop=_drop, link=_link, unlink=_unlink, card=_card)

@@ -31,7 +31,8 @@ def _line(ctx: ModuleContext, container: amounts.Container) -> str:
     return " · ".join(parts)
 
 
-async def _list(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+@screens.screen("list")
+async def _list(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
     offset = int(arg) if arg.isdecimal() else 0
     sold = await sales_api.figures.sold(ctx.conn)
     page = sold[offset : offset + _PAGE]
@@ -51,6 +52,3 @@ async def _list(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
         buttons=tuple(buttons),
         lines="\n".join(_line(ctx, one) for one in found),
     )
-
-
-screens.SCREENS["list"] = _list

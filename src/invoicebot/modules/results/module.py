@@ -25,17 +25,7 @@ async def handle(ctx: ModuleContext, msg: InboundMessage) -> None:
         await ctx.close_focus()
         await ctx.reply("RS-009")
         return
-    if msg.button_id is not None:
-        name, _, arg = msg.button_id.removeprefix(ids.PREFIX).partition("_")
-        function = screens.SCREENS.get(name)
-    else:
-        arg = (msg.text or "").strip()
-        asked = arg.startswith("/") or arg.lower() == ids.COMMAND
-        function = None if asked or ctx.focus is None else screens.STEPS.get(ctx.focus.step)
-    if function is None:
-        await screens.home(ctx)
-        return
-    await function(ctx, msg, arg)
+    await screens.TABLE.dispatch(ctx, None, msg, ids.COMMAND)
 
 
 def build(erp: ErpConfig, _roles: Roles, _deps: ModuleDeps | None) -> Module:

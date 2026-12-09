@@ -96,12 +96,9 @@ async def _binding(pool: Pool, user_id: str) -> Binding | None:
 
 
 @pytest.mark.parametrize("with_number", [False, True], ids=["username-only", "with-number"])
+@pytest.mark.usefixtures("unused_person_ids")
 async def test_an_invite_code_creates_the_person_once(db_pool: Pool, with_number: bool) -> None:
     """R-K26: the code creates one person, bound to the user id, welcomed on WhatsApp."""
-    # Other tests restart k_person_seq and leave their rows, so a new person's id can have some.
-    async with db_pool.connection() as conn:
-        await conn.execute("DELETE FROM messages WHERE profile_id LIKE 'p-%'")
-        await conn.execute("""DELETE FROM outbox WHERE "to" LIKE 'p-%'""")
     services = _services()
     start = _start(await _invite(db_pool), number=_number() if with_number else None)
 
