@@ -104,6 +104,7 @@ Capture's own replies (`BR-`) are not editable in `/admin`, as for everyone.
 | E-D499 | The expense's month, and so its folder, is the month of approval (R-G8), not the document's date.                                                                                                           |
 | E-D500 | A sender is asked about one claim at a time: the next RC-003 goes out when the one before is submitted, or after the focus timeout.                                                                         |
 | E-D501 | The card also flags a type, issuer, number or total the sender typed (RC-040), and a document SUNAT was asked about and did not confirm (RC-041). It warns and does not block: the admin has the file.      |
+| E-D502 | A sender who no longer holds `recibos` is not asked RC-003 (they could not answer: K-002). Their claim stays for an admin to decide; the question goes out once the area is granted again. The spec was silent; decided 2026-12-09. |
 
 ## 5. Known limits
 
