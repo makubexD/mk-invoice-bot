@@ -114,11 +114,17 @@ async def listed(conn: Conn, states: Collection[str], sender: str | None = None)
 
 
 async def to_ask(conn: Conn, wait: timedelta) -> list[Claim]:
-    """Return each sender's next unasked claim, none while one asked within ``wait`` is open (E-D500)."""
+    """Return each sender's next unasked claim, none while one asked within ``wait`` is open (E-D500).
+
+    A sender who no longer holds ``recibos`` is not asked: they could not answer (K-002), and the claim stays
+    unseen by admins until it is asked once the area is granted again (E-D502)."""
     return await _rows(
         conn,
         "SELECT DISTINCT ON (c.sender) c.* FROM receipts_claims c"
-        " WHERE c.state = 'asking' AND c.asked_at IS NULL AND NOT EXISTS ("
+        " WHERE c.state = 'asking' AND c.asked_at IS NULL"
+        " AND EXISTS (SELECT 1 FROM k_grants g WHERE g.profile_id = c.sender AND g.area = 'recibos'"
+        "  AND (g.ends_at IS NULL OR g.ends_at > now()))"
+        " AND NOT EXISTS ("
         "  SELECT 1 FROM receipts_claims o WHERE o.sender = c.sender AND o.state = 'asking'"
         "  AND o.asked_at > now() - %s)"
         " ORDER BY c.sender, c.id",

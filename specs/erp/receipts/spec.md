@@ -104,9 +104,12 @@ Capture's own replies (`BR-`) are not editable in `/admin`, as for everyone.
 | E-D499 | The expense's month, and so its folder, is the month of approval (R-G8), not the document's date.                                                                                                           |
 | E-D500 | A sender is asked about one claim at a time: the next RC-003 goes out when the one before is submitted, or after the focus timeout.                                                                         |
 | E-D501 | The card also flags a type, issuer, number or total the sender typed (RC-040), and a document SUNAT was asked about and did not confirm (RC-041). It warns and does not block: the admin has the file.      |
+| E-D502 | A sender who no longer holds `recibos` is not asked RC-003 (they could not answer: K-002). The claim waits in `asking`, unseen by admins (they decide only sent claims), until the area is granted again and the question goes out. The spec was silent; decided 2026-12-09. |
 
 ## 5. Known limits
 
+- A claim whose sender lost `recibos` stays `asking` and invisible to admins; for a removed person it stays for good, and capture's invoice is not cancelled (E-D502). Letting admins see and decide `asking` claims is an owner decision.
+- If `recibos` is removed after RC-003 was queued but before it was sent, the outbox drops it (E-D277) with the claim already marked asked, so a re-grant does not ask again; the sender finds it under /reembolsos.
 - The same person sending the same document twice is stopped by capture's own duplicate answer; the admin is not told.
 - A document the owner captured is only flagged on the card, never blocked.
 - An approved, unpaid reimbursement shows in the monthly check as an expense with no payment (R-G19).

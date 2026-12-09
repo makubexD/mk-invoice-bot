@@ -40,6 +40,15 @@ async def conn(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncItera
         await connection.rollback()
 
 
+async def _grant(conn: AsyncConnection[Any], *senders: str) -> None:
+    for sender in senders:
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES (%s, 'recibos', 'tester')"
+            " ON CONFLICT DO NOTHING",
+            (sender,),
+        )
+
+
 async def _add(conn: AsyncConnection[Any], invoice_id: int, **changes: Any) -> claims.Claim:
     await claims.add(conn, replace(RECEIPT, invoice_id=invoice_id, **changes))
     return (await claims.listed(conn, [claims.ASKING]))[-1]
@@ -119,6 +128,7 @@ async def test_others_holding_the_same_document_or_file(conn: AsyncConnection[An
 
 async def test_a_sender_is_asked_one_claim_at_a_time(conn: AsyncConnection[Any]) -> None:
     """E-D500: the next question waits for the open one, or for the focus timeout."""
+    await _grant(conn, "p-1", "p-2")
     first, second = await _add(conn, 1), await _add(conn, 2, numero="13")
     other = await _add(conn, 3, sender="p-2", numero="14")
 
@@ -141,3 +151,22 @@ async def test_a_file_is_purged_thirty_days_after_the_end(conn: AsyncConnection[
     assert [c.id for c in await claims.purgeable(conn)] == [claim.id]
     await claims.mark_purged(conn, claim.id)
     assert await claims.purgeable(conn) == []
+
+
+async def test_a_sender_without_recibos_is_not_asked_until_it_is_granted_again(
+    conn: AsyncConnection[Any],
+) -> None:
+    """E-D502: no RC-003 to who cannot answer; the claim stays decidable and is asked after a re-grant."""
+    await _grant(conn, "p-1")
+    claim = await _add(conn, 1)
+    assert [c.id for c in await claims.to_ask(conn, _HOUR)] == [claim.id]
+
+    await conn.execute("DELETE FROM k_grants WHERE profile_id = 'p-1' AND area = 'recibos'")
+    assert await claims.to_ask(conn, _HOUR) == []
+    assert [c.id for c in await claims.listed(conn, [claims.ASKING], "p-1")] == [claim.id]
+
+    await _grant(conn, "p-1")
+    assert [c.id for c in await claims.to_ask(conn, _HOUR)] == [claim.id]
+
+    await conn.execute("UPDATE k_grants SET ends_at = now() - interval '1 minute' WHERE profile_id = 'p-1'")
+    assert await claims.to_ask(conn, _HOUR) == []
