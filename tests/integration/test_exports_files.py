@@ -162,7 +162,7 @@ async def test_what_the_sale_had_shows_in_the_shipment(
         [operation] = await records.open_operations(conn)
         filed = await records.files_of(conn, operation.id)
     assert [(f.kind, f.name) for f in filed] == [
-        ("invoice", "COT-2027-079_Factura.pdf"),
+        ("other", "COT-2027-079_Factura.pdf"),
         ("guide", "COT-2027-079_Guía.pdf"),
     ]
     shown = _one(await chat.press(f"emb_files_{operation.id}"), "EM-037")

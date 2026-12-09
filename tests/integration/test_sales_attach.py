@@ -65,7 +65,7 @@ class _Sale:
         rows = await _sql(
             pool,
             "SELECT detail->>'kind', detail->>'name' FROM k_audit "
-            "WHERE action = 'file' AND subject = %s ORDER BY id",
+            "WHERE action = 'own_document' AND subject = %s ORDER BY id",
             f"quote:{_NUMBER}",
         )
         return [(kind, name) for kind, name in rows]

@@ -125,6 +125,8 @@ async def confirm(conn: AsyncConnection[Any], by: By, quote_id: int) -> records.
         raise RuntimeError("a quotation that was not held already has an operation")
     # What the sale already has shows in the shipment's "Archivos", so nobody sends it twice (R-Q79).
     for document in await sales_api.filed_documents(conn, sale.number):
-        new = records.NewFile(document.kind, document.file_id, document.name)
+        # Not "invoice": that kind is an issued document with a number and a total to read.
+        kind = "guide" if document.kind == "guide" else "other"
+        new = records.NewFile(kind, document.file_id, document.name)
         await records.add_file(conn, by, operation, new)
     return operation

@@ -14,7 +14,7 @@ from invoicebot.kernel import store
 from invoicebot.modules.sales import ids
 from invoicebot.modules.sales.audit import By, audit_change
 
-_ACTION = "file"
+_ACTION = "own_document"
 
 
 @dataclass(frozen=True, slots=True)
