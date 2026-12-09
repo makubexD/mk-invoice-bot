@@ -6,7 +6,7 @@ import asyncio
 from dataclasses import dataclass, replace
 
 from invoicebot.kernel.mail import MailDraft
-from invoicebot.kernel.mail_send import is_sending, thread_of
+from invoicebot.kernel.mail_send import MailSender, is_sending, thread_of
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import ids, mail_records, mails, records
@@ -65,19 +65,17 @@ async def already_sent(ctx: ModuleContext, request_id: int, kind: str) -> bool:
 
 
 async def post(ctx: ModuleContext, seams: Seams, thread: Thread, kind: str, draft: MailDraft) -> bool:
-    """Leave ``draft`` to be sent after the commit; False, with CP-191, while one is on its way.
+    """Queue ``draft`` to leave after the commit; False, with CP-191, while one is on its way.
 
-    The caller makes a second press harmless: a state it changes or a focus it closes.
+    The send is written with the screen's changes, so a stop does not lose it (E-D390). The caller makes a second press harmless: a state it changes or a focus it closes.
     """
     record = mail_records.record_of(thread.request.id, kind)
-    if await is_sending(ctx.conn, ids.NAME, record):
+    sender = _sender(seams)
+    creator = thread.request.created_by
+    leave = await sender.queue(ctx.conn, ids.NAME, record, draft, ctx.person, creator)
+    if leave is None:
         await ctx.reply("CP-191", record=thread.heading)
         return False
-    person, creator = ctx.person, thread.request.created_by
-
-    async def leave(task: TaskContext) -> None:
-        await hand_over(task, seams, record, draft, (person, creator), thread.heading)
-
     ctx.after_commit(leave)
     return True
 
@@ -91,11 +89,15 @@ async def hand_over(
     heading: str,
 ) -> None:
     """Give the mail to the kernel; ``people`` are who pressed and the request's creator."""
-    sender = seams.mail.held
-    if sender is None:
-        raise RuntimeError("purchases is on without the company mail")
+    sender = _sender(seams)
     person, creator = people
     async with asyncio.timeout(_JOB_SECONDS):
         if await sender.send(task, ids.NAME, record, draft, person, creator) is None:
             async with task.transaction() as conn:
                 await task.notify(conn, person, "CP-191", record=heading)
+
+
+def _sender(seams: Seams) -> MailSender:
+    if seams.mail.held is None:
+        raise RuntimeError("purchases is on without the company mail")
+    return seams.mail.held

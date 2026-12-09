@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -22,6 +23,8 @@ from integration.test_purchases_order import _priced, _queued, _states
 from integration.test_purchases_prices import _rows
 from integration.test_purchases_send import asking
 from integration.test_purchases_supplier import _press, _titles
+from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageRefused
 from invoicebot.store.db import Pool
 
@@ -94,3 +97,32 @@ async def test_a_follow_up_that_cannot_leave_says_so(db_pool: Pool, tmp_path: Pa
         db_pool, "SELECT payload_json->'buttons' FROM outbox WHERE payload_json->>'rule_id' = 'CP-192'"
     )
     assert [b["id"] for b in buttons[0][0]] == [f"com_card_{request}"]
+
+
+async def test_a_follow_up_left_by_a_stop_is_sent_by_the_sweep(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E-D390: the send is written with the order, so a stop before the delivery loses nothing."""
+    chat, mail, _request, offered = await asked_and_priced(db_pool, tmp_path)
+    queue = MailSender.queue
+
+    async def stops(*args: Any) -> Any:
+        assert await queue(*args) is not None
+
+        async def never(_task: TaskContext) -> None:
+            return None
+
+        return never
+
+    monkeypatch.setattr(MailSender, "queue", stops)
+    await chat.press(_press(offered, "Confirmar pedido"))
+    assert len(mail.sent) == 1
+
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE k_mail_sends SET next_try_at = now() WHERE state = 'sending'")
+    await mail_tick(chat)
+    await mail_tick(chat)
+
+    assert len(mail.sent) == 2
+    assert mail.sent[1].body.startswith("Hola, está todo conforme.")
+    assert len(await _queued(db_pool, "CP-064")) == 1
