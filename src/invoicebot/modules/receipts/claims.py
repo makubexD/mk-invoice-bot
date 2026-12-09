@@ -117,7 +117,7 @@ async def to_ask(conn: Conn, wait: timedelta) -> list[Claim]:
     """Return each sender's next unasked claim, none while one asked within ``wait`` is open (E-D500).
 
     A sender who no longer holds ``recibos`` is not asked: they could not answer (K-002), and the claim stays
-    for an admin to decide. It is asked once the area is granted again (E-D502)."""
+    unseen by admins until it is asked once the area is granted again (E-D502)."""
     return await _rows(
         conn,
         "SELECT DISTINCT ON (c.sender) c.* FROM receipts_claims c"
