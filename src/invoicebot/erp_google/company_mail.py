@@ -13,7 +13,7 @@ import json
 import logging
 import re
 import unicodedata
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from email import message_from_bytes
@@ -314,6 +314,14 @@ def _verified(message: Message, sender: str) -> bool:
     if _dmarc(results)[:1] == ["dmarc=fail"]:
         return False
     return _dmarc_pass(results, domain) or _dkim_pass(results, domain)
+
+
+def headers_verified(lines: Sequence[tuple[str, str]]) -> bool:
+    """Whether the headers of one message (name, value in message order) pass :func:`_verified` (R-E31)."""
+    message = Message()
+    for name, value in lines:
+        message.set_raw(name, value)  # appended: the topmost verdict stays first
+    return _verified(message, _sender(_raw_headers(message, "from")))
 
 
 def _attached(raw: bytes) -> tuple[MediaFile, ...]:
