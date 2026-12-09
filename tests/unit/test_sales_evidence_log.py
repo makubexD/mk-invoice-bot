@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from invoicebot.logging import error_where
 from invoicebot.modules.sales import evidence
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -37,3 +38,12 @@ async def test_an_unfilable_receipt_logs_its_class_and_not_its_text(
     assert f"receipt 7 cannot be filed: {type(error).__name__}" in caplog.text
     assert "+51999888777" not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_error_where_names_the_place_and_never_the_text() -> None:
+    try:
+        raise RuntimeError("+51999888777")
+    except RuntimeError as err:
+        where = error_where(err)
+    assert where.startswith("test_sales_evidence_log.py:")
+    assert "+51999888777" not in where

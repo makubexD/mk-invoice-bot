@@ -24,9 +24,11 @@ import logging
 import re
 import sys
 import time
+import traceback
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Protocol, TextIO, cast
 
 from pydantic import BaseModel
@@ -131,6 +133,16 @@ def _redact(text: str, secret_re: re.Pattern[str] | None) -> str:
     if secret_re is not None:
         text = secret_re.sub(REDACTED, text)
     return text
+
+
+def error_where(err: BaseException) -> str:
+    """Where ``err`` was raised (``file:line`` of its innermost frames), with no message text.
+
+    A log line that names the class and this place stays debuggable without carrying
+    a phone number, RUC or file name that the error text might hold.
+    """
+    frames = traceback.extract_tb(err.__traceback__)[-3:]
+    return " < ".join(f"{Path(f.filename).name}:{f.lineno}" for f in reversed(frames)) or "unknown"
 
 
 def _format_exception(exc_info: Any) -> str:

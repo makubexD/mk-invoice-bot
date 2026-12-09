@@ -23,6 +23,7 @@ from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import CompanyMail, DraftGone, MailDraft, SentMail
 from invoicebot.kernel.registry import MailHandler, MailSend, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.logging import error_where
 from invoicebot.queue.retry import backoff_minutes
 
 logger = logging.getLogger(__name__)
@@ -282,7 +283,9 @@ class MailSender:
             await self._later(task, row)
         # An error nobody foresaw counts as an attempt too, so a send that keeps failing is given up.
         except Exception as err:
-            logger.error("mail send %s did not go: %s", row.send_id, type(err).__name__)
+            logger.error(
+                "mail send %s did not go: %s at %s", row.send_id, type(err).__name__, error_where(err)
+            )
             await self._later(task, row)
 
     async def _deliver(self, task: TaskContext, row: _Row) -> None:
