@@ -16,13 +16,19 @@ from invoicebot.modules.sales import api as sales_api
 Gasto = expenses_api.containers.Gasto
 #: Gastos offered at a time; "Más" and "Volver" take the other two rows of a list.
 _PAGE = 6
+#: A number in a button is an id or an offset; more digits than this overflows the database's bigint.
+_DIGITS_MAX = 18
+
+
+def _fits_id(text: str) -> bool:
+    return text.isdecimal() and len(text) <= _DIGITS_MAX
 
 
 async def _opened(ctx: ModuleContext, arg: str) -> tuple[sales_api.figures.Sold, int] | None:
     """The container and the number after it in ``<quote>[_<n>]``; else the home is shown."""
     first, _, second = arg.partition("_")
     found = []
-    if first.isdecimal() and (second.isdecimal() or not second):
+    if _fits_id(first) and (_fits_id(second) or not second):
         found = await sales_api.figures.sold(ctx.conn, [int(first)])
     if not found:
         await screens.home(ctx)

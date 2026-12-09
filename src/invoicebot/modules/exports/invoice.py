@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from invoicebot.kernel import export_amounts
 from invoicebot.kernel.files import FileText, InvoiceLine
@@ -27,6 +27,7 @@ _TOTAL = re.compile(rf"IMPORTE\s+TOTAL[^0-9\n]{{0,20}}({_NUMBER})")
 _DOC = re.compile(r"(?<![A-Z0-9])(E001|F[A-Z0-9]{3}) ?- ?(?:N[°º] ?)?([0-9]{1,8})(?![0-9])")
 #: What ``exports_files.total`` holds; a larger number read from a text is no total.
 _TOTAL_LIMIT = Decimal(10**10)
+_CENT = Decimal("0.01")
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,20 +156,28 @@ def number_read(read: FileText) -> str | None:
     return f"{found[1]}-{found[2]}" if found else None
 
 
+def _in_cents(total: Decimal) -> Decimal | None:
+    """``total`` as the cents column keeps it, or None when that would not fit."""
+    if not -_TOTAL_LIMIT < total < _TOTAL_LIMIT:
+        return None
+    cents = total.quantize(_CENT, ROUND_HALF_UP)
+    return cents if -_TOTAL_LIMIT < cents < _TOTAL_LIMIT else None
+
+
 def total_read(read: FileText) -> Decimal | None:
     """The invoice's total, or None."""
     total = read.stated_total
     if total is None and (found := _TOTAL.search(read.text.upper())) is not None:
         total = _number(found[1])
-    return total if total is not None and total < _TOTAL_LIMIT else None
+    return None if total is None else _in_cents(total)
 
 
 def typed_total(text: str) -> Decimal | None:
     """A total a person typed, as ``3,000.00``; None when it is not one."""
     if re.fullmatch(_NUMBER, text.strip()) is None:
         return None
-    total = _number(text.strip())
-    return total if 0 < total < _TOTAL_LIMIT else None
+    cents = _in_cents(_number(text.strip()))
+    return cents if cents is not None and cents > 0 else None
 
 
 def waiting_totals(filed: Sequence[records.File], total: Decimal) -> list[records.File]:

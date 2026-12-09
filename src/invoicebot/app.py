@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
+from typing import Any
 
 import httpx
 import psycopg
@@ -24,6 +25,7 @@ import pyrage  # type: ignore[import-untyped]  # pyrage ships no type informatio
 import yaml
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from psycopg import AsyncConnection
 
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.register_invoice import CaptureRegistrar
@@ -209,7 +211,7 @@ from invoicebot.store.db import Pool, create_pool, ping
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.retention import prune
 from invoicebot.sunat import token as sunat
-from invoicebot.sunat.credits import RecordingPort
+from invoicebot.sunat.credits import RecordingPort, credits_left
 from invoicebot.sunat.factory import build_port, file_starts, key_downloads
 from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
@@ -696,6 +698,11 @@ class _AppModuleControl:
         """What ``config.yaml`` and the secrets said at this start."""
         return self.server_sunat
 
+    async def perunio_credits(self, conn: AsyncConnection[Any]) -> int | None:
+        """The credits the last Perunio download left (R-S7)."""
+        stored = await credits_left(conn)
+        return None if stored is None else stored[0]
+
     def password_names(self) -> Sequence[str]:
         """The ``bank_*`` secrets of the store (E-D125)."""
         return self.passwords
@@ -750,7 +757,12 @@ class _AppModuleControl:
 def _sunat_facts(cfg: Config, store: SecretStore) -> SunatFacts:
     """What ``config.yaml`` and the secrets say about SUNAT, for the admin's switch (R-A37)."""
     real = cfg.sunat.port == "mk_sunat"
-    return SunatFacts(real, paid=real and key_downloads(cfg, store), starts=file_starts(cfg, store))
+    return SunatFacts(
+        real,
+        paid=real and key_downloads(cfg, store),
+        starts=file_starts(cfg, store),
+        low_credits=cfg.sunat.perunio_low_credits,
+    )
 
 
 def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:

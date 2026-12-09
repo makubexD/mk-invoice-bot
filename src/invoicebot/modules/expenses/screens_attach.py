@@ -223,7 +223,7 @@ async def _file_other(ctx: ModuleContext, seams: Seams, state: State, file: Medi
     if expense is None:
         return
     # "Otro documento" is labelled with the sent file's name (D10).
-    label = names.clean_label(PurePosixPath(file.name).stem) if state["kind"] == "other" else None
+    label = (names.clean_label(PurePosixPath(file.name).stem) or None) if state["kind"] == "other" else None
     await _save(ctx, seams, state, file, label=label)
     await show_card(ctx, expense.id, expense.number)
 

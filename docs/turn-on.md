@@ -373,7 +373,6 @@ Recommended, not built, most useful first:
 | #   | Today on the server                       | Recommendation                                                                                                        |
 | --- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | 1   | Google sign-in, also when a token expires | A sign-in link in the chat. Needs a fixed web address first (the tunnel's changes) and another kind of Google client. |
-| 2   | Perunio credits left                      | Show them in `/admin`. Small.                                                                                         |
 
 Keep on the server: secrets (bank passwords, API keys, tokens), first loads, deploys, backups and restores. Without 1, a
 new module that needs new Google permissions still needs the server once.

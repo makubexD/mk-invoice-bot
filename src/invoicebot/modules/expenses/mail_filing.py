@@ -55,9 +55,9 @@ def accepted(files: Sequence[MediaFile]) -> tuple[list[MediaFile], tuple[str, ..
     return taken, tuple(skipped)
 
 
-def label(file: MediaFile) -> str:
-    """Return the file's own name, without its extension, as a Drive name may carry it."""
-    return names.clean_label(PurePath(file.name).stem)
+def label(file: MediaFile) -> str | None:
+    """Return the file's own name, without its extension, as a Drive name may carry it, or None."""
+    return names.clean_label(PurePath(file.name).stem) or None
 
 
 async def invoice_in(
