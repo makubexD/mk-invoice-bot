@@ -15,3 +15,19 @@ of their own by id.
 Fixed in the same change: the results text tests cited `R-W3` (computed when asked, nothing stored or sent) for the RS
 text catalog; they now cite spec section 3, and `tests/unit/test_results_module.py` proves R-W3 (no daily, periodic,
 summary or mail task).
+
+## specs/erp/mvp1 (checked 2026-12-09)
+
+Covered: all 16 requirements `R-S1` to `R-S16`, the 12 texts of section 5 (`BR-K01` to `BR-K06`, `BR-F24` to
+`BR-F28_none`, compared character for character with `rules/messages_es.py`), the 10 key parser cases of section 4
+(all in `tests/unit/test_sunat_key_text.py`), and the 15 decisions `E-D015` to `E-D020`, `E-D055` to `E-D057`,
+`E-D061`, `E-D075`, `E-D077`, `E-D110`, `E-D111` and `E-D660`, against `src/`, `migrations/` and `tests/`. The spec
+has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs/manual/sunat.md`) are in place.
+
+| Id     | Gap                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E-D660 | "A typed correction included, answers BR-K07 and changes nothing": a corrected key typed as a whole key does (`pipeline/intake.py`). A correction typed as an edit (`serie=E002` on a waiting key invoice, `pipeline/edits.py` `_edit_key`) never checks for downloads: it rewrites the key, queues `fetch_key` and ends with BR-K05 "downloads off". Needs an owner call: does an edit count as a typed correction? |
+
+Fixed in the same change: `fetch_key`'s warning for a paid PDF delivered despite an error now names a block's kind
+(R-S2), and a test proves that a corrected key typed without downloads answers BR-K07 and leaves the invoice as it
+was (E-D660).

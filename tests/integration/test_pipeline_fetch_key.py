@@ -483,6 +483,25 @@ async def test_fetch_key_an_error_that_carries_a_paid_pdf_is_used_as_found(
     assert "SunatNotFound" in warnings[0]
 
 
+async def test_fetch_key_a_block_that_carries_a_paid_pdf_names_its_kind(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S2: the one warning for a paid pdf delivered despite a block names the block's kind."""
+    _, job = await _queued(db_pool)
+    port = _port()
+    paid = DocFile("pdf", "x.pdf", PDF, hashlib.sha256(PDF).hexdigest())
+    port.fail(KEY_TEXT, SunatBlocked("changed", may_have_billed=True, paid_files=(paid,)))
+
+    with caplog.at_level(logging.WARNING, logger="invoicebot.pipeline.fetch_key"):
+        await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    async with db_pool.connection() as conn:
+        assert len(await _files(conn)) == 1
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "SunatBlocked (changed)" in warnings[0]
+
+
 async def _last_reply(conn: AsyncConnection[Any]) -> tuple[str, list[str]]:
     """Return the rule and the button ids of the newest reply."""
     cur = await conn.execute(
