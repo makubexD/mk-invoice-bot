@@ -15,8 +15,8 @@ What was already fixed, because it was clearly wrong and did not change the mean
 - EM-099, the notice that issuing from the bot is off, named the missing secrets by the server's names
   (`sunat_sol_user`). It now uses the names "Ajustes" › "Embarques" shows: "Certificado SUNAT", "Clave certificado",
   "Usuario SOL", "Clave SOL", "Emisor real".
-- EM-092 ("SUNAT aceptó …") copied SUNAT's observations as they came, however long. It now lists at most ten, one
-  line of up to 200 characters each, like a rejection (EM-093); the receipt filed in Drive keeps them all.
+- EM-092 ("SUNAT aceptó …") copied SUNAT's observations as they came, however long. It now lists at most ten lines,
+  of up to 200 characters each, like a rejection (EM-093); the receipt filed in Drive keeps them all.
 
 The checks that were run (common missing accents and ñ, ¿? and ¡! pairs, spacing) found nothing else to fix; there
 was no full spell check, since no Spanish dictionary was at hand. Every button title whose text the code names directly
