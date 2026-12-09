@@ -1118,3 +1118,12 @@ async def test_a_module_without_data_keeps_its_plain_card(switching: Chat) -> No
 
     assert card.rule_id == "AD-612"
     assert "Antes de encenderlo" not in card.text
+
+
+@_ASYNC
+async def test_the_admin_guide_answers_its_command(chat: Chat) -> None:
+    """R-K41: /guia_admin gives the Admin card from the kernel texts."""
+    [card] = await chat.send(text="/guia_admin")
+
+    assert card.rule_id == "K-021"
+    assert "Guía del administrador" in card.text

@@ -30,6 +30,8 @@ VALUE_WORD = TextKind(40, True)
 SUMMARY_LINE = TextKind(200, True)
 EMAIL_SUBJECT = TextKind(120, True)
 EMAIL_BODY = TextKind(2000, False)
+#: A role's how-to card (R-K41): several short paragraphs.
+GUIDE = TextKind(1500, False)
 SIGNATURE = TextKind(300, False)
 SHEET_ROW = TextKind(120, True)
 

@@ -1,6 +1,6 @@
 """The kernel's Spanish text catalog (R-K5), and the ids of its buttons, words and Menú description."""
 
-from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, VALUE_WORD
+from invoicebot.kernel.text_check import GUIDE, LABEL, MENU_DESCRIPTION, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 
 #: R-U2, R-U8: a receipt user's help, and the answer while receipts are off.
@@ -69,6 +69,62 @@ KERNEL = Catalog(
         "K-011": "¿Adjunto {file} a {record}?",
         "K-017": "Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré.",
         "K-020": "Ya no tienes acceso. Escríbeme si quieres pedirlo de nuevo.",
+        "K-021": (
+            "Guía del administrador\n"
+            "\n"
+            '1. Escribe /admin. Elige "Módulos" para ver qué está encendido y qué falta: cada módulo '
+            'apagado muestra sus datos como "listo" o "falta".\n'
+            '2. Para encender uno: "Módulos", el módulo, "Datos" (cuenta de Google, carpeta, libro) y'
+            ' luego "Encender" y "Confirmar". El bot se reinicia solo y tarda un momento.\n'
+            '3. Para dar acceso: "Permisos" y la persona. Por ejemplo, a Ana Pérez le das Compras y '
+            "Catálogo.\n"
+            '4. Para cambiar un mensaje: "Mensajes", busca el código (por ejemplo AD-001) y usa '
+            '"Cambiar". "Original" lo devuelve como estaba.\n'
+            "\n"
+            'Si falla: si "Encender" dice que todavía no se puede, lee el motivo (falta un dato u '
+            'otro módulo). Si un módulo sale "con error", el detalle está en el registro del '
+            "servidor."
+        ),
+        "K-022": (
+            "Guía de Compras y Catálogo\n"
+            "\n"
+            "Compras\n"
+            '1. Escribe /compras. Verás "Mis compras", "Compras" y "Por pagar".\n'
+            '2. Para pedir algo, toca "Por producto" o "Por categoría", elige el producto (por '
+            "ejemplo, palta Hass), el proveedor, el lugar de carga y la fecha de entrega (dd/mm). "
+            "Revisa el borrador antes de enviarlo.\n"
+            '3. "Cotización anterior" repite una compra pasada.\n'
+            "\n"
+            "Catálogo\n"
+            '1. Escribe /catalogo. Verás "Proveedores", "Clientes", "Productos" y "Categorías".\n'
+            '2. Para añadir uno toca "Nuevo proveedor", "Nuevo cliente" o "Nuevo producto" y responde'
+            ' lo que te pregunte. Si ya hay uno parecido, el bot te lo dice: puedes "Buscar parecido"'
+            ' antes de "Guardar igual".\n'
+            '3. Para terminar, toca "Salir".\n'
+            "\n"
+            "Si falla: si el bot dice que no tienes acceso, falta el permiso; pídelo al "
+            "administrador. Si un proveedor no tiene correo de cotizaciones, el bot te lo pide: "
+            "escríbelo y sigue."
+        ),
+        "K-023": (
+            "Guía de Embarques\n"
+            "\n"
+            "1. Escribe /embarques. Verás los embarques abiertos; toca uno para abrirlo (por ejemplo,"
+            " el de Frutas del Sur, booking ABC123).\n"
+            "2. Si la cotización fue aceptada, el bot pregunta si confirmas el contenedor: "
+            '"Confirmar" o "Aún no".\n'
+            '3. Con el embarque abierto: "Datos de carga" (booking, fecha, hora, puerto), "Datos de '
+            'unidad" (contenedor, placa, precinto; uno por línea), "Archivos" y "Subir" para adjuntar'
+            " documentos.\n"
+            '4. Cuando el contenedor sale, toca "Zarpó". Para cerrar uno equivocado, "Anular '
+            'embarque".\n'
+            "\n"
+            "Si falla: si el bot dice que falta un dato, envíalo de nuevo. Si tocas un botón viejo, "
+            "escribe /embarques para empezar otra vez."
+        ),
+        "K-024": "Guía del administrador",
+        "K-025": "Guía de Compras y Catálogo",
+        "K-026": "Guía de Embarques",
         RECEIPTS_HELP: "Envíame la foto o el PDF de tu comprobante a nombre de la empresa.",
         RECEIPTS_OFF: "Los recibos todavía no están listos. Avísale a quien te invitó.",
         BUTTON_ATTACH_HERE: "Adjuntar aquí",
@@ -107,6 +163,8 @@ KERNEL = Catalog(
         FILE_PHOTO: VALUE_WORD,
         FILE_OTHER: VALUE_WORD,
         AYUDA_MENU_DESCRIPTION: MENU_DESCRIPTION,
+        **dict.fromkeys(("K-024", "K-025", "K-026"), MENU_DESCRIPTION),
+        **dict.fromkeys(("K-021", "K-022", "K-023"), GUIDE),
         **dict.fromkeys(
             (*_NOTICE_LABELS, ROUTE_NOW, ROUTE_SUMMARY, ROUTE_OFF, SUMMARY_AT_LABEL, IGV_LABEL), LABEL
         ),
