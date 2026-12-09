@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -47,8 +47,6 @@ async def empty_outbox(db_pool: Pool) -> AsyncIterator[None]:
 async def _ready(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, int]:
     deps = replace(with_data_dir(sales_deps(sheet=NewFileSheets()), tmp_path), reader=FakeReader(dict(_READ)))
     chat = exports_chat(pool, tmp_path, "telegram", deps=deps)
-    # The reminder window holds whenever the test runs; set before the chat opens, which reads it.
-    chat.erp_modules = {**chat.erp_modules, "exports": {"bl_from": "00:00", "bl_until": "23:59"}}
     return chat, await _operation(pool, chat, _UNIT | _SEALS)
 
 
@@ -157,12 +155,18 @@ async def test_a_seal_change_retires_aprobar_igual(db_pool: Pool, tmp_path: Path
     assert (await _noted(db_pool, operation_id)).bl_approved_at is not None
 
 
+def _midday_zone() -> str:
+    """A fixed-offset zone where it is about noon now, far from the window's and the day's edges."""
+    return f"Etc/GMT{datetime.now(UTC).hour - 12:+d}"  # the sign of an Etc/GMT name is inverted
+
+
 async def _due_now(pool: Pool, chat: CatalogChat) -> datetime | None:
     """Plan, make it due and run the sweep; the next time, or None when it was dropped."""
-    await run_gate(chat, pool, "reminders")
+    zone = _midday_zone()
+    await run_gate(chat, pool, "reminders", timezone=zone)
     async with pool.connection() as conn:
         await conn.execute("UPDATE exports_reminders SET due_at = now() WHERE kind = 'bl'")
-    await run_gate(chat, pool, "reminders")
+    await run_gate(chat, pool, "reminders", timezone=zone)
     async with pool.connection() as conn:
         cur = await conn.execute("SELECT due_at FROM exports_reminders WHERE kind = 'bl'")
         row = await cur.fetchone()
@@ -179,7 +183,7 @@ async def test_the_admin_is_reminded_every_four_hours(db_pool: Pool, tmp_path: P
     [reminder] = await sent(db_pool, "EM-059")
     assert _titles(reminder.buttons) == ["Ver comparación", "Ya lo aprobé"]
     assert due is not None
-    assert due - datetime.now(due.tzinfo) > timedelta(minutes=1)
+    assert due - datetime.now(due.tzinfo) > timedelta(hours=3)
 
     await chat.press(reminder.buttons[1].id)
     assert (await _noted(db_pool, operation_id)).bl_approved_at is not None

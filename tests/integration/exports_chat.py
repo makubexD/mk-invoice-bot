@@ -101,14 +101,19 @@ async def add_branch(pool: Pool, party_id: int, name: str, anexo: str | None = "
         return (await parties.add_branch(conn, party_id, new, actor="ana", now=_NOW)).id
 
 
-async def run_gate(chat: CatalogChat, pool: Pool, name: str = "gate") -> None:
-    """Run one of the module's 5-minute tasks once; the chat must have had its first message."""
+async def run_gate(chat: CatalogChat, pool: Pool, name: str = "gate", *, timezone: str | None = None) -> None:
+    """Run one of the module's 5-minute tasks once; the chat must have had its first message.
+
+    ``timezone`` replaces the owner's, for a test that depends on the hour of the day.
+    """
     door = chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
     assert door is not None
     exports = door.registry.by_name(module.NAME)
     assert exports is not None
     [task] = [each for each in exports.periodic if each.key == name]
     context = task_context(pool, exports, datetime.now(UTC))
+    if timezone is not None:
+        context = replace(context, services=replace(context.services, timezone=timezone))
     await task.run(replace(context, owner=OWNER))  # the chat's owner, not the example config's
 
 
