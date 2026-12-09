@@ -146,3 +146,19 @@ async def test_a_run_over_its_limit_is_stopped_and_logged(
         await loop()
 
     assert "periodic task demo_sync timed out (1 in a row)" in caplog.text
+
+
+async def test_a_timeout_raised_by_the_task_is_logged_as_a_failure(
+    waits: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D050: a TimeoutError of the task's own is not reported as a run over the limit."""
+
+    async def run(context: TaskContext) -> None:
+        raise TimeoutError
+
+    [loop] = _loops(_module(PeriodicTask("sync", _EVERY, run)))
+
+    with caplog.at_level("ERROR", logger="invoicebot.kernel.daily"), pytest.raises(asyncio.CancelledError):
+        await loop()
+
+    assert "periodic task demo_sync failed: TimeoutError (1 in a row)" in caplog.text

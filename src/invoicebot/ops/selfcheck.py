@@ -24,15 +24,17 @@ SELFCHECK_SWEEP_S = 300
 #: The outbox state of a row that has not been sent yet (migrations/versions/0003_outbox_retry.py).
 PENDING = "pending"
 
-#: The rule ids, which are also the ``ops_state`` rate-limit keys (BR-O01, BR-O02).
+#: The rule ids, which are also the ``ops_state`` rate-limit keys (BR-O01, BR-O02, BR-O07).
 RULE_OUTBOX_BACKLOG = "BR-O01"
 RULE_DISK = "BR-O02"
 RULE_JOBS_OVERDUE = "BR-O07"
 
-#: Jobs due before now that no worker holds (BR-O07); the age is the oldest ``run_after``.
+#: Jobs overdue while no worker holds any job (BR-O07): the one worker takes its jobs in turn, so a
+#: queue behind a busy worker is not stuck. The age is the oldest ``run_after``.
 OVERDUE_JOBS_SQL = """
     SELECT count(*), now() - min(run_after) FROM jobs
-    WHERE run_after < now() - %s AND (lease_until IS NULL OR lease_until < now())
+    WHERE run_after < now() - %s
+      AND NOT EXISTS (SELECT 1 FROM jobs WHERE lease_until > now())
 """
 
 
@@ -57,7 +59,7 @@ async def check(
     data_dir: Path,
     disk_usage: Callable[[Path], float],
 ) -> None:
-    """Queue BR-O01 and BR-O02's rate-limited admin alerts when a threshold is crossed.
+    """Queue BR-O01, BR-O02 and BR-O07's rate-limited admin alerts when a threshold is crossed.
 
     The pending count and the oldest pending age come from one query on the
     database clock. Gap ``github`` rows waiting on a ``SendLater`` are still
@@ -108,7 +110,7 @@ async def selfcheck_forever(
     data_dir: Path,
     disk_usage: Callable[[Path], float],
 ) -> None:
-    """Run the self-check now and every ``SELFCHECK_SWEEP_S`` seconds (S15.2)."""
+    """Run the self-check every ``SELFCHECK_SWEEP_S`` seconds (S15.2)."""
     while True:
+        await asyncio.sleep(SELFCHECK_SWEEP_S)  # first, so the worker has taken its queue after a start
         await check(pool, profiles, alerts, data_dir, disk_usage)
-        await asyncio.sleep(SELFCHECK_SWEEP_S)

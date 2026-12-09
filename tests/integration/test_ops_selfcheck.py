@@ -33,6 +33,7 @@ async def clean_outbox_and_selfcheck_claims(
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM outbox")
         await conn.execute("DELETE FROM jobs")
+        await conn.execute("DELETE FROM invoices WHERE profile_id = 'yo' AND state = 'FETCHING'")
         await conn.execute(
             "DELETE FROM ops_state WHERE key IN (%s, %s, %s)",
             (RULE_OUTBOX_BACKLOG, RULE_DISK, RULE_JOBS_OVERDUE),
@@ -160,9 +161,13 @@ async def test_disk_below_threshold_does_not_alert(
 
 
 async def _queue_job(
-    pool: AsyncConnectionPool[AsyncConnection[Any]], late: timedelta, *, leased: bool = False
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    run_after: timedelta | None,
+    *,
+    leased: bool = False,
+    attempts: int = 0,
 ) -> None:
-    """Insert a job that became due ``late`` ago, held by a worker when ``leased``."""
+    """Insert a job due ``run_after`` from now (None: parked for good), held by a worker when ``leased``."""
     async with pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
             "INSERT INTO invoices (profile_id, origin_channel, state) VALUES ('yo', 'whatsapp', 'FETCHING') "
@@ -171,18 +176,19 @@ async def _queue_job(
         row = await cur.fetchone()
         assert row is not None
         await conn.execute(
-            "INSERT INTO jobs (invoice_id, step, run_after, lease_until) VALUES "
-            "(%s, 'fetch', now() - %s, CASE WHEN %s THEN now() + interval '5 minutes' END)",
-            (row[0], late, leased),
+            "INSERT INTO jobs (invoice_id, step, run_after, attempts, lease_until) VALUES "
+            "(%s, 'fetch', COALESCE(now() + %s, 'infinity'), %s, "
+            "CASE WHEN %s THEN now() + interval '5 minutes' END)",
+            (row[0], run_after, attempts, leased),
         )
 
 
-async def test_an_overdue_unheld_job_alerts_once(
+async def test_an_overdue_job_nobody_holds_alerts_once(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-O07: a job due 20 minutes ago that no worker holds alerts, and a second check adds none."""
+    """BR-O07: a job due 20 minutes ago while no worker holds any job alerts, and a second check adds none."""
     cfg = load_config(EXAMPLE)
-    await _queue_job(db_pool, timedelta(minutes=20))
+    await _queue_job(db_pool, -timedelta(minutes=20))
 
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
@@ -194,16 +200,27 @@ async def test_an_overdue_unheld_job_alerts_once(
 
 
 @pytest.mark.parametrize(
-    ("late", "leased"),
-    [(timedelta(minutes=2), False), (timedelta(minutes=20), True)],
-    ids=["only_just_due", "held_by_a_worker"],
+    ("run_after", "attempts", "busy_worker"),
+    [
+        (-timedelta(minutes=2), 0, False),
+        (None, 0, False),
+        (timedelta(minutes=10), 3, False),
+        (timedelta(hours=1), 0, False),
+        (-timedelta(minutes=20), 0, True),
+    ],
+    ids=["only_just_due", "parked", "retry_backoff", "captcha_not_due", "queue_behind_a_busy_worker"],
 )
-async def test_a_job_that_is_recent_or_held_does_not_alert(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], late: timedelta, leased: bool
+async def test_a_job_that_is_not_stuck_does_not_alert(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    run_after: timedelta | None,
+    attempts: int,
+    busy_worker: bool,
 ) -> None:
-    """BR-O07: a job due a moment ago, or one a worker holds, is not stuck."""
+    """BR-O07: recent, parked, backing off, not yet due, or queued behind a worker that is busy."""
     cfg = load_config(EXAMPLE)
-    await _queue_job(db_pool, late, leased=leased)
+    await _queue_job(db_pool, run_after, attempts=attempts)
+    if busy_worker:
+        await _queue_job(db_pool, -timedelta(minutes=1), leased=True)
 
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
 

@@ -25,8 +25,8 @@ DAILY_SWEEP_S = 300
 
 
 #: A task that runs longer than this is stopped and counts as failed, so one stuck task cannot hold
-#: back the others (BR-O06).
-DAILY_TASK_TIMEOUT_S = 3600
+#: back the others (BR-O06). It is above the padrón refresh's own deadlines (two of 1800 s and a swap).
+DAILY_TASK_TIMEOUT_S = 7200
 
 #: The rule id of the admin alert for a failed or stuck daily task, and its rate-limit key prefix.
 RULE_DAILY_FAILED = "BR-O06"
@@ -65,10 +65,13 @@ async def _run_one(task: DailyTask, on_failure: FailureHook | None) -> None:
     logger.info("daily task started", extra={"task": task.key})
     began = clock.monotonic()
     try:
-        async with asyncio.timeout(DAILY_TASK_TIMEOUT_S):
+        async with asyncio.timeout(DAILY_TASK_TIMEOUT_S) as deadline:
             await task.run()
     except TimeoutError:
-        logger.error("daily task timed out", extra={"task": task.key, "limit_s": DAILY_TASK_TIMEOUT_S})
+        if deadline.expired():
+            logger.error("daily task timed out", extra={"task": task.key, "limit_s": DAILY_TASK_TIMEOUT_S})
+        else:
+            logger.exception("daily task failed", extra={"task": task.key})
     except Exception:
         logger.exception("daily task failed", extra={"task": task.key})
     else:
@@ -78,7 +81,10 @@ async def _run_one(task: DailyTask, on_failure: FailureHook | None) -> None:
         )
         return
     if on_failure is not None:
-        await on_failure(task.key)
+        try:
+            await on_failure(task.key)
+        except Exception:  # the alert must not stop the tasks after this one
+            logger.exception("daily task alert failed", extra={"task": task.key})
 
 
 async def run_due(

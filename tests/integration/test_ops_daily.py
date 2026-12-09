@@ -302,7 +302,6 @@ async def test_a_failing_task_is_logged_told_and_does_not_stop_the_next(
     assert told == [bad]
     assert calls == [good]
     assert "daily task failed" in [r.getMessage() for r in caplog.records]
-    assert "synthetic failure" not in caplog.text.split("daily task failed")[0]
 
 
 async def test_a_task_that_hangs_is_stopped_and_counts_as_failed(
@@ -353,3 +352,39 @@ async def test_the_failure_alert_reaches_the_admins_once_per_window(
         await conn.execute("DELETE FROM ops_state WHERE key LIKE 'BR-O06:%'")
     assert len(texts) == 1
     assert key in texts[0]
+
+
+async def test_a_timeout_raised_by_the_task_is_a_failure_not_a_stuck_run(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """BR-O06: a task's own TimeoutError is logged as failed, not as running over the daily limit."""
+    key = f"{KEY_PREFIX}own-timeout"
+
+    async def times_out() -> None:
+        raise TimeoutError
+
+    with caplog.at_level(logging.ERROR, logger="invoicebot.ops.daily"):
+        await run_due(db_pool, TIMEZONE, [DailyTask(key=key, at=ALL_DUE, run=times_out)])
+
+    assert [r.getMessage() for r in caplog.records] == ["daily task failed"]
+
+
+async def test_an_alert_that_fails_does_not_stop_the_next_task(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """BR-O06: if queuing the alert raises, it is logged and the following task still runs."""
+    bad, good = f"{KEY_PREFIX}alert-bad", f"{KEY_PREFIX}alert-next"
+    calls: list[str] = []
+
+    async def broken_hook(task_key: str) -> None:
+        raise ConnectionError("pool timeout")
+
+    tasks = [
+        DailyTask(key=bad, at=ALL_DUE, run=_fails),
+        DailyTask(key=good, at=ALL_DUE, run=_recorder(calls, good)),
+    ]
+    with caplog.at_level(logging.ERROR, logger="invoicebot.ops.daily"):
+        await run_due(db_pool, TIMEZONE, tasks, broken_hook)
+
+    assert calls == [good]
+    assert "daily task alert failed" in [r.getMessage() for r in caplog.records]

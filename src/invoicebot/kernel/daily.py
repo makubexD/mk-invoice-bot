@@ -198,11 +198,12 @@ async def repeat(name: str, every: timedelta, run: Callable[[], Awaitable[None]]
     while True:
         await asyncio.sleep(every.total_seconds())
         try:
-            async with asyncio.timeout(PERIODIC_RUN_TIMEOUT_S):
+            async with asyncio.timeout(PERIODIC_RUN_TIMEOUT_S) as deadline:
                 await run()
-        except TimeoutError:
+        except TimeoutError as err:
             failures += 1
-            logger.error("periodic task %s timed out (%d in a row)", name, failures)
+            what = "timed out" if deadline.expired() else f"failed: {type(err).__name__}"
+            logger.error("periodic task %s %s (%d in a row)", name, what, failures)
         except Exception as err:  # the job runner's boundary: one failure must not end the loop
             failures += 1
             logger.error("periodic task %s failed: %s (%d in a row)", name, type(err).__name__, failures)
