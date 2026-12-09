@@ -72,8 +72,6 @@ SWITCH_OFF = "AD-183"
 MODULE_DATA = "AD-184"
 GOOGLE_ACCOUNT = "AD-185"
 MAILBOX_ACCOUNT = "AD-186"
-RECEIPTS_FOLDER = "AD-187"
-RECEIPTS_SHEET = "AD-188"
 INVOICES_FOLDER = "AD-189"
 EXPENSE_BOOK = "AD-190"
 ACCOUNTANTS_COPY = "AD-191"
@@ -87,7 +85,7 @@ NEW_ACCOUNT = "AD-198"
 OPENS_WITHOUT = "AD-513"
 FORMAT_RANGE = "AD-514"
 FORMAT_MONTH = "AD-515"
-_DATA_LABELS = tuple(f"AD-{number}" for number in range(184, 196))
+_DATA_LABELS = tuple(f"AD-{number}" for number in (184, 185, 186, *range(189, 196)))
 MODULE_TITLES = {
     "receipts": "AD-178",
     "catalog": "AD-179",
@@ -315,8 +313,6 @@ ADMIN_CATALOG = Catalog(
         MODULE_DATA: "Datos",
         GOOGLE_ACCOUNT: "Cuenta Google",
         MAILBOX_ACCOUNT: "Correo de facturas",
-        RECEIPTS_FOLDER: "Carpeta de recibos",
-        RECEIPTS_SHEET: "Hoja de recibos",
         INVOICES_FOLDER: "Carpeta de facturas",
         EXPENSE_BOOK: "Libro de gastos",
         ACCOUNTANTS_COPY: "Copia contable",

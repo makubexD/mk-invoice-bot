@@ -70,11 +70,10 @@ from invoicebot.erp_seams import (
     drive_account,
     dry_deps,
     expenses_settings,
-    receipts_settings,
+    release_receipt,
     with_bank,
     with_company_mail,
     with_expenses,
-    with_receipts,
     with_sales,
 )
 from invoicebot.extract.fields import Reading, reading_from_json
@@ -469,6 +468,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     cfg.owner.ruc,
                     media=late.media,
                     data_dir=settings.data_dir,
+                    receipt_release=release_receipt,
                     invoices=CaptureRegistrar(cfg, settings.data_dir),
                     choices=choices,
                     control=_AppModuleControl(
@@ -538,9 +538,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             _for_receipt_users(
                 erp,
                 cfg,
-                _ViewSteps(
-                    pool, settings, prefixes, started.directory, http, sunat_secrets, sources, google_tokens
-                ),
+                _ViewSteps(pool, settings, prefixes, started.directory, http, sunat_secrets, sources),
                 handlers,
             ),
             on_dead=partial(notify_dead, profiles=cfg.profiles),
@@ -727,7 +725,7 @@ def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> Mod
     """Add what each enabled ERP module reaches outside with; bank's unlocker holds its passwords."""
     unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
     banked = with_bank(with_expenses(bare, seams), seams, unlocker)
-    return with_company_mail(with_sales(with_receipts(banked, seams), seams), seams)
+    return with_company_mail(with_sales(banked, seams), seams)
 
 
 def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:
@@ -1002,13 +1000,12 @@ class _ViewSteps:
     http: httpx.AsyncClient
     sunat_secrets: Secrets | None
     sources: Mapping[str, MediaSource]
-    google_tokens: Mapping[str, GoogleTokens]
 
 
 def _view_handlers(steps: _ViewSteps, view: Config) -> dict[str, Handler]:
-    """Build the config-reading handlers for one receipt user's ``view`` (R-U4, R-U5).
+    """Build the config-reading handlers for one receipt user's ``view`` (R-U4).
 
-    Their flow fetches nothing and files only to Google, so there are no fetchers and no OneDrive.
+    Their flow fetches nothing and files nothing, so there are no fetchers and no delivery.
     """
     pool, data_dir = steps.pool, steps.settings.data_dir
     return {
@@ -1017,7 +1014,6 @@ def _view_handlers(steps: _ViewSteps, view: Config) -> dict[str, Handler]:
         FETCH_STEP: make_fetch_handler(pool, view, steps.directory, {}, data_dir),
         ATTACH_STEP: make_attach_handler(pool, view, steps.sources, data_dir, view.limits.media),
         **_validation_handlers(view, pool, steps.http, steps.sunat_secrets),
-        **_deliver_registry(view, None, steps.http, pool, steps.google_tokens, data_dir),
     }
 
 
@@ -1027,7 +1023,9 @@ def _for_receipt_users(
     """Return ``handlers`` with receipt users' jobs run on their own view, when ERP is on (R-U4)."""
     if erp is None:
         return dict(handlers)
-    jobs = receipt_wiring.PersonJobs(steps.pool, cfg, erp.services.db_senders, partial(_view_handlers, steps))
+    jobs = receipt_wiring.PersonJobs(
+        steps.pool, cfg, erp.services.db_senders, steps.settings.data_dir, partial(_view_handlers, steps)
+    )
     return receipt_wiring.per_person(jobs, erp.front_door.registry, handlers)
 
 
@@ -1327,12 +1325,7 @@ def _erp_google_accounts(settings: Settings, choices: Sequence[StoredSetting] = 
     erp = _erp_in_use(settings.config_path.parent, choices)
     expenses = expenses_settings(erp)
     accounts = () if expenses is None else (expenses.account, expenses.mailbox_account)
-    receipt = receipts_settings(erp)
-    extra = (
-        None if erp is None else drive_account(erp),
-        None if receipt is None else receipt.account,
-        company_mail_account(erp),
-    )
+    extra = (None if erp is None else drive_account(erp), company_mail_account(erp))
     return tuple(dict.fromkeys((*accounts, *(account for account in extra if account is not None))))
 
 

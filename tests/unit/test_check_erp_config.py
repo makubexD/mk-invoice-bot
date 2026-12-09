@@ -45,6 +45,7 @@ def test_check_several_problems_prints_each(tmp_path: Path, capsys: pytest.Captu
     assert code == 1
     assert lines[0] == "enabled: there is no module 'nope'"
     assert {line.split(":")[0] for line in lines[1:]} == {"modules.receipts", "modules.results"}
+    assert "modules.receipts: needs expenses" in lines
 
 
 def test_check_pasted_link_names_the_key(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

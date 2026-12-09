@@ -127,3 +127,8 @@ def _code_name(table: Mapping[str, str], code: str | None, missing: str) -> str:
 def _abnormal(estado: str, condicion: str) -> tuple[str, str] | None:
     """Return ``(estado, condicion)`` unless it is the ACTIVO/HABIDO pair (BR-V03)."""
     return None if (estado, condicion) == (ESTADO_OK, CONDICION_OK) else (estado, condicion)
+
+
+def confirms(estado_cp: int | None) -> bool:
+    """Whether SUNAT's answer stands for the comprobante: accepted or authorized (BR-V05)."""
+    return _DECISIONS[estado_cp][0] in (None, RULE_AUTHORIZED)

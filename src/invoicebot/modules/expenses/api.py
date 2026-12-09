@@ -11,6 +11,7 @@ from collections.abc import Collection
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
+from pathlib import PurePath
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
@@ -97,12 +98,14 @@ __all__ = [
     "file_extension",
     "get_expense",
     "income_facts",
+    "invoice_filed",
     "load_book",
     "may_change",
     "open_expense",
     "open_expenses",
     "proof_extension",
     "refuse_copy_tab",
+    "repayment",
     "save_once",
     "settle",
     "short_name",
@@ -334,7 +337,8 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     if fields is None:
         name = await _file_name(conn, expense.id, kind, ext, label)
     else:
-        name = drive.file_name_for("invoice", ext=ext, doc=fields[1], invoice_kind=fields[0].capitalize())
+        named = drive.file_name_for("invoice", ext=ext, doc=fields[1], invoice_kind=fields[0].capitalize())
+        name = str(PurePath(named).with_suffix(f".{ext}"))  # a photo keeps its extension (E-D494)
     pending = fields is None and drive.lacks_invoice(expense)
     folder_id = await _folder_of(conn, env, expense, pending=pending)
     file_id, name = await drive.save_file(env.folders, folder_id, kind, name, data, mime)
@@ -358,6 +362,36 @@ async def add_note(conn: Conn, now: datetime, person: str, expense_id: int, note
     number = (await shown(conn, expense_id)).number
     await audit_change(conn, now, person, "note", number, {"note": note})
     return number
+
+
+async def invoice_filed(conn: Conn, party_id: int, doc: str) -> bool:
+    """Whether an expense of this vendor that is not annulled already has ``doc`` as its invoice (R-G40)."""
+    cur = await conn.execute(
+        "SELECT 1 FROM expenses_expenses WHERE party_id = %s AND invoice_doc = %s"
+        " AND state <> 'cancelled' LIMIT 1",
+        (party_id, doc),
+    )
+    return await cur.fetchone() is not None
+
+
+async def repayment(conn: Conn, expense_id: int) -> Literal["open", "paid", "cancelled"]:
+    """Say whether the expense was annulled, or paid up to its invoice total (R-G40).
+
+    Only payments in the invoice's currency count. No rights check: nothing of the expense is shown.
+
+    Raises:
+        LookupError: there is no such expense.
+    """
+    expense = await expenses.get(conn, expense_id)
+    if expense is None:
+        raise LookupError(f"no expense {expense_id}")
+    if expense.state == "cancelled":
+        return "cancelled"
+    if expense.invoice_total is None or expense.invoice_currency is None:
+        return "open"
+    paid = await changes.paid(conn, expense_id)
+    done = paid.get(expense.invoice_currency, Decimal(0)) >= expense.invoice_total
+    return "paid" if done else "open"
 
 
 async def get_expense(conn: Conn, areas: Collection[str], *, person: str, expense_id: int) -> Expense | None:

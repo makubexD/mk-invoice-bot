@@ -53,15 +53,14 @@ _DRIVE = "modules.expenses.account"
 class Field:
     """One needed setting: its label, its path in ``erp.yaml`` and what kind of value it takes.
 
-    ``kind`` is ``account``, ``folder`` or ``sheet``. A file is opened with the account at
-    ``account``. A sheet stores its file at ``path`` and its tab at ``tab_path``; ``overwritten``
+    ``kind`` is ``account``, ``folder`` or ``sheet``. A file is opened with the ERP's Drive
+    account. A sheet stores its file at ``path`` and its tab at ``tab_path``; ``overwritten``
     says the bot rewrites that tab.
     """
 
     label: str
     path: str
     kind: str
-    account: str = _DRIVE
     tab_path: str = ""
     overwritten: bool = False
 
@@ -70,18 +69,12 @@ def _sheet(label: str, section: str, **extra: Any) -> Field:
     return Field(label, f"{section}.spreadsheet_id", "sheet", tab_path=f"{section}.tab", **extra)
 
 
-_RECEIPTS = "modules.receipts.account"
 _DRIVE_ACCOUNT = Field(texts.GOOGLE_ACCOUNT, _DRIVE, "account")
 _OPERATIONS = Field(texts.OPERATIONS_FOLDER, "operations_folder_id", "folder")
 _MAIL = Field(texts.COMPANY_MAIL, "mail.account", "account")
 
 #: What each module needs; a module that is not here needs nothing.
 FIELDS: Mapping[str, tuple[Field, ...]] = {
-    "receipts": (
-        Field(texts.GOOGLE_ACCOUNT, _RECEIPTS, "account"),
-        Field(texts.RECEIPTS_FOLDER, "modules.receipts.folder_id", "folder", account=_RECEIPTS),
-        _sheet(texts.RECEIPTS_SHEET, "modules.receipts.sheet", account=_RECEIPTS),
-    ),
     "expenses": (
         _DRIVE_ACCOUNT,
         Field(texts.MAILBOX_ACCOUNT, "modules.expenses.mailbox_account", "account"),
@@ -163,7 +156,7 @@ async def _ask(ctx: ModuleContext, module: str, number: int, control: ModuleCont
         names = list(control.accounts())[:PAGE_ROWS]
         await _offer(ctx, {**state, "titles": names}, "AD-626", setting=label)
         return
-    if not _value(await _in_use(ctx, control), field.account):
+    if not _value(await _in_use(ctx, control), _DRIVE):
         await ctx.set_focus(screens.VIEW_STEP, {})
         await ctx.reply("AD-627", buttons=(cancel(ctx, module),))
         return
@@ -296,7 +289,7 @@ async def _check_tab(
         erp = control.in_use(await stored_settings(conn)) or ErpConfig()
     try:
         refused = await control.copy_tab_refusal(
-            str(_value(erp, field.account)), task.transaction, values[field.path], tab
+            str(_value(erp, _DRIVE)), task.transaction, values[field.path], tab
         )
     except StorageUnavailable as error:
         return _cannot_open(state, error)
@@ -323,7 +316,7 @@ async def typed(ctx: ModuleContext, text: str, msg: InboundMessage, control: Mod
     if new is None:
         await ctx.reply("AD-070" if folder else "AD-071", buttons=(cancel(ctx, state["module"]),))
         return
-    account = str(_value(await _in_use(ctx, control), field.account))
+    account = str(_value(await _in_use(ctx, control), _DRIVE))
     check = partial(_check_file, control, account, state, new)
     await _check_later(ctx, msg, _ASK_STEP, state, check)
 

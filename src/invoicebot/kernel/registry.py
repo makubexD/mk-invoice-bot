@@ -7,12 +7,13 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import Decimal
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, ChannelName, InboundMessage, SenderRole
+from invoicebot.channels.base import Button, ChannelName, Document, InboundMessage, SenderRole
 from invoicebot.kernel.igv import igv_section
 from invoicebot.kernel.live_settings import LiveSection, LiveSettings
 from invoicebot.kernel.mail import ReadMail
@@ -134,6 +135,10 @@ class ModuleContext(Protocol):
 
     def address_taken(self, channel: str, sender_id: str) -> bool:
         """True when a config profile or a database person already uses this address on ``channel``."""
+
+    async def send_file(self, profile_id: str, text_id: str, document: Document, **values: object) -> None:
+        """Queue ``document`` to ``profile_id`` with the catalog text as its caption (R-U11)."""
+        ...
 
     async def notify(
         self,
@@ -283,6 +288,35 @@ class ModuleTask:
     key: str
     at: DailyTime
     run: Callable[[TaskContext], Awaitable[None]]
+
+
+#: The folder under the data directory that keeps the claimed files (R-U9).
+RECEIPTS_FOLDER = "receipts"
+
+
+@dataclass(frozen=True)
+class ReadReceipt:
+    """What capture read from a receipt user's document, for the module that claims it (R-U9)."""
+
+    invoice_id: int
+    sender: str
+    ruc: str
+    tipo: str
+    serie: str
+    numero: str
+    vendor: str
+    total: Decimal
+    currency: str
+    sha256: str
+    #: The kept copy, a name under the module's folder in the data directory.
+    file_name: str
+    mime: str
+    #: Another person's capture invoice holds this document (R-U17).
+    seen_in_capture: bool
+    #: The sender typed the type, issuer, number or total over what was read.
+    typed_by_sender: bool = False
+    #: SUNAT was asked and did not confirm the document.
+    sunat_unconfirmed: bool = False
 
 
 @dataclass(frozen=True)
@@ -438,17 +472,19 @@ class Module:
     #: Steps where typed text is an answer even when it starts like a command (admin spec R-A23).
     text_steps: frozenset[str] = frozenset()
     summary: SummarySource | None = None
+    #: The area whose holders read ``summary``, when it is not the module's own (E-D496).
+    summary_area: str | None = None
     #: What the module does about its records' mail, when it sends any (R-Q10).
     mail: MailHandler | None = None
     #: Brings the records up to date before the day's summaries are written, given the owner's
     #: local time (E-D150). It runs on every pass after the summary hour: a repeat changes nothing.
     before_summary: Callable[[AsyncConnection[Any], datetime], Awaitable[None]] | None = None
-    #: What must run before capture files a row for this module's people (receipts spec R-U2).
-    before_filing: Callable[[], Awaitable[None]] | None = None
     #: It works with the IGV rate, so the kernel offers that setting (E-D268).
     reads_igv: bool = False
     #: What holders of a guest area may use of it; None refuses them everything (R-E5).
     guest: GuestAccess | None = None
+    #: Records what capture read from a receipt user's document, in the caller's transaction (R-U9).
+    take_claim: Callable[[AsyncConnection[Any], ReadReceipt], Awaitable[None]] | None = None
 
 
 #: Why a module did not start: a key is missing, unknown or has a bad value, another module is

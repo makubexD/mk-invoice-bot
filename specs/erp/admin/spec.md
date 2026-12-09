@@ -298,8 +298,6 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-184 | Datos                                                                                                                                                                              |
 | AD-185 | Cuenta Google                                                                                                                                                                      |
 | AD-186 | Correo de facturas                                                                                                                                                                 |
-| AD-187 | Carpeta de recibos                                                                                                                                                                 |
-| AD-188 | Hoja de recibos                                                                                                                                                                    |
 | AD-189 | Carpeta de facturas                                                                                                                                                                |
 | AD-190 | Libro de gastos                                                                                                                                                                    |
 | AD-191 | Copia contable                                                                                                                                                                     |

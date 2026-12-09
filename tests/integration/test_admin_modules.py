@@ -234,7 +234,8 @@ async def test_a_confirmed_switch_is_stored_audited_and_restarts(
     """R-A32: asked twice, stored with its audit row, then one restart."""
     name, module, button, rule_id, on = case
     card = await _card_of(switching, name)
-    assert titles(card) == ["Datos", button, "Volver"]
+    data = ["Datos"] if module == "sales" else []  # receipts needs no settings (R-U2)
+    assert titles(card) == [*data, button, "Volver"]
 
     [question] = await switching.press(card, button)
     assert question.rule_id == rule_id
@@ -250,17 +251,35 @@ async def test_a_confirmed_switch_is_stored_audited_and_restarts(
 
 
 @_ASYNC
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("Recibos", "receipts", ModuleProblem("needs", ("expenses",)), "AD-616", "Gastos"),
+        (
+            "Gastos",
+            "expenses",
+            ModuleProblem("missing", ("modules.expenses.account",)),
+            "AD-613",
+            "modules.expenses.account",
+        ),
+    ],
+    ids=["needs-a-module", "missing-a-key"],
+)
 async def test_on_is_refused_while_the_module_would_not_start(
-    switching: Chat, control: _Control, db_pool: Pool
+    switching: Chat,
+    control: _Control,
+    db_pool: Pool,
+    case: tuple[str, str, ModuleProblem, str, str],
 ) -> None:
-    """R-A32: the refusal gives the reason by key names; nothing changes."""
-    control.broken = {"receipts": ModuleProblem("missing", ("modules.receipts.account",))}
+    """R-A32: the refusal gives the reason, by module or key name; nothing changes."""
+    name, module, problem, rule_id, named = case
+    control.broken = {module: problem}
 
-    refusal, why = await switching.press(await _card_of(switching, "Recibos"), "Encender")
+    refusal, why = await switching.press(await _card_of(switching, name), "Encender")
 
     assert refusal.rule_id == "AD-618"
-    assert why.rule_id == "AD-613"
-    assert "modules.receipts.account" in why.text
+    assert why.rule_id == rule_id
+    assert named in why.text
     assert await _stored(db_pool) == {}
     assert control.restarts == 0
 
@@ -329,13 +348,15 @@ async def _pick_account(chat: Chat, module: str, label: str) -> None:
 @_ASYNC
 async def test_datos_lists_what_the_module_needs(switching: Chat) -> None:
     """R-A33: each needed setting, saying whether it is there."""
-    [data] = await switching.press(await _card_of(switching, "Recibos"), "Datos")
+    [data] = await switching.press(await _card_of(switching, "Gastos"), "Datos")
 
     assert data.rule_id == "AD-623"
     assert {b.title: b.description for b in data.buttons[:-1]} == {
         "Cuenta Google": "falta",
-        "Carpeta de recibos": "falta",
-        "Hoja de recibos": "falta",
+        "Correo de facturas": "falta",
+        "Carpeta de facturas": "falta",
+        "Libro de gastos": "falta",
+        "Copia contable": "falta",
     }
 
 
@@ -344,7 +365,7 @@ async def test_a_picked_account_is_saved_without_a_restart_while_off(
     switching: Chat, control: _Control, db_pool: Pool
 ) -> None:
     """R-A33: previewed, stored as a ``setup/`` choice and audited; an off module needs no restart."""
-    offered = await _field(switching, "Recibos", "Cuenta Google")
+    offered = await _field(switching, "Gastos", "Correo de facturas")
     [preview] = await switching.press(offered, "owner")
     assert preview.rule_id == "AD-076"
     assert await _stored(db_pool) == {}
@@ -352,14 +373,14 @@ async def test_a_picked_account_is_saved_without_a_restart_while_off(
     [saved] = await switching.press(preview, "Guardar")
 
     assert saved.rule_id == "AD-629"
-    assert await _stored(db_pool) == {"setup/modules.receipts.account": "owner"}
+    assert await _stored(db_pool) == {"setup/modules.expenses.mailbox_account": "owner"}
     assert control.restarts == 0
 
 
 @_ASYNC
 async def test_a_file_waits_for_the_account(switching: Chat) -> None:
     """R-A33: without an account there is nothing to open a file with."""
-    asked = await _field(switching, "Recibos", "Carpeta de recibos")
+    asked = await _field(switching, "Gastos", "Carpeta de facturas")
 
     assert asked.rule_id == "AD-627"
 
@@ -367,8 +388,8 @@ async def test_a_file_waits_for_the_account(switching: Chat) -> None:
 @_ASYNC
 async def test_a_checked_sheet_stores_its_file_and_tab(switching: Chat, db_pool: Pool) -> None:
     """R-A33, R-A20: the link is checked, the tab picked from the file, then both are saved."""
-    await _pick_account(switching, "Recibos", "Cuenta Google")
-    asked = await _field(switching, "Recibos", "Hoja de recibos")
+    await _pick_account(switching, "Gastos", "Cuenta Google")
+    asked = await _field(switching, "Gastos", "Libro de gastos")
     assert asked.rule_id == "AD-625"
 
     [tabs] = await _checked(switching, _SHEET_LINK)
@@ -378,8 +399,8 @@ async def test_a_checked_sheet_stores_its_file_and_tab(switching: Chat, db_pool:
 
     assert saved.rule_id == "AD-629"
     stored = await _stored(db_pool)
-    assert stored["setup/modules.receipts.sheet.spreadsheet_id"] == "sheet-1234567890"
-    assert stored["setup/modules.receipts.sheet.tab"] == "Gastos"
+    assert stored["setup/modules.expenses.book.spreadsheet_id"] == "sheet-1234567890"
+    assert stored["setup/modules.expenses.book.tab"] == "Gastos"
 
 
 @_ASYNC
@@ -403,13 +424,13 @@ async def test_a_folder_the_bot_may_not_use_is_not_saved(
 ) -> None:
     """R-A20, R-A33: the refusal says why and nothing is stored."""
     control.facts = facts
-    await _pick_account(switching, "Recibos", "Cuenta Google")
-    await _field(switching, "Recibos", "Carpeta de recibos")
+    await _pick_account(switching, "Gastos", "Cuenta Google")
+    await _field(switching, "Gastos", "Carpeta de facturas")
 
     [refused] = await _checked(switching, _FOLDER_LINK)
 
     assert refused.rule_id == rule_id
-    assert list(await _stored(db_pool)) == ["setup/modules.receipts.account"]
+    assert list(await _stored(db_pool)) == ["setup/modules.expenses.account"]
 
 
 @_ASYNC

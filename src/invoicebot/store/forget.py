@@ -28,10 +28,16 @@ PURGED_TABLES = (
 )
 #: Referencing tables whose foreign key nulls itself (``ON DELETE SET NULL``): the rows stay.
 NULLED_TABLES = ("portal_probes",)
+#: Tables with no foreign key whose rows stay, with ``invoice_id`` emptied: a claim may be money owed.
+DETACHED_TABLES = ("receipts_claims",)
 
 _DELETE_ROWS = {
     table: sql.SQL("DELETE FROM {} WHERE invoice_id = %s").format(sql.Identifier(table))
     for table in PURGED_TABLES
+}
+_DETACH_ROWS = {
+    table: sql.SQL("UPDATE {} SET invoice_id = NULL WHERE invoice_id = %s").format(sql.Identifier(table))
+    for table in DETACHED_TABLES
 }
 _DELETE_INVOICE = "DELETE FROM invoices WHERE id = %s RETURNING batch_id"
 _DELETE_BATCH = """
@@ -114,6 +120,8 @@ async def purge(conn: AsyncConnection[Any], invoice_id: int) -> dict[str, int]:
     Does not commit.
     """
     counts: dict[str, int] = {}
+    for table in DETACHED_TABLES:
+        await conn.execute(_DETACH_ROWS[table], (invoice_id,))
     for table in PURGED_TABLES:
         cur = await conn.execute(_DELETE_ROWS[table], (invoice_id,))
         counts[table] = cur.rowcount
