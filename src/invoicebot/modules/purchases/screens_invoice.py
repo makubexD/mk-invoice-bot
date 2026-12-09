@@ -546,15 +546,15 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
             return
         record = await _record(ctx, request)
         supplier = await supplier_name(ctx, request.supplier_id)
+        # SUNAT never blocks the filing: the file can always be sent by hand (E-D661).
+        by_hand = (button("invhave", ctx.texts["CP-146"], request.id),)
         if failed is not None:
-            # SUNAT never blocks the filing: the file can always be sent by hand (E-D661).
-            by_hand = (button("invhave", ctx.texts["CP-146"], request.id),)
             await ctx.reply(failed, record=record, doc=doc, supplier=supplier, buttons=by_hand)
             return
         files = {file.kind: file for file in fetched.files}
         xml = MediaFile(files["xml"].content, "application/xml", files["xml"].filename)
         if (read := await _read_xml(ctx, seams, request, xml)) is None or not read.total:
-            await ctx.reply("CP-077", record=record, doc=doc, supplier=supplier)
+            await ctx.reply("CP-077", record=record, doc=doc, supplier=supplier, buttons=by_hand)
             return
         # The PDF is the document that is filed, as R-G20 files a pair; the XML gives what it says.
         found = replace(read, data=files["pdf"].content, mime="application/pdf", ext="pdf")

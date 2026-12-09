@@ -190,6 +190,21 @@ async def test_a_failed_search_leaves_the_file_to_be_sent_by_hand(
     assert [sent.rule_id for sent in asked] == ["CP-075"]
 
 
+async def test_a_fetched_pair_that_cannot_be_read_leaves_the_file_to_be_sent_by_hand(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q67, E-D661: CP-077 for an unusable XML offers "Ya la tengo" too."""
+    sunat = FakeSunat({}, {f"{_ruc(1)}-01-F001-123": {"pdf": b"%PDF", "xml": b"<nada/>"}})
+    chat = _world(db_pool, tmp_path, sunat=sunat).chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invsunat_{request}")
+
+    [failed] = await chat.send("F001-123")
+
+    assert failed.rule_id == "CP-077"
+    assert [button.id for button in failed.buttons] == [f"com_invhave_{request}"]
+
+
 async def test_a_search_made_while_both_slots_are_busy_is_filed(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q67: a paid SUNAT pair is never dropped because other files are being worked on."""
     sunat = FakeSunat({}, {f"{_ruc(1)}-01-F001-123": {"pdf": b"%PDF", "xml": _XML}})
