@@ -97,7 +97,7 @@ PowerShell on the laptop:
 | `laptop_agent.ps1`   | Sends flow B mail through Outlook classic on the owner's laptop |
 
 The day-to-day procedures (re-authorizing, adding a portal, rotating secrets,
-restoring) are in [the runbook](docs/runbook.md).
+restoring) are in [the manual](docs/manual/README.md).
 
 ## Layout
 
@@ -111,7 +111,7 @@ restoring) are in [the runbook](docs/runbook.md).
 | `deploy/`            | Dockerfile, Compose files, deploy and rollback scripts                               |
 | `scripts/`           | Operator scripts (table above)                                                       |
 | `specs/`             | The specs: the source of truth                                                       |
-| `docs/`              | Roadmap, open plans, architecture, runbook; finished plans in `archive/`             |
+| `docs/`              | Roadmap, open plans, architecture, operator manual (`manual/`); finished plans in `archive/`             |
 
 The packages under `src/invoicebot/`:
 
@@ -140,6 +140,6 @@ and the code and tests cite their IDs (`R-1.8`, `BR-S01`).
 | 6   | [specs/06-business-rules.md](specs/06-business-rules.md)       | Business rules (BR-\*), user messages, capability gaps and owner alerts |
 | 7   | [specs/07-foundation-review.md](specs/07-foundation-review.md) | Review of existing open-source agents; patterns reused (no code copied) |
 | –   | [docs/architecture.md](docs/architecture.md)                   | Diagrams: components, state machine, flows, deploy                      |
-| –   | [docs/runbook.md](docs/runbook.md)                             | Operating procedures                                                    |
+| –   | [docs/manual/](docs/manual/README.md)                           | Operating procedures                                                    |
 | –   | [deploy/README.md](deploy/README.md)                           | Building, deploying and running the live host                           |
 | –   | [docs/plan-mvp.md](docs/plan-mvp.md)                           | The roadmap; finished phase plans are in [docs/archive/](docs/archive/) |

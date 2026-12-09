@@ -1,4 +1,4 @@
-"""R-A32, R-A33: ``sales`` and ``purchases`` set up and switched on from the chat (docs/turn-on.md 6 and 9).
+"""R-A32, R-A33: ``sales`` and ``purchases`` set up and switched on from the chat (manual/turn-on.md 6 and 9).
 
 The app's own module control, seam builders and module factories run; Google, the mailbox and the channel's
 files are fakes and every name, address and amount is invented. No real account, SUNAT or mail is used.

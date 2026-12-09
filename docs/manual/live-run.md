@@ -1,7 +1,7 @@
 # Live run: the WhatsApp script for every interface
 
 The closing run (E9): the owner walks each script below on WhatsApp, with the module on and set up as in
-[turn-on.md](turn-on.md) (server commands in [the runbook](runbook.md)). Each step says who does it, what to type or
+[turn-on.md](turn-on.md) (server commands in [the manual](README.md)). Each step says who does it, what to type or
 press, what the bot answers (text ID in brackets) and what to check. Phone numbers, RUCs and addresses are
 placeholders: use your own test ones. Nothing here was run: a step marked "(unchecked)" or "or" was read from the
 specs and the texts, not from the screen code, so correct it on the first pass and fix the script.
@@ -35,7 +35,7 @@ Roles: owner (el dueño; config profile, always holds every area), admin (a pers
 
 ## /admin: Módulos y Datos, SUNAT
 
-Roles: owner changes; other admin only looks (R-A35). Precondition: module's secrets and `google.accounts` set on the server (docs/turn-on.md, "Every time a module is turned on"); for Recibos, `expenses` must be on first.
+Roles: owner changes; other admin only looks (R-A35). Precondition: module's secrets and `google.accounts` set on the server (turn-on.md, "Every time a module is turned on"); for Recibos, `expenses` must be on first.
 
 1. Owner: `/admin` → "Módulos". Expect AD-610 "¿Qué módulo quieres ver?" with one row per module and its state: "encendido", "apagado" or "con error" (AD-175 to AD-177), e.g. "Recibos", "Catálogo", "Estados de cuenta", "Gastos", "Ventas".
 2. Owner: open "Recibos". Expect AD-612 "Recibos: apagado." with "Encender" and "Datos" (Datos shows only for modules that need data; Recibos has none of its own).
@@ -43,13 +43,13 @@ Roles: owner changes; other admin only looks (R-A35). Precondition: module's sec
 4. Owner: turn "Gastos" on first (its "Datos" per step 7), then "Recibos" → "Encender". Expect AD-620 "¿Encender Recibos? El bot se reinicia y no contesta por un momento." with "Confirmar" and "Cancelar".
 5. Owner: "Confirmar". Expect AD-622 "Recibos: guardado. El bot se está reiniciando." Wait about a minute, send `/admin` again.
 6. Check: "Módulos" → "Recibos" now says AD-611 "Recibos: encendido." The Telegram Menú of a Recibos user lists `/reembolsos`.
-7. Owner, a module with Datos (e.g. "Gastos", turn-on §4): "Datos". Expect AD-623 "Gastos: ¿qué dato quieres poner?" and rows, in order, "Cuenta Google", "Correo de facturas", "Carpeta de facturas", "Libro de gastos", "Copia contable" each marked "falta" or "puesto". Pick "Carpeta de facturas": AD-624 "Pega el enlace de la carpeta de Drive para «...»". Paste a placeholder Drive folder link.
+7. Owner, a module with Datos (e.g. "Gastos", turn-on [§4](turn-on.md#4-expenses-gastos)): "Datos". Expect AD-623 "Gastos: ¿qué dato quieres poner?" and rows, in order, "Cuenta Google", "Correo de facturas", "Carpeta de facturas", "Libro de gastos", "Copia contable" each marked "falta" or "puesto". Pick "Carpeta de facturas": AD-624 "Pega el enlace de la carpeta de Drive para «...»". Paste a placeholder Drive folder link.
 8. Owner: expect a preview then "Guardar"; AD-629 "Listo: guardé Carpeta de facturas." (AD-630 when a restart follows). A foreign or locked folder gives AD-093/AD-094; a non-link gives AD-070; picking a folder before the Google account gives AD-627 "Primero elige la cuenta Google de este módulo."
 9. Owner: on a Google account row, check the token line: "Google bien el dd-mm" or "Google: reautorizar" (AD-680, AD-681).
 10. Owner: open an already-set field and press "Original". Expect AD-646 "Listo: ... vuelve al original." (AD-647 when the bot restarts). Refused with AD-648 when a running module uses it.
 11. Edge, other admin (not owner): `/admin` → "Módulos" → "Recibos". Expect the plain AD-612/AD-611 card with only "Volver", no "Encender"/"Apagar"; an old switch press answers AD-156 "Solo el dueño puede cambiar «...»." and stores nothing.
 12. Edge, owner: "Apagar" "Gastos" while "Recibos" is on. Expect AD-619 "No se puede apagar Gastos: lo necesita Recibos. Apaga eso primero."
-13. Owner: `/admin` → "SUNAT". Expect AD-660 "Búsquedas en SUNAT: ... Buscar un RUC es gratis. Bajar una factura se paga ... Encender y apagar nunca activan nada de pago." With the fake port it says "de prueba, sin consultar a SUNAT" (AD-665). "Encender" asks AD-666 and restarts the bot; do not press it unless turn-on §1 is done.
+13. Owner: `/admin` → "SUNAT". Expect AD-660 "Búsquedas en SUNAT: ... Buscar un RUC es gratis. Bajar una factura se paga ... Encender y apagar nunca activan nada de pago." With the fake port it says "de prueba, sin consultar a SUNAT" (AD-665). "Encender" asks AD-666 and restarts the bot; do not press it unless turn-on [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module) is done.
 14. Check: other admin sees the SUNAT card but no change buttons.
 
 ## /admin: Ajustes, Mensajes, Avisos, WhatsApp
@@ -57,7 +57,7 @@ Roles: owner changes; other admin only looks (R-A35). Precondition: module's sec
 Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensajes; only the owner changes "Pagar plantillas" (AD-154, AD-156). A cover never gets `admin`. Precondition: none (admin always on); modules whose texts you want must be on.
 
 1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", "Correos", "Cuentas", "WhatsApp", plus "Ventas", "Compras", "Gastos", "Embarques" for modules that are on.
-2. Admin: "Horarios". Expect AD-065 "Horarios. Toca uno para verlo o cambiarlo." with each row's current value. Pick "Hora revisión SUNAT" (turn-on §2).
+2. Admin: "Horarios". Expect AD-065 "Horarios. Toca uno para verlo o cambiarlo." with each row's current value. Pick "Hora revisión SUNAT" (turn-on [§2](turn-on.md#2-catalog-catálogo)).
 3. Admin: expect AD-066 "<ajuste> (original):\n<valor>" with "Cambiar" and "Volver". Press "Cambiar": AD-082 "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00."
 4. Edge, admin: type `25:00`. Expect a refusal saying what is expected (R-A17), nothing saved.
 5. Admin: type `07:30`. Expect the preview AD-076 "... quedará así:" with "Guardar" and "Cancelar"; "Guardar": AD-084 "Listo: cambié ... Si hoy ya se cumplió, vale desde mañana."
@@ -82,7 +82,7 @@ Roles: sender = a person with only the `recibos` area (use a second account; you
 2. Sender: send a photo or PDF of a factura or boleta in the company's name (placeholder RUC, not a real one). Expect RC-003 "<doc> de <proveedor> por <total>. ¿La pagaste tú?" with "Sí, la pagué" and "No la pagué yo".
 3. Sender: "Sí, la pagué". Expect RC-006 "¿Para qué fue? Escríbelo en una línea." Type a reason (max 200 characters).
 4. Sender: expect RC-007 "Enviado para aprobación. Te aviso cuando lo revisen."
-5. Owner: expect the file, then a card RC-009 "<persona> pide reembolso / <doc> de <proveedor> / Total / Para: <motivo>" with "Aprobar" and "Rechazar". Warnings may follow: RC-040 "Ojo: quien lo envió escribió datos a mano...", RC-041 "Ojo: SUNAT no confirmó este documento." (only when SUNAT answered and did not confirm; with the check off no SUNAT warning appears, turn-on §5).
+5. Owner: expect the file, then a card RC-009 "<persona> pide reembolso / <doc> de <proveedor> / Total / Para: <motivo>" with "Aprobar" and "Rechazar". Warnings may follow: RC-040 "Ojo: quien lo envió escribió datos a mano...", RC-041 "Ojo: SUNAT no confirmó este documento." (only when SUNAT answered and did not confirm; with the check off no SUNAT warning appears, turn-on [§5](turn-on.md#5-receipts-recibos)).
 6. Owner: "Aprobar". Expect RC-015 "¿En qué categoría va el gasto?" (buttons, "Más categorías"). Pick one.
 7. Owner: expect RC-017 "Aprobado: G-... . Por reembolsar a Ana." Sender gets RC-019 "Aprobaron <doc>. Queda pendiente tu reembolso de <total>."
 8. Check in Drive/Sheets: the expense exists in Gastos with the file as its invoice, folder of the approval month (E-D499); the Gastos book has no row yet (R-U12, R-G15).
@@ -100,7 +100,7 @@ Roles: sender = a person with only the `recibos` area (use a second account; you
 
 ## Catálogo (catalog)
 
-Roles: user with `catalogo` (and `admin`) holds every action; only `admin` edits a supplier's bank account (R-C18); Compras may add suppliers/products/prices but not merge, hide, manage categories or answer doubts; Ventas adds customers and products. Precondition: `catalog` on (Módulos; every setting has a default), person given "Catálogo" (Permisos), real SUNAT lookups optional (turn-on §1; with the fake port a supplier saves as "sin verificar"). Texts: `src/invoicebot/modules/catalog/texts_es.py`, specs/erp/mvp2a R-C1 to R-C27.
+Roles: user with `catalogo` (and `admin`) holds every action; only `admin` edits a supplier's bank account (R-C18); Compras may add suppliers/products/prices but not merge, hide, manage categories or answer doubts; Ventas adds customers and products. Precondition: `catalog` on (Módulos; every setting has a default), person given "Catálogo" (Permisos), real SUNAT lookups optional (turn-on [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module); with the fake port a supplier saves as "sin verificar"). Texts: `src/invoicebot/modules/catalog/texts_es.py`, specs/erp/mvp2a R-C1 to R-C27.
 
 1. Catalog user: `/catalogo`. Expect CA-001 "Proveedores: N · Clientes: N · Productos: N · Dudas por revisar: N" with "Proveedores", "Clientes", "Productos", "Categorías", "Revisar dudas (n)", "Historial", then "Volver" (an `admin` holder) or "Salir".
 2. Edge, user: "Proveedores" → "Nuevo proveedor" with no category yet. Type a RUC and a short name; at the category step expect CA-115 "Aún no hay categorías. Créalas en Catálogo → Categorías." and the supplier is not saved.
@@ -119,12 +119,12 @@ Roles: user with `catalogo` (and `admin`) holds every action; only `admin` edits
 15. Edge, Compras-only user: type `/catalogo`. Expect K-002 "No tienes acceso a Catálogo." (the area is checked at the front door, so hide, merge and "Categorías" are out of reach). Only `admin` sees the bank-account edit ("Cuenta bancaria").
 16. Edge, no area: a person without "Catálogo" types `/catalogo`. Expect K-002 "No tienes acceso a Catálogo."
 17. Catalog user: supplier card → "Historial" (CA-553). Expect CA-556 "Historial de <nombre>. Toca un cambio para verlo; el de arriba es el último." Open the hide version: "Restaurar versión" → asks "¿Restauro «<nombre>» como estaba el <fecha>? ..." → "Sí, restaurar": CA-559 "Restauré «<nombre>» como estaba el <fecha>." The restore is a new version, marked "restaurado" (CA-570). The chat shows time, person, action and field count, never values.
-18. Check in Drive/Sheets and /admin: the Catálogo counts (CA-001) went up by one supplier/product; `/admin` → "Ajustes" → "Empresa" → anexos (company's own anexos) and "Horarios" → "Hora revisión SUNAT" exist; "Mensajes" → "Por área" → "Catálogo" lists `CA-` texts. Hide the test supplier, customer and category afterwards (turn-on §6, "Ocultar cliente").
+18. Check in Drive/Sheets and /admin: the Catálogo counts (CA-001) went up by one supplier/product; `/admin` → "Ajustes" → "Empresa" → anexos (company's own anexos) and "Horarios" → "Hora revisión SUNAT" exist; "Mensajes" → "Por área" → "Catálogo" lists `CA-` texts. Hide the test supplier, customer and category afterwards (turn-on [§6](turn-on.md#6-sales-ventas), "Ocultar cliente").
 19. Optional, owner: the first load (`invoicebot catalog-load --drive <folder id> --dry-run`) is a [server] step, not chat; after it the admin gets CA-030 "Terminé de leer tu Drive (...)" with "Revisar dudas", "Ver resumen", "Más tarde" (R-C24).
 
 ## Gastos (`/gastos`, area `gastos`; R-G1..R-G23, spec mvp4a; texts `GA-`)
 
-Precondition: `bank` on first with last month's statements filed, then `expenses` on (docs/turn-on.md §3-4); both Google accounts signed in, book/copy/invoices folder set in /admin "Módulos" > "Gastos" > "Datos". Run on copies with a test bot; a real payment writes real book rows and cannot be cancelled. The user holds `gastos` (admin "Permisos" > "Ver permisos" > person > "Dar Gastos"); the owner and config admins always hold it (a person given `admin` in the chat does not).
+Precondition: `bank` on first with last month's statements filed, then `expenses` on (turn-on.md [§3](turn-on.md#3-bank-estados-de-cuenta)-4); both Google accounts signed in, book/copy/invoices folder set in /admin "Módulos" > "Gastos" > "Datos". Run on copies with a test bot; a real payment writes real book rows and cannot be cancelled. The user holds `gastos` (admin "Permisos" > "Ver permisos" > person > "Dar Gastos"); the owner and config admins always hold it (a person given `admin` in the chat does not).
 
 1. [user with gastos] Type `/gastos`: menu GA-001 "¿Qué hacemos?" with "Nuevo gasto", "Pendientes ({n})", "Buscar gasto", "Salir" (R-G3).
 2. [user] Tap "Nuevo gasto": GA-002 "Envíame la constancia de pago (foto o PDF)..." (R-G4).
@@ -146,7 +146,7 @@ Precondition: `bank` on first with last month's statements filed, then `expenses
 
 ## Estados de cuenta (bank; no command, via /admin; R-G29..R-G34; texts `BA-`)
 
-Precondition: `bank` on (turn-on §3): Google account, statements folder and one "Nueva cuenta" per account set in /admin "Módulos" > "Estados de cuenta" > "Datos"; PDF password stored on the server as a `bank_...` secret. Roles: owner/admin only (area `admin`; buttons `ban_`).
+Precondition: `bank` on (turn-on [§3](turn-on.md#3-bank-estados-de-cuenta)): Google account, statements folder and one "Nueva cuenta" per account set in /admin "Módulos" > "Estados de cuenta" > "Datos"; PDF password stored on the server as a `bank_...` secret. Roles: owner/admin only (area `admin`; buttons `ban_`).
 
 1. [admin] `/admin` > "Estados de cuenta" (button `STATEMENTS`): reply BA-001 "Faltan por enviar ({n}):" with per-account lines, or BA-003 "Faltan estados de cuenta de meses anteriores ({n}) además de {month}:", or BA-004 "Están todos los estados de cuenta hasta {month}." Buttons: "Ver carpeta" (and the bot now waits for PDFs).
 2. [admin] Tap "Ver carpeta": BA-010 "Carpeta de estados de cuenta: {link}"; check the link opens `EECC` in Drive.
@@ -162,7 +162,7 @@ Precondition: `bank` on (turn-on §3): Google account, statements folder and one
 
 ## Correo sin atender (`/correo`, inbox; R-I1..R-I13; texts `BZ-`)
 
-Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin atender" > "Encender"; turn-on §10); `expenses` on for linking. Only admin-area people (owner, admins) see it. Mail from before the module was on is not listed.
+Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin atender" > "Encender"; turn-on [§10](turn-on.md#10-inbox-correo)); `expenses` on for linking. Only admin-area people (owner, admins) see it. Mail from before the module was on is not listed.
 
 1. [outside] Send the company mailbox a mail from an outside address with a PDF attached; wait for the watcher (not an instant message: R-I4).
 2. [admin] Type `/correo`: BZ-010 "Correo sin atender ({count}):" numbered lines `n. sender · "subject" · dd/mm` (BZ-505), five per page, buttons "Ver correo", "Más", "Ignorados". Empty: BZ-011 "No hay correo sin atender."
@@ -177,7 +177,7 @@ Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin a
 
 ## Ventas (`/ventas`)
 
-**Precondition:** `sales` on and set up (docs/turn-on.md section 6: proforma sheet, company mailbox signed in, operations folder, "Ventas" given in "Permisos" and the person's e-mail (AD-103 "Correo") on their card); `expenses` on (else no "Registrar pago"). Use a throwaway customer in Catálogo with your own test e-mail (placeholder `prueba@example.com`). Role: a user with Ventas unless stated; the admin sees all quotations (R-Q49).
+**Precondition:** `sales` on and set up (turn-on.md section 6: proforma sheet, company mailbox signed in, operations folder, "Ventas" given in "Permisos" and the person's e-mail (AD-103 "Correo") on their card); `expenses` on (else no "Registrar pago"). Use a throwaway customer in Catálogo with your own test e-mail (placeholder `prueba@example.com`). Role: a user with Ventas unless stated; the admin sees all quotations (R-Q49).
 
 1. User (Ventas): type `/ventas`. Expect VE-001 "Hola {name}. ¿Qué hacemos?" with "Nueva cotización", "Mis cotizaciones" (admin: "Cotizaciones"), "Por cobrar (n)".
 2. Press "Nueva cotización". Expect VE-002 "¿Para qué cliente? Escribe parte del nombre." Type part of the test customer's name.

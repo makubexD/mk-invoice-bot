@@ -1,7 +1,7 @@
 # Owner handover
 
 One page for the owner: what is built, what is still off, and what needs you. Nothing here is new: it comes from
-[turn-on.md](turn-on.md), [live-run.md](live-run.md), [the runbook](runbook.md), [plan-erp.md](plan-erp.md) and the merged
+[turn-on.md](turn-on.md), [live-run.md](live-run.md), [the manual](README.md), [plan-erp.md](../plan-erp.md) and the merged
 code (to 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
 
 ## 1. What is built and merged
@@ -52,20 +52,20 @@ folder).
 
 "You" is you in the chat; "server keeper" is whoever looks after the server (turn-on.md marks these `[/admin]` and
 `[server]`). For every module that uses a Google account, the server keeper signs the account in after you pick it in
-"Datos" (the permissions asked depend on the saved "Datos"; runbook §1;
+"Datos" (the permissions asked depend on the saved "Datos"; [§1](accounts.md#1-re-authorize-google-and-microsoft);
 [turn-on.md, "Every time a module is turned on"](turn-on.md#every-time-a-module-is-turned-on), step 3).
 
 1. **Deploy** (server keeper): the live image is behind the current code. See
-   [deploy/README.md, "Local MVP host" → "2. Deploy"](../deploy/README.md#2-deploy). Not during a padrón refresh
-   (runbook §9).
+   [deploy/README.md, "Local MVP host" → "2. Deploy"](../../deploy/README.md#2-deploy). Not during a padrón refresh
+   ([§9](sunat.md#9-refresh-the-padrón-by-hand)).
 2. **Real SUNAT lookups** (server keeper, then you):
    [turn-on.md, "1. Real SUNAT lookups"](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module). The server keeper checks
-   the free disk space and refreshes the SUNAT list (runbook §9); then you press `/admin` → "SUNAT" → "Encender" (your
+   the free disk space and refreshes the SUNAT list ([§9](sunat.md#9-refresh-the-padrón-by-hand)); then you press `/admin` → "SUNAT" → "Encender" (your
    decision of 2026-12-08). Do not press it before those checks are done
-   ([live-run.md, "/admin: Módulos y Datos, SUNAT"](live-run.md#admin-módulos-y-datos-sunat), last steps). turn-on.md §1
+   ([live-run.md, "/admin: Módulos y Datos, SUNAT"](live-run.md#admin-módulos-y-datos-sunat), last steps). turn-on.md [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module)
    is out of date here: it still tells the server keeper to change a setting file instead.
 3. **`catalog`** (you, and the server keeper for the first load):
-   [turn-on.md, "2. `catalog` (Catálogo)"](turn-on.md#2-catalog-catálogo). Pass the test-bot gate (runbook §19,
+   [turn-on.md, "2. `catalog` (Catálogo)"](turn-on.md#2-catalog-catálogo). Pass the test-bot gate ([§19](erp-modules.md#19-erp-modules-r-k17-r-k18-r-k24),
    "Before real data"), name who keeps the catalog, then the first load from your Drive folder (dry run first, with its
    own read-only sign-in, revoked afterwards).
 4. **`bank`** (you; the server keeper stores the PDF passwords):
@@ -112,9 +112,9 @@ folder).
   secondary SOL user, sample documents, being present at the first checks): `specs/erp/mvp3/spec.md`, "What the owner
   must provide" (O1 to O6), and Step 1 of `docs/plan-erp-exports-d.md`.
 - **Tax trail (E10):** five open points, each with a recommended answer:
-  [mockups-e10-tax-trail.md](mockups-e10-tax-trail.md), "Open points".
+  [mockups-e10-tax-trail.md](../mockups-e10-tax-trail.md), "Open points".
 - **People on both channels:** approve or change the mock-ups before any code:
-  [mockups-people-channels.md](mockups-people-channels.md).
+  [mockups-people-channels.md](../mockups-people-channels.md).
 - **Changing a bank account's book code** makes the check of past months compare the new code with old rows (E-D254,
   still open): [turn-on.md, "3. `bank` (Estados de cuenta)"](turn-on.md#3-bank-estados-de-cuenta).
 - **Not blocking:** who records bank movements that are not expenses, and the wording of a few Gastos messages:
