@@ -28,7 +28,7 @@ from integration.test_reimbursement_approval import (
     clean_money,  # noqa: F401  autouse once imported
 )
 from invoicebot.channels.base import OutboundMessage
-from invoicebot.kernel.registry import SummaryScope
+from invoicebot.kernel.registry import SummaryScope, TaskDegraded
 from invoicebot.kernel.store import db_now, grant
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.expenses import changes
@@ -200,9 +200,12 @@ async def test_one_failing_claim_does_not_hold_the_others(db_pool: Pool, tmp_pat
             await changes.cancel(conn, expense_id, actor=OWNER, now=_NOW)
     world.fail_release_of = 1
 
-    told = await _run(world, "repaid")
+    [(last,)] = await world.rows("SELECT coalesce(max(id), 0) FROM outbox")
+    with pytest.raises(TaskDegraded):  # after the others, so BR-O08 sees it
+        await _run(world, "repaid")
 
-    assert [sent.rule_id for sent in told] == ["RC-023"]
+    told = await world.rows("SELECT payload_json->>'rule_id' FROM outbox WHERE id > %s", (last,))
+    assert told == [("RC-023",)]
     assert await world.rows("SELECT state FROM receipts_claims ORDER BY id") == [("approved",), ("rejected",)]
 
 

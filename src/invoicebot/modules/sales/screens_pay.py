@@ -127,7 +127,7 @@ async def _pay(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
 @screen("rpay")
 async def _paid_reply(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Aceptó y pagó" under a customer's reply: nothing is answered before "Confirmar" (R-Q40)."""
-    if (found := await replies.open_reply(ctx, seams, msg, arg)) is None:
+    if (found := await replies.open_reply(ctx, seams, msg, arg, accepting=True)) is None:
         return
     reply, quote = found
     if quote.state == "draft" or not await replies.still_open(ctx, quote, reply):

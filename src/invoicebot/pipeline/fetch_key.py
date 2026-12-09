@@ -499,7 +499,8 @@ async def _buy(
 ) -> tuple[tuple[DocFile, ...], bool]:
     """Ask the port for the PDF and keep what it paid for at once; return the files and if they were kept.
 
-    A port error that carries a paid PDF counts as found: the PDF is used and the error type is logged.
+    A port error that carries a paid PDF counts as found: the PDF is used and the error type, with a
+    block's kind, is logged (R-S2).
     Any other port error propagates to ``_fetch``, which gives it its outcome (R-S12). A cancelled call,
     as at shutdown, keeps its paid files and stays cancelled (E-D055).
     """
@@ -512,8 +513,9 @@ async def _buy(
     except SunatPortError as err:
         if not any(file.kind == "pdf" for file in err.paid_files):
             raise
+        detail = f" ({err.kind})" if isinstance(err, SunatBlocked) else ""
         logger.warning(
-            "fetch_key: the port failed after the PDF was paid: %s", type(err).__name__, extra=where
+            "fetch_key: the port failed after the PDF was paid: %s%s", type(err).__name__, detail, extra=where
         )
         files = err.paid_files
     return files, await keep_paid_through_cancel(kept_dir, files, where)

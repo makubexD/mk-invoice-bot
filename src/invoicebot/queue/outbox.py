@@ -95,6 +95,11 @@ class _Failure:
     outside_window: OutsideWindow | None = None
 
 
+def _error_class(error: str) -> str:
+    """The ``Type`` of a ``Type: message`` error, so a log line never carries the message."""
+    return error.split(":", 1)[0]
+
+
 async def add(
     conn: AsyncConnection[Any],
     channel: str,
@@ -551,7 +556,10 @@ class OutboxSender:
             overflowed = await take_back(conn, row.id, row.to, self._policy)
             if overflowed is not None:
                 logger.warning(
-                    "outbox row %d: %s did not take it, held again: %s", row.id, row.channel, failure.error
+                    "outbox row %d: %s did not take it, held again: %s",
+                    row.id,
+                    row.channel,
+                    _error_class(failure.error),
                 )
                 return overflowed
             await conn.execute(
@@ -569,7 +577,7 @@ class OutboxSender:
                 row.channel,
                 permanent,
                 attempts,
-                failure.error,
+                _error_class(failure.error),
             )
             return False
         await conn.execute(

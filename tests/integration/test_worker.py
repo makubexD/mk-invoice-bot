@@ -254,3 +254,27 @@ async def test_state_moved_completes_the_job_without_a_failure(
         row = await cur.fetchone()
     assert row is not None
     assert int(row[0]) == 0
+
+
+async def test_a_raising_handler_logs_its_class_and_not_its_text(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A phone number in a handler's error reaches last_error but never the log."""
+    invoice_id = await _reset(db_pool)
+    caplog.set_level(logging.WARNING, logger="invoicebot.queue.worker")
+
+    async def boom(job: Job) -> None:
+        raise RuntimeError("no such number +51999888777")
+
+    job_id = await _enqueue(db_pool, invoice_id, "boom")
+    worker = Worker(db_pool, {"boom": boom}, on_dead=_ignore_dead, idle_timeout_s=120.0)
+    task = asyncio.create_task(worker.run())
+    try:
+        _, last_error = await _wait_for_failure(db_pool, job_id)
+    finally:
+        await _stop(task)
+
+    assert "+51999888777" in last_error
+    assert "raised RuntimeError" in caplog.text
+    assert "+51999888777" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)

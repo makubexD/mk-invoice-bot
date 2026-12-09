@@ -60,6 +60,20 @@ async def _files(pool: Pool, operation_id: int) -> list[records.File]:
         return await records.files_of(conn, operation_id)
 
 
+async def test_em092_shows_a_bounded_copy_of_sunats_observations(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E44: the chat shows ten observations of at most 200 characters, on one line each; Drive keeps all."""
+    notes = ("x" * 300, *(f"obs {number}" for number in range(2, 13)))
+    answer = Answer(state="accepted", code="0", message="aceptado", notes=notes, cdr=b"cdr", pdf=_PDF)
+    chat, _, _, _ = await _taken(db_pool, tmp_path, answer)
+    await run_gate(chat, db_pool, "issue")
+
+    [message] = await sent(db_pool, "EM-092")
+    assert "x" * 200 in message.text
+    assert "x" * 201 not in message.text
+    assert "obs 10" in message.text
+    assert "obs 11" not in message.text
+
+
 async def test_an_accepted_invoice_is_filed_and_its_step_done(db_pool: Pool, tmp_path: Path) -> None:
     """R-E44: XML, receipt and PDF in Drive, number and total recorded, step done, EM-092 with notes."""
     chat, operation_id, _, folders = await _taken(db_pool, tmp_path, _ACCEPTED)

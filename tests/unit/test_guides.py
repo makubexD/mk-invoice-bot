@@ -2,16 +2,24 @@
 
 import importlib
 import re
+from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
 from invoicebot.kernel import guides
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.texts_es import KERNEL
+from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.admin import handler as admin_handler
 from invoicebot.modules.catalog import ids as catalog_ids
+from invoicebot.modules.expenses import handler as expenses_handler
 from invoicebot.modules.exports import ids as exports_ids
 from invoicebot.modules.purchases import ids as purchases_ids
+from invoicebot.modules.receipts import api as receipts_api
+from invoicebot.modules.sales import ids as sales_ids
 from invoicebot.pipeline.commands import COMMANDS
 
 #: The commands a card may name: capture's and each module's own.
@@ -21,6 +29,9 @@ _COMMANDS = {
     catalog_ids.COMMAND,
     purchases_ids.COMMAND,
     exports_ids.COMMAND,
+    receipts_api.COMMAND,
+    expenses_handler.COMMAND,
+    sales_ids.COMMAND,
 }
 _COUNT = re.compile(r"\s*\(\{n\}\)$")
 
@@ -30,6 +41,9 @@ _DESCRIBED = {
     "guia_admin": ("admin",),
     "guia_compras": ("purchases", "catalog"),
     "guia_embarques": ("exports",),
+    "guia_recibos": ("receipts",),
+    "guia_gastos": ("expenses",),
+    "guia_ventas": ("sales",),
 }
 
 
@@ -117,3 +131,20 @@ async def test_the_wrapper_answers_only_its_command(
 
     assert ctx.replies == ([guides.PURCHASES.card] if answered else [])
     assert handled == ([] if answered else ["module"])
+
+
+async def _release(conn: object, invoice_id: int) -> None:
+    """A stand-in for capture's release; the card never reaches it."""
+
+
+async def test_the_receipts_module_answers_its_card_and_lists_it_in_the_menu(tmp_path: Path) -> None:
+    """R-K41: /guia_recibos is a Menú line of Recibos and answers K-027 before any screen."""
+    erp = ErpConfig(enabled=("expenses", "receipts"))
+    deps = ModuleDeps(cast(Any, object()), "20000000001", data_dir=tmp_path, receipt_release=_release)
+
+    module = receipts_api.build(erp, Roles("owner", frozenset()), deps)
+
+    assert guides.RECEIPTS.command in {entry.name for entry in module.commands}
+    ctx = _Context()
+    await module.handle(cast(Any, ctx), cast(Any, _Message("/guia_recibos")))
+    assert ctx.replies == ["K-027"]

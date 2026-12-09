@@ -31,12 +31,12 @@ _THREAD_URL: Final = "https://mail.google.com/mail/?authuser={account}#all/{thre
 _ANSWERS: Final = {"accepted_paid": "VE-144", "accepted": "VE-145", "other": "VE-146"}
 
 _INSERT_SQL = """
-    INSERT INTO sales_events (quote_id, kind, message_id, snippet, attachments)
-    VALUES (%s, 'reply', %s, %s, %s)
+    INSERT INTO sales_events (quote_id, kind, message_id, snippet, attachments, verified)
+    VALUES (%s, 'reply', %s, %s, %s, %s)
     RETURNING id
 """
 _EVENT_SQL = """
-    SELECT id, quote_id, message_id, attachments, answer, answered_by, answered_at
+    SELECT id, quote_id, message_id, attachments, answer, answered_by, answered_at, verified
     FROM sales_events WHERE id = %s AND kind = 'reply' FOR UPDATE
 """
 _ANSWER_SQL = "UPDATE sales_events SET answer = %s, answered_by = %s, answered_at = %s WHERE id = %s"
@@ -60,6 +60,8 @@ class Reply:
     answer: str | None
     answered_by: str | None
     answered_at: datetime | None
+    #: The sender passed the mailbox check and is on the customer's card (R-Q24, E-D693).
+    verified: bool
 
 
 def thread_link(account: str, thread_id: str) -> str:
@@ -100,17 +102,20 @@ async def arrived(
 ) -> None:
     """Keep the reply and send VE-044, or VE-045 for a lapsed one, to the creator and the admin.
 
-    A reply whose sender is not verified keeps no files (nothing is saved to Drive) and is sent as VE-527
-    with no acceptance button (R-Q24, E-D693).
+    A reply is trusted only from a sender the mailbox verified who is on the customer's card. Any other
+    keeps no files (nothing is saved to Drive), is stored as not trusted and is sent as VE-527 with no
+    acceptance button (R-Q24, E-D693).
     """
     quote = await records.get_quote(conn, quote_id, lock=True)
     if quote is None:
         return
-    files = reply_files.listed(mail.attachment_names) if mail.verified else []
-    cursor = await conn.execute(_INSERT_SQL, (quote_id, mail.id, mail.snippet, Jsonb(files)))
+    customer = await catalog_api.get_customer(conn, frozenset({"admin"}), quote.customer_id)
+    on_card = customer is not None and mail.sender.lower() in {e.lower() for e in customer.emails}
+    trusted = mail.verified and on_card
+    files = reply_files.listed(mail.attachment_names) if trusted else []
+    cursor = await conn.execute(_INSERT_SQL, (quote_id, mail.id, mail.snippet, Jsonb(files), trusted))
     row = await cursor.fetchone()
     event_id = 0 if row is None else row[0]
-    customer = await catalog_api.get_customer(conn, frozenset({"admin"}), quote.customer_id)
     name = "" if customer is None else customer.short_name
     until = await lapsed(conn, quote, task.now().astimezone(ZoneInfo(task.timezone)).date())
     shown = "".join("\n" + task.texts["VE-523"].format(name=file["name"]) for file in files)
@@ -121,9 +126,8 @@ async def arrived(
         values["valid_until"] = f"{until:%d/%m/%Y}"
     buttons = _choices(task, quote, event_id, until is not None)
     text_id = "VE-044" if until is None else "VE-045"
-    if not mail.verified:
-        # R-Q24: nobody is offered an acceptance on a sender the mailbox could not authenticate.
-        # shortcut: the event stores no verified flag, so a hand-made "racc"/"rpay" press still works.
+    if not trusted:
+        # R-Q24: nobody is offered an acceptance on a sender not authenticated or not on the card.
         text_id = "VE-527"
         values.pop("valid_until", None)
         if quote.state == "cancelled":
@@ -155,11 +159,12 @@ def _choices(task: TaskContext, quote: records.Quote, event_id: int, late: bool)
 
 
 async def open_reply(
-    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str, *, accepting: bool = False
 ) -> tuple[Reply, records.Quote] | None:
     """The reply still to be answered and its quotation; else say what became of it.
 
-    State and date are read again under the lock: a cancelled one is only shown.
+    State and date are read again under the lock: a cancelled one is only shown, and so is the
+    quotation of a reply that is not trusted when the press would accept it (E-D693).
     """
     reply = await get_reply(ctx.conn, int(arg)) if arg.isdecimal() else None
     if reply is None or (seen := await visible_quote(ctx, str(reply.quote_id))) is None:
@@ -170,7 +175,7 @@ async def open_reply(
     if reply.answered_by is not None:
         await already(ctx, quote, reply)
         return None
-    if quote.state == "cancelled":
+    if quote.state == "cancelled" or (accepting and not reply.verified):
         await SCREENS["open"](ctx, seams, msg, str(quote.id))
         return None
     return reply, quote
@@ -227,7 +232,7 @@ async def still_open(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> 
 @screen("racc")
 async def _accepted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Aceptó, sin pago" (R-Q38)."""
-    if (found := await open_reply(ctx, seams, msg, arg)) is None:
+    if (found := await open_reply(ctx, seams, msg, arg, accepting=True)) is None:
         return
     reply, quote = found
     if quote.state == "draft" or not await still_open(ctx, quote, reply):

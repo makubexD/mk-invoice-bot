@@ -21,6 +21,8 @@ from invoicebot.sunat.issue_port import CreditNote, Invoice
 TEST_MARK = "_PRUEBA"
 #: The most characters of SUNAT's code and text a rejection shows (R-E44).
 _REJECTION_CHARS = 200
+#: The most of SUNAT's observations EM-092 lists; the receipt (CDR) filed with the document holds them all.
+_NOTES_MAX = 10
 _ADMIN = frozenset({"admin"})
 #: The files an accepted attempt leaves in Drive: the column, its type and extension.
 _PARTS = (
@@ -39,6 +41,12 @@ def rejection(code: str, text: str) -> str:
     """SUNAT's code and text as one line of at most ``_REJECTION_CHARS`` characters."""
     line = " ".join(f"{code} {text}".split())
     return line[:_REJECTION_CHARS]
+
+
+def observations(notes: str | None) -> str:
+    """SUNAT's untrusted notes for EM-092: the first ``_NOTES_MAX``, one line of ``_REJECTION_CHARS`` each."""
+    lines = (" ".join(note.split())[:_REJECTION_CHARS] for note in (notes or "").splitlines())
+    return "".join(f"\n{line}" for line in [line for line in lines if line][:_NOTES_MAX])
 
 
 def _total(issue: issues.Issue) -> Decimal | None:
@@ -81,7 +89,7 @@ async def file_one(task: TaskContext, seams: Seams) -> bool:
         if not test:
             await _record(conn, by, operation, issue, saved["pdf"] if "pdf" in saved else saved["xml"])
         await issues.filed(conn, issue.id)
-        notes = f"\n{issue.sunat_notes}" if issue.sunat_notes else ""
+        notes = observations(issue.sunat_notes)
         tail = f"\n{task.texts['EM-547']}" if test else ""
         await task.notify(
             conn, issue.approved_by, "EM-092", record=operation.number, doc=doc_of(issue), notes=notes + tail

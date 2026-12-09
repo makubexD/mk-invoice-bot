@@ -740,3 +740,30 @@ async def test_has_pending_document_sees_only_this_invoices_pending_documents(
 
     assert before is False
     assert after is True
+
+
+async def test_a_dead_row_logs_the_error_class_and_not_its_text(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The dead-row line names the error type; the message, which may hold a number, stays in last_error."""
+    caplog.set_level(logging.ERROR)
+
+    async def transport(row: OutboxRow) -> None:
+        raise PermanentSendError("no number +51999888777")
+
+    async with db_pool.connection() as conn:
+        await _clear_outbox(conn)
+        await add(conn, "whatsapp", "+51900000007", {"text": "hola"})
+
+    sender = OutboxSender(db_pool, {"whatsapp": transport}, max_attempts=3)
+    assert await sender.send_pending() == 0
+
+    assert "is dead (permanent) after 1 attempts: PermanentSendError" in caplog.text
+    assert "+51999888777" not in caplog.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT last_error FROM outbox WHERE state = 'dead' AND channel = 'whatsapp'"
+        )
+        errors = [row[0] for row in await cur.fetchall()]
+    assert any("+51999888777" in error for error in errors)

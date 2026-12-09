@@ -287,248 +287,248 @@ The template of R-Q8 is not a text of this table (E-D131).
 
 ### Ventas (E5b)
 
-| Id     | Text                                                                                                                                                |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VE-001 | Hola {name}. ¿Qué hacemos?                                                                                                                          |
-| VE-002 | ¿Para qué cliente? Escribe parte del nombre.                                                                                                        |
-| VE-003 | {customer} ({country})\nMoneda {currency} · {terms}                                                                                                 |
-| VE-004 | Encontré estos con "{text}". ¿Cuál es?                                                                                                              |
-| VE-005 | No tengo clientes con "{text}". Escribe otra parte del nombre, o créalo en Catálogo.                                                                |
-| VE-006 | Productos y cantidades, uno por línea.                                                                                                              |
-| VE-007 | {lines}\nAún sin precio. Borrador guardado.                                                                                                         |
-| VE-008 | No entendí "{line}". Escribe cantidad y producto, por ejemplo: 100 gaseosa 500 ml.                                                                  |
-| VE-009 | No tengo "{text}". ¿Lo creo?                                                                                                                        |
-| VE-010 | Nombre completo:                                                                                                                                    |
-| VE-011 | Categoría:                                                                                                                                          |
-| VE-012 | Creado. Sin precio de compra aún: lo pedimos a proveedores o lo escribes al poner precios.                                                          |
-| VE-013 | Parecidos a "{text}":                                                                                                                               |
-| VE-014 | {contact} ({customer}) pidió cotización por correo. Leí {n} líneas:\n{lines}                                                                        |
-| VE-015 | {number} se está enviando. Te aviso cuando salga o si falla.                                                                                        |
-| VE-016 | Hilo en Gmail: {link}                                                                                                                               |
-| VE-017 | Listo, no abro cotización.                                                                                                                          |
-| VE-018 | Costo {cost} ({suppliers}, sin IGV). Sugerido con margen {margin} % y T.C. {rate} (SUNAT venta, solo referencia):\n{prices}                         |
-| VE-019 | {customer} · soles. Costo {cost}. Sugerido con margen {margin} %:\n{prices}                                                                         |
-| VE-020 | Hoy no tengo el tipo de cambio de SUNAT. Escribe el T.C. que usas, o escribe los precios.                                                           |
-| VE-021 | Escribe el margen en % y, si quieres, el T.C. (por ejemplo: 10 3.50).                                                                               |
-| VE-022 | Escribe el margen en %.                                                                                                                             |
-| VE-023 | Escribe el precio de cada producto, uno por línea (por ejemplo: gaseosa a 1.50).                                                                    |
-| VE-024 | Venta {total} · Costo {cost}\nMargen {margin} % al T.C. {rate} (solo interno)                                                                       |
-| VE-025 | Venta {total} · Costo {cost}\nMargen {margin} % (solo interno)                                                                                      |
-| VE-026 | Venta {total}. Sin costo de compra para comparar.                                                                                                   |
-| VE-027 | Falta el precio de {product}. No envío con líneas sin precio.                                                                                       |
-| VE-028 | ¿Precio de {product} ({currency})?                                                                                                                  |
-| VE-029 | Condiciones: {terms}.                                                                                                                               |
-| VE-030 | Escribe las condiciones de pago para esta cotización.                                                                                               |
-| VE-031 | Borrador listo para enviar: {total}.                                                                                                                |
-| VE-032 | {customer} · {total}\n{terms} · válida hasta {valid_until}\n{pdf}                                                                                   |
-| VE-033 | ¿Qué cambio?                                                                                                                                        |
-| VE-034 | ¿Cuántos días de validez? (ahora {days})                                                                                                            |
-| VE-035 | ¿En qué idioma el PDF?                                                                                                                              |
-| VE-036 | Escribe los productos y cantidades de nuevo, uno por línea.                                                                                         |
-| VE-037 | Enviada a {to}, en su hilo "{subject}", desde {from}, firmada por {sender}. Ya no se puede editar.                                                  |
-| VE-038 | Enviada a {to} en un hilo nuevo "{subject}", desde {from}, firmada por {sender}. Ya no se puede editar.                                             |
-| VE-039 | {customer} no tiene correo en su ficha. Agrégalo en Catálogo y vuelve a enviar.                                                                     |
-| VE-040 | El archivo cambió en Drive. Ahora dice:\n{lines}\nTotal {total}                                                                                     |
-| VE-041 | No pude preparar o enviar el correo ahora. Sigue en Borrador; inténtalo en un rato.                                                                 |
-| VE-042 | Enviada en el mismo hilo como {file}. La v{prev} queda como historial.                                                                              |
-| VE-043 | PDF: {link}                                                                                                                                         |
-| VE-044 | {customer} respondió: "{snippet}"{files}                                                                                                            |
-| VE-045 | {customer} respondió: "{snippet}"\n⚠ Venció el {valid_until}. Se responde con una nueva versión, con precios de hoy.                                |
-| VE-046 | Lo dejo en el hilo sin cambiar nada.                                                                                                                |
-| VE-047 | Aceptada. No respondo nada; si quieres contestar, hazlo desde Gmail en su hilo.                                                                     |
-| VE-048 | {who} ya lo registró a las {time}: {what}.                                                                                                          |
-| VE-049 | Copié la v{prev} como borrador. ¿Qué cambio?                                                                                                        |
-| VE-050 | Copié la v{prev} como borrador, válida {days} días desde que se envíe. Revisa los precios.                                                          |
-| VE-051 | {customer} · {state}{valid}\nTotal {total} · {pay}\nv{version} · {creator}                                                                          |
-| VE-052 | Cotizaciones:                                                                                                                                       |
-| VE-053 | Venció sin respuesta (válida hasta {valid_until}). {customer} · {total}                                                                             |
-| VE-054 | ¿Cuánto llegó ({currency})?                                                                                                                         |
-| VE-055 | ¿A qué cuenta llegó?                                                                                                                                |
-| VE-056 | ¿Cuánto llegó a {account} ({account_currency})?                                                                                                     |
-| VE-057 | Envíame la evidencia del pago (foto o PDF).                                                                                                         |
-| VE-058 | Envíame la evidencia: foto del recibo firmado.                                                                                                      |
-| VE-059 | {amount} · {date} · {account} · evidencia: {file}                                                                                                   |
-| VE-060 | Escribe la fecha (dd/mm).                                                                                                                           |
-| VE-061 | Pagado {paid} de {total} · faltan {owed}. Guardado {file}.\nFila en Gastos › {tab}:\n{row}                                                          |
-| VE-062 | Pagado {total} completo. Guardado {file}.\nFila en Gastos › {tab}:\n{row}                                                                           |
-| VE-063 | Es más de lo que debe {number} ({owed}).                                                                                                            |
-| VE-064 | {customer} también debe {other} ({other_owed}). ¿Cuánto es para {number}?                                                                           |
-| VE-065 | {customer}: {split}. Suma {sum} ✓. Evidencia en los {n} 2_Pagos; una fila en Gastos con los {n} números.                                            |
-| VE-066 | La suma da {sum}, no {amount}. Escribe de nuevo cuánto es para {number}.                                                                            |
-| VE-067 | Pagado {total} completo; quedan {extra} a favor del cliente en {number}.\nFila en Gastos › {tab}:\n{row}                                            |
-| VE-068 | ¿Cuál es el comprobante?                                                                                                                            |
-| VE-069 | Escribe la nota.                                                                                                                                    |
-| VE-070 | Cerrada con nota: faltaron {gap}, "{note}". No toco Gastos.                                                                                         |
-| VE-071 | Por cobrar:                                                                                                                                         |
-| VE-072 | No hay nada por cobrar.                                                                                                                             |
-| VE-073 | {customer} · {total}\nPagado {paid} · faltan {owed}                                                                                                 |
-| VE-074 | Dejé un borrador de recordatorio en su hilo de Gmail: {link}                                                                                        |
-| VE-075 | Corrijo el pago de {amount} del {date}. ¿Cuánto llegó ({currency})?                                                                                 |
-| VE-076 | Pago corregido. La fila de Gastos ahora dice:\n{row}                                                                                                |
-| VE-077 | Corregí el pago, pero no encontré su fila en Gastos para cambiarla. Revísala a mano:\n{row}                                                         |
-| VE-078 | No puedo usar {kind} como evidencia. Envíame una foto o un PDF.                                                                                     |
-| VE-079 | Comprobante: {link}                                                                                                                                 |
-| VE-080 | ¿Anulo el borrador? El número {number} queda cerrado.                                                                                               |
-| VE-081 | ¿Anulo {number} ({customer}, enviada)? No escribo al cliente.                                                                                       |
-| VE-082 | {customer} ya pagó {paid}. ¿Qué se hace con ese dinero?                                                                                             |
-| VE-083 | Anulada. Pagado {paid} · nota: {note}.                                                                                                              |
-| VE-084 | Anulada.                                                                                                                                            |
-| VE-085 | Compras abiertas de {number} que puedes anular: {n}. ¿Anulo alguna? Algunas cosas pueden estar ya compradas.                                        |
-| VE-086 | ❗ No se pudo entregar a {to}: {reason}. La cotización sigue en Borrador.                                                                           |
-| VE-087 | Escribe el correo correcto de {customer}.                                                                                                           |
-| VE-088 | {who} envió {number} a {customer}: {total}.                                                                                                         |
-| VE-089 | {who} registró un pago de {customer}: {amount} en {account}.                                                                                        |
-| VE-090 | El archivo se editó a mano. Tomé lo que dice:\n{lines}\nTotal {total}\nHaz tu cambio otra vez.                                                      |
-| VE-091 | La proforma admite hasta {n} líneas. Quita algunas.                                                                                                 |
-| VE-092 | No pude abrir la cotización ahora. Inténtalo en un rato.                                                                                            |
-| VE-093 | El archivo se editó a mano y no puedo leerlo. Corrígelo o deshaz el cambio, y haz tu cambio otra vez.                                               |
-| VE-094 | Creé {number} para {customer}, copiada de {source}.                                                                                                 |
-| VE-095 | Pago registrado: {paid} de {total} · faltan {owed}. Aún no pude guardar {file} en Drive; lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}      |
-| VE-096 | Pagado {total} completo; {extra} a favor en {number}. Aún no pude guardar {file} en Drive; lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}    |
-| VE-097 | {number} tiene compras abiertas ({n}). Pide a quien compra que las revise.                                                                          |
-| VE-098 | Aún no pude guardar {file} de la respuesta en Drive; lo vuelvo a intentar.                                                                          |
-| VE-178 | El packing list ya se envió: la proforma no cambia.                                                                                                 |
-| VE-179 | ❗ No se pudo entregar a {to}: {reason}. La cotización sigue Aceptada.                                                                              |
-| VE-180 | Factura o guía                                                                                                                                      |
-| VE-181 | Factura                                                                                                                                             |
-| VE-182 | Guía                                                                                                                                                |
-| VE-183 | ¿Qué vas a guardar?                                                                                                                                 |
-| VE-184 | {kind}: envíame el PDF o el XML.                                                                                                                    |
-| VE-185 | Ese archivo no sirve: envía un PDF o un XML de hasta 10 MB.                                                                                         |
-| VE-186 | {name}, guardado en Drive: {link}                                                                                                                   |
-| VE-187 | Ahora no pude guardarlo. Envíalo otra vez en unos minutos.                                                                                          |
-| VE-188 | No guardé el archivo: esta venta ya no admite archivos aquí. Si ya tiene embarque, súbelo en el embarque.                                           |
-| VE-099 | {number} tiene además otras compras abiertas ({n}). Pide a quien compra que las revise.                                                             |
-| VE-100 | Pagado {total} completo. Aún no pude guardar {file} en Drive; lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}                                 |
-| VE-101 | Nueva cotización                                                                                                                                    |
-| VE-102 | Mis cotizaciones                                                                                                                                    |
-| VE-103 | Cotizaciones                                                                                                                                        |
-| VE-104 | Por cobrar ({n})                                                                                                                                    |
-| VE-105 | Catálogo                                                                                                                                            |
-| VE-106 | Salir                                                                                                                                               |
-| VE-107 | {n} abiertas                                                                                                                                        |
-| VE-108 | ⚠️ {number}: no se pudo entregar a {to}. Las otras direcciones del cliente no fallaron, así que sigue Enviada. Revisa el correo en su ficha.        |
-| VE-109 | Cotizaciones a clientes y cobros                                                                                                                    |
-| VE-110 | Es este                                                                                                                                             |
-| VE-111 | Otro cliente                                                                                                                                        |
-| VE-112 | Pedir a proveedor                                                                                                                                   |
-| VE-113 | Poner precios ya                                                                                                                                    |
-| VE-114 | Salir (borrador)                                                                                                                                    |
-| VE-115 | Crear producto                                                                                                                                      |
-| VE-116 | Buscar parecido                                                                                                                                     |
-| VE-117 | Quitar línea                                                                                                                                        |
-| VE-118 | Otra                                                                                                                                                |
-| VE-119 | Ninguno                                                                                                                                             |
-| VE-120 | Revisar borrador                                                                                                                                    |
-| VE-121 | Ver correo                                                                                                                                          |
-| VE-122 | No es una solicitud                                                                                                                                 |
-| VE-123 | Usar sugerido                                                                                                                                       |
-| VE-124 | Cambiar % o T.C.                                                                                                                                    |
-| VE-125 | Escribir precios                                                                                                                                    |
-| VE-126 | Cambiar %                                                                                                                                           |
-| VE-127 | Escribir T.C.                                                                                                                                       |
-| VE-128 | Escribir precio                                                                                                                                     |
-| VE-129 | Usar estas                                                                                                                                          |
-| VE-130 | Cambiar texto                                                                                                                                       |
-| VE-131 | Enviar                                                                                                                                              |
-| VE-132 | Editar                                                                                                                                              |
-| VE-133 | Ver PDF                                                                                                                                             |
-| VE-134 | Precios                                                                                                                                             |
-| VE-135 | Cantidades                                                                                                                                          |
-| VE-136 | Condiciones de pago                                                                                                                                 |
-| VE-137 | Validez                                                                                                                                             |
-| VE-138 | Idioma del PDF                                                                                                                                      |
-| VE-139 | Volver                                                                                                                                              |
-| VE-140 | Español                                                                                                                                             |
-| VE-141 | Inglés                                                                                                                                              |
-| VE-142 | Enviar así                                                                                                                                          |
-| VE-143 | Cancelar                                                                                                                                            |
-| VE-144 | Aceptó y pagó                                                                                                                                       |
-| VE-145 | Aceptó, sin pago                                                                                                                                    |
-| VE-146 | Otra cosa                                                                                                                                           |
-| VE-147 | Nueva versión                                                                                                                                       |
-| VE-148 | Responder                                                                                                                                           |
-| VE-149 | Listo                                                                                                                                               |
-| VE-150 | Ver hilo                                                                                                                                            |
-| VE-151 | Ver comprobante                                                                                                                                     |
-| VE-152 | Corregir                                                                                                                                            |
-| VE-153 | Copiar para otro                                                                                                                                    |
-| VE-154 | Registrar pago                                                                                                                                      |
-| VE-155 | Anular                                                                                                                                              |
-| VE-156 | Dejar vencida                                                                                                                                       |
-| VE-157 | la habitual                                                                                                                                         |
-| VE-158 | Efectivo                                                                                                                                            |
-| VE-159 | Confirmar                                                                                                                                           |
-| VE-160 | Cambiar fecha                                                                                                                                       |
-| VE-161 | Cambiar                                                                                                                                             |
-| VE-162 | Repartir                                                                                                                                            |
-| VE-163 | Queda a favor                                                                                                                                       |
-| VE-164 | Corregir monto                                                                                                                                      |
-| VE-165 | Sigue debiendo                                                                                                                                      |
-| VE-166 | Cerrar con nota                                                                                                                                     |
-| VE-167 | Recordar cliente                                                                                                                                    |
-| VE-168 | Solo anular                                                                                                                                         |
-| VE-169 | Devolución                                                                                                                                          |
-| VE-170 | Otro                                                                                                                                                |
-| VE-171 | Anular {supplier}                                                                                                                                   |
-| VE-172 | Dejarlas                                                                                                                                            |
-| VE-173 | Corregir correo                                                                                                                                     |
-| VE-174 | Ver tarjeta                                                                                                                                         |
-| VE-175 | Más tarde                                                                                                                                           |
-| VE-176 | Ver                                                                                                                                                 |
-| VE-177 | Más                                                                                                                                                 |
-| VE-201 | [{number}] Cotización · {customer}                                                                                                                  |
-| VE-202 | Estimado(a) {contact}: adjuntamos nuestra cotización {number}. Condiciones de pago: {terms}. Válida hasta el {valid_until}.                         |
-| VE-203 | Estimado(a) {contact}: adjuntamos la versión {version} de nuestra cotización {number}. Condiciones de pago: {terms}. Válida hasta el {valid_until}. |
-| VE-204 | {sender}                                                                                                                                            |
-| VE-205 | Estimado(a) {contact}: le recordamos el saldo de {owed} de la cotización {number}. Saludos cordiales.                                               |
-| VE-301 | Transferencia de {customer} · {numbers}                                                                                                             |
-| VE-302 | Efectivo de {customer} · {numbers}                                                                                                                  |
-| VE-303 | 50 % adelanto, 50 % antes del embarque                                                                                                              |
-| VE-304 | {code} · {date} · {concept} · Ingresos Soles {amount}                                                                                               |
-| VE-305 | {code} · {date} · {concept} · Ingresos Dólares {amount}                                                                                             |
-| VE-306 | {amount} a {number}                                                                                                                                 |
-| VE-401 | 1 borrador ({people}).                                                                                                                              |
-| VE-402 | {n} borradores ({people}).                                                                                                                          |
-| VE-403 | {numbers} venció sin respuesta.                                                                                                                     |
-| VE-404 | {numbers} vencieron sin respuesta.                                                                                                                  |
-| VE-405 | Por cobrar: {items}.                                                                                                                                |
-| VE-406 | Ayer: {sent} enviadas, {accepted} aceptadas, {paid} pagos.                                                                                          |
-| VE-407 | 1 borrador.                                                                                                                                         |
-| VE-408 | {n} borradores.                                                                                                                                     |
-| VE-501 | Borrador                                                                                                                                            |
-| VE-502 | Enviada                                                                                                                                             |
-| VE-503 | Aceptada                                                                                                                                            |
-| VE-505 | Vencida                                                                                                                                             |
-| VE-506 | Anulada                                                                                                                                             |
-| VE-507 | Pendiente                                                                                                                                           |
-| VE-508 | Parcial                                                                                                                                             |
-| VE-509 | Pagado                                                                                                                                              |
-| VE-510 | Cerrada con nota                                                                                                                                    |
-| VE-512 | la dirección no existe                                                                                                                              |
-| VE-513 | el servidor del cliente lo rechazó                                                                                                                  |
-| VE-514 | devolución al cliente                                                                                                                               |
-| VE-515 | queda a favor del cliente                                                                                                                           |
-| VE-516 | aceptó y pagó {amount}                                                                                                                              |
-| VE-517 | aceptó, sin pago                                                                                                                                    |
-| VE-518 | otra cosa                                                                                                                                           |
-| VE-519 | {owed} de {customer} ({number})                                                                                                                     |
-| VE-520 | {customer} · {state}                                                                                                                                |
-| VE-521 | vence {date}                                                                                                                                        |
-| VE-522 | {customer} · faltan {owed}                                                                                                                          |
-| VE-523 | {name}, guardado en Drive.                                                                                                                          |
-| VE-524 | enviado desde Gmail directamente                                                                                                                    |
-| VE-525 | un Excel                                                                                                                                            |
-| VE-526 | este archivo                                                                                                                                        |
-| VE-527 | {customer} escribió en el hilo: "{snippet}"\n⚠ No pude verificar que venga de su dirección. Revísalo en Gmail antes de aceptar o registrar un pago. |
-| VE-530 | Prefijo de número                                                                                                                                   |
-| VE-531 | Días de validez                                                                                                                                     |
-| VE-532 | Margen sugerido                                                                                                                                     |
-| VE-533 | Cuenta habitual                                                                                                                                     |
-| VE-534 | El prefijo son de 1 a 8 letras o números.                                                                                                           |
-| VE-535 | La validez va de 1 a 90 días.                                                                                                                       |
-| VE-536 | El margen va de 0 a 1000 %.                                                                                                                         |
-| VE-537 | y {n} más                                                                                                                                           |
+| Id     | Text                                                                                                                                                                          |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VE-001 | Hola {name}. ¿Qué hacemos?                                                                                                                                                    |
+| VE-002 | ¿Para qué cliente? Escribe parte del nombre.                                                                                                                                  |
+| VE-003 | {customer} ({country})\nMoneda {currency} · {terms}                                                                                                                           |
+| VE-004 | Encontré estos con "{text}". ¿Cuál es?                                                                                                                                        |
+| VE-005 | No tengo clientes con "{text}". Escribe otra parte del nombre, o créalo en Catálogo.                                                                                          |
+| VE-006 | Productos y cantidades, uno por línea.                                                                                                                                        |
+| VE-007 | {lines}\nAún sin precio. Borrador guardado.                                                                                                                                   |
+| VE-008 | No entendí "{line}". Escribe cantidad y producto, por ejemplo: 100 gaseosa 500 ml.                                                                                            |
+| VE-009 | No tengo "{text}". ¿Lo creo?                                                                                                                                                  |
+| VE-010 | Nombre completo:                                                                                                                                                              |
+| VE-011 | Categoría:                                                                                                                                                                    |
+| VE-012 | Creado. Sin precio de compra aún: lo pedimos a proveedores o lo escribes al poner precios.                                                                                    |
+| VE-013 | Parecidos a "{text}":                                                                                                                                                         |
+| VE-014 | {contact} ({customer}) pidió cotización por correo. Leí {n} líneas:\n{lines}                                                                                                  |
+| VE-015 | {number} se está enviando. Te aviso cuando salga o si falla.                                                                                                                  |
+| VE-016 | Hilo en Gmail: {link}                                                                                                                                                         |
+| VE-017 | Listo, no abro cotización.                                                                                                                                                    |
+| VE-018 | Costo {cost} ({suppliers}, sin IGV). Sugerido con margen {margin} % y T.C. {rate} (SUNAT venta, solo referencia):\n{prices}                                                   |
+| VE-019 | {customer} · soles. Costo {cost}. Sugerido con margen {margin} %:\n{prices}                                                                                                   |
+| VE-020 | Hoy no tengo el tipo de cambio de SUNAT. Escribe el T.C. que usas, o escribe los precios.                                                                                     |
+| VE-021 | Escribe el margen en % y, si quieres, el T.C. (por ejemplo: 10 3.50).                                                                                                         |
+| VE-022 | Escribe el margen en %.                                                                                                                                                       |
+| VE-023 | Escribe el precio de cada producto, uno por línea (por ejemplo: gaseosa a 1.50).                                                                                              |
+| VE-024 | Venta {total} · Costo {cost}\nMargen {margin} % al T.C. {rate} (solo interno)                                                                                                 |
+| VE-025 | Venta {total} · Costo {cost}\nMargen {margin} % (solo interno)                                                                                                                |
+| VE-026 | Venta {total}. Sin costo de compra para comparar.                                                                                                                             |
+| VE-027 | Falta el precio de {product}. No envío con líneas sin precio.                                                                                                                 |
+| VE-028 | ¿Precio de {product} ({currency})?                                                                                                                                            |
+| VE-029 | Condiciones: {terms}.                                                                                                                                                         |
+| VE-030 | Escribe las condiciones de pago para esta cotización.                                                                                                                         |
+| VE-031 | Borrador listo para enviar: {total}.                                                                                                                                          |
+| VE-032 | {customer} · {total}\n{terms} · válida hasta {valid_until}\n{pdf}                                                                                                             |
+| VE-033 | ¿Qué cambio?                                                                                                                                                                  |
+| VE-034 | ¿Cuántos días de validez? (ahora {days})                                                                                                                                      |
+| VE-035 | ¿En qué idioma el PDF?                                                                                                                                                        |
+| VE-036 | Escribe los productos y cantidades de nuevo, uno por línea.                                                                                                                   |
+| VE-037 | Enviada a {to}, en su hilo "{subject}", desde {from}, firmada por {sender}. Ya no se puede editar.                                                                            |
+| VE-038 | Enviada a {to} en un hilo nuevo "{subject}", desde {from}, firmada por {sender}. Ya no se puede editar.                                                                       |
+| VE-039 | {customer} no tiene correo en su ficha. Agrégalo en Catálogo y vuelve a enviar.                                                                                               |
+| VE-040 | El archivo cambió en Drive. Ahora dice:\n{lines}\nTotal {total}                                                                                                               |
+| VE-041 | No pude preparar o enviar el correo ahora. Sigue en Borrador; inténtalo en un rato.                                                                                           |
+| VE-042 | Enviada en el mismo hilo como {file}. La v{prev} queda como historial.                                                                                                        |
+| VE-043 | PDF: {link}                                                                                                                                                                   |
+| VE-044 | {customer} respondió: "{snippet}"{files}                                                                                                                                      |
+| VE-045 | {customer} respondió: "{snippet}"\n⚠ Venció el {valid_until}. Se responde con una nueva versión, con precios de hoy.                                                          |
+| VE-046 | Lo dejo en el hilo sin cambiar nada.                                                                                                                                          |
+| VE-047 | Aceptada. No respondo nada; si quieres contestar, hazlo desde Gmail en su hilo.                                                                                               |
+| VE-048 | {who} ya lo registró a las {time}: {what}.                                                                                                                                    |
+| VE-049 | Copié la v{prev} como borrador. ¿Qué cambio?                                                                                                                                  |
+| VE-050 | Copié la v{prev} como borrador, válida {days} días desde que se envíe. Revisa los precios.                                                                                    |
+| VE-051 | {customer} · {state}{valid}\nTotal {total} · {pay}\nv{version} · {creator}                                                                                                    |
+| VE-052 | Cotizaciones:                                                                                                                                                                 |
+| VE-053 | Venció sin respuesta (válida hasta {valid_until}). {customer} · {total}                                                                                                       |
+| VE-054 | ¿Cuánto llegó ({currency})?                                                                                                                                                   |
+| VE-055 | ¿A qué cuenta llegó?                                                                                                                                                          |
+| VE-056 | ¿Cuánto llegó a {account} ({account_currency})?                                                                                                                               |
+| VE-057 | Envíame la evidencia del pago (foto o PDF).                                                                                                                                   |
+| VE-058 | Envíame la evidencia: foto del recibo firmado.                                                                                                                                |
+| VE-059 | {amount} · {date} · {account} · evidencia: {file}                                                                                                                             |
+| VE-060 | Escribe la fecha (dd/mm).                                                                                                                                                     |
+| VE-061 | Pagado {paid} de {total} · faltan {owed}. Guardado {file}.\nFila en Gastos › {tab}:\n{row}                                                                                    |
+| VE-062 | Pagado {total} completo. Guardado {file}.\nFila en Gastos › {tab}:\n{row}                                                                                                     |
+| VE-063 | Es más de lo que debe {number} ({owed}).                                                                                                                                      |
+| VE-064 | {customer} también debe {other} ({other_owed}). ¿Cuánto es para {number}?                                                                                                     |
+| VE-065 | {customer}: {split}. Suma {sum} ✓. Evidencia en los {n} 2_Pagos; una fila en Gastos con los {n} números.                                                                      |
+| VE-066 | La suma da {sum}, no {amount}. Escribe de nuevo cuánto es para {number}.                                                                                                      |
+| VE-067 | Pagado {total} completo; quedan {extra} a favor del cliente en {number}.\nFila en Gastos › {tab}:\n{row}                                                                      |
+| VE-068 | ¿Cuál es el comprobante?                                                                                                                                                      |
+| VE-069 | Escribe la nota.                                                                                                                                                              |
+| VE-070 | Cerrada con nota: faltaron {gap}, "{note}". No toco Gastos.                                                                                                                   |
+| VE-071 | Por cobrar:                                                                                                                                                                   |
+| VE-072 | No hay nada por cobrar.                                                                                                                                                       |
+| VE-073 | {customer} · {total}\nPagado {paid} · faltan {owed}                                                                                                                           |
+| VE-074 | Dejé un borrador de recordatorio en su hilo de Gmail: {link}                                                                                                                  |
+| VE-075 | Corrijo el pago de {amount} del {date}. ¿Cuánto llegó ({currency})?                                                                                                           |
+| VE-076 | Pago corregido. La fila de Gastos ahora dice:\n{row}                                                                                                                          |
+| VE-077 | Corregí el pago, pero no encontré su fila en Gastos para cambiarla. Revísala a mano:\n{row}                                                                                   |
+| VE-078 | No puedo usar {kind} como evidencia. Envíame una foto o un PDF.                                                                                                               |
+| VE-079 | Comprobante: {link}                                                                                                                                                           |
+| VE-080 | ¿Anulo el borrador? El número {number} queda cerrado.                                                                                                                         |
+| VE-081 | ¿Anulo {number} ({customer}, enviada)? No escribo al cliente.                                                                                                                 |
+| VE-082 | {customer} ya pagó {paid}. ¿Qué se hace con ese dinero?                                                                                                                       |
+| VE-083 | Anulada. Pagado {paid} · nota: {note}.                                                                                                                                        |
+| VE-084 | Anulada.                                                                                                                                                                      |
+| VE-085 | Compras abiertas de {number} que puedes anular: {n}. ¿Anulo alguna? Algunas cosas pueden estar ya compradas.                                                                  |
+| VE-086 | ❗ No se pudo entregar a {to}: {reason}. La cotización sigue en Borrador.                                                                                                     |
+| VE-087 | Escribe el correo correcto de {customer}.                                                                                                                                     |
+| VE-088 | {who} envió {number} a {customer}: {total}.                                                                                                                                   |
+| VE-089 | {who} registró un pago de {customer}: {amount} en {account}.                                                                                                                  |
+| VE-090 | El archivo se editó a mano. Tomé lo que dice:\n{lines}\nTotal {total}\nHaz tu cambio otra vez.                                                                                |
+| VE-091 | La proforma admite hasta {n} líneas. Quita algunas.                                                                                                                           |
+| VE-092 | No pude abrir la cotización ahora. Inténtalo en un rato.                                                                                                                      |
+| VE-093 | El archivo se editó a mano y no puedo leerlo. Corrígelo o deshaz el cambio, y haz tu cambio otra vez.                                                                         |
+| VE-094 | Creé {number} para {customer}, copiada de {source}.                                                                                                                           |
+| VE-095 | Pago registrado: {paid} de {total} · faltan {owed}. Aún no pude guardar {file} en Drive; lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}                                |
+| VE-096 | Pagado {total} completo; {extra} a favor en {number}. Aún no pude guardar {file} en Drive; lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}                              |
+| VE-097 | {number} tiene compras abiertas ({n}). Pide a quien compra que las revise.                                                                                                    |
+| VE-098 | Aún no pude guardar {file} de la respuesta en Drive; lo vuelvo a intentar.                                                                                                    |
+| VE-178 | El packing list ya se envió: la proforma no cambia.                                                                                                                           |
+| VE-179 | ❗ No se pudo entregar a {to}: {reason}. La cotización sigue Aceptada.                                                                                                        |
+| VE-180 | Factura o guía                                                                                                                                                                |
+| VE-181 | Factura                                                                                                                                                                       |
+| VE-182 | Guía                                                                                                                                                                          |
+| VE-183 | ¿Qué vas a guardar?                                                                                                                                                           |
+| VE-184 | {kind}: envíame el PDF o el XML.                                                                                                                                              |
+| VE-185 | Ese archivo no sirve: envía un PDF o un XML de hasta 10 MB.                                                                                                                   |
+| VE-186 | {name}, guardado en Drive: {link}                                                                                                                                             |
+| VE-187 | Ahora no pude guardarlo. Envíalo otra vez en unos minutos.                                                                                                                    |
+| VE-188 | No guardé el archivo: esta venta ya no admite archivos aquí. Si ya tiene embarque, súbelo en el embarque.                                                                     |
+| VE-099 | {number} tiene además otras compras abiertas ({n}). Pide a quien compra que las revise.                                                                                       |
+| VE-100 | Pagado {total} completo. Aún no pude guardar {file} en Drive; lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}                                                           |
+| VE-101 | Nueva cotización                                                                                                                                                              |
+| VE-102 | Mis cotizaciones                                                                                                                                                              |
+| VE-103 | Cotizaciones                                                                                                                                                                  |
+| VE-104 | Por cobrar ({n})                                                                                                                                                              |
+| VE-105 | Catálogo                                                                                                                                                                      |
+| VE-106 | Salir                                                                                                                                                                         |
+| VE-107 | {n} abiertas                                                                                                                                                                  |
+| VE-108 | ⚠️ {number}: no se pudo entregar a {to}. Las otras direcciones del cliente no fallaron, así que sigue Enviada. Revisa el correo en su ficha.                                  |
+| VE-109 | Cotizaciones a clientes y cobros                                                                                                                                              |
+| VE-110 | Es este                                                                                                                                                                       |
+| VE-111 | Otro cliente                                                                                                                                                                  |
+| VE-112 | Pedir a proveedor                                                                                                                                                             |
+| VE-113 | Poner precios ya                                                                                                                                                              |
+| VE-114 | Salir (borrador)                                                                                                                                                              |
+| VE-115 | Crear producto                                                                                                                                                                |
+| VE-116 | Buscar parecido                                                                                                                                                               |
+| VE-117 | Quitar línea                                                                                                                                                                  |
+| VE-118 | Otra                                                                                                                                                                          |
+| VE-119 | Ninguno                                                                                                                                                                       |
+| VE-120 | Revisar borrador                                                                                                                                                              |
+| VE-121 | Ver correo                                                                                                                                                                    |
+| VE-122 | No es una solicitud                                                                                                                                                           |
+| VE-123 | Usar sugerido                                                                                                                                                                 |
+| VE-124 | Cambiar % o T.C.                                                                                                                                                              |
+| VE-125 | Escribir precios                                                                                                                                                              |
+| VE-126 | Cambiar %                                                                                                                                                                     |
+| VE-127 | Escribir T.C.                                                                                                                                                                 |
+| VE-128 | Escribir precio                                                                                                                                                               |
+| VE-129 | Usar estas                                                                                                                                                                    |
+| VE-130 | Cambiar texto                                                                                                                                                                 |
+| VE-131 | Enviar                                                                                                                                                                        |
+| VE-132 | Editar                                                                                                                                                                        |
+| VE-133 | Ver PDF                                                                                                                                                                       |
+| VE-134 | Precios                                                                                                                                                                       |
+| VE-135 | Cantidades                                                                                                                                                                    |
+| VE-136 | Condiciones de pago                                                                                                                                                           |
+| VE-137 | Validez                                                                                                                                                                       |
+| VE-138 | Idioma del PDF                                                                                                                                                                |
+| VE-139 | Volver                                                                                                                                                                        |
+| VE-140 | Español                                                                                                                                                                       |
+| VE-141 | Inglés                                                                                                                                                                        |
+| VE-142 | Enviar así                                                                                                                                                                    |
+| VE-143 | Cancelar                                                                                                                                                                      |
+| VE-144 | Aceptó y pagó                                                                                                                                                                 |
+| VE-145 | Aceptó, sin pago                                                                                                                                                              |
+| VE-146 | Otra cosa                                                                                                                                                                     |
+| VE-147 | Nueva versión                                                                                                                                                                 |
+| VE-148 | Responder                                                                                                                                                                     |
+| VE-149 | Listo                                                                                                                                                                         |
+| VE-150 | Ver hilo                                                                                                                                                                      |
+| VE-151 | Ver comprobante                                                                                                                                                               |
+| VE-152 | Corregir                                                                                                                                                                      |
+| VE-153 | Copiar para otro                                                                                                                                                              |
+| VE-154 | Registrar pago                                                                                                                                                                |
+| VE-155 | Anular                                                                                                                                                                        |
+| VE-156 | Dejar vencida                                                                                                                                                                 |
+| VE-157 | la habitual                                                                                                                                                                   |
+| VE-158 | Efectivo                                                                                                                                                                      |
+| VE-159 | Confirmar                                                                                                                                                                     |
+| VE-160 | Cambiar fecha                                                                                                                                                                 |
+| VE-161 | Cambiar                                                                                                                                                                       |
+| VE-162 | Repartir                                                                                                                                                                      |
+| VE-163 | Queda a favor                                                                                                                                                                 |
+| VE-164 | Corregir monto                                                                                                                                                                |
+| VE-165 | Sigue debiendo                                                                                                                                                                |
+| VE-166 | Cerrar con nota                                                                                                                                                               |
+| VE-167 | Recordar cliente                                                                                                                                                              |
+| VE-168 | Solo anular                                                                                                                                                                   |
+| VE-169 | Devolución                                                                                                                                                                    |
+| VE-170 | Otro                                                                                                                                                                          |
+| VE-171 | Anular {supplier}                                                                                                                                                             |
+| VE-172 | Dejarlas                                                                                                                                                                      |
+| VE-173 | Corregir correo                                                                                                                                                               |
+| VE-174 | Ver tarjeta                                                                                                                                                                   |
+| VE-175 | Más tarde                                                                                                                                                                     |
+| VE-176 | Ver                                                                                                                                                                           |
+| VE-177 | Más                                                                                                                                                                           |
+| VE-201 | [{number}] Cotización · {customer}                                                                                                                                            |
+| VE-202 | Estimado(a) {contact}: adjuntamos nuestra cotización {number}. Condiciones de pago: {terms}. Válida hasta el {valid_until}.                                                   |
+| VE-203 | Estimado(a) {contact}: adjuntamos la versión {version} de nuestra cotización {number}. Condiciones de pago: {terms}. Válida hasta el {valid_until}.                           |
+| VE-204 | {sender}                                                                                                                                                                      |
+| VE-205 | Estimado(a) {contact}: le recordamos el saldo de {owed} de la cotización {number}. Saludos cordiales.                                                                         |
+| VE-301 | Transferencia de {customer} · {numbers}                                                                                                                                       |
+| VE-302 | Efectivo de {customer} · {numbers}                                                                                                                                            |
+| VE-303 | 50 % adelanto, 50 % antes del embarque                                                                                                                                        |
+| VE-304 | {code} · {date} · {concept} · Ingresos Soles {amount}                                                                                                                         |
+| VE-305 | {code} · {date} · {concept} · Ingresos Dólares {amount}                                                                                                                       |
+| VE-306 | {amount} a {number}                                                                                                                                                           |
+| VE-401 | 1 borrador ({people}).                                                                                                                                                        |
+| VE-402 | {n} borradores ({people}).                                                                                                                                                    |
+| VE-403 | {numbers} venció sin respuesta.                                                                                                                                               |
+| VE-404 | {numbers} vencieron sin respuesta.                                                                                                                                            |
+| VE-405 | Por cobrar: {items}.                                                                                                                                                          |
+| VE-406 | Ayer: {sent} enviadas, {accepted} aceptadas, {paid} pagos.                                                                                                                    |
+| VE-407 | 1 borrador.                                                                                                                                                                   |
+| VE-408 | {n} borradores.                                                                                                                                                               |
+| VE-501 | Borrador                                                                                                                                                                      |
+| VE-502 | Enviada                                                                                                                                                                       |
+| VE-503 | Aceptada                                                                                                                                                                      |
+| VE-505 | Vencida                                                                                                                                                                       |
+| VE-506 | Anulada                                                                                                                                                                       |
+| VE-507 | Pendiente                                                                                                                                                                     |
+| VE-508 | Parcial                                                                                                                                                                       |
+| VE-509 | Pagado                                                                                                                                                                        |
+| VE-510 | Cerrada con nota                                                                                                                                                              |
+| VE-512 | la dirección no existe                                                                                                                                                        |
+| VE-513 | el servidor del cliente lo rechazó                                                                                                                                            |
+| VE-514 | devolución al cliente                                                                                                                                                         |
+| VE-515 | queda a favor del cliente                                                                                                                                                     |
+| VE-516 | aceptó y pagó {amount}                                                                                                                                                        |
+| VE-517 | aceptó, sin pago                                                                                                                                                              |
+| VE-518 | otra cosa                                                                                                                                                                     |
+| VE-519 | {owed} de {customer} ({number})                                                                                                                                               |
+| VE-520 | {customer} · {state}                                                                                                                                                          |
+| VE-521 | vence {date}                                                                                                                                                                  |
+| VE-522 | {customer} · faltan {owed}                                                                                                                                                    |
+| VE-523 | {name}, guardado en Drive.                                                                                                                                                    |
+| VE-524 | enviado desde Gmail directamente                                                                                                                                              |
+| VE-525 | un Excel                                                                                                                                                                      |
+| VE-526 | este archivo                                                                                                                                                                  |
+| VE-527 | {customer} escribió en el hilo: "{snippet}"\n⚠ No pude verificar que venga de su dirección. No se puede aceptar desde aquí: pídele que escriba desde su dirección registrada. |
+| VE-530 | Prefijo de número                                                                                                                                                             |
+| VE-531 | Días de validez                                                                                                                                                               |
+| VE-532 | Margen sugerido                                                                                                                                                               |
+| VE-533 | Cuenta habitual                                                                                                                                                               |
+| VE-534 | El prefijo son de 1 a 8 letras o números.                                                                                                                                     |
+| VE-535 | La validez va de 1 a 90 días.                                                                                                                                                 |
+| VE-536 | El margen va de 0 a 1000 %.                                                                                                                                                   |
+| VE-537 | y {n} más                                                                                                                                                                     |
 
 Values. VE-014 and VE-201 to VE-205: `{contact}` is the name of the customer's contact who wrote, else the customer's
 short name. VE-018 `{prices}` is `Gaseosa A 1.00 · Gaseosa B 2.00 USD`. VE-051 `{valid}` is ` · vence {date}` while
@@ -938,4 +938,4 @@ CP-522 or the typed note. CP-079 `{text}` is the mail it will send (CP-209 or CP
 | E-D661 | 2026-12-08, owner: SUNAT never blocks a workflow. A "Buscar en SUNAT" that fails (CP-077, CP-078, or CP-216 where no Perunio key is stored, E-D660) offers "Ya la tengo" to send the file by hand.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | E-D662 | 2026-12-08, owner: a sale without a shipment takes our own invoice and guide by hand (R-Q79). Filed as a shipment files them (one kernel function for both). No table and no setting: Drive holds the file and the audit log says who sent it. Only PDF and XML, and no comparison with the proforma. A shipment opened later lists these files in "Archivos" (the invoice as "other": it is not read, so nothing treats it as an issued invoice). Follow-up: its invoice and guide steps do not tick from them (the invoice is not read), so the check still asks for the file, the forwarder mail does not attach the invoice, and the loading-day reminder still asks for the guide.                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | E-D692 | 2026-12-09. The sender is in copy of every quotation mail, so a colleague answering that copy is common. A message in a quotation's thread from an address in Personas is not the customer's reply (R-Q37 to R-Q39): no VE-044, no reply to answer, no file kept; it is recorded as a `gmail_sent` event with no text, as purchases does (E-D373). A sender who is also on a customer's card is the customer. The Personas address is therefore also used to tell staff from customer, not only as the copy address (R-A22, AD-036; the text there is not changed). An address changed or removed from Personas stops counting as staff.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| E-D693 | 2026-12-09, audit. A reply in a quotation's thread from a sender the mailbox could not verify (R-Q24: DMARC pass, or DKIM pass) is kept, saves no file to Drive, and goes as VE-527 with only "Otra cosa" (and "Nueva versión" when the quotation lapsed): no "Aceptó y pagó" or "Aceptó, sin pago". Open for the owner: a genuine customer whose domain never verifies cannot reach "Aceptada" from the chat; the options are a step "Lo revisé, es suyo" that then shows the normal buttons, or the buttons beside the warning. Until decided, sales stays off. Not yet done: the event stores no verified flag, so a hand-made press of the old buttons still works.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| E-D693 | 2026-12-09, audit; decided 2026-12-09 without the owner (safe default). A reply in a quotation's thread is trusted only from a sender the mailbox verified (R-Q24: DMARC pass, or DKIM pass) whose address is on the customer's card. Any other is kept, saves no file to Drive, is stored with `sales_events.verified = false` and goes as VE-527 with only "Otra cosa" (and "Nueva versión" when the quotation lapsed). Refuse and ask the customer to verify: there is no "Lo revisé" step and no acceptance beside the warning. A hand-made press of "racc" or "rpay" on a not-trusted event shows the card and answers nothing. Migration 0055; rows before it count as not trusted.                                                                                                                                                                                                                                                                                                                                                                                                                              |

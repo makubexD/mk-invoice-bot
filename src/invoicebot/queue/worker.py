@@ -20,6 +20,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import JOB_LEASE_S
+from invoicebot.logging import error_where
 from invoicebot.queue.jobs import Job, OnDead, claim, complete, fail
 from invoicebot.queue.retry import describe_error
 from invoicebot.states import StateMoved
@@ -117,7 +118,14 @@ class Worker:
                 },
             )
         except Exception as exc:
-            logger.warning("worker %s: job %d (%s) raised", self._worker_id, job.id, job.step, exc_info=True)
+            logger.warning(
+                "worker %s: job %d (%s) raised %s at %s",
+                self._worker_id,
+                job.id,
+                job.step,
+                type(exc).__name__,
+                error_where(exc),
+            )
             await self._record_failure(job, describe_error(exc))
             return
         async with self._pool.connection() as conn:

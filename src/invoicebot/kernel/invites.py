@@ -33,8 +33,9 @@ from invoicebot.store.whatsapp_ids import Binding, bind
 _TELEGRAM: ChannelName = "telegram"
 _WHATSAPP: ChannelName = "whatsapp"
 _ADMIN_MODULE = "admin"
-_INVITE_USED = "invite_used"
-_WHATSAPP_LINKED = "whatsapp_linked"
+#: The audit actions of the ``admin`` module written here; Ajustes → Historial names them (R-A40).
+INVITE_USED = "invite_used"
+WHATSAPP_LINKED = "whatsapp_linked"
 _CREATOR_NOTICE = "AD-017"
 _LINKED_NOTICE = "AD-096"
 _REFUSAL = "K-003"
@@ -191,7 +192,7 @@ async def _link(
     arrival = _Arrival(_WHATSAPP, start.external_id, start.received_at)
     await _store_start(conn, arrival, person.profile_id)
     detail = {"created_by": link.created_by}
-    entry = store.AuditEntry(person.profile_id, _ADMIN_MODULE, _WHATSAPP_LINKED, person.profile_id, detail)
+    entry = store.AuditEntry(person.profile_id, _ADMIN_MODULE, WHATSAPP_LINKED, person.profile_id, detail)
     await store.audit(conn, now, entry)
     granted = await store.granted_areas(conn, person.profile_id, now)
     areas = areas_for(roles.of(person.profile_id), granted)
@@ -237,7 +238,7 @@ async def _admit(
         await bind(conn, Binding(arrival.user_id, person.profile_id))
     await _store_start(conn, arrival, person.profile_id)
     detail = {"areas": sorted(invite.areas)}
-    entry = store.AuditEntry(person.profile_id, _ADMIN_MODULE, _INVITE_USED, person.profile_id, detail)
+    entry = store.AuditEntry(person.profile_id, _ADMIN_MODULE, INVITE_USED, person.profile_id, detail)
     await store.audit(conn, now, entry)
     welcome = (person.display_name, invite.areas)
     await queue_welcome(conn, Addressee(arrival.channel, person.profile_id), *welcome, registry)
