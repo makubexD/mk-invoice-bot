@@ -1,4 +1,4 @@
-# mk-invoice-bot
+# mk-invoice-erp
 
 A WhatsApp and Telegram bot that reads Peruvian invoices from photos, validates them and files them ("capture"). It
 is growing into the export company's ERP (`mk-invoice-erp`). One Python process (FastAPI + asyncio) and Postgres,
