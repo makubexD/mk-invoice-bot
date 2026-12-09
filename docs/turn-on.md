@@ -271,8 +271,8 @@ person → "Dar Embarques" or "Dar Contenedor".
 the loading place, open it in `/embarques`. Afterwards "Anular embarque", then "Anular" the quotation in Ventas (files
 stay in Drive). A quotation accepted in the last 7 days is asked about too.
 
-**Know before:** mail to the forwarder and issuing guides or invoices are not available: send documents by hand and
-issue in SOL. Check the first real DAM reading by eye, and a seal made only of digits is never flagged.
+**Know before:** issuing guides or invoices is not available (R-E36, E6d): issue in SOL. Mail to the forwarder works once
+`exports.forwarder_emails` is set and the mailbox is signed in. Check the first real DAM reading by eye, and a seal made only of digits is never flagged.
 
 **Decide:** should a typed number or invoice total wait for the admin; should results show the proforma amount while a
 typed one waits?
@@ -319,7 +319,7 @@ pagar" back to zero. It cannot show the real mailbox or what a real supplier's m
 **First check:** send the company mailbox a mail from outside, then `/correo`. Only the admin sees it. Mail from
 before the module was on is not listed.
 
-**Know before:** only mail that no other module takes is listed; "Vincular" files its attachments into an expense.
+**Know before:** only mail that no other module takes is listed; "Vincular a un gasto" files its attachments into an expense.
 
 ## Optional: WhatsApp notices outside the 24-hour window
 
