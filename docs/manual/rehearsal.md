@@ -117,7 +117,7 @@ try again in a minute` and exits 1; the chat answers that there is work in progr
 ## 18. Live regression (D230)
 
 `scripts/regress_telegram.py` replays scenarios against the live bot through the owner's Telegram session (login as in
-section 16), checks every reply and writes a report. Run it from the repo on the host.
+[section 16](#16-live-checks-from-the-terminal-d216)), checks every reply and writes a report. Run it from the repo on the host.
 
 ```sh
 uv run python scripts/regress_telegram.py --reset ~/.config/invoicebot-e2e/scenarios/*.yaml
@@ -126,7 +126,7 @@ uv run python scripts/regress_telegram.py --reset ~/.config/invoicebot-e2e/scena
 - **Scenarios** are YAML files: a `name` and a list of `steps`. Each step does one thing, `send: <photo>`,
   `text: <text>` or `press: <button label>`, and may add `as_file: true` (send only, keeps the original bytes),
   `expect` and `reject` (substrings that must or must not be in the step's replies, case ignored), and `wait`/`idle`
-  in seconds (defaults 60 and 10, as in section 16). A photo path is relative to the scenario file. See
+  in seconds (defaults 60 and 10, as in [section 16](#16-live-checks-from-the-terminal-d216)). A photo path is relative to the scenario file. See
   `scripts/regress/example.yaml`.
 - **Captures (D231).** A step may add `capture: {<name>: <regex with one group>}`. When the step passes, the first
   match in its replies is kept for the rest of that scenario, and `{<name>}` in a later `text` or `press` is replaced

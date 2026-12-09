@@ -44,14 +44,15 @@ find their section.
 
 ## Manual because of SUNAT
 
-SUNAT has no public API for these, so a person does them by hand. They are marked here once; each links to the page
-that holds the procedure.
+Marked here once; each row links to the page that holds the procedure. Real SUNAT lookups themselves are a setting
+(`sunat.port: mk_sunat`), not a manual step.
 
 | Step | Why it is manual | Where |
 |---|---|---|
-| Real SUNAT lookups (`sunat.port: mk_sunat`) | The setting is off until the owner chooses it; until then lookups are a fake | [turn-on §1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module), [§22](sunat.md#22-sunat-port-r-s1-r-s4-r-s5) |
-| First padrón download and weekly refresh | SUNAT's RUC file is a 1.6 GB ZIP the operator fetches and checks disk for | [§9](sunat.md#9-refresh-the-padrón-by-hand) |
+| First padrón download, and the disk check before it | The weekly refresh is automatic; the first RUC file (1.6 GB ZIP) is fetched once by the operator | [§9](sunat.md#9-refresh-the-padrón-by-hand) |
 | Paid PDF and XML downloads (Perunio) | An API key and credits the owner buys | [§20](sunat.md#20-perunio-r-s6-r-s7-e-d018) |
-| Portals with an image captcha | The sender reads the captcha; the bot never guesses it | [capture §2](capture.md#a-portal-with-an-image-captcha-d209) |
-| Portals that ask for the buyer or serve a zipped XML | Per-portal file settings | [capture §2](capture.md#a-portal-that-asks-for-the-buyer-or-serves-a-zipped-xml-d218) |
-| A portal that changed and now fails | Set to `broken` until someone updates its file | [capture §4](capture.md#4-set-a-portal-to-broken) |
+| Turning real lookups on | The owner's choice; until then the port is a fake | [turn-on §1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module), [§22](sunat.md#22-sunat-port-r-s1-r-s4-r-s5) |
+| A supplier missing from the SUNAT list | Saved "sin verificar" until the list is refreshed | [turn-on §1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module) |
+| A document that cannot be downloaded | Sent as a photo, PDF or XML ("Ya la tengo") | [turn-on §1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module) |
+| Fetch by key through SOL | Not offered yet (E-D015) | [§20](sunat.md#20-perunio-r-s6-r-s7-e-d018) |
+| The guide and the export invoice | Issued in SOL by hand until E6d | [turn-on §8](turn-on.md#8-exports-embarques) |

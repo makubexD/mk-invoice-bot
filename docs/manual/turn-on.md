@@ -348,7 +348,7 @@ pagar" back to zero. It cannot show the real mailbox or what a real supplier's m
 ## 10. `inbox` (Correo)
 
 **Before:** the company mailbox. It is the same `mail` as for `sales`, so after step 6 the card's "Datos" already shows
-"Correo de la empresa" as "puesto"; without Ventas, choose it there (**[server]**: pin the mailbox under `google.accounts`, choose it in "Datos", then sign it in, as in [§6](capture.md#6-handle-a-gap-issue)). Linking a mail to an expense also needs `expenses`.
+"Correo de la empresa" as "puesto"; without Ventas, choose it there (**[server]**: pin the mailbox under `google.accounts`, choose it in "Datos", then sign it in, as in [§6](#6-sales-ventas)). Linking a mail to an expense also needs `expenses`.
 
 **You provide:** nothing.
 
@@ -363,7 +363,7 @@ can read it.
 
 **Owner checklist:**
 
-1. "Módulos" → "Correo sin atender" → "Datos": the company mail is "puesto". Without Ventas, first pin the mailbox, choose it in "Datos" and then sign it in, as in [§6](capture.md#6-handle-a-gap-issue) (**[server]**).
+1. "Módulos" → "Correo sin atender" → "Datos": the company mail is "puesto". Without Ventas, first pin the mailbox, choose it in "Datos" and then sign it in, as in [§6](#6-sales-ventas) (**[server]**).
 2. "Encender".
 3. From another address, mail the company mailbox an invoice.
 4. `/correo` → the mail → "Vincular a un gasto" → the expense → "Es la factura".

@@ -1,4 +1,4 @@
-"""docs/turn-on.md step 2 and the runbook's "Before real data" gate, rehearsed on invented data (R-C23).
+"""docs/manual/turn-on.md step 2 and the manual's "Before real data" gate, rehearsed on invented data (R-C23).
 
 Not here: a real phone, real Google, mail as a load source and the reload's own check of the files.
 Only ``admin`` is on in ``erp.yaml``; ``catalog`` is switched on from Admin → Módulos, on the ERP wiring

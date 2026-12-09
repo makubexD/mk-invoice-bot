@@ -288,7 +288,7 @@ Before the first run, on the server:
    `mensaje del correo: remitente sin DMARC ni DKIM` (counted in "archivos omitidos", no sender text). Review that
    list before a mail load: a legitimate supplier on a domain without DMARC or DKIM is skipped too. The free SUNAT
    invoice-validity lookup tying each invoice to its RUC is not built (it checks the invoice total, not each line's
-   price) (see `docs/security-notes.md`).
+   price) (see `[security.md](security.md)`).
    List under `service_rucs` the suppliers that bill services (saved, no products) and under `ignored_rucs` those
    whose bills are not company purchases (nothing saved) (E-D076). Check the dry run's counts against the lists.
 3. Consent to read Drive and Gmail. Follow the Google recipe of [§1](accounts.md#1-re-authorize-google-and-microsoft) with the command below; `podman unshare` is needed
@@ -601,3 +601,46 @@ The template is the owner's own Google Sheet, shared with the bot's Google accou
 
 `modules.sales.proforma_tab` names the one tab the PDF is made from. Do not put formulas inside these ranges: the bot
 overwrites them. A person may edit `lines`, `total` and `terms` by hand; the bot then takes what the file says.
+
+### Compras (`purchases`)
+
+Off until the owner turns it on: [turn-on.md](turn-on.md), step 9. The code requires `operations_folder_id`, `mail` and the Drive account; the turn-on order also
+expects `expenses` and `bank` working first (turn-on.md, step 9) (P1 to P8 of `specs/erp/mvp2b/spec.md`).
+
+### Embarques (`exports`)
+
+E6 covers the container from the confirmation to the DAM that closes it. For a booking with a mail thread the bot
+offers "Enviar"; without one it gives the text to copy and "Ya los envié" records it.
+
+**The forwarder's mail** needs the company mailbox (the same one Ventas sends from) and, in /admin, "Ajustes",
+"Embarques", "Correos de agencia". A mail from one of those addresses is linked by its thread or its booking number;
+otherwise the bot asks which operation it is. What a mail says (date, unit, files) changes nothing until someone taps.
+Before the first "Enviar", read the recipients on the screen: ⚠ marks an address the thread did not have before.
+The load notice has "Enviar" only when the supplier's contact has an email on its card.
+
+- **Enable** it by adding `exports` under `enabled`, with `sales` also on and `operations_folder_id` set. Without
+  either, `exports` stays off and the other modules start. Check the file, restart and publish the Menú (steps 1
+  and 2 above). Its settings are changed in /admin.
+- **Area `contenedor`** is for a customer's representative: they may only confirm that customer's container. Add the
+  person in /admin with that area, then link them with "Quién confirma" on the question about the container. Staff
+  who run the operation hold `embarques`.
+- **Anexo codes:** a loading branch needs one of the company's `company_anexos` (see Catalog) to be the origin of a
+  guide. Without it the guide step stays blocked until the code is saved on the branch.
+
+Rollback: before going back to an image without this module, remove the area `contenedor` from whoever has it
+("Permisos"); the older image has no title for it and fails on that person's screens.
+
+The guide check never marks a digits-only seal as different: read it yourself on the PDF.
+
+Before the first packing list (P4), once:
+
+1. In /admin, "Mensajes", fill EM-301 (letterhead, at most 4 lines) and EM-304 (seller, at most 6). Until
+   EM-304 is filled the bot makes the Sheet and answers EM-083 for the seller's cell, with no PDF.
+2. In /admin, "Ajustes", "Embarques", send the logo, header art and signature: PNG or JPEG, at most 3 MB and
+   4000 pixels a side. Send one with a transparent background as a file, not as a photo.
+3. The Carlito and Liberation fonts must be installed where the bot runs; the container image has them.
+
+The list's Sheet and PDF are in the quotation's `4_Documentos`. A change typed in the Sheet is printed by
+"Nuevo PDF". "Corregir" and a new ticket rewrite only the lines and the gross total.
+
+After "Ya los envié" the proforma takes no new version. A closed operation only takes files.

@@ -62,7 +62,7 @@ folder).
    [turn-on.md, "1. Real SUNAT lookups"](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module). The server keeper checks
    the free disk space and refreshes the SUNAT list ([§9](sunat.md#9-refresh-the-padrón-by-hand)); then you press `/admin` → "SUNAT" → "Encender" (your
    decision of 2026-12-08). Do not press it before those checks are done
-   ([live-run.md, "/admin: Módulos y Datos, SUNAT"](live-run.md#admin-módulos-y-datos-sunat), last steps). turn-on.md [§1](accounts.md#1-re-authorize-google-and-microsoft)
+   ([live-run.md, "/admin: Módulos y Datos, SUNAT"](live-run.md#admin-módulos-y-datos-sunat), last steps). turn-on.md [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module)
    is out of date here: it still tells the server keeper to change a setting file instead.
 3. **`catalog`** (you, and the server keeper for the first load):
    [turn-on.md, "2. `catalog` (Catálogo)"](turn-on.md#2-catalog-catálogo). Pass the test-bot gate ([§19](erp-modules.md#19-erp-modules-r-k17-r-k18-r-k24),

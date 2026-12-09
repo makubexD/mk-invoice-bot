@@ -1,4 +1,4 @@
-"""D161 drift tests for the operator manual in ``docs/manual/``: index, links, anchors, named commands."""
+"""S12.5 drift tests for the operator manual in ``docs/manual/``: index, links, anchors, named commands."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ PAGES = sorted(MANUAL.glob("*.md"))
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
 _SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 _FENCE = re.compile(r"^```(\w*)\n(.*?)^```", re.MULTILINE | re.DOTALL)
-_PATH = re.compile(r"(?<![\w/.-])((?:scripts|deploy)/[\w./-]*[\w-])")
+_PATH = re.compile(r"(?<![\w/.-])((?:scripts|deploy|config|specs)/[\w./-]*[\w-])")
 _PLACEHOLDER = re.compile(r"<[^<>\n]+>")
 _COMMAND = re.compile(r"(?<!-U )\binvoicebot ([a-z][a-z0-9-]*)")
 
@@ -48,13 +48,13 @@ def _ids(paths: list[Path]) -> list[str]:
 
 
 def test_the_manual_has_pages() -> None:
-    """D161 the manual folder holds the index and its topic pages."""
+    """S12.5 the manual folder holds the index and its topic pages."""
     assert MANUAL / "README.md" in PAGES
     assert len(PAGES) > 5
 
 
 def test_index_lists_every_page_and_nothing_else() -> None:
-    """D161 the index links each page, and each link points at a page."""
+    """S12.5 the index links each page, and each link points at a page."""
     index = (MANUAL / "README.md").read_text(encoding="utf-8")
     linked = {t for t in _LINK.findall(index) if t.endswith(".md") and "/" not in t}
     pages = {path.name for path in PAGES} - {"README.md"}
@@ -65,7 +65,7 @@ def test_index_lists_every_page_and_nothing_else() -> None:
 
 @pytest.mark.parametrize("path", PAGES, ids=_ids(PAGES))
 def test_links_and_anchors_resolve(path: Path) -> None:
-    """D161 every relative link and anchor in a manual page points at something that exists."""
+    """S12.5 every relative link and anchor in a manual page points at something that exists."""
     broken = []
     for target in _LINK.findall(path.read_text(encoding="utf-8")):
         if _SCHEME.match(target):
@@ -80,7 +80,7 @@ def test_links_and_anchors_resolve(path: Path) -> None:
 
 @pytest.mark.parametrize("path", PAGES, ids=_ids(PAGES))
 def test_named_scripts_and_commands_exist(path: Path) -> None:
-    """D161 a page names only scripts, deploy files and ``invoicebot`` commands that exist."""
+    """S12.5 a page names only scripts, deploy files and ``invoicebot`` commands that exist."""
     text = path.read_text(encoding="utf-8")
     code = "\n".join(
         [body for _, body in _FENCE.findall(text)] + re.findall(r"`([^`\n]+)`", _FENCE.sub("", text))
@@ -99,7 +99,7 @@ BASH = shutil.which("bash") or "bash"
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 @pytest.mark.parametrize("path", PAGES, ids=_ids(PAGES))
 def test_shell_blocks_parse(path: Path) -> None:
-    """D161 each ``sh`` block is valid shell, so it can be pasted as written."""
+    """S12.5 each ``sh`` block is valid shell, so it can be pasted as written."""
     bad = []
     for lang, body in _FENCE.findall(path.read_text(encoding="utf-8")):
         if lang not in {"sh", "bash"}:
@@ -109,3 +109,27 @@ def test_shell_blocks_parse(path: Path) -> None:
         if done.returncode:
             bad.append(f"{body.splitlines()[0]!r}: {done.stderr.strip()}")
     assert not bad, f"{path.name}: shell blocks that do not parse: {bad}"
+
+
+def test_every_runbook_section_appears_once() -> None:
+    """S12.5 sections 1 to 24 of the old runbook each live on exactly one page."""
+    numbers = []
+    for path in (p for p in PAGES if p.name not in {"turn-on.md", "live-run.md", "handover.md"}):
+        text = _FENCE.sub("", path.read_text(encoding="utf-8"))
+        numbers += [m.group(1) for line in text.splitlines() if (m := re.match(r"## (\d+)\. ", line))]
+
+    assert sorted(numbers, key=int) == [str(n) for n in range(1, 25)]
+
+
+@pytest.mark.parametrize("path", PAGES, ids=_ids(PAGES))
+def test_section_links_point_at_their_own_number(path: Path) -> None:
+    """S12.5 a ``[§N](page#anchor)`` link opens section N, and a turn-on link opens turn-on."""
+    bad = []
+    for before, number, target in re.findall(
+        r"(turn-on(?:\.md)? ?)?\[§(\d+)[a-z]?\]\(([^)]+)\)", path.read_text("utf-8")
+    ):
+        anchor = target.partition("#")[2]
+        wrong_page = before and not (target.startswith("turn-on.md") or path.name == "turn-on.md")
+        if wrong_page or not anchor.startswith(number):
+            bad.append(target)
+    assert not bad, f"{path.name}: section links that open the wrong place: {bad}"

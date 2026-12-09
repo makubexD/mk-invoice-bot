@@ -33,7 +33,7 @@ roadmap's "T2 owner setup" (`docs/plan-telegram.md`) has the reasons for each st
    then **reload**. `a webhook is set` means step 7 already ran: run
    `telegram webhook --delete`, send a message to the bot, and try again.
 
-7. **Register the webhook.** The Funnel must serve `/webhook/telegram` (`deploy/README.md` § 5). Then:
+7. **Register the webhook.** The Funnel must serve `/webhook/telegram` (`deploy/README.md` § 5). Then:
 
    ```sh
    podman exec "$APP" invoicebot telegram webhook --url https://<machine>.<tailnet>.ts.net/webhook/telegram
@@ -53,7 +53,7 @@ full size, while a normal photo is resized to about 1080 px, which can leave the
 
 ## 23. WhatsApp: the webhook and a new Business Account (D237)
 
-The webhook watch (`deploy/README.md` § 5) keeps the Meta app's callback on the current tunnel, so there is nothing to
+The webhook watch (`deploy/README.md` § 5) keeps the Meta app's callback on the current tunnel, so there is nothing to
 set in Meta's dashboard after a tunnel restart. By hand:
 
 ```sh
@@ -77,46 +77,3 @@ printf 'Authorization: Bearer %s\n' "$WA_TOKEN" |
 ```
 
 It answers `{"success": true}`. The same command without `-X POST` lists the subscribed apps. Then `unset WA_TOKEN`.
-
-### Compras (`purchases`)
-
-Off until the owner turns it on: [turn-on.md](turn-on.md), step 9. The code requires `operations_folder_id`, `mail` and the Drive account; the turn-on order also
-expects `expenses` and `bank` working first (turn-on.md, step 9) (P1 to P8 of `specs/erp/mvp2b/spec.md`).
-
-### Embarques (`exports`)
-
-E6 covers the container from the confirmation to the DAM that closes it. For a booking with a mail thread the bot
-offers "Enviar"; without one it gives the text to copy and "Ya los envié" records it.
-
-**The forwarder's mail** needs the company mailbox (the same one Ventas sends from) and, in /admin, "Ajustes",
-"Embarques", "Correos de agencia". A mail from one of those addresses is linked by its thread or its booking number;
-otherwise the bot asks which operation it is. What a mail says (date, unit, files) changes nothing until someone taps.
-Before the first "Enviar", read the recipients on the screen: ⚠ marks an address the thread did not have before.
-The load notice has "Enviar" only when the supplier's contact has an email on its card.
-
-- **Enable** it by adding `exports` under `enabled`, with `sales` also on and `operations_folder_id` set. Without
-  either, `exports` stays off and the other modules start. Check the file, restart and publish the Menú (steps 1
-  and 2 above). Its settings are changed in /admin.
-- **Area `contenedor`** is for a customer's representative: they may only confirm that customer's container. Add the
-  person in /admin with that area, then link them with "Quién confirma" on the question about the container. Staff
-  who run the operation hold `embarques`.
-- **Anexo codes:** a loading branch needs one of the company's `company_anexos` (see Catalog) to be the origin of a
-  guide. Without it the guide step stays blocked until the code is saved on the branch.
-
-Rollback: before going back to an image without this module, remove the area `contenedor` from whoever has it
-("Permisos"); the older image has no title for it and fails on that person's screens.
-
-The guide check never marks a digits-only seal as different: read it yourself on the PDF.
-
-Before the first packing list (P4), once:
-
-1. In /admin, "Mensajes", fill EM-301 (letterhead, at most 4 lines) and EM-304 (seller, at most 6). Until
-   EM-304 is filled the bot makes the Sheet and answers EM-083 for the seller's cell, with no PDF.
-2. In /admin, "Ajustes", "Embarques", send the logo, header art and signature: PNG or JPEG, at most 3 MB and
-   4000 pixels a side. Send one with a transparent background as a file, not as a photo.
-3. The Carlito and Liberation fonts must be installed where the bot runs; the container image has them.
-
-The list's Sheet and PDF are in the quotation's `4_Documentos`. A change typed in the Sheet is printed by
-"Nuevo PDF". "Corregir" and a new ticket rewrite only the lines and the gross total.
-
-After "Ya los envié" the proforma takes no new version. A closed operation only takes files.
