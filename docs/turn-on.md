@@ -27,7 +27,7 @@ otherwise); this page says what each step needs. Settings are named, never their
 | 6     | `sales`            | Quotations; needs the company mailbox and the proforma.       |
 | 7     | `results`          | Read only; needs `sales`.                                     |
 | 8     | `exports`          | Needs an accepted quotation.                                  |
-| 9     | `purchases`        | Parts of it are not built.                                    |
+| 9     | `purchases`        | Needs the mailbox and supplier addresses.                     |
 
 ## Every time a module is turned on
 
@@ -237,14 +237,24 @@ issue in SOL. Check the first real DAM reading by eye, and a seal made only of d
 **Decide:** should a typed number or invoice total wait for the admin; should results show the proforma amount while a
 typed one waits?
 
-## 9. `purchases` (Compras): not yet
+## 9. `purchases` (Compras)
 
-Not built: confirming an order by mail, asking for changes, the thread view, reminding a supplier, later versions, using
-the supplier's PDF as the quotation, reacting to a changed sale, refunds and credit notes. Paying works ("Solo pagar")
-and writes a real Gastos row.
+**Before:** `catalog`, `bank` and `expenses` on; `sales` set up as in step 6; the book up to date.
 
-When it is built: `expenses`, `bank`, `mail` and `operations_folder_id` as for sales, supplier quote e-mails in the
-catalog, then "Permisos" → "Ver permisos" → the person → "Dar Compras", and "Ajustes" → "Compras".
+**You provide:** suppliers with their quotation e-mail in the catalog.
+
+**[server]** `purchases` in `enabled`. It uses the `mail`, `operations_folder_id` and `modules.expenses.account` already
+set; sign the mailbox in again.
+
+**[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Compras". "Ajustes" → "Compras" (usual account, hours
+before a request counts as unanswered, assembly pairs).
+
+**First check:** this uses real data. `/compras` → "Por producto", ask a test supplier whose address is a throwaway one
+of yours → "Enviar" → reply with a price → "Confirmar pedido" → "Ver hilo". Paying writes a real Gastos row, so leave it
+out. Afterwards "Anular" the request and hide the test supplier ("Ocultar proveedor" in Catálogo).
+
+**Decide before turning on:** the warehouse's difference mail names the purchase order, not the supplier who sold the
+goods. Keep it?
 
 ## Optional: WhatsApp notices outside the 24-hour window
 
