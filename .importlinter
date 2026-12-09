@@ -515,6 +515,8 @@ forbidden_modules =
     invoicebot.modules.purchases
     invoicebot.modules.results
     invoicebot.modules.sales
+ignore_imports =
+    invoicebot.modules.inbox.** -> invoicebot.modules.expenses.api
 
 [importlinter:contract:inbox-private]
 name = No other ERP module imports inbox (R-K2)

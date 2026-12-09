@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.inbox import ids, records, texts_es
 
 type Screen = Callable[[ModuleContext, InboundMessage, str], Awaitable[None]]
@@ -76,9 +77,24 @@ async def open_entry(ctx: ModuleContext, arg: str) -> records.Entry | None:
     return entry
 
 
+async def _link_buttons(ctx: ModuleContext, entry: records.Entry) -> list[Button]:
+    """Vincular, with the expense linked before from this thread or address first (R-I11)."""
+    if not entry.files or not ctx.module_on("expenses"):
+        return []
+    buttons = [button("link", ctx.texts[texts_es.LINK], entry.id)]
+    if (last := await records.last_link(ctx.conn, entry)) is None:
+        return buttons
+    expense_id, expense_number = last
+    expense = await expenses_api.get_expense(ctx.conn, ctx.areas, person=ctx.person, expense_id=expense_id)
+    if expense is None or expense.state == "cancelled":
+        return buttons
+    title = ctx.texts[texts_es.LINK_TO].format(number=expense_number)
+    return [button("pick", title, f"{entry.id}-{expense_id}"), *buttons]
+
+
 async def card_buttons(ctx: ModuleContext, entry: records.Entry) -> list[Button]:
-    """What can be done with a mail (R-I8, R-I9)."""
-    buttons = [button("seen", ctx.texts[texts_es.SEEN], entry.id)]
+    """What can be done with a mail (R-I8 to R-I11)."""
+    buttons = [*await _link_buttons(ctx, entry), button("seen", ctx.texts[texts_es.SEEN], entry.id)]
     if entry.sender:
         buttons.append(button("ign", ctx.texts[texts_es.IGNORE], entry.id))
     buttons.append(button("list", ctx.texts[texts_es.BACK], 0))
