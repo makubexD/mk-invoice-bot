@@ -13,6 +13,7 @@ from invoicebot.modules.exports import drive, records, rights
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_home import home
+from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.sales import api as sales_api
 
@@ -93,7 +94,9 @@ async def _kind(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
 
 
 async def ask_file(ctx: ModuleContext, operation: records.Operation, kind: str) -> None:
-    """Open the file step for ``kind`` of this operation (R-E10)."""
+    """Open the file step for ``kind`` of this operation (R-E10); not while an attempt of it waits (R-E46)."""
+    if await waits(ctx, operation, (kind,)):
+        return
     await ctx.set_focus(FILE_STEP, {"operation": operation.id, "kind": kind})
     await _ask(ctx, operation, kind)
 
@@ -134,12 +137,15 @@ async def take(
     media: MediaFile,
     source: str,
 ) -> None:
-    """Save ``media`` as ``kind``, record it and answer as that kind does (R-E10).
+    """Save ``media`` as ``kind``, record it and answer as that kind does (R-E10); EM-098 and nothing
+    saved while an attempt of that kind waits (R-E46).
 
     Raises:
         MediaRefused: what was read is not a type this kind takes; nothing is recorded.
         StorageUnavailable: Drive cannot be used now; nothing is recorded.
     """
+    if await waits(ctx, operation, (kind,)):  # R-E46: the mail's "Usar" and a step opened before the tap
+        return
     follow = None if operation.state == "closed" else FILED.get(kind)
     file_id, name = await _save(ctx, seams, operation, kind, media)
     read = FileText("")

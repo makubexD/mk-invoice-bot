@@ -65,3 +65,9 @@ FILED: dict[str, Filed] = {}
 #: What each issued kind sends, as its own screen gathers it for EM-024 and EM-047 (R-E42).
 type Gather = Callable[[ModuleContext, Seams, records.Operation], Awaitable[Any]]
 GATHER: dict[str, Gather] = {}
+
+
+#: R-E46's guard, ``screens_issue.waits``, for a screen that module imports itself (``screens_card``):
+#: answers EM-098 and says True while an attempt of one of the kinds is unresolved.
+type Wait = Callable[[ModuleContext, records.Operation, tuple[str, ...]], Awaitable[bool]]
+WAIT: dict[str, Wait] = {}

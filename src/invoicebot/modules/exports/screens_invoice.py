@@ -18,7 +18,7 @@ from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, GATHER, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import FILE_STEP, ask_file
-from invoicebot.modules.exports.screens_issue import issue_button
+from invoicebot.modules.exports.screens_issue import issue_button, waits
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.exports.screens_send import send_button
 from invoicebot.modules.sales import api as sales_api
@@ -208,12 +208,15 @@ async def _filed(ctx: ModuleContext, _seams: Seams, operation: records.Operation
 
 FILED["invoice"] = _filed
 
+#: The kinds whose attempt blocks the invoice's actions (R-E46).
+INVOICING = ("invoice", "credit_note")
+
 
 @screen("invoiceok")
 async def _stands(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Está bien", the admin's, for the newest invoice only (R-E2, R-E24)."""
     operation_id, _, file_id = arg.partition("_")
-    if (operation := await workable(ctx, operation_id)) is None:
+    if (operation := await workable(ctx, operation_id)) is None or await waits(ctx, operation, INVOICING):
         return
     filed = await _issued(ctx, operation)
     noted = await documents.get(ctx.conn, operation.id)
@@ -320,7 +323,7 @@ async def _ask_admin(
 @screen("totals")
 async def _totals(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Confirmar importes" on the card: shows what is to be confirmed."""
-    if (operation := await workable(ctx, arg)) is None:
+    if (operation := await workable(ctx, arg)) is None or await waits(ctx, operation, INVOICING):
         return
     proforma = await agreed_proforma(ctx, operation)
     if not (waiting := invoice.waiting_totals(await _issued(ctx, operation), proforma.total)):
@@ -333,7 +336,7 @@ async def _totals(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
 async def _totals_stand(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """The admin's confirmation, while no other file was filed since (R-E2, R-E25)."""
     operation_arg, _, file_arg = arg.partition("_")
-    if (operation := await workable(ctx, operation_arg)) is None:
+    if (operation := await workable(ctx, operation_arg)) is None or await waits(ctx, operation, INVOICING):
         return
     filed = await _issued(ctx, operation)
     pending = (await documents.get(ctx.conn, operation.id)).invoice_ok_at is None
@@ -351,7 +354,7 @@ async def _totals_stand(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, 
 @screen("correct")
 async def _correct(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Corregir factura": it is done in SOL, then the credit note is sent."""
-    if (operation := await workable(ctx, arg)) is None:
+    if (operation := await workable(ctx, arg)) is None or await waits(ctx, operation, INVOICING):
         return
     await ctx.set_focus(FILE_STEP, {"operation": operation.id, "kind": _NOTE})
     buttons = await issue_button(ctx, seams, operation, "credit_note")

@@ -16,9 +16,9 @@ from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, GATHER, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import show_files
-from invoicebot.modules.exports.screens_issue import issue_button
+from invoicebot.modules.exports.screens_issue import issue_button, waits
 from invoicebot.modules.exports.screens_place import refuse_origin, workable
-from invoicebot.modules.exports.screens_unit import facts, note
+from invoicebot.modules.exports.screens_unit import GUIDE, facts, note
 from invoicebot.modules.sales import api as sales_api
 
 _SEALS = ("seal_customs", "seal_line")
@@ -189,7 +189,7 @@ def _count(text: str, largest: int) -> int | None:
 
 @step("ask")
 async def _answer(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
-    if (operation := await _focused(ctx)) is None or ctx.focus is None:
+    if (operation := await _focused(ctx)) is None or ctx.focus is None or await waits(ctx, operation, GUIDE):
         return
     field = str(ctx.focus.state.get("field"))
     if field == "pallets":
@@ -211,7 +211,7 @@ async def _answer(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: 
 @screen("gross")
 async def _ask_gross(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Cambiar peso", for this guide only."""
-    if (operation := await workable(ctx, arg)) is None:
+    if (operation := await workable(ctx, arg)) is None or await waits(ctx, operation, GUIDE):
         return
     await ctx.set_focus("gross", {"operation": operation.id})
     await ctx.reply("EM-036", record=operation.number)
@@ -219,7 +219,7 @@ async def _ask_gross(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, ar
 
 @step("gross")
 async def _gross(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
-    if (operation := await _focused(ctx)) is None:
+    if (operation := await _focused(ctx)) is None or await waits(ctx, operation, GUIDE):
         return
     if (kg := _count(text, _GROSS_MAX)) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-036"])
@@ -300,6 +300,8 @@ async def _stands(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
     """ "Vale la guía": the operation takes what the guide says."""
     if (operation := await workable(ctx, arg)) is None or await _blocked(ctx, seams, operation):
         return
+    if await waits(ctx, operation, GUIDE):
+        return
     focus = ctx.focus
     if focus is None or focus.step != "checked" or focus.state.get("operation") != operation.id:
         await card(ctx, seams, operation.id)  # answered before, or the question is gone
@@ -318,8 +320,10 @@ async def _redo(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 
 @screen("sol")
 async def _sol(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """ "Ya la hice en SOL": done, with no file."""
-    if (operation := await workable(ctx, arg)) is None or await _blocked(ctx, seams, operation):
+    """ "Ya la hice en SOL": done, with no file; not while a guide attempt waits (R-E46)."""
+    if (operation := await workable(ctx, arg)) is None or await waits(ctx, operation, GUIDE):
+        return
+    if await _blocked(ctx, seams, operation):
         return
     await records.finish_guide(ctx.conn, By(ctx.person, ctx.now), operation)
     await ctx.close_focus()

@@ -17,7 +17,7 @@ from invoicebot.modules.exports import ids, issue_codec, issue_data, issue_rules
 from invoicebot.modules.exports.audit import By, audit_change
 from invoicebot.modules.exports.issue_data import Missing
 from invoicebot.modules.exports.issues import Kind
-from invoicebot.modules.exports.screens import GATHER, Seams, button, screen
+from invoicebot.modules.exports.screens import GATHER, WAIT, Seams, button, screen
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import workable
@@ -56,6 +56,21 @@ class _Draft:
 
 def _doc(issue: issues.Issue) -> str:
     return f"{issue.series}-{issue.number}"
+
+
+async def waits(ctx: ModuleContext, operation: records.Operation, kinds: tuple[str, ...]) -> bool:
+    """R-E46's one guard: while an attempt of one of ``kinds`` is unresolved, answer EM-098 and say True.
+
+    The caller then changes nothing. A kind no attempt can be of (a booking) never waits.
+    """
+    for kind in kinds:
+        if (issue := await issues.unresolved(ctx.conn, operation.id, kind)) is not None:
+            await ctx.reply("EM-098", record=operation.number, doc=_doc(issue))
+            return True
+    return False
+
+
+WAIT["issue"] = waits
 
 
 def _listed(seams: Seams, kind: Kind) -> Issuer | None:
@@ -278,8 +293,7 @@ async def _issue_now(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg
     if not rights.allowed(ctx.areas, "issue"):
         await card(ctx, seams, operation.id)
         return
-    if (waiting := await issues.unresolved(ctx.conn, operation.id, tap.kind)) is not None:
-        await ctx.reply("EM-098", record=operation.number, doc=_doc(waiting))
+    if await waits(ctx, operation, (tap.kind,)):
         return
     draft = await _draft(ctx, seams, operation, tap.kind)
     if draft is None or (draft.digest, draft.last) != (tap.digest, tap.last):
