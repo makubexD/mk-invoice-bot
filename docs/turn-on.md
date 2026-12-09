@@ -26,7 +26,7 @@ otherwise); this page says what each step needs. Settings are named, never their
 | 5     | `receipts`         | Needs `expenses`: an approved receipt is an expense.        |
 | 6     | `sales`            | Quotations; needs the company mailbox and the proforma.     |
 | 7     | `results`          | Read only; needs `sales`.                                   |
-| 8     | `exports`          | Needs an accepted quotation.                                |
+| 8     | `exports`          | Needs `sales` and an accepted quotation.                    |
 | 9     | `purchases`        | Needs the mailbox and supplier addresses.                   |
 | 10    | `inbox`            | Lists only the mail no other module takes.                  |
 
