@@ -247,6 +247,27 @@ damaged, or a change older than the history). Nothing here touches the live data
    history has the state. A run of the previous image against the new schema also writes changes with no version.
 5. Drop the scratch copy: `dropdb -U invoicebot invoicebot_scratch`.
 
+### 7c. Go back to the previous image after a deploy that passed its health check
+
+`deploy.sh` rolls back by itself only when the new image fails its health check. When a bad release shows later, go
+back by hand. **Do not run `./deploy/deploy-live.sh <old tag>`**: it runs `alembic upgrade head` with the old image,
+and the old image does not know the newer revision. Rehearsed on a throwaway database 2026-12-09: the image from
+before migration `0053` printed `FAILED: Can't locate revision identified by '0053'` and exited 255, so the deploy
+aborts before the app is touched. Start the old image directly, with no migration step (the schema stays as it is;
+migrations are expand only, so the old image runs on it):
+
+```sh
+eval "$(./deploy/deploy-live.sh --print-env | sed 's/^/export /')"
+APP_IMAGE=localhost/invoicebot-app:<old tag> podman compose -p "$COMPOSE_PROJECT" \
+    -f deploy/docker-compose.yml -f "$COMPOSE_OVERRIDE" up -d --no-build --force-recreate app
+echo <old tag> > "$STATE_DIR/current_tag"
+```
+
+The old tag must still be in `podman images` (a deploy keeps the running image and four others). Check `/health`,
+then read the notes for the migrations in between: an older image can refuse a new setting or fail on new columns
+(see the notes on migration `0033` and on unknown settings further down). Restoring the database (§7) is the last resort, not part of a
+rollback.
+
 ## 8. Postgres is down
 
 1. `/health` answers 503 `{"db": "down"}`, and the uptime monitor alerts.
