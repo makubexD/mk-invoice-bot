@@ -266,7 +266,7 @@ async def test_a_new_mail_of_one_customer_is_claimed(watched: tuple[Desk, MailWa
     """R-Q24: sales takes it; a sender on no card is left for E7."""
     desk, watch = watched
     theirs = desk.mail.add("new-1", sender="compras@example.com", verified=True)
-    unknown = desk.mail.add("new-2", sender="nadie@example.com")
+    unknown = desk.mail.add("new-2", sender="nadie@example.com", verified=True)
 
     await watch.tick()
 

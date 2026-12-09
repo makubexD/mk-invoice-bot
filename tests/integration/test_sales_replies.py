@@ -127,13 +127,16 @@ async def test_an_unverified_reply_is_marked_and_offers_no_acceptance(sent: Sent
     """R-Q24, R-Q38: VE-527 for a sender the mailbox could not verify; only "Otra cosa" is offered."""
     desk, watch = sent
     ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
-    desk.mail.add(thread, sender=_BUYER, snippet="Conforme, gracias")
+    mail = desk.mail.add(thread, sender=_BUYER, snippet="Conforme, gracias", attachment_names=(_PDF.name,))
+    desk.mail.files[mail.id] = (_PDF,)
 
     (notice,) = await _told(desk, watch)
+    await watch.tick()
 
     assert notice.rule_id == "VE-527"
     assert "No pude verificar" in (notice.text or "")
     assert _titles(notice) == ["Otra cosa"]
+    assert _in_drive(desk) == []
 
 
 @pytest.mark.parametrize(
