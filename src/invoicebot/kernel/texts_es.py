@@ -74,50 +74,48 @@ KERNEL = Catalog(
             "\n"
             '1. Escribe /admin. Elige "Módulos" para ver qué está encendido y qué falta: cada módulo '
             'apagado muestra sus datos como "listo" o "falta".\n'
-            '2. Para encender uno: "Módulos", el módulo, "Datos" (cuenta de Google, carpeta, libro) y'
-            ' luego "Encender" y "Confirmar". El bot se reinicia solo y tarda un momento.\n'
-            '3. Para dar acceso: "Permisos" y la persona. Por ejemplo, a Ana Pérez le das Compras y '
-            "Catálogo.\n"
+            '2. Solo el dueño enciende módulos: "Módulos", el módulo, "Datos" (cuenta de Google, '
+            'carpeta, libro) y luego "Encender" y "Confirmar". El bot se reinicia solo y tarda un '
+            "momento.\n"
+            '3. Para dar acceso, elige "Permisos", la persona y el área. Por ejemplo, a Ana Pérez le '
+            "das Compras y Catálogo.\n"
             '4. Para cambiar un mensaje: "Mensajes", busca el código (por ejemplo AD-001) y usa '
             '"Cambiar". "Original" lo devuelve como estaba.\n'
             "\n"
             'Si falla: si "Encender" dice que todavía no se puede, lee el motivo (falta un dato u '
-            'otro módulo). Si un módulo sale "con error", el detalle está en el registro del '
-            "servidor."
+            'otro módulo). Si un módulo sale "con error", su tarjeta dice qué falta.'
         ),
         "K-022": (
             "Guía de Compras y Catálogo\n"
             "\n"
             "Compras\n"
-            '1. Escribe /compras. Verás "Mis compras", "Compras" y "Por pagar".\n'
-            '2. Para pedir algo, toca "Por producto" o "Por categoría", elige el producto (por '
-            "ejemplo, palta Hass), el proveedor, el lugar de carga y la fecha de entrega (dd/mm). "
-            "Revisa el borrador antes de enviarlo.\n"
-            '3. "Cotización anterior" repite una compra pasada.\n'
+            '1. Escribe /compras. Verás tus compras ("Mis compras", o "Compras" si eres '
+            'administrador), "Por pagar" y las formas de pedir: "Por producto", "Por categoría" y '
+            '"Cotización anterior".\n'
+            "2. Para pedir algo, escribe parte del nombre del producto (por ejemplo, palta Hass), "
+            "elígelo, escribe las cantidades una por línea y elige el proveedor, el lugar de carga y "
+            "la fecha de entrega (dd/mm). Revisa el borrador antes de enviarlo.\n"
             "\n"
             "Catálogo\n"
             '1. Escribe /catalogo. Verás "Proveedores", "Clientes", "Productos" y "Categorías".\n'
             '2. Para añadir uno toca "Nuevo proveedor", "Nuevo cliente" o "Nuevo producto" y responde'
-            ' lo que te pregunte. Si ya hay uno parecido, el bot te lo dice: puedes "Buscar parecido"'
-            ' antes de "Guardar igual".\n'
+            ' lo que te pregunte. Si ya hay uno parecido, puedes "Buscar parecido" antes de "Guardar '
+            'igual".\n'
             '3. Para terminar, toca "Salir".\n'
             "\n"
-            "Si falla: si el bot dice que no tienes acceso, falta el permiso; pídelo al "
-            "administrador. Si un proveedor no tiene correo de cotizaciones, el bot te lo pide: "
-            "escríbelo y sigue."
+            "Si falla: si el bot dice que no tienes acceso, pide el permiso al administrador. Si un "
+            "proveedor no tiene correo de cotizaciones, el bot te lo pide: escríbelo y sigue."
         ),
         "K-023": (
             "Guía de Embarques\n"
             "\n"
             "1. Escribe /embarques. Verás los embarques abiertos; toca uno para abrirlo (por ejemplo,"
             " el de Frutas del Sur, booking ABC123).\n"
-            "2. Si la cotización fue aceptada, el bot pregunta si confirmas el contenedor: "
-            '"Confirmar" o "Aún no".\n'
-            '3. Con el embarque abierto: "Datos de carga" (booking, fecha, hora, puerto), "Datos de '
-            'unidad" (contenedor, placa, precinto; uno por línea), "Archivos" y "Subir" para adjuntar'
-            " documentos.\n"
-            '4. Cuando el contenedor sale, toca "Zarpó". Para cerrar uno equivocado, "Anular '
-            'embarque".\n'
+            '2. La tarjeta muestra un paso a la vez. Sigue el botón que te ofrece: "Datos de carga" '
+            '(booking, fecha, hora, puerto), "Datos de unidad" (contenedor, placa, precinto; uno por '
+            'línea), "Archivos" o "Subir" para adjuntar documentos. Los demás pasos están en "Más".\n'
+            '3. Cuando el barco zarpa, toca "Zarpó" (aparece cuando ya llegó el peso).\n'
+            "4. El administrador confirma el contenedor y anula embarques: si hace falta, pídeselo.\n"
             "\n"
             "Si falla: si el bot dice que falta un dato, envíalo de nuevo. Si tocas un botón viejo, "
             "escribe /embarques para empezar otra vez."

@@ -89,4 +89,6 @@ async def test_commands_gives_a_database_person_without_commands_only_ayuda(
     default, admin, _ = bodies
     assert default == {"commands": _commands(menu_entries(False)), "scope": {"type": "default"}}
     assert admin["scope"] == {"type": "chat", "chat_id": CONFIG_ADMIN_TELEGRAM_ID}
-    assert admin["commands"] == _commands([*menu_entries(True), ("admin", "Personas y permisos")])
+    assert admin["commands"] == _commands(
+        [*menu_entries(True), ("admin", "Personas y permisos"), ("guia_admin", "Guía del administrador")]
+    )

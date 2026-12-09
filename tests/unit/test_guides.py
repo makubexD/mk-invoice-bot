@@ -1,13 +1,10 @@
 """R-K41: the how-to cards name only commands and buttons that exist, and every guide is wired."""
 
 import importlib
-import pkgutil
 import re
-from collections.abc import Iterator
 
 import pytest
 
-import invoicebot.modules as modules_package
 from invoicebot.kernel import guides
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.texts_es import KERNEL
@@ -28,21 +25,21 @@ _COMMANDS = {
 _COUNT = re.compile(r"\s*\(\{n\}\)$")
 
 
-def _catalogs() -> Iterator[Catalog]:
-    yield KERNEL
-    for info in pkgutil.iter_modules(modules_package.__path__):
-        try:
-            texts = importlib.import_module(f"invoicebot.modules.{info.name}.texts_es")
-        except ModuleNotFoundError:
-            continue
-        for value in vars(texts).values():
-            if isinstance(value, Catalog):
-                yield value
+#: The modules each card describes: a quoted name must be a text of one of them.
+_DESCRIBED = {
+    "guia_admin": ("admin",),
+    "guia_compras": ("purchases", "catalog"),
+    "guia_embarques": ("exports",),
+}
 
 
-def _titles() -> set[str]:
-    """Every text of every catalog: a button's title is one of them (a count is left off)."""
-    return {_COUNT.sub("", text) for catalog in _catalogs() for text in catalog.entries.values()}
+def _titles(guide: guides.Guide) -> set[str]:
+    """Every text of the modules ``guide`` describes and of the kernel, a count left off."""
+    catalogs = [KERNEL]
+    for name in _DESCRIBED[guide.command]:
+        texts = importlib.import_module(f"invoicebot.modules.{name}.texts_es")
+        catalogs += [value for value in vars(texts).values() if isinstance(value, Catalog)]
+    return {_COUNT.sub("", text) for catalog in catalogs for text in catalog.entries.values()}
 
 
 @pytest.mark.parametrize("guide", guides.GUIDES, ids=lambda guide: guide.command)
@@ -59,7 +56,7 @@ def test_a_card_names_only_commands_that_exist(guide: guides.Guide) -> None:
 @pytest.mark.parametrize("guide", guides.GUIDES, ids=lambda guide: guide.command)
 def test_a_card_names_only_buttons_that_exist(guide: guides.Guide) -> None:
     """R-K41: a quoted name is a button title, a state word or a text that exists."""
-    titles = _titles()
+    titles = _titles(guide)
 
     quoted = set(re.findall(r'"([^"]+)"', KERNEL.entries[guide.card]))
 
@@ -87,19 +84,23 @@ class _Message:
     def __init__(self, text: str, button_id: str | None = None) -> None:
         self.text = text
         self.button_id = button_id
+        self.attachments: list[str] = []
 
 
 @pytest.mark.parametrize(
-    ("text", "button", "answered"),
+    ("text", "button", "answered", "files"),
     [
-        ("/guia_compras", None, True),
-        ("/GUIA_COMPRAS@mi_bot", None, True),
-        ("/compras", None, False),
-        ("/guia_compras", "cp_x", False),
+        ("/guia_compras", None, True, []),
+        ("/GUIA_COMPRAS@mi_bot", None, True, []),
+        ("/compras", None, False, []),
+        ("/guia_compras", "cp_x", False, []),
+        ("/guia_compras", None, False, ["photo"]),
     ],
-    ids=["command", "case_and_bot_name", "module_command", "button"],
+    ids=["command", "case_and_bot_name", "module_command", "button", "file_with_caption"],
 )
-async def test_the_wrapper_answers_only_its_command(text: str, button: str | None, answered: bool) -> None:
+async def test_the_wrapper_answers_only_its_command(
+    text: str, button: str | None, answered: bool, files: list[str]
+) -> None:
     """R-K41: the guide's command gets its card; anything else goes to the module's handler."""
     handled: list[str] = []
 
@@ -109,7 +110,10 @@ async def test_the_wrapper_answers_only_its_command(text: str, button: str | Non
     ctx = _Context()
     wrapped = guides.WithGuide(handle, guides.PURCHASES)
 
-    await wrapped(ctx, _Message(text, button))  # type: ignore[arg-type]  # a stand-in for the real context
+    message = _Message(text, button)
+    message.attachments = files
+
+    await wrapped(ctx, message)  # type: ignore[arg-type]  # a stand-in for the real context
 
     assert ctx.replies == ([guides.PURCHASES.card] if answered else [])
     assert handled == ([] if answered else ["module"])

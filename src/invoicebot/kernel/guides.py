@@ -36,7 +36,11 @@ class WithGuide:
         self._guide = guide
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
-        if msg.button_id is None and command_word(msg.text or "") == self._guide.command:
+        if (
+            msg.button_id is None
+            and not msg.attachments
+            and command_word(msg.text or "") == self._guide.command
+        ):
             await ctx.reply(self._guide.card)
             return
         await self._handle(ctx, msg)
