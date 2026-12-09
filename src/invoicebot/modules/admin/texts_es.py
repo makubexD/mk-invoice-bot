@@ -1,5 +1,6 @@
 """The admin module's Spanish texts: its ``AD-`` catalog and its button labels (R-K5, R-K18)."""
 
+from invoicebot.kernel.invites import INVITE_USED, WHATSAPP_LINKED
 from invoicebot.kernel.registry import AREA_TITLES
 from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
@@ -140,6 +141,9 @@ HISTORY_ACTIONS = {
     "setting_restored": "AD-719",
     "join_approved": "AD-720",
     "join_rejected": "AD-721",
+    # Written by the kernel when a person uses an invite or a WhatsApp code (kernel.invites).
+    INVITE_USED: "AD-722",
+    WHATSAPP_LINKED: "AD-723",
 }
 
 ADMIN_CATALOG = Catalog(
@@ -393,6 +397,8 @@ ADMIN_CATALOG = Catalog(
         "AD-719": "restauró un ajuste",
         "AD-720": "aprobó una solicitud",
         "AD-721": "rechazó una solicitud",
+        "AD-722": "usó una invitación",
+        "AD-723": "vinculó su WhatsApp",
         "AD-682": "{module}: apagado. Antes de encenderlo:\n{lines}",
         READY: "listo",
         "AD-610": "¿Qué módulo quieres ver?",
