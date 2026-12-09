@@ -24,13 +24,15 @@ import asyncio
 import base64
 import hmac
 import json
+import logging
 import secrets
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -118,10 +120,11 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaSlot
 from invoicebot.kernel.menu import module_menus
 from invoicebot.kernel.module_setup import SETUP, effective_erp_config, sunat_lookups
-from invoicebot.kernel.registry import Registry
+from invoicebot.kernel.registry import ModuleState, Registry
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
+from invoicebot.module_switch import SwitchRequest, switch_module
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
@@ -227,7 +230,7 @@ def main(
     if args.command in {"telegram", "whatsapp"}:
         channel_command = _telegram if args.command == "telegram" else _whatsapp
         return channel_command(parser, resolved, cfg, args, show, http_transport)
-    if args.command in {"rehearse", "invoice", "reset", "catalog-import"}:
+    if args.command in {"rehearse", "invoice", "reset", "catalog-import", "module"}:
         return _database_command(parser, resolved, cfg, args, http_transport, show)
     directory = load_directory(resolved.config_path.parent)
     return _portal_test(parser, directory, cfg, args.key, args.sample, helper_command)
@@ -361,6 +364,7 @@ def _parser() -> argparse.ArgumentParser:
     forget_parser.add_argument(
         "--yes", action="store_true", help="apply the change; without it nothing changes"
     )
+    _module_parser(subparsers)
     reset_parser = subparsers.add_parser(
         "reset",
         help="wipe the invoice data; without --yes it only lists what would change and changes nothing",
@@ -369,6 +373,17 @@ def _parser() -> argparse.ArgumentParser:
         "--yes", action="store_true", help="apply the change; without it nothing changes"
     )
     return parser
+
+
+def _module_parser(subparsers: Any) -> None:
+    """Add ``module on|off|original <name>``, the owner's switch from the server (R-A32)."""
+    module_parser = subparsers.add_parser(
+        "module",
+        help="turn an ERP module on or off, or back to erp.yaml's choice, for the next start (audited)",
+    )
+    module_parser.add_argument("state", choices=("on", "off", "original"))
+    module_parser.add_argument("name", help="the module, e.g. catalog")
+    module_parser.add_argument("--yes", action="store_true", help="apply it; without it nothing is stored")
 
 
 def _auth_microsoft(
@@ -423,6 +438,8 @@ def _database_command(
         return _catalog_import(parser, settings, cfg, args, show)
     if args.command == "reset":
         return _reset(parser, settings, cfg, args, transport)
+    if args.command == "module":
+        return _module_switch(parser, settings, cfg, args, show)
     return _invoice_forget(parser, settings, cfg, args, transport)
 
 
@@ -882,7 +899,11 @@ async def _telegram_commands(
 
 
 async def _menu_registry(
-    settings: Settings, cfg: Config, port: SunatPort, choices: Sequence[StoredSetting] = ()
+    settings: Settings,
+    cfg: Config,
+    port: SunatPort,
+    choices: Sequence[StoredSetting] = (),
+    level: int = logging.ERROR,
 ) -> tuple[Registry, ErpConfig] | None:
     """Return the registry as startup builds it, with seams that exist and are never used (R-K17)."""
     config_dir = settings.config_path.parent
@@ -895,7 +916,42 @@ async def _menu_registry(
         except (ValueError, yaml.YAMLError, OSError):
             erp = None  # erp_registry says why
         deps = dry_deps(bare, cfg, config_dir, http, erp)
-        return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
+        return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps, level=level)
+
+
+def _module_switch(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+) -> int:
+    """Run ``module on|off``: store the owner's switch with its audit row (R-A32)."""
+    if settings.database_url is None or settings.secrets_path is None or settings.age_identity_path is None:
+        parser.error("DATABASE_URL, SECRETS_PATH and AGE_IDENTITY_PATH must be set to switch a module")
+    return asyncio.run(_run_module_switch(settings, cfg, args, show))
+
+
+async def _run_module_switch(
+    settings: Settings, cfg: Config, args: argparse.Namespace, show: Callable[[str], None]
+) -> int:
+    """Open the pool and the SUNAT port the registry needs, then switch the module."""
+    if settings.database_url is None or settings.secrets_path is None or settings.age_identity_path is None:
+        raise ValueError("module needs DATABASE_URL, SECRETS_PATH and AGE_IDENTITY_PATH")
+    pool = create_pool(settings.database_url)
+    await pool.open(wait=True)
+    try:
+        store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
+        port = build_port(cfg, store, pool, lookups=False)  # no module reads the port: reach nothing
+
+        async def states_for(rows: Sequence[StoredSetting]) -> Mapping[str, ModuleState]:
+            built = await _menu_registry(settings, cfg, port, rows, logging.DEBUG)
+            return {} if built is None else built[0].states()  # None: no module runs
+
+        request = SwitchRequest(args.name, args.state, cfg.owner.profile, not args.yes)
+        return await switch_module(pool, request, known=AVAILABLE_MODULES, states_for=states_for, show=show)
+    finally:
+        await pool.close()
 
 
 async def _module_menu_extras(

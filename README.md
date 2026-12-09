@@ -77,6 +77,7 @@ The `invoicebot` command (inside the container, or `uv run invoicebot`):
 | `invoicebot rehearse send\|replies`          | Runs the dev-only console channel and prints its replies (D165)                               |
 | `invoicebot invoice forget <id>`             | Forgets a finished invoice; changes nothing without `--yes` (D196)                            |
 | `invoicebot reset`                           | Wipes every invoice, its drive folders and host files; changes nothing without `--yes` (D229) |
+| `invoicebot module on\|off\|original <name>` | Turns an ERP module on, off or back to erp.yaml's choice for the next start, audited; a dry run without `--yes` |
 | `invoicebot telegram ids\|webhook\|commands` | Lists sender ids; manages the webhook and menu (D186, D187)                                   |
 | `invoicebot whatsapp webhook`                | Reads or sets the WhatsApp callback (D237)                                                    |
 
