@@ -262,7 +262,7 @@ class MailSender:
         cur = await conn.execute("SELECT email FROM k_people WHERE profile_id = %s AND active", (sent_by,))
         row = await cur.fetchone()
         email = None if row is None else row[0]
-        if not email or email in (*draft.to, *draft.cc):
+        if not email or email.lower() in {a.lower() for a in (*draft.to, *draft.cc)}:
             return draft
         return replace(draft, cc=(*draft.cc, email))
 

@@ -85,6 +85,22 @@ async def test_the_sender_is_in_copy_when_they_have_an_email(rig: Rig, email: st
     assert rig.mail.sent[0].cc == ((email,) if email else ())
 
 
+async def test_someone_else_with_an_email_is_not_copied(rig: Rig) -> None:
+    """R-Q14: only the sender is copied; another person, such as the record's creator, is not."""
+    await rig.execute(
+        "INSERT INTO k_people (profile_id, display_name, source, email, created_at) "
+        "VALUES ('p-mail-other', 'Other', 'config', 'other@example.com', now()), "
+        "(%s, 'Seller', 'config', 'seller@example.com', now()) "
+        "ON CONFLICT (profile_id) DO UPDATE SET email = EXCLUDED.email",
+        SELLER,
+    )
+
+    await rig.send()
+
+    assert rig.mail.sent[0].cc == ("seller@example.com",)
+    await rig.execute("DELETE FROM k_people WHERE profile_id = 'p-mail-other'")
+
+
 @pytest.mark.parametrize("field", ["to", "cc"])
 async def test_a_sender_already_addressed_is_not_copied_twice(rig: Rig, field: str) -> None:
     """R-Q14: an address already in To or CC is not added again, and never goes in BCC."""
@@ -94,13 +110,13 @@ async def test_a_sender_already_addressed_is_not_copied_twice(rig: Rig, field: s
         "ON CONFLICT (profile_id) DO UPDATE SET email = EXCLUDED.email",
         SELLER,
     )
-    mine = ("seller@example.com",)
+    mine = ("Seller@Example.com",)
     draft = replace(DRAFT, to=mine) if field == "to" else replace(DRAFT, cc=mine)
 
     await rig.send(draft=draft)
 
     sent = rig.mail.sent[0]
-    assert (sent.to + sent.cc).count("seller@example.com") == 1
+    assert [a.lower() for a in sent.to + sent.cc].count("seller@example.com") == 1
 
 
 async def test_a_removed_sender_gets_no_more_copies(rig: Rig) -> None:
