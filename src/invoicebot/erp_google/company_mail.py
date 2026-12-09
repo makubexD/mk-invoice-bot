@@ -231,10 +231,10 @@ def _raw_headers(message: Message, name: str) -> list[str]:
 
 
 def _sender(values: list[str]) -> str:
-    """Return the From address, or "" unless the first From value holds exactly one address (strict parser).
+    """Return the From address, or "" unless the first From value holds exactly one (strict parser).
 
-    The lax parser reads ``cliente@x.com <attacker@x.com>`` as two addresses, the first only a display name,
-    while the verdict covers the real mailbox: the same domain passes, so a forged sender would be verified."""
+    The lax parser reads ``cliente@x.com <attacker@x.com>`` as two addresses, the first a display name,
+    while the verdict covers the real mailbox: the same domain passes, so a forged sender looked verified."""
     if not values:
         return ""
     try:
