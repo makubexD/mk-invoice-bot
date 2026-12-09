@@ -74,7 +74,7 @@ def _placeholder(slot: str) -> bytes:
 
 
 async def pictures(conn: AsyncConnection[Any]) -> Images:
-    """The pictures for a page: the ones sent from /admin, else the placeholder of each empty slot (R-E38)."""
+    """The pictures for a page: the ones sent from /admin, else the placeholder of each empty slot (R-E39)."""
     found = await conn.execute("SELECT slot, data FROM exports_images")
     sent = {slot: bytes(data) for slot, data in await found.fetchall()}
     return Images(**{slot: sent.get(slot) or _placeholder(slot) for slot in Images.SLOTS})

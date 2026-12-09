@@ -54,7 +54,7 @@ _PITCH = 13.93
 
 @dataclass(frozen=True, slots=True)
 class Images:
-    """The company's images; a missing one leaves its place blank (R-E39).
+    """The company's images; a missing one leaves its place blank (R-E38).
 
     ``images.pictures`` fills an empty slot with the placeholder; the page draws what it is given.
     """
