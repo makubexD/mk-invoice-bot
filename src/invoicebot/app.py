@@ -513,34 +513,24 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         google_tokens = _google_tokens(settings, cfg, http, store, _erp_google_accounts(settings, choices))
         sources = _media_sources(wirings)
         late.fill(ChannelMedia(sources, settings.data_dir / "erp" / "media", cfg.limits.media), google_tokens)
+        steps = _ViewSteps(pool, settings, prefixes, runtime.directory, http, sunat_secrets, sources)
         started = _Started(
-            settings=settings,
+            steps=steps,
             cfg=cfg,
-            pool=pool,
             store=store,
-            directory=runtime.directory,
             rules=runtime.rules,
-            prefixes=prefixes,
             sunat_port=sunat_port,
-            sources=sources,
             google_tokens=google_tokens,
-            sunat_secrets=sunat_secrets,
-            http=http,
             graph_http=graph_http,
             guarded_http=guarded_http,
             probe_http=probe_http,
         )
         handlers = _job_handlers(started)
-        deliver = _deliver_handlers(settings, cfg, started.directory, graph_http, pool, store)
+        deliver = _deliver_handlers(settings, cfg, runtime.directory, graph_http, pool, store)
         handlers.update(_deliver_registry(cfg, deliver, http, pool, google_tokens, settings.data_dir))
         worker = Worker(
             pool,
-            _for_receipt_users(
-                erp,
-                cfg,
-                _ViewSteps(pool, settings, prefixes, started.directory, http, sunat_secrets, sources),
-                handlers,
-            ),
+            _for_receipt_users(erp, cfg, steps, handlers),
             on_dead=partial(notify_dead, profiles=cfg.profiles),
         )
         github_app = _github_app(cfg, store, http)
@@ -566,21 +556,28 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
 
 
 @dataclass(frozen=True)
+class _ViewSteps:
+    """The process-wide parts every job handler is built from, a receipt user's own too (R-U4)."""
+
+    pool: Pool
+    settings: Settings
+    prefixes: HelperPrefixes
+    directory: StoreDirectory
+    http: httpx.AsyncClient
+    sunat_secrets: Secrets | None
+    sources: Mapping[str, MediaSource]
+
+
+@dataclass(frozen=True)
 class _Started:
     """What the process builds once at start and its jobs and background tasks share."""
 
-    settings: Settings
+    steps: _ViewSteps
     cfg: Config
-    pool: Pool
     store: SecretStore
-    directory: StoreDirectory
     rules: tuple[CompiledRule, ...]
-    prefixes: HelperPrefixes
     sunat_port: RecordingPort
-    sources: dict[str, MediaSource]
     google_tokens: dict[str, GoogleTokens]
-    sunat_secrets: Secrets | None
-    http: httpx.AsyncClient
     graph_http: httpx.AsyncClient
     guarded_http: httpx.AsyncClient
     probe_http: httpx.AsyncClient
@@ -589,45 +586,55 @@ class _Started:
 def _job_handlers(started: _Started) -> dict[str, Handler]:
     """The handler of every job step, except flow B's deliver steps."""
     handlers: dict[str, Handler] = {
-        **_media_handlers(started.cfg, started.sources, started.settings, started.pool),
+        **_media_handlers(started.cfg, started.steps.sources, started.steps.settings, started.steps.pool),
         **_portal_handlers(
-            started.pool,
+            started.steps.pool,
             started.probe_http,
-            _probe_deps(started.pool, started.cfg, started.settings, started.prefixes),
+            _probe_deps(started.steps.pool, started.cfg, started.steps.settings, started.steps.prefixes),
         ),
-        EXTRACT_STEP: _extract_handler(started.pool, started.cfg, started.settings, started.prefixes),
-        ROUTE_STEP: make_route_handler(started.pool, started.cfg, started.directory, started.rules),
+        EXTRACT_STEP: _extract_handler(
+            started.steps.pool, started.cfg, started.steps.settings, started.steps.prefixes
+        ),
+        ROUTE_STEP: make_route_handler(
+            started.steps.pool, started.cfg, started.steps.directory, started.rules
+        ),
         FETCH_STEP: make_fetch_handler(
-            started.pool,
+            started.steps.pool,
             started.cfg,
-            started.directory,
+            started.steps.directory,
             _fetch_registries(
-                started.settings,
+                started.steps.settings,
                 started.cfg,
-                started.directory,
+                started.steps.directory,
                 started.guarded_http,
-                _InboxDeps(started.http, started.graph_http, started.google_tokens),
+                _InboxDeps(started.steps.http, started.graph_http, started.google_tokens),
                 _FetcherDeps(
-                    _sol_fetcher(started.cfg, started.directory, started.store, started.prefixes),
-                    started.prefixes,
-                    PoolLearnedPortals(started.pool),
+                    _sol_fetcher(started.cfg, started.steps.directory, started.store, started.steps.prefixes),
+                    started.steps.prefixes,
+                    PoolLearnedPortals(started.steps.pool),
                     started.sunat_port,
                 ),
             ),
-            started.settings.data_dir,
-            schedules=_fetch_schedules(started.directory),
+            started.steps.settings.data_dir,
+            schedules=_fetch_schedules(started.steps.directory),
         ),
-        FETCH_PROGRESS_STEP: make_fetch_progress_handler(started.pool),
+        FETCH_PROGRESS_STEP: make_fetch_progress_handler(started.steps.pool),
         BOUNCE_CHECK_STEP: make_bounce_check_handler(
-            started.pool, started.cfg, _bounce_readers(started.settings, started.cfg, started.graph_http)
+            started.steps.pool,
+            started.cfg,
+            _bounce_readers(started.steps.settings, started.cfg, started.graph_http),
         ),
-        SEND_DOCUMENTS_STEP: make_send_documents_handler(started.pool, started.settings.data_dir),
-        CAPTCHA_TIMEOUT_STEP: make_captcha_timeout_handler(started.pool, started.settings.data_dir),
+        SEND_DOCUMENTS_STEP: make_send_documents_handler(started.steps.pool, started.steps.settings.data_dir),
+        CAPTCHA_TIMEOUT_STEP: make_captcha_timeout_handler(
+            started.steps.pool, started.steps.settings.data_dir
+        ),
         FETCH_KEY_STEP: _key_fetch_handler(
-            started.pool, started.cfg, started.sunat_port, started.settings.data_dir
+            started.steps.pool, started.cfg, started.sunat_port, started.steps.settings.data_dir
         ),
     }
-    handlers |= _validation_handlers(started.cfg, started.pool, started.http, started.sunat_secrets)
+    handlers |= _validation_handlers(
+        started.cfg, started.steps.pool, started.steps.http, started.steps.sunat_secrets
+    )
     return handlers
 
 
@@ -642,17 +649,17 @@ def _background_tasks(
     return {
         "worker": worker.run,
         "outbox": partial(_send_forever, sender),
-        "park": partial(_park_forever, started.pool, started.cfg.limits.question_timeout_h),
-        "reevaluate": partial(_reevaluate_at_start, started.pool, started.cfg, started.directory),
+        "park": partial(_park_forever, started.steps.pool, started.cfg.limits.question_timeout_h),
+        "reevaluate": partial(_reevaluate_at_start, started.steps.pool, started.cfg, started.steps.directory),
         "daily": partial(
-            daily_forever, started.pool, started.cfg.owner.timezone, _with_erp_tasks(daily_tasks, erp)
+            daily_forever, started.steps.pool, started.cfg.owner.timezone, _with_erp_tasks(daily_tasks, erp)
         ),
         "selfcheck": partial(
             selfcheck_forever,
-            started.pool,
+            started.steps.pool,
             started.cfg.profiles,
             started.cfg.ops.self_alerts,
-            started.settings.data_dir,
+            started.steps.settings.data_dir,
             disk_used_pct,
         ),
     }
@@ -987,19 +994,6 @@ def _extract_handler(pool: Pool, cfg: Config, settings: Settings, prefixes: Help
         GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
         helper_prefix=prefixes.image,
     )
-
-
-@dataclass(frozen=True)
-class _ViewSteps:
-    """The process-wide parts of the handlers a receipt user's jobs are built with (R-U4)."""
-
-    pool: Pool
-    settings: Settings
-    prefixes: HelperPrefixes
-    directory: StoreDirectory
-    http: httpx.AsyncClient
-    sunat_secrets: Secrets | None
-    sources: Mapping[str, MediaSource]
 
 
 def _view_handlers(steps: _ViewSteps, view: Config) -> dict[str, Handler]:
@@ -1491,16 +1485,23 @@ class DailyRuns:
 def _daily_runs(started: _Started, drive: Drive, github_app: GitHubApp | None) -> DailyRuns:
     """What the daily timetable runs."""
     return DailyRuns(
-        backup=partial(_run_backup, started.settings, started.cfg, started.pool, drive),
-        retention=partial(_run_retention, started.pool, started.cfg),
+        backup=partial(_run_backup, started.steps.settings, started.cfg, started.steps.pool, drive),
+        retention=partial(_run_retention, started.steps.pool, started.cfg),
         housekeeping=partial(
-            housekeep, started.pool, started.settings.data_dir, started.cfg.ops.retention_days.chat_documents
+            housekeep,
+            started.steps.pool,
+            started.steps.settings.data_dir,
+            started.cfg.ops.retention_days.chat_documents,
         ),
         padron=partial(
-            _run_padron_refresh, started.pool, started.guarded_http, started.cfg, started.settings.data_dir
+            _run_padron_refresh,
+            started.steps.pool,
+            started.guarded_http,
+            started.cfg,
+            started.steps.settings.data_dir,
         ),
-        digest=partial(daily_digest, started.pool, started.cfg.profiles, started.cfg.gaps),
-        github_health=_github_health_run(github_app, started.pool, started.cfg),
+        digest=partial(daily_digest, started.steps.pool, started.cfg.profiles, started.cfg.gaps),
+        github_health=_github_health_run(github_app, started.steps.pool, started.cfg),
     )
 
 
