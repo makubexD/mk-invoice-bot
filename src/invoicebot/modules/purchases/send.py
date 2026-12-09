@@ -6,16 +6,14 @@ commit; what became of it comes back to :mod:`~invoicebot.modules.purchases.mail
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Sequence
-from datetime import datetime
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.mail import MailDraft
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import ids, mail_records, mails, records, suggest
+from invoicebot.modules.purchases import mail_records, mails, records, suggest, thread_mail
 from invoicebot.modules.purchases.screens import (
     SCREENS,
     Seams,
@@ -29,10 +27,8 @@ from invoicebot.modules.purchases.screens import (
 )
 
 ADDRESS = "address"
-#: The send job's deadline, well inside :data:`mail_records.STALE`.
-_JOB_SECONDS = 300
-#: CP-010 is cut here, under every channel's longest text.
-_SHOWN_CHARS = 3500
+#: How much of a mail is shown in the chat.
+SHOWN_CHARS = 3500
 #: What is shown back of a text that is not an address.
 _ECHO_CHARS = 60
 
@@ -120,7 +116,7 @@ async def _show_mail(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg:
     draft = await _compose(ctx, request, party)
     shown = f"{draft.subject}\n\n{draft.body}"
     record = f"{request.number} · {party.short_name}"
-    await ctx.reply("CP-010", record=record, mail=shown[:_SHOWN_CHARS])
+    await ctx.reply("CP-010", record=record, mail=shown[:SHOWN_CHARS])
 
 
 @screen("send")
@@ -139,8 +135,14 @@ async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
     draft = await _compose(ctx, request, party)
     person = ctx.person
 
+    heading = f"{request.number} · {party.short_name}"
+
     async def leave(task: TaskContext) -> None:
-        await _leave(task, seams, request, draft, person, stamped)
+        async with task.transaction() as conn:
+            if not await mail_records.stamp_is_current(conn, request.id, stamped):
+                return
+        record = mail_records.record_of(request.id)
+        await thread_mail.hand_over(task, seams, record, draft, (person, request.created_by), heading)
 
     ctx.after_commit(leave)
 
@@ -148,28 +150,3 @@ async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
 async def _compose(ctx: ModuleContext, request: records.Request, party: catalog_api.Party) -> MailDraft:
     name = (await records.people_names(ctx.conn)).get(ctx.person, "")
     return await mails.request_mail(ctx.conn, ctx.texts, request, party, name)
-
-
-async def _leave(
-    task: TaskContext,
-    seams: Seams,
-    request: records.Request,
-    draft: MailDraft,
-    person: str,
-    stamped: datetime,
-) -> None:
-    """Hand the mail to the kernel while the claim still holds."""
-    sender = seams.mail.held
-    if sender is None:
-        raise RuntimeError("purchases is on without the company mail")
-    async with asyncio.timeout(_JOB_SECONDS):
-        async with task.transaction() as conn:
-            if not await mail_records.stamp_is_current(conn, request.id, stamped):
-                return
-        record = mail_records.record_of(request.id)
-        sent = await sender.send(task, ids.NAME, record, draft, person, request.created_by)
-        if sent is None:
-            async with task.transaction() as conn:
-                supplier = await catalog_api.get_supplier(conn, frozenset({ids.AREA}), request.supplier_id)
-                name = task.texts["CP-185"] if supplier is None else supplier.short_name
-                await task.notify(conn, person, "CP-191", record=f"{request.number} · {name}")

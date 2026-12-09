@@ -10,6 +10,7 @@ import pytest
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
+    OWNER,
     CatalogChat,
     Channel,
     Replies,
@@ -21,11 +22,12 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     Paying,
     clean_paying,
     clean_purchases,
+    mail_tick,
 )
 from integration.test_purchases_payments import ordered, pay
-from integration.test_purchases_prices import _rows
-from integration.test_purchases_supplier import _press, _ruc, _titles
-from invoicebot.kernel.files import FileText, InvoiceLine
+from integration.test_purchases_prices import _draft, _rows
+from integration.test_purchases_supplier import _press, _ruc, _seed, _titles
+from invoicebot.kernel.files import FileText, InvoiceLine, MediaFile
 from invoicebot.store.db import Pool
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import DocKey, Fetched, SunatUnavailable
@@ -335,3 +337,121 @@ async def test_the_folder_of_an_expense_the_buyer_cannot_see_is_not_linked(
     assert [sent.rule_id for sent in seen] == ["CP-067"]
     assert any("Bebidas Alfa" in sent.text for sent in replies)  # the request's own card
     assert "CP-067" not in [sent.rule_id for sent in replies]
+
+
+_PDF = b"%PDF-1.7 factura"
+
+
+async def _mailed(world: Paying, chat: CatalogChat, name: str, data: bytes) -> str:
+    """A sent and ordered request, the supplier's mail with one file, and its "Es la factura"."""
+    (supplier,), (product,) = await _seed(world.pool, ["Bebidas Alfa"], ["Gaseosa A 500 ml"])
+    request = await _draft(world.pool, OWNER, supplier, [product], 10)
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET quote_email = 'ventas@example.com'")
+    await chat.press(f"com_send_{request}")
+    await mail_tick(chat)
+    asked = await chat.press(f"com_price_{request}")
+    await chat.press(_press(asked, "Sin IGV"))
+    replies = await chat.send("2")
+    offered = await chat.press(_press(replies, "No dice"))
+    await chat.press(_press(offered, "Solo pagar"))
+    thread = next(m.thread_id for m in world.mail.messages.values() if m.sent)
+    reply = world.mail.add(thread, sender="ventas@example.com", attachment_names=(name,), verified=True)
+    world.mail.files[reply.id] = (MediaFile(data, "application/octet-stream", name),)
+    await mail_tick(chat)
+    told = await _rows(
+        world.pool,
+        "SELECT payload_json->'buttons'->0->>'id' FROM outbox WHERE payload_json->>'rule_id' = 'CP-019'",
+    )
+    return str(told[0][0])
+
+
+async def _said(pool: Pool, rule_id: str) -> int:
+    rows = await _rows(
+        pool,
+        f"SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = '{rule_id}'",  # noqa: S608  test ids
+    )
+    return int(rows[0][0])
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_xml_of_the_thread_is_filed_and_a_second_press_says_so(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q67: the XML says number and total; pressed again the request has its invoice."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat(channel)
+    button = await _mailed(world, chat, "F001-123.xml", _XML)
+
+    await chat.press(button)
+    assert await _rows(db_pool, _STORED) == [("F001-123", Decimal("23.60"))]
+    again = await chat.press(button)
+
+    assert "ya tiene su factura" in again[0].text
+    assert await _said(db_pool, "CP-060") == 1
+
+
+async def test_a_pdf_of_the_thread_asks_number_and_total(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q67: a PDF gives neither, so both are typed and the mail's file is filed."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    button = await _mailed(world, chat, "factura.pdf", _PDF)
+
+    await chat.press(button)
+    await chat.send("F001-123")
+    await chat.send("23.60")
+
+    assert await _rows(db_pool, _STORED) == [("F001-123", Decimal("23.60"))]
+    assert await _rows(db_pool, "SELECT count(*) FROM expenses_documents WHERE kind = 'invoice'") == [(1,)]
+
+
+async def test_an_xml_of_another_issuer_in_the_thread_is_refused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q67: CP-178 and nothing stored."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    button = await _mailed(world, chat, "otra.xml", _OTHER)
+
+    await chat.press(button)
+
+    assert await _said(db_pool, "CP-178") == 1
+    assert await _rows(db_pool, _STORED) == [(None, None)]
+
+
+async def _invoiced_short(world: Paying, chat: CatalogChat) -> dict[str, str]:
+    """A mailed order of ten whose XML invoice charges eight: the buttons of CP-061, by title."""
+    await chat.press(await _mailed(world, chat, "F001-123.xml", _SHORT))
+    rows = await _rows(
+        world.pool,
+        "SELECT b->>'title', b->>'id' FROM outbox, jsonb_array_elements(payload_json->'buttons') b"
+        " WHERE payload_json->>'rule_id' = 'CP-061'",
+    )
+    return {str(title): str(button) for title, button in rows}
+
+
+async def test_a_difference_is_told_in_the_thread_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q68: CP-063, then CP-212 on "Enviar"; a second "Enviar" sends nothing."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    buttons = await _invoiced_short(world, chat)
+    before = len(world.mail.sent)
+
+    asked = await chat.press(buttons["Avisar en su hilo"])
+    send = _press(asked, "Enviar")
+    await chat.press(send)
+    await chat.press(send)
+
+    (mail,) = world.mail.sent[before:]
+    assert "F001-123" in mail.body
+    assert "¿Nos confirman la diferencia?" in mail.body
+
+
+async def test_with_no_thread_there_is_nothing_to_tell(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q68: a request never mailed offers merma and documents only."""
+    chat = _world(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+
+    await chat.press(f"com_invhave_{request}")
+    replies = await chat.send_file("F001-123.xml", "application/xml", _SHORT)
+
+    assert "Avisar en su hilo" not in _titles(replies)
+    assert "Registrar merma" in _titles(replies)

@@ -24,7 +24,6 @@ from invoicebot.modules.sales import proforma, records
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.settings import DEFAULT_LANGUAGE, SalesSettings
 
-QUOTE_FOLDER = "1_Cotizacion"
 _PDF_MIME = "application/pdf"
 
 
@@ -140,7 +139,7 @@ async def save_pdf(files: Files, quote_id: int) -> Pdf:
             raise LookupError(f"{quote.number} v{version.version} is frozen")
         data = await files.sheets.export_tab_pdf(version.file_id, files.settings.proforma_tab)
         name = f"{proforma.file_name(quote.number, version.version)}.pdf"
-        folder_id = await files.folders.ensure_folder(quote.folder_id, QUOTE_FOLDER)
+        folder_id = await files.folders.ensure_folder(quote.folder_id, numbers.QUOTE_FOLDER)
         # Found by id, never by name: a person's upload of that name is kept (R-G10).
         if version.pdf_file_id and await _still_there(files.folders, version.pdf_file_id):
             pdf_id = version.pdf_file_id
@@ -194,7 +193,7 @@ async def _copy(
     """Copy the earlier version's file, else the template of the language (R-Q30, R-Q36)."""
     templates = files.settings.proforma_templates
     source = earlier or templates.get(version.language) or templates[DEFAULT_LANGUAGE]
-    inside = await files.folders.ensure_folder(folder_id, QUOTE_FOLDER)
+    inside = await files.folders.ensure_folder(folder_id, numbers.QUOTE_FOLDER)
     name = proforma.file_name(quote.number, version.version)
     if version.language != DEFAULT_LANGUAGE:  # a copy of its own: same-named files are kept (E-D278)
         name = f"{name}_{version.language}"

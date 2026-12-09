@@ -17,6 +17,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     Paying,
     clean_paying,
     clean_purchases,
+    mail_tick,
 )
 from integration.test_purchases_prices import _draft, _rows
 from integration.test_purchases_supplier import _press, _ruc, _seed
@@ -205,3 +206,47 @@ async def test_a_buyer_who_sees_part_is_told_those_suppliers_and_no_cost(
     assert "Compradas 20 (Cajas Uno, otras compras)" in short
     assert "(— con IGV)" in short
     assert "Cajas Dos" not in short
+
+
+async def test_the_warehouse_is_told_the_shortfall_without_the_seller(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q69, E-D384: CP-211 in the warehouse's thread names the order, not whom it was bought from."""
+    (maker, warehouse), (box, work) = await _seed(
+        db_pool, ["Cajas Uno", "Almacén Sur"], ["Caja de cartón", "Armado de caja"]
+    )
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE catalog_parties SET quote_email = 'almacen@example.com' WHERE id = %s", (warehouse,)
+        )
+    line = InvoiceLine("Armado de caja", Decimal(8), None)
+    read = FileText(
+        "",
+        doc="F001-9",
+        total=Decimal("11.80"),
+        currency="PEN",
+        issuer=_ruc(2),
+        kind="factura",
+        lines=(line,),
+    )
+    world = Paying(db_pool, tmp_path, reader=FakeReader({_XML: read}))
+    chat = world.chat()
+    chat.erp_modules["purchases"] = {"assembly": [[str(work), str(box)]]}
+    await _order(chat, db_pool, maker, box, "2")
+    service = await _draft(db_pool, OWNER, warehouse, [work], 10)
+    await chat.press(f"com_send_{service}")
+    await mail_tick(chat)
+    asked = await chat.press(f"com_price_{service}")
+    await chat.press(_press(asked, "Sin IGV"))
+    await chat.press(_press(await chat.send("1"), "No dice"))
+    await chat.press(f"com_order_{service}_1")
+    await chat.press(f"com_invhave_{service}")
+    replies = await chat.send_file("factura.xml", "application/xml", _XML)
+    short = [sent for sent in replies if sent.rule_id == "CP-062"]
+    before = len(world.mail.sent)
+
+    asked = await chat.press(_press(short, "Avisar en su hilo"))
+    await chat.press(_press(asked, "Enviar"))
+
+    (mail,) = world.mail.sent[before:]
+    assert "Compramos 10 de Caja de cartón (pedido " in mail.body
+    assert "quedan 2 sin armar" in mail.body
+    assert "Cajas Uno" not in mail.body

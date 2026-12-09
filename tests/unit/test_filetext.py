@@ -13,7 +13,7 @@ import pytest
 from bank_pdfs import range_lines, statement_pdf
 from invoicebot.config.loader import load_config
 from invoicebot.filetext import HELPER_MODULE, MAX_OUTPUT_BYTES, HelperReader
-from invoicebot.kernel.files import FileText, MediaFile
+from invoicebot.kernel.files import CreditNote, FileText, MediaFile
 
 _EMPTY = FileText("")
 
@@ -124,3 +124,15 @@ async def test_the_helper_runs_behind_the_sandbox_prefix() -> None:
     read = await _reader(*echo).read(_pdf(b"%PDF-1.4"))
 
     assert f"-P -m {HELPER_MODULE} pdf " in read.text
+
+
+async def test_a_credit_note_xml_is_never_read_as_an_invoice() -> None:
+    """R-Q71, D11: its values are apart, so the invoice fields stay empty."""
+    note = (
+        b'<CreditNote xmlns:cbc="urn:cbc"><cbc:ID>FC01-7</cbc:ID>'
+        b"<cbc:DocumentCurrencyCode>PEN</cbc:DocumentCurrencyCode></CreditNote>"
+    )
+
+    read = await _reader().read(MediaFile(note, "application/xml", "nota.xml"))
+
+    assert read == FileText("", kind="nota_credito", credit_note=CreditNote("FC01-7", None, None, "PEN"))

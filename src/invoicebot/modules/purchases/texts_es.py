@@ -232,6 +232,7 @@ PURCHASES = Catalog(
         "CP-174": "Ahora no pude guardar y no guardé nada. Envíame el archivo otra vez en un rato.",
         "CP-175": "¿Cuál es el total de la factura, con IGV ({currency})?",
         "CP-176": "el total",
+        "CP-177": "Ahora no pude leer la constancia. Toca Enviar otra vez en un rato.",
         "CP-178": "Ese XML no es una factura de {supplier} que pueda leer. Envíame otro archivo.",
         "CP-179": "Esta compra ya tiene su factura.",
         "CP-180": "Ahora no pude guardar y no guardé nada. Escribe el total otra vez en un rato.",
@@ -248,6 +249,13 @@ PURCHASES = Catalog(
         "CP-191": "Ya se está enviando.",
         "CP-192": "No pude enviar el correo a {supplier}. La solicitud sigue igual.",
         "CP-193": "Escribió {writer} en este hilo. No es la dirección de {supplier}: míralo en Gmail.",
+        "CP-194": "❗ No se pudo entregar a {to}: {reason}. La solicitud no cambia.",
+        "CP-195": "No pude leer el hilo en el correo. Prueba más tarde.",
+        "CP-196": "No pude guardar {file} en Drive. Lo intento de nuevo.",
+        "CP-197": "{file} no es un PDF que pueda guardar. Los precios quedan.",
+        "CP-198": 'Ahora no pude guardar y no guardé nada. Toca "Es la factura" otra vez en un rato.',
+        "CP-199": "{file} no es un PDF que pueda guardar. No guardé nada.",
+        "CP-200": "Ya no puedo leer la constancia: no envié nada. El pago está guardado.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"
@@ -281,6 +289,8 @@ PURCHASES = Catalog(
             "{quoted} y la factura dice {invoiced}. ¿Nos confirman la diferencia?"
         ),
         "CP-213": "{sender} · Compras",
+        "CP-214": "Ese XML no es una nota de crédito de {supplier} que pueda leer. Envíame otro archivo.",
+        "CP-215": "La nota de crédito {doc} ya está guardada en esta compra.",
         "CP-401": "{supplier} no respondió la solicitud de {number}.",
         "CP-402": "Debes {items}.",
         "CP-403": "Facturas pendientes: {folders}.",

@@ -9,10 +9,10 @@ from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import money as purchase_money
-from invoicebot.modules.purchases import records, rights
+from invoicebot.modules.purchases import records, reminders, rights, thread_mail
 from invoicebot.modules.purchases.screens import (
     CLOSED_STATES,
-    OPEN_STATES,
+    PRICEABLE_STATES,
     ROWS,
     SCREENS,
     Seams,
@@ -94,19 +94,45 @@ async def _show(ctx: ModuleContext, request: records.Request) -> None:
             values["owed"] = money(owed, request.currency)
         else:
             text = "CP-169"
-    await ctx.reply(text, buttons=_rows(ctx, request, owed), record=f"{number} · {supplier}", **values)
+    back = purchase_money.returnable(paid, refunded)
+    invoiced = await records.invoice_of(ctx.conn, request.id) is not None
+    buttons = _rows(ctx, request, owed, back, await _mail_rows(ctx, request), invoiced=invoiced)
+    await ctx.reply(text, buttons=buttons, record=f"{number} · {supplier}", **values)
 
 
-def _rows(ctx: ModuleContext, request: records.Request, owed: Decimal) -> tuple[Button, ...]:
+async def _mail_rows(ctx: ModuleContext, request: records.Request) -> list[Button]:
+    """ "Ver hilo" with a thread, and "Recordar proveedor" while something is awaited."""
+    if await thread_mail.of(ctx, request) is None:
+        return []
+    rows = [button("thread", ctx.texts["CP-158"], request.id)]
+    if await reminders.offered(ctx, request):
+        rows.append(button("remind", ctx.texts["CP-148"], request.id))
+    return rows
+
+
+def _rows(
+    ctx: ModuleContext,
+    request: records.Request,
+    owed: Decimal,
+    back: Decimal,
+    mail_rows: list[Button],
+    *,
+    invoiced: bool,
+) -> tuple[Button, ...]:
     """What fits the state and the person's rights (R-Q74, R-Q77)."""
     rows = []
     if request.state == "draft":
         rows.append(button("send", ctx.texts["CP-115"], request.id))
-    if request.state in OPEN_STATES:
+    if request.state in PRICEABLE_STATES:
         rows.append(button("price", ctx.texts["CP-120"], request.id))
     visible_pay = may_pay(ctx)
     if owed and visible_pay:
         rows.append(button("pay", ctx.texts["CP-130"], request.id))
+    if back and visible_pay:
+        rows.append(button("refund", ctx.texts["CP-135"], request.id))
+    if invoiced and visible_pay:
+        rows.append(button("creditnote", ctx.texts["CP-136"], request.id))
+    rows += mail_rows
     if request.expense_id is not None and visible_pay:
         rows.append(expenses_api.open_expense(request.expense_id, ctx.texts["CP-141"]))
     if request.state not in CLOSED_STATES:

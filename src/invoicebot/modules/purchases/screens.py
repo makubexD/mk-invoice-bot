@@ -13,7 +13,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import Attachment, Button, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.amounts import plain
@@ -25,6 +25,7 @@ from invoicebot.kernel.files import (
     SlowSlots,
 )
 from invoicebot.kernel.live_settings import LiveSection
+from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import today as today
 from invoicebot.kernel.storage import Folders
@@ -47,6 +48,8 @@ _DAY = re.compile(r"([0-9]{1,2})/([0-9]{1,2})")
 _YEARS_AHEAD = 8
 #: The states that take prices.
 OPEN_STATES = ("draft", "sent")
+#: An ordered request also takes prices: the supplier's later quotation (R-Q63).
+PRICEABLE_STATES = (*OPEN_STATES, "accepted")
 #: A request in one of these has nothing left to cancel.
 CLOSED_STATES = ("cancelled", "rejected")
 
@@ -70,6 +73,8 @@ class Seams:
     reader: FileReader | None
     sale_cancelled: SaleCancelled
     mail: MailSenderSlot
+    #: The company mailbox, for reading a thread.
+    mailbox: CompanyMail
     #: Fetched invoices are filed one at a time. They wait here holding no connection, and take
     #: none of ``slots``, so a queue of them never makes another person's file wait.
     filing: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -95,6 +100,17 @@ async def expense_closed(ctx: ModuleContext, request: records.Request) -> bool:
     record = f"{request.number} · {await supplier_name(ctx, request.supplier_id)}"
     await ctx.reply("CP-173", record=record)
     return True
+
+
+def keep_file(msg: InboundMessage) -> dict[str, Any]:
+    """What a draft keeps of the message's file, to read it again with :func:`kept_message`."""
+    return {"channel": msg.channel, "attachment": msg.attachments[0].model_dump(mode="json")}
+
+
+def kept_message(msg: InboundMessage, state: dict[str, Any]) -> InboundMessage:
+    """``msg`` carrying the file the draft kept."""
+    attachment = Attachment.model_validate(state["attachment"])
+    return msg.model_copy(update={"channel": state["channel"], "attachments": [attachment]})
 
 
 async def sent_file(seams: Seams, msg: InboundMessage) -> MediaFile | None:
