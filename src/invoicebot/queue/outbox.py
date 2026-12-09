@@ -90,14 +90,11 @@ class _Failure:
     """How one delivery failed and how the row is scheduled again (R-11.10)."""
 
     error: str
+    #: The exception's class name, or a fixed label: the only part of the error a log line may carry.
+    error_class: str
     permanent: bool = False
     delay: timedelta | None = None
     outside_window: OutsideWindow | None = None
-
-
-def _error_class(error: str) -> str:
-    """The ``Type`` of a ``Type: message`` error, so a log line never carries the message."""
-    return error.split(":", 1)[0]
 
 
 async def add(
@@ -518,15 +515,17 @@ class OutboxSender:
         """
         transport = self._transports.get(row.channel)
         if transport is None:
-            return None, _Failure(f"no transport for channel {row.channel}")
+            return None, _Failure(f"no transport for channel {row.channel}", "NoTransport")
         try:
             message_id = await transport(row)
         except OutsideWindow as exc:
-            return None, _Failure(describe_error(exc), outside_window=exc)
+            return None, _Failure(describe_error(exc), type(exc).__name__, outside_window=exc)
         except SendLater as exc:
-            return None, _Failure(exc.reason, delay=exc.delay)
+            return None, _Failure(exc.reason, type(exc).__name__, delay=exc.delay)
         except Exception as exc:  # CancelledError is a BaseException and propagates
-            return None, _Failure(describe_error(exc), permanent=isinstance(exc, PermanentSendError))
+            return None, _Failure(
+                describe_error(exc), type(exc).__name__, permanent=isinstance(exc, PermanentSendError)
+            )
         return message_id, None
 
     async def _record_failure(
@@ -559,7 +558,7 @@ class OutboxSender:
                     "outbox row %d: %s did not take it, held again: %s",
                     row.id,
                     row.channel,
-                    _error_class(failure.error),
+                    failure.error_class,
                 )
                 return overflowed
             await conn.execute(
@@ -577,7 +576,7 @@ class OutboxSender:
                 row.channel,
                 permanent,
                 attempts,
-                _error_class(failure.error),
+                failure.error_class,
             )
             return False
         await conn.execute(
