@@ -61,14 +61,28 @@ class InvoiceLine:
 
 
 @dataclass(frozen=True)
+class CreditNote:
+    """What a credit note XML states; ``currency`` is as written."""
+
+    doc: str | None
+    issuer: str | None
+    total: Decimal | None
+    currency: str | None
+
+
+@dataclass(frozen=True)
 class FileText:
-    """The text of a file; ``doc``, ``total`` and ``currency`` come only from an invoice XML (D11)."""
+    """The text of a file; ``doc``, ``total`` and ``currency`` come only from an invoice XML (D11).
+
+    A credit note XML has ``kind`` "nota_credito" and its values in ``credit_note`` only, so whoever
+    reads invoices never takes it for one.
+    """
 
     text: str
     doc: str | None = None
     total: Decimal | None = None
     currency: str | None = None
-    #: From an XML only: the issuer's RUC, and "factura" or "boleta" when it is one.
+    #: From an XML only: the issuer's RUC, and "factura", "boleta" or "nota_credito".
     issuer: str | None = None
     kind: str | None = None
     lines: tuple[InvoiceLine, ...] = ()
@@ -76,6 +90,7 @@ class FileText:
     buyer: str | None = None
     stated_total: Decimal | None = None
     stated_currency: str | None = None
+    credit_note: CreditNote | None = None
 
 
 class MediaUnavailable(Exception):

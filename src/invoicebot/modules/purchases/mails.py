@@ -58,6 +58,23 @@ async def request_mail(
     )
 
 
+async def follow_up(
+    conn: AsyncConnection[Any],
+    texts: Mapping[str, str],
+    supplier: catalog_api.Party,
+    sender: str,
+    text_id: str,
+    values: Mapping[str, str],
+) -> MailDraft:
+    """One of the replies CP-204 to CP-212 to the supplier's quote address, signed by ``sender``."""
+    template = texts[text_id]
+    contact = await _contact(conn, supplier.id) if "{contact}" in template else ""
+    text = template.format(contact=contact, **values)
+    if not contact:
+        text = text.replace("Hola ,", "Hola,", 1)
+    return MailDraft((supplier.quote_email or "",), f"{text}\n{texts['CP-213'].format(sender=sender)}")
+
+
 async def _row(conn: AsyncConnection[Any], line: records.Line) -> tuple[str, ...]:
     """The cells of CP-203: quantity, unit, name, how many each holds and no remark."""
     product = await catalog_api.get_product(conn, _AREAS, line.product_id)

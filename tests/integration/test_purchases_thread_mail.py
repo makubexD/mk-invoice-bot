@@ -1,0 +1,96 @@
+"""Mails in the supplier's thread: "Confirmar pedido" and what becomes of it (R-Q60), E-D375."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    CatalogChat,
+    Channel,
+    Replies,
+    clean_catalog_chat,
+)
+from integration.mail_rig import FakeMail
+from integration.purchases_chat import (  # noqa: F401  clean_purchases is autouse once imported
+    clean_purchases,
+    mail_tick,
+)
+from integration.test_purchases_order import _priced, _queued, _states
+from integration.test_purchases_prices import _rows
+from integration.test_purchases_send import asking
+from integration.test_purchases_supplier import _press, _titles
+from invoicebot.kernel.storage import StorageRefused
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+
+async def asked_and_priced(
+    pool: Pool, tmp_path: Path, channel: Channel = "telegram"
+) -> tuple[CatalogChat, FakeMail, int, Replies]:
+    """A request asked by mail and priced: the replies end in CP-033."""
+    chat, mail, request, _ = await asking(pool, tmp_path, channel)
+    await chat.press(f"com_send_{request}")
+    await mail_tick(chat)  # the first look
+    return chat, mail, request, await _priced(chat, request)
+
+
+def _bounce(mail: FakeMail, which: int) -> None:
+    """A delivery report about the ``which``-th mail that left."""
+    header = list(mail.message_ids)[which]
+    thread = next(m.thread_id for m in mail.messages.values() if m.sent)
+    mail.add(thread, report=True, bounced_id=header)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_confirmar_pedido_sends_one_mail_in_the_thread(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q60: accepted, CP-204 in the request's thread once, confirmed with CP-064."""
+    chat, mail, _request, offered = await asked_and_priced(db_pool, tmp_path, channel)
+    assert _titles(offered) == ["Confirmar pedido", "Ver correo", "Solo pagar"]
+    shown = await chat.press(_press(offered, "Ver correo"))
+    assert "Procedemos con el pedido" in shown[-2].text
+
+    await chat.press(_press(offered, "Confirmar pedido"))
+    await chat.press(_press(offered, "Confirmar pedido"))
+
+    assert len(mail.sent) == 2
+    order = mail.sent[1]
+    assert order.to == ("ventas@example.com",)
+    assert order.thread_id is not None
+    assert order.body.startswith("Hola, está todo conforme.")
+    assert await _states(db_pool) == [("accepted", 1)]
+    assert len(await _queued(db_pool, "CP-064")) == 1
+
+
+async def test_a_follow_up_that_bounces_leaves_the_request(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D375: CP-194 once; the state and the time it was asked do not change."""
+    chat, mail, _, offered = await asked_and_priced(db_pool, tmp_path)
+    await chat.press(_press(offered, "Confirmar pedido"))
+    before = await _rows(db_pool, "SELECT state, sent_at, bounced_at FROM purchases_requests")
+
+    _bounce(mail, 1)
+    await mail_tick(chat)
+    await mail_tick(chat)
+
+    assert await _rows(db_pool, "SELECT state, sent_at, bounced_at FROM purchases_requests") == before
+    assert len(await _queued(db_pool, "CP-194")) == 1
+    assert not await _queued(db_pool, "CP-085")
+
+
+async def test_a_follow_up_that_cannot_leave_says_so(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D375: CP-192 with only the card; the order stays confirmed."""
+    chat, mail, request, offered = await asked_and_priced(db_pool, tmp_path)
+    mail.fail["send_draft"] = [StorageRefused("no")]
+
+    await chat.press(_press(offered, "Confirmar pedido"))
+
+    assert await _states(db_pool) == [("accepted", 1)]
+    buttons = await _rows(
+        db_pool, "SELECT payload_json->'buttons' FROM outbox WHERE payload_json->>'rule_id' = 'CP-192'"
+    )
+    assert [b["id"] for b in buttons[0][0]] == [f"com_card_{request}"]

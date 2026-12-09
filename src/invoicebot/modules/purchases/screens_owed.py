@@ -6,7 +6,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import owing, rights
+from invoicebot.modules.purchases import owing, reminders, rights
 from invoicebot.modules.purchases.screens import (
     SCREENS,
     Seams,
@@ -16,6 +16,7 @@ from invoicebot.modules.purchases.screens import (
     paged,
     screen,
     supplier_name,
+    visible_request,
 )
 
 
@@ -57,6 +58,9 @@ async def _missing(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: s
     rows = [button("invhave", ctx.texts["CP-146"], order.id)]
     if supplier is not None and supplier.ruc is not None:
         rows.append(button("invsunat", ctx.texts["CP-147"], order.id))
+    request = await visible_request(ctx, arg)
+    if request is not None and await reminders.offered(ctx, request):
+        rows.append(button("remind", ctx.texts["CP-148"], order.id))
     rows.append(button("owed", ctx.texts["CP-122"]))
     paid_on = "" if order.paid_on is None else f"{order.paid_on:%d/%m}"
     await ctx.reply(

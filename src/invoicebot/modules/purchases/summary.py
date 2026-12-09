@@ -1,4 +1,4 @@
-"""The Compras lines of the daily summary and their rows under "Ver pendientes" (R-Q5, R-Q72)."""
+"""The Compras lines of the daily summary and their rows under "Ver pendientes" (R-Q5, R-Q72, R-Q73)."""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.kernel.amounts import money
+from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import PendingItem, SummaryLine, SummaryScope
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import ids, owing, records
+from invoicebot.modules.purchases import ids, owing, records, reminders
+from invoicebot.modules.purchases.settings import PurchasesSettings
 
 #: A line names this many, then " y {n} más" (§5).
 _NAMED = 9
@@ -29,12 +31,25 @@ def _joined(items: Sequence[str], named: int = _NAMED) -> str:
 
 
 class PurchasesSummary:
-    """What is owed, which invoices are missing, the drafts and yesterday's work (E-D300)."""
+    """Unanswered requests, debts, missing invoices, drafts and yesterday's work (E-D300, E-D377)."""
+
+    def __init__(self, settings: LiveSection[PurchasesSettings]) -> None:
+        self._settings = settings
+
+    async def _unanswered(
+        self, conn: AsyncConnection[Any], scope: SummaryScope
+    ) -> list[reminders.Unanswered]:
+        hours = self._settings.current.unanswered_hours
+        return await reminders.unanswered(conn, _creators(scope), hours)
 
     async def lines(self, conn: AsyncConnection[Any], scope: SummaryScope) -> Sequence[SummaryLine]:
-        """Return CP-402 to CP-405, each only when it has something to say."""
+        """Return CP-401 a request, then CP-402 to CP-405, each only with something to say."""
         entries = await owing.listing(conn, _creators(scope))
         lines = []
+        for asked in (await self._unanswered(conn, scope))[:_NAMED]:
+            supplier = await catalog_api.get_supplier(conn, _READER, asked.supplier_id)
+            name = "" if supplier is None else supplier.short_name
+            lines.append(SummaryLine("CP-401", {"supplier": name, "number": asked.number}))
         owed = []
         for entry in entries:
             if entry.folder is not None:
@@ -61,8 +76,11 @@ class PurchasesSummary:
         return lines
 
     async def pending(self, conn: AsyncConnection[Any], scope: SummaryScope) -> Sequence[PendingItem]:
-        """Return a row per owed or invoice-less request and per draft, opening its screen."""
-        items = []
+        """A row per unanswered, owed or invoice-less request and per draft, opening its screen."""
+        items = [
+            PendingItem(f"{scope.texts['CP-162']} {asked.number}", f"{ids.PREFIX}remind_{asked.id}")
+            for asked in await self._unanswered(conn, scope)
+        ]
         for entry in await owing.listing(conn, _creators(scope)):
             screen = "card" if entry.folder is None else "missing"
             items.append(PendingItem(entry.order.number, f"{ids.PREFIX}{screen}_{entry.order.id}"))
