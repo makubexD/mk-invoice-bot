@@ -249,8 +249,8 @@ typed one waits?
 
 **You provide:** suppliers with their quotation e-mail in the catalog.
 
-**[server]** `purchases` in `enabled`. It uses the `mail`, `operations_folder_id` and `modules.expenses.account` already
-set; sign the mailbox in again.
+**[/admin]** "Módulos" → "Compras" → "Datos", then "Encender". It uses the mailbox, folder and Gastos account already
+set. **[server]** Sign in again.
 
 **[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Compras". "Ajustes" → "Compras" (usual account, hours
 before a request counts as unanswered, assembly pairs).
