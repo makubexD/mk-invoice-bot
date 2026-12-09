@@ -18,6 +18,7 @@ from invoicebot.kernel.registry import (
     Focus,
     MenuEntry,
     Module,
+    ModuleOff,
     ModuleTask,
     PeriodicTask,
     TaskContext,
@@ -36,6 +37,7 @@ from invoicebot.modules.expenses import (
     sync,
 )
 from invoicebot.modules.expenses.format import record_name
+from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES
 
 NAME = "expenses"
@@ -70,6 +72,7 @@ def build(
     Raises:
         ValueError: a seam the module needs is not wired, or ``modules.expenses`` is missing or bad.
     """
+    ExpenseSettings.from_erp(erp)  # a bad section is named before what the server lacks
     if (
         deps is None
         or deps.folders is None
@@ -77,7 +80,7 @@ def build(
         or deps.media is None
         or deps.data_dir is None
     ):
-        raise ValueError("expenses needs Drive folders, the book sheet, the media seam and a data folder")
+        raise ModuleOff("expenses needs Drive folders, the book sheet, the media seam and a data folder")
     settings = live.section(erp, deps.folders, deps.sheets)
     seams = screens.Seams(
         deps.folders,

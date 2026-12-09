@@ -153,10 +153,10 @@ async def test_factory_receives_the_callers_deps(
     assert seen[0] is deps
 
 
-async def test_factory_rejecting_missing_deps_turns_erp_off_with_an_error(
+async def test_a_failing_only_module_leaves_erp_off_with_an_error(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """R-K17 a factory raising ValueError is logged as an error and every module stays off."""
+    """R-K17 a module whose factory raises is logged and left off; with none left, capture runs alone."""
     (tmp_path / "erp.yaml").write_text("enabled: [demo]\n", encoding="utf-8")
 
     def needy(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
@@ -164,15 +164,13 @@ async def test_factory_rejecting_missing_deps_turns_erp_off_with_an_error(
             raise ValueError("needs deps")
         return _demo(erp, roles, deps)
 
-    with caplog.at_level(logging.ERROR, logger="invoicebot.kernel.wiring"):
+    with caplog.at_level(logging.ERROR, logger="invoicebot.kernel.module_health"):
         erp = await erp_wiring(
             db_pool, tmp_path, load_config(EXAMPLE_CONFIG), {"demo": needy}, code_key=CODE_KEY
         )
 
     assert erp is None
-    assert any(
-        r.levelno == logging.ERROR and "ERP modules rejected" in r.getMessage() for r in caplog.records
-    )
+    assert any(r.levelno == logging.ERROR and "demo stays off" in r.getMessage() for r in caplog.records)
     assert await _people(db_pool) == {}
 
 

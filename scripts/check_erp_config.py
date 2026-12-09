@@ -1,30 +1,46 @@
 #!/usr/bin/env python3
-"""Validate the ERP module config file (R-K17).
+"""Validate the ERP module config file (R-K17, admin spec R-A29).
 
-Usage: ``check_erp_config.py [path]``. Prints ``ok`` and exits 0, or prints the
-validation message and exits 1. The section of an enabled catalog or bank and a present
-``modules.expenses`` are checked too, on one line that names the section. An enabled
-expenses also needs an active bank account and its Google accounts in the ``config.yaml``
-beside the file, when there is one.
+Usage: ``check_erp_config.py [path]``. Prints ``ok`` and exits 0, or prints one line per problem
+and exits 1. Every module that is enabled or has a section is built as startup builds it, with
+seams that are never used, so a module that would stay off is named. With a ``config.yaml``
+beside the file, the Google accounts the modules name must be in it, and an enabled expenses
+needs an active bank account.
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+import httpx
 import yaml
 from pydantic import ValidationError
 
-from invoicebot.kernel.config import ErpConfig, read_erp_config
+from invoicebot.config.loader import load_config
+from invoicebot.erp_seams import dry_deps
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import (
+    DRIVE_ACCOUNT_USERS,
+    ErpConfig,
+    read_erp_config,
+    usable_erp_config,
+)
+from invoicebot.kernel.files import MediaSlot
+from invoicebot.kernel.module_health import build_modules
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.catalog.normalize import load_dictionary
 from invoicebot.modules.catalog.settings import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.pipeline.intake_config import admin_profiles
 
 DEFAULT_CONFIG_PATH = "config/erp.example.yaml"
+_STAND_IN = Path(__file__).resolve().parents[1] / "config" / "example.yaml"
 
 
 def _check_catalog(erp: ErpConfig) -> None:
@@ -40,32 +56,112 @@ def _check_catalog(erp: ErpConfig) -> None:
         load_dictionary(settings.dictionary)
 
 
-def _check_expenses(erp: ErpConfig, config: Path) -> None:
-    """Load the expenses section and, when the module is on, what it cannot work without.
+def _check_expenses(erp: ErpConfig) -> None:
+    """Load the expenses section and, when the module is on, check it has an account to pay from.
 
     Raises:
-        ValueError: a bad section, no active account, or a Google account ``config`` does not list.
-        yaml.YAMLError: ``config`` is not YAML.
-        OSError: ``config`` cannot be read.
+        ValueError: a bad section or no active account.
     """
     settings = ExpenseSettings.from_erp(erp)
-    if "expenses" not in erp.enabled:
-        return
-    if not any(account.active for account in settings.accounts):
+    if "expenses" in erp.enabled and not any(account.active for account in settings.accounts):
         raise ValueError("modules.bank.accounts has no active account to pay from")
-    if not config.exists():
-        return
-    google = (yaml.safe_load(config.read_text(encoding="utf-8")) or {}).get("google") or {}
-    for name in (settings.account, settings.mailbox_account):
-        if name not in (google.get("accounts") or {}):
-            raise ValueError(f"Google account '{name}' is not under google.accounts of {config.name}")
 
 
-#: Per module, what loads the part of ``erp.yaml`` it reads at startup.
+#: The modules whose own check says more than a startup would: it may quote the file.
 _SECTION_CHECKS: Mapping[str, Callable[[ErpConfig], object]] = {
     "catalog": _check_catalog,
     "bank": BankSettings.from_erp,
+    "expenses": _check_expenses,
 }
+
+
+def _section_problems(erp: ErpConfig, names: tuple[str, ...]) -> dict[str, str]:
+    problems: dict[str, str] = {}
+    for name, check in _SECTION_CHECKS.items():
+        if name not in names:
+            continue
+        try:
+            check(erp)
+        except (ValueError, yaml.YAMLError, OSError) as exc:
+            problems[name] = " ".join(str(exc).split())
+    return problems
+
+
+def _startup_problems(erp: ErpConfig, config_dir: Path, names: tuple[str, ...]) -> dict[str, str]:
+    """What startup would say of each of ``names`` that would stay off.
+
+    The example ``config.yaml`` stands in for the host's: the seams only need it to have one.
+    """
+    cfg = load_config(_STAND_IN)
+    checked = erp.model_copy(update={"enabled": names})
+    bare = ModuleDeps(
+        sunat=object(),  # type: ignore[arg-type]  # a module only holds it while it is built
+        company_ruc=cfg.owner.ruc,
+        media=MediaSlot(),
+        data_dir=config_dir,
+    )
+    # The seams are built for the modules checked, not for the file's own ``enabled``.
+    deps = dry_deps(bare, cfg, config_dir, httpx.AsyncClient(), checked)
+    roles = Roles(cfg.owner.profile, admin_profiles(cfg))
+    _, off = build_modules(checked, roles, AVAILABLE, deps)
+    return {name: " ".join((problem.kind, *problem.names)) for name, problem in off.items()}
+
+
+def _account_problems(erp: ErpConfig, config: Path) -> dict[str, str]:
+    """The Google accounts of the enabled modules that ``config`` does not list, by section.
+
+    Raises:
+        yaml.YAMLError: ``config`` is not YAML.
+        OSError: ``config`` cannot be read.
+    """
+    document = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+    known = (document.get("google") or {}).get("accounts") or {}
+    on = set(erp.enabled)
+    expenses = erp.modules.get("expenses", {})
+    named = [
+        ("modules.expenses", {"expenses"}, expenses.get("account")),
+        ("modules.expenses", {"expenses"}, expenses.get("mailbox_account")),
+        ("modules.expenses", set(DRIVE_ACCOUNT_USERS), erp.drive_account),
+        ("modules.receipts", {"receipts"}, erp.modules.get("receipts", {}).get("account")),
+        ("mail", {"sales", "purchases"}, None if erp.mail is None else erp.mail.account),
+    ]
+    return {
+        section: f"Google account '{name}' is not under google.accounts of {config.name}"
+        for section, users, name in named
+        if on & users and name and name not in known
+    }
+
+
+def _problems(path: Path) -> list[str]:
+    """Every problem of the file at ``path``.
+
+    Raises:
+        ValueError: the file as a whole does not load.
+        yaml.YAMLError: it, or the ``config.yaml`` beside it, is not YAML.
+        OSError: one of them cannot be read.
+    """
+    erp = usable_erp_config(path)
+    lines: list[str] = []
+    if erp.rejected:
+        try:
+            read_erp_config(path)
+        except ValidationError as exc:
+            lines.append(str(exc))
+    lines += [f"enabled: there is no module '{name}'" for name in erp.enabled if name not in AVAILABLE]
+    names = tuple(name for name in erp.enabled if name in AVAILABLE)
+    # An expenses section is checked even while off: bank reads its account.
+    extra = ("expenses",) if "expenses" in erp.modules else ()
+    found = {
+        f"modules.{name}": problem
+        for name, problem in (
+            _startup_problems(erp, path.parent, names) | _section_problems(erp, (*names, *extra))
+        ).items()
+    }
+    config = path.with_name("config.yaml")
+    if config.exists():
+        for section, problem in _account_problems(erp, config).items():
+            found.setdefault(section, problem)
+    return lines + [f"{section}: {problem}" for section, problem in found.items()]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,27 +173,15 @@ def main(argv: list[str] | None = None) -> int:
         help=f"config file to validate (default: {DEFAULT_CONFIG_PATH})",
     )
     args = parser.parse_args(argv)
+    # The problems are printed below; the module builder's log lines would say them twice.
+    logging.getLogger("invoicebot").addHandler(logging.NullHandler())
     try:
-        erp = read_erp_config(Path(args.path))
-    except (ValidationError, yaml.YAMLError, OSError) as exc:
+        lines = _problems(Path(args.path))
+    except (ValueError, yaml.YAMLError, OSError) as exc:
         print(exc)
         return 1
-    for name, check in _SECTION_CHECKS.items():
-        if name not in erp.enabled:
-            continue
-        try:
-            check(erp)
-        except (ValueError, yaml.YAMLError, OSError) as exc:
-            print(f"modules.{name}:", " ".join(str(exc).split()))
-            return 1
-    if "expenses" in erp.modules or "expenses" in erp.enabled:
-        try:
-            _check_expenses(erp, Path(args.path).with_name("config.yaml"))
-        except (ValueError, yaml.YAMLError, OSError) as exc:
-            print("modules.expenses:", " ".join(str(exc).split()))
-            return 1
-    print("ok")
-    return 0
+    print("\n".join(lines) or "ok")
+    return 1 if lines else 0
 
 
 if __name__ == "__main__":

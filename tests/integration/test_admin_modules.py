@@ -1,0 +1,580 @@
+"""Admin → Módulos: each module's state, why one is off, and its switch (R-A30, R-A32)."""
+
+from collections.abc import AsyncIterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+import pytest_asyncio
+from code_key import CODE_KEY
+
+from integration.admin_chat import OWNER, Channel, Chat, Pool, titles
+from integration.settings_shop import EXAMPLE_CONFIG
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.config.loader import load_config
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.module_control import SignInNeeded
+from invoicebot.kernel.module_setup import SWITCH, apply
+from invoicebot.kernel.registry import Module, ModuleProblem
+from invoicebot.kernel.setting_store import StoredSetting, stored_settings
+from invoicebot.kernel.storage import FileFacts
+from invoicebot.kernel.texts import Catalog
+from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.admin import texts_es
+from invoicebot.queue.outbox import OutboxSender
+
+pytestmark = pytest.mark.usefixtures("empty_settings")
+_ASYNC = pytest.mark.asyncio(loop_scope="session")
+
+#: ``results`` needs ``sales``, which is not enabled; ``catalog`` has no SUNAT port here.
+_YAML = "enabled: [admin, catalog, results]\n"
+
+
+@pytest_asyncio.fixture(loop_scope="session", params=["telegram", "whatsapp"])
+async def chat(db_pool: Pool, tmp_path: Path, request: pytest.FixtureRequest) -> AsyncIterator[Chat]:
+    """The owner's chat with the admin, one module off and two that did not start."""
+    channel: Channel = request.param
+    async with db_pool.connection() as conn:
+        for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
+    (tmp_path / "erp.yaml").write_text(_YAML, encoding="utf-8")
+    erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), AVAILABLE, code_key=CODE_KEY)
+    assert erp is not None
+    yield Chat(db_pool, erp.front_door, channel)
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (OWNER,))
+
+
+async def _modules(chat: Chat) -> OutboundMessage:
+    [menu] = await chat.send("/admin")
+    [home] = await chat.press(menu, "Módulos")
+    return home
+
+
+def test_every_module_has_a_name_on_the_screen() -> None:
+    """R-A30: a new module needs its title, or the screen would leave it out."""
+    assert set(texts_es.MODULE_TITLES) == set(AVAILABLE) - {"admin"}
+
+
+@_ASYNC
+async def test_the_list_shows_each_module_with_its_state(chat: Chat) -> None:
+    """R-A30: every module but admin, then "Volver" to the menu; at most ten rows."""
+    home = await _modules(chat)
+
+    assert home.rule_id == "AD-610"
+    states = {b.title: b.description for b in home.buttons[:-1]}
+    assert len(states) == len(AVAILABLE) - 1
+    assert states["Ventas"] == "apagado"
+    assert states["Resultados"] == "con error"
+    assert states["Catálogo"] == "con error"
+    assert len(home.buttons) <= 10
+    [menu] = await chat.press(home, "Volver")
+    assert menu.rule_id == "AD-001"
+
+
+@_ASYNC
+@pytest.mark.parametrize(
+    ("name", "rule_id", "said"),
+    [
+        ("Ventas", "AD-612", "Ventas: apagado."),
+        ("Resultados", "AD-616", "Antes tiene que funcionar: Ventas."),
+        ("Catálogo", "AD-617", "Falta algo en el servidor"),
+    ],
+)
+async def test_a_card_says_why(chat: Chat, name: str, rule_id: str, said: str) -> None:
+    """R-A30: the card gives the state and its reason, then "Volver" to the list."""
+    [card] = await chat.press(await _modules(chat), name)
+
+    assert card.rule_id == rule_id
+    assert said in card.text
+    assert titles(card) == ["Volver"]
+    [home] = await chat.press(card, "Volver")
+    assert home.rule_id == "AD-610"
+
+
+@_ASYNC
+async def test_a_button_naming_no_module_shows_the_list(chat: Chat) -> None:
+    """R-A30: a forged or old button changes nothing."""
+    [answer] = await chat.send(button_id="ad_mod_card_nothing")
+
+    assert answer.rule_id == "AD-610"
+
+
+@_ASYNC
+async def test_someone_without_admin_cannot_see_the_modules(chat: Chat) -> None:
+    """R-A30: only the admin has Módulos."""
+    chat.person = "luis"
+
+    [answer] = await chat.send(button_id="ad_mod_home")
+
+    assert answer.rule_id == "K-002"
+
+
+class _Control:
+    """The port's fake: ``off`` says what would not start, given which switches are on."""
+
+    def __init__(self) -> None:
+        self.needs: dict[str, str] = {}
+        self.broken: dict[str, ModuleProblem] = {}
+        self.restarts = 0
+        self.file_accounts: list[dict[str, str]] = []
+        self.facts: FileFacts | SignInNeeded | None = FileFacts(
+            "Recibos", is_folder=False, owned=True, writable=True
+        )
+
+    def in_use(self, stored: Sequence[StoredSetting]) -> ErpConfig:
+        modules = {"bank": {"accounts": self.file_accounts}} if self.file_accounts else {}
+        return apply(ErpConfig(enabled=("admin", "catalog", "sales"), modules=modules), stored)
+
+    def password_names(self) -> Sequence[str]:
+        return ("bank_a",)
+
+    def accounts(self) -> Sequence[str]:
+        return ("owner",)
+
+    async def look(self, account: str, file_id: str) -> FileFacts | None:
+        if isinstance(self.facts, SignInNeeded):
+            raise self.facts
+        return self.facts
+
+    async def tabs(self, account: str, spreadsheet_id: str) -> Sequence[str]:
+        return ("Gastos", "Otra")
+
+    async def copy_tab_refusal(self, account: str, tx: object, spreadsheet_id: str, tab: str) -> str | None:
+        return None
+
+    def would_be_off(self, stored: Sequence[StoredSetting]) -> Mapping[str, ModuleProblem]:
+        on = {"admin", "catalog", "sales"}
+        for row in stored:
+            if row.key.startswith(SWITCH):
+                (on.add if row.value else on.discard)(row.key.removeprefix(SWITCH))
+        missing = {
+            module: ModuleProblem("needs", (needed,))
+            for module, needed in self.needs.items()
+            if module in on and needed not in on
+        }
+        return missing | {name: problem for name, problem in self.broken.items() if name in on}
+
+    def restart(self) -> None:
+        self.restarts += 1
+
+
+@pytest.fixture
+def control() -> _Control:
+    return _Control()
+
+
+@pytest_asyncio.fixture(loop_scope="session", params=["telegram", "whatsapp"])
+async def switching(
+    db_pool: Pool, tmp_path: Path, control: _Control, request: pytest.FixtureRequest
+) -> AsyncIterator[Chat]:
+    """The owner's chat with ``catalog`` and ``sales`` running and a control that can switch."""
+    channel: Channel = request.param
+    async with db_pool.connection() as conn:
+        for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
+    (tmp_path / "erp.yaml").write_text("enabled: [admin, catalog, sales]\n", encoding="utf-8")
+    cfg = load_config(EXAMPLE_CONFIG)
+    available = {name: _stand_in(name) if name != "admin" else AVAILABLE[name] for name in AVAILABLE}
+    deps = ModuleDeps(cast(Any, object()), cfg.owner.ruc, control=control)
+    erp = await erp_wiring(db_pool, tmp_path, cfg, available, code_key=CODE_KEY, deps=deps)
+    assert erp is not None
+    yield Chat(db_pool, erp.front_door, channel)
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (OWNER,))
+
+
+def _stand_in(name: str) -> ModuleFactory:
+    """A module that only has to be there: the screens read its name and state."""
+
+    async def handle(_ctx: object, _msg: object) -> None:
+        raise AssertionError("not called")
+
+    def build(_erp: ErpConfig, _roles: Roles, _deps: ModuleDeps | None) -> Module:
+        return Module(
+            name=name,
+            area="admin",
+            title=name,
+            commands=(),
+            button_prefix=f"x{name}_",
+            handle=handle,
+            catalog=Catalog(prefix=f"{name.upper()}-", entries={}, title=name),
+        )
+
+    return build
+
+
+async def _card_of(chat: Chat, name: str) -> OutboundMessage:
+    [card] = await chat.press(await _modules(chat), name)
+    return card
+
+
+async def _stored(db_pool: Pool) -> dict[str, object]:
+    async with db_pool.connection() as conn:
+        return {row.key: row.value for row in await stored_settings(conn)}
+
+
+async def _audited(db_pool: Pool) -> list[tuple[str, str]]:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT action, subject FROM k_audit WHERE action LIKE 'module%'")
+        return [(row[0], row[1]) for row in await cur.fetchall()]
+
+
+@_ASYNC
+@pytest.mark.parametrize(
+    "case",
+    [("Ventas", "sales", "Apagar", "AD-621", False), ("Recibos", "receipts", "Encender", "AD-620", True)],
+    ids=["off", "on"],
+)
+async def test_a_confirmed_switch_is_stored_audited_and_restarts(
+    switching: Chat, control: _Control, db_pool: Pool, case: tuple[str, str, str, str, bool]
+) -> None:
+    """R-A32: asked twice, stored with its audit row, then one restart."""
+    name, module, button, rule_id, on = case
+    card = await _card_of(switching, name)
+    assert titles(card) == ["Datos", button, "Volver"]
+
+    [question] = await switching.press(card, button)
+    assert question.rule_id == rule_id
+    assert await _stored(db_pool) == {}
+    assert control.restarts == 0
+
+    [done] = await switching.press(question, "Confirmar")
+    await switching.settle()
+    assert done.rule_id == "AD-622"
+    assert await _stored(db_pool) == {f"switch/{module}": on}
+    assert await _audited(db_pool) == [("module_switched", f"switch/{module}")]
+    assert control.restarts == 1
+
+
+@_ASYNC
+async def test_on_is_refused_while_the_module_would_not_start(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A32: the refusal gives the reason by key names; nothing changes."""
+    control.broken = {"receipts": ModuleProblem("missing", ("modules.receipts.account",))}
+
+    refusal, why = await switching.press(await _card_of(switching, "Recibos"), "Encender")
+
+    assert refusal.rule_id == "AD-618"
+    assert why.rule_id == "AD-613"
+    assert "modules.receipts.account" in why.text
+    assert await _stored(db_pool) == {}
+    assert control.restarts == 0
+
+
+@_ASYNC
+async def test_off_is_refused_while_another_module_needs_it(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A32: the refusal names the module that would stop."""
+    control.needs = {"catalog": "sales"}
+
+    [refusal] = await switching.press(await _card_of(switching, "Ventas"), "Apagar")
+
+    assert refusal.rule_id == "AD-619"
+    assert "Catálogo" in refusal.text
+    assert await _stored(db_pool) == {}
+    assert control.restarts == 0
+
+
+@_ASYNC
+async def test_an_old_confirm_button_changes_nothing(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A32: "Confirmar" counts only while its question is the open step."""
+    [answer] = await switching.send(button_id="ad_mod_yes_off_sales")
+
+    assert answer.rule_id == "AD-611"
+    assert await _stored(db_pool) == {}
+    assert control.restarts == 0
+
+
+@_ASYNC
+async def test_admin_has_no_switch(switching: Chat, control: _Control, db_pool: Pool) -> None:
+    """R-A32: a forged button for ``admin`` shows the list."""
+    [answer] = await switching.send(button_id="ad_mod_off_admin")
+
+    assert answer.rule_id == "AD-610"
+    assert await _stored(db_pool) == {}
+
+
+_FOLDER_LINK = "https://drive.google.com/drive/folders/folder-1234567890"
+_SHEET_LINK = "https://docs.google.com/spreadsheets/d/sheet-1234567890/edit"
+
+
+async def _checked(chat: Chat, text: str) -> list[OutboundMessage]:
+    """Send a link, let the file check finish and return what was answered."""
+    before = len(chat.fake.sent)
+    await chat.send(text)
+    await chat.settle()
+    await OutboxSender(chat.pool, {chat.channel: chat.fake.transport()}).send_pending()
+    return chat.fake.sent[before:]
+
+
+async def _field(chat: Chat, module: str, label: str) -> OutboundMessage:
+    [data] = await chat.press(await _card_of(chat, module), "Datos")
+    [asked] = await chat.press(data, label)
+    return asked
+
+
+async def _pick_account(chat: Chat, module: str, label: str) -> None:
+    offered = await _field(chat, module, label)
+    [preview] = await chat.press(offered, "owner")
+    await chat.press(preview, "Guardar")
+
+
+@_ASYNC
+async def test_datos_lists_what_the_module_needs(switching: Chat) -> None:
+    """R-A33: each needed setting, saying whether it is there."""
+    [data] = await switching.press(await _card_of(switching, "Recibos"), "Datos")
+
+    assert data.rule_id == "AD-623"
+    assert {b.title: b.description for b in data.buttons[:-1]} == {
+        "Cuenta Google": "falta",
+        "Carpeta de recibos": "falta",
+        "Hoja de recibos": "falta",
+    }
+
+
+@_ASYNC
+async def test_a_picked_account_is_saved_without_a_restart_while_off(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A33: previewed, stored as a ``setup/`` choice and audited; an off module needs no restart."""
+    offered = await _field(switching, "Recibos", "Cuenta Google")
+    [preview] = await switching.press(offered, "owner")
+    assert preview.rule_id == "AD-076"
+    assert await _stored(db_pool) == {}
+
+    [saved] = await switching.press(preview, "Guardar")
+
+    assert saved.rule_id == "AD-629"
+    assert await _stored(db_pool) == {"setup/modules.receipts.account": "owner"}
+    assert control.restarts == 0
+
+
+@_ASYNC
+async def test_a_file_waits_for_the_account(switching: Chat) -> None:
+    """R-A33: without an account there is nothing to open a file with."""
+    asked = await _field(switching, "Recibos", "Carpeta de recibos")
+
+    assert asked.rule_id == "AD-627"
+
+
+@_ASYNC
+async def test_a_checked_sheet_stores_its_file_and_tab(switching: Chat, db_pool: Pool) -> None:
+    """R-A33, R-A20: the link is checked, the tab picked from the file, then both are saved."""
+    await _pick_account(switching, "Recibos", "Cuenta Google")
+    asked = await _field(switching, "Recibos", "Hoja de recibos")
+    assert asked.rule_id == "AD-625"
+
+    [tabs] = await _checked(switching, _SHEET_LINK)
+    assert tabs.rule_id == "AD-074"
+    [preview] = await switching.press(tabs, "Gastos")
+    [saved] = await switching.press(preview, "Guardar")
+
+    assert saved.rule_id == "AD-629"
+    stored = await _stored(db_pool)
+    assert stored["setup/modules.receipts.sheet.spreadsheet_id"] == "sheet-1234567890"
+    assert stored["setup/modules.receipts.sheet.tab"] == "Gastos"
+
+
+@_ASYNC
+@pytest.mark.parametrize(
+    ("facts", "rule_id"),
+    [
+        (FileFacts("Ajena", is_folder=True, owned=False, writable=True), "AD-093"),
+        (FileFacts("Fija", is_folder=True, owned=True, writable=False), "AD-094"),
+        (FileFacts("Hoja", is_folder=False, owned=True, writable=True), "AD-070"),
+        (None, "AD-070"),
+        (SignInNeeded("owner"), "AD-628"),
+    ],
+    ids=["not-owned", "read-only", "not-a-folder", "binned", "no-sign-in"],
+)
+async def test_a_folder_the_bot_may_not_use_is_not_saved(
+    switching: Chat,
+    control: _Control,
+    db_pool: Pool,
+    facts: FileFacts | SignInNeeded | None,
+    rule_id: str,
+) -> None:
+    """R-A20, R-A33: the refusal says why and nothing is stored."""
+    control.facts = facts
+    await _pick_account(switching, "Recibos", "Cuenta Google")
+    await _field(switching, "Recibos", "Carpeta de recibos")
+
+    [refused] = await _checked(switching, _FOLDER_LINK)
+
+    assert refused.rule_id == rule_id
+    assert list(await _stored(db_pool)) == ["setup/modules.receipts.account"]
+
+
+@_ASYNC
+async def test_a_value_a_running_module_reads_restarts_the_bot(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A33: ``sales`` is running, so its folder applies by a restart."""
+    await _pick_account(switching, "Ventas", "Cuenta Google")
+    control.facts = FileFacts("Operaciones", is_folder=True, owned=True, writable=True)
+    await _field(switching, "Ventas", "Carpeta operaciones")
+    [preview] = await _checked(switching, _FOLDER_LINK)
+    restarts = control.restarts
+
+    [saved] = await switching.press(preview, "Guardar")
+    await switching.settle()
+
+    assert saved.rule_id == "AD-630"
+    assert control.restarts == restarts + 1
+    assert (await _stored(db_pool))["setup/operations_folder_id"] == "folder-1234567890"
+
+
+@_ASYNC
+async def test_an_old_save_button_stores_nothing(switching: Chat, db_pool: Pool) -> None:
+    """R-A33: "Guardar" counts only while its preview is the open step."""
+    [answer] = await switching.send(button_id="ad_mod_data_save")
+
+    assert answer.rule_id == "AD-610"
+    assert await _stored(db_pool) == {}
+
+
+#: One answer per question of a new account, in the order asked; True is a button.
+_ACCOUNT_ANSWERS = (
+    ("bcp-s", False),
+    ("Banco Soles", False),
+    ("PEN", True),
+    ("1234", False),
+    ("Banco A", False),
+    ("Soles", False),
+    ("Dos fechas", True),
+    ("2026-01", False),
+    ("BCA", False),
+    ("bank_a", True),
+)
+_ACCOUNT = {
+    "code": "BCP-S",
+    "name": "Banco Soles",
+    "currency": "PEN",
+    "last4": "1234",
+    "bank_folder": "Banco A",
+    "currency_folder": "Soles",
+    "format": "range",
+    "first_month": "2026-01",
+    "sheet_code": "BCA",
+    "password_secret": "bank_a",
+}
+
+
+async def _new_account(chat: Chat) -> OutboundMessage:
+    [asked] = await chat.press(
+        (await chat.press(await _card_of(chat, "Estados de cuenta"), "Datos"))[0], "Nueva cuenta"
+    )
+    return asked
+
+
+async def _answered(chat: Chat) -> OutboundMessage:
+    """Answer every question and return what comes after the last."""
+    shown = await _new_account(chat)
+    for value, is_button in _ACCOUNT_ANSWERS:
+        [shown] = await (chat.press(shown, value) if is_button else chat.send(value))
+    return shown
+
+
+@_ASYNC
+async def test_a_new_account_is_asked_previewed_and_stored(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A34: each field is asked, nothing is stored before "Guardar", the bank being off."""
+    preview = await _answered(switching)
+    assert preview.rule_id == "AD-643"
+    assert await _stored(db_pool) == {}
+
+    [saved] = await switching.press(preview, "Guardar")
+
+    assert saved.rule_id == "AD-629"
+    assert await _stored(db_pool) == {"setup/modules.bank.accounts.BCP-S": _ACCOUNT}
+    assert ("module_setting_changed", "setup/modules.bank.accounts.BCP-S") in await _audited(db_pool)
+    assert control.restarts == 0
+
+
+@_ASYNC
+async def test_an_answer_the_model_refuses_is_asked_again(switching: Chat) -> None:
+    """R-A34: the bank's model checks each answer as it comes."""
+    await _new_account(switching)
+
+    [refused] = await switching.send("un código demasiado largo")
+    assert refused.rule_id == "AD-641"
+
+    [name] = await switching.send("BCP-S")
+    assert name.rule_id == "AD-632"
+
+
+@_ASYNC
+async def test_a_code_of_the_server_file_is_not_taken(switching: Chat, control: _Control) -> None:
+    """R-A34, E-D523: the file's accounts are not written over from chat."""
+    control.file_accounts = [{**_ACCOUNT, "last4": "9999"}]
+    await _new_account(switching)
+
+    [taken] = await switching.send("BCP-S")
+
+    assert taken.rule_id == "AD-642"
+
+
+@_ASYNC
+async def test_an_account_that_clashes_is_not_stored(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A34, R-G30: two active accounts of a currency cannot share the last four digits."""
+    control.file_accounts = [{**_ACCOUNT, "code": "OTRA", "sheet_code": "OTR"}]
+
+    refused = await _answered(switching)
+
+    assert refused.rule_id == "AD-644"
+    assert await _stored(db_pool) == {}
+
+
+@_ASYNC
+async def test_an_old_account_save_button_stores_nothing(switching: Chat, db_pool: Pool) -> None:
+    """R-A34: "Guardar" counts only while its preview is the open step."""
+    [answer] = await switching.send(button_id="ad_mod_acc_save")
+
+    assert answer.rule_id == "AD-610"
+    assert await _stored(db_pool) == {}
+
+
+@_ASYNC
+async def test_an_answer_that_looks_like_a_command_stays_in_the_flow(switching: Chat) -> None:
+    """R-A23, R-A34: an account named like a command is the name asked for."""
+    await _new_account(switching)
+    await switching.send("BCP-S")
+
+    [currency] = await switching.send("Admin dólares")
+
+    assert currency.rule_id == "AD-633"
+
+
+@_ASYNC
+async def test_an_old_option_button_answers_nothing(switching: Chat) -> None:
+    """R-A34: a button of an answered question does not answer the next one."""
+    await _new_account(switching)
+    await switching.send("BCP-S")
+    [currency] = await switching.send("Banco Soles")
+    await switching.press(currency, "USD")
+
+    [answer] = await switching.send(button_id=currency.buttons[0].id)
+
+    assert answer.rule_id == "AD-610"
+
+
+@_ASYNC
+async def test_an_old_card_does_not_switch_what_is_already_so(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A32: "Encender" on a module that is on only shows its card."""
+    [answer] = await switching.send(button_id="ad_mod_on_sales")
+
+    assert answer.rule_id == "AD-611"
+    assert await _stored(db_pool) == {}
+    assert control.restarts == 0

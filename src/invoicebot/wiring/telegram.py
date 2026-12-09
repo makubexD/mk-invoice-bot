@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -30,13 +30,14 @@ from invoicebot.channels.telegram.client import (
 )
 from invoicebot.channels.telegram.media import TelegramMediaSource
 from invoicebot.channels.telegram.parse import InviteStart
-from invoicebot.channels.telegram.setup import set_commands
+from invoicebot.channels.telegram.setup import publish_menus, refused_for_good, set_commands
 from invoicebot.channels.telegram.transport import make_transport
 from invoicebot.config.models import Config, TelegramChannel
 from invoicebot.kernel import join_requests
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.invites import Redeemed, Refused, redeem
-from invoicebot.kernel.menu import MenuPorts, TelegramMenuRefresher
+from invoicebot.kernel.menu import MenuPorts, TelegramMenuRefresher, module_menus
+from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.wiring import ErpWiring
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.intake_config import admin_profiles
@@ -259,6 +260,38 @@ def _webhook_deps(
         sender_hash_key=shared.get(SENDER_HASH_KEY),
         client=client,
     )
+
+
+def menus_at_start(
+    cfg: Config, store: SecretStore, http: httpx.AsyncClient, pool: Pool, erp: ErpWiring | None
+) -> Callable[[], Awaitable[None]] | None:
+    """Return the task that publishes every Menú once, or None without Telegram (R-A31)."""
+    secrets = telegram_secrets(store)
+    if _telegram_channel(cfg) is None or not secrets.enabled:
+        return None
+    client = TelegramClient(http, token=secrets.get("telegram_bot_token"))
+    registry = None if erp is None else erp.front_door.registry
+    return partial(_publish_menus_once, client, cfg, pool, registry)
+
+
+async def _publish_menus_once(
+    client: TelegramClient, cfg: Config, pool: Pool, registry: Registry | None
+) -> None:
+    """Publish as ``telegram commands`` does, then idle; a failure worth retrying ends the task."""
+    extras: dict[str, list[tuple[str, str]]] = {}
+    people: dict[str, int] = {}
+    if registry is not None:
+        async with pool.connection() as conn:
+            roles = Roles(cfg.owner.profile, admin_profiles(cfg))
+            extras, people = await module_menus(conn, registry, roles, cfg.profiles)
+    try:
+        await publish_menus(client, cfg.profiles, menu_entries(False), menu_entries(True), extras, people)
+    except TelegramError as error:
+        if not refused_for_good(error):
+            raise
+        # The status only: the description can name a chat.
+        logger.warning("a Menú was refused (HTTP %s)", error.status)
+    await asyncio.Event().wait()
 
 
 def _telegram_channel(cfg: Config) -> TelegramChannel | None:

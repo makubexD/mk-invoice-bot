@@ -188,10 +188,20 @@ async def test_exports_needs_sales_and_drive(
     cfg: Config, tmp_path: Path, enabled: tuple[str, ...], drive: bool, on: bool
 ) -> None:
     """R-E1, R-K17: without either only exports stays off, and the app still starts."""
-    document = {"enabled": ["admin", *enabled], "operations_folder_id": "example-operations-folder-id"}
+    document = {
+        "enabled": ["admin", *enabled],
+        "operations_folder_id": "example-operations-folder-id",
+        "mail": {"account": "company"},
+        "modules": {
+            "sales": {"proforma_templates": {"es": "example-proforma-id"}, "proforma_tab": "Proforma"}
+        },
+    }
     (tmp_path / "erp.yaml").write_text(json.dumps(document), encoding="utf-8")
     deps = replace(
-        _deps(tmp_path), folders=FakeFolders("root") if drive else None, sheets=FakeSheet() if drive else None
+        _deps(tmp_path),
+        folders=FakeFolders("root") if drive else None,
+        sheets=FakeSheet() if drive else None,
+        company_mail=cast(Any, object()),  # sales only holds it
     )
 
     built = erp_registry(tmp_path, cfg, AVAILABLE, deps=deps)

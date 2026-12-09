@@ -59,7 +59,7 @@ def build(
         ValueError: ``modules.purchases`` holds a bad value or an unknown key.
     """
     if missing := missing_keys(erp):
-        raise ModuleOff(f"missing {', '.join(missing)}")
+        raise ModuleOff(f"missing {', '.join(missing)}", "missing", tuple(missing))
     if deps is None or deps.folders is None or erp.operations_folder_id is None:
         raise ModuleOff("Drive is not wired")
     if deps.media is None:
