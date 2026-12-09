@@ -58,3 +58,10 @@ def test_every_text_the_exports_requirements_name_is_in_its_catalog() -> None:
     e6a = spec[spec.index("### The operation (E6a)") : spec.index("### Documents and closing (E6b)")]
 
     assert set(re.findall(r"EM-\d{3}", e6a)) - EXPORTS.entries.keys() == set()
+
+
+def test_every_text_the_issuing_requirements_name_is_in_its_catalog() -> None:
+    """R-E40: EM-090 to EM-099 and EM-543 to EM-559 of E6d have their text."""
+    wanted = {f"EM-{n:03d}" for n in (*range(90, 100), *range(543, 560))}
+
+    assert wanted - EXPORTS.entries.keys() == set()
