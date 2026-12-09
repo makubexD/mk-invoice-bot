@@ -89,6 +89,9 @@ OPENS_WITHOUT = "AD-513"
 FORMAT_RANGE = "AD-514"
 FORMAT_MONTH = "AD-515"
 _DATA_LABELS = tuple(f"AD-{number}" for number in (184, 185, 186, *range(189, 196)))
+CREDITS_LEFT = "AD-671"
+CREDITS_NONE = "AD-672"
+CREDITS_LOW = "AD-673"
 DOWNLOADS_ON = "AD-661"
 DOWNLOADS_OFF = "AD-662"
 LOOKUPS_ON = "AD-663"
@@ -370,7 +373,10 @@ ADMIN_CATALOG = Catalog(
         "AD-654": "Listo: {module} queda como diga el servidor. El bot se está reiniciando.",
         "AD-660": "Búsquedas en SUNAT: {lookups}.\nBuscar un RUC es gratis. Bajar una factura se paga "
         "y necesita una clave de Perunio puesta en el servidor. Encender y apagar nunca activan nada "
-        "de pago.\nDescargas ahora: {downloads}.",
+        "de pago.\nDescargas ahora: {downloads}.{perunio}",
+        CREDITS_LEFT: "Créditos de Perunio: {credits}.",
+        CREDITS_NONE: "Créditos de Perunio: aún no se leyó ninguno; se leen con cada descarga.",
+        CREDITS_LOW: "⚠️ Quedan pocos créditos (el aviso salta con {threshold} o menos).",
         DOWNLOADS_ON: "activas y se pagan",
         DOWNLOADS_OFF: "apagadas",
         LOOKUPS_ON: "encendidas",
@@ -525,6 +531,12 @@ ADMIN_CATALOG = Catalog(
         "module": ("el módulo", "Ventas"),
         "lookups": ("si las búsquedas están encendidas", "encendidas"),
         "downloads": ("si se bajan facturas", "apagadas"),
+        "perunio": (
+            "los créditos de Perunio, si los hay (empieza en una línea nueva)",
+            "\nCréditos de Perunio: 150.",
+        ),
+        "credits": ("los créditos que quedan", "150"),
+        "threshold": ("desde cuántos créditos avisa", "20"),
         "keys": ("los datos del servidor", "modules.sales.account"),
         "needed": ("los módulos que faltan", "Ventas"),
         "link": ("el enlace de invitación", "https://t.me/ejemplo_bot?start=inv-ABCD2345"),

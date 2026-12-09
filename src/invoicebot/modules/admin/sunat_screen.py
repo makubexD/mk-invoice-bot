@@ -6,7 +6,7 @@ first when the file's own port pays for downloads (E-D528).
 """
 
 from invoicebot.channels.base import Button
-from invoicebot.kernel.module_control import ModuleControl
+from invoicebot.kernel.module_control import ModuleControl, SunatFacts
 from invoicebot.kernel.module_setup import SUNAT_LOOKUPS, sunat_lookups
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.setting_store import (
@@ -49,6 +49,19 @@ def _is_on(choice: bool | None, control: ModuleControl) -> bool | None:
     return True if control.sunat_facts().real else None
 
 
+async def _credits_text(ctx: ModuleContext, control: ModuleControl, facts: SunatFacts) -> str:
+    """The credits left and, at or under the notice level, the warning; empty without the key (R-A37)."""
+    if not facts.paid:
+        return ""
+    left = await control.perunio_credits(ctx.conn)
+    if left is None:
+        return "\n" + ctx.texts[texts.CREDITS_NONE]
+    lines = [ctx.texts[texts.CREDITS_LEFT].format(credits=left)]
+    if left <= facts.low_credits:
+        lines.append(ctx.texts[texts.CREDITS_LOW].format(threshold=facts.low_credits))
+    return "".join(f"\n{line}" for line in lines)
+
+
 async def _card(ctx: ModuleContext, control: ModuleControl) -> None:
     await ctx.set_focus(screens.VIEW_STEP, {})
     choice = await _choice(ctx)
@@ -65,12 +78,14 @@ async def _card(ctx: ModuleContext, control: ModuleControl) -> None:
         )
         buttons = (*offered, *buttons)
     word = {True: texts.LOOKUPS_ON, False: texts.LOOKUPS_OFF, None: texts.LOOKUPS_TEST}[on]
-    paid = choice is None and control.sunat_facts().paid
+    facts = control.sunat_facts()
+    paid = choice is None and facts.paid
     await ctx.reply(
         "AD-660",
         buttons=buttons,
         lookups=ctx.texts[word],
         downloads=ctx.texts[texts.DOWNLOADS_ON if paid else texts.DOWNLOADS_OFF],
+        perunio=await _credits_text(ctx, control, facts),
     )
 
 
