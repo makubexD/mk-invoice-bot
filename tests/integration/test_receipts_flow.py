@@ -21,6 +21,14 @@ from integration.catalog_chat import (
     Replies,
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
+from integration.test_erp_join_requests import (
+    STRANGER,
+    _Bot,
+    _buttons,
+    bot,  # noqa: F401  a fixture
+    erp_yaml,  # noqa: F401  a fixture
+    owner_prefers,  # noqa: F401  a fixture
+)
 from integration.test_reimbursement_approval import (
     _World,
     clean_money,  # noqa: F401  autouse once imported
@@ -503,3 +511,34 @@ async def test_a_sender_removed_meanwhile_does_not_stop_the_decision(
         await owner.press(f"rc_no_{claim_id}")
         await owner.press(f"rc_noreason_{claim_id}")
         assert (await _state(world, claim_id))[0] == "rejected"
+
+
+async def test_a_stranger_let_in_with_only_recibos_is_told_the_receipts_are_not_ready_while_the_module_is_off(
+    bot: _Bot,  # noqa: F811  the imported fixture
+) -> None:
+    """R-U1, R-U2, E-D241: the owner approves a request with only Recibos; K-019 until the module is on."""
+    await bot.telegram()
+    await bot.press((await _buttons(bot))["Aprobar"])
+    await bot.press("ad_choose_recibos")
+    await bot.press("ad_done")
+
+    [(profile_id,)] = await bot.rows("SELECT profile_id FROM k_people WHERE telegram_user_id = %s", STRANGER)
+    assert await bot.rows("SELECT area FROM k_grants WHERE profile_id = %s", profile_id) == [("recibos",)]
+    assert [p["rule_id"] for p in await bot.queued(profile_id)][-1:] == ["K-019"]
+    await bot.telegram(text="hola")
+    assert [p["rule_id"] for p in await bot.queued(profile_id)][-1] == "K-019"
+
+
+async def test_a_stale_more_categories_button_never_leaves_a_question_without_answers(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """A "Más categorías" press past the end of the list is RC-008, not RC-015 with no category to pick."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    _person, claim_id = await _sender_and_claim(world)
+    await world.chat.press(f"rc_paid_{claim_id}")
+    await world.chat.send("Cinta")
+    owner = world.owner_chat("telegram")
+    await owner.press(f"rc_ok_{claim_id}")
+
+    assert _ids(await owner.press(f"rc_more_{claim_id}_999")) == ["RC-008"]
+    assert (await _state(world, claim_id))[0] == "pending"

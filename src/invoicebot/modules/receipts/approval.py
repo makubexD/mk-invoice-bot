@@ -69,8 +69,11 @@ async def _approved_before(ctx: ModuleContext, claim: claims.Claim) -> bool:
     return any(other.state in (claims.APPROVED, claims.CLOSED) for other in others)
 
 
-async def _ask_category(ctx: ModuleContext, claim_id: int, start: int) -> None:
+async def _ask_category(ctx: ModuleContext, claim_id: int, start: int) -> bool:
+    """Offer the categories from ``start``; False when a later page has none left (a stale button)."""
     found = await _categories(ctx)
+    if start > 0 and start >= len(found):
+        return False
     rows = [
         TABLE.button("cat", name[:_ROW_TITLE_MAX], f"{claim_id}_{category_id}", group)
         for category_id, name, group in found[start : start + _PAGE]
@@ -78,6 +81,7 @@ async def _ask_category(ctx: ModuleContext, claim_id: int, start: int) -> None:
     if len(found) > start + _PAGE:
         rows.append(TABLE.button("more", ctx.texts[t.BUTTON_MORE], f"{claim_id}_{start + _PAGE}"))
     await ctx.reply(t.ASK_CATEGORY, buttons=tuple(rows))
+    return True
 
 
 @TABLE.screen("ok")
@@ -95,10 +99,8 @@ async def _approve(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
 async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     claim_id, _, start = arg.partition("_")
     claim = await _pending(ctx, seams, claim_id)
-    if claim is None or not start.isdecimal():
+    if claim is None or not start.isdecimal() or not await _ask_category(ctx, claim.id, int(start)):
         await ctx.reply(t.SETTLED)
-        return
-    await _ask_category(ctx, claim.id, int(start))
 
 
 async def _vendor(ctx: ModuleContext, seams: Seams, claim: claims.Claim) -> catalog_api.Party:
