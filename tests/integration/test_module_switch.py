@@ -47,7 +47,7 @@ def _states(*, catalog: ModuleState = "on", bank: ModuleState = "off", needs: bo
 async def _switch(
     pool: AsyncConnectionPool[AsyncConnection[Any]],
     name: str,
-    on: bool,
+    on: bool | None,
     states_for: StatesFor,
     *,
     dry_run: bool = False,
@@ -55,7 +55,7 @@ async def _switch(
     shown: list[str] = []
     code = await switch_module(
         pool,
-        SwitchRequest(name, on, OWNER, dry_run),
+        SwitchRequest(name, ("original" if on is None else "on" if on else "off"), OWNER, dry_run),
         known=KNOWN,
         states_for=states_for,
         show=shown.append,
@@ -84,7 +84,7 @@ async def test_on_stores_the_switch_and_an_audit_row_marked_cli(
         rows = [(r.key, r.value, r.changed_by) for r in await stored_settings(conn)]
     assert rows == [("switch/catalog", True, OWNER)]
     assert await _audit(db_pool) == [
-        ("admin", "module_switched", "switch/catalog", {"on": True, "via": "cli"})
+        ("admin", "module_switched", "switch/catalog", {"before": None, "after": True, "via": "cli"})
     ]
 
 
@@ -93,7 +93,7 @@ async def test_dry_run_stores_nothing(db_pool: AsyncConnectionPool[AsyncConnecti
     """R-A32: --dry-run says what would happen and writes no setting and no audit row."""
     code, shown = await _switch(db_pool, "catalog", True, _states(), dry_run=True)
 
-    assert (code, shown) == (0, ["dry run: catalog would go on; nothing stored"])
+    assert (code, shown) == (0, ["dry run: catalog would go on; nothing stored. Add --yes to apply"])
     async with db_pool.connection() as conn:
         assert await stored_settings(conn) == []
     assert await _audit(db_pool) == []
@@ -161,5 +161,47 @@ async def test_off_stores_false_and_an_audit_row(db_pool: AsyncConnectionPool[As
     async with db_pool.connection() as conn:
         assert [(r.key, r.value) for r in await stored_settings(conn)] == [("switch/catalog", False)]
     assert await _audit(db_pool) == [
-        ("admin", "module_switched", "switch/catalog", {"on": False, "via": "cli"})
+        ("admin", "module_switched", "switch/catalog", {"before": None, "after": False, "via": "cli"})
+    ]
+
+
+@pytest.mark.usefixtures("clean")
+async def test_original_removes_the_choice_and_audits_before_and_after(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-A32: original deletes switch/<name> and audits module_choice_removed with the old value."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_settings (key, value, changed_by, changed_at)"
+            " VALUES ('switch/catalog', 'true', %s, now())",
+            (OWNER,),
+        )
+
+    code, shown = await _switch(db_pool, "catalog", None, _states())
+
+    assert (code, shown) == (0, ["catalog: original. Restart the bot for it to apply"])
+    async with db_pool.connection() as conn:
+        assert await stored_settings(conn) == []
+    assert await _audit(db_pool) == [
+        ("admin", "module_choice_removed", "switch/catalog", {"before": True, "after": None, "via": "cli"})
+    ]
+
+
+@pytest.mark.usefixtures("clean")
+async def test_the_audit_row_holds_the_value_the_choice_had_before(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-A32: switching a module that already has a stored choice audits that choice as before."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_settings (key, value, changed_by, changed_at)"
+            " VALUES ('switch/catalog', 'false', %s, now())",
+            (OWNER,),
+        )
+
+    code, _shown = await _switch(db_pool, "catalog", True, _states())
+
+    assert code == 0
+    assert await _audit(db_pool) == [
+        ("admin", "module_switched", "switch/catalog", {"before": False, "after": True, "via": "cli"})
     ]

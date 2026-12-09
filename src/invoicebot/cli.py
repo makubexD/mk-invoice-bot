@@ -376,15 +376,14 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _module_parser(subparsers: Any) -> None:
-    """Add ``module on|off <name>``, the owner's switch from the server (R-A32)."""
+    """Add ``module on|off|original <name>``, the owner's switch from the server (R-A32)."""
     module_parser = subparsers.add_parser(
-        "module", help="turn an ERP module on or off for the next start, audited like the owner's chat switch"
+        "module",
+        help="turn an ERP module on or off, or back to erp.yaml's choice, for the next start (audited)",
     )
-    module_parser.add_argument("state", choices=("on", "off"))
+    module_parser.add_argument("state", choices=("on", "off", "original"))
     module_parser.add_argument("name", help="the module, e.g. catalog")
-    module_parser.add_argument(
-        "--dry-run", action="store_true", help="say what would happen and store nothing"
-    )
+    module_parser.add_argument("--yes", action="store_true", help="apply it; without it nothing is stored")
 
 
 def _auth_microsoft(
@@ -949,7 +948,7 @@ async def _run_module_switch(
             built = await _menu_registry(settings, cfg, port, rows, logging.DEBUG)
             return {} if built is None else built[0].states()  # None: no module runs
 
-        request = SwitchRequest(args.name, args.state == "on", cfg.owner.profile, args.dry_run)
+        request = SwitchRequest(args.name, args.state, cfg.owner.profile, not args.yes)
         return await switch_module(pool, request, known=AVAILABLE_MODULES, states_for=states_for, show=show)
     finally:
         await pool.close()

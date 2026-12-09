@@ -647,16 +647,26 @@ After "Ya los envié" the proforma takes no new version. A closed operation only
 
 ### Switching a module from the server
 
-The Módulos screen of `/admin` is owner only. The host does the same with one command, run as the app's user:
+The Módulos screen of `/admin` is owner only. The host does the same with one command, run as the app's user. It is
+a dry run until you add `--yes`:
 
 ```bash
-podman exec "$APP" invoicebot module on catalog --dry-run   # says what would happen, stores nothing
-podman exec "$APP" invoicebot module on catalog             # stores switch/catalog = on
-podman exec "$APP" invoicebot module off catalog
+podman exec "$APP" invoicebot module on catalog             # says what would happen, stores nothing
+podman exec "$APP" invoicebot module on catalog --yes       # stores switch/catalog = on
+podman exec "$APP" invoicebot module off catalog --yes
+podman exec "$APP" invoicebot module original catalog --yes # removes the choice: erp.yaml decides again
 ```
 
-It builds the modules as startup does and refuses what the screen refuses: a module that would not start (it says why,
-by setting name, never a value) or one that a running module needs. It writes the same `switch/<name>` row and the audit
-row `module_switched` with `via: cli`, authored by the owner's profile, the same row the admin history (R-A40) reads. Unlike the chat's
-switch, the command does not restart the bot: nothing applies until you run `podman compose restart`. The admin module cannot be switched.
-Turn one module on at a time, in the order of `docs/turn-on.md`, and check each with its "first check" before the next.
+Before the first one, take a restore point (§7: back up the database). Turn one module on at a time, in the order
+of `docs/manual/turn-on.md`.
+
+It builds the modules as startup does and refuses what the screen refuses: a module that would not start (it says
+why, by setting name, never a value) or one that a running module needs. "Would go on" is a check of the settings
+the bot holds, not of the outside: a Google sign-in, a password or a folder that does not exist only show when the
+bot restarts, so the module's own "first check" in the turn-on guide still decides.
+
+It writes the same `switch/<name>` row and the audit rows `module_switched` and `module_choice_removed`, with
+`before`, `after` and `via: cli` (secrets masked), authored by the owner's profile, so Ajustes → Historial lists
+them. Unlike the chat's switch, it does not restart the bot: nothing applies until you run `podman compose restart`.
+After the restart, run the module's first check with fake entries only (never a real third party), and if it fails
+run `module original <name> --yes` or `module off <name> --yes` and restart again. The admin module cannot be switched.
