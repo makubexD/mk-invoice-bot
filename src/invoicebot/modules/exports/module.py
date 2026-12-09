@@ -33,6 +33,7 @@ from invoicebot.modules.exports import (
     handler,
     ids,
     images,
+    issue_task,
     mail_files,
     mail_in,
     reminders,
@@ -137,5 +138,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None, *, issuer: Issu
             PeriodicTask("gate", gate.EVERY, gate.ask),
             PeriodicTask("mail_files", _MAIL_FILES_EVERY, partial(mail_files.run, seams=seams)),
             PeriodicTask("reminders", reminders.EVERY, partial(reminders.run, settings=settings)),
+            PeriodicTask(
+                "issue", issue_task.EVERY, partial(issue_task.run, settings=settings, issuer=issuer)
+            ),
         ),
     )

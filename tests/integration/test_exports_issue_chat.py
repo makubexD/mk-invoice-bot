@@ -68,9 +68,10 @@ async def _ready(
     section: dict[str, Any] | None = None,
     *,
     with_issuer: bool = True,
+    issuer: FakeIssuer | None = None,
 ) -> tuple[CatalogChat, int, FakeIssuer]:
     """The admin's chat, an operation with all the guide's and the invoice's facts, and the issuer."""
-    issuer = FakeIssuer()
+    issuer = issuer or FakeIssuer()
     deps = replace(with_data_dir(sales_deps(sheet=NewFileSheets()), tmp_path), reader=FakeReader({}))
     chat = exports_chat(
         pool,
