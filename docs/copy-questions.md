@@ -24,45 +24,45 @@ and the ¿? pairs.
    usted, which is right for an outside company, but the greeting differs.
    - Proposed: use the same greeting in both, e.g. VE-205 "Hola {contact}, le recordamos el saldo de {owed} de la
      cotización {number}. Saludos cordiales."
-2. **Words that are not in "Mensajes".** The names below are written in the code, so you cannot change them from
-   `/admin`. Do you want any of them editable?
-   - The area names ("Admin", "Ventas", "Compras", "Embarques", "Catálogo", "Gastos", "Recibos", "Contenedor"): the
-     first line of every screen, the Menú entries, the area a message names (for example K-002 and K-004) and the
-     area on the `/admin` permission buttons. The words around them on those buttons are editable.
-   - The heading "Resumen" of the daily summary.
-   - The area names that "Mensajes" › "Por área" lists ("General", "Embarques", "Correo", "Compras", "Recibos",
-     "Resultados", "Ventas").
-   - "Estados de cuenta", the name of that area's button. This one was decided on purpose (E-D201).
+2. **Area and channel names.** It was already decided (E-D201) that area and channel names are not texts and are
+   never edited: "Admin", "Ventas", "Compras", "Embarques", "Catálogo", "Gastos", "Recibos", "Contenedor", "Estados
+   de cuenta", "WhatsApp", "Telegram", and the area names "Mensajes" › "Por área" lists. They show as the first line
+   of every screen, in the Menú, inside messages such as K-002 and K-004, and on the `/admin` permission buttons (the
+   words around them on those buttons are editable).
+   - Question: only whether you want to reopen that decision. If not, nothing changes.
+3. **"Resumen".** The heading of the daily summary is written in the code, so "Mensajes" cannot change it. It is not
+   an area or channel name, so E-D201 does not cover it.
+   - Question: should it be editable?
 
 ## Admin
 
-3. **AD-088** "No puedo agregarlo: ya está en la lista o no es válido."
+4. **AD-088** "No puedo agregarlo: ya está en la lista o no es válido."
    - Problem: it does not say which of the two it is, or what to do next. The "Cancelar" button is the only way out.
    - Proposed: "No puedo agregarlo: ya está en la lista o no es válido. Escribe otro o toca «Cancelar»."
-4. **AD-613, AD-614, AD-615** "{module}: con error. Faltan datos en la configuración del servidor: {keys}" (and the
+5. **AD-613, AD-614, AD-615** "{module}: con error. Faltan datos en la configuración del servidor: {keys}" (and the
    two like it).
    - Problem: `{keys}` are the server's own names, such as `modules.sales.account`. They mean nothing to you, and the
      text does not say who fixes it.
    - Proposed: keep the names, since whoever runs the server needs them, and add one line: "Pásale este mensaje a
      quien administra el servidor."
-5. **AD-648** "No puedo volver al original de {setting}. Lo usan: {needed}."
+6. **AD-648** "No puedo volver al original de {setting}. Lo usan: {needed}."
    - Problem: it says why, but not what to do.
    - Proposed: "No puedo volver al original de {setting}. Lo usan: {needed}. Apágalos primero en «Módulos»."
 
 ## Estados de cuenta
 
-6. **BA-006** "Este PDF no parece un estado de cuenta de tus cuentas."
+7. **BA-006** "Este PDF no parece un estado de cuenta de tus cuentas."
    - Problem: there is no next step. The "Es una factura" button, when it is shown, only helps when it is an
      invoice.
    - Proposed: "Este PDF no parece un estado de cuenta de tus cuentas. Envíame el PDF que te da el banco, o toca «Es
      una factura» si es una factura."
-7. **BA-009** "La moneda del PDF ({currency}) no es la de {account}."
+8. **BA-009** "La moneda del PDF ({currency}) no es la de {account}."
    - Problem: there is no next step.
    - Proposed: "La moneda del PDF ({currency}) no es la de {account}. Envíame el estado de cuenta de esa cuenta."
 
 ## Catálogo
 
-8. **The doubts of a catalog load from a file.** After a load from a file, the owner gets a second message, "Dudas de
+9. **The doubts of a catalog load from a file.** After a load from a file, the owner gets a second message, "Dudas de
    la carga:" with numbered doubts and "y N más en el archivo". This message is written in the code, so "Mensajes"
    cannot change it. The admin spec (R-A3) says every ERP message, the catalog load report included, uses the
    editable texts.
@@ -71,23 +71,25 @@ and the ¿? pairs.
 
 ## Embarques
 
-9. **The check reports of the BL, the invoice, the guide and the ticket.** Their field names are written in the code:
-   "Consignatario", "Puerto de embarque", "Puerto de destino", "Peso de carga (kg)", "Tara", "(el BL dice …)",
-   "✓ Líneas:", "Identificación", "Número de líneas", "Origen:", "Destino:", "Precintos:", "Placa:", "Carreta:",
-   "Conductor:". They read like the documents they are checked against.
-   - Question: should they be editable in "Mensajes"? The invoice draft lines ("Observación: … CAJAS -- …", "Forma
-     de pago: …") are what is typed on the SUNAT invoice. They should stay as they are.
-10. **EM-526** "Solo el admin" (a button). Every other text says "administrador". The button allows 20 characters,
+10. **The check reports of the BL, the invoice, the guide and the ticket.** Their field names are written in the code:
+    "Consignatario", "Puerto de embarque", "Puerto de destino", "Peso de carga (kg)", "Tara", "(el BL dice …)",
+    "✓ Líneas:", "Identificación", "Número de líneas", "Origen:", "Destino:", "Precintos:", "Placa:", "Carreta:",
+    "Conductor:". They read like the documents they are checked against.
+
+- Question: should they be editable in "Mensajes"? The invoice draft lines ("Observación: … CAJAS -- …", "Forma
+  de pago: …") are what is typed on the SUNAT invoice. They should stay as they are.
+
+11. **EM-526** "Solo el admin" (a button). Every other text says "administrador". The button allows 20 characters,
     and "Solo el administrador" has 21.
     - Proposed: "Solo administrador".
-11. **EM-081** "⚠ No pude verificar el remitente."
+12. **EM-081** "⚠ No pude verificar el remitente."
     - Problem: it comes before a mail is sent or used, but does not say what to check. The same warning in the inbox
       (BZ-022) says "Revísalo en Gmail antes de pagar o guardar."
     - Proposed: "⚠ No pude verificar el remitente. Revisa en Gmail quién lo envió antes de seguir."
 
 ## Compras
 
-12. **CP-200** "Ya no puedo leer la constancia: no envié nada. El pago está guardado."
+13. **CP-200** "Ya no puedo leer la constancia: no envié nada. El pago está guardado."
     - Problem: the person does not know how to send the proof to the supplier now.
     - Proposed: "Ya no puedo leer la constancia: no envié nada. El pago está guardado; envíame la constancia otra vez
       para mandarla." (unsure: the step is closed before this message, so it is not certain that a proof sent again
@@ -95,14 +97,21 @@ and the ¿? pairs.
 
 ## Resultados
 
-13. **RS-008** "No puedo calcularlo: hay montos en {currency} y el tipo de cambio es de otra moneda."
+14. **RS-008** "No puedo calcularlo: hay montos en {currency} y el tipo de cambio es de otra moneda."
     - Problem: there is no next step.
     - Proposed: "No puedo calcularlo: hay montos en {currency} y el tipo de cambio es de otra moneda. Revisa el tipo
       de cambio en «Ver costos»." Please confirm that the rate is fixed there.
 
+## Correo
+
+15. **BZ-035** "No pude guardarlo ahora. El correo sigue en la lista: inténtalo en un rato." (changed in this review)
+    - Problem: the bot sends it after any failure while filing the mail, including ones that will fail again
+      (for example a missing folder or a broken setting), where trying later does not help.
+    - Proposed: keep it as it is, or say "inténtalo en un rato; si vuelve a pasar, avisa al administrador."
+
 ## Recibos
 
-14. **Document names.** The words "Factura", "Boleta" and "Comprobante" that name a receipt in the chat are written
+16. **Document names.** The words "Factura", "Boleta" and "Comprobante" that name a receipt in the chat are written
     in the code. The expense history lines "Por reembolsar a {persona}" and "Comprobante enviado por {persona}" stay
     as written by design (R-U13).
     - Question: should the three document names be editable in "Mensajes"?
