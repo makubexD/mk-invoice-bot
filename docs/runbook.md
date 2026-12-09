@@ -42,7 +42,9 @@ The bot asks for this with BR-D01: a revoked or expired token parks the invoice 
    uv run invoicebot auth-google --account owner   # then --account invoices_a
    ```
 
-   Approve every scope checkbox: an unticked scope is refused.
+   Approve every scope checkbox: an unticked scope is refused. The sign-in asks for the permissions of the modules
+   that are on and the "Datos" it can see; it reads them from that `DATABASE_URL` (the dev database), so a choice made
+   in live `/admin` is not seen. For the company mail, put `mail.account` in the live `erp.yaml` before signing in.
 
 3. Copy the tokens into the live app, then restart it:
 
@@ -77,7 +79,8 @@ Use this for a gap issue of kind `PORTAL_MISSING`, or for a new issuer.
 
 1. In the repo, add `config/stores/<ruc>.yaml` and, for a new portal, `config/portals/<key>.yaml` with
    `status: active`. Start from an existing file.
-2. Run `uv run python scripts/check_config.py config/config.yaml`. It must exit 0.
+2. Run `uv run python scripts/check_config.py` (what CI runs; it reads the repo's `config/example.yaml`, `config/stores` and
+   `config/portals`). It must exit 0.
 3. Open a PR. CI runs the same check with `--pr` and blocks a portal that is not `active`.
 4. After the merge, copy the two files to `$LIVE_ROOT/config/stores/` and `$LIVE_ROOT/config/portals/` (mode
    `0644`), then **reload**.
@@ -102,7 +105,8 @@ captcha:
 2. Measure how long the site keeps a captcha valid: open the form, wait, then submit a right answer (the PEBSA spike
    in `specs/spikes/portal-guide.md` found 180 to 240 s). `retrieval.captcha.ask_user_timeout_s` in `config.yaml` must
    stay below that, with margin for the replay (150 s for PEBSA). It is one setting for every portal, so the shortest
-   captcha life wins.
+   captcha life wins. Write the measured value in the portal file as `captcha.life_s` (at least 30; PEBSA has 180):
+   `check_config.py` fails when an active portal's `life_s` is not longer than `ask_user_timeout_s`.
 3. What the sender sees: the captcha picture with BR-F18, and a reply with the text resumes the search. A malformed answer
    gets `BR-F20_shape` and may answer again; a rejected one gets BR-F20 and a new picture, up to `ask_user_tries` asks
    in the round, after which the chain moves to the next fetcher. No answer within
@@ -201,6 +205,10 @@ The bot opens one issue per gap in the ops repo and sends a daily digest. `/gaps
    shred -u /tmp/db.dump
    ```
 
+   As written, these commands reach the **dev** Postgres on `localhost:5432` (the live one publishes no port, §1):
+   that is the rehearsal. For the live database run `createdb`, `pg_restore` (dump on stdin: `podman exec -i` and no file
+   argument, e.g. `podman exec -i "$PG" pg_restore --no-owner -U invoicebot -d invoicebot_new < /tmp/db.dump`) and `psql` inside the live Postgres container with `podman exec -i "$PG" ...` (`$PG` is set in §10; or look for it with `podman ps`).
+
    `pg_restore` newer than the server prints one `transaction_timeout` error and exits 1; that is the only error to
    expect. Check `SELECT version_num FROM alembic_version`, then move the live database aside, rename
    `invoicebot_new` to `invoicebot` and run `./deploy/deploy-live.sh <current tag>`.
@@ -234,7 +242,7 @@ damaged, or a change older than the history). Nothing here touches the live data
    contacts and branches), so the version you want can be read from there.
 4. Bring it back with a plain `INSERT` or `UPDATE` on the live database, copying the values you read. For a
    few rows, `psql invoicebot_scratch -c "\\copy (SELECT ...) TO 'rows.csv' CSV"` and load them into a scratch
-   table on live first, then move them in one transaction. Never restore over a live table, never `--clean` on live.
+   table on live first, then move them in one transaction. Run the `psql` for live as `podman exec -i "$PG" psql ...` (the live Postgres publishes no host port; load a CSV with `\copy <table> FROM STDIN CSV` and `< rows.csv`, since the container cannot read host paths). Never restore over a live table, never `--clean` on live.
    A hand fix writes no audit row and no version: afterwards make one small edit of the record in the chat, so its
    history has the state. A run of the previous image against the new schema also writes changes with no version.
 5. Drop the scratch copy: `dropdb -U invoicebot invoicebot_scratch`.
@@ -384,8 +392,8 @@ held mail has no reminder and no timeout; `/estado` shows it. With `auto`, the m
 2. **Review a batch prepared earlier.** A flow B invoice that is `BATCHED` with a `prepared` batch, no laptop job and
    a flow now on `review` or `if_doubtful` (for example a dry_run draft written before the switch) goes through review with
    `/revisar <n>`, sent by an admin. The bot answers at once, then posts the review as in step 1. Anything else
-   answers BR-D22. `/revisar` is in the admin's Telegram menu only after `invoicebot telegram commands` runs again
-   (§11) once the new image is live.
+   answers BR-D22. The new image publishes `/revisar` in the admin's Telegram menu by itself when it starts
+   (R-A31); run `invoicebot telegram commands` (§11) only for a menu that still looks wrong.
 3. **Going back to `auto`** does not send a mail that is waiting: tap [Enviar] on it first, or it keeps waiting.
 
 ## 13. Forget an invoice (D196)
@@ -406,8 +414,9 @@ podman exec "$APP" invoicebot invoice forget <id> --drive --purge --yes # delete
   history and its folder stay.
 - **`--drive`** deletes the invoice's OneDrive folder (`flow_data.folder_path`, `_Sent` included) through the bot's
   own Graph access. Flow A (Sheets) is not covered: delete its row and folder by hand.
-- **`--purge`** removes its host files (`tmp/<id>/`, `mail/<id>/`, `mail/<id>.eml`, `docs/<id>/`, its photos) and deletes its
-  database rows.
+- **`--purge`** removes its host files (`tmp/<id>/`, `mail/<id>/`, `mail/<id>.eml`, `docs/<id>/`, `captchas/<id>/`, its photos) and
+  deletes its database rows. `--purge` is refused (exit 2) for an invoice that is part of a payment; release its key
+  without `--purge`.
 - The drive goes first, then the files, then the database. A drive failure stops before anything else changes, and
   a rerun is safe.
 - With `--drive --purge`, the month's next filing reuses the freed sequence number (D88); with `--drive` alone it
@@ -724,14 +733,14 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
 - **Turn it on.** In `$LIVE_ROOT/config/erp.yaml`, set `enabled: [admin, catalog]`, then check and restart as in
   step 1. The check also reads `modules.catalog` and its dictionary. Every setting has a default;
   `config/erp.example.yaml` shows them.
-- **RUC lookups use the fake** until `sunat.port: mk_sunat` is set (§20, §22). With
+- **RUC lookups use the fake** until `sunat.port: mk_sunat` is set (§20, §22) or the owner turns on "SUNAT" in `/admin`. With
   `port: fake` and no `fake_data` (production allows none), the fake knows no taxpayer: every new valid RUC answers
   CA-005 ("SUNAT no tiene el RUC"), so no supplier can be added by RUC yet. A development config can list test
   taxpayers in `sunat.fake_data`.
 - **An outage doesn't block a supplier.** When SUNAT doesn't answer, the bot asks for a name and saves the supplier
   as "sin verificar" (CA-007). Every day at `recheck_at` (default `07:00`, the owner's time zone) it asks again for
   each one, and tells the owner about each one it verifies (CA-009). If SUNAT is still down or blocked, it stops and
-  retries the next day. For a RUC that SUNAT doesn't know, the log says `SUNAT does not know party ids`.
+  retries the next day. For a RUC that SUNAT doesn't know, the log says `supplier recheck: not in the padrón yet` with a count.
 - **Matcher settings (E-D025)** are under `modules.catalog` in `erp.yaml`: `alias_threshold` (0.9),
   `doubt_threshold` (0.7), `word_threshold` (0.9: two words at least this close, as a character ratio from 0 to 1,
   count as the same word), `dictionary` and `company_anexos`. `dictionary: null` uses the built-in
@@ -960,11 +969,11 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
      rm -rf "$GAUTH"
      ```
 
-  5. Confirm it started. This prints nothing when all is well; a line here means **every** ERP module stayed off
-     (capture keeps working):
+  5. Confirm it started. This prints nothing when all is well; a line here means a module stayed off (for
+     `ERP modules rejected` and `erp.yaml rejected`, every module; capture keeps working):
 
      ```sh
-     podman logs --since 5m "$APP" 2>&1 | grep -E "ERP modules rejected|erp\.yaml (rejected|names)|cannot start"
+     podman logs --since 5m "$APP" 2>&1 | grep -E "ERP modules? (rejected|.* stays off)|erp\.yaml (rejected|has a bad value)|cannot start"
      ```
 
      Then `/gastos` answers with the Gastos home. After `copy_delay_minutes`, the accountants' copy is written and the
@@ -1072,7 +1081,7 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
     whether a guess is one of them. No answer says which password worked. A script could try many, so what limits this
     is who holds `admin`.
   - The unlock helper's sandbox is the image's: live runs the image, which turns it on. Enabling `bank` without
-    `HELPER_SANDBOX` turns **every** ERP module off, and the log says why (E-D127). Under it `/tmp` and the app's home
+    `HELPER_SANDBOX` keeps the `bank` module off, and the log says why (E-D127). Under it `/tmp` and the app's home
     stay writable: the helper cannot grow a file, but one taken over by a bad PDF could delete, empty or change
     temporary files. It has no network and does not see the data, config or secrets folders.
   - The copy without security of some PDFs keeps a leftover `/Encrypt` entry. Poppler (`pdfinfo`) reads such a copy as
@@ -1091,7 +1100,7 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   - Taking `admin` from a person stops what they send from then on, not what they already sent.
 - **Turn it on.**
   1. In `erp.yaml`, `modules.expenses.account` names the Google account whose Drive holds `EECC`, also when
-     `expenses` is off (E-D120). Without it, enabling `bank` turns **every** ERP module off.
+     `expenses` is off (E-D120). Without it, `bank` stays off (and so does any other module that uses that Drive account).
   2. Add `bank` to `enabled`, check the file, then sign in for that account (§1, `auth-google --account <name>`): it
      asks for the full Drive (E-D049).
   3. Restart the app and publish the Menú.
@@ -1206,7 +1215,7 @@ A RUC with the wrong length or check digit gets BR-K02. Text with no RUC, or wit
 - **BR-K04:** Perunio does not answer; the bot keeps trying and the sender can send other invoices.
 - **BR-K05:** the document could not be had, with the reason. Buttons: retry, send the PDF, or cancel.
 - **BR-K06:** asks for the corrected key.
-- **BR-K07:** no Perunio key is stored, so nothing is downloaded by key; send the photo or the PDF.
+- **BR-K07:** no Perunio key is stored (or the owner set "SUNAT" in `/admin`, on or off), so nothing is downloaded by key; send the photo or the PDF.
 
 **Retries.** While Perunio does not answer, the fetch is tried again every `sunat.key_retry_minutes` (default 30)
 until `sunat.key_retry_until` (default 18:00, owner's timezone) of the next day, and then ends with BR-K05.
@@ -1261,8 +1270,9 @@ A change to `ci.yml` runs every job. Pytest runs in parallel (`-n auto`), each w
   (default 5).
 - `<data_dir>/tmp/<invoice_id>/perunio-paid/` holds downloads already paid for. A retry reuses them, and they are
   removed with the invoice's folder: never delete it by hand while the invoice is open.
-- Housekeeping removes `tmp/<invoice_id>/` once the invoice is terminal, `FAILED` included, so a later manual retry
-  of a failed invoice pays Perunio again.
+- Housekeeping removes `tmp/<invoice_id>/` once the invoice is terminal, with two exceptions. A `FAILED` invoice started
+  from a typed key keeps all its folders, so a retry does not pay again (E-D075). A `CANCELLED` or other `FAILED`
+  invoice whose folder holds `perunio-paid/` keeps only that folder, for 30 days after its last update (E-D077).
 
 ## 23. WhatsApp: the webhook and a new Business Account (D237)
 
@@ -1293,8 +1303,8 @@ It answers `{"success": true}`. The same command without `-X POST` lists the sub
 
 ### Compras (`purchases`)
 
-Off until the owner turns it on: [turn-on.md](turn-on.md), step 9. It needs `expenses` and `bank` enabled,
-`operations_folder_id` and `mail` (P1 to P8 of `specs/erp/mvp2b/spec.md`).
+Off until the owner turns it on: [turn-on.md](turn-on.md), step 9. The code requires `operations_folder_id`, `mail` and the Drive account; the turn-on order also
+expects `expenses` and `bank` working first (turn-on.md, step 9) (P1 to P8 of `specs/erp/mvp2b/spec.md`).
 
 ### Embarques (`exports`)
 
