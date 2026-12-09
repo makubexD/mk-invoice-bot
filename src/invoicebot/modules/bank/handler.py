@@ -45,10 +45,10 @@ class BankHandler:
         """Say what is missing and, if anything is missing or unrecorded, wait for the PDFs (D8)."""
         last = coverage.last_closed(ctx.now, ctx.timezone)
         gaps = await coverage.missing(ctx.conn, self._seams.folders, settings, last)
-        status = status_message(ctx.texts, gaps, last, settings)
-        # E-D670: a month only in Drive has no totals yet; its PDF is still taken, so the step stays open.
-        unrecorded = await coverage.missing(ctx.conn, self._seams.folders, settings, last, drive_counts=False)
-        if gaps or unrecorded:
+        # E-D670: a last month only in Drive has no totals; its PDF is still taken, so the step stays open.
+        unrecorded = await coverage.unrecorded(ctx.conn, settings, last)
+        status = status_message(ctx.texts, gaps, last, settings, unrecorded)
+        if unrecorded:
             await ctx.set_focus(ids.WAITING, {})
         else:
             await intake.close_own_focus(ctx)

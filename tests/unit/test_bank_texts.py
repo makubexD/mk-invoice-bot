@@ -27,7 +27,7 @@ def test_every_spec_row_equals_its_catalog_entry() -> None:
     """R-K5: every BA id is worded exactly as in spec §4, and the catalog has no other id."""
     spec = spec_rows(SPEC, "BA-")
 
-    assert set(spec) == {f"BA-{n:03d}" for n in (*range(1, 18), *range(101, 104), *range(501, 512))}
+    assert set(spec) == {f"BA-{n:03d}" for n in (*range(1, 19), *range(101, 104), *range(501, 513))}
     assert dict(BANK.entries) == spec
 
 

@@ -340,7 +340,7 @@ async def test_file_without_a_row_is_recorded_not_uploaded(bank: _Bank, name: st
     replies = await bank.send(_pen())
 
     assert [r.rule_id for r in replies] == ["BA-002"]
-    assert f"Lo guardé como {name}.\nPor enviar: 1." in replies[0].text
+    assert f"Ya estaba en Drive como {name}.\nPor enviar: 1." in replies[0].text
     assert len(bank.uploads()) == 1  # the one above
     row = (await bank.rows())["BA-PEN"]
     assert (row.file_id, row.file_name, row.total_in) == (file_id, name, Decimal("1200.00"))
@@ -357,12 +357,15 @@ async def test_a_month_only_in_drive_still_takes_its_pdf_and_makes_no_second_cop
 
     bank.chat.at(NOW)
     opened = await bank.chat.press(ids.OPEN)
-    replies = await bank.send(_pen())
+    first = await bank.send(_pen())
+    second = await bank.send(_usd())
 
-    assert [r.rule_id for r in opened] == ["BA-004"]
-    assert [r.rule_id for r in replies] == ["BA-011"]
+    assert [r.rule_id for r in opened] == ["BA-018"]
+    assert [r.rule_id for r in first] == ["BA-002"]  # the other account still has no totals: the step stays
+    assert [r.rule_id for r in second] == ["BA-011"]
     assert len(bank.uploads()) == uploads
     assert (await bank.rows())["BA-PEN"].total_in == Decimal("1200.00")
+    assert set(await bank.rows()) == {"BA-PEN", "BB-USD"}
 
 
 async def test_a_file_already_in_drive_keeps_its_row_when_the_answer_fails(

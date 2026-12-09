@@ -68,8 +68,6 @@ async def missing(
     folders: Folders,
     settings: BankSettings,
     last: tuple[int, int],
-    *,
-    drive_counts: bool = True,
 ) -> dict[str, list[tuple[int, int]]]:
     """Per active account, the months from its first to ``last`` that nothing shows as filed.
 
@@ -87,7 +85,7 @@ async def missing(
     for account in accounts:
         wanted = [month for month in _months(account.first, last) if month not in filed[account.code]]
         in_drive: set[tuple[int, int]] = set()
-        for year in sorted({year for year, _ in wanted} if drive_counts else ()):
+        for year in sorted({year for year, _ in wanted}):
             folder_id = await year_folder(folders, settings, account, year, create=False)
             if folder_id is None:
                 continue
@@ -98,3 +96,16 @@ async def missing(
         if left:
             gaps[account.code] = left
     return gaps
+
+
+async def unrecorded(
+    conn: store.Conn, settings: BankSettings, last: tuple[int, int]
+) -> dict[str, list[tuple[int, int]]]:
+    """Per active account, ``last`` when it has no ``bank_statements`` row, whatever Drive holds (E-D670).
+
+    Only the last closed month: it is the one the month check reads (R-G34), and older files in Drive from
+    before the bot would otherwise keep the statements step open for ever. Drive is not read.
+    """
+    accounts = [account for account in settings.active_accounts if account.first <= last]
+    filed = await store.filed_months(conn, [account.code for account in accounts])
+    return {account.code: [last] for account in accounts if last not in filed[account.code]}

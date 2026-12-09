@@ -18,6 +18,7 @@ from invoicebot.modules.bank.texts_es import ALSO_LAST, FOLDER, LATER, SEND
 _ALL_FILED = "BA-004"
 _LAST_MONTH_MISSING = "BA-001"
 _OLDER_MISSING = "BA-003"
+_NO_TOTALS = "BA-018"
 
 
 @dataclass(frozen=True)
@@ -34,9 +35,16 @@ def status_message(
     missing: dict[str, list[tuple[int, int]]],
     last: tuple[int, int],
     settings: BankSettings,
+    unrecorded: Mapping[str, object] | None = None,
 ) -> Status:
-    """Pick the BA text for ``missing`` (per account code) given the last closed month ``last`` (D3)."""
+    """Pick the BA text for ``missing`` (per account code) given the last closed month ``last`` (D3).
+
+    ``unrecorded`` names the accounts whose last month is only in Drive, with no totals (E-D670).
+    """
     month = month_name(last[1])
+    if not missing and unrecorded:
+        lines = [account_list_label(texts, a) for a in settings.active_accounts if a.code in unrecorded]
+        return Status(_NO_TOTALS, {"month": month, "lines": "\n".join(capped(texts, lines))}, ids.RECORD)
     if not missing:
         return Status(_ALL_FILED, {"month": month}, ids.RECORD)
     accounts = [account for account in settings.active_accounts if account.code in missing]

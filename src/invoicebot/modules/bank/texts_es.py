@@ -15,6 +15,8 @@ ALSO_LAST = "BA-017"
 #: ``{action}`` of BA-002 and BA-011: whether a password was removed.
 ACTION_UNLOCKED = "BA-501"
 ACTION_PLAIN = "BA-502"
+#: The file was already in Drive, so nothing was saved.
+ACTION_IN_DRIVE = "BA-512"
 #: The bank lines of GA-023 (R-G34, E-D038): ``title`` is ``Banco A · PEN``.
 BANK_LINE_SAME = "BA-503"
 BANK_LINE_DIFFERS = "BA-504"
@@ -47,13 +49,18 @@ BANK = Catalog(
         "BA-013": "Aviso estados: día",
         "BA-014": "Aviso estados: hora",
         "BA-015": "Cuenta {code}",
-        "BA-017": "además de {month}",
         "BA-016": "Ese código del libro ya lo usa otra cuenta o el efectivo, o el texto no es válido.",
+        "BA-017": "además de {month}",
+        "BA-018": (
+            "Están todos los estados hasta {month}, pero falta registrar sus totales:\n{lines}\n"
+            "Envía el PDF para registrarlos."
+        ),
         "BA-101": "Enviar estados",
         "BA-102": "Recordarme mañana",
         "BA-103": "Ver carpeta",
         "BA-501": "Quité la clave y lo guardé como",
         "BA-502": "Lo guardé como",
+        "BA-512": "Ya estaba en Drive como",
         "BA-503": ("{title}: entradas {amount_in} y salidas {amount_out}, igual que el estado de cuenta."),
         "BA-504": "✗ {title}: el libro difiere del estado de cuenta en {diffs}.",
         "BA-505": "✗ {title}: falta el estado de cuenta.",
