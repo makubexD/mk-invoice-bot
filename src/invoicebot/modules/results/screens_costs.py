@@ -20,7 +20,7 @@ _PAGE = 6
 _DIGITS_MAX = 18
 
 
-def _number(text: str) -> bool:
+def _fits_id(text: str) -> bool:
     return text.isdecimal() and len(text) <= _DIGITS_MAX
 
 
@@ -28,7 +28,7 @@ async def _opened(ctx: ModuleContext, arg: str) -> tuple[sales_api.figures.Sold,
     """The container and the number after it in ``<quote>[_<n>]``; else the home is shown."""
     first, _, second = arg.partition("_")
     found = []
-    if _number(first) and (_number(second) or not second):
+    if _fits_id(first) and (_fits_id(second) or not second):
         found = await sales_api.figures.sold(ctx.conn, [int(first)])
     if not found:
         await screens.home(ctx)

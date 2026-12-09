@@ -95,7 +95,7 @@ def clean_short_name(text: str) -> str | None:
 def clean_label(text: str) -> str:
     """Return a document label as a file name may carry it (D10).
 
-    Leading dots go: a label of dots only would leave the saved name with no extension.
+    Leading dots go, so a label never makes a hidden file name.
     """
     return _clean(text, _LABEL_MAX).lstrip(". ")
 

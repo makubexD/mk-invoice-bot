@@ -152,6 +152,7 @@ async def test_a_typed_answer_with_no_step_open_opens_the_home(db_pool: Pool, tm
     replies = await chat.send("abc90000002")
 
     assert "EM-066" not in _ids(replies)
+    assert "K-001" not in _ids(replies)
     assert (await _operation(db_pool)).booking is None
 
 
@@ -162,12 +163,15 @@ async def test_stale_buttons_of_a_cancelled_operation_do_nothing(db_pool: Pool, 
     async with db_pool.connection() as conn:
         await conn.execute("UPDATE exports_operations SET state = 'cancelled'")
 
-    await chat.send("abc90000002")
-    await chat.press(f"emb_hc_{op}")
-    await chat.press(f"emb_usual_{op}")
-    await chat.press(f"emb_mdate_{op}_20270114_1930")
-    await chat.press(f"emb_sail_{op}")
-    await chat.press(f"emb_unit_{op}")
+    replies = [
+        *await chat.send("abc90000002"),
+        *await chat.press(f"emb_hc_{op}"),
+        *await chat.press(f"emb_usual_{op}"),
+        *await chat.press(f"emb_mdate_{op}_20270114_1930"),
+        *await chat.press(f"emb_sail_{op}"),
+        *await chat.press(f"emb_unit_{op}"),
+    ]
+    assert "K-001" not in _ids(replies)
 
     async with db_pool.connection() as conn:
         found = await records.get_operation(conn, op)
@@ -199,14 +203,13 @@ async def test_a_malformed_button_opens_the_home_or_nothing(
     """R-E7: an unknown screen, an id that is not a number or a bad date is not an error."""
     chat, _op = await _confirmed(db_pool, tmp_path)
 
-    await chat.press(button)
+    replies = await chat.press(button)
 
+    assert "K-001" not in _ids(replies)
     assert (await _operation(db_pool)).booking is None
 
 
-async def test_a_blank_date_answer_is_not_a_date_even_with_a_stale_confirmation(
-    db_pool: Pool, tmp_path: Path
-) -> None:
+async def test_mdate_pressed_twice_sets_the_day_once(db_pool: Pool, tmp_path: Path) -> None:
     """R-E34: "Confirmar" pressed twice sets the day once; the second leaves it as it is."""
     chat, op = await _confirmed(db_pool, tmp_path)
 
@@ -225,13 +228,14 @@ async def test_an_oversized_unit_block_reads_only_its_first_lines(db_pool: Pool,
     """R-E13: a huge paste is read up to a cap; a late line is ignored, no crash."""
     chat, op = await _plain_operation(db_pool, tmp_path)
     await chat.press(f"emb_unit_{op}")
-    block = "\n".join(["Nota: x"] * 70 + ["Contenedor: ABCU1234567"]) + "\n" + "Placa: AAA-111"
+    block = "\n".join(["Contenedor: ABCU1234567"] + ["Nota: x"] * 70 + ["Tara: 3800"])
 
     await chat.send(block)
 
     async with db_pool.connection() as conn:
         noted = await records.get_unit(conn, op)
-    assert noted is None
+    assert noted is not None
+    assert (noted.container, noted.tare_kg) == ("ABCU1234567", None)
 
 
 async def test_a_unit_block_of_wrong_language_labels_is_asked_again(db_pool: Pool, tmp_path: Path) -> None:

@@ -68,7 +68,7 @@ def test_typed_day_and_month_alone_take_the_last_past_year() -> None:
 
 @pytest.mark.parametrize("text", ["", ".", "..", "...", ". .", " . "])
 def test_label_of_dots_only_is_empty(text: str) -> None:
-    """D10: a label that is only dots would save a file with no extension."""
+    """D10: a label of dots only would save a hidden file name."""
     assert names.clean_label(text) == ""
 
 

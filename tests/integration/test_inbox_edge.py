@@ -25,7 +25,7 @@ BANK = "avisos@banco.example"
 
 
 def _read(**fields: object) -> ReadMail:
-    return ReadMail("m1", "t1", frozenset({"INBOX"}), datetime.now(UTC), **fields)  # type: ignore[arg-type]  # by name
+    return ReadMail("m1", "t1", frozenset({"INBOX"}), datetime.now(UTC), **fields)
 
 
 async def test_a_mail_with_nothing_in_it_is_listed_and_opened(db_pool: Pool, tmp_path: Path) -> None:
@@ -49,8 +49,8 @@ async def test_the_same_mail_arriving_twice_is_kept_once(db_pool: Pool) -> None:
     """R-I2: a repeat of one message id adds no row, and is not said to be kept."""
     entry = entry_of(_read(sender=BANK, subject="Pago"))
     async with db_pool.connection() as conn:
-        assert await Intake().keep(None, conn, _read(sender=BANK, subject="Pago"))  # type: ignore[arg-type]  # unused
-        assert not await Intake().keep(None, conn, _read(sender=BANK, subject="Otro"))  # type: ignore[arg-type]  # unused
+        assert await Intake().keep(None, conn, _read(sender=BANK, subject="Pago"))
+        assert not await Intake().keep(None, conn, _read(sender=BANK, subject="Otro"))
         shown, total = await records.page(conn, 0, 5)
 
     assert (total, [e.subject for e in shown]) == (1, [entry.subject])
