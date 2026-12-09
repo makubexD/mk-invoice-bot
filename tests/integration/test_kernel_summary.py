@@ -309,3 +309,21 @@ async def test_a_summary_is_read_under_the_area_the_module_names(db_pool: Pool) 
 
     [owner] = await _sent(db_pool, OWNER)
     assert "2 gastos" in owner["text"]
+
+
+async def test_one_person_s_failure_leaves_the_others_their_summary(db_pool: Pool) -> None:
+    """BR-O08: the rest get theirs, then the run says it is degraded."""
+
+    class FailsForTheWorker(Expenses):
+        async def lines(self, conn: AsyncConnection[Any], scope: SummaryScope) -> Sequence[SummaryLine]:
+            if scope.person == WORKER:
+                raise RuntimeError("synthetic")
+            return await super().lines(conn, scope)
+
+    registry = _registry(FailsForTheWorker(a=OWNER, b=WORKER))
+
+    with pytest.raises(TaskDegraded):
+        await _summary(db_pool, registry).tick()
+
+    assert len(await _sent(db_pool, OWNER)) == 1
+    assert await _sent(db_pool, WORKER) == []

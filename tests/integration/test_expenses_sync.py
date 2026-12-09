@@ -212,3 +212,14 @@ async def test_one_refused_folder_does_not_stop_the_rest(
     async with world.pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM expenses_book_rows WHERE origin = 'owner'")
         assert await cur.fetchone() == (1,)
+
+
+async def test_a_run_with_drive_down_ends_degraded(world: _World, caplog: pytest.LogCaptureFixture) -> None:
+    """BR-O08: what Drive could not take is left for the next run, and the run says so."""
+    synced = await _synced(world)
+    await _paid_expense(world, synced.env)
+    world.folders.fail("ensure_folder")
+
+    await synced.run()
+
+    assert [getattr(record, "error_type", None) for record in caplog.records].count("TaskDegraded") == 1

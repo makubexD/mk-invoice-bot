@@ -133,6 +133,8 @@ a dead outbox row's error, a sales file that cannot be filed), so do not paste a
   the admins BR-O08. The line before it says the cause: `expenses sync:`, `sales evidence:`, `a supplier's PDF`,
   `exports mail:`, `mail ... not routed`, `daily summary failed`, `receipt claim ... failed`. The mail given up after
   five checks is logged as `given up after`; the alert comes earlier, from the third held check.
+  The count is of runs, not of time: a task that runs every few seconds alerts within a minute. A cause that no retry
+  fixes (a deleted staged file, a refused folder or mail) alerts again every `realert_hours` until someone fixes it.
 - **The padrón** refresh logs its own download and import failures (`padron refresh failed`) as a warning; only a file over 9 days old alerts (BR-O10).
 
 The backup has its own alert (BR-O04), the disk BR-O02 and a bad config BR-O05.
