@@ -20,7 +20,7 @@ from fastapi import FastAPI
 from integration.admin_chat import Chat, Pool
 from integration.catalog_db import catalog_fake_sunat, clear_catalog
 from integration.expenses_db import clear_expenses
-from integration.expenses_fakes import FakeFolders, FakeMedia, FakeReader, FakeSheet
+from integration.expenses_fakes import FakeFolders, FakeMedia, FakeReader, FakeSheet, NewFileSheets
 from integration.mail_rig import FakeMail
 from integration.settings_shop import EXAMPLE_CONFIG
 from invoicebot import app
@@ -194,8 +194,10 @@ class Bot:
         return self.last
 
     async def _send_outbox(self) -> None:
+        """Send what is queued; the owner's notices go to their preferred channel, WhatsApp."""
         assert self.chat is not None
-        await OutboxSender(self.pool, {"telegram": self.chat.fake.transport()}).send_pending()
+        transport = self.chat.fake.transport()
+        await OutboxSender(self.pool, {"telegram": transport, "whatsapp": transport}).send_pending()
 
     async def tick(self, module: str, key: str) -> Sequence[OutboundMessage]:
         """Run one of ``module``'s periodic tasks once, as its loop would; return what it sent."""
@@ -283,11 +285,12 @@ async def bot(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Bot]:
     folders.add_top_folder(INVOICES)
     transport = httpx.MockTransport(lambda _: httpx.Response(500))
     async with httpx.AsyncClient(transport=transport) as http:
-        bot = Bot(db_pool, tmp_path, cfg, folders, FakeSheet(), FakeMedia(), http)
+        bot = Bot(db_pool, tmp_path, cfg, folders, NewFileSheets(), FakeMedia(), http)
         await bot.restart()
         yield bot
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
         await clear_catalog(conn)
-        await conn.execute("DELETE FROM outbox")
+        for table in _TABLES:  # the people a test added and their grants too
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (cfg.owner.profile,))
