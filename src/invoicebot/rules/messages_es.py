@@ -325,6 +325,8 @@ MESSAGES: dict[str, str] = {
     "BR-O06": "⚙️ La tarea diaria «{task}» falló o se atascó. Mira el registro del bot.",
     "BR-O07": "⏳ Hay {n} trabajos atrasados que nadie toma (el más antiguo de hace {age}).",
     "BR-O08": "🔁 La tarea periódica «{task}» falló {n} veces seguidas. Mira el registro del bot.",
+    "BR-O09": "🕒 La tarea diaria «{task}» no ha corrido en más de {hours} h. Mira el registro del bot.",
+    "BR-O10": "📚 El padrón de RUC no se actualiza hace {days} días. Mira el registro del bot.",
     "GAP_admin": "🧩 Falta configurar: {kind_desc} — {subject}.{issue_line}",
     "GAP_DIGEST_admin": "🧩 Pendientes de configuración:\n{gap_lines}",
 }

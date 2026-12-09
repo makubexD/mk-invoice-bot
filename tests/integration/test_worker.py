@@ -87,6 +87,15 @@ async def _wait_for_failure(pool: Pool, job_id: int, deadline_s: float = 2.0) ->
         await asyncio.sleep(0.02)
 
 
+async def _wait_for_log(caplog: pytest.LogCaptureFixture, text: str, deadline_s: float = 2.0) -> None:
+    """Wait until a captured log message holds ``text``."""
+    deadline = time.monotonic() + deadline_s
+    while not any(text in record.getMessage() for record in caplog.records):
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"no log line with {text!r}")
+        await asyncio.sleep(0.02)
+
+
 async def test_job_enqueued_after_start_runs_within_one_second(
     db_pool: Pool,
 ) -> None:
@@ -257,6 +266,30 @@ async def test_state_moved_completes_the_job_without_a_failure(
     assert int(row[0]) == 0
 
 
+async def test_a_raising_handler_logs_its_class_and_not_its_text(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A phone number in a handler's error reaches last_error but never the log."""
+    invoice_id = await _reset(db_pool)
+    caplog.set_level(logging.WARNING, logger="invoicebot.queue.worker")
+
+    async def boom(job: Job) -> None:
+        raise RuntimeError("no such number +51999888777")
+
+    job_id = await _enqueue(db_pool, invoice_id, "boom")
+    worker = Worker(db_pool, {"boom": boom}, on_dead=_ignore_dead, idle_timeout_s=120.0)
+    task = asyncio.create_task(worker.run())
+    try:
+        _, last_error = await _wait_for_failure(db_pool, job_id)
+    finally:
+        await _stop(task)
+
+    assert "+51999888777" in last_error
+    assert "raised RuntimeError" in caplog.text
+    assert "+51999888777" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
 async def test_a_run_job_logs_its_ids_and_its_duration(
     db_pool: Pool, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -273,9 +306,7 @@ async def test_a_run_job_logs_its_ids_and_its_duration(
         job_id = await _enqueue(db_pool, invoice_id, "step_logs")
         await asyncio.wait_for(done.wait(), 2)
         # The row is gone before ``complete`` returns to the worker, so wait for the line itself.
-        async with asyncio.timeout(2):
-            while not any(record.getMessage() == "job_done" for record in caplog.records):
-                await asyncio.sleep(0.02)
+        await _wait_for_log(caplog, "job_done")
     finally:
         await _stop(task)
 
@@ -301,9 +332,7 @@ async def test_a_job_that_lost_its_lease_is_not_logged_as_done(
     task = asyncio.create_task(worker.run())
     try:
         job_id = await _enqueue(db_pool, invoice_id, "step_lease")
-        async with asyncio.timeout(2):
-            while not any("losing its lease" in record.getMessage() for record in caplog.records):
-                await asyncio.sleep(0.02)
+        await _wait_for_log(caplog, "losing its lease")
     finally:
         await _stop(task)
 

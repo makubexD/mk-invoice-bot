@@ -115,8 +115,11 @@ Menú, so it is on only while the module is on, and a person without the area is
 | `/guia_admin`     | a person with the Admin area                                   | K-021     | K-024     |
 | `/guia_compras`   | a person with the Compras area (the card also covers Catálogo) | K-022     | K-025     |
 | `/guia_embarques` | a person with the Embarques area                               | K-023     | K-026     |
+| `/guia_recibos`   | a person with the Recibos area                                 | K-027     | K-030     |
+| `/guia_gastos`    | a person with the Gastos area                                  | K-028     | K-031     |
+| `/guia_ventas`    | a person with the Ventas area                                  | K-029     | K-032     |
 
-The owner rewords a card in `/admin` → Mensajes → the id (K-021 to K-023); K-024 to K-026 are the Menú descriptions,
+The owner rewords a card in `/admin` → Mensajes → the id (K-021 to K-023 and K-027 to K-029); K-024 to K-026 and K-030 to K-032 are the Menú descriptions,
 changed there too. The commands and ids are in `src/invoicebot/kernel/guides.py`; a command added there needs its
 row here (`tests/unit/test_docs_manual.py`).
 

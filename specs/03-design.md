@@ -527,7 +527,7 @@ pipeline ──raise_gap(kind, subject, invoice_id, hint)──► GapService.up
 - **Daily tasks (D114):** `ops/daily.py` wakes every 5 minutes and runs each task (backup at `ops.backup.at`, retention, the gap digest at `gaps.digest_at`, local times) once per local day, recorded in `ops_state`.
 - **Backups (R-9.11, D119):** a nightly job runs `pg_dump` (excluding the data of `kv` and `padron`) and tars the config, encrypts both to an `age` public key (the private key is kept off the host), and uploads them off-site. RPO ≤ 24 h. `scripts/restore_drill.sh` restores the latest dump into an empty Postgres and runs smoke queries; the drill is run before go-live and after schema changes. A failed backup raises BR-O04.
 - **Retention (R-9.12):** see §3.
-- **Health (R-9.14):** `/health` runs `SELECT 1` and returns 503 when the DB is unreachable. An external uptime check (any free monitor) polls it through the tunnel.
+- **Health (R-9.14):** `/health` runs `SELECT 1` and returns 503 when the DB is unreachable, and 503 with `restarting: [...]` when the supervisor saw selfcheck, daily or outbox end three times in an hour (in-memory record, `ops/supervision.py`). An external uptime check (any free monitor) polls it through the tunnel.
 - **Self-alerts (R-9.14):** a scheduler job checks every 5 minutes for failed jobs (BR-S03), outbox backlog (BR-O01), disk usage (BR-O02) and channel token problems (BR-O03), and alerts the owner on the preferred channel. Each alert is rate-limited per condition.
 - **Postgres down (R-9.15):** the webhook can't persist, so it returns 503 and does not acknowledge. Meta and Telegram retry, so no message is lost while the outage is shorter than their retry window. Documented in the runbook.
 

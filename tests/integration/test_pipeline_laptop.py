@@ -681,3 +681,26 @@ async def test_a_job_whose_batch_is_sent_gets_neither_alert(
     async with db_pool.connection() as conn:
         outbox = await _outbox(conn, profile_id)
     assert outbox == []
+
+
+@pytest.mark.parametrize("error", [RuntimeError("bad +51999888777"), ValueError("bad +51999888777")])
+async def test_a_receipt_error_logs_its_class_and_not_its_text(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """R-7.14: a failing or skipped receipt is logged by file name and error class, not error text."""
+    name = f"{uuid4().hex}.json"
+    drive = _drive(name, b"{}")
+
+    async def download(path: str, max_bytes: int) -> bytes:
+        raise error
+
+    drive.download = download  # type: ignore[method-assign]
+    with caplog.at_level(logging.WARNING, logger="invoicebot.pipeline.laptop"):
+        await poll_receipts(db_pool, drive, ROOT, KEY, LAPTOP_FLOWS)
+
+    assert name in caplog.text
+    assert type(error).__name__ in caplog.text
+    assert "+51999888777" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)

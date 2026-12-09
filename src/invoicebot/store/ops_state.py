@@ -5,6 +5,7 @@ racing for the same alert produce one send. Every function takes the caller's
 connection and never commits: the caller owns the transaction.
 """
 
+from collections.abc import Sequence
 from datetime import datetime, time, timedelta
 from typing import Any, cast
 
@@ -68,3 +69,17 @@ async def stamp(conn: AsyncConnection[Any], key: str) -> None:
         "ON CONFLICT (key) DO UPDATE SET last_at = now()",
         (key,),
     )
+
+
+async def not_claimed_since(
+    conn: AsyncConnection[Any], keys: Sequence[str], age: timedelta
+) -> tuple[list[str], list[str]]:
+    """Split ``keys`` into those last claimed more than ``age`` ago and those never claimed (BR-O09).
+
+    Each list keeps the order of ``keys``. Compared on the database clock. Does not commit.
+    """
+    cur = await conn.execute(
+        "SELECT key, last_at < now() - %s FROM ops_state WHERE key = ANY(%s)", (age, list(keys))
+    )
+    seen = {str(row[0]): bool(row[1]) for row in await cur.fetchall()}
+    return [k for k in keys if seen.get(k)], [k for k in keys if k not in seen]

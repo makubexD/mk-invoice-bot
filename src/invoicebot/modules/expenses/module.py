@@ -10,6 +10,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel import guides
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import (
@@ -103,9 +104,9 @@ def build(
         name=NAME,
         area=rights.AREA,
         title=AREA_TITLES[rights.AREA],
-        commands=(MenuEntry(handler.COMMAND, PIECES["menu_title"]),),
+        commands=(MenuEntry(handler.COMMAND, PIECES["menu_title"]), guides.entry(guides.EXPENSES)),
         button_prefix=screens.PREFIX,
-        handle=handler.ExpensesHandler(seams),
+        handle=guides.WithGuide(handler.ExpensesHandler(seams), guides.EXPENSES),
         catalog=EXPENSES,
         files=FileSteps(
             frozenset({screens_new.PROOF_STEP, screens_actions.PAY_STEP, screens_attach.ATTACH_STEP}),
