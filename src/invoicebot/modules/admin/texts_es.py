@@ -86,6 +86,8 @@ OPENS_WITHOUT = "AD-513"
 FORMAT_RANGE = "AD-514"
 FORMAT_MONTH = "AD-515"
 _DATA_LABELS = tuple(f"AD-{number}" for number in (184, 185, 186, *range(189, 196)))
+DOWNLOADS_ON = "AD-661"
+DOWNLOADS_OFF = "AD-662"
 MODULE_TITLES = {
     "receipts": "AD-178",
     "catalog": "AD-179",
@@ -97,7 +99,8 @@ MODULE_TITLES = {
     "exports": EXPORTS_GROUP,
     "purchases": PURCHASES_GROUP,
 }
-#: Channel names, which are not texts (E-D201).
+#: Channel names and SUNAT's, which are not texts (E-D201).
+SUNAT = "SUNAT"
 TELEGRAM = "Telegram"
 WHATSAPP = "WhatsApp"
 
@@ -357,6 +360,11 @@ ADMIN_CATALOG = Catalog(
         "AD-652": "¿Quito lo elegido aquí para encender o apagar {module}? Queda igual que ahora.",
         "AD-653": "Listo: {module} queda como diga el servidor.",
         "AD-654": "Listo: {module} queda como diga el servidor. El bot se está reiniciando.",
+        "AD-660": "SUNAT: {lookups}.\nBuscar un RUC es gratis. Bajar una factura se paga y necesita "
+        "una clave de Perunio escrita en el servidor: desde aquí no se activa nada de pago.\n"
+        "Descargas ahora: {downloads}.",
+        DOWNLOADS_ON: "activas, y se pagan",
+        DOWNLOADS_OFF: "apagadas",
         "AD-631": "Cuenta nueva. Escribe un código corto para ella, como BCP-S.",
         "AD-632": "Escribe el nombre de la cuenta.",
         "AD-633": "¿En qué moneda es la cuenta?",
@@ -459,6 +467,8 @@ ADMIN_CATALOG = Catalog(
         **dict.fromkeys((MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET), VALUE_WORD),
         **dict.fromkeys((OPENS_WITHOUT, FORMAT_RANGE, FORMAT_MONTH), VALUE_WORD),
         NO_CONTACT: VALUE_WORD,
+        DOWNLOADS_ON: VALUE_WORD,
+        DOWNLOADS_OFF: VALUE_WORD,
         "AD-510": VALUE_WORD,
         "AD-511": VALUE_WORD,
         "AD-512": VALUE_WORD,
@@ -490,6 +500,8 @@ ADMIN_CATALOG = Catalog(
         "channel": ("por dónde escribió", "WhatsApp"),
         "contact": ("su número o usuario", "+51987654321"),
         "module": ("el módulo", "Ventas"),
+        "lookups": ("si las búsquedas están encendidas", "encendido"),
+        "downloads": ("si se bajan facturas", "apagadas"),
         "keys": ("los datos del servidor", "modules.sales.account"),
         "needed": ("los módulos que faltan", "Ventas"),
         "link": ("el enlace de invitación", "https://t.me/ejemplo_bot?start=inv-ABCD2345"),

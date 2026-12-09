@@ -28,6 +28,7 @@ from invoicebot.cli import main
 from invoicebot.config.loader import load_config
 from invoicebot.erp_seams import LateSeams, SeamInputs
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.module_control import SunatFacts
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.padron import import_padron
 from invoicebot.settings import Settings
@@ -115,7 +116,8 @@ async def _start(pool: Pool, settings: Settings, http: httpx.AsyncClient, app: F
     late = LateSeams()
     config_dir = settings.config_path.parent
     choices = await bot._module_choices(pool, config_dir)
-    control = bot._AppModuleControl(app, cfg, settings, port, http, late.tokens, ())
+    facts = SunatFacts(real=False, paid=False)
+    control = bot._AppModuleControl(app, cfg, settings, port, http, late.tokens, (), facts)
     bare = ModuleDeps(port, cfg.owner.ruc, media=late.media, choices=choices, control=control)
     seams = SeamInputs(cfg, config_dir, http, late.tokens, (), bot._erp_in_use(config_dir, choices))
     erp = await bot._erp_for(pool, config_dir, cfg, store, bot._module_deps(bare, seams, store))

@@ -77,6 +77,7 @@ definitions; backups, retention, size and rate limits and other operations setti
 | R-A34 | The bank's "Datos" has "Nueva cuenta" (amends R-A27): each field of an account is asked and checked by the bank's model, then the account is previewed, saved (E-D523) and audited. One that clashes with the others, or would stop a module that reads the accounts, is refused. The old files' name pattern and the password itself stay on the server.                                                                                   |
 | R-A35 | Every change in "Módulos" and "Datos" (a switch, an account, a folder, a sheet and tab, a bank account, "Original") is the owner's alone (amends R-A32 to R-A34; Ajustes is not part of it, E-D525). Another admin sees the list, the cards and what "Datos" has or misses; a card and a list offer them no change, and a field or an old button answers AD-156 and stores nothing. |
 | R-A36 | "Original" removes a choice made in "Módulos" or "Datos" (E-D520), asked again before it counts: on a card with a stored switch, on the question of a field with a stored value, and in the bank's "Datos" for an account added there. It is refused where a running module would stop, or a module to be turned on would not start. It is audited, and the bot restarts only when what runs changes. |
+| R-A37 | `/admin` has "SUNAT": whether the real lookups are on, that a lookup is free, that a download is paid and needs the Perunio key typed on the server, and whether downloads run now. The owner turns lookups on or off, asked again before it counts, and "Original" gives the choice back to `sunat.port` of `config.yaml`; another admin only looks. It restarts the bot, as a module's switch does. The switch never enables anything paid (E-D528). |
 
 Other value kinds (amount, e-mail list) get their screen with the first setting of that
 kind.
@@ -296,6 +297,9 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-652 | ¿Quito lo elegido aquí para encender o apagar {module}? Queda igual que ahora.                                                                                                     |
 | AD-653 | Listo: {module} queda como diga el servidor.                                                                                                                                       |
 | AD-654 | Listo: {module} queda como diga el servidor. El bot se está reiniciando.                                                                                                           |
+| AD-660 | SUNAT: {lookups}.\nBuscar un RUC es gratis. Bajar una factura se paga y necesita una clave de Perunio escrita en el servidor: desde aquí no se activa nada de pago.\nDescargas ahora: {downloads}. |
+| AD-661 | activas, y se pagan |
+| AD-662 | apagadas |
 | AD-174 | Módulos                                                                                                                                                                            |
 | AD-175 | encendido                                                                                                                                                                          |
 | AD-176 | apagado                                                                                                                                                                            |
@@ -368,6 +372,7 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | E-D525 | 2026-12-08. Switching modules and setting their accounts, files and bank accounts is for the owner only (R-A35; answers the first question of the modules PR). Ajustes keeps its own rules: another admin can still change there what R-A20 and R-A27 list. |
 | E-D526 | 2026-12-08. A Google account picked in "Datos" is still asked for that module's permissions while the module is off: E-D522 stays. |
 | E-D527 | 2026-12-08. "Original" (R-A36) deletes the `switch/` or `setup/` rows, and with a value or an account also the Ajustes change of the same key, so the host file's value is the one in use. Statements and book rows filed under a removed account stay. |
+| E-D528 | 2026-12-08, owner: SUNAT lookups are switched from /admin (R-A37). The choice is the `k_settings` row `sunat/lookups`, read at start over `config.yaml`; it is not a `switch/` row, which names an ERP module. Off, nothing is asked of SUNAT or Perunio: a lookup and a rate answer "unavailable", never the fake port's data, so each screen offers its typed way (E-D661), and no key is downloaded. On over `sunat.port: fake`, taxpayers are looked up in the padrón and the Perunio key is not read; on over `mk_sunat` is the file's own behaviour. The catalog's first load follows the same choice. Invoice validation (`sunat.validez_api`) and the padrón refresh are not part of it. |
 
 ## 6. Capture (A7)
 

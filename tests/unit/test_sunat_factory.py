@@ -1,5 +1,6 @@
 """R-S4: config picks the SunatPort implementation."""
 
+from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
@@ -13,7 +14,7 @@ from invoicebot.sunat.credits import RecordingPort
 from invoicebot.sunat.factory import build_port, key_downloads
 from invoicebot.sunat.mk_adapter import MkSunatPort
 from invoicebot.sunat.perunio_state import PerunioEvent, PerunioNotices
-from invoicebot.sunat.port import SunatNotFound
+from invoicebot.sunat.port import DocKey, SunatDownloadsOff, SunatNotFound, SunatUnavailable
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "config" / "example.yaml"
@@ -110,3 +111,43 @@ def test_build_port_hands_the_notices_to_the_recording_port(port_name: str, secr
 
     assert _build(_config(port_name, None), secrets, notices)._notices is notices
     assert _build(_config(port_name, None), secrets)._notices is None
+
+
+def _switched(port: str, lookups: bool, secrets: dict[str, str] | None = None) -> Any:
+    cfg = _config(port, FAKE_DATA)
+    return build_port(cfg, SecretStore(secrets or {}), cast(Pool, object()), lookups=lookups)
+
+
+@pytest.mark.parametrize("configured", ["fake", "mk_sunat"])
+async def test_switched_off_asks_nothing_and_invents_nothing(configured: str) -> None:
+    """R-A37: off, no taxpayer, rate or download, not even the fake's data, and no key is needed."""
+    port = _switched(configured, False)
+
+    with pytest.raises(SunatUnavailable):
+        await port.lookup_ruc(RUC)
+    with pytest.raises(SunatUnavailable):
+        await port.exchange_rate(date(2026, 12, 8))
+    with pytest.raises(SunatDownloadsOff):
+        await port._inner.fetch_document(DocKey(RUC, "01", "E001", 1, "recibido"), frozenset({"pdf"}))
+    assert not key_downloads(_config(configured, None), SecretStore({"perunio_api_key": "k"}), False)
+
+
+@pytest.mark.parametrize("secrets", [{}, {"perunio_api_key": "test-key"}], ids=["no-key", "key"])
+async def test_switched_on_over_the_fake_never_downloads(secrets: dict[str, str]) -> None:
+    """R-A37: the real lookups without the Perunio key, even when it is stored and a flow lists perunio."""
+    port = _switched("fake", True, secrets)
+
+    assert isinstance(port._inner, MkSunatPort)
+    with pytest.raises(SunatDownloadsOff):
+        await port._inner.fetch_document(DocKey(RUC, "01", "E001", 1, "recibido"), frozenset({"pdf"}))
+    assert not key_downloads(_config("fake", None), SecretStore(secrets), True)
+
+
+def test_switched_on_over_the_real_port_is_the_file_s_own() -> None:
+    """R-A37: on over ``mk_sunat`` keeps its key, and still fails when a flow needs one that is missing."""
+    secrets = {"perunio_api_key": "test-key"}
+
+    assert _switched("mk_sunat", True, secrets)._inner._fetch_cfg is not None
+    assert key_downloads(_config("mk_sunat", None), SecretStore(secrets), True)
+    with pytest.raises(SecretMissing):
+        _switched("mk_sunat", True)

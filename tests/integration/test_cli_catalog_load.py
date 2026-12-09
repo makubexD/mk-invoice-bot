@@ -2,6 +2,7 @@
 
 import asyncio
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +16,11 @@ from psycopg_pool import AsyncConnectionPool
 from integration.catalog_db import clear_catalog
 from invoicebot.auth.google_oauth import TOKEN_URL, save_refresh_token
 from invoicebot.auth.providers import google_token_path
+from invoicebot.catalog_load import command
 from invoicebot.catalog_load.command import DRY_RUN_LINE, REPORT_RULE_ID
 from invoicebot.cli import main
+from invoicebot.kernel.module_setup import SUNAT_LOOKUPS
+from invoicebot.kernel.setting_store import StoredSetting, save_setting
 from invoicebot.settings import Settings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -213,3 +217,25 @@ async def test_root_403_exits_one_and_writes_nothing(
         )
         == 0
     )
+
+
+@pytest.mark.usefixtures("clean", "empty_settings")
+async def test_the_load_follows_the_owner_s_sunat_switch(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-A37, E-D528: a stored "off" reaches the first load's port too."""
+    async with db_pool.connection() as conn:
+        await save_setting(conn, StoredSetting(SUNAT_LOOKUPS, False, "owner", datetime.now(UTC)))
+    asked: list[object] = []
+    real = command.build_port
+
+    def keep(*args: Any, **kwargs: Any) -> Any:
+        asked.append(kwargs["lookups"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(command, "build_port", keep)
+
+    code, _ = await _run(_settings(db_pool, tmp_path, LOAD), _drive(), "--dry-run")
+
+    assert code == 0
+    assert asked == [False]
