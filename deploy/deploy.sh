@@ -187,7 +187,11 @@ backup_database() {
     chmod 600 "$tmp"
     # A retried tag must not replace the dump taken before its first migration.
     if [[ -f "$backup" ]]; then
-        mv -f "$backup" "$BACKUP_DIR/pre-$tag-$(date -u -r "$backup" +%Y%m%dT%H%M%S.%NZ).sql.gz"
+        if ! mv -f "$backup" "$BACKUP_DIR/pre-$tag-$(date -u -r "$backup" +%Y%m%dT%H%M%S.%NZ).sql.gz"; then
+            rm -f "$tmp"
+            log "could not keep the earlier dump of $tag"
+            return 1
+        fi
     fi
     mv -f "$tmp" "$backup"
 }
@@ -230,7 +234,7 @@ prune_dumps() {
     listing="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'pre-*.sql.gz' -printf '%T@|%f\n')" || return 1
     listing="$(LC_ALL=C sort -t'|' -k1,1nr <<<"$listing")" || return 1
     while IFS='|' read -r _mtime name; do
-        # Only names this script writes: pre-<tag>.sql.gz.
+        # Only names this script writes: pre-<tag>.sql.gz and a retried tag's pre-<tag>-<time>.sql.gz.
         tag="${name#pre-}"
         [[ "${tag%.sql.gz}" =~ $TAG_RE ]] || continue
         seen=$((seen + 1))

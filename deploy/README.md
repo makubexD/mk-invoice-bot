@@ -392,7 +392,7 @@ What rollback **does not** do:
 - run `alembic downgrade`: migrations follow expand/contract, so the previous
   image works on the new schema; there is no down migration;
 - restore the pre-deploy database backup automatically. The dump is at
-  `BACKUP_DIR/pre-<tag>.sql.gz` if a manual restore is ever needed (plain SQL: the steps are in
+  `BACKUP_DIR/pre-<tag>.sql.gz` (after a retry, the oldest `pre-<tag>-<time>.sql.gz`) if a manual restore is ever needed (plain SQL: the steps are in
   [manual section 7](../docs/manual/host.md#7-restore-a-backup));
 - rebuild or pull images. Both tags must already exist.
 
@@ -406,10 +406,13 @@ the older image on the migrated database, skip the script (rehearsed on a throwa
 live override file):
 
 ```sh
+cd <repo checkout>                            # the -f paths are relative
+LIVE_ROOT="${LIVE_ROOT:-$HOME/.local/share/invoicebot}"
+podman image exists localhost/invoicebot-app:<old tag> && echo present   # a deploy keeps only the 5 newest
 APP_IMAGE=localhost/invoicebot-app:<old tag> CONFIG_DIR="$LIVE_ROOT/config" DB_SECRETS_DIR="$LIVE_ROOT/db" \
     podman compose -p invoicebot-live -f deploy/docker-compose.yml -f deploy/compose.live.yml \
     up -d --no-build --force-recreate app
-curl -s http://localhost:8080/health          # {"status":"ok","db":"ok"}
+curl -s --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/health   # {"status":"ok","db":"ok"}
 echo <old tag> > "$LIVE_ROOT/deploy/current_tag"
 ```
 

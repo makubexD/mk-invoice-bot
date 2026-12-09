@@ -35,7 +35,7 @@ revision` (the dump is newer than that tag), start the tag
 5. The pre-deploy dump `pre-<tag>.sql.gz` (see [deploy/README.md](../../deploy/README.md#what-the-deploy-does)) is plain
    SQL, not a custom archive, so `pg_restore` cannot read it. Into an empty database:
    `gunzip -c pre-<tag>.sql.gz | psql -U invoicebot -v ON_ERROR_STOP=1 -d invoicebot_new`. It holds the data from just
-   before that deploy's migration, so it is newer than the nightly dump and includes the `padron` rows.
+   before that deploy's migration (after a retried deploy, use the oldest `pre-<tag>-<time>.sql.gz`), so it is newer than the nightly dump and includes the `padron` rows.
 
 ### 7b. Get one table or one record back from a dump (R-C27)
 

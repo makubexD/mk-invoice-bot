@@ -140,6 +140,16 @@ rc=0 && deploy v7 HEALTH_CODE=503 || rc=$?
 expect "failed deploy removes no image" "1 " "$rc $(removed_images)"
 expect "failed deploy keeps the dumps" 1 "$([[ -e "$BACKUP_DIR/pre-d01.sql.gz" ]] && echo 1 || echo 0)"
 
+# 7. A retried tag keeps its earlier dump under another name, which counts toward the 10.
+setup
+printf 'before the migration' >"$BACKUP_DIR/pre-v7.sql.gz"
+touch -d "2026-02-13 10:00:00" "$BACKUP_DIR/pre-v7.sql.gz"
+rc=0 && deploy v7 || rc=$?
+kept="$(find "$BACKUP_DIR" -maxdepth 1 -name 'pre-v7-20260213T*.sql.gz')"
+expect "retried tag keeps the earlier dump" "before the migration" "$([[ -n "$kept" ]] && cat "$kept")"
+expect "retried tag writes a new dump" 0 "$(gzip -t "$BACKUP_DIR/pre-v7.sql.gz" && echo 0 || echo 1)"
+expect "the earlier dump counts toward the 10" 0 "$([[ -e "$BACKUP_DIR/pre-d04.sql.gz" ]] && echo 1 || echo 0)"
+
 if ((FAILURES > 0)); then
     printf '%s case(s) failed\n' "$FAILURES" >&2
     exit 1
