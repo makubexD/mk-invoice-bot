@@ -140,7 +140,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None, *, issuer: Issu
             PeriodicTask("mail_files", _MAIL_FILES_EVERY, partial(mail_files.run, seams=seams)),
             PeriodicTask("reminders", reminders.EVERY, partial(reminders.run, settings=settings)),
             PeriodicTask(
-                "issue", issue_task.EVERY, partial(issue_task.run, settings=settings, issuer=issuer)
+                "issue",
+                issue_task.EVERY,
+                partial(issue_task.run, settings=settings, issuer=issuer, seams=seams),
             ),
         ),
     )

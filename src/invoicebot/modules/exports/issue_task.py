@@ -11,8 +11,9 @@ from datetime import timedelta
 
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.modules.exports import issue_codec, issues, records
+from invoicebot.modules.exports import issue_codec, issue_filed, issues, records
 from invoicebot.modules.exports.audit import By, audit_change
+from invoicebot.modules.exports.screens import Seams
 from invoicebot.modules.exports.settings import ExportsSettings
 from invoicebot.modules.sales import api as sales_api
 from invoicebot.sunat.issue_port import Answer, IssueNotSent, Issuer, IssueUnclear, Prepared
@@ -26,11 +27,14 @@ _REASONS = {"unavailable": "EM-548", "access": "EM-549", "data": "EM-550"}
 _DATA = "data"
 
 
-async def run(task: TaskContext, settings: LiveSection[ExportsSettings], issuer: Issuer | None) -> None:
-    """Send the waiting attempts, one at a time; without an issuer nothing is sent."""
-    if issuer is None:
-        return
-    while await _one(task, settings.current, issuer):
+async def run(
+    task: TaskContext, settings: LiveSection[ExportsSettings], issuer: Issuer | None, seams: Seams
+) -> None:
+    """Send the waiting attempts, then file what was accepted; without an issuer nothing is sent."""
+    if issuer is not None:
+        while await _one(task, settings.current, issuer):
+            pass
+    while await issue_filed.file_one(task, seams):
         pass
 
 
@@ -144,5 +148,15 @@ async def _answered(
             )
             await issues.answer(conn, issue.id, answer.state, reply)
             await audit_change(conn, _by(task), f"issue_{answer.state}", number, _detail(issue))
+            if answer.state == "rejected":
+                reason = issue_filed.rejection(answer.code, answer.message)
+                await task.notify(
+                    conn,
+                    issue.approved_by,
+                    "EM-093",
+                    record=number,
+                    doc=issue_filed.doc_of(issue),
+                    reason=reason,
+                )
         case "absent":
             await _unclear(task, conn, issue, number, answer.ticket, duplicate=False)

@@ -15,7 +15,7 @@ from integration.catalog_chat import (
     Sent,
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
-from integration.expenses_fakes import FakeReader, NewFileSheets
+from integration.expenses_fakes import FakeFolders, FakeReader, NewFileSheets
 from integration.exports_chat import (
     Issuing,
     clean_exports,  # noqa: F401  autouse once imported
@@ -69,10 +69,13 @@ async def _ready(
     *,
     with_issuer: bool = True,
     issuer: FakeIssuer | None = None,
+    folders: FakeFolders | None = None,
 ) -> tuple[CatalogChat, int, FakeIssuer]:
     """The admin's chat, an operation with all the guide's and the invoice's facts, and the issuer."""
     issuer = issuer or FakeIssuer()
-    deps = replace(with_data_dir(sales_deps(sheet=NewFileSheets()), tmp_path), reader=FakeReader({}))
+    deps = replace(
+        with_data_dir(sales_deps(folders=folders, sheet=NewFileSheets()), tmp_path), reader=FakeReader({})
+    )
     chat = exports_chat(
         pool,
         tmp_path,
