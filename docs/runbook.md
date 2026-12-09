@@ -195,6 +195,33 @@ The bot opens one issue per gap in the ops repo and sends a daily digest. `/gaps
    restore the drilled dump into an empty live database with `pg_restore --no-owner`, then run
    `./deploy/deploy-live.sh <current tag>`. Rehearse it on dev before the first real use.
 
+### 7b. Get one table or one record back from a dump (R-C27)
+
+For a catalog record the chat's "Historial" is the first thing to try; this is for what it cannot undo (a table
+damaged, or a change older than the history). Nothing here touches the live database.
+
+1. Pick the dump from before the damage: `rclone lsf onedrive:Backups/mk-invoice-bot`. The nightly `db-<date>.dump.age`
+   files are never deleted by the bot (no pruning in `ops/backup.py`), so every night that ran is still there.
+   A night the host was off has no file.
+2. Restore it into a scratch database on the **dev** Postgres, never the live one. The drill decrypts it and
+   restores all of it:
+
+   ```sh
+   createdb -U invoicebot invoicebot_scratch
+   RESTORE_DATABASE_URL="postgresql://invoicebot:invoicebot@localhost:5432/invoicebot_scratch" \
+       ./scripts/restore_drill.sh ~/age-backup-identity.txt /path/to/db-<date>.dump.age
+   ```
+
+3. Look at the record in the scratch copy: `psql invoicebot_scratch -c "SELECT * FROM catalog_parties WHERE id = 12"`.
+   A catalog record's states are also in `catalog_versions` (its `after` column holds the whole record, with its
+   contacts and branches), so the version you want can be read from there.
+4. Bring it back with a plain `INSERT` or `UPDATE` on the live database, copying the values you read. For a
+   few rows, `psql invoicebot_scratch -c "\\copy (SELECT ...) TO 'rows.csv' CSV"` and load them into a scratch
+   table on live first, then move them in one transaction. Never restore over a live table, never `--clean` on live.
+   A hand fix writes no audit row and no version: afterwards make one small edit of the record in the chat, so its
+   history has the state. A run of the previous image against the new schema also writes changes with no version.
+5. Drop the scratch copy: `dropdb -U invoicebot invoicebot_scratch`.
+
 ## 8. Postgres is down
 
 1. `/health` answers 503 `{"db": "down"}`, and the uptime monitor alerts.
@@ -672,6 +699,10 @@ affected.
 
 Suppliers, customers, categories, products and prices, under **Admin → Catálogo** or the Menú command
 `/catalogo`. Both need the area **Catálogo** (R-C1).
+
+- **Historial and Restaurar versión (R-C27).** A card's and the home's **Historial** list a record's versions; open one and
+  press **Restaurar versión** to put the record back as it was (it asks first, and the restore is a new version).
+  A removed or hidden record comes back the same way. §7b gets a record back from a nightly dump.
 
 - **Turn it on.** In `$LIVE_ROOT/config/erp.yaml`, set `enabled: [admin, catalog]`, then check and restart as in
   step 1. The check also reads `modules.catalog` and its dictionary. Every setting has a default;

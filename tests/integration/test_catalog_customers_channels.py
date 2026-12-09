@@ -87,6 +87,7 @@ async def test_new_customer_says_what_it_lacks(chat: CatalogChat, db_pool: Pool)
         "Correos",
         "Representante",
         "Ocultar cliente",
+        "Historial",
         "Volver",
     ]
 

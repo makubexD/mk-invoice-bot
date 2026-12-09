@@ -14,6 +14,7 @@ from invoicebot.modules.catalog.handler import INSIDE, CatalogContext, focus_sta
 from invoicebot.modules.catalog.match import similarity
 from invoicebot.modules.catalog.normalize import normalize
 from invoicebot.modules.catalog.ruc import is_valid_ruc
+from invoicebot.modules.catalog.screens_history import home_row
 from invoicebot.modules.catalog.suppliers import flagged
 from invoicebot.modules.catalog.view import back, button, clip, page_number, show
 
@@ -85,11 +86,15 @@ async def _show_home(ctx: CatalogContext) -> None:
         ("categories", ctx.texts[texts_es.CATEGORIES]),
         ("doubts", ctx.texts[texts_es.REVIEW_DOUBTS].format(n=open_doubts)),
     )
+    rows = [button(ids.button_id(name), title) for name, title in sections]
+    history = home_row(ctx)
+    if history is not None:
+        rows.append(history)
     await ctx.set_focus(ids.HOME, focus_state(ids.HOME))
     await show(
         ctx,
         "CA-001",
-        [*(button(ids.button_id(name), title) for name, title in sections), _last_row(ctx)],
+        [*rows, _last_row(ctx)],
         suppliers=await parties.count_parties(ctx.conn, "supplier"),
         customers=await parties.count_parties(ctx.conn, "customer"),
         products=await products.count_products(ctx.conn),
