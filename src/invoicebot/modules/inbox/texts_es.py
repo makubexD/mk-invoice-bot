@@ -44,7 +44,7 @@ INBOX = Catalog(
         "BZ-034": (
             "Guardé {files} en {number}. La factura sigue pendiente: adjúntala desde el gasto.{skipped}"
         ),
-        "BZ-035": "No pude guardarlo ahora. El correo sigue en la lista.",
+        "BZ-035": "No pude guardarlo ahora. El correo sigue en la lista: inténtalo en un rato.",
         "BZ-036": "Ese correo no tiene archivos que pueda guardar.",
         "BZ-037": "Guardé {files} en {number}.{skipped}",
         "BZ-040": "¿Dejo de mostrar los correos de {sender}?",

@@ -31,28 +31,28 @@ module ships off. Every name, number and address here and in the tests is invent
 
 ## Texts
 
-| Id     | Spanish                                                                                          |
-| ------ | ------------------------------------------------------------------------------------------------ |
-| BZ-001 | Correo sin atender: {count}                                                                      |
-| BZ-010 | Correo sin atender ({count}), then one line per mail: sender · "subject" · day                   |
-| BZ-011 | No hay correo sin atender.                                                                       |
-| BZ-020 | The card                                                                                         |
-| BZ-022 | ⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar.      |
-| BZ-030 | ¿A qué gasto lo vinculo?                                                                         |
-| BZ-031 | No hay gastos sin factura. Regístralo en /gastos y vuelve aquí.                                  |
-| BZ-032 | ¿{file} es la factura de {number}? (BZ-022 if unsure)                                            |
-| BZ-033 | Guardé {files} en {number} · factura archivada.                                                  |
-| BZ-034 | Guardé {files} en {number}. La factura sigue pendiente: adjúntala desde el gasto.                |
-| BZ-035 | No pude guardarlo ahora. El correo sigue en la lista.                                            |
-| BZ-036 | Ese correo no tiene archivos que pueda guardar.                                                  |
-| BZ-037 | Guardé {files} en {number}.                                                                      |
-| BZ-040 | ¿Dejo de mostrar los correos de {sender}?                                                        |
-| BZ-041 | Remitentes ignorados                                                                             |
-| BZ-042 | Ese correo ya no está en la lista.                                                               |
-| BZ-043 | No hay remitentes ignorados.                                                                     |
-| BZ-044 | Volveré a mostrar los correos nuevos de {sender}.                                                |
-| BZ-045 | Guardando los archivos…                                                                          |
-| BZ-046 | Ese gasto ya no admite archivos.                                                                 |
+| Id     | Spanish                                                                                     |
+| ------ | ------------------------------------------------------------------------------------------- |
+| BZ-001 | Correo sin atender: {count}                                                                 |
+| BZ-010 | Correo sin atender ({count}), then one line per mail: sender · "subject" · day              |
+| BZ-011 | No hay correo sin atender.                                                                  |
+| BZ-020 | The card                                                                                    |
+| BZ-022 | ⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar. |
+| BZ-030 | ¿A qué gasto lo vinculo?                                                                    |
+| BZ-031 | No hay gastos sin factura. Regístralo en /gastos y vuelve aquí.                             |
+| BZ-032 | ¿{file} es la factura de {number}? (BZ-022 if unsure)                                       |
+| BZ-033 | Guardé {files} en {number} · factura archivada.                                             |
+| BZ-034 | Guardé {files} en {number}. La factura sigue pendiente: adjúntala desde el gasto.           |
+| BZ-035 | No pude guardarlo ahora. El correo sigue en la lista: inténtalo en un rato.                 |
+| BZ-036 | Ese correo no tiene archivos que pueda guardar.                                             |
+| BZ-037 | Guardé {files} en {number}.                                                                 |
+| BZ-040 | ¿Dejo de mostrar los correos de {sender}?                                                   |
+| BZ-041 | Remitentes ignorados                                                                        |
+| BZ-042 | Ese correo ya no está en la lista.                                                          |
+| BZ-043 | No hay remitentes ignorados.                                                                |
+| BZ-044 | Volveré a mostrar los correos nuevos de {sender}.                                           |
+| BZ-045 | Guardando los archivos…                                                                     |
+| BZ-046 | Ese gasto ya no admite archivos.                                                            |
 
 ## Decisions
 
