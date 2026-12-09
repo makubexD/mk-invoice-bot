@@ -26,7 +26,7 @@ from invoicebot.kernel.setting_store import (
     stored_settings,
 )
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
-from invoicebot.modules.admin import NAME
+from invoicebot.modules.admin import NAME, history
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.file_checks import shown_name, unusable
@@ -400,11 +400,14 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     module, number, values = focus.state["module"], focus.state["field"], focus.state["values"]
     field = FIELDS[module][number]
     await lock_settings(ctx.conn)
+    before = {path: await history.stored(ctx, f"{SETUP}{path}") for path in values}
     for path, value in values.items():
         await save_setting(ctx.conn, StoredSetting(f"{SETUP}{path}", value, ctx.person, ctx.now))
     for key in ajustes_keys(field):
         await delete_setting(ctx.conn, key)
-    await ctx.audit("module_setting_changed", f"{SETUP}{field.path}", {"after": values})
+    await history.record(
+        ctx, "module_setting_changed", f"{SETUP}{field.path}", {"before": before, "after": values}
+    )
     await ctx.set_focus(screens.VIEW_STEP, {})
     restart = changes_what_runs(ctx, module, field, control.would_be_off(await stored_settings(ctx.conn)))
     back = list_back(ctx, module)

@@ -34,6 +34,8 @@ _DELETE_HELD = """
 """
 _DELETE_EVENTS = "DELETE FROM events WHERE created_at < now() - make_interval(days => %s)"
 _DELETE_JOBS = "DELETE FROM jobs WHERE created_at < now() - make_interval(days => %s)"
+#: What admins and the owner changed is kept a year (R-A40); other modules' audit rows are business records.
+_DELETE_ADMIN_LOG = "DELETE FROM k_audit WHERE module = 'admin' AND at < now() - interval '12 months'"
 _DELETE_STALE_JOBS = """
     DELETE FROM jobs USING invoices
     WHERE jobs.invoice_id = invoices.id
@@ -63,6 +65,7 @@ async def prune(conn: AsyncConnection[Any], days: RetentionDays) -> dict[str, in
         "jobs": await _execute(conn, _DELETE_JOBS, days.jobs),
     }
     await _execute(conn, _DELETE_HELD, days.outbox)
+    await conn.execute(_DELETE_ADMIN_LOG)
     return counts
 
 

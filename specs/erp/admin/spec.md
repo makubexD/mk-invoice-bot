@@ -80,6 +80,7 @@ definitions; backups, retention, size and rate limits and other operations setti
 | R-A37 | `/admin` has "SUNAT": whether the real lookups are on, off or the file's test port, that a lookup is free, that a download is paid and needs the Perunio key typed on the server, and whether downloads run now. With the Perunio key it also shows the credits the last download left (AD-671; AD-672 before any is read) and, at `sunat.perunio_low_credits` or fewer, the warning AD-673, all editable in "Mensajes". The owner turns lookups on or off, asked again before it counts; another admin only looks. Neither enables anything paid: "on" downloads nothing. "Original" gives the choice back to `sunat.port` of `config.yaml`, says first when that pays for downloads, and is refused while the bot could not start on the file alone. A change restarts the bot, as a module's switch does (E-D528). |
 | R-A38 | A Google account's row in "Datos" says what the daily token check (R-6.7) found: "Google bien el dd-mm" after a good check, "Google: reautorizar" while the last check was refused and no good one came since. Nothing is added before the first check, or to a row that is not a Google account. Every admin sees it; it changes nothing. Accounts no module names (the capture flows') get only the chat message (BR-D28). |
 | R-A39 | The card of a module that is off, when it has "Datos", adds to "apagado" each "Datos" setting (a sheet with its tab) as "listo" or "falta" (AD-682); it does not say the module would start, which "Encender" decides. A Google account whose last check was refused is "falta". It only shows; nothing stops the module or the app (amends R-A30). Every admin sees it; the texts can be changed in Mensajes. |
+| R-A40 | Every change made in /admin (module on or off, settings, messages, people, permissions, covers, join requests) writes an audit row of the `admin` module with who, when, the channel and, where there is one, the old and new value; a value whose key or setting names a secret (password, key, token, clave, contraseña) is stored as `••••`. The owner reads the last 50 in Ajustes → "Historial", ten a page, newest first; nobody else can. Rows older than 12 months are deleted by retention. The texts are AD-690..693 and AD-700..720 and can be edited. |
 
 Other value kinds (amount, e-mail list) get their screen with the first setting of that
 kind.
@@ -340,6 +341,32 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-681 | Google: reautorizar                                                                                                                                                                |
 | AD-682 | {module}: apagado. Antes de encenderlo:\n{lines}                                                                                                                                               |
 | AD-683 | listo                                                                                                                                                                              |
+| AD-690 | Historial |
+| AD-691 | Historial de cambios, del más nuevo al más viejo ({n}):\n{lines} |
+| AD-692 | Todavía no hay cambios guardados. |
+| AD-693 | Solo el dueño puede ver el historial. |
+| AD-700 | creó un código de WhatsApp |
+| AD-701 | desvinculó un WhatsApp |
+| AD-702 | dio un permiso |
+| AD-703 | quitó un permiso |
+| AD-704 | inició un encargo |
+| AD-705 | terminó un encargo |
+| AD-706 | creó una invitación |
+| AD-707 | agregó a una persona |
+| AD-708 | guardó un correo |
+| AD-709 | quitó un correo |
+| AD-710 | cambió un dato del módulo |
+| AD-711 | volvió un módulo al original |
+| AD-712 | cambió las búsquedas SUNAT |
+| AD-713 | volvió SUNAT al original |
+| AD-714 | encendió o apagó un módulo |
+| AD-715 | quitó a una persona |
+| AD-716 | cambió un mensaje |
+| AD-717 | restauró un mensaje |
+| AD-718 | cambió un ajuste |
+| AD-719 | restauró un ajuste |
+| AD-720 | aprobó una solicitud |
+| AD-721 | rechazó una solicitud |
 | AD-198 | Nueva cuenta                                                                                                                                                                       |
 
 ## 5. Decisions

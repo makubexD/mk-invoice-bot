@@ -33,6 +33,7 @@ from invoicebot.kernel.setting_store import StoredSetting, save_setting
 from invoicebot.kernel.text_check import LABEL
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.admin import settings_screens
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
@@ -219,9 +220,22 @@ async def test_ajustes_lists_the_groups_that_hold_a_setting_in_order(owner: Owne
     """R-A19: only groups with a setting, in the spec's order, each row with its value."""
     [home] = await owner.say(button_id="ad_s_home")
 
-    assert titles(home) == ["Horarios", "Ventas", "Compras", "Gastos", "WhatsApp", "Volver"]
+    assert titles(home) == ["Horarios", "Ventas", "Compras", "Gastos", "WhatsApp", "Historial", "Volver"]
     [sales] = await owner.press(home, "Ventas")
     assert [b.description for b in sales.buttons][:1] == ["10%"]
+
+
+async def test_ajustes_pages_its_groups_when_historial_does_not_fit(
+    owner: Owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-A40: a list holds LIST_ROWS rows; what does not fit with "Volver" is on a second list."""
+    monkeypatch.setattr(settings_screens, "LIST_ROWS", 5)
+
+    [first] = await owner.say(button_id="ad_s_home")
+    assert titles(first) == ["Horarios", "Ventas", "Compras", "Más", "Volver"]
+
+    [second] = await owner.press(first, "Más")
+    assert titles(second) == ["Gastos", "WhatsApp", "Historial", "Volver"]
 
 
 async def test_a_choice_is_picked_by_button_saved_and_audited(owner: Owner) -> None:

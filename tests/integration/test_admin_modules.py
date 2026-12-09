@@ -763,7 +763,9 @@ async def test_another_admin_cannot_type_an_answer(switching: Chat, db_pool: Poo
 async def _removed(db_pool: Pool) -> list[dict[str, Any]]:
     """What each "Original" says it took away."""
     async with db_pool.connection() as conn:
-        cur = await conn.execute("SELECT detail FROM k_audit WHERE action = 'module_choice_removed'")
+        cur = await conn.execute(
+            "SELECT detail - 'channel' FROM k_audit WHERE action = 'module_choice_removed'"
+        )
         return [row[0] for row in await cur.fetchall()]
 
 

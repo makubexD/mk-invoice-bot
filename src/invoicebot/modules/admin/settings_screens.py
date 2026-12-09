@@ -38,11 +38,14 @@ from invoicebot.kernel.live_settings import (
 )
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.setting_store import StoredSetting
+from invoicebot.modules.admin import history
 from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.admin.limits import LIST_ROWS
 from invoicebot.modules.admin.origin import origin
 
 PREFIX = "ad_s_"
 HOME = f"{PREFIX}home"
+HOME_MORE = f"{PREFIX}homemore"
 _GROUP = f"{PREFIX}group_"
 _PAGE = f"{PREFIX}page_"
 _PAIRS_PAGE_ROWS = 8
@@ -228,16 +231,26 @@ def settings_button(ctx: ModuleContext) -> Button | None:
     return Button(id=HOME, title=ctx.texts[texts.SETTINGS]) if ctx.settings.items() else None
 
 
-async def home(ctx: ModuleContext) -> None:
-    """List the groups that hold a setting (AD-064)."""
+async def home(ctx: ModuleContext, *, later: bool = False) -> None:
+    """List the groups that hold a setting (AD-064), then "Historial" for the owner.
+
+    When they do not all fit one list with "Volver", "Más" shows the rest on a second one.
+    """
     await ctx.set_focus(VIEW_STEP, {})
     present = {setting.group for setting in ctx.settings.items()}
-    rows = tuple(
+    rows = [
         Button(id=f"{_GROUP}{group}", title=ctx.texts[label])
         for group, label in _GROUP_LABELS.items()
         if group in present
-    )
-    await ctx.reply("AD-064", buttons=(*rows, back(ctx, _TO_MENU)))
+    ]
+    log = history.button(ctx)
+    rows += [log] if log else []
+    leave = back(ctx, _TO_MENU)
+    if len(rows) + 1 > LIST_ROWS:
+        cut = LIST_ROWS - 2
+        more = Button(id=HOME_MORE, title=ctx.texts[texts.MORE])
+        rows, leave = (rows[cut:], leave) if later else ([*rows[:cut], more], leave)
+    await ctx.reply("AD-064", buttons=(*rows, leave))
 
 
 async def _picture(ctx: ModuleContext, kind: ImageKind) -> tuple[str, str]:
@@ -312,6 +325,12 @@ async def card(ctx: ModuleContext, key: str, page: int = 0, saved: StoredSetting
 
 async def show(ctx: ModuleContext, button: str) -> None:
     """Answer a button that shows something; one for something that is gone shows the groups."""
+    if button == HOME_MORE:
+        await home(ctx, later=True)
+        return
+    if button.startswith(history.PREFIX):
+        await history.show(ctx, history.page_of(button), back(ctx))
+        return
     if button.startswith(CARD):
         await card(ctx, button.removeprefix(CARD))
         return

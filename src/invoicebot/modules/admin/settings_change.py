@@ -35,7 +35,7 @@ from invoicebot.kernel.setting_store import (
     lock_settings,
 )
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
-from invoicebot.modules.admin import NAME
+from invoicebot.modules.admin import NAME, history
 from invoicebot.modules.admin import settings_pairs as pairs
 from invoicebot.modules.admin import settings_picks as picks
 from invoicebot.modules.admin import settings_records as records
@@ -328,7 +328,7 @@ async def _check_image(key: str, msg: InboundMessage, task: TaskContext) -> _Ans
             "before": None if before is None else {"by": before[0], "at": before[1].isoformat()},
             "after": {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()},
         }
-        await ctx.audit("setting_changed", key, detail)
+        await history.record(ctx, "setting_changed", key, detail)
         await ctx.set_focus(screens.VIEW_STEP, {})
         await ctx.reply("AD-077", buttons=(screens.back(ctx),), setting=screens.title(ctx, setting))
 

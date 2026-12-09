@@ -3,6 +3,7 @@
 from invoicebot.channels.base import Button
 from invoicebot.kernel import removal, store
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.admin import history
 from invoicebot.modules.admin import texts_es as texts
 
 #: The step that waits for the "Sí" of one person.
@@ -32,7 +33,7 @@ async def run(ctx: ModuleContext, person: store.Person) -> bool:
     holders = await removal.remove(ctx.conn, person.profile_id, ctx.now, ctx.sender_key)
     if holders is None:
         return False
-    await ctx.audit("person_removed", person.profile_id, {})
+    await history.record(ctx, "person_removed", person.profile_id, {})
     await ctx.close_focus()
     await ctx.reply("AD-173", name=person.display_name)
     for holder in holders:

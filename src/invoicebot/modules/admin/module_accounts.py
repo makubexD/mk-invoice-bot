@@ -20,7 +20,7 @@ from invoicebot.kernel.setting_store import (
     save_setting,
     stored_settings,
 )
-from invoicebot.modules.admin import module_fields
+from invoicebot.modules.admin import history, module_fields
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.limits import PAGE_ROWS
@@ -188,10 +188,11 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     if await _refused(ctx, answers, control):  # another change may have come since the preview
         return True
     row = _row(ctx, answers)
+    before = await history.stored(ctx, row.key)
     await save_setting(ctx.conn, row)
     # A change made in Ajustes would stay on top of this one (E-D520).
     await delete_setting(ctx.conn, f"{bank_api.ACCOUNT_KEYS}{answers['code']}")
-    await ctx.audit("module_setting_changed", row.key, {"after": row.value})
+    await history.record(ctx, "module_setting_changed", row.key, {"before": before, "after": row.value})
     await ctx.set_focus(screens.VIEW_STEP, {})
     restart = changes_what_runs(ctx, control.would_be_off(await stored_settings(ctx.conn)))
     back = module_fields.list_back(ctx, bank_api.NAME)
