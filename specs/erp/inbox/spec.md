@@ -27,7 +27,7 @@ module ships off. Every name, number and address here and in the tests is invent
 - **R-I12** The first file is filed as the invoice only when the admin says so and the number, total and currency
   can be read from the files; otherwise every file is filed as another document and the reply says the invoice is
   still to be attached.
-- **R-I13** The 08:00 summary has one line for the admin when mails arrived in the last day and are still pending.
+- **R-I13** The 08:00 summary has one line for the admin when mails listed in the last day are still pending.
 
 ## Texts
 
@@ -37,16 +37,16 @@ module ships off. Every name, number and address here and in the tests is invent
 | BZ-010 | Correo sin atender ({count}), then one line per mail: sender · "subject" · day                   |
 | BZ-011 | No hay correo sin atender.                                                                       |
 | BZ-020 | The card                                                                                         |
-| BZ-022 | ⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar nada. |
+| BZ-022 | ⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar.      |
 | BZ-030 | ¿A qué gasto lo vinculo?                                                                         |
 | BZ-031 | No hay gastos sin factura. Regístralo en /gastos y vuelve aquí.                                  |
-| BZ-032 | ¿{file} es la factura de {number}?                                                               |
+| BZ-032 | ¿{file} es la factura de {number}? (BZ-022 if unsure)                                            |
 | BZ-033 | Guardé {files} en {number} · factura archivada.                                                  |
 | BZ-034 | Guardé {files} en {number}. La factura sigue pendiente: adjúntala desde el gasto.                |
 | BZ-035 | No pude guardarlo ahora. El correo sigue en la lista.                                            |
 | BZ-036 | Ese correo no tiene archivos que pueda guardar.                                                  |
 | BZ-037 | Guardé {files} en {number}.                                                                      |
-| BZ-040 | No volveré a mostrar correos de {sender}.                                                        |
+| BZ-040 | ¿Dejo de mostrar los correos de {sender}?                                                        |
 | BZ-041 | Remitentes ignorados                                                                             |
 | BZ-042 | Ese correo ya no está en la lista.                                                               |
 | BZ-043 | No hay remitentes ignorados.                                                                     |
@@ -71,10 +71,18 @@ module ships off. Every name, number and address here and in the tests is invent
   by what its bytes show, up to 10 MiB.
 - **E-D647** The card's suggested expense (R-I11) may already hold its invoice: the files then go to it as other
   documents with no question (BZ-037). The list under "Vincular" shows only expenses without invoice.
+- **E-D648** Anyone can write another's address. An expense is suggested (R-I11) only between mails the mailbox
+  vouches for, the invoice question repeats the warning, and "Ignorar remitente" on an unverified mail hides only
+  unverified mail from that address.
+- **E-D649** A filing holds its mail for 10 minutes. After that the mail is listed again, and a filing that lost
+  its hold files nothing more.
 
 ## Known gaps
 
 - A reply in a thread of a module that is off is not listed.
+- Mail that arrives while the inbox is off is never listed, not even after turning it on.
+- The invoice question names the first file called ".pdf"; the file filed is the first one whose bytes are PDF.
+- The card names five files; "Vincular" files up to twenty.
 - A mail the watcher gave up on after five tries is not listed.
 - An invoice the daily search (R-G20) files does not take its mail off this list; "Ya está visto" does.
 - Mails still on file after 30 days are kept in the database; they are only not shown.

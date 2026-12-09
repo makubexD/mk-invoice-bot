@@ -48,6 +48,7 @@ _UPGRADE = (
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         address text NOT NULL UNIQUE,
         added_by text NOT NULL,
+        hides_verified boolean NOT NULL,
         added_at timestamptz NOT NULL DEFAULT now()
     )
     """,

@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
-from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.inbox import ids, records, screens, shown, texts_es
@@ -28,7 +27,7 @@ _NAME_MAX = 40
 class _Order:
     """One filing the admin asked for, as the job after the commit needs it."""
 
-    entry_id: int
+    hold: records.Hold
     message_id: str
     expense_id: int
     as_invoice: bool
@@ -112,7 +111,9 @@ class Linking:
             screens.button("oth", ctx.texts[texts_es.IS_OTHER], arg),
             screens.button("open", ctx.texts[texts_es.CANCEL], entry.id),
         ]
-        await screens.reply(ctx, "BZ-032", buttons, file=name, number=expense.number)
+        await screens.reply(
+            ctx, "BZ-032", buttons, file=name, number=expense.number, warning=screens.warning(ctx, entry)
+        )
 
     async def _invoice(self, ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
         await self._answered(ctx, arg, as_invoice=True)
@@ -130,60 +131,77 @@ class Linking:
     async def _start(
         self, ctx: ModuleContext, entry: records.Entry, expense_id: int, *, as_invoice: bool
     ) -> None:
-        if not await records.start_link(ctx.conn, entry.id, ctx.person):
+        if (hold := await records.start_link(ctx.conn, entry.id, ctx.person)) is None:
             await screens.open_entry(ctx, str(entry.id))
             return
         await ctx.audit("inbox_link", str(entry.id), {"expense": expense_id, "invoice": as_invoice})
         await screens.reply(ctx, "BZ-045")
-        order = _Order(entry.id, entry.message_id, expense_id, as_invoice, ctx.person, ctx.areas)
+        order = _Order(hold, entry.message_id, expense_id, as_invoice, ctx.person, ctx.areas)
 
         async def job(task: TaskContext) -> None:
-            await self._file(task, order)
+            await self._run(task, order)
 
         ctx.after_commit(job)
 
-    async def _file(self, task: TaskContext, order: _Order) -> None:
-        """Download the files, file them and say what happened; an outage puts the mail back."""
+    async def _run(self, task: TaskContext, order: _Order) -> None:
+        """File the mail; any failure puts it back on the list and says so."""
         try:
-            files = await self._mail.attachments(order.message_id)
             env = expenses_api.env_from(self._expenses, task.timezone)
-            async with env.lock, task.transaction() as conn:
-                standing = (await expenses_api.standings(conn, [order.expense_id]))[order.expense_id]
-                filed = await expenses_api.file_mail(
-                    conn,
-                    order.areas,
-                    env,
-                    person=order.person,
-                    expense_id=order.expense_id,
-                    files=files,
-                    as_invoice=order.as_invoice,
-                    now=task.now(),
-                )
-                if not filed.saved:
-                    await records.release(conn, order.entry_id)
-                    await task.notify(conn, order.person, "BZ-036", record=task.texts[texts_es.TITLE])
-                    return
-                number = (await expenses_api.shown(conn, order.expense_id)).number
-                await records.finish_link(conn, order.entry_id, order.expense_id, number)
-                pending = "BZ-034" if standing.invoice_missing else "BZ-037"
-                skipped = ""
-                if filed.skipped:
-                    skipped = "\n" + task.texts[texts_es.SKIPPED].format(files=_plain(filed.skipped))
-                await task.notify(
-                    conn,
-                    order.person,
-                    "BZ-033" if filed.invoice else pending,
-                    record=task.texts[texts_es.TITLE],
-                    buttons=(expenses_api.open_expense(order.expense_id, number),),
-                    files=_plain(filed.saved),
-                    number=number,
-                    skipped=skipped,
-                )
-        except (StorageUnavailable, expenses_api.ExpensesDenied, ValueError) as err:
+            invoiced = await self._file(task, env, order)
+        except Exception as err:  # the job's boundary: the admin must hear and the mail must come back
             logger.warning("%s: a mail was not filed: %s", ids.NAME, type(err).__name__)
-            async with task.transaction() as conn:
-                await records.release(conn, order.entry_id)
-                await task.notify(conn, order.person, "BZ-035", record=task.texts[texts_es.TITLE])
+            await self._give_back(task, order)
             return
-        if filed.invoice:
+        if invoiced:
             await expenses_api.sync(env, order.expense_id, person=order.person)(task)
+
+    async def _give_back(self, task: TaskContext, order: _Order) -> None:
+        async with task.transaction() as conn:
+            if not await records.release(conn, order.hold):
+                return
+            expense = await expenses_api.get_expense(
+                conn, order.areas, person=order.person, expense_id=order.expense_id
+            )
+            gone = expense is None or expense.state == "cancelled"
+            await task.notify(
+                conn, order.person, "BZ-046" if gone else "BZ-035", record=task.texts[texts_es.TITLE]
+            )
+
+    async def _file(self, task: TaskContext, env: expenses_api.ExpensesEnv, order: _Order) -> bool:
+        """Download the files, file them and say what happened; True when the invoice was filed."""
+        files = await self._mail.attachments(order.message_id)
+        async with env.lock, task.transaction() as conn:
+            if not await records.still_held(conn, order.hold):
+                return False
+            standing = (await expenses_api.standings(conn, [order.expense_id]))[order.expense_id]
+            filed = await expenses_api.file_mail(
+                conn,
+                order.areas,
+                env,
+                person=order.person,
+                expense_id=order.expense_id,
+                files=files,
+                as_invoice=order.as_invoice,
+                now=task.now(),
+            )
+            if not filed.saved:
+                await records.release(conn, order.hold)
+                await task.notify(conn, order.person, "BZ-036", record=task.texts[texts_es.TITLE])
+                return False
+            number = (await expenses_api.shown(conn, order.expense_id)).number
+            await records.finish_link(conn, order.hold, order.expense_id, number)
+            pending = "BZ-034" if standing.invoice_missing else "BZ-037"
+            skipped = ""
+            if filed.skipped:
+                skipped = "\n" + task.texts[texts_es.SKIPPED].format(files=_plain(filed.skipped))
+            await task.notify(
+                conn,
+                order.person,
+                "BZ-033" if filed.invoice else pending,
+                record=task.texts[texts_es.TITLE],
+                buttons=(expenses_api.open_expense(order.expense_id, number),),
+                files=_plain(filed.saved),
+                number=number,
+                skipped=skipped,
+            )
+        return filed.invoice

@@ -98,7 +98,9 @@ async def _state(pool: Pool) -> list[tuple[str, str]]:
 
 async def _asked(chat: CatalogChat, mail: FakeMail, thread: str = "t1") -> dict[str, str]:
     """Open the newest mail, press Vincular, pick the first expense; return the question's buttons."""
-    sent = mail.add(thread, subject="Factura", sender=VENDOR, attachment_names=("F002-318.pdf",))
+    sent = mail.add(
+        thread, subject="Factura", sender=VENDOR, attachment_names=("F002-318.pdf",), verified=True
+    )
     mail.files[sent.id] = (PDF, XML)
     await arrive(chat)
     card = await chat.press(buttons(await chat.send("/correo"))["1"])
@@ -144,7 +146,7 @@ async def test_a_later_mail_of_the_thread_offers_the_same_expense(db_pool: Pool,
     await watching(chat)
     await _expense(db_pool)
     await chat.press((await _asked(chat, mail))["Es otro documento"])
-    mail.add("t1", subject="Guía", sender=VENDOR, attachment_names=("guia.pdf",))
+    mail.add("t1", subject="Guía", sender=VENDOR, attachment_names=("guia.pdf",), verified=True)
     await arrive(chat)
 
     card = await chat.press(buttons(await chat.send("/correo"))["1"])
@@ -183,3 +185,82 @@ async def test_no_expense_without_invoice_says_so(db_pool: Pool, tmp_path: Path)
     reply = await chat.press(buttons(card)["Vincular a un gasto"])
 
     assert "No hay gastos sin factura" in said(reply)
+
+
+async def _sql(pool: Pool, statement: str) -> None:
+    async with pool.connection() as conn:
+        await conn.execute(statement)
+
+
+async def test_an_unverified_sender_is_warned_and_offered_no_expense(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I7, R-I11: a forged address gets no shortcut, and the invoice question repeats the warning."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _expense(db_pool)
+    await chat.press((await _asked(chat, mail))["Es otro documento"])
+    mail.add("t1", subject="Factura", sender=VENDOR, attachment_names=("b.pdf",), verified=False)
+    await arrive(chat)
+
+    card = await chat.press(buttons(await chat.send("/correo"))["1"])
+    chosen = await chat.press(buttons(card)["Vincular a un gasto"])
+    question = await chat.press(buttons(chosen)["1"])
+
+    assert "A G-2026-11-01" not in buttons(card)
+    assert "No pude verificar" in said(question)
+
+
+@pytest.mark.parametrize(
+    ("change", "reply"),
+    [
+        ("UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = now()", "ya no admite archivos"),
+        ("unexpected", "No pude guardarlo"),
+        ("no files", "no tiene archivos"),
+    ],
+)
+async def test_a_filing_that_fails_puts_the_mail_back(
+    db_pool: Pool, tmp_path: Path, change: str, reply: str
+) -> None:
+    """R-I10: whatever goes wrong, the admin is told and the mail is listed again."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _expense(db_pool)
+    asked = await _asked(chat, mail)
+    if change == "unexpected":
+        mail.fail["attachments"] = [KeyError("boom")]
+    elif change == "no files":
+        mail.files = dict.fromkeys(mail.files, ())
+    else:
+        original = mail.attachments
+
+        async def cancelled_meanwhile(message_id: str) -> tuple[MediaFile, ...]:
+            await _sql(db_pool, change)
+            return await original(message_id)
+
+        mail.attachments = cancelled_meanwhile  # type: ignore[method-assign]  # the expense changes mid-job
+
+    done = await chat.press(asked["Es otro documento"])
+
+    assert reply in said(done)
+    assert await _state(db_pool) == [("pending", "missing")]
+
+
+async def test_the_suggested_expense_with_its_invoice_takes_files_unasked(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I11, E-D647: nothing to ask, and the reply says only where the files went."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _expense(db_pool)
+    await chat.press((await _asked(chat, mail))["Es la factura"])
+    sent = mail.add("t1", subject="Guía", sender=VENDOR, attachment_names=("guia.pdf",), verified=True)
+    mail.files[sent.id] = (MediaFile(b"%PDF-1.4 y", "application/pdf", "guia.pdf"),)
+    await arrive(chat)
+    card = await chat.press(buttons(await chat.send("/correo"))["1"])
+
+    done = await chat.press(buttons(card)["A G-2026-11-01"])
+
+    assert "Guardé" in said(done)
+    assert "factura" not in said(done)

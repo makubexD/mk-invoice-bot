@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.inbox import ids, records, texts_es
+from invoicebot.modules.inbox import ids, records, shown, texts_es
 
 type Screen = Callable[[ModuleContext, InboundMessage, str], Awaitable[None]]
 
@@ -36,7 +36,12 @@ def number(arg: str) -> int:
 
 def sender_of(ctx: ModuleContext, entry: records.Entry) -> str:
     """The address, or what is said when there is none."""
-    return entry.sender or ctx.texts[texts_es.NO_SENDER]
+    return shown.address(entry.sender) or ctx.texts[texts_es.NO_SENDER]
+
+
+def warning(ctx: ModuleContext, entry: records.Entry) -> str:
+    """The line added when the mailbox does not vouch for the sender (R-I7)."""
+    return "" if entry.verified else f"\n{ctx.texts[texts_es.UNVERIFIED]}"
 
 
 def _when(ctx: ModuleContext, at: datetime) -> str:
@@ -114,7 +119,7 @@ async def card(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
         when=_when(ctx, entry.received_at),
         text=entry.snippet or ctx.texts[texts_es.NO_TEXT],
         files=entry.files or ctx.texts[texts_es.NO_FILES],
-        warning="" if entry.verified else f"\n{ctx.texts[texts_es.UNVERIFIED]}",
+        warning=warning(ctx, entry),
     )
 
 
@@ -136,13 +141,13 @@ async def _ask_ignore(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> Non
         button("ignok", ctx.texts[texts_es.CONFIRM], entry.id),
         button("open", ctx.texts[texts_es.CANCEL], entry.id),
     ]
-    await reply(ctx, "BZ-040", buttons, sender=entry.sender)
+    await reply(ctx, "BZ-040", buttons, sender=sender_of(ctx, entry))
 
 
 async def _ignore(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     if (entry := await open_entry(ctx, arg)) is None or not entry.sender:
         return
-    await records.ignore(ctx.conn, entry.sender, ctx.person)
+    await records.ignore(ctx.conn, entry.sender, ctx.person, verified=entry.verified)
     await ctx.audit("inbox_ignore", str(entry.id), {})
     await listing(ctx)
 
@@ -154,9 +159,8 @@ async def _ignored(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     if not rows:
         await reply(ctx, "BZ-043", [back])
         return
-    lines = [
-        ctx.texts[texts_es.SENDER_LINE].format(n=n, sender=address) for n, (_, address) in enumerate(rows, 1)
-    ]
+    line = ctx.texts[texts_es.SENDER_LINE]
+    lines = [line.format(n=n, sender=shown.address(address)) for n, (_, address) in enumerate(rows, 1)]
     buttons = [button("unign", str(n), row_id) for n, (row_id, _) in enumerate(rows, 1)]
     if (page + 1) * PAGE < total:
         buttons.append(button("ignored", ctx.texts[texts_es.MORE], page + 1))
@@ -169,7 +173,7 @@ async def _unignore(ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
         await _ignored(ctx, msg, "0")
         return
     await ctx.audit("inbox_unignore", arg, {})
-    await reply(ctx, "BZ-044", [button("list", ctx.texts[texts_es.SEE], 0)], sender=address)
+    await reply(ctx, "BZ-044", [button("list", ctx.texts[texts_es.SEE], 0)], sender=shown.address(address))
 
 
 SCREENS.update(

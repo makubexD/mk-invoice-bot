@@ -47,7 +47,8 @@ _KEEP_SQL = """
         (message_id, thread_id, sender, subject, snippet, files, verified, received_at)
     SELECT %(message_id)s, %(thread_id)s, %(sender)s, %(subject)s, %(snippet)s, %(files)s,
            %(verified)s, %(received_at)s
-    WHERE NOT EXISTS (SELECT 1 FROM inbox_ignored WHERE address = %(sender)s)
+    WHERE NOT EXISTS (SELECT 1 FROM inbox_ignored
+                      WHERE address = %(sender)s AND (hides_verified OR NOT %(verified)s))
     ON CONFLICT (message_id) DO NOTHING
 """
 
@@ -90,32 +91,61 @@ async def mark_seen(conn: Conn, entry_id: int, by: str) -> bool:
     return await _decide(conn, entry_id, "seen", by)
 
 
-async def start_link(conn: Conn, entry_id: int, by: str) -> bool:
+@dataclass(frozen=True)
+class Hold:
+    """One filing's claim on a mail; it is lost when the mail is held again after it went stale."""
+
+    entry_id: int
+    since: datetime
+
+
+_HOLD_SQL = (
+    "UPDATE inbox_open SET state = 'linking', decided_by = %s, decided_at = now()"
+    " WHERE id = %s RETURNING decided_at"
+)
+_HELD_SQL = "SELECT 1 FROM inbox_mail WHERE id = %s AND state = 'linking' AND decided_at = %s FOR UPDATE"
+_RELEASE_SQL = (
+    "UPDATE inbox_mail SET state = 'pending' WHERE id = %s AND state = 'linking' AND decided_at = %s"
+)
+_LINKED_SQL = """
+    UPDATE inbox_mail SET state = 'linked', expense_id = %s, expense_number = %s, decided_at = now()
+    WHERE id = %s AND state = 'linking' AND decided_at = %s
+"""
+
+
+async def start_link(conn: Conn, entry_id: int, by: str) -> Hold | None:
     """Hold the mail while its files are filed, so a second press files nothing."""
-    return await _decide(conn, entry_id, "linking", by)
+    row = await (await conn.execute(_HOLD_SQL, (by, entry_id))).fetchone()
+    return None if row is None else Hold(entry_id, row[0])
 
 
-async def release(conn: Conn, entry_id: int) -> None:
-    """Put a held mail back on the list: nothing was filed."""
-    await conn.execute(
-        "UPDATE inbox_mail SET state = 'pending' WHERE id = %s AND state = 'linking'", (entry_id,)
-    )
+async def still_held(conn: Conn, hold: Hold) -> bool:
+    """Lock the mail for this filing; False when another one or a decision has taken it."""
+    cur = await conn.execute(_HELD_SQL, (hold.entry_id, hold.since))
+    return await cur.fetchone() is not None
 
 
-async def finish_link(conn: Conn, entry_id: int, expense_id: int, number: str) -> None:
+async def release(conn: Conn, hold: Hold) -> bool:
+    """Put a held mail back on the list (nothing was filed); False when the hold was already lost."""
+    cur = await conn.execute(_RELEASE_SQL, (hold.entry_id, hold.since))
+    return cur.rowcount == 1
+
+
+async def finish_link(conn: Conn, hold: Hold, expense_id: int, number: str) -> None:
     """Record where the held mail's files went (R-I11)."""
-    await conn.execute(
-        "UPDATE inbox_mail SET state = 'linked', expense_id = %s, expense_number = %s, decided_at = now()"
-        " WHERE id = %s",
-        (expense_id, number, entry_id),
-    )
+    await conn.execute(_LINKED_SQL, (expense_id, number, hold.entry_id, hold.since))
 
 
 async def last_link(conn: Conn, entry: Entry) -> tuple[int, str] | None:
-    """The expense last linked from this thread, else from this address (R-I11)."""
+    """The expense last linked from this thread, else from this address (R-I11).
+
+    Only between mails whose sender the mailbox vouches for: anyone can write another's address.
+    """
+    if not entry.verified:
+        return None
     row = await (
         await conn.execute(
-            "SELECT expense_id, expense_number FROM inbox_mail WHERE state = 'linked'"
+            "SELECT expense_id, expense_number FROM inbox_mail WHERE state = 'linked' AND verified"
             " AND (thread_id = %(thread)s OR (sender = %(sender)s AND sender <> ''))"
             " ORDER BY (thread_id = %(thread)s) DESC, decided_at DESC, id DESC LIMIT 1",
             {"thread": entry.thread_id, "sender": entry.sender},
@@ -124,16 +154,21 @@ async def last_link(conn: Conn, entry: Entry) -> tuple[int, str] | None:
     return None if row is None else (int(row[0]), str(row[1]))
 
 
-async def ignore(conn: Conn, address: str, by: str) -> None:
-    """Never list this address again, and take its mails off the list (R-I9)."""
+async def ignore(conn: Conn, address: str, by: str, *, verified: bool) -> None:
+    """Never list this address again, and take its mails off the list (R-I9).
+
+    ``verified`` is the mail the admin ignored from: ignoring a forged one leaves the genuine ones listed.
+    """
     await conn.execute(
-        "INSERT INTO inbox_ignored (address, added_by) VALUES (%s, %s) ON CONFLICT (address) DO NOTHING",
-        (address, by),
+        "INSERT INTO inbox_ignored (address, added_by, hides_verified) VALUES (%s, %s, %s)"
+        " ON CONFLICT (address) DO UPDATE"
+        " SET hides_verified = inbox_ignored.hides_verified OR excluded.hides_verified",
+        (address, by, verified),
     )
     await conn.execute(
         "UPDATE inbox_mail SET state = 'ignored', decided_by = %s, decided_at = now()"
-        " WHERE sender = %s AND state = 'pending'",
-        (by, address),
+        " WHERE sender = %s AND state = 'pending' AND (%s OR NOT verified)",
+        (by, address, verified),
     )
 
 

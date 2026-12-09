@@ -39,7 +39,7 @@ INBOX = Catalog(
         ),
         "BZ-030": "¿A qué gasto lo vinculo?\n{lines}",
         "BZ-031": "No hay gastos sin factura. Regístralo en /gastos y vuelve aquí.",
-        "BZ-032": "¿{file} es la factura de {number}?",
+        "BZ-032": "¿{file} es la factura de {number}?{warning}",
         "BZ-033": "Guardé {files} en {number} · factura archivada.{skipped}",
         "BZ-034": (
             "Guardé {files} en {number}. La factura sigue pendiente: adjúntala desde el gasto.{skipped}"
@@ -47,7 +47,7 @@ INBOX = Catalog(
         "BZ-035": "No pude guardarlo ahora. El correo sigue en la lista.",
         "BZ-036": "Ese correo no tiene archivos que pueda guardar.",
         "BZ-037": "Guardé {files} en {number}.{skipped}",
-        "BZ-040": "No volveré a mostrar correos de {sender}.",
+        "BZ-040": "¿Dejo de mostrar los correos de {sender}?",
         "BZ-041": "Remitentes ignorados:\n{lines}\nToca un número para quitarlo.",
         "BZ-042": "Ese correo ya no está en la lista.",
         "BZ-043": "No hay remitentes ignorados.",

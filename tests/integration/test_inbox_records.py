@@ -69,7 +69,7 @@ async def test_an_ignored_address_is_not_listed_until_removed(db_pool: Pool) -> 
     """R-I3, R-I9: its pending mails leave, new ones are refused, and removal lets them in again."""
     async with db_pool.connection() as conn:
         await records.keep(conn, _mail("a"))
-        await records.ignore(conn, "avisos@banco.example", "u_admin")
+        await records.ignore(conn, "avisos@banco.example", "u_admin", verified=True)
 
         assert not await records.keep(conn, _mail("b"))
         assert (await records.page(conn, 0, 5))[1] == 0
@@ -85,9 +85,9 @@ async def test_a_held_mail_cannot_be_held_twice_and_can_be_released(db_pool: Poo
         await records.keep(conn, _mail("a"))
         (entry,), _ = await records.page(conn, 0, 5)
 
-        assert await records.start_link(conn, entry.id, "u_admin")
-        assert not await records.start_link(conn, entry.id, "u_admin")
-        await records.release(conn, entry.id)
+        assert (hold := await records.start_link(conn, entry.id, "u_admin")) is not None
+        assert await records.start_link(conn, entry.id, "u_admin") is None
+        assert await records.release(conn, hold)
         assert await records.get_open(conn, entry.id) is not None
 
 
@@ -97,11 +97,45 @@ async def test_the_thread_wins_over_the_address_for_the_suggestion(db_pool: Pool
         for message_id, thread, number in (("a", "t1", "G-2026-12-01"), ("b", "t2", "G-2026-12-02")):
             await records.keep(conn, _mail(message_id, thread_id=thread))
             (entry,), _ = await records.page(conn, 0, 1)
-            await records.start_link(conn, entry.id, "u_admin")
-            await records.finish_link(conn, entry.id, int(number[-2:]), number)
+            hold = await records.start_link(conn, entry.id, "u_admin")
+            assert hold is not None
+            await records.finish_link(conn, hold, int(number[-2:]), number)
         await records.keep(conn, _mail("c", thread_id="t1"))
         await records.keep(conn, _mail("d", thread_id="t3"))
         await records.keep(conn, _mail("e", thread_id="t4", sender="otro@tienda.example"))
         found = {e.message_id: await records.last_link(conn, e) for e in (await records.page(conn, 0, 5))[0]}
 
     assert found == {"c": (1, "G-2026-12-01"), "d": (2, "G-2026-12-02"), "e": None}
+
+
+async def test_ignoring_a_forged_mail_keeps_the_genuine_ones(db_pool: Pool) -> None:
+    """R-I9: ignored from an unverified mail, only unverified mail of that address is hidden."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("real"))
+        await records.keep(conn, _mail("forged", verified=False))
+        await records.ignore(conn, "avisos@banco.example", "u_admin", verified=False)
+
+        assert [e.message_id for e in (await records.page(conn, 0, 5))[0]] == ["real"]
+        assert not await records.keep(conn, _mail("forged2", verified=False))
+        assert await records.keep(conn, _mail("real2"))
+
+
+async def test_a_stale_filing_loses_its_hold(db_pool: Pool) -> None:
+    """R-I10: after 10 minutes the mail is listed again, and the first filing can change nothing."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("a"))
+        (entry,), _ = await records.page(conn, 0, 5)
+        assert await records.start_link(conn, entry.id, "u_admin") is not None
+        assert await records.get_open(conn, entry.id) is None
+        await conn.execute("UPDATE inbox_mail SET decided_at = decided_at - interval '11 minutes'")
+        row = await (await conn.execute("SELECT decided_at FROM inbox_mail")).fetchone()
+        assert row is not None
+        first = records.Hold(entry.id, row[0])
+    async with db_pool.connection() as conn:
+        assert await records.get_open(conn, entry.id) is not None
+        assert (second := await records.start_link(conn, entry.id, "u_other")) is not None
+
+        assert not await records.still_held(conn, first)
+        assert not await records.release(conn, first)
+        await records.finish_link(conn, first, 1, "G-2026-12-01")
+        assert await records.still_held(conn, second)
