@@ -1,4 +1,4 @@
-# mk-invoice-bot
+# mk-invoice-erp
 
 A WhatsApp bot that files Peruvian electronic invoices (SUNAT CPE). Send it a
 photo or the PDF of an invoice (the XML can follow) and it:
