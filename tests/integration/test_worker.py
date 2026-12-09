@@ -243,6 +243,7 @@ async def test_state_moved_completes_the_job_without_a_failure(
         await _stop(task)
 
     moved_records = [record for record in caplog.records if record.getMessage() == "invoice_moved_on"]
+    assert not [record for record in caplog.records if record.getMessage() == "job_done"]
     assert len(moved_records) == 1
     record = moved_records[0]
     assert record.job_id == job_id
@@ -271,7 +272,10 @@ async def test_a_run_job_logs_its_ids_and_its_duration(
     try:
         job_id = await _enqueue(db_pool, invoice_id, "step_logs")
         await asyncio.wait_for(done.wait(), 2)
-        await _wait_for_count(db_pool, job_id, 0)
+        # The row is gone before ``complete`` returns to the worker, so wait for the line itself.
+        async with asyncio.timeout(2):
+            while not any(record.getMessage() == "job_done" for record in caplog.records):
+                await asyncio.sleep(0.02)
     finally:
         await _stop(task)
 
@@ -281,3 +285,28 @@ async def test_a_run_job_logs_its_ids_and_its_duration(
         assert (fields["job_id"], fields["step"], fields["invoice_id"]) == (job_id, "step_logs", invoice_id)
     assert finished.getMessage() == "job_done"
     assert finished.__dict__["duration_ms"] >= 0
+
+
+async def test_a_job_that_lost_its_lease_is_not_logged_as_done(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    invoice_id = await _reset(db_pool)
+    caplog.set_level(logging.INFO, logger="invoicebot.queue.worker")
+
+    async def handler(job: Job) -> None:
+        async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM jobs WHERE id = %s", (job.id,))
+
+    worker = Worker(db_pool, {"step_lease": handler}, on_dead=_ignore_dead)
+    task = asyncio.create_task(worker.run())
+    try:
+        job_id = await _enqueue(db_pool, invoice_id, "step_lease")
+        async with asyncio.timeout(2):
+            while not any("losing its lease" in record.getMessage() for record in caplog.records):
+                await asyncio.sleep(0.02)
+    finally:
+        await _stop(task)
+
+    lost = next(record for record in caplog.records if "losing its lease" in record.getMessage())
+    assert (lost.__dict__["job_id"], lost.__dict__["step"]) == (job_id, "step_lease")
+    assert "job_done" not in [record.getMessage() for record in caplog.records]

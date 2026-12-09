@@ -244,3 +244,17 @@ async def test_each_queued_self_alert_is_logged_once_with_its_count(
     assert logged[RULE_OUTBOX_BACKLOG]["count"] == rows
     assert logged[RULE_DISK]["disk_pct"] == 99
     assert "51977777777" not in str([record.__dict__ for record in caplog.records])
+
+
+async def test_a_queued_overdue_jobs_alert_is_logged_with_its_count(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    for _ in range(3):
+        await _queue_job(db_pool, -timedelta(minutes=20))
+    cfg = _config_with_two_admins()
+    caplog.set_level(logging.INFO, logger="invoicebot.ops.selfcheck")
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    logged = [(record.__dict__["rule_id"], record.__dict__["count"]) for record in caplog.records]
+    assert logged == [(RULE_JOBS_OVERDUE, 3)]

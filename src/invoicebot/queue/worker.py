@@ -35,6 +35,11 @@ Handler = Callable[[Job], Awaitable[None]]
 HEAVY = asyncio.Semaphore(1)
 
 
+def _context(job: Job) -> dict[str, object]:
+    """The correlation fields of one job's log lines."""
+    return {"job_id": job.id, "step": job.step, "invoice_id": job.invoice_id}
+
+
 class Worker:
     """Claim and run jobs until cancelled (R-9.4)."""
 
@@ -101,7 +106,7 @@ class Worker:
         if handler is None:
             await self._record_failure(job, f"unknown step: {job.step}")
             return
-        context = {"job_id": job.id, "step": job.step, "invoice_id": job.invoice_id}
+        context = _context(job)
         logger.info("worker %s: running job %d (%s)", self._worker_id, job.id, job.step, extra=context)
         started = time.perf_counter()
         succeeded = False
@@ -115,8 +120,7 @@ class Worker:
             logger.info(
                 "invoice_moved_on",
                 extra={
-                    "job_id": job.id,
-                    "invoice_id": job.invoice_id,
+                    **context,
                     "expected": moved.expected,
                     "actual": moved.actual,
                 },
@@ -134,7 +138,12 @@ class Worker:
             return
         async with self._pool.connection() as conn:
             if not await complete(conn, job):
-                logger.warning("worker %s: job %d finished after losing its lease", self._worker_id, job.id)
+                logger.warning(
+                    "worker %s: job %d finished after losing its lease",
+                    self._worker_id,
+                    job.id,
+                    extra=context,
+                )
                 return
         if succeeded:
             duration_ms = int((time.perf_counter() - started) * 1000)
@@ -144,7 +153,12 @@ class Worker:
         """Record a failed attempt; a lost lease is only logged (R-9.4)."""
         async with self._pool.connection() as conn:
             if not await fail(conn, job, error, on_dead=self._on_dead):
-                logger.warning("worker %s: job %d failed after losing its lease", self._worker_id, job.id)
+                logger.warning(
+                    "worker %s: job %d failed after losing its lease",
+                    self._worker_id,
+                    job.id,
+                    extra=_context(job),
+                )
 
     async def _wait_for_notification(self, conn: AsyncConnection[Any]) -> None:
         """Wait for one ``jobs`` notification, or the idle timeout (R-9.4)."""
