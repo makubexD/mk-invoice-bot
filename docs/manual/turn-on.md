@@ -31,6 +31,30 @@ otherwise; this page says what each step needs. Settings are named, never their 
 | 9     | `purchases`        | Needs the mailbox and supplier addresses.                   |
 | 10    | `inbox`            | Lists only the mail no other module takes.                  |
 
+## What only the owner can do, per module (2026-12-09)
+
+The switch itself is no longer one of them: the host can run `invoicebot module on|off <name>` (runbook, "Switching a
+module from the server"), which stores the same switch as the chat, audited as `module_switched` with `via: cli`. What
+remains is data the bot cannot invent. Each line is the one thing that waits for a person:
+
+| Module | Waits for the owner | Why the bot cannot do it |
+| ------ | ------------------- | ------------------------ |
+| SUNAT lookups | nothing | a setting; `sunat.port: mk_sunat` and a restart |
+| `catalog` | the Google account and the Drive folder of the first load, and the senders whose mail may be read | the load reads real files and mail; the sender list decides whose prices are believed |
+| `bank` | the statements folder, the accounts' last four digits and each PDF password (a `bank_…` secret) | a password is a secret only the bank's customer holds |
+| `expenses` | the invoices folder, the book and its tab, the accountants' copy, both Google sign-ins | consent to a Google account is given by its owner, in a browser |
+| `receipts` | who may send receipts | a permission, given in "Permisos" |
+| `sales` | the proforma Google Sheet and the Drive folder | the letterhead and bank details are the company's own |
+| `results` | nothing | |
+| `exports` | the letterhead lines, the seller block and the three images | company identity, not guessable (a neutral placeholder shows until then) |
+| `purchases` | each supplier's quotation e-mail in the catalog | an address the supplier gave |
+| `inbox` | nothing | |
+
+The discovery data of the earlier Drive and Gmail inspection (a catalog draft, a seed file, senders, mailbox choices)
+lives outside this repository; this repository has no copy to use as defaults, and real RUCs, addresses and files stay
+out of it (CLAUDE.md, Security). The owner or a server session loads them with `catalog-import` and the first-load
+settings above.
+
 ## Every time a module is turned on
 
 1. **[server]** Once per module, if it needs them: its secrets and `google.accounts` entries in `config.yaml`.
