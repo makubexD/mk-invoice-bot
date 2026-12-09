@@ -211,10 +211,11 @@ signature (VE-204).
 **First check:** this uses real data (a quotation number, a catalog customer). `/ventas` → "Nueva cotización" to a test
 customer with a throwaway address of yours → "Ver PDF" → "Enviar" → reply to the mail → "Aceptó, sin pago". Also send
 one with "Enviar" to an address that does not exist and see that the bounce is reported (a bounce of a mail sent from
-Gmail itself is not seen). If the first "Enviar" answers "No pude preparar o enviar el correo ahora" and the quotation stays Borrador, the
-company mailbox is not signed in (step 3 above): the server log says `SignInNeeded`. Afterwards "Anular" the test
-quotations (press "Anular" again to confirm) and hide the test customer ("Ocultar cliente" in Catálogo, then "Ocultar";
-an address cannot be removed): otherwise later mail from it counts as that customer's.
+Gmail itself is not seen). If the first "Enviar" answers "No pude preparar o enviar el correo ahora" and the quotation stays Borrador, look in the
+server log: `SignInNeeded` means the company mailbox is not signed in (step 3 of "Every time a module is turned on").
+Afterwards "Anular" the test quotations ("Anular" again to confirm a draft, "Solo anular" for one already sent) and
+hide the test customer ("Ocultar cliente" in Catálogo, then "Ocultar"; an address cannot be removed): otherwise later
+mail from it counts as that customer's.
 
 A rehearsal on fakes (`tests/integration/test_turn_on_sales_purchases.py`) turns `sales` on from the chat as above and
 walks this check: the quotation and its proforma, the mail, the customer's reply, a part payment into the Gastos book,

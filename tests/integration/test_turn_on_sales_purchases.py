@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -50,6 +51,8 @@ pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures
 
 _TEMPLATE = "sheetPROFORMA00000000"
 _BUYER = "compras@example.com"
+_YEAR = datetime.now(ZoneInfo("America/Lima")).year
+_NUMBER = f"COT-{_YEAR}-001"
 
 
 class _NotSignedIn:
@@ -69,21 +72,21 @@ class _Rig(_Bot):
     watches: list[MailWatch]
 
     fake_mail: bool = True
-    signed_in: bool = True
+    mailbox_signed_out: bool = False
 
     def token_source(self, account: str) -> Any:
-        return None if self.signed_in else _NotSignedIn(account)
+        return _NotSignedIn(account) if self.mailbox_signed_out else None
 
     def tune(self, deps: ModuleDeps) -> ModuleDeps:
         if deps.company_mail is None or not self.fake_mail:
             return deps
         return replace(deps, company_mail=self.mail)
 
-    async def show(self) -> str:
+    def show(self) -> str:
         """The text of every message the last step answered."""
         return " | ".join(m.text for m in self.last)
 
-    async def titles(self) -> list[str]:
+    def titles(self) -> list[str]:
         return [b.title for m in self.last for b in m.buttons]
 
 
@@ -91,7 +94,10 @@ async def _clear_operations(pool: Pool) -> None:
     """No quotation, request, number or mail state from another test."""
     await clear_mail_tables(pool)
     async with pool.connection() as conn:
-        await conn.execute("TRUNCATE sales_quotes, purchases_requests CASCADE")
+        await conn.execute(
+            "TRUNCATE sales_shares, sales_receipts, sales_events, sales_lines, sales_versions, sales_quotes,"
+            " purchases_requests CASCADE"
+        )
         await conn.execute("DELETE FROM k_numbers")
 
 
@@ -110,7 +116,7 @@ async def rig(db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         await clear_expenses(conn)
         await clear_catalog(conn)
         for table in _TABLES:
-            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names, _TABLES
     await _clear_operations(db_pool)
     (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
     cfg = load_config(EXAMPLE_CONFIG).model_copy(
@@ -132,7 +138,7 @@ async def rig(db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         await conn.execute("DELETE FROM outbox")
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (cfg.owner.profile,))
         for table in _TABLES:
-            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names, _TABLES
     await _clear_operations(db_pool)
 
 
@@ -201,11 +207,11 @@ async def _draft_quote(rig: _Rig) -> None:
     await rig.press("Poner precios ya")
     await rig.say("2")
     await rig.press("Usar estas")
-    assert await rig.titles() == ["Enviar", "Editar", "Ver PDF"]
+    assert rig.titles() == ["Enviar", "Editar", "Ver PDF"]
 
 
 async def test_sales_turned_on_from_the_chat_sells_gets_paid_and_lists_what_is_owed(rig: _Rig) -> None:
-    """R-A33, R-Q33, R-Q38, R-Q40, R-Q45: step 6's first check on fakes: sent, answered, part paid, listed."""
+    """R-A33, R-Q33, R-Q38, R-Q40, R-Q41, R-Q45: step 6's first check on fakes."""
     await _sales_on(rig)
     await _draft_quote(rig)
 
@@ -214,7 +220,7 @@ async def test_sales_turned_on_from_the_chat_sells_gets_paid_and_lists_what_is_o
     await watch.tick()
     [draft] = rig.mail.sent
     assert draft.to == (_BUYER,)
-    assert [f.name for f in draft.files] == ["COT-2026-001_proforma_v1.pdf"]
+    assert [f.name for f in draft.files] == [f"{_NUMBER}_proforma_v1.pdf"]
 
     ((thread,),) = await _sql(rig, "SELECT thread_id FROM sales_quotes")
     rig.mail.add(thread, sender=_BUYER, snippet="Conforme, gracias")
@@ -230,18 +236,18 @@ async def test_sales_turned_on_from_the_chat_sells_gets_paid_and_lists_what_is_o
 
     await rig.say("/ventas")
     await rig.press("Por cobrar (1)")
-    assert "COT-2026-001" in await rig.titles()
+    assert _NUMBER in rig.titles()
     await _run(rig, "expenses", "sync")
     assert rig.sheet.writes[-1][4][:4] == (
         "BA",
-        "09/12/2026",
-        "Transferencia de Cliente Uno SL · COT-2026-001",
+        f"{datetime.now(ZoneInfo('America/Lima')):%d/%m/%Y}",
+        f"Transferencia de Cliente Uno SL · {_NUMBER}",
         5,
     )
 
 
 async def test_purchases_turned_on_from_the_chat_asks_orders_pays_and_files_the_invoice(rig: _Rig) -> None:
-    """R-A33, R-Q56, R-Q60, R-Q65: step 9's first check on fakes, the payment's expense, the invoice."""
+    """R-A33, R-Q56, R-Q60, R-Q65, R-Q67, R-Q72: step 9's first check on fakes."""
     await _sales_on(rig)
     await rig.switch_on("Compras")
     (alfa,), _products = await _seed(rig.pool, ["Bebidas Alfa"], ["Gaseosa A 500 ml"])
@@ -290,18 +296,18 @@ async def test_purchases_turned_on_from_the_chat_asks_orders_pays_and_files_the_
     await rig.press("Listo")
     await rig.say("/compras")
     await rig.press("Por pagar (1)")
-    await rig.press("COT-2026-001")
+    await rig.press(_NUMBER)
     await rig.press("Ya la tengo")
     await rig.send_file("application/pdf", b"%PDF-1.4 factura")
     await rig.say("F001-7")
     await rig.say("23.60")
     assert rig.last[-1].rule_id == "CP-060"
     await rig.say("/compras")
-    assert "Por pagar (0)" in await rig.titles()
+    assert "Por pagar (0)" in rig.titles()
 
 
 async def test_a_bounced_quotation_goes_back_to_draft_and_can_be_cancelled(rig: _Rig) -> None:
-    """R-Q35, R-Q47: step 6's check of a mail to an address that does not exist, then "Anular"."""
+    """R-Q46, R-Q47: step 6's check of a mail to an address that does not exist, then "Anular" and hiding."""
     await _sales_on(rig)
     await _draft_quote(rig)
     await rig.press("Enviar")
@@ -338,19 +344,19 @@ async def test_a_mailbox_nobody_signed_in_keeps_the_draft_and_says_so(
 ) -> None:
     """R-Q33: step 3 skipped: the first "Enviar" fails softly, the draft stays, the log says why."""
     rig.fake_mail = False
-    rig.signed_in = False
+    rig.mailbox_signed_out = True
     await _sales_on(rig)
     await _draft_quote(rig)
 
     await rig.press("Enviar")
 
-    assert "No pude preparar o enviar el correo ahora" in await rig.show()
+    assert "No pude preparar o enviar el correo ahora" in rig.show()
     assert await _sql(rig, "SELECT state FROM sales_quotes") == [("draft",)]
     assert "SignInNeeded" in {getattr(r, "error_type", None) for r in caplog.records}
 
 
 async def test_sales_turned_on_before_gastos_offers_no_payment(rig: _Rig) -> None:
-    """R-Q48: no Gastos book, so no "Registrar pago"."""
+    """E-D310, R-Q40: no Gastos book, so no "Registrar pago" on a sent quotation."""
     await rig.datos("Ventas", "Cuenta Google", "owner")
     await rig.datos("Ventas", "Carpeta operaciones", _FOLDER.format(_ROOT))
     await rig.datos("Ventas", "Correo de la empresa", "owner")
@@ -361,9 +367,11 @@ async def test_sales_turned_on_before_gastos_offers_no_payment(rig: _Rig) -> Non
     await rig.watches[-1].tick()
     await rig.say("/ventas")
     await rig.press("Cotizaciones")
-    await rig.press("COT-2026-001")
+    await rig.press(_NUMBER)
 
-    assert "Registrar pago" not in await rig.titles()
+    assert await _sql(rig, "SELECT state FROM sales_quotes") == [("sent",)]
+    assert "Anular" in rig.titles()
+    assert "Registrar pago" not in rig.titles()
 
 
 async def test_a_person_can_be_given_ventas_and_compras_once_they_are_on(rig: _Rig) -> None:
@@ -371,14 +379,14 @@ async def test_a_person_can_be_given_ventas_and_compras_once_they_are_on(rig: _R
     await _sales_on(rig)
     await rig.switch_on("Compras")
     async with rig.pool.connection() as conn:
-        await store.add_db_person(conn, "Ana Ejemplo", whatsapp="51987654321", now=datetime.now(UTC))
+        await store.add_db_person(conn, "Ana Ejemplo", whatsapp="51999999999", now=datetime.now(UTC))
     await rig.say("/admin")
     await rig.press("Permisos")
     await rig.press("Ver permisos")
     await rig.press("Ana Ejemplo")
 
-    titles = await rig.titles()
+    titles = rig.titles()
 
     assert {"Dar Ventas", "Dar Compras"} <= set(titles)
     await rig.press("Dar Ventas")
-    assert "Quitar Ventas" in await rig.titles()
+    assert "Quitar Ventas" in rig.titles()
