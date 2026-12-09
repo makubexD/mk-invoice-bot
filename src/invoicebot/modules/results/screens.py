@@ -2,33 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Any
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel import typed_lines
 from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.results import amounts, gather, ids, rates, texts_es
 from invoicebot.modules.sales import api as sales_api
 
-type Screen = Callable[[ModuleContext, InboundMessage, str], Awaitable[None]]
-
 RATE_STEP = "rate"
 #: A typed rate is soles for one unit, above zero and under this.
 _RATE_LIMIT = Decimal(100)
 _CENTS = Decimal("0.01")
 
-#: Button screens by the word after ``res_``.
-SCREENS: dict[str, Screen] = {}
-#: What takes a typed answer, by the focus step that asked for it.
-STEPS: dict[str, Screen] = {}
-
-
-def button(name: str, title: str, arg: object) -> Button:
-    """A ``res_`` button; ``arg`` reaches the screen as text."""
-    return Button(id=f"{ids.PREFIX}{name}_{arg}", title=title)
+#: The ``res_`` screens; none needs more than the context.
+TABLE: kernel_screens.ScreenTable[None] = kernel_screens.ScreenTable(ids.PREFIX)
+screen, step, button = TABLE.screen, TABLE.step, TABLE.button
 
 
 async def home(ctx: ModuleContext) -> None:
@@ -39,6 +31,11 @@ async def home(ctx: ModuleContext) -> None:
         await ctx.reply("RS-011", record=ctx.texts[texts_es.TITLE])
         return
     await show(ctx, sold[0])
+
+
+@screen(kernel_screens.HOME)
+async def _home(ctx: ModuleContext, _seams: None, _msg: InboundMessage, _arg: str) -> None:
+    await home(ctx)
 
 
 async def show(ctx: ModuleContext, sold: sales_api.figures.Sold) -> None:
@@ -120,7 +117,8 @@ def _notes(ctx: ModuleContext, container: amounts.Container, found: amounts.Resu
     return lines
 
 
-async def _typed_rate(ctx: ModuleContext, _msg: InboundMessage, text: str) -> None:
+@step(RATE_STEP)
+async def _typed_rate(ctx: ModuleContext, _seams: None, _msg: InboundMessage, text: str) -> None:
     quote_id = ctx.focus.state["quote"] if ctx.focus else None
     found = await sales_api.figures.sold(ctx.conn, [quote_id]) if quote_id else []
     if not found:
@@ -137,6 +135,3 @@ async def _typed_rate(ctx: ModuleContext, _msg: InboundMessage, text: str) -> No
         if await rates.keep(ctx.conn, sold.quote_id, rate, actor=ctx.person):
             await ctx.audit("rate_kept", sold.number, {"rate": str(rate)})
     await show(ctx, sold)
-
-
-STEPS[RATE_STEP] = _typed_rate

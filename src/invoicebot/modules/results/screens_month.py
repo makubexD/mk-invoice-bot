@@ -95,7 +95,8 @@ def _notes(ctx: ModuleContext, read: _Read) -> list[str]:
     return lines
 
 
-async def _month(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+@screens.screen("month")
+async def _month(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
     await ctx.close_focus()
     first = _asked(ctx, arg)
     read = await _read(ctx, first)
@@ -126,7 +127,8 @@ async def _month(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     )
 
 
-async def _loose(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+@screens.screen("loose")
+async def _loose(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
     await ctx.close_focus()
     first = _asked(ctx, arg)
     month = (await _read(ctx, first)).month
@@ -140,6 +142,3 @@ async def _loose(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
         lines="\n".join(lines) or ctx.texts[texts_es.NOTHING],
         total=_soles(month.gastos_total),
     )
-
-
-screens.SCREENS.update(month=_month, loose=_loose)
