@@ -67,7 +67,8 @@ async def already_sent(ctx: ModuleContext, request_id: int, kind: str) -> bool:
 async def post(ctx: ModuleContext, seams: Seams, thread: Thread, kind: str, draft: MailDraft) -> bool:
     """Queue ``draft`` to leave after the commit; False, with CP-191, while one is on its way.
 
-    The send is written with the screen's changes, so a stop does not lose it (E-D390). The caller makes a second press harmless: a state it changes or a focus it closes.
+    The send is written with the screen's changes, so a stop does not lose it (E-D390). The caller
+    makes a second press harmless: a state it changes or a focus it closes.
     """
     record = mail_records.record_of(thread.request.id, kind)
     sender = _sender(seams)

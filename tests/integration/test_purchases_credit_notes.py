@@ -9,6 +9,7 @@ import pytest
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
+    OWNER,
     CatalogChat,
     Channel,
     Replies,
@@ -22,7 +23,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     clean_purchases,
 )
 from integration.test_purchases_payments import ordered, pay
-from integration.test_purchases_prices import _rows
+from integration.test_purchases_prices import _draft, _rows
 from integration.test_purchases_supplier import _press, _ruc, _titles
 from invoicebot.kernel.files import CreditNote, FileText
 from invoicebot.store.db import Pool
@@ -144,6 +145,30 @@ async def test_the_same_number_is_saved_once(db_pool: Pool, tmp_path: Path) -> N
 
     assert twice[-1].rule_id == "CP-215"
     assert await _rows(db_pool, _BACK) == [(Decimal("6.40"),)]
+
+
+async def test_a_number_on_another_request_of_the_supplier_is_refused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q71, E-D390: CP-537 names the request that holds it; nothing is filed or counted."""
+    chat = _world(db_pool, tmp_path).chat()
+    first = await _overpaid(chat, db_pool)
+    await _send(chat, first, _XML)
+    ((supplier,),) = await _rows(db_pool, "SELECT supplier_id FROM purchases_requests")
+    ((product,),) = await _rows(db_pool, "SELECT DISTINCT asked_product_id FROM purchases_lines")
+    second = await _draft(db_pool, OWNER, supplier, [product], 10)
+    asked = await chat.press(f"com_price_{second}")
+    await chat.press(_press(asked, "Sin IGV"))
+    replies = await chat.send("2")
+    offered = await chat.press(_press(replies, "No dice"))
+    await chat.press(_press(offered, "Solo pagar"))
+    await pay(chat, second, "30")
+
+    twice = await _send(chat, second, _XML)
+
+    (number,), _ = await _rows(db_pool, "SELECT number FROM purchases_requests ORDER BY id")
+    assert twice[-1].rule_id == "CP-537"
+    assert number in twice[-1].text
+    assert len(await _rows(db_pool, _NOTES)) == 1
+    assert len(await _rows(db_pool, _FILED)) == 1
 
 
 async def test_a_note_while_money_is_still_owed_does_not_lower_it(db_pool: Pool, tmp_path: Path) -> None:

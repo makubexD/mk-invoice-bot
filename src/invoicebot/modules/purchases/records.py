@@ -323,7 +323,11 @@ _MOVED_SQL = """
     WHERE r.id = %s GROUP BY r.id
 """
 _EXPENSE_SQL = "UPDATE purchases_requests SET expense_id = %s WHERE id = %s AND expense_id IS NULL"
-_HAS_NOTE_SQL = "SELECT 1 FROM purchases_credit_notes WHERE request_id = %s AND doc = %s"
+_NOTES_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(%s))"
+_NOTE_AT_SQL = """
+    SELECT r.id, r.number FROM purchases_credit_notes c JOIN purchases_requests r ON r.id = c.request_id
+    WHERE r.supplier_id = %s AND c.doc = %s ORDER BY (r.id = %s) DESC, c.id LIMIT 1
+"""
 _INSERT_NOTE_SQL = """
     INSERT INTO purchases_credit_notes (request_id, doc, amount, file_id, created_by)
     VALUES (%s, %s, %s, %s, %s)
@@ -711,11 +715,17 @@ async def sale_wanted(conn: AsyncConnection[Any], request_id: int) -> dict[int, 
     return {int(product): Decimal(quantity) for product, quantity in row[0].items()}
 
 
-async def has_credit_note(conn: AsyncConnection[Any], request_id: int, doc: str) -> bool:
-    """Whether the request already holds a credit note with this number."""
+async def credit_note_at(conn: AsyncConnection[Any], request: Request, doc: str) -> tuple[int, str] | None:
+    """The id and number of the supplier's request holding this note, ``request`` first (E-D390).
+
+    A supplier numbers its notes once, so every request of the supplier is looked at. Until the
+    caller commits, no other note of this supplier can be checked, so two cannot both pass.
+    """
+    await conn.execute(_NOTES_LOCK_SQL, (f"purchases_notes:{request.supplier_id}",))
     async with conn.cursor() as cur:
-        await cur.execute(_HAS_NOTE_SQL, (request_id, doc))
-        return await cur.fetchone() is not None
+        await cur.execute(_NOTE_AT_SQL, (request.supplier_id, doc, request.id))
+        row = await cur.fetchone()
+    return None if row is None else (int(row[0]), str(row[1]))
 
 
 async def add_credit_note(  # one row of the table, and who wrote it

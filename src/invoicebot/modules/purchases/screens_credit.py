@@ -187,9 +187,11 @@ async def _write(
 async def _save(ctx: ModuleContext, seams: Seams, request: records.Request, note: _Note, retry: str) -> None:
     """File it once; when nothing could be saved the question stays open and ``retry`` says so."""
     record = await record_of(ctx, request)
-    if await records.has_credit_note(ctx.conn, request.id, note.doc):
+    if (held := await records.credit_note_at(ctx.conn, request, note.doc)) is not None:
         await ctx.close_focus()
-        await ctx.reply("CP-215", record=record, doc=note.doc)
+        at, number = held
+        text_id = "CP-215" if at == request.id else "CP-537"
+        await ctx.reply(text_id, record=record, doc=note.doc, number=number)
         return
     env = seams.expenses_env(ctx)
     try:
