@@ -84,6 +84,8 @@ VALUE_SET = "AD-197"
 #: What "Datos" adds to a Google account's row from the daily token check (R-A38).
 GRANT_OK = "AD-680"
 GRANT_REFUSED = "AD-681"
+#: The card's list of what a module still lacks before it can be switched on (R-A39).
+READY = "AD-683"
 NEW_ACCOUNT = "AD-198"
 OPENS_WITHOUT = "AD-513"
 FORMAT_RANGE = "AD-514"
@@ -338,6 +340,8 @@ ADMIN_CATALOG = Catalog(
         VALUE_SET: "puesto",
         GRANT_OK: "Google bien el {date}",
         GRANT_REFUSED: "Google: reautorizar",
+        "AD-682": "{module}: apagado. Antes de encenderlo:\n{lines}",
+        READY: "listo",
         "AD-610": "¿Qué módulo quieres ver?",
         "AD-611": "{module}: encendido.",
         "AD-612": "{module}: apagado.",
@@ -490,7 +494,7 @@ ADMIN_CATALOG = Catalog(
             LABEL,
         ),
         **dict.fromkeys(
-            (MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET, GRANT_OK, GRANT_REFUSED),
+            (MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET, GRANT_OK, GRANT_REFUSED, READY),
             VALUE_WORD,
         ),
         **dict.fromkeys((OPENS_WITHOUT, FORMAT_RANGE, FORMAT_MONTH), VALUE_WORD),
