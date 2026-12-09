@@ -75,6 +75,10 @@ AUDIT_SQL = """
     VALUES (%s, %s, %s, %s, %s, %s)
 """
 
+AUDIT_DETAILS_SQL = """
+    SELECT detail FROM k_audit WHERE module = %s AND action = %s AND subject = %s ORDER BY id
+"""
+
 #: The per-sender lock capture takes too, so a module and capture never interleave (R-K7).
 #: It must stay the same statement and key as ``pipeline.intake``'s lock.
 LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(%s))"
@@ -506,6 +510,14 @@ async def audit(conn: AsyncConnection[Any], now: datetime, entry: AuditEntry) ->
     """
     row = (now, entry.actor, entry.module, entry.action, entry.subject, Jsonb(entry.detail))
     await conn.execute(AUDIT_SQL, row)
+
+
+async def audit_details(
+    conn: AsyncConnection[Any], module: str, action: str, subject: str
+) -> list[dict[str, Any]]:
+    """The ``detail`` of each audit row of ``module``'s ``action`` on ``subject``, oldest first."""
+    cur = await conn.execute(AUDIT_DETAILS_SQL, (module, action, subject))
+    return [row[0] for row in await cur.fetchall()]
 
 
 async def get_focus(conn: AsyncConnection[Any], profile_id: str) -> Focus | None:

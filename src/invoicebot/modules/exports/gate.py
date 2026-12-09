@@ -123,4 +123,8 @@ async def confirm(conn: AsyncConnection[Any], by: By, quote_id: int) -> records.
     operation = await records.create_operation(conn, by, quote_id, sale.number, sale.customer_id)
     if operation is None:
         raise RuntimeError("a quotation that was not held already has an operation")
+    # What the sale already has shows in the shipment's "Archivos", so nobody sends it twice (R-Q79).
+    for document in await sales_api.filed_documents(conn, sale.number):
+        new = records.NewFile(document.kind, document.file_id, document.name)
+        await records.add_file(conn, by, operation, new)
     return operation

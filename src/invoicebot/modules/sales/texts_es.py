@@ -167,9 +167,11 @@ SALES = Catalog(
         "VE-181": "Factura",
         "VE-182": "Guía",
         "VE-183": "¿Qué vas a guardar?",
-        "VE-184": "Envíame la {kind} en PDF o XML.",
-        "VE-185": "No pude guardar ese archivo. Envía un PDF o un XML de hasta 10 MB.",
+        "VE-184": "{kind}: envíame el PDF o el XML.",
+        "VE-185": "Ese archivo no sirve: envía un PDF o un XML de hasta 10 MB.",
         "VE-186": "{name}, guardado en Drive: {link}",
+        "VE-187": "Ahora no pude guardarlo. Envíalo otra vez en unos minutos.",
+        "VE-188": "No guardé el archivo: esta venta ya no lo recibe aquí. Si tiene embarque, súbelo allí.",
         "VE-100": (
             "Pagado {total} completo. Aún no pude guardar {file} en Drive; "
             "lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"

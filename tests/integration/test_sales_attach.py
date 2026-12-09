@@ -9,6 +9,8 @@ import pytest
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
+    DB_PERSON,
+    SENDER,
     CatalogChat,
     Channel,
     clean_catalog_chat,
@@ -117,18 +119,20 @@ async def test_the_invoice_and_the_guide_are_filed_as_a_shipments_are(
 
 @pytest.mark.parametrize("channel", CHANNELS)
 @pytest.mark.parametrize(
-    ("mime", "data", "broken"),
+    "case",
     [
-        ("image/jpeg", b"\xff\xd8\xff", None),
-        ("application/pdf", b"%PDF-" + bytes(10 * 1024 * 1024), None),
-        ("application/pdf", _PDF, "put_file"),
-        ("application/pdf", _PDF, "media"),
+        ("image/jpeg", b"\xff\xd8\xff", None, "VE-185"),
+        ("application/zip", b"PK", None, "VE-185"),
+        ("application/pdf", b"%PDF-" + bytes(10 * 1024 * 1024), None, "VE-185"),
+        ("application/pdf", _PDF, "put_file", "VE-187"),
+        ("application/pdf", _PDF, "media", "VE-187"),
     ],
 )
 async def test_a_file_that_cannot_be_saved_records_nothing(
-    db_pool: Pool, tmp_path: Path, channel: Channel, mime: str, data: bytes, broken: str | None
+    db_pool: Pool, tmp_path: Path, channel: Channel, case: tuple[str, bytes, str | None, str]
 ) -> None:
-    """R-Q79: VE-185, nothing in Drive or the audit log, and the same step takes the next file."""
+    """R-Q79: VE-185 or VE-187, nothing in Drive or the audit log, and the same step takes the next file."""
+    mime, data, broken, answer = case
     sale = await _sale(db_pool, tmp_path, channel)
     await sale.ask("invoice")
     if broken == "media":
@@ -138,7 +142,7 @@ async def test_a_file_that_cannot_be_saved_records_nothing(
 
     refused = await sale.chat.send_file("f", mime, data)
 
-    assert refused[-1].rule_id == "VE-185"
+    assert refused[-1].rule_id == answer
     assert await sale.files("4_Documentos") == {}
     assert await sale.audited(db_pool) == []
     assert (await sale.chat.send("hola"))[-1].rule_id == "VE-184"
@@ -156,14 +160,14 @@ async def test_a_shipment_opened_meanwhile_takes_the_files_instead(
 
     answered = await sale.chat.send_file("g.pdf", "application/pdf", _PDF)
 
-    assert answered[-1].rule_id == "VE-051"
+    assert [r.rule_id for r in answered] == ["VE-188", "VE-051"]
     assert "Factura o guía" not in [b.title for b in answered[-1].buttons]
     assert await sale.files("3_Carga") == {}
     assert await sale.audited(db_pool) == []
     assert (await sale.chat.press(f"ven_attach_{sale.quote_id}"))[-1].rule_id == "VE-051"
 
 
-@pytest.mark.parametrize("state", ["draft", "sent", "cancelled"])
+@pytest.mark.parametrize("state", ["draft", "sent", "lapsed", "cancelled"])
 async def test_a_quotation_that_is_not_a_sale_takes_no_file(
     db_pool: Pool, tmp_path: Path, state: str
 ) -> None:
@@ -176,3 +180,37 @@ async def test_a_quotation_that_is_not_a_sale_takes_no_file(
 
     assert answered[-1].rule_id == "VE-051"
     assert "Factura o guía" not in [b.title for b in answered[-1].buttons]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_sale_cancelled_meanwhile_saves_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q79: VE-188 and the card; nothing in Drive or the audit log."""
+    sale = await _sale(db_pool, tmp_path, channel)
+    await sale.ask("invoice")
+    await _sql(db_pool, "UPDATE sales_quotes SET state = 'cancelled' WHERE id = %s", sale.quote_id)
+
+    answered = await sale.chat.send_file("f.pdf", "application/pdf", _PDF)
+
+    assert [r.rule_id for r in answered] == ["VE-188", "VE-051"]
+    assert await sale.files("4_Documentos") == {}
+    assert await sale.audited(db_pool) == []
+
+
+async def test_another_sellers_sale_takes_no_file(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q49, R-Q79: its buttons answer nothing."""
+    theirs = await _quote(db_pool, _NUMBER, "accepted", by=DB_PERSON)
+    chat = sales_chat(db_pool, tmp_path, CHANNELS[0], sender=SENDER)
+    await chat.ready()
+    await _sql(
+        db_pool,
+        "INSERT INTO k_grants (profile_id, area, granted_by) VALUES (%s, 'ventas', 'example') "
+        "ON CONFLICT DO NOTHING",
+        SENDER,
+    )
+    await chat.send("/ventas")
+
+    for button_id in (f"ven_attach_{theirs}", f"ven_attachkind_{theirs}_invoice"):
+        replies = await chat.press(button_id)
+        assert not [r for r in replies if (r.rule_id or "").startswith("VE-")]

@@ -139,3 +139,31 @@ async def test_a_file_with_no_step_open_is_not_the_modules(
 
     assert not [r for r in replies if (r.rule_id or "").startswith("EM-")]
     assert await _filed(db_pool, op) == []
+
+
+@pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
+async def test_what_the_sale_had_shows_in_the_shipment(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q79: an invoice and a guide filed on the sale are in "Archivos" once the shipment opens."""
+    folders = FakeFolders(OPERATIONS)
+    chat = exports_chat(db_pool, tmp_path, channel, deps=with_data_dir(sales_deps(folders), tmp_path))
+    quote_id = await accepted_quote(db_pool, "COT-2027-079")
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_audit WHERE subject = 'quote:COT-2027-079'")
+    await chat.send("/ventas")
+    for kind in ("invoice", "guide"):
+        await chat.press(f"ven_attachkind_{quote_id}_{kind}")
+        _one(await chat.send_file("a.pdf", "application/pdf", _PDF), "VE-186")
+
+    await chat.press(f"emb_ok_{quote_id}")
+
+    async with db_pool.connection() as conn:
+        [operation] = await records.open_operations(conn)
+        filed = await records.files_of(conn, operation.id)
+    assert [(f.kind, f.name) for f in filed] == [
+        ("invoice", "COT-2027-079_Factura.pdf"),
+        ("guide", "COT-2027-079_Guía.pdf"),
+    ]
+    shown = _one(await chat.press(f"emb_files_{operation.id}"), "EM-037")
+    assert all(f.name in shown.text for f in filed)

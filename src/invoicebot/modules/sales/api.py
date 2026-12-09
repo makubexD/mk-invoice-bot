@@ -11,8 +11,9 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.modules.sales import figures, ids, mail_records, payments, records, rights
+from invoicebot.modules.sales import documents, figures, ids, mail_records, payments, records, rights
 from invoicebot.modules.sales.audit import By
+from invoicebot.modules.sales.documents import Document
 from invoicebot.modules.sales.drive import pdf_link
 from invoicebot.modules.sales.records import (
     Sale,
@@ -34,6 +35,7 @@ from invoicebot.modules.sales.screens import button
 
 __all__ = [
     "By",
+    "Document",
     "Sale",
     "SaleLine",
     "SaleVersion",
@@ -44,6 +46,7 @@ __all__ = [
     "containers",
     "discard",
     "figures",
+    "filed_documents",
     "hold",
     "is_cancelled",
     "line_amount",
@@ -73,6 +76,11 @@ async def release(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
     quote = await records.get_quote(conn, quote_id)
     if quote is not None and quote.state == "sent":
         await payments.apply_favor(conn, by, quote_id)
+
+
+async def filed_documents(conn: AsyncConnection[Any], number: str) -> list[Document]:
+    """Our invoice and guide filed on the sale before it had a shipment, oldest first (R-Q79)."""
+    return await documents.filed(conn, number)
 
 
 async def containers(conn: AsyncConnection[Any]) -> list[tuple[int, str]]:
