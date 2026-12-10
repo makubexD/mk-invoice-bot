@@ -204,6 +204,17 @@ else
     fail "case 2: current_tag changed after a failed deploy"
 fi
 
+# --- case 2b: a retried tag keeps the first dump -----------------------------
+echo "case 2b: retry the broken tag"
+first_sum="$(sha256sum "$BACKUP_DIR/pre-t-bad.sql.gz" | cut -d' ' -f1)"
+run_deploy t-bad || true
+kept="$(find "$BACKUP_DIR" -maxdepth 1 -name 'pre-t-bad-*.sql.gz' | head -n 1)"
+if [[ -n "$kept" ]] && [[ "$(sha256sum "$kept" | cut -d' ' -f1)" == "$first_sum" ]]; then
+    pass "case 2b: the first dump of the tag is kept"
+else
+    fail "case 2b: the first dump of t-bad was replaced"
+fi
+
 # --- case 3: invalid config is refused --------------------------------------
 echo "case 3: reject an invalid config"
 invalid="$TMP_ROOT/invalid.yaml"
