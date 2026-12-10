@@ -77,7 +77,7 @@ folder).
    SUNAT validity check is off, so check each receipt on SUNAT's site before approving it.
 7. **`sales`** (you; the server keeper pins and signs in the mailbox):
    [turn-on.md, "6. `sales` (Ventas)"](turn-on.md#6-sales-ventas). Proforma sheet, mailbox, folder, a throwaway address
-   of yours; answer the four questions in "Decide before turning on".
+   of yours; answer the three questions in "Decide before turning on".
 8. **`results`** (you): [turn-on.md, "7. `results` (Resultados)"](turn-on.md#7-results-resultados). Mark the categories
    that are a container's cost.
 9. **`exports`** (you; no new sign-in, "Ventas" already covers it):

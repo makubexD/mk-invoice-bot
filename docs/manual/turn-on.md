@@ -72,7 +72,7 @@ settings above.
 
 A wrong or missing value turns off **that module alone**. Only a bad `enabled` list, an unknown top-level key, a bad
 `focus_timeout_minutes` or `join_requests` value, or an unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with
-`uv run python scripts/check_erp_config.py <erp.yaml>` (**[server]**; it reads the file and the `config.yaml` beside it, not what was chosen in the
+`uv run python scripts/check_erp_config.py <erp.yaml>` (**[server]**; it reads the file and, if there is one, the `config.yaml` beside it (its Google accounts), not what was chosen in the
 chat).
 
 What is chosen in "Módulos" or "Ajustes" wins over `erp.yaml`.
@@ -258,7 +258,7 @@ sign-in, the real proforma sheet and Gmail itself.
 1. Have the proforma sheet ready, shared with the Gastos Google account, and know the name of its tab.
 2. Choose the mailbox the quotations go from, and the Drive folder for quotations.
 3. Make sure each customer has an e-mail in Catálogo, and keep one throwaway address of yours for the test.
-4. Answer the four questions under "Decide before turning on".
+4. Answer the three questions under "Decide before turning on". (A customer's reply is trusted only from a sender the mailbox verified, with an address on the customer card: E-D693, decided by default; say so if you want it changed.)
 5. Ask whoever looks after the server to pin the mailbox. Then in `/admin`: "Módulos" → "Ventas" → "Datos" (four
    items); then the server person signs the mailbox in; then "Encender", "Confirmar".
 6. Give "Ventas" to each person who sells, from "Permisos".
@@ -269,7 +269,6 @@ sign-in, the real proforma sheet and Gmail itself.
 1. Money in favour applied to a send stays applied if that mail bounces. Keep it?
 2. "Corregir correo" adds the new address. Should it replace the old one? (The chat cannot remove an address.)
 3. Confirm what happens when only some recipients bounce (VE-108).
-4. A customer's reply counts only from a sender the mailbox verified (DMARC or DKIM) whose address is on the customer card (E-D693); any other reply is kept as VE-527 with no accept buttons. Nothing to decide.
 
 ## 7. `results` (Resultados)
 
