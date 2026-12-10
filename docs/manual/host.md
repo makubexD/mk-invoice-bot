@@ -26,14 +26,16 @@ Shared shell variables (`LIVE_ROOT`, `APP`) and what **reload** means are define
 
    `pg_restore` newer than the server prints one `transaction_timeout` error and exits 1; that is the only error to
    expect. Check `SELECT version_num FROM alembic_version`, then move the live database aside, rename
-   `invoicebot_new` to `invoicebot` and run `./deploy/deploy-live.sh <current tag>`.
+   `invoicebot_new` to `invoicebot` and run `./deploy/deploy-live.sh <current tag>`. If it stops with `Can't locate
+revision` (the dump is newer than that tag), start the tag
+   [by hand](../../deploy/README.md#go-back-to-an-older-tag-by-hand).
 
 4. A nightly dump leaves out the data of `kv` and `padron` (D119). After a restore the padrón is empty until
    [section 9](sunat.md#9-refresh-the-padrón-by-hand) has run, and the `kv` flags (for example the Perunio skip flag) start over.
 5. The pre-deploy dump `pre-<tag>.sql.gz` (see [deploy/README.md](../../deploy/README.md#what-the-deploy-does)) is plain
    SQL, not a custom archive, so `pg_restore` cannot read it. Into an empty database:
    `gunzip -c pre-<tag>.sql.gz | psql -U invoicebot -v ON_ERROR_STOP=1 -d invoicebot_new`. It holds the data from just
-   before that deploy's migration, so it is newer than the nightly dump and includes the `padron` rows.
+   before that deploy's migration (after a retried deploy, use the oldest `pre-<tag>-<time>.sql.gz`), so it is newer than the nightly dump and includes the `padron` rows.
 
 ### 7b. Get one table or one record back from a dump (R-C27)
 

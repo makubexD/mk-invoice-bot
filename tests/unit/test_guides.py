@@ -12,7 +12,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.menu import module_entries, with_receipt_entries
 from invoicebot.kernel.registry import Registry
-from invoicebot.kernel.texts import Catalog
+from invoicebot.kernel.texts import Catalog, LiveTexts
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.admin import handler as admin_handler
@@ -22,6 +22,7 @@ from invoicebot.modules.exports import ids as exports_ids
 from invoicebot.modules.purchases import ids as purchases_ids
 from invoicebot.modules.receipts import api as receipts_api
 from invoicebot.modules.sales import ids as sales_ids
+from invoicebot.modules.sales.texts_es import SALES
 from invoicebot.pipeline.commands import COMMANDS
 
 #: The commands a card may name: capture's and each module's own.
@@ -169,3 +170,9 @@ async def test_a_receipt_users_menu_is_pinned_in_order(tmp_path: Path) -> None:
         "reprocesar",
         "pendientes",
     ]
+
+
+def test_the_sales_card_names_the_list_as_each_role_sees_it() -> None:
+    """R-K41: the home titles the list VE-102 for a seller and VE-103 for an administrator."""
+    titles = LiveTexts([SALES])
+    assert all(f'"{titles[text_id]}"' in KERNEL.entries["K-029"] for text_id in ("VE-102", "VE-103"))
