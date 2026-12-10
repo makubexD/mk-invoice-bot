@@ -10,6 +10,7 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import InboundMessage, SenderRole
+from invoicebot.kernel import guides
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.menu import (
@@ -18,6 +19,7 @@ from invoicebot.kernel.menu import (
     TelegramMenuRefresher,
     menu_extras,
     module_entries,
+    with_receipt_entries,
 )
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
@@ -166,6 +168,32 @@ async def test_refresher_receipt_user_gets_receipt_commands_after_module_entries
     assert chat_id == 55
     assert entries[0] == VENTAS_ENTRY
     assert sorted(name for name, _ in entries[1:]) == sorted(RECEIPT_NAMES)
+
+
+async def test_a_receipt_users_menu_is_pinned_in_order() -> None:
+    """R-U8, R-K41: /reembolsos, its guide, then capture's receipt commands in its own order."""
+    receipts = Module(
+        "receipts",
+        "recibos",
+        "Recibos",
+        (MenuEntry("reembolsos", "RC-036"), guides.entry(guides.RECEIPTS)),
+        "rc_",
+        _ignore,
+        Catalog("RC-", {}),
+    )
+    registry = Registry.build([receipts], frozenset())
+    areas = frozenset({"recibos"})
+
+    entries = with_receipt_entries(registry, areas, module_entries(registry, areas))
+
+    assert [name for name, _ in entries] == [
+        "reembolsos",
+        "guia_recibos",
+        "estado",
+        "cancelar",
+        "reprocesar",
+        "pendientes",
+    ]
 
 
 async def test_refresher_database_person_without_commands_gets_only_ayuda(

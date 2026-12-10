@@ -78,7 +78,7 @@ Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensaje
 
 Roles: sender = a person with only the `recibos` area (use a second account; your own photos follow your capture flows); owner or config admin approves (E-D491; a database admin does not hold `recibos`). Precondition: `expenses` on, `receipts` on (Módulos), company RUC in `config.yaml` correct, sender given "Recibos" (Permisos, invite or join). Texts: `src/invoicebot/modules/receipts/texts_es.py`, specs/erp/receipts/spec.md.
 
-1. Sender: `/ayuda`. Expect K-018 "Envíame la foto o el PDF de tu comprobante a nombre de la empresa." Menú lists `/reembolsos`, `/estado`, `/pendientes`, `/cancelar`, `/reprocesar` (R-U8).
+1. Sender: `/ayuda`. Expect K-018 "Envíame la foto o el PDF de tu comprobante a nombre de la empresa." Menú lists `/reembolsos`, `/guia_recibos`, `/estado`, `/cancelar`, `/reprocesar`, `/pendientes` (R-U8, R-K41).
 2. Sender: send a photo or PDF of a factura or boleta in the company's name (placeholder RUC, not a real one). Expect RC-003 "<doc> de <proveedor> por <total>. ¿La pagaste tú?" with "Sí, la pagué" and "No la pagué yo".
 3. Sender: "Sí, la pagué". Expect RC-006 "¿Para qué fue? Escríbelo en una línea." Type a reason (max 200 characters).
 4. Sender: expect RC-007 "Enviado para aprobación. Te aviso cuando lo revisen."
