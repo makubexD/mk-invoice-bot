@@ -280,6 +280,36 @@ async def test_more_categories_pages_the_list(db_pool: Pool, tmp_path: Path) -> 
     assert [sent.rule_id for sent in answers] == ["RC-017", "RC-019"]
 
 
+async def test_approving_with_no_categories_says_so_and_keeps_the_claim_pending(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-U13, RC-042: no expense category gives a hint, not a question with no buttons; claim stays open."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    hide = (
+        "UPDATE catalog_categories SET hidden_at = now() WHERE hidden_at IS NULL AND group_id IN "
+        "(SELECT id FROM catalog_groups WHERE purpose IN ('expenses', 'catalog'))"
+    )
+    ids: list[int] = []
+    try:
+        async with db_pool.connection() as conn:
+            hidden = await conn.execute(hide + " RETURNING id")
+            ids += [row[0] for row in await hidden.fetchall()]
+        assert ids
+
+        [reply] = await world.chat.press(f"rc_ok_{claim_id}")
+
+        assert (reply.rule_id, reply.buttons) == ("RC-042", ())
+        assert await world.rows("SELECT state, expense_id IS NULL FROM receipts_claims") == [
+            ("pending", True)
+        ]
+    finally:
+        async with db_pool.connection() as conn:
+            await conn.execute("UPDATE catalog_categories SET hidden_at = NULL WHERE id = ANY(%s)", (ids,))
+
+    assert await world.approve(claim_id) == ["RC-017", "RC-019"]
+
+
 async def test_buttons_of_a_rejected_claim_do_nothing_when_pressed_again(
     db_pool: Pool, tmp_path: Path
 ) -> None:

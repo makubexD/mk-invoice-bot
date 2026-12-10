@@ -42,6 +42,7 @@ BUTTON_PAY = "RC-038"
 BUTTON_MORE = "RC-039"
 WARN_TYPED = "RC-040"
 WARN_UNCONFIRMED = "RC-041"
+NO_CATEGORIES = "RC-042"
 
 _CARD_BODY = "{documento} de {proveedor}\nTotal: {total}\nPara: {motivo}{aviso}"
 
@@ -90,6 +91,10 @@ RECEIPTS = Catalog(
         BUTTON_MORE: "Más categorías",
         WARN_TYPED: "Ojo: quien lo envió escribió datos a mano. Compáralos con el archivo.",
         WARN_UNCONFIRMED: "Ojo: SUNAT no confirmó este documento.",
+        NO_CATEGORIES: (
+            "Aún no hay categorías. Crea una en Catálogo → Categorías y vuelve a pulsar Aprobar. "
+            "El comprobante sigue por aprobar."
+        ),
     },
     title="Recibos",
     kinds={
