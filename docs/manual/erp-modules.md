@@ -20,7 +20,7 @@ The ERP modules sit in front of capture; capture works the same with every modul
    podman restart -t 90 "$APP"
    ```
 
-   The check reads the file only, not what was chosen in the chat; it prints `ok` or every module's problem. A missing file means no module is on; a bad value turns off its
+   The check reads the file and, if there is one, the `config.yaml` beside it (its Google accounts), not what was chosen in the chat; it prints `ok` or every module's problem. A missing file means no module is on; a bad value turns off its
    module alone, and only a file wrong as a whole turns every module off.
 
    What was chosen in the chat is a row of `k_settings` (`switch/<module>`, `setup/<path>`) and wins over the file.
@@ -102,7 +102,7 @@ After a deploy that changes a default's placeholders, the stored text is no long
 line `stored_texts_unused` names its id. Open the message in Mensajes and change it again.
 
 Buttons, list rows, the words the messages are filled with and the descriptions in Telegram's Menú are changed
-there too, except those of Estados de cuenta and Catálogo (still fixed). A changed Menú description is published
+there too. A changed Menú description is published
 again at once.
 
 ### How-to cards (R-K41)
@@ -679,7 +679,7 @@ asked for 30 minutes, the admin gets EM-096 once, with two buttons:
   one is filed, a rejected one is reported, otherwise the attempt is given up and the upload works again. If SUNAT
   shows it later (within 24 hours) the bot files it and warns that it exists; if you also issued one in SOL, cancel one.
 
-"Ya existe en SUNAT y no puedo saber si es la que envié" (EM-555) means SUNAT has that number but not the document
+"… ya existe en SUNAT y no puedo saber si es la que envié. No guardé nada: revisa en SOL." (EM-555) means SUNAT has that number but not the document
 sent from here: nothing was filed, check in SOL. After a restart that removed the `issuing` key, an unclear attempt
 cannot be asked about; the bot says so (EM-096) and the same two buttons apply.
 
