@@ -10,6 +10,8 @@ import pytest
 from invoicebot.kernel import guides
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.menu import module_entries, with_receipt_entries
+from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ModuleDeps
@@ -148,3 +150,22 @@ async def test_the_receipts_module_answers_its_card_and_lists_it_in_the_menu(tmp
     ctx = _Context()
     await module.handle(cast(Any, ctx), cast(Any, _Message("/guia_recibos")))
     assert ctx.replies == ["K-027"]
+
+
+async def test_a_receipt_users_menu_is_pinned_in_order(tmp_path: Path) -> None:
+    """R-U8, R-K41: the real module's /reembolsos and guide, then capture's receipt commands in its order."""
+    erp = ErpConfig(enabled=("expenses", "receipts"))
+    deps = ModuleDeps(cast(Any, object()), "20000000001", data_dir=tmp_path, receipt_release=_release)
+    registry = Registry.build([receipts_api.build(erp, Roles("owner", frozenset()), deps)], frozenset())
+    areas = frozenset({"recibos"})
+
+    entries = with_receipt_entries(registry, areas, module_entries(registry, areas))
+
+    assert [name for name, _ in entries] == [
+        "reembolsos",
+        "guia_recibos",
+        "estado",
+        "cancelar",
+        "reprocesar",
+        "pendientes",
+    ]
