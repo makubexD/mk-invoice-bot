@@ -288,12 +288,13 @@ async def test_approving_with_no_categories_says_so_and_keeps_the_claim_pending(
     claim_id = await world.claim(1)
     hide = (
         "UPDATE catalog_categories SET hidden_at = now() WHERE hidden_at IS NULL AND group_id IN "
-        "(SELECT id FROM catalog_groups WHERE purpose = 'expenses')"
+        "(SELECT id FROM catalog_groups WHERE purpose IN ('expenses', 'catalog'))"
     )
+    ids: list[int] = []
     try:
         async with db_pool.connection() as conn:
             hidden = await conn.execute(hide + " RETURNING id")
-            ids = [row[0] for row in await hidden.fetchall()]
+            ids += [row[0] for row in await hidden.fetchall()]
         assert ids
 
         [reply] = await world.chat.press(f"rc_ok_{claim_id}")

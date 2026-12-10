@@ -92,8 +92,8 @@ RECEIPTS = Catalog(
         WARN_TYPED: "Ojo: quien lo envió escribió datos a mano. Compáralos con el archivo.",
         WARN_UNCONFIRMED: "Ojo: SUNAT no confirmó este documento.",
         NO_CATEGORIES: (
-            "Aún no hay categorías de gasto. Créalas en Catálogo → Categorías y vuelve a pulsar Aprobar. "
-            "La solicitud sigue pendiente."
+            "Aún no hay categorías. Crea una en Catálogo → Categorías y vuelve a pulsar Aprobar. "
+            "El comprobante sigue por aprobar."
         ),
     },
     title="Recibos",
