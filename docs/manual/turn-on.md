@@ -72,7 +72,7 @@ settings above.
 
 A wrong or missing value turns off **that module alone**. Only a bad `enabled` list, an unknown top-level key, a bad
 `focus_timeout_minutes` or `join_requests` value, or an unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with
-`uv run python scripts/check_erp_config.py <erp.yaml>` (**[server]**; it reads the file only, not what was chosen in the
+`uv run python scripts/check_erp_config.py <erp.yaml>` (**[server]**; it reads the file and the `config.yaml` beside it, not what was chosen in the
 chat).
 
 What is chosen in "Módulos" or "Ajustes" wins over `erp.yaml`.
@@ -269,7 +269,7 @@ sign-in, the real proforma sheet and Gmail itself.
 1. Money in favour applied to a send stays applied if that mail bounces. Keep it?
 2. "Corregir correo" adds the new address. Should it replace the old one? (The chat cannot remove an address.)
 3. Confirm what happens when only some recipients bounce (VE-108).
-4. A customer's reply is trusted by its sender address alone. Accept?
+4. A customer's reply counts only from a sender the mailbox verified (DMARC or DKIM) whose address is on the customer card (E-D693); any other reply is kept as VE-527 with no accept buttons. Nothing to decide.
 
 ## 7. `results` (Resultados)
 

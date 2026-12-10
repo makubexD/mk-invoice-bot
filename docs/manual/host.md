@@ -80,7 +80,7 @@ echo <old tag> > "$STATE_DIR/current_tag"
 
 The old tag must still be in `podman images` (a deploy keeps the running image and four others). Check `/health`,
 then read the notes for the migrations in between: an older image can refuse a new setting or fail on new columns
-(see the notes on migration `0033` and on unknown settings further down). Restoring the database ([§7](#7-restore-a-backup)) is the last resort, not part of a
+(see the notes on an unknown setting and on migration `0033` in [erp-modules.md](erp-modules.md#cotizaciones-host-settings-mvp2b-spec-r-q2)). Restoring the database ([§7](#7-restore-a-backup)) is the last resort, not part of a
 rollback.
 
 ## 8. Postgres is down
@@ -124,7 +124,7 @@ a dead outbox row's error, a sales file that cannot be filed), so do not paste a
 - **The padrón is old.** BR-O10 when the RUC file was last loaded over 9 days ago (never loaded: no alert).
 
 - **Some failures raise no alert; they are log only.** Grep for the words in quotes:
-  - `dead after` (outbox): a message that never left. BR-O01 counts only rows still waiting, so a dead row alerts nobody.
+  - `is dead` (outbox; `dead (permanent)` for a refusal that is not retried): a message that never left. BR-O01 counts only rows still waiting, so a dead row alerts nobody.
   - `after-commit job failed` (a module's follow-up, such as filing or a notice, lost after its message was saved).
     Look for these when something is missing and no alert came.
 - **A task that ends "degraded".** A periodic task that left work undone for a lasting reason (Drive refused or down,
