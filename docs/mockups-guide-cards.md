@@ -12,7 +12,7 @@ Guía de Recibos
 3. Te aviso cuando lo aprueben, lo rechacen o te reembolsen.
 4. Para ver lo que sigue pendiente, escribe /reembolsos.
 
-Si falla: si dice que no se pudo guardar, envíalo otra vez en un momento. Si lo rechazan, el mensaje trae el motivo.
+Si falla: si lo rechazan y escribieron el motivo, el mensaje lo trae.
 ```
 
 ## Gastos (K-028)
@@ -34,10 +34,10 @@ Si falla: si no pude leer un dato de la constancia, escríbelo. Si falta la fact
 ```text
 Guía de Ventas
 
-1. Escribe /ventas. Verás "Nueva cotización", "Mis cotizaciones" y "Por cobrar".
+1. Escribe /ventas. Verás "Nueva cotización", "Mis cotizaciones" (o "Cotizaciones" si eres administrador) y "Por cobrar".
 2. Para cotizar toca "Nueva cotización", escribe parte del nombre del cliente y elígelo. Luego escribe los productos y las cantidades, uno por línea (por ejemplo, 100 gaseosa 500 ml).
 3. Escribe los precios cuando te los pida. Revisa el borrador y toca "Enviar": el cliente la recibe por correo.
-4. Cuando el cliente responda, abre la cotización y toca "Aceptó y pagó" o "Aceptó, sin pago". Si llega un pago, toca "Registrar pago".
+4. Cuando el cliente responda por correo, te llega un aviso: toca ahí "Aceptó y pagó" o "Aceptó, sin pago". Si llega un pago, abre la cotización y toca "Registrar pago".
 
 Si falla: si falta el precio de un producto, escríbelo antes de enviar. Si el cliente no tiene correo, agrégalo en Catálogo y vuelve a enviar.
 ```
