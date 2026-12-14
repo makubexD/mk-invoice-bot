@@ -105,7 +105,7 @@ async def test_pedir_cambio_for_a_changed_sale_mails_the_quantities(db_pool: Poo
     assert asked[-1].rule_id == "CP-048"
     assert "99 ×" in asked[-1].text
     assert sent_before == 1
-    assert "por favor cambiar el pedido: 99 ×" in mail.sent[-1].body
+    assert "por favor, cambien el pedido: 99 ×" in mail.sent[-1].body
 
 
 async def test_an_older_enviar_never_sends_the_newer_change(db_pool: Pool, tmp_path: Path) -> None:

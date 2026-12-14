@@ -60,6 +60,7 @@ from invoicebot.rules.messages_es import (
     HELP_REPROCESAR,
     HELP_RESET,
     HELP_REVISAR,
+    KIND_DESC,
     MESSAGES,
     PENDING_BATCH_LINE,
     PENDING_BOUNCED_LINE,
@@ -592,7 +593,7 @@ def _gap_line(row: GapRow) -> str:
     issue = "" if row.issue_url is None else GAPS_ISSUE.format(issue_url=row.issue_url)
     return GAPS_LINE.format(
         fingerprint=row.fingerprint,
-        kind=row.kind,
+        kind=KIND_DESC.get(row.kind, row.kind),
         subject=row.subject,
         count=row.count,
         issue=issue,
