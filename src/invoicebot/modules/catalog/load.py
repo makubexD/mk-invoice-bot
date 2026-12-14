@@ -507,7 +507,8 @@ async def _run(
     loader = Loader(conn, port, settings, matching, context.actor, context.now, context.own_ruc)
     async with conn.transaction():
         wanted = {settings.load.category, *(s.category for s in settings.load.sources if s.category)}
-        for name in wanted | context.extra_categories:
+        # Sorted: of two spellings that differ only in case, the same one is stored on every run.
+        for name in sorted(wanted | context.extra_categories):
             await loader.load_category(name)
         pool = await CandidatePool.load(conn, dictionary)
     async for file in files:
