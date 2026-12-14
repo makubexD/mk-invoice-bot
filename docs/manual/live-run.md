@@ -18,9 +18,9 @@ sign-in, Drive, bank file or third party:
 - `/admin` personas, #9: see the second phone's Telegram Menú change.
 - `/admin` Ajustes, #17: a notice outside the 24-hour window needs a template Meta approved.
 - Recibos, #2: send a real photo or PDF of a receipt.
-- Recibos, #8 and #10: check the real Drive and Sheets after filing and after paying.
+- Recibos, #8 and #10: check the real Drive and Sheets after filing and after paying, and send a real transfer proof (#10).
 - Catálogo, #19: the first load reads a real Drive folder (server command).
-- Gastos, precondition: run on copies of the real book and folders, with a test bot.
+- Gastos, precondition: sign in both Google accounts; run on copies of the real book and folders, with a test bot.
 - Gastos, #3: read a real bank's payment proof.
 - Estados de cuenta, #2: the folder link opens `EECC` in Drive.
 - Estados de cuenta, #3 and #4: send a real statement PDF and check the saved file.
@@ -29,9 +29,8 @@ sign-in, Drive, bank file or third party:
 - Ventas, #11 and #23: see the sent mail and the reminder draft in Gmail.
 - Ventas, #13: a real customer mailbox replies (the address must be verified by Gmail).
 - Compras, #6 and #10: looking at the real inbox, "Enviados" and Drive (the folders and files are asserted on fakes).
-- Embarques, precondition: a quotation that can be accepted by a real mail.
 - Embarques, #1: accept the quotation by replying to its real mail.
-- Embarques, #2 to #5: use your own second account as the forwarder.
+- Embarques, precondition (forwarder in #2 to #5): use your own second account as the forwarder.
 - Embarques, #8: "Enviar" mails the real loading contact.
 - Embarques, #10: issue the guide in SOL.
 - Embarques, #13: look at the real Drive, packing list Sheet and mail thread.
