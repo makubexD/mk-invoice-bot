@@ -129,6 +129,10 @@ microsoft:
 # D138: each account name is pinned to the mailbox `invoicebot auth-google` signs in.
 google:
   client_id: "000000000000-example.apps.googleusercontent.com"
+  # Sign-in from the chat (R-K42): a second, "Web application" client with this redirect address
+  # registered; its secret is the age-store secret google_web_client_secret. Both lines or neither.
+  # web_client_id: "000000000000-web.apps.googleusercontent.com"
+  # signin_redirect_url: "https://host.example.ts.net/google/callback"
   timeout_s: 30
   accounts: { owner: owner@example.com, invoices_a: invoices@example.com }
 

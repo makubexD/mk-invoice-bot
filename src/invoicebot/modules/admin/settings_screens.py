@@ -60,6 +60,8 @@ _ADDRESS_CHARS = 90
 CARD = f"{PREFIX}card_"
 #: Any ``ad_`` id the handler does not know shows the admin menu.
 _TO_MENU = "ad_back"
+#: The "Google" row of Ajustes; its screen is ``google_screen`` (R-K44).
+GOOGLE_HOME = "ad_g_home"
 
 #: A screen that asks for nothing: a command word is the command.
 VIEW_STEP = "set_view"
@@ -256,6 +258,7 @@ async def home(ctx: ModuleContext, *, later: bool = False) -> None:
         for group, label in _GROUP_LABELS.items()
         if group in present
     ]
+    rows.append(Button(id=GOOGLE_HOME, title=ctx.texts["AD-813"]))
     log = history.button(ctx)
     rows += [log] if log else []
     leave = back(ctx, HOME if later else _TO_MENU)
