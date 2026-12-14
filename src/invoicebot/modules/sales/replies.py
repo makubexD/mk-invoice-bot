@@ -218,8 +218,9 @@ async def already(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> Non
     """VE-048: who answered first, when and what, with the way to the evidence and to correct it."""
     names = await records.people_names(ctx.conn)
     buttons: tuple[Button, ...] = ()
-    # VE-518, VE-517, or VE-516 once there is a payment to show.
-    what = ctx.texts["VE-518" if reply.answer == "other" else "VE-517"]
+    # VE-516 needs an amount: a paid answer whose payment was moved away keeps the button's words.
+    named = {"accepted_paid": "VE-144", "accepted": "VE-517"}
+    what = ctx.texts[named.get(reply.answer or "", "VE-518")]
     if reply.answer == "accepted_paid":
         row = await (await ctx.conn.execute(_SHARE_SQL, (quote.id,))).fetchone()
         if row is not None:

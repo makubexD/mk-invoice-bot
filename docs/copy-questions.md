@@ -179,8 +179,8 @@ and the ¿? pairs.
 26. **English quotation, Spanish mail.** The quotation PDF can be English (VE-141); the mail body cannot.
     - Question: should an English quotation go with an English mail?
 27. **Texts in "Mensajes" that change nothing:** VE-107, VE-118, VE-119, VE-176, VE-525, CP-142, CP-157, CP-517,
-    CP-519, as far as a search finds.
-    - Question: use them or remove them? CP-519 is decided by [owner question 12c](owner-questions.md).
+    as far as a search finds.
+    - Question: use them or remove them?
 28. **Fixed pages and books.** The Google sign-in pages (`api/google_callback.py`) and the accountants' book headers
     (`modules/expenses/generated.py`) are written in the code.
     - Proposed: keep them fixed.

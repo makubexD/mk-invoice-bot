@@ -194,6 +194,8 @@ Bot:  Copié la v1 como borrador, válida 15 días desde que se envíe. Revisa l
 
 ### 12. Ventas and Compras: the spec and the bot say different things
 
+**Done: built as the spec version (#350).**
+
 | Question                                    | Spec version (recommended)                                    | Why                          |
 | ------------------------------------------- | ------------------------------------------------------------- | ---------------------------- |
 | a. Who the customer mail greets             | the contact who wrote, else the short name                    | A person, not a company      |
