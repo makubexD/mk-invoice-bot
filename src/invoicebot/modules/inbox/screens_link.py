@@ -51,7 +51,7 @@ def _plain(names: tuple[str, ...]) -> str:
 
 
 async def _filable(ctx: ModuleContext, msg: InboundMessage, arg: str) -> records.Entry | None:
-    """The pending mail a filing button names, or None with the reason shown.
+    """The listed mail a filing button names, or None with the reason shown.
 
     With Gastos off since the button was sent, the mail's card is shown: it no longer offers "Vincular".
     """

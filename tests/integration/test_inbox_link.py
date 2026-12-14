@@ -320,8 +320,8 @@ async def test_an_old_more_button_shows_the_expenses_left_not_none(db_pool: Pool
 
     stale = await chat.press(buttons(first)["Más"])
 
-    assert "No hay gastos" not in said(stale)
-    assert "1" in buttons(stale)
+    assert "G-2026-11-01" in said(stale)
+    assert "Más" not in buttons(stale)
 
 
 async def test_a_pick_after_gastos_is_turned_off_answers(db_pool: Pool, tmp_path: Path) -> None:
@@ -334,9 +334,15 @@ async def test_a_pick_after_gastos_is_turned_off_answers(db_pool: Pool, tmp_path
     await arrive(chat)
     card = await chat.press(buttons(await chat.send("/correo"))["1"])
     chosen = await chat.press(buttons(card)["Vincular a un gasto"])
+    question = await chat.press(buttons(chosen)["1"])
     without = chat_for(db_pool, tmp_path, "telegram", mail)
 
-    for stale in (buttons(card)["Vincular a un gasto"], buttons(chosen)["1"]):
+    for stale in (
+        buttons(card)["Vincular a un gasto"],
+        buttons(chosen)["1"],
+        buttons(question)["Es la factura"],
+        buttons(question)["Es otro documento"],
+    ):
         reply = await without.press(stale)
 
         assert "Factura" in said(reply)
