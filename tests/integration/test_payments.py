@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from psycopg import AsyncConnection
@@ -46,8 +47,9 @@ TIMEZONE = "America/Lima"
 #: The queue limit a press goes through intake with; no press reaches back-pressure.
 MAX_QUEUED = 10
 MEDIA_MAX_BYTES = MediaMaxBytes(image=10 * MEGABYTE, pdf=10 * MEGABYTE, xml=MEGABYTE, zip=10 * MEGABYTE)
-#: The day a test pays; today is later, so the year is the current one (R-7.12).
-PAID_ON = date(2026, 11, 15)
+#: The day a test pays: yesterday, so its ``dd/mm`` names this very day on any run date (R-7.12).
+PAID_ON = datetime.now(ZoneInfo(TIMEZONE)).date() - timedelta(days=1)
+PAID_DAY = f"{PAID_ON:%d/%m}"
 #: An invoice id no test creates.
 UNKNOWN_INVOICE_ID = 999_999_999
 
@@ -187,7 +189,7 @@ async def _proposal_for(
     """Create two sent invoices, run ``/pagado`` and return the proposal and its only set."""
     await _invoice(conn, profile_id, flow.flow_id, "60.00")
     await _invoice(conn, profile_id, flow.flow_id, "40.00")
-    await _run(conn, profile_id, "15/11 100.00", flow)
+    await _run(conn, profile_id, f"{PAID_DAY} 100.00", flow)
     proposals = await _proposals(conn, profile_id)
     assert len(proposals) == 1
     proposal_id, _paid_on, _amount, sets = proposals[0]
@@ -242,14 +244,14 @@ async def test_command_amount_with_one_set_proposes_br_p01(
     async with db_pool.connection() as conn:
         first = await _invoice(conn, profile_id, flow.flow_id, "60.00")
         second = await _invoice(conn, profile_id, flow.flow_id, "40.00")
-        await _run(conn, profile_id, "15/11 100.00", flow)
+        await _run(conn, profile_id, f"{PAID_DAY} 100.00", flow)
         replies = await _replies(conn, profile_id)
         proposals = await _proposals(conn, profile_id)
 
     assert len(proposals) == 1
     proposal_id, paid_on, amount, sets = proposals[0]
     assert (paid_on, amount, sets) == (PAID_ON, Decimal("100.00"), [[first, second]])
-    text = MESSAGES["BR-P01"].format(monto="100.00", fecha="15/11", n=2, lista=f"#{first} #{second}")
+    text = MESSAGES["BR-P01"].format(monto="100.00", fecha=PAID_DAY, n=2, lista=f"#{first} #{second}")
     assert replies == [
         (
             text,
@@ -275,7 +277,7 @@ async def test_command_amount_with_two_sets_lists_them_oldest_first_as_br_p02(
         old_b = await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=older)
         new_a = await _invoice(conn, profile_id, flow.flow_id, "70.00", created_at=newer)
         new_b = await _invoice(conn, profile_id, flow.flow_id, "30.00", created_at=newer)
-        await _run(conn, profile_id, "15/11 100.00", flow)
+        await _run(conn, profile_id, f"{PAID_DAY} 100.00", flow)
         replies = await _replies(conn, profile_id)
         proposals = await _proposals(conn, profile_id)
 
@@ -311,7 +313,7 @@ async def test_br_p02_outbox_buttons_build_a_valid_whatsapp_payload(
         await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=older)
         await _invoice(conn, profile_id, flow.flow_id, "70.00", created_at=newer)
         await _invoice(conn, profile_id, flow.flow_id, "30.00", created_at=newer)
-        await _run(conn, profile_id, "15/11 100.00", flow)
+        await _run(conn, profile_id, f"{PAID_DAY} 100.00", flow)
         replies = await _replies(conn, profile_id)
 
     body, rule_id, buttons = replies[0]
@@ -335,7 +337,7 @@ async def test_br_p02_buttons_all_start_with_the_payment_prefix(
         await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=older)
         await _invoice(conn, profile_id, flow.flow_id, "70.00", created_at=newer)
         await _invoice(conn, profile_id, flow.flow_id, "30.00", created_at=newer)
-        await _run(conn, profile_id, "15/11 100.00", flow)
+        await _run(conn, profile_id, f"{PAID_DAY} 100.00", flow)
         replies = await _replies(conn, profile_id)
 
     _body, rule_id, buttons = replies[0]
@@ -354,7 +356,7 @@ async def test_command_amount_without_a_matching_set_lists_pending_as_br_p03(
     async with db_pool.connection() as conn:
         first = await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=older)
         second = await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=older)
-        await _run(conn, profile_id, "15/11 100.01", flow)
+        await _run(conn, profile_id, f"{PAID_DAY} 100.01", flow)
         replies = await _replies(conn, profile_id)
         proposals = await _proposals(conn, profile_id)
 
@@ -364,7 +366,7 @@ async def test_command_amount_without_a_matching_set_lists_pending_as_br_p03(
             PAYMENT_LINE.format(id=second, fecha="01/11", monto="40.00"),
         ]
     )
-    text = MESSAGES["BR-P03"].format(monto="100.01", fecha="15/11", invoice_lines=lines)
+    text = MESSAGES["BR-P03"].format(monto="100.01", fecha=PAID_DAY, invoice_lines=lines)
     assert replies == [(text, "BR-P03", [])]
     assert proposals == []
 
@@ -379,7 +381,7 @@ async def test_command_ids_naming_a_non_candidate_answers_br_p03(
     async with db_pool.connection() as conn:
         first = await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=older)
         second = await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=older)
-        await _run(conn, profile_id, f"15/11 #{first} #{UNKNOWN_INVOICE_ID}", flow)
+        await _run(conn, profile_id, f"{PAID_DAY} #{first} #{UNKNOWN_INVOICE_ID}", flow)
         replies = await _replies(conn, profile_id)
         proposals = await _proposals(conn, profile_id)
 
@@ -389,7 +391,7 @@ async def test_command_ids_naming_a_non_candidate_answers_br_p03(
             PAYMENT_LINE.format(id=second, fecha="01/11", monto="40.00"),
         ]
     )
-    text = PAYMENT_IDS_NOT_PENDING.format(fecha="15/11", invoice_lines=lines)
+    text = PAYMENT_IDS_NOT_PENDING.format(fecha=PAID_DAY, invoice_lines=lines)
     assert replies == [(text, "BR-P03", [])]
     assert "S/ 60.00" not in text.split("\n", 1)[0]
     assert proposals == []
@@ -404,14 +406,14 @@ async def test_command_ids_naming_candidates_proposes_their_sum_as_br_p01(
     async with db_pool.connection() as conn:
         first = await _invoice(conn, profile_id, flow.flow_id, "60.00")
         second = await _invoice(conn, profile_id, flow.flow_id, "40.00")
-        await _run(conn, profile_id, f"15/11 #{second} #{first}", flow)
+        await _run(conn, profile_id, f"{PAID_DAY} #{second} #{first}", flow)
         replies = await _replies(conn, profile_id)
         proposals = await _proposals(conn, profile_id)
 
     assert len(proposals) == 1
     proposal_id, paid_on, amount, sets = proposals[0]
     assert (paid_on, amount, sets) == (PAID_ON, Decimal("100.00"), [[second, first]])
-    text = MESSAGES["BR-P01"].format(monto="100.00", fecha="15/11", n=2, lista=f"#{second} #{first}")
+    text = MESSAGES["BR-P01"].format(monto="100.00", fecha=PAID_DAY, n=2, lista=f"#{second} #{first}")
     assert replies == [
         (
             text,
@@ -433,11 +435,11 @@ async def test_command_never_matches_another_profiles_invoice(
     flow = _flow()
     async with db_pool.connection() as conn:
         await _invoice(conn, owner_profile, flow.flow_id, "100.00")
-        await _run(conn, profile_id, "15/11 100.00", flow)
+        await _run(conn, profile_id, f"{PAID_DAY} 100.00", flow)
         replies = await _replies(conn, profile_id)
         proposals = await _proposals(conn, profile_id)
 
-    text = MESSAGES["BR-P03"].format(monto="100.00", fecha="15/11", invoice_lines="")
+    text = MESSAGES["BR-P03"].format(monto="100.00", fecha=PAID_DAY, invoice_lines="")
     assert replies == [(text, "BR-P03", [])]
     assert proposals == []
 
@@ -448,7 +450,7 @@ async def test_command_without_a_payment_flow_answers_the_help(
     """R-7.12: /pagado with no payment flow configured answers HELP_PAGADO and stores nothing."""
     profile_id = _unique("profile")
     async with db_pool.connection() as conn:
-        await _run(conn, profile_id, "15/11 100.00", None)
+        await _run(conn, profile_id, f"{PAID_DAY} 100.00", None)
         replies = await _replies(conn, profile_id)
         proposals = await _proposals(conn, profile_id)
 
@@ -620,7 +622,7 @@ async def test_candidates_are_listed_by_invoice_date_not_creation(
             created_at=datetime.now(UTC) - timedelta(days=7),
         )
         await _set_fecha(conn, created_last_week, date(2026, 11, 10))
-        await _run(conn, profile_id, "15/11 999.00", flow)
+        await _run(conn, profile_id, f"{PAID_DAY} 999.00", flow)
         replies = await _replies(conn, profile_id)
 
     text, rule_id, _buttons = replies[0]
@@ -647,7 +649,7 @@ async def test_br_p02_set_lines_show_the_invoice_date(
             await _set_fecha(conn, invoice_id, date(2026, 9, 5))
         for invoice_id in (new_a, new_b):
             await _set_fecha(conn, invoice_id, date(2026, 10, 20))
-        await _run(conn, profile_id, "15/11 100.00", flow)
+        await _run(conn, profile_id, f"{PAID_DAY} 100.00", flow)
         replies = await _replies(conn, profile_id)
         proposals = await _proposals(conn, profile_id)
 
@@ -686,7 +688,7 @@ async def test_candidate_created_recently_with_an_old_date_is_still_listed(
             created_at=datetime.now(UTC) - timedelta(days=10),
         )
         await _set_fecha(conn, invoice_id, old_date)
-        await _run(conn, profile_id, f"15/11 #{invoice_id}", flow)
+        await _run(conn, profile_id, f"{PAID_DAY} #{invoice_id}", flow)
         replies = await _replies(conn, profile_id)
 
     text, rule_id, _buttons = replies[0]

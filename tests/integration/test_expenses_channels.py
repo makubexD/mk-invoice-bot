@@ -252,6 +252,7 @@ async def test_search_change_category_and_cancel(db_pool: Pool, tmp_path: Path, 
     await run.send("/gastos")
     await run.press("gas_search")
 
+    run.chat.at(OPENED)  # "11-14" means this year's month
     card = await run.send("11-14")
     listed = await run.press(_button(card, "Cambiar categoría"))
     changed = await run.press(listed[0].buttons[0].id)
