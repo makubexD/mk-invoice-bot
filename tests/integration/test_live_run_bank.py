@@ -353,7 +353,7 @@ async def test_an_admin_who_is_not_the_owner(db_pool: Pool, tmp_path: Path, chan
     data = await walk.tap(await walk.tap(modules, "Estados de cuenta"), "Datos")
     assert _ids(data) == ["AD-651"]
     assert "Nueva cuenta" not in _titles(data)
-    assert not [r for r in await walk.press(NEW_ACCOUNT) if r.rule_id.startswith("AD-63")]
+    assert _ids(await walk.press(NEW_ACCOUNT)) == ["AD-156"]
 
 
 async def test_the_module_off(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
