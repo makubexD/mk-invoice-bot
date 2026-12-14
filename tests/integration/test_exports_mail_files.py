@@ -259,3 +259,33 @@ async def test_a_held_mail_too_big_to_read_is_told_after_the_answer(files: Files
     await files.run()
 
     assert len(await sent(files.rig.pool, "EM-087")) == 1
+
+
+async def test_files_past_the_fifth_are_told_once(files: Files) -> None:
+    """R-E34: five are saved; that the mail has more is said, not dropped in silence."""
+    await files.arrives(*((f"{n}.pdf", PDF) for n in range(7)))
+    await files.run()
+    await files.run()
+
+    assert len(await files.saved()) == 5
+    [told] = await sent(files.rig.pool, "EM-100")
+    assert FORWARDER in told.text
+
+
+async def test_a_sixth_file_that_would_not_be_kept_is_not_told(files: Files) -> None:
+    """R-E34: only a file of an allowed type and size counts as left out."""
+    await files.arrives(*((f"{n}.pdf", PDF) for n in range(5)), ("firma.exe", b"MZ\x90"))
+    await files.run()
+
+    assert len(await files.saved()) == 5
+    assert await sent(files.rig.pool, "EM-100") == []
+
+
+async def test_unusable_files_do_not_use_up_the_five(files: Files) -> None:
+    """R-E34: the five are of an allowed type and size, wherever they sit in the mail."""
+    bad = ((f"{n}.exe", b"MZ\x90") for n in range(2))
+    await files.arrives(*bad, *((f"{n}.pdf", PDF) for n in range(5)))
+    await files.run()
+
+    assert len(await files.saved()) == 5
+    assert await sent(files.rig.pool, "EM-100") == []

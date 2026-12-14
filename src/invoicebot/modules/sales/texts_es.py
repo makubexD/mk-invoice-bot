@@ -102,7 +102,7 @@ SALES = Catalog(
         "VE-064": "{customer} también debe {other} ({other_owed}). ¿Cuánto es para {number}?",
         "VE-065": (
             "{customer}: {split}. Suma {sum} ✓. Evidencia en la carpeta 2_Pagos de "
-            "cada una ({n}); una fila en Gastos "
+            "cada cotización ({n}); una fila en Gastos "
             "con los {n} números."
         ),
         "VE-066": "La suma da {sum}, no {amount}. Escribe de nuevo cuánto es para {number}.",

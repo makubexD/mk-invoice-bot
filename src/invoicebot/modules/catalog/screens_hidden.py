@@ -10,6 +10,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.modules.catalog import ids, parties, prices, products, texts_es
 from invoicebot.modules.catalog.format import numbered, row_title
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.suppliers import marked_name
 from invoicebot.modules.catalog.view import back, button, clip, show
 
 #: With "Más" and "Volver" a page of hidden records fills the list's 10 rows.
@@ -51,7 +52,10 @@ async def _find_party(ctx: CatalogContext, kind: str, record_id: int) -> _Record
 
 async def _hidden_parties(ctx: CatalogContext, kind: str) -> list[_Record]:
     found = await parties.list_parties(ctx.conn, kind, hidden=True, limit=_HIDDEN_MAX)
-    return [_Record(party.id, party.short_name, True) for party in found]
+    return [
+        _Record(party.id, marked_name(party.short_name, party.sunat_estado, party.sunat_condicion), True)
+        for party in found
+    ]
 
 
 async def _set_party_hidden(ctx: CatalogContext, record_id: int, hidden: bool) -> None:

@@ -65,7 +65,7 @@ PURCHASES = Catalog(
         "CP-040": 'Pido a {supplier}: "{text}", en su hilo, firmado por ti.',
         "CP-041": "¿A quién pido cambios?",
         "CP-042": (
-            "{supplier} envió {reference}: productos: {n}, {net}. Antes: {prev_reference}, {prev_net}."
+            "{supplier} envió {reference} (productos: {n}, {net}). Antes: {prev_reference}, {prev_net}."
         ),
         "CP-043": "Compra en versión {version} ({reference}). El costo de la venta pasa a {net}.",
         "CP-044": "Compra en versión {version} ({reference}).",

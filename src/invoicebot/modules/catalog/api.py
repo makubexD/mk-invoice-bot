@@ -89,6 +89,7 @@ from invoicebot.modules.catalog.suppliers import (
     NotInPadron,
     Unknown,
     lookup_supplier,
+    marked_name,
     recheck_task,
     verification_for,
 )
@@ -158,6 +159,7 @@ __all__ = [
     "load_dictionary",
     "load_matching",
     "loading_branches",
+    "marked_name",
     "match_names",
     "open_catalog",
     "product_categories",

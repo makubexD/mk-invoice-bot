@@ -109,4 +109,4 @@ def test_field_buttons_never_cut_a_word() -> None:
 
     assert "✏️ tipo" in titles
     assert "✏️ cliente" in titles
-    assert all(len(title) < BUTTON_TITLE_MAX for title in titles)
+    assert all(len(title) <= BUTTON_TITLE_MAX for title in titles)

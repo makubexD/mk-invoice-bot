@@ -237,6 +237,28 @@ async def test_supplier_list_pages_and_marks_flagged(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_search_hits_mark_a_flagged_supplier(
+    chat: CatalogChat, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-C7: a search result carries the mark on its row and its line; an active, found one does not."""
+    async with db_pool.connection() as conn:
+        category = await _add_category(conn, "Varios")
+        bad = _supplier("20000000001", "Aviso Uno", category, condicion="NO HABIDO")
+        await parties.add_supplier(conn, bad, actor=OWNER, now=NOW)
+        await parties.add_supplier(
+            conn, _supplier("20000000002", "Aviso Dos", category), actor=OWNER, now=NOW
+        )
+    await chat.press("cat_open")
+
+    rule_id, text, titles = _only(await chat.send("aviso"))
+
+    assert rule_id == "CA-101"
+    assert "Proveedor · Aviso Uno ⚠ no habido" in text
+    assert "Proveedor · Aviso Dos\n" in f"{text}\n"
+    assert titles[:2] == ["Aviso Dos", "⚠ Aviso Uno"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_home_search_pages_by_seven_and_list_search_keeps_its_kind(
     chat: CatalogChat, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
 ) -> None:

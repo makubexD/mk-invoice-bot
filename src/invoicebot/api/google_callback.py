@@ -18,7 +18,7 @@ MAX_VALUE_CHARS = 2048
 #: Each outcome's page: status and the one sentence it says (mock-ups 3 and 4).
 _PAGES = {
     Outcome.CONNECTED: (200, "Listo. Ya puedes cerrar esta ventana y volver al chat."),
-    Outcome.UNUSABLE: (410, "Este enlace ya no sirve. Pide otro en el chat."),
+    Outcome.UNUSABLE: (410, "Este enlace ya no sirve."),
     Outcome.BUSY: (503, "Hay muchas visitas. Vuelve a cargar la página en un momento."),
     Outcome.EXPIRED: (410, "Este enlace venció. Pide otro en el chat."),
     Outcome.DENIED: (200, "No se dio el permiso. Vuelve al chat para intentarlo otra vez."),
@@ -47,7 +47,7 @@ def google_callback_router(finish: Finish) -> APIRouter:
         # Read by hand: a validation error would answer with the value it refused.
         values = [request.query_params.get(name, "") for name in ("state", "code", "error")]
         if any(len(value) > MAX_VALUE_CHARS for value in values):
-            return _page(400, "Este enlace ya no sirve. Pide otro en el chat.")
+            return _page(400, "Este enlace ya no sirve.")
         return _page(*_PAGES[await finish(*values)])
 
     return router

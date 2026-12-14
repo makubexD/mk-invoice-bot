@@ -233,7 +233,6 @@ _DATA_TITLES = frozenset(
         "modules.catalog.screens_hidden: record.name",
         "modules.catalog.screens_history: f'{_when(ctx, version)} {_word(ctx, version.action)}'",
         "modules.catalog.screens_history: f'{_word(ctx, version.action)} {_name(version)}'",
-        "modules.catalog.screens_home: hit.title",
         "modules.catalog.screens_home: name",
         "modules.catalog.screens_home: title",
         "modules.catalog.screens_names: name",
@@ -279,15 +278,10 @@ _DATA_TITLES = frozenset(
         "modules.purchases.screens_new: c.name[:BUTTONS_LABEL_MAX_CHARS]",
         "modules.purchases.screens_new: p.name[:BUTTONS_LABEL_MAX_CHARS]",
         "modules.purchases.screens_new: request.number",
-        "modules.purchases.screens_new: s.short_name[:BUTTONS_LABEL_MAX_CHARS]",
         "modules.purchases.screens_owed: order.number",
         "modules.purchases.screens_pay: title[:BUTTONS_LABEL_MAX_CHARS]",
         "modules.purchases.screens_place: place.name[:BUTTONS_LABEL_MAX_CHARS]",
         "modules.purchases.screens_prices: product.name[:BUTTONS_LABEL_MAX_CHARS]",
-        "modules.purchases.screens_supplier: hit.title",
-        "modules.purchases.screens_supplier: party.short_name",
-        "modules.purchases.screens_supplier: s.party.short_name",
-        "modules.purchases.screens_supplier: seller.party.short_name",
         "modules.receipts.approval: name[:_ROW_TITLE_MAX]",
         "modules.receipts.listing: document_of(claim)",
         "modules.receipts.listing: document_of(claim)[:_ROW_TITLE_MAX]",
@@ -304,6 +298,14 @@ _DATA_TITLES = frozenset(
         "modules.sales.screens_pay: file['name'][:BUTTONS_LABEL_MAX_CHARS]",
         "modules.sales.screens_send: _language_title(ctx, code)",
         "modules.sales.summary: number",
+        "modules.catalog.screens_home: marked_name(hit.title, hit.sunat_estado, hit.sunat_condicion)",
+        "modules.purchases.screens_new: "
+        "catalog_api.marked_name(s.short_name, s.sunat_estado, s.sunat_condicion)[:BUTTONS_LABEL_MAX_CHARS]",
+        "modules.purchases.screens_supplier: _marked(party)",
+        "modules.purchases.screens_supplier: _marked(s.party)",
+        "modules.purchases.screens_supplier: _marked(seller.party)",
+        "modules.purchases.screens_supplier: "
+        "catalog_api.marked_name(hit.title, hit.sunat_estado, hit.sunat_condicion)",
     }
 )
 

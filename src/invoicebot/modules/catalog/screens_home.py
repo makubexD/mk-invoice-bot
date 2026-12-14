@@ -15,7 +15,7 @@ from invoicebot.modules.catalog.match import similarity
 from invoicebot.modules.catalog.normalize import normalize
 from invoicebot.modules.catalog.ruc import is_valid_ruc
 from invoicebot.modules.catalog.screens_history import home_row
-from invoicebot.modules.catalog.suppliers import flagged
+from invoicebot.modules.catalog.suppliers import FLAG, marked_name, party_mark
 from invoicebot.modules.catalog.view import back, button, clip, page_number, show
 
 # A list holds at most 10 rows (R-C22); these are what each screen's own rows leave for records.
@@ -26,7 +26,6 @@ _LIST_ROWS: Final = 6
 _SIMILAR_ROWS: Final = 7
 _SIMILAR_MIN: Final = 0.5
 _MIN_TEXT: Final = 2
-_FLAG: Final = "⚠ "
 _FOUND: Final = "found"
 
 
@@ -207,13 +206,8 @@ async def _records(ctx: CatalogContext, listed: _List, *, offset: int) -> list[t
     listed_parties = await parties.list_parties(ctx.conn, listed.kind, offset=offset, limit=_LIST_ROWS + 1)
     rows = []
     for party in listed_parties:
-        warned = (
-            party.sunat_estado is not None
-            and party.sunat_condicion is not None
-            and flagged(party.sunat_estado, party.sunat_condicion) is not None
-        )
-        mark = _FLAG if warned else ""
-        rows.append((party.id, mark + party.short_name, party.short_name))
+        row = marked_name(party.short_name, party.sunat_estado, party.sunat_condicion)
+        rows.append((party.id, row, party.short_name))
     return rows
 
 
@@ -252,7 +246,13 @@ async def _show_hits(
     ctx: CatalogContext, name: str, hits: Sequence[catalog_search.Hit], *, page: int
 ) -> None:
     shown = hits[:_HIT_ROWS]
-    rows = [button(ids.button_id(hit.kind, record=hit.id), hit.title) for hit in shown]
+    rows = [
+        button(
+            ids.button_id(hit.kind, record=hit.id),
+            marked_name(hit.title, hit.sunat_estado, hit.sunat_condicion),
+        )
+        for hit in shown
+    ]
     if len(hits) > _HIT_ROWS:
         rows.append(button(ids.button_id(name, _FOUND, page + 1), ctx.texts[texts_es.MORE]))
     listed = _LISTS.get(name, _LISTS["suppliers"])
@@ -260,13 +260,14 @@ async def _show_hits(
         button(ids.button_id(listed.new_screen), ctx.texts[listed.new_title]),
         back(ctx, ids.HOME_BUTTON),
     ]
-    lines = numbered(
-        [
-            ctx.texts[texts_es.HIT_LINES[hit.kind]].format(title=clip(hit.title), detail=hit.detail)
-            for hit in shown
-        ]
-    )
+    lines = numbered([_hit_line(ctx, hit) for hit in shown])
     await show(ctx, "CA-101", rows, lines=lines)
+
+
+def _hit_line(ctx: CatalogContext, hit: catalog_search.Hit) -> str:
+    line = ctx.texts[texts_es.HIT_LINES[hit.kind]].format(title=clip(hit.title), detail=hit.detail)
+    mark = party_mark(hit.sunat_estado, hit.sunat_condicion)
+    return line if mark is None else f"{line} {FLAG}{mark}"
 
 
 async def _show_nothing(ctx: CatalogContext, listed: _List | None, text: str) -> None:
