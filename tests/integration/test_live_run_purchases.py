@@ -15,6 +15,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     CHANNELS,
     OWNER,
     SENDER,
+    SENDER_NAME,
     CatalogChat,
     Channel,
     Replies,
@@ -40,6 +41,7 @@ pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures
 SUPPLIER = "Bebidas Alfa"
 PRODUCT = "Gaseosa 500 ml"
 ADDRESS = "ventas@example.com"
+ROWS = ["Cuenta habitual", "Horas sin respuesta", "Armado (servicio y …", "IGV", "Volver"]
 
 
 def _rules(replies: Replies) -> list[str | None]:
@@ -75,6 +77,14 @@ async def _supplier_with_history(pool: Pool, *, address: str | None = ADDRESS) -
             ('{"bank": "Banco A", "account": "001-1", "currency": "PEN"}', alfa),
         )
     return alfa
+
+
+async def _asked_by_product(chat: CatalogChat) -> CatalogChat:
+    """live-run #2: the chat, waiting for the lines of the picked product."""
+    await chat.send("/compras")
+    await chat.press("com_byproduct")
+    await _tap(chat, await chat.send("Gaseosa"), PRODUCT)
+    return chat
 
 
 async def _to_supplier(chat: CatalogChat) -> Replies:
@@ -120,6 +130,7 @@ async def _ask_and_send(paying: Paying, buyer: CatalogChat) -> None:
 
     shown = await _tap(buyer, ready, "Ver correo")
     assert shown[-1].rule_id == "CP-010"
+    assert "Pedido de precios: " in shown[-1].text
     sent = await _tap(buyer, ready, "Enviar")
     assert _rules(sent) == ["CP-011", "CP-086"]  # #6, CP-086 is the admin's
     assert await _queued(paying.pool, OWNER, "CP-086")
@@ -127,7 +138,7 @@ async def _ask_and_send(paying: Paying, buyer: CatalogChat) -> None:
     (mail,) = paying.mail.sent
     assert mail.to == (ADDRESS,)
     assert mail.subject.startswith("Pedido de precios: ")
-    assert mail.body.endswith("· Compras")
+    assert mail.body.endswith(f"{SENDER_NAME} · Compras")
 
 
 async def _reply_and_price(paying: Paying, buyer: CatalogChat) -> Replies:
@@ -139,10 +150,14 @@ async def _reply_and_price(paying: Paying, buyer: CatalogChat) -> Replies:
     await mail_tick(buyer)
     (told,) = await _queued(paying.pool, SENDER, "CP-019")  # #8
     assert [b.title for b in told.buttons] == ["Escribir precios", "No es cotización"]
+    assert (await buyer.press(told.buttons[1].id))[-1].rule_id == "CP-031"
 
     igv = await buyer.press(told.buttons[0].id)  # #9
     assert igv[-1].rule_id == "CP-015"
     price = await _tap(buyer, igv, "Sin IGV")
+    assert price[-1].rule_id == "CP-016"
+    assert (await buyer.send("otro"))[-1].rule_id == "CP-022"
+    price = await _tap(buyer, await buyer.press(told.buttons[0].id), "Sin IGV")
     assert price[-1].rule_id == "CP-016"
     validity = await buyer.send("2")
     assert validity[-1].rule_id == "CP-024"
@@ -194,7 +209,7 @@ async def test_the_walk_from_compras_to_an_accepted_order(
 
 
 async def test_the_owner_sees_the_module_and_its_settings(db_pool: Pool, tmp_path: Path) -> None:
-    """R-Q1: live-run #14, "Módulos" and "Ajustes" of Compras, and the owner's home."""
+    """R-A32: live-run #14, "Módulos" and "Ajustes" of Compras, and the owner's home."""
     owner = Paying(db_pool, tmp_path).chat("telegram", OWNER)
 
     modules = await _tap(owner, await owner.send("/admin"), "Módulos")
@@ -203,7 +218,7 @@ async def test_the_owner_sees_the_module_and_its_settings(db_pool: Pool, tmp_pat
 
     settings = await _tap(owner, await owner.send("/admin"), "Ajustes")
     shown = await _tap(owner, settings, "Compras")
-    assert {"Cuenta habitual", "Horas sin respuesta"} <= set(_titles(shown))
+    assert _titles(shown) == ROWS
 
     home = await owner.send("/compras")
     assert "Catálogo" in _titles(home)
@@ -222,12 +237,27 @@ async def test_a_supplier_with_no_mail(db_pool: Pool, tmp_path: Path, channel: C
     refused = await buyer.send("15/01")
     assert refused[-1].rule_id == "CP-012", _rules(refused)
     assert _titles(refused) == ["Escribir correo", "Precio a mano"]
+    assert (await _tap(buyer, refused, "Precio a mano"))[-1].rule_id == "CP-015"
 
     asked = await _tap(buyer, refused, "Escribir correo")
     assert asked[-1].rule_id == "CP-013"
     wrong = await buyer.send("no-es-correo")
     assert wrong[-1].rule_id == "CP-014"
     assert '"no-es-correo" no parece un correo' in wrong[-1].text
+
+
+async def test_the_other_ways_to_answer(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q51 to R-Q58: live-run #2, #3, #4 and #8, "100" alone and the "Otro" buttons."""
+    await _supplier_with_history(db_pool)
+    paying = Paying(db_pool, tmp_path)
+    buyer = paying.chat("telegram", SENDER)
+    found = await (await _asked_by_product(buyer)).send("100")
+    assert found[-1].rule_id == "CP-002"
+    assert (await _tap(buyer, found, "Otro proveedor"))[-1].rule_id == "CP-005"
+
+    usual = await (await _asked_by_product(buyer)).send("100")
+    place = await _tap(buyer, usual, SUPPLIER)
+    assert _titles(place) == ["Sede"]  # "Otra sede" only when there are more than the suggested ones
 
 
 async def test_another_area_has_no_compras(db_pool: Pool, tmp_path: Path) -> None:
@@ -283,7 +313,7 @@ async def test_cancel_a_sent_request_and_press_again(db_pool: Pool, tmp_path: Pa
 
 
 async def test_the_module_off(db_pool: Pool, tmp_path: Path) -> None:
-    """R-Q1: with ``purchases`` not enabled, ``/compras`` opens nothing of it."""
+    """R-A32: live-run, the module off: ``/compras`` opens nothing of it."""
     factories = {name: factory for name, factory in FACTORIES.items() if name != "purchases"}
     chat = CatalogChat(db_pool, tmp_path, "telegram", factories=factories, deps=sales_deps(), sender=SENDER)
     chat.erp_modules = {"sales": SALES_SECTION}

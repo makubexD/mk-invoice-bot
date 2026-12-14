@@ -13,6 +13,7 @@ Order: admin first, then the modules in the order of turn-on.md.
 The other steps of the walked sections are played by `tests/integration/test_live_run_*.py`. These need the real thing:
 
 - Catálogo, #19: the first load reads a real Drive folder (server command).
+- Compras, #6 and #10: looking at the real inbox, "Enviados" and Drive (the folders and files are asserted on fakes).
 
 ## /admin: personas, permisos, invitaciones, solicitudes
 
@@ -232,15 +233,15 @@ Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin a
 Precondition: `catalog`, `bank`, `expenses`, `sales` on and set up (turn-on steps 2-6); "Módulos" → "Compras" → "Datos", "Encender", "Confirmar" (owner, /admin); server signed the mailbox in again. Test supplier in Catálogo with a quotation e-mail that is a throwaway address of yours, and one supplier with no quotation e-mail. Roles: the buyer is a user with the area `compras` (given in "Permisos" → "Ver permisos" → person → "Dar Compras"); paying needs `gastos` as well; the owner/admin sees everything. Leave payment out of the live run (it writes a real Gastos row).
 
 1. Buyer: type `/compras`. Expect CP-001 "Hola {name}. ¿Qué hacemos?" with "Mis compras ({n})" (admin: "Compras ({n})"), "Por producto", "Por categoría", "Cotización anterior", "Por pagar ({n})", "Salir" (R-Q51); "Catálogo" shows before "Salir" only for someone with the catalog (the owner/admin).
-2. Buyer: press "Por producto"; expect CP-094 "¿Qué producto? Escribe parte del nombre."; type part of a product name, pick it; CP-095 "Productos y cantidades, uno por línea."; type `100 gaseosa 500 ml` (CP-021 "No entendí…" if the line is not read). A line with only general words, like this one, gets CP-100 `¿Cuál es "{text}"?` with product buttons: press the product.
+2. Buyer: press "Por producto"; expect CP-094 "¿Qué producto? Escribe parte del nombre."; type part of a product name, pick it; CP-095 "Productos y cantidades, uno por línea."; type `100` (that many of the picked product) or a full line such as `100 gaseosa 500 ml` (CP-021 "No entendí…" if the line is not read). A line with only general words, like this one, gets CP-100 `¿Cuál es "{text}"?` with product buttons: press the product.
 3. Expect CP-002 "Proveedor habitual: {supplier} (última compra {month})" or CP-003 "No tengo proveedor habitual…"; press the test supplier (or "Otro proveedor" and type part of its name, CP-005).
-4. Expect CP-006 "¿Dónde se carga? Sugerida…"; press the suggested place (or "Otra sede"); CP-007 "¿Fecha de entrega? (dd/mm)"; type `15/01` (type `mañana` to see CP-008 refusal first).
-5. Expect CP-009 "Listo para pedir a {supplier}…"; press "Ver correo" (CP-010: subject CP-201, body CP-202, signed CP-213), then "Enviar".
-6. Expect CP-011 "Enviado a {supplier} en un hilo nuevo, firmado por ti." The owner/admin gets CP-086 "{who} pidió cotización a {supplier}…" (R-Q56). Check **[manual]**: the mail is in the throwaway inbox and in the company mailbox Enviados; Drive: sale folder or `<number>_<supplier short>/` in the operations folder.
+4. Expect CP-006 "¿Dónde se carga? Sugerida…"; press the suggested place (or "Otra sede", shown when the supplier has more than two); CP-007 "¿Fecha de entrega? (dd/mm)"; type `15/01` (type `mañana` to see CP-008 refusal first).
+5. Expect CP-009 "Listo para pedir a {supplier}…"; press "Ver correo" (CP-010: subject CP-201, body CP-202, signed CP-213), then "Enviar" on the CP-009 message above it.
+6. Expect CP-011 "Enviado a {supplier} en un hilo nuevo, firmado por ti." The owner/admin gets CP-086 "{who} pidió cotización a {supplier}…" (R-Q56). Check the mail is in the throwaway inbox **[manual]** and in the company mailbox Enviados; Drive: sale folder or `<number>_<supplier short>/` in the operations folder.
 7. Supplier (you, from the throwaway address): reply in the same thread attaching a PDF quotation.
 8. Buyer: expect CP-019 "{supplier} respondió con un archivo." with "Escribir precios", "No es cotización" (R-Q57). Press "Escribir precios".
 9. Press "Sin IGV" or "Con IGV" (CP-015), type the unit price (CP-016; typing `otro` is the replacement path, CP-022); if CP-024 asks validity press "No dice".
-10. Expect CP-026 "{reference} · {net} sin IGV ({gross} con IGV). Precios al historial." Check **[manual]**: PDF saved as `1_Cotizacion/Proveedores/<number>_compra_<Supplier-short>_<reference>.pdf` in Drive (R-Q58); the price shows in Catálogo history.
+10. Expect CP-026 "{reference} · {net} sin IGV ({gross} con IGV). Precios al historial." Check (the real Drive: **[manual]**) PDF saved as `1_Cotizacion/Proveedores/<number>_compra_<Supplier-short>_<reference>.pdf` in Drive (R-Q58); the price shows in Catálogo history.
 11. Expect CP-033 "…¿Confirmo el pedido a {supplier} en su hilo?"; press "Confirmar pedido".
 12. Expect CP-034/CP-035 "Pedido confirmado. …Por pagar {gross} con IGV…" (CP-034 names the sale cost when it came from a sale); the second mail "Hola {contact}, está todo conforme…" (CP-204) is in the thread. The admin gets CP-037 with "Pagar" / "Más tarde": press "Más tarde".
 13. Buyer: `/compras` → "Mis compras ({n})" → the request; expect the card CP-093 with state "Aceptada" (CP-506); press "Ver hilo" (needs the mailbox read sign-in).
@@ -303,3 +304,6 @@ Spec and code disagree here; the script follows the code. Fix the spec (or the c
 - The capture spec (R-10) writes "[Corregir] [Anular]"; the labels are "✏️ Corregir" and "✖️ Anular".
 - R-A32 says a module switch is "asked again" without naming the button; the code uses "Confirmar" (AD-125).
 - R-W19 (a register-invoice button after a mail invoice is filed) has no RS- text.
+- R-C14 makes an exact name the product with no question; a name with only general words ("gaseosa 500 ml") has no
+  brand word, so the matcher never calls it exact and Compras asks CP-100 (owner: spec or code?).
+- R-Q51 lists "Catálogo" in the Compras home for everyone; the code shows it only to someone with the catalog.
