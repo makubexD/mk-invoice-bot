@@ -62,7 +62,15 @@ PRICE_UNIT_BY_CODE: Final = PURCHASE_UNIT_BY_CODE | {"KGM": "kg", "LTR": "l"}
 
 
 class LoadError(RuntimeError):
-    """The load cannot go on; its text names what to fix and holds no source data."""
+    """The load cannot go on; its text names what to fix and holds no source data.
+
+    ``category`` is the name asked for when a hidden category is the reason, for a caller that must not
+    print it.
+    """
+
+    def __init__(self, text: str, *, category: str | None = None) -> None:
+        super().__init__(text)
+        self.category = category
 
 
 @dataclass(frozen=True)
@@ -201,7 +209,8 @@ class Loader:
                 return category.id
         for category in await parties.hidden_categories(self.conn):
             if (category.group_name.casefold(), category.name.casefold()) == wanted:
-                raise LoadError(f"la categoría «{name}» está oculta: muéstrala otra vez antes de cargar")
+                text = f"la categoría «{name}» está oculta: muéstrala otra vez antes de cargar"
+                raise LoadError(text, category=name)
         group = next(
             (g for g in await parties.groups(self.conn, "catalog") if g.name.casefold() == wanted[0]), None
         )

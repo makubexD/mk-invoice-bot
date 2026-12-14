@@ -54,7 +54,6 @@ the part plans, which were not checked), against `src/`, `migrations/` and `test
 | R-C29 | Not built: no `mail_senders` setting, no match on suppliers' `quote_email`, mail is not closed by default and there is no "remitente no conocido" count. The load reads what `mail_query` returns that passes DMARC or DKIM (`catalog_load/mailbox.py`), so only a `from:` query limits senders. E-D697 still waits for the owner's yes. |
 | R-C23 | A bug left open: a Drive or Gmail listing error ends the whole load; what was already saved stays and no report is queued (`catalog_load/command.py`). Left because the bulk now comes from `catalog-import` and the loader is kept as it is (E-D691).                                                                                   |
 | R-C6  | A RUC that belongs to a vendor answers CA-006 and then shows the home: the catalog has no vendor card, the home search leaves vendors out, and nothing turns a vendor into a supplier. Owner call.                                                                                                                                       |
-| R-C28 | Only 15 of the seed's doubts are sent, and a long message is cut further (`seed.py`); a hidden category's name is printed to the terminal; duplicate and reference errors show only after the schema errors are fixed.                                                                                                                   |
 
 Fixed in the same change: typing a vendor's name on the catalog home failed (R-C4), and restoring a supplier's or
 vendor's version wrote back the legal name and address SUNAT had since filled (R-C27, E-D690).
@@ -153,3 +152,11 @@ by reading the code; decisions only where a finding touched them. `R-G35` to `R-
 
 Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
 an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).
+
+## Copy review (2026-12-14): spec and code disagree
+
+| Id                     | Gap                                                                                                                                          |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| VE-202, VE-203, VE-205 | The greeting always uses the customer's short name; the spec says the contact who wrote, else the short name.                                |
+| VE-083, VE-048         | The sentences are filled with button titles; VE-514 to VE-518, which the spec gives for them, are not used.                                  |
+| VE-513, CP-520         | A bounced mail always gives "el servidor … lo rechazó" (VE-512 and CP-519 go unused) as the reason, also for an address that does not exist. |

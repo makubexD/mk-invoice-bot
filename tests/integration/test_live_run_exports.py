@@ -171,7 +171,7 @@ async def _guide_data(chat: CatalogChat, op: int) -> Sent:
         [message] = asked
         questions.append(message.rule_id)
         answer = _GUIDE_QUESTIONS[message.rule_id]
-        asked = await chat.send(answer or _GUIDE_FACTS[message.text.split("Falta: ")[1].rstrip(".")])
+        asked = await chat.send(answer or _GUIDE_FACTS[message.text.split("Falta: ")[1].split(".")[0]])
     assert {"EM-021", "EM-022", "EM-023"} <= set(questions)
     data = _one(asked, "EM-024")
     assert "Contenedor: ABCU1234567" in data.text

@@ -21,10 +21,10 @@ _PAGES = {
     Outcome.UNUSABLE: (410, "Este enlace ya no sirve."),
     Outcome.BUSY: (503, "Hay muchas visitas. Vuelve a cargar la página en un momento."),
     Outcome.EXPIRED: (410, "Este enlace venció. Pide otro en el chat."),
-    Outcome.DENIED: (200, "No se dio el permiso."),
-    Outcome.WRONG_ACCOUNT: (403, "Esa cuenta no es la esperada."),
-    Outcome.NO_GRANT: (403, "Google no entregó el permiso."),
-    Outcome.FAILED: (502, "No pude completar esto."),
+    Outcome.DENIED: (200, "No se dio el permiso. Vuelve al chat para intentarlo otra vez."),
+    Outcome.WRONG_ACCOUNT: (403, "Esa cuenta no es la esperada. Vuelve al chat para intentarlo otra vez."),
+    Outcome.NO_GRANT: (403, "Google no entregó el permiso. Vuelve al chat para intentarlo otra vez."),
+    Outcome.FAILED: (502, "No pude completar esto. Vuelve al chat para intentarlo otra vez."),
 }
 #: Nothing may keep the page or pass its address on: the address carries the code.
 _HEADERS = {
