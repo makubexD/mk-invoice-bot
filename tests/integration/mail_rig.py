@@ -60,9 +60,11 @@ class FakeMail:
         self._raise("attachments")
         return self.files.get(message_id, ())
 
-    def add(self, thread_id: str, *labels: str, **fields: Any) -> ReadMail:
+    def add(self, thread_id: str, *labels: str, received: datetime | None = None, **fields: Any) -> ReadMail:
         message_id = f"m{next(_ids)}"
-        mail = ReadMail(message_id, thread_id, frozenset(labels or ("INBOX",)), datetime.now(UTC), **fields)
+        mail = ReadMail(
+            message_id, thread_id, frozenset(labels or ("INBOX",)), received or datetime.now(UTC), **fields
+        )
         self.messages[message_id] = mail
         self.history.append(message_id)
         return mail
