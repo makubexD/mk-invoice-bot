@@ -604,7 +604,8 @@ config keeps running and the admins get BR-O05 (D155):
 ```
 
 The candidate is validated with `scripts/check_config.py` inside the currently
-deployed image (read-only mount). If it is invalid the script exits 1 and leaves
+deployed image (read-only mount), beside
+copies of `CONFIG_DIR`'s `stores/`, `portals/` and `sunat_sol.yaml`; no secret is copied. If it is invalid the script exits 1 and leaves
 `CONFIG_DIR/config.yaml` untouched. If it is valid, the file is copied into place
 atomically (temp file + `mv`) and the running app container gets `SIGHUP`; the
 script exits 0.

@@ -151,21 +151,39 @@ an invoice declined with "Ninguno" was filed by itself later, once it was the on
 Also fixed: an account switched on in /admin gets its statement password (R-A27, E-D302). R-G33 now says the month
 must have ended, as the code does; the BA-007 text stays.
 
+## specs/03-design.md (checked 2026-12-14)
+
+Covered: sections 1 to 16 against `src/`, `migrations/`, `deploy/` and `.github/`; no test or deploy script of the live
+host was run. Checked by name only: the table and column list. Sampled only: the Drive, Sheets, Excel and OneDrive sink
+behavior, OCR crop details and regexes, per-adapter secret scoping, the gap and GitHub flows, the golden set and memory
+profile, and the laptop agent's checks. Stale statements were corrected in the design.
+
+| Id     | Gap                                                                                                                                                                                                                                                                                                                                                       |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §15    | A live deploy ships no `stores/`, `portals/` or `sunat_sol.yaml`: the bot reads them beside the live `config.yaml` and nothing copies them there, so a merged change never reaches it. The live `portals/pebsa.yaml` already lacks D228's `captcha.life_s`. Owner call: copy them on each deploy (overwrites edits made on the host), or keep it by hand. |
+| §4     | [Corregir] and the field buttons answer BR-S02 while a captcha is pending, though the summary with those buttons is already sent (`states.EDITABLE`, D97, leaves `WAITING_CAPTCHA` out; D209 came later). The design says any state before `DELIVERING`. Owner call.                                                                                      |
+| §8     | BR-S01 counts every job not parked, retries due hours later included, so a person with 10 invoices each holding two scheduled retries is told "Estoy procesando 20 comprobantes" while the worker is idle. Owner call: what to count.                                                                                                                     |
+| §5     | `llm_fallback.flows.<flow>: true` and `adapter: python:...` are accepted by the config and do nothing.                                                                                                                                                                                                                                                    |
+| §4     | An invoice that failed to read is not closed when the person sends a better photo, so it stays in `/pendientes`.                                                                                                                                                                                                                                          |
+| §9     | No 10 s spacing between requests to one portal and no User-Agent setting; queued fetches run back to back. Owner call: build it or drop the sentence.                                                                                                                                                                                                     |
+| R-7.9  | Microsoft sign-in has the device code only, not the auth-code + PKCE fallback; the work tenant is out of scope (D91). Owner call: amend the requirement.                                                                                                                                                                                                  |
+| R-10.2 | A learned portal is used before the owner approves it (D219, R-11.13); R-10.2 still says only after approval. Owner call: amend R-10.2.                                                                                                                                                                                                                   |
+
 ## Observability (checked 2026-12-14)
 
 Covered: worker, jobs, outbox, sweeps, self-check, daily tasks, supervisor, `/health`, config reload, webhook watch and
 every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and reset had only a log-call grep.
 
-| Where          | Gap                                                                                  |
-| -------------- | ------------------------------------------------------------------------------------ |
-| BR-O01         | A dead outbox row alerts nobody; it is a log line only.                              |
-| BR-O07         | A job has no timeout of its own; a hung one shows only as overdue jobs.              |
-| Google sign-in | Days of inconclusive token checks alert nobody.                                      |
-| Microsoft      | No daily token check, unlike Google's.                                               |
-| After commit   | A lost after-commit job alerts nobody.                                               |
-| Modules        | A module that failed to start is shown in /admin but not sent to the admins.         |
-| Webhook watch  | Its script sends no notice from its `EXIT` trap when it dies.                        |
-| Laptop sweep   | A receipt that fails on every sweep is a log line only.                              |
+| Where          | Gap                                                                          |
+| -------------- | ---------------------------------------------------------------------------- |
+| BR-O01         | A dead outbox row alerts nobody; it is a log line only.                      |
+| BR-O07         | A job has no timeout of its own; a hung one shows only as overdue jobs.      |
+| Google sign-in | Days of inconclusive token checks alert nobody.                              |
+| Microsoft      | No daily token check, unlike Google's.                                       |
+| After commit   | A lost after-commit job alerts nobody.                                       |
+| Modules        | A module that failed to start is shown in /admin but not sent to the admins. |
+| Webhook watch  | Its script sends no notice from its `EXIT` trap when it dies.                |
+| Laptop sweep   | A receipt that fails on every sweep is a log line only.                      |
 
 ## Copy review (2026-12-14): spec and code disagree
 
