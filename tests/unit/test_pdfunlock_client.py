@@ -221,7 +221,7 @@ async def test_build_unlocker_reads_the_named_secrets_and_logs_a_missing_one(
 
 
 async def test_build_unlocker_reads_only_the_names_of_each_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    """E-D279: an account off at start is read once a call names it, and no other one is."""
+    """E-D302: an account off at start is read once a call names it, and no other one is."""
     fake = _use(monkeypatch, {"state": "plain", "text": ""})
     store = SecretStore({"bank_ba_pen": PASSWORD, "bank_bb_usd": "other"})
     unlocker = _build(store, _section(active=False))

@@ -298,7 +298,7 @@ async def _off_bank(pool: Pool, tmp_path: Path) -> _Bank:
 
 
 async def test_account_switched_on_in_admin_gets_its_password(db_pool: Pool, tmp_path: Path) -> None:
-    """R-A27, E-D279: "Activar" reaches the next statement's passwords, and "Desactivar" takes it out."""
+    """R-A27, E-D302: "Activar" reaches the next statement's passwords, and "Desactivar" takes it out."""
     bank = await _off_bank(db_pool, tmp_path)
     await bank.open()
     await bank.send(_usd())
@@ -314,7 +314,7 @@ async def test_account_switched_on_in_admin_gets_its_password(db_pool: Pool, tmp
 
 
 async def test_account_switched_on_keeps_its_password_after_a_restart(db_pool: Pool, tmp_path: Path) -> None:
-    """R-A27, E-D279: the stored "Activar" counts at start, though the file says the account is off."""
+    """R-A27, E-D302: the stored "Activar" counts at start, though the file says the account is off."""
     bank = await _off_bank(db_pool, tmp_path)
     async with db_pool.connection() as conn:
         await setting_store.save_setting(conn, ACTIVATED)

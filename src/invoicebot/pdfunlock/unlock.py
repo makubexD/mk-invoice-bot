@@ -109,7 +109,7 @@ def build_unlocker(
     """Return an unlocker that may read the password of any account of ``bank_section``.
 
     Which of them it reads is chosen at each ``unlock``, so an account switched on later is covered
-    (E-D279). A secret the store lacks is skipped and logged by name, never by value.
+    (E-D302). A secret the store lacks is skipped and logged by name, never by value.
     """
     declared = {
         account["password_secret"]
