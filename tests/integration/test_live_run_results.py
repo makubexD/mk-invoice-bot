@@ -135,6 +135,7 @@ async def _costs_and_gastos(pool: Pool, chat: CatalogChat) -> Replies:
     listed = await chat.press(_button(await chat.send("/resultados"), "Otros embarques"))
     card = await chat.press(_button(listed, "014"))
     bare = await chat.press(_button(card, "Ver costos"))
+    assert "· pedido ·" in _text(bare, "RS-004")
     assert (await chat.press(_button(bare, "Quitar gasto"))).texts_with("RS-015")
     return again
 
@@ -159,6 +160,7 @@ async def _list_and_month(pool: Pool, chat: CatalogChat, costs: Replies) -> None
         usd = results_db.Paid(category="Pallets", currency="USD")
         await results_db.gasto(conn, 12, "20", paid=usd)
     assert (await chat.press(_button(listed, "Mes"))).texts_with("RS-020")
+    # "Mes" follows the database clock; the seeded rows are pinned to December 2026
     month = await chat.press("res_month_202612")
     text = _text(month, "RS-020")
     assert "Embarques cargados: 1 (RK-2026-013)" in text
@@ -168,8 +170,9 @@ async def _list_and_month(pool: Pool, chat: CatalogChat, costs: Replies) -> None
     assert "IGV por recuperar de estos embarques: S/ 7,920.00" in text
     assert "Sin resultado, fuera de los totales: RK-2026-016" in text
     assert "En otra moneda, no restados: Pallets USD 20.00" in text
-    assert "Por cobrar:" in text
-    assert "Por pagar:" in text
+    assert "Por cobrar: USD 17,220.00" in text
+    assert "Por pagar: S/ 53,100.00" in text
+    assert "Gastos sin factura: 1" in text
 
     # live-run #11: RS-021 and back; "Mes anterior" and "Embarques" from the month card
     loose = await chat.press(_button(month, "Gastos sin embarque"))
@@ -205,8 +208,8 @@ async def test_a_person_without_the_area_sees_no_result(db_pool: Pool, tmp_path:
     await rs001(db_pool)
     chat = chat_for(db_pool, tmp_path, CHANNELS[0], sender=SENDER)
 
-    for replies in (await chat.send("/resultados"), await chat.press("res_month_0")):
-        assert not [sent for sent in replies if "RK-2026-013" in sent.text]
+    for replies in (await chat.send("/resultados"), await chat.press("res_month_202612")):
+        assert not [sent for sent in replies if (sent.rule_id or "").startswith("RS-")]
 
 
 async def test_with_the_module_off_nothing_answers(db_pool: Pool, tmp_path: Path) -> None:
@@ -220,12 +223,15 @@ async def test_with_the_module_off_nothing_answers(db_pool: Pool, tmp_path: Path
 
 async def test_gastos_asks_the_container_by_number_alone(db_pool: Pool, tmp_path: Path) -> None:
     """R-W6: live-run #12, a person with Gastos only sees numbers and "De ninguno", never amounts."""
-    chat = gastos_chat(db_pool, tmp_path, CHANNELS[0], sender=DB_CHATTER)
+    await rs001(db_pool)
+    async with db_pool.connection() as conn:
+        await results_db.sale(conn, "RK-2026-014", "12000")
+    chat = gastos_chat(db_pool, tmp_path, CHANNELS[0], sender=DB_CHATTER, boxes=None)
     await chat.ready()
 
     asked = await _register(db_pool, chat, "Transporte")
 
     [question] = [sent for sent in asked if any(b.title == "De ninguno" for b in sent.buttons)]
-    assert [b.title for b in question.buttons] == ["COT-2026-014", "COT-2026-013", "De ninguno"]
+    assert [b.title for b in question.buttons] == ["RK-2026-014", "RK-2026-013", "De ninguno"]
     assert "S/" not in question.text
     assert "USD" not in question.text

@@ -31,6 +31,7 @@ from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.expenses import expenses, module
 from invoicebot.modules.expenses.records import NewExpense
+from invoicebot.modules.sales import api as sales_api
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -74,17 +75,17 @@ def _chat(
     tmp_path: Path,
     channel: Channel,
     *,
-    boxes: Sequence[tuple[int, str]] = BOXES,
+    boxes: Sequence[tuple[int, str]] | None = BOXES,  # None: the real sales containers
     results_on: bool = True,
     sender: str = OWNER,
 ) -> CatalogChat:
     async def listed(conn: AsyncConnection[Any]) -> Sequence[tuple[int, str]]:
-        return boxes
+        return boxes or []
 
     factories: dict[str, ModuleFactory] = {
         "admin": AVAILABLE["admin"],
         "catalog": AVAILABLE["catalog"],
-        "expenses": partial(module.build, containers=listed),
+        "expenses": partial(module.build, containers=sales_api.containers if boxes is None else listed),
         "sales": _stub("sales", "vx_"),
     }
     if results_on:
