@@ -12,7 +12,9 @@ import pytest_asyncio
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     OWNER,
+    OWNER_NAME,
     CatalogChat,
+    Channel,
     clean_catalog_chat,
 )
 from integration.expenses_fakes import FakeFolders, FakeSheet
@@ -50,7 +52,7 @@ class Desk:
         self.chat: CatalogChat
         self.quote_id = 0
 
-    async def open(self, tmp_path: Path, emails: list[str]) -> None:
+    async def open(self, tmp_path: Path, emails: list[str], channel: Channel = "telegram") -> None:
         category = await add_category(self.pool)
         await add_product(self.pool, "Agua Ejemplo 1 L", category)
         await self.sql(
@@ -59,7 +61,7 @@ class Desk:
             emails,
         )
         deps = sales_deps(self.folders, self.sheet, self.mail)
-        self.chat = sales_chat(self.pool, tmp_path, "telegram", deps=deps)
+        self.chat = sales_chat(self.pool, tmp_path, channel, deps=deps)
         await self.chat.send("/ventas")
         await self.chat.press("ven_new")
         replies = await self.chat.send("uno")
@@ -121,6 +123,21 @@ async def test_send_into_the_customers_thread_names_it(desk: Desk) -> None:
     assert _ids(replies) == ["VE-037"]
     assert "Pedido de agua" in replies[0].text
     assert desk.mail.sent[0].thread_id == "t-customer"
+
+
+async def test_the_sale_mail_is_signed_and_says_which_version(desk: Desk) -> None:
+    """R-Q33: VE-202 the first time, VE-203 for a new version; VE-204 is the sender's name."""
+    await desk.press()
+    await desk.press("newver")
+    await desk.press()
+
+    first, second = (mail.body for mail in desk.mail.sent)
+    assert first.startswith("Estimado(a) Cliente Uno SL: adjuntamos nuestra cotización COT-")
+    assert "la versión 2 de nuestra cotización COT-" in second
+    for body in (first, second):
+        assert "Condiciones de pago: " in body
+        assert "Válida hasta el " in body
+        assert body.endswith(f"\n\n{OWNER_NAME}")
 
 
 async def test_send_twice_sends_one_mail(desk: Desk) -> None:

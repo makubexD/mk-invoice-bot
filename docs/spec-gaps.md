@@ -126,10 +126,7 @@ sections, and the 532 texts of section 5 (compared character for character with 
 | R-Q31 | A line added by hand in the file is matched only against the version's earlier line texts (`modules/sales/proforma.py`), not the catalog, so a known product typed there has no product and no cost until settled through "Editar".                                                                          |
 | R-Q23 | "Es este" writes the folder and file but no Gmail draft (`screens_new.py` calls `drive.write_file`); the draft appears with the next write, and "Enviar" makes one anyway (E-D358 ties it to the first write).                                                                                               |
 | R-Q4  | `merma` goes to "the admin"; `kernel/notices.py` skips the person who acted, so an admin who registers a merma gets no CP-088. The spec excludes the actor only for other notice types.                                                                                                                      |
-| R-Q48 | The row description omits VE-521 for a sent quotation that has any payment (`screens_card.py`).                                                                                                                                                                                                              |
 | R-Q57 | CP-020 offers "Escribir precios" on an open request only; after an order it is left out (`purchases/mail_events.py`), though E-D385 takes later prices there. Spec and code need to agree.                                                                                                                   |
-| R-Q19 | The "Enviar" press, customer replies, mail requests and bounces are tested on Telegram only, not on both channels.                                                                                                                                                                                           |
-| R-Q33 | No test asserts the sale mail's body (VE-202, VE-203) or the signature with the sender's name (VE-204).                                                                                                                                                                                                      |
 
 Fixed in the same change: the request card offers "Confirmar pedido" (R-Q74), so a request whose rival never answered
 can be ordered; the quotation card offers "Enviar" and "Ver hilo" (R-Q48); "Otra cosa", a lapsed reply's "Nueva
@@ -141,13 +138,12 @@ E-D355, E-D363, E-D370 and E-D382.
 Covered: requirements `R-G1` to `R-G34` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
 by reading the code; decisions only where a finding touched them. `R-G35` to `R-G40` were not checked.
 
-| Where | Gap |
-| ----- | --- |
-| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller. |
-| R-G5, E-D046 | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)? |
+| Where         | Gap                                                                                                                                                                                                                                                                           |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller.                                                                                                                                                            |
+| R-G5, E-D046  | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)?                                                                                                                |
 | R-A27, E-D037 | A bank account off in `erp.yaml` and turned on with "Activar" gets no statement password, also after a restart: `erp_seams.with_bank` builds the unlocker once, from the file. Owner: read every account's password (changes E-D037), or rebuild it from the stored settings? |
-| R-G33 | The spec accepts any single calendar month; `bank/intake.py` also refuses a month that has not ended, with BA-007, whose text does not say so. |
+| R-G33         | The spec accepts any single calendar month; `bank/intake.py` also refuses a month that has not ended, with BA-007, whose text does not say so.                                                                                                                                |
 
 Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
 an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).
-
