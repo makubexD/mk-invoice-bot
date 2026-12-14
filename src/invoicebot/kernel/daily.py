@@ -26,6 +26,7 @@ from invoicebot.kernel.registry import (
     TaskContext,
 )
 from invoicebot.kernel.texts import LiveTexts
+from invoicebot.logging import error_where
 from invoicebot.ops.daily import DailyTask, StuckHook
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -226,10 +227,18 @@ async def repeat(
         except TimeoutError as err:
             failures += 1
             what = "timed out" if deadline.expired() else f"failed: {type(err).__name__}"
-            logger.error("periodic task %s %s (%d in a row)", name, what, failures)
+            logger.error(
+                "periodic task %s %s (%d in a row)", name, what, failures, extra={"where": error_where(err)}
+            )
         except Exception as err:  # the job runner's boundary: one failure must not end the loop
             failures += 1
-            logger.error("periodic task %s failed: %s (%d in a row)", name, type(err).__name__, failures)
+            logger.error(
+                "periodic task %s failed: %s (%d in a row)",
+                name,
+                type(err).__name__,
+                failures,
+                extra={"where": error_where(err)},
+            )
         else:
             if failures:
                 logger.info("periodic task %s works again after %d failures", name, failures)

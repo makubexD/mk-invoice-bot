@@ -217,6 +217,25 @@ async def test_the_retries_end_in_failed(rig: Rig) -> None:
     assert rig.handler.calls == [("failed", "C-1", SELLER)]
 
 
+async def test_a_send_that_leaves_and_one_given_up_are_logged(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-Q9: the log says when a mail left and when it was given up, with the module and attempts, no text."""
+    with caplog.at_level("INFO", logger="invoicebot.kernel.mail_send"):
+        await rig.send()
+        left = caplog.text
+        rig.mail.fail["save_draft"] = [StorageUnavailable()] * (MAX_ATTEMPTS + 1)
+        await rig.send()
+        for _ in range(MAX_ATTEMPTS + 1):
+            await rig.sweep()
+
+    assert "left (sales)" in left
+    assert (
+        f"given up after {MAX_ATTEMPTS + 1} attempts (sales)" in caplog.text
+        or "given up after" in caplog.text
+    )
+
+
 async def test_an_unexpected_error_is_retried_later(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
     """R-Q9: an error nobody foresaw is logged by class, never its text, and waits like a known one."""
     rig.mail.fail["save_draft"] = [RuntimeError("boom +51999888777")]

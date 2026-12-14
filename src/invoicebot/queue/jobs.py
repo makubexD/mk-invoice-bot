@@ -308,6 +308,15 @@ async def fail(conn: AsyncConnection[Any], job: Job, error: str, *, on_dead: OnD
         row = await cur.fetchone()
         if row is None:
             return False
+        logger.warning(
+            "job %d (%s) failed, attempt %d of %d, %s",
+            job.id,
+            job.step,
+            new_attempts,
+            MAX_ATTEMPTS,
+            "parked" if dead else f"retry in {backoff_minutes(new_attempts)} min",
+            extra={"invoice_id": int(row[0])},
+        )
         if dead:
             invoice_id = int(row[0])
             await _fail_invoice(conn, invoice_id, error)

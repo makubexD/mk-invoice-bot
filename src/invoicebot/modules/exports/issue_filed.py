@@ -5,6 +5,7 @@ The answer is already stored in the attempt, so a Drive outage retries this fili
 
 from __future__ import annotations
 
+import logging
 from decimal import Decimal
 
 from invoicebot.kernel.registry import TaskContext
@@ -16,6 +17,8 @@ from invoicebot.modules.exports.screens import Seams
 from invoicebot.modules.exports.screens_files import KINDS
 from invoicebot.modules.sales import api as sales_api
 from invoicebot.sunat.issue_port import CreditNote, Invoice
+
+logger = logging.getLogger(__name__)
 
 #: What a file of the test environment carries in its name (R-E47).
 TEST_MARK = "_PRUEBA"
@@ -84,7 +87,8 @@ async def file_one(task: TaskContext, seams: Seams) -> bool:
                     sale, "" if customer is None else customer.short_name, issue.kind, word, ext, mime
                 )
                 saved[ext] = await drive.save(seams.folders, seams.operations_folder_id, filing, bytes(data))
-        except StorageUnavailable:
+        except StorageUnavailable as err:
+            logger.warning("exports issue %s: accepted but not filed: %s", issue.id, type(err).__name__)
             return False
         if not test:
             await _record(conn, by, operation, issue, saved["pdf"] if "pdf" in saved else saved["xml"])
