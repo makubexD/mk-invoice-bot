@@ -28,7 +28,9 @@ _COLUMNS: Final = {
     ],
     "catalog_categories": ["group_id", "name", "hidden_at"],
 }
-#: What SUNAT said is a fact about today, not an edit: a restore leaves it as it is.
+#: What SUNAT said is a fact about today, not an edit: a restore leaves it as it is. A customer's
+#: legal name and address are typed; a supplier's or vendor's are SUNAT's.
+_FROM_SUNAT: Final = frozenset({"legal_name", "address"})
 #: The bank account is restored only for a person who holds the bank right (R-C18).
 _BANK: Final = "bank"
 PARTY_KINDS: Final = frozenset({"supplier", "customer", "vendor"})
@@ -55,7 +57,7 @@ async def restore_version(
             conn, "catalog_categories", version.record_id, state, _COLUMNS["catalog_categories"]
         )
     elif version.kind in PARTY_KINDS:
-        await _restore_party(conn, version.record_id, state, now, with_bank=with_bank)
+        await _restore_party(conn, version, now, with_bank=with_bank)
     else:
         raise ValueError(f"no versions of kind {version.kind!r}")
     detail = {"version": version.id}
@@ -94,9 +96,10 @@ async def _product_columns(
 
 
 async def _restore_party(
-    conn: AsyncConnection[Any], party_id: int, state: Mapping[str, Any], now: datetime, *, with_bank: bool
+    conn: AsyncConnection[Any], version: history.Version, now: datetime, *, with_bank: bool
 ) -> None:
-    columns = _COLUMNS["catalog_parties"]
+    party_id, state = version.record_id, version.after
+    columns = [c for c in _COLUMNS["catalog_parties"] if version.kind == "customer" or c not in _FROM_SUNAT]
     await _restore_row(conn, "catalog_parties", party_id, state, [*columns, _BANK] if with_bank else columns)
     await _restore_children(conn, "catalog_contacts", _CONTACT_COLUMNS, party_id, state["contacts"], now)
     await _restore_children(conn, "catalog_branches", _BRANCH_COLUMNS, party_id, state["branches"], now)

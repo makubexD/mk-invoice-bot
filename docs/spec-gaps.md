@@ -41,3 +41,22 @@ No product gap beyond the spec's own "Known gaps".
 
 Fixed in the same change: "Ignorar remitente" left on the list a mail whose filing never ended, including the mail the admin ignored from
 (R-I9, E-D649). A test now checks R-I4 for arrival and ignoring (keeping and ignoring a mail sends, drafts and changes nothing).
+
+## specs/erp/mvp2a (checked 2026-12-14)
+
+Covered: requirements `R-C1` to `R-C24` and `R-C27` to `R-C29`, the tables of section 3, the decisions of section 5 and
+the 165 `CA-` texts of section 4 (all equal to the code's, compared by script; the code holds further `CA-` texts from
+the part plans, which were not checked), against `src/`, `migrations/` and `tests/`, by reading the code. `R-C9` to
+`R-C12`, `R-C22` and part of the decisions were only sampled.
+
+| Id     | Gap                                                                                                                                                                                                                   |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-C29  | Not built: there is no `mail_senders` setting or sender match, so the load reads every mail that passes DMARC or DKIM (`catalog_load/mailbox.py`). E-D692 still waits for the owner's yes.                            |
+| E-D692 | The same id names another decision in `specs/erp/mvp2b/spec.md`. One needs a new id.                                                                                                                                  |
+| R-C23  | A bug left open: a Drive or Gmail listing error ends the whole load, with no report (`catalog_load/command.py`). Left because the bulk now comes from `catalog-import` and the loader is kept as it is (E-D691).       |
+| R-C6   | A RUC that belongs to a vendor answers CA-006 and then shows the home: the catalog has no vendor card, the home search leaves vendors out, and nothing turns a vendor into a supplier. Owner call.                    |
+| R-C7   | Search results show no "⚠ {condición}"; the lists and cards do.                                                                                                                                                      |
+| R-C28  | Only 15 of the seed's doubts are sent, and a long message is cut further (`seed.py`); a hidden category's name is printed to the terminal; duplicate and reference errors show only after the schema errors are fixed. |
+
+Fixed in the same change: typing a vendor's name on the catalog home failed (R-C4), and restoring a supplier's or
+vendor's version wrote back the legal name and address SUNAT had since filled (R-C27, E-D690).

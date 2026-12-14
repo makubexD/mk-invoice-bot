@@ -20,6 +20,8 @@ from invoicebot.modules.catalog.view import back, button, clip, page_number, sho
 
 # A list holds at most 10 rows (R-C22); these are what each screen's own rows leave for records.
 _HIT_ROWS: Final = 7
+# A vendor is Gastos' record (E-D048): the catalog has no card or result line for one.
+_HOME_KINDS: Final = tuple(kind for kind in get_args(catalog_search.HitKind) if kind != "vendor")
 _LIST_ROWS: Final = 6
 _SIMILAR_ROWS: Final = 7
 _SIMILAR_MIN: Final = 0.5
@@ -232,7 +234,7 @@ async def _search(
         await ctx.reply("CA-104")
         return
     listed = _LISTS.get(name)
-    kinds = get_args(catalog_search.HitKind) if listed is None else (listed.kind,)
+    kinds = _HOME_KINDS if listed is None else (listed.kind,)
     hits = await catalog_search.search(
         ctx.conn, text, kinds=kinds, offset=page * _HIT_ROWS, limit=_HIT_ROWS + 1
     )
