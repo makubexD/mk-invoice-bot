@@ -16,7 +16,6 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from decimal import Decimal
 from types import MappingProxyType
 from typing import Any
 
@@ -29,6 +28,7 @@ from invoicebot.extract.fields import (
     RUC_DOCUMENT_TYPE,
     Field,
     Reading,
+    finite_decimal,
 )
 from invoicebot.extract.validate import (
     DNI_LENGTH,
@@ -396,7 +396,8 @@ def _unchanged(reading: Reading | None, fields: Mapping[str, str]) -> bool:
 def _same_value(name: str, stored: str, typed: str) -> bool:
     """Compare two field values, amounts as numbers so ``45.5`` is ``45.50`` (BR-E09)."""
     if name == "total":
-        return Decimal(stored) == Decimal(typed)
+        amount = finite_decimal(stored)
+        return amount is not None and amount == finite_decimal(typed)
     return stored == typed
 
 
@@ -422,6 +423,9 @@ def _edited_reading(reading: Reading | None, edits: Mapping[str, str]) -> Readin
     """
     base = Reading(fields={}, document_url=None) if reading is None else reading
     user_fields = {name: Field(value, "user", FULL_CONFIDENCE) for name, value in edits.items()}
+    total = base.fields.get("total")
+    if "total" in edits and total is not None and _same_value("total", total.value, edits["total"]):
+        user_fields["total"] = Field(total.value, "user", FULL_CONFIDENCE)
     if "num_doc_adq" in edits:
         user_fields["tipo_doc_adq"] = _buyer_type(base, edits["num_doc_adq"])
     return replace(base, fields={**base.fields, **user_fields})

@@ -35,7 +35,14 @@ from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.routing.router import CompiledRule
 from invoicebot.rules.messages_es import SUMMARY_MOVING, SUMMARY_MOVING_QUIET
 from invoicebot.store.flow_b import load_flow_data, merge_flow_data
-from invoicebot.store.invoices import FileRecord, add_file, create_invoice, save_reading, set_state
+from invoicebot.store.invoices import (
+    FileRecord,
+    add_file,
+    create_invoice,
+    load_reading,
+    save_reading,
+    set_state,
+)
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -1794,3 +1801,6 @@ async def test_the_same_total_typed_with_fewer_decimals_confirms_it(
     async with db_pool.connection() as conn:
         assert (await _invoice(conn, invoice_id))[0] == "FETCHING_DOCS"
         assert len(await _texts(conn, profile_id, "BR-E09_ok")) == 1
+        stored = await load_reading(conn, invoice_id)
+        assert stored is not None
+        assert stored.value("total") == "45.50"

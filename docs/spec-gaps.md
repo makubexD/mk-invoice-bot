@@ -191,6 +191,7 @@ post-MVP (D57).
 | BR-S03           | A resend that fails for good on a `BATCHED` invoice moves it to `FAILED`, though it is already filed (read from code, not reproduced).                                                                                                                        |
 | BR-O05           | The alert is limited to one an hour, so a second bad reload with another reason is silent.                                                                                                                                                                    |
 | BR-D04, BR-S05   | Only the message exists: `/enviar` and the write tools are post-MVP.                                                                                                                                                                                          |
+| BR-F17, D206     | After [Sí] on BR-V02/V06 no progress note is queued, so a slow first fetch is silent until it ends.                                                                                                                                                           |
 
 Fixed in the same change: GitHub gets an issuer name only from the padrón (R-11.12); an edit after [Confirmar] asks
 again (BR-E03, D126); `/revisar` on an `if_doubtful` flow holds the mail (BR-D22); a comprobante accepted after
