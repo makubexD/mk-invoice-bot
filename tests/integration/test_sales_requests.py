@@ -117,6 +117,9 @@ async def test_not_a_request_creates_nothing_however_often_pressed(watched: Watc
         assert [r.rule_id for r in replies] == ["VE-017"]
 
     assert await _quotes(desk) == before
+    async with desk.pool.connection() as conn:
+        audited = await conn.execute("SELECT count(*) FROM k_audit WHERE action = 'dismiss'")
+        assert await audited.fetchone() == (1,)  # R-Q20: once, however often pressed
 
 
 async def test_see_mail_links_the_thread(watched: Watched) -> None:
