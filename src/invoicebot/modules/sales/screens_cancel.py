@@ -16,8 +16,8 @@ from invoicebot.modules.sales.screens_card import customer_name, visible_quote
 
 NOTE: Final = "cancel_note"
 _NOTE_MAX: Final = 500
-#: What a money button keeps as the note, by the word it carries.
-_MONEY: Final = {"back": "VE-169", "favor": "VE-163"}
+#: By the word a money button carries: its title and the note it keeps.
+_MONEY: Final = {"back": ("VE-169", "VE-514"), "favor": ("VE-163", "VE-515")}
 _OTHER: Final = "other"
 #: A list shows this many purchases beside "Dejarlas"; one of them gives way to "Más" (R-Q19).
 _PURCHASE_ROWS: Final = 9
@@ -68,7 +68,7 @@ async def _ask(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
 
 
 async def _ask_money(ctx: ModuleContext, quote: records.Quote, paid: Decimal) -> None:
-    choices = [(word, ctx.texts[text_id]) for word, text_id in _MONEY.items()]
+    choices = [(word, ctx.texts[title]) for word, (title, _) in _MONEY.items()]
     choices.append((_OTHER, ctx.texts["VE-170"]))
     await ctx.reply(
         "VE-082",
@@ -101,7 +101,7 @@ async def _money(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
             await _ask_note(ctx, quote)
         return
     if word in _MONEY:
-        await _keep(ctx, seams, msg, quote_arg, ctx.texts[_MONEY[word]])
+        await _keep(ctx, seams, msg, quote_arg, ctx.texts[_MONEY[word][1]])
 
 
 async def _ask_note(ctx: ModuleContext, quote: records.Quote) -> None:

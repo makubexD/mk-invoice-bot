@@ -93,7 +93,7 @@ VERDICT = (
 )
 
 
-def report(sender: str, action: str, *verdicts: str) -> str:
+def report(sender: str, action: str, *verdicts: str, status: str = "") -> str:
     stamped = "".join(f"Authentication-Results: {v}\n" for v in verdicts or (VERDICT,))
     return (
         stamped + f"From: Mail Delivery Subsystem <{sender}>\n"
@@ -102,7 +102,7 @@ def report(sender: str, action: str, *verdicts: str) -> str:
         "--b\nContent-Type: text/plain\n\nNo llego.\n"
         "--b\nContent-Type: message/delivery-status\n\n"
         "Reporting-MTA: dns; example.com\n\n"
-        f"Final-Recipient: rfc822; nobody@example.invalid\nAction: {action}\n\n"
+        f"Final-Recipient: rfc822; nobody@example.invalid\nAction: {action}\nStatus: {status}\n\n"
         "--b--\n"
     )
 
@@ -475,6 +475,30 @@ async def test_a_report_names_only_the_addresses_that_failed(
 
     assert read is not None
     assert read.failed_to == ("nobody@example.invalid",)
+
+
+@pytest.mark.parametrize(
+    ("status", "unknown"),
+    [
+        ("5.1.1", True),
+        ("5.1.2 (bad destination system)", True),
+        ("5.1.10", True),
+        ("5.7.1", False),
+        ("5.2.2", False),
+        ("", False),
+    ],
+)
+async def test_a_report_says_whether_the_address_exists(
+    gmail: FakeGmail, mail: GmailCompanyMail, status: str, unknown: bool
+) -> None:
+    """R-Q46: VE-512 is for an address that does not exist, read from the report's status."""
+    text = report("mailer-daemon@googlemail.com", "failed", status=status)
+    gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert read.address_unknown is unknown
 
 
 @pytest.mark.parametrize("charset", ["punycode", "idna", "no-such"])

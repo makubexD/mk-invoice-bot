@@ -259,7 +259,7 @@ async def test_accepted_without_payment_and_the_first_answer_wins(sent: Sent) ->
     assert [r.rule_id for r in first] == ["VE-047"]
     assert _titles(first[0]) == ["Ver hilo", "Listo"]
     assert [r.rule_id for r in second] == ["VE-048"]
-    assert "Aceptó, sin pago" in second[0].text
+    assert ": aceptó, sin pago." in second[0].text
     assert await _quote(desk) == ("accepted", True, "pending")
     assert await _answers(desk) == [("accepted", OWNER)]
     (link,) = await desk.chat.press(_button(first[0], "Ver hilo"))
@@ -346,6 +346,7 @@ async def test_accepted_and_paid_takes_the_replys_file_as_evidence(sent: Sent) -
     assert await _quote(desk) == ("accepted", True, "paid")
     assert await _answers(desk) == [("accepted_paid", OWNER)]
     assert [r.rule_id for r in again] == ["VE-048"]
+    assert ": aceptó y pagó S/ 20.00." in again[0].text
     assert _titles(again[0]) == ["Ver comprobante", "Corregir"]
     (proof,) = await desk.chat.press(_button(again[0], "Ver comprobante"))
     assert proof.rule_id == "VE-079"
@@ -379,6 +380,7 @@ async def test_a_reply_answered_meanwhile_saves_no_payment(sent: Sent) -> None:
     done = await desk.chat.press(_button(replies[-1], "Confirmar"))
 
     assert [r.rule_id for r in done] == ["VE-048"]
+    assert ": otra cosa." in done[0].text
     assert await desk.sql("SELECT count(*) FROM sales_shares") == [(0,)]
 
 

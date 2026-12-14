@@ -65,14 +65,21 @@ async def _pdf_name(desk: Desk) -> str:
     return str(name)
 
 
-async def _bounce(desk: Desk, *failed_to: str) -> None:
+async def _bounce(desk: Desk, *failed_to: str, unknown: bool = False) -> None:
     """The report of the mail last sent."""
     ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
     ((send_id,),) = await desk.sql(
         "SELECT rfc_message_id FROM k_mail_sends WHERE state = 'sent' ORDER BY created_at DESC LIMIT 1"
     )
     desk.mail.message_ids[_REPORT] = send_id
-    desk.mail.add(thread, "INBOX", report=True, bounced_id=_REPORT, failed_to=failed_to)
+    desk.mail.add(
+        thread,
+        "INBOX",
+        report=True,
+        bounced_id=_REPORT,
+        failed_to=failed_to,
+        address_unknown=unknown,
+    )
 
 
 async def _events(desk: Desk) -> list[tuple[Any, ...]]:
@@ -135,6 +142,21 @@ async def test_send_of_a_draft_that_left_from_gmail_sends_nothing(
     assert [reply.rule_id for reply in replies] == ["VE-051"]
     assert desk.mail.sent == []
     assert (await desk.state())[0] == "sent"
+
+
+@pytest.mark.parametrize(
+    ("unknown", "reason"),
+    [(True, "la dirección no existe"), (False, "el servidor del cliente lo rechazó")],
+)
+async def test_a_bounce_says_why(watched: tuple[Desk, MailWatch], unknown: bool, reason: str) -> None:
+    """R-Q46: VE-086 {reason} is VE-512 or VE-513."""
+    desk, watch = watched
+    await desk.press()
+    await _bounce(desk, unknown=unknown)
+
+    (told,) = [m for m in await _told(desk, watch) if m.rule_id == "VE-086"]
+
+    assert reason in told.text
 
 
 async def test_a_bounce_goes_back_to_draft_and_is_told_once(watched: tuple[Desk, MailWatch]) -> None:
