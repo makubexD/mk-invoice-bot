@@ -206,7 +206,7 @@ async def _to_closed(chat: CatalogChat, pool: Pool, op: int, files: dict[bytes, 
 async def test_the_forwarder_is_asked_and_confirms(db_pool: Pool, tmp_path: Path) -> None:
     """R-E4, R-E5, R-E6; live-run #1-#4: EM-002, EM-006, EM-003, "Aún no", then EM-007 and EM-008."""
     await add_branch(db_pool, await add_supplier(db_pool, "Rosa"), "Patio")
-    quote_id = await accepted_quote(db_pool, "COT-2027-001")
+    await accepted_quote(db_pool, "COT-2027-001")
     forwarder = await _forwarder(db_pool, tmp_path)
     chat = _world(db_pool, tmp_path, {})
     await chat.send("/embarques")
