@@ -278,6 +278,8 @@ async def _something_else(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
         return
     reply, quote = found
     await ctx.conn.execute(_ANSWER_SQL, ("other", ctx.person, ctx.now, reply.id))
+    by = By(ctx.person, ctx.now)
+    await audit_change(ctx.conn, by, "reply_other", quote.number, {"event": reply.id})
     buttons = [button("rthread", ctx.texts["VE-148"], quote.id), button("exit", ctx.texts["VE-149"])]
     if quote.state in records.REOPENS:
         buttons.insert(0, button("newver", ctx.texts["VE-147"], quote.id))
@@ -291,6 +293,8 @@ async def _new_version(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
         return
     reply, quote = found
     await ctx.conn.execute(_ANSWER_SQL, ("other", ctx.person, ctx.now, reply.id))
+    by = By(ctx.person, ctx.now)
+    await audit_change(ctx.conn, by, "reply_other", quote.number, {"event": reply.id})
     await SCREENS["newver"](ctx, seams, msg, str(quote.id))
 
 

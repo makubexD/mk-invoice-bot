@@ -36,8 +36,11 @@ from integration.test_reimbursement_approval import (
 from integration.test_reimbursement_channels import _sender_and_claim as _seed
 from integration.test_reimbursement_listing import _run
 from invoicebot.kernel import store
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.readers import SendCheck
 from invoicebot.modules.receipts import claims
 from invoicebot.modules.receipts.screens import REASON_MAX
+from invoicebot.queue.outbox import OutboxRow
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -294,7 +297,7 @@ async def test_a_sender_without_the_area_is_refused_and_nothing_changes(
 async def test_a_claim_sent_before_the_area_was_taken_stays_with_the_admin(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-U7: the admin still approves and the sender (no longer a receipt user) is still told."""
+    """R-U7, E-D503: the admin still approves and the sender (no longer a receipt user) is still told."""
     world = _World(db_pool, tmp_path, sender=DB_CHATTER)
     person, claim_id = await _sender_and_claim(world)
     await world.chat.press(f"rc_paid_{claim_id}")
@@ -305,6 +308,13 @@ async def test_a_claim_sent_before_the_area_was_taken_stays_with_the_admin(
     mark = await _mark(world)
     await _approve(owner, claim_id)
     assert [rule for rule, _ in await _outbox(world, person, mark)] == ["RC-019"]
+    [row] = await world.rows(
+        'SELECT id, channel, "to", payload_json, template, attempts, state FROM outbox'
+        ' WHERE "to" = %s AND id > %s',
+        (person, mark),
+    )
+    async with world.pool.connection() as conn:
+        assert await SendCheck(Roles(OWNER, frozenset()))(conn, OutboxRow(*row))
     assert (await _state(world, claim_id))[0] == "approved"
 
 

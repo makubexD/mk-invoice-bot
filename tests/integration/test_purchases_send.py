@@ -264,3 +264,20 @@ async def test_an_admin_sending_a_colleagues_request_copies_the_admin(db_pool: P
             await conn.execute("DELETE FROM k_people WHERE profile_id = 'p-creator'")
 
     assert mail.sent[0].cc == ("admin@example.com",)
+
+
+async def test_the_request_mail_says_how_many_a_unit_holds_and_the_place_to_agree(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D370: "Presentación" is ``x {n}`` above one per purchase unit; with no place it says CP-190."""
+    chat, mail, request, _ = await asking(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_products SET factor = 24")
+
+    await chat.press(f"com_send_{request}")
+
+    (draft,) = mail.sent
+    assert "10 · caja · Gaseosa A · x 24" in draft.body
+    assert "<td>x 24</td>" in draft.html
+    assert "el lugar que coordinemos" in draft.body
+    assert "el lugar que coordinemos" in draft.html

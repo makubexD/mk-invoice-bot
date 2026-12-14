@@ -57,6 +57,11 @@ def news(mail: ReadMail) -> str:
     return mail_text.latest(mail.body or mail.html_text)
 
 
+def unit_facts(mail: ReadMail) -> dict[str, unit.Value]:
+    """The unit facts of the message: of :func:`news`, else of its HTML, whose table rows have colons."""
+    return mail_text.unit_facts(news(mail)) or mail_text.unit_facts(mail_text.latest(mail.html_text))
+
+
 def _written(mail: ReadMail) -> str:
     # Without the older messages quoted below: they name earlier bookings.
     return "\n".join((mail.subject, news(mail), *mail.attachment_names))
@@ -128,10 +133,9 @@ async def _unit_offer(
     conn: AsyncConnection[Any],
     operation: records.Operation,
     mail: ReadMail,
-    text: str,
 ) -> Offer | None:
     """EM-019 with what the mail says of the unit, unless it is all noted already."""
-    read = mail_text.unit_facts(text)
+    read = unit_facts(mail)
     noted = await records.get_unit(conn, operation.id)
     if all(name in unit.EXTRAS or getattr(noted, name, None) == value for name, value in read.items()):
         return None
@@ -150,7 +154,7 @@ async def offer(
     text = news(mail)
     offers = [
         await _loading_offer(task, operation, mail, text),
-        await _unit_offer(task, conn, operation, mail, text),
+        await _unit_offer(task, conn, operation, mail),
     ]
     if mail_text.inspection(text):
         seals = (

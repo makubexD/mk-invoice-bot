@@ -199,6 +199,7 @@ _FILES_SQL = "SELECT * FROM exports_files WHERE operation_id = %s ORDER BY id"
 _REMEMBER_SQL = """
 INSERT INTO exports_remembered (kind, key, value) VALUES (%s, %s, %s)
 ON CONFLICT (kind, key) DO UPDATE SET value = excluded.value
+WHERE exports_remembered.value IS DISTINCT FROM excluded.value
 """
 _REMEMBERED_SQL = "SELECT value FROM exports_remembered WHERE kind = %s AND key = %s"
 
@@ -565,6 +566,7 @@ async def add_file(conn: AsyncConnection[Any], by: By, operation: Operation, new
 
 async def set_read(
     conn: AsyncConnection[Any],
+    by: By,
     file_id: int,
     doc: str | None,
     total: Decimal | None,
@@ -575,11 +577,17 @@ async def set_read(
 
     ``unconfirmed`` marks a file with something typed that waits for the admin (R-E25).
     """
-    await conn.execute(
-        "UPDATE exports_files SET doc = coalesce(%s, doc), total = coalesce(%s, total),"
-        " typed_unconfirmed = typed_unconfirmed OR %s WHERE id = %s",
+    if doc is None and total is None and not unconfirmed:
+        return
+    cur = await conn.execute(
+        "UPDATE exports_files f SET doc = coalesce(%s, f.doc), total = coalesce(%s, f.total),"
+        " typed_unconfirmed = f.typed_unconfirmed OR %s FROM exports_operations o"
+        " WHERE f.id = %s AND o.id = f.operation_id RETURNING o.number",
         (doc, total, unconfirmed, file_id),
     )
+    if (row := await cur.fetchone()) is not None:
+        detail = {"file": file_id} | _plain({"doc": doc, "total": total, "unconfirmed": unconfirmed})
+        await audit_change(conn, by, "file read", str(row[0]), detail)
 
 
 async def confirm_totals(
@@ -600,9 +608,16 @@ async def files_of(conn: AsyncConnection[Any], operation_id: int) -> list[File]:
         return await cur.fetchall()
 
 
-async def remember(conn: AsyncConnection[Any], kind: Remembered, key: str, value: str) -> None:
-    """Keep ``value`` for the next unit with this ``key``; the last one wins (R-E14)."""
-    await conn.execute(_REMEMBER_SQL, (kind, key, value))
+async def remember(
+    conn: AsyncConnection[Any], by: By, operation: Operation, kind: Remembered, key: str, value: str
+) -> None:
+    """Keep ``value`` for the next unit with this ``key``; the last one wins (R-E14).
+
+    ``operation`` is the one it was typed on, for the audit row of a new or another value.
+    """
+    if (await conn.execute(_REMEMBER_SQL, (kind, key, value))).rowcount:
+        detail = {"kind": kind, "key": key, "value": value}
+        await audit_change(conn, by, "remember", operation.number, detail)
 
 
 async def remembered(conn: AsyncConnection[Any], kind: Remembered, key: str) -> str | None:

@@ -15,6 +15,10 @@ from integration.catalog_chat import (
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
 from integration.exports_chat import (
+    add_branch,
+    add_supplier,
+    approve_bl,
+    bl_approved_at,
     clean_exports,  # noqa: F401  autouse once imported
     exports_chat,
     sent,
@@ -128,3 +132,56 @@ async def test_an_inspection_is_announced_and_only_the_forwarder_is_read(rig: Ri
     [warning] = await sent(rig.pool, "EM-074")
     assert [b.title for b in warning.buttons] == ["Cambió precinto", "Sin cambios"]
     assert len(await sent(rig.pool, "EM-081")) == 1
+
+
+async def test_seals_taken_from_a_mail_undo_the_bl_approval(rig: Rig) -> None:
+    """R-E29, E-D470: "Correcto" with the mail's seals makes the list and the BL approval be redone."""
+    operation = await rig.operation("COT-2027-001", "ABC123456")
+    await approve_bl(rig.pool, operation.id)
+
+    await rig.arrives(
+        "t1", "ABC123456", body="Precinto aduana: A12345\nPrecinto línea: HL12345\nPlaca: ABC-123"
+    )
+    [offer] = await sent(rig.pool, "EM-019")
+    await rig.chat.press(offer.buttons[0].id)
+
+    assert await bl_approved_at(rig.pool, operation.id) is None
+
+
+async def test_a_table_in_the_html_is_read_when_the_plain_part_names_nothing(rig: Rig) -> None:
+    """R-E34: the plain part of a table has no colons; the HTML's rows have them."""
+    operation = await rig.operation("COT-2027-001", "ABC123456")
+
+    await rig.arrives(
+        "t1",
+        "ABC123456",
+        body="Contenedor\nABCU1234567\nPlaca\nABC-123",
+        html_text="Contenedor: ABCU1234567\nPlaca: ABC-123",
+    )
+    [offer] = await sent(rig.pool, "EM-019")
+    await rig.chat.press(offer.buttons[0].id)
+
+    noted = await _unit(rig, operation)
+    assert noted is not None
+    assert (noted.container, noted.plate_tractor) == ("ABCU1234567", "ABC-123")
+
+
+async def test_a_loading_date_confirmed_from_mail_offers_the_confirmation(rig: Rig) -> None:
+    """R-E32: EM-207 with "Enviar" once the mail's day completes the loading data."""
+    operation = await rig.operation("COT-2027-001", "ABC123456")
+    async with rig.pool.connection() as conn:
+        branch_id = await add_branch(rig.pool, await add_supplier(rig.pool), "Patio")
+        await conn.execute(
+            "UPDATE exports_operations SET load_mode = 'branch', branch_id = %s, load_time = '19:00',"
+            " container_type = '40 HC', destination_port = 'Valparaiso'",
+            (branch_id,),
+        )
+        await conn.execute("UPDATE sales_versions SET pdf_file_id = 'pdf', pdf_name = 'p.pdf'")
+
+    await rig.arrives("t1", "ABC123456", body="La carga es el 12 de enero.", received=NEW_YEARS_EVE)
+    [offer] = await sent(rig.pool, "EM-072")
+    await rig.chat.press(offer.buttons[0].id)
+
+    [confirmation] = await sent(rig.pool, "EM-053")
+    assert "Confirmamos carga el 12/01/2027 a las 19:00" in confirmation.text
+    assert confirmation.buttons[0].id == f"emb_msend_{operation.id}_load"
