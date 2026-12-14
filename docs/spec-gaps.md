@@ -168,6 +168,7 @@ every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and rese
 | After commit   | A lost after-commit job alerts nobody.                                               |
 | Modules        | A module that failed to start is shown in /admin but not sent to the admins.         |
 | Webhook watch  | Its script sends no notice from its `EXIT` trap when it dies.                        |
+| Laptop sweep   | A receipt that fails on every sweep is a log line only.                              |
 
 ## Copy review (2026-12-14): spec and code disagree
 

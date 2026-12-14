@@ -224,5 +224,5 @@ plain words. Task failure lines hold only the error class and place (`where`). A
 The park and laptop sweeps are periodic tasks too (`periodic task park`, `periodic task laptop`), first run one
 interval after a start.
 
-The backup has its own alert (BR-O04), also sent when no backup has uploaded for over 26 hours after one once did
+The backup has its own alert (BR-O04), also sent when no backup has uploaded for over 30 hours after one once did
 (no `backup uploaded` in the log), the disk BR-O02 and a bad config BR-O05.

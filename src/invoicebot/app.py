@@ -140,6 +140,7 @@ from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
 from invoicebot.ops.backup import (
     BACKUP_OK_KEY,
+    RULE_BACKUP_ALERT,
     BackupError,
     BackupJob,
     BackupReason,
@@ -382,8 +383,6 @@ BACKUP_ALERT_EVERY = timedelta(hours=12)
 CONFIG_ALERT_EVERY = timedelta(hours=1)
 #: Retention runs half an hour after the backup, so it prunes what the dump kept (S15.1).
 RETENTION_DELAY = timedelta(minutes=30)
-#: The rule id and rate-limit key of the backup-failure alert (BR-O04).
-RULE_BACKUP_ALERT = "BR-O04"
 #: The rule id and rate-limit key of the rejected-config alert (BR-O05).
 RULE_CONFIG_ALERT = "BR-O05"
 

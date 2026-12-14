@@ -19,7 +19,12 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import Profile, SelfAlerts
-from invoicebot.ops.backup import BACKUP_OK_KEY, BACKUP_STALE_AFTER
+from invoicebot.ops.backup import (
+    BACKUP_OK_KEY,
+    BACKUP_STALE_AFTER,
+    RULE_BACKUP_ALERT,
+    STALE_BACKUP_KEY,
+)
 from invoicebot.pipeline.outgoing import queue_rate_limited_alert
 from invoicebot.rules.messages_es import BACKUP_REASON_DESC, MESSAGES
 from invoicebot.store import padron
@@ -39,7 +44,6 @@ RULE_OUTBOX_BACKLOG = "BR-O01"
 RULE_DISK = "BR-O02"
 RULE_JOBS_OVERDUE = "BR-O07"
 RULE_DAILY_STALE = "BR-O09"
-RULE_BACKUP = "BR-O04"
 RULE_PADRON_STALE = "BR-O10"
 
 #: A daily task whose last claim is older than this has stopped running (BR-O09): a day and two hours.
@@ -176,15 +180,18 @@ async def _queue_backup_alert(
 ) -> list[dict[str, object]]:
     """Queue BR-O04 when backups once worked and none has for too long (a killed run alerts nobody).
 
-    A backup that never succeeded has no stamp, so a fresh install stays quiet.
+    A backup that never succeeded has no stamp, so a fresh install stays quiet. A failure told within that
+    time already says why, so this one stays quiet; its own rate key never holds that alert back.
     """
-    old, _never = await not_claimed_since(conn, [BACKUP_OK_KEY], BACKUP_STALE_AFTER)
-    if not old:
+    keys = [BACKUP_OK_KEY, RULE_BACKUP_ALERT]
+    old, _never = await not_claimed_since(conn, keys, BACKUP_STALE_AFTER)
+    failure_told_lately = RULE_BACKUP_ALERT not in old and RULE_BACKUP_ALERT not in _never
+    if BACKUP_OK_KEY not in old or failure_told_lately:
         return []
-    text = MESSAGES[RULE_BACKUP].format(reason_desc=BACKUP_REASON_DESC["unfinished"])
-    if not await queue_rate_limited_alert(conn, profiles, RULE_BACKUP, every, RULE_BACKUP, text):
+    text = MESSAGES[RULE_BACKUP_ALERT].format(reason_desc=BACKUP_REASON_DESC["unfinished"])
+    if not await queue_rate_limited_alert(conn, profiles, STALE_BACKUP_KEY, every, RULE_BACKUP_ALERT, text):
         return []
-    return [{"rule_id": RULE_BACKUP}]
+    return [{"rule_id": RULE_BACKUP_ALERT}]
 
 
 async def _daily_stopped(pool: Pool, watch: Watch) -> list[str]:

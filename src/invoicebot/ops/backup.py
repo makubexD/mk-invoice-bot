@@ -42,7 +42,12 @@ EXCLUDED_NAMES = ("secrets*", "*.age")
 
 #: The ``ops_state`` key stamped by each backup that uploaded, and how old it may get (BR-O04).
 BACKUP_OK_KEY = "backup_ok"
-BACKUP_STALE_AFTER = timedelta(hours=26)
+#: A daily run plus room for the tasks claimed before it, so a late night is not told as a stop.
+BACKUP_STALE_AFTER = timedelta(hours=30)
+
+#: The rule id and rate-limit key of the backup-failure alert, and the key of the stopped-backup one.
+RULE_BACKUP_ALERT = "BR-O04"
+STALE_BACKUP_KEY = f"{RULE_BACKUP_ALERT}:stale"
 
 #: The stage that failed; BR-O04 maps each to its description.
 BackupReason = Literal["dump", "too_large", "encrypt", "upload"]

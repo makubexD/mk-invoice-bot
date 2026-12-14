@@ -44,7 +44,7 @@ async def clean_outbox_and_selfcheck_claims(
         await conn.execute("DELETE FROM invoices WHERE profile_id = 'yo' AND state = 'FETCHING'")
         await conn.execute(
             "DELETE FROM ops_state WHERE key IN (%s, %s, %s) "
-            "OR key LIKE 'BR-O09:%%' OR key LIKE 'test.daily.%%' OR key IN ('BR-O04', 'backup_ok')",
+            "OR key LIKE 'BR-O09:%%' OR key LIKE 'test.daily.%%' OR key LIKE 'BR-O04%%' OR key = 'backup_ok'",
             (RULE_OUTBOX_BACKLOG, RULE_DISK, RULE_JOBS_OVERDUE),
         )
         await conn.execute("DELETE FROM ops_state WHERE key = %s", (RULE_PADRON_STALE,))
@@ -355,7 +355,7 @@ async def test_a_queued_overdue_jobs_alert_is_logged_with_its_count(
 
 @pytest.mark.parametrize(
     ("hours", "expected"),
-    [(27, ["🗄️ Falló la copia de seguridad de anoche (no llegó a terminar)."]), (1, []), (None, [])],
+    [(31, ["🗄️ Falló la copia de seguridad de anoche (no llegó a terminar)."]), (1, []), (None, [])],
 )
 async def test_a_backup_that_stopped_uploading_is_told(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
@@ -363,7 +363,7 @@ async def test_a_backup_that_stopped_uploading_is_told(
     hours: int | None,
     expected: list[str],
 ) -> None:
-    """BR-O04, D238: a killed backup alerts after 26 h; a recent one or a fresh install stays quiet."""
+    """BR-O04, D238: a killed backup alerts after 30 h; a recent one or a fresh install stays quiet."""
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM ops_state WHERE key = %s", (BACKUP_OK_KEY,))
         if hours is not None:
@@ -395,7 +395,25 @@ async def test_only_an_uploaded_backup_is_stamped(
     monkeypatch.setattr(app_module, "run_backup", run)
     monkeypatch.setattr(app_module, "_backup_job", lambda *_: None)
 
-    await app_module._run_backup(None, load_config(EXAMPLE), db_pool, None)  # type: ignore[arg-type]
+    await app_module._run_backup(None, load_config(EXAMPLE), db_pool, None)  # type: ignore[arg-type]  # both are unused: stubbed
 
     async with db_pool.connection() as conn:
         assert (await ops_state.last(conn, BACKUP_OK_KEY) is None) == (reason is not None)
+
+
+async def test_a_failure_told_lately_keeps_the_stopped_backup_alert_quiet(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BR-O04, D238: the failure alert says why, so the stale one neither repeats nor holds it back."""
+    async with db_pool.connection() as conn:
+        await ops_state.stamp(conn, BACKUP_OK_KEY)
+        await ops_state.stamp(conn, "BR-O04")
+        await conn.execute(
+            "UPDATE ops_state SET last_at = now() - %s WHERE key = %s", (timedelta(hours=31), BACKUP_OK_KEY)
+        )
+    monkeypatch.setattr("invoicebot.ops.selfcheck._daily_stopped", AsyncMock(return_value=[]))
+    cfg = load_config(EXAMPLE)
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 1.0, Watch(("backup",)))
+
+    assert await _alert_texts(db_pool, "BR-O04") == []
