@@ -141,18 +141,18 @@ now cite `R-K12`, `R-K6` and spec section 3.
 
 ## specs/erp/mvp4a (checked 2026-12-14)
 
-Covered: requirements `R-G1` to `R-G34` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
-by reading the code; decisions only where a finding touched them. `R-G35` to `R-G40` were not checked.
+Covered: requirements `R-G1` to `R-G40` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
+by reading the code; decisions only where a finding touched them. `R-G39` (the switch) is left unbuilt by `E-D266`.
 
-| Where         | Gap                                                                                                                                                                                                                                                                           |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller.                                                                                                                                                            |
-| R-G5, E-D046  | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)?                                                                                                                |
-| R-A27, E-D037 | A bank account off in `erp.yaml` and turned on with "Activar" gets no statement password, also after a restart: `erp_seams.with_bank` builds the unlocker once, from the file. Owner: read every account's password (changes E-D037), or rebuild it from the stored settings? |
-| R-G33         | The spec accepts any single calendar month; `bank/intake.py` also refuses a month that has not ended, with BA-007, whose text does not say so.                                                                                                                                |
+| Where         | Gap                                                                                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller.                                             |
+| R-G5, E-D046  | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)? |
 
 Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
 an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).
+Also fixed: an account switched on in /admin gets its statement password (R-A27, E-D302). R-G33 now says the month
+must have ended, as the code does; the BA-007 text stays.
 
 ## Copy review (2026-12-14): spec and code disagree
 

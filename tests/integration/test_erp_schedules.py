@@ -46,7 +46,7 @@ def _build(tmp_path: Path) -> dict[str, Module]:
         folders=FakeFolders("root"),
         sheets=FakeSheet(),
         media=FakeMedia(),
-        pdf_unlocker=HelperUnlocker(passwords=(), slot=HEAVY),
+        pdf_unlocker=HelperUnlocker(read_password=lambda _name: None, slot=HEAVY),
         data_dir=tmp_path,
     )
     roles = Roles("ana", frozenset())

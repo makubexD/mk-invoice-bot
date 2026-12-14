@@ -67,7 +67,7 @@ async def _chat(pool: Pool, tmp_path: Path, channel: Channel) -> Chat:
         sheets=FakeSheet(),
         media=FakeMedia(),
         data_dir=tmp_path,
-        pdf_unlocker=HelperUnlocker(passwords=(), slot=HEAVY),
+        pdf_unlocker=HelperUnlocker(read_password=lambda _name: None, slot=HEAVY),
     )
     erp = await erp_wiring(
         pool, tmp_path, load_config(_EXAMPLE_CONFIG), AVAILABLE, deps=deps, code_key=CODE_KEY
