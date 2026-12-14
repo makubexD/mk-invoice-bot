@@ -9,15 +9,16 @@ from pathlib import Path
 
 import pytest
 
-from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+from integration.catalog_chat import (
     CHANNELS,
     OWNER,
+    OWNER_NAME,
     SENDER,
     CatalogChat,
     Channel,
     Replies,
     Sent,
-    clean_catalog_chat,
+    clean_catalog_chat,  # noqa: F401  autouse once imported
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
@@ -129,7 +130,7 @@ async def _ajustes(admin: _Admin) -> None:
     assert admin.titles("AD-076") == ["Guardar", "Cancelar"]
     await admin.press("Guardar")
     assert "vale desde mañana" in admin.one("AD-084").text
-    assert list(await admin.settings()) == [CHECK_TIME]
+    assert await admin.settings() == {CHECK_TIME: "07:30"}
 
     # live-run #6: AD-078, AD-085
     await admin.open("Ajustes", "Horarios", "Hora revisión SUNAT", "Original")
@@ -199,6 +200,7 @@ async def _mensajes(admin: _Admin) -> None:
     assert "Mensajes cambiados: 1." in admin.one("AD-044").text
     await admin.press("AD-012")
     assert "cambiado el " in admin.one("AD-047").text
+    assert f"por {OWNER_NAME}" in admin.one("AD-047").text
     await admin.open("Personas", "Invitar")
     await admin.say("Lucía")
     await admin.press("Gastos")
@@ -218,16 +220,25 @@ async def _mensajes(admin: _Admin) -> None:
     await admin.open("Mensajes", "Por área")
     assert "¿De qué área?" in admin.one("AD-045").text
     await admin.press("Catálogo")
-    assert admin.one("AD-046")
+    assert "Mensajes de Catálogo" in admin.one("AD-046").text
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_the_admin_walks_the_settings_script(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-A9, R-A16 to R-A18: live-run #1 to #16 in one chat, on both channels."""
-    admin = _Admin(db_pool, tmp_path, channel)
-    await _ajustes(admin)
-    await _avisos(admin)
-    await _mensajes(admin)
+async def test_the_admin_walks_ajustes(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-A16 to R-A19: live-run #1 to #3 and #5 to #7, on both channels."""
+    await _ajustes(_Admin(db_pool, tmp_path, channel))
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_admin_walks_avisos(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-A2: live-run #9, on both channels."""
+    await _avisos(_Admin(db_pool, tmp_path, channel))
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_admin_walks_mensajes(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-A9, R-A11: live-run #10 to #16, on both channels."""
+    await _mensajes(_Admin(db_pool, tmp_path, channel))
 
 
 async def test_a_wrong_time_is_asked_again_and_cancel_saves_nothing(db_pool: Pool, tmp_path: Path) -> None:
@@ -244,7 +255,7 @@ async def test_a_wrong_time_is_asked_again_and_cancel_saves_nothing(db_pool: Poo
 
 
 async def test_another_admin_cannot_turn_paid_templates_on(db_pool: Pool, tmp_path: Path) -> None:
-    """AD-154, AD-156: live-run #8 and #17, only the owner pays; the setting stays "No pagar"."""
+    """E-D226: live-run #8, only the owner pays (AD-154); the setting stays "No pagar"."""
     admin = _Admin(db_pool, tmp_path, CHANNELS[0], sender=SENDER)
     await admin.chat.ready()
     async with db_pool.connection() as conn:
@@ -260,8 +271,9 @@ async def test_another_admin_cannot_turn_paid_templates_on(db_pool: Pool, tmp_pa
 
 
 async def test_a_person_without_admin_cannot_open_settings(db_pool: Pool, tmp_path: Path) -> None:
-    """R-A2: live-run edge, ``/admin`` and an old Ajustes button answer no admin screen."""
+    """R-A1: live-run edge, ``/admin`` and an old Ajustes button answer K-002 and change nothing."""
     admin = _Admin(db_pool, tmp_path, CHANNELS[0], sender=SENDER)
 
     for replies in (await admin.say("/admin"), await admin.chat.press(f"ad_s_card_{CHECK_TIME}")):
-        assert not [sent for sent in replies if sent.rule_id in ("AD-001", "AD-064", "AD-066")]
+        assert [sent.rule_id for sent in replies] == ["K-002"]
+    assert await admin.settings() == {}
