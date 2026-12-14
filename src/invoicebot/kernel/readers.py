@@ -72,7 +72,7 @@ class Reader:
             return may_still_read(button_ids, self.role, self.areas)
         if rule_id in _ANYONE or self.guest_texts.get(rule_id) in self.areas:
             return True
-        if rule_id in _OWN_OUTCOMES:
+        if rule_id in _OWN_OUTCOMES and not button_ids:  # a button would open the area again
             return self.active
         if rule_id in ADMIN_ANSWERS:
             return "admin" in self.areas or self._holds(rule_id, self.areas_by_prefix)

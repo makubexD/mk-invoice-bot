@@ -308,9 +308,13 @@ async def test_a_claim_sent_before_the_area_was_taken_stays_with_the_admin(
     mark = await _mark(world)
     await _approve(owner, claim_id)
     assert [rule for rule, _ in await _outbox(world, person, mark)] == ["RC-019"]
-    notice = OutboxRow(1, "telegram", person, {"rule_id": "RC-019"}, None, 0, "pending")
+    [row] = await world.rows(
+        'SELECT id, channel, "to", payload_json, template, attempts, state FROM outbox'
+        ' WHERE "to" = %s AND id > %s',
+        (person, mark),
+    )
     async with world.pool.connection() as conn:
-        assert await SendCheck(Roles(OWNER, frozenset()))(conn, notice)
+        assert await SendCheck(Roles(OWNER, frozenset()))(conn, OutboxRow(*row))
     assert (await _state(world, claim_id))[0] == "approved"
 
 
