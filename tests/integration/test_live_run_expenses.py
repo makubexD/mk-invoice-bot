@@ -38,8 +38,11 @@ from integration.test_kernel_capture_lookup import (  # noqa: F401  clean is aut
     _invoice,
     clean,
 )
+from integration.test_kernel_summary import _sent, _services
 from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel.daily import DailySettings
 from invoicebot.kernel.files import FileText
+from invoicebot.kernel.summary import Summary
 from invoicebot.kernel.wiring import ModuleDeps
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -355,20 +358,111 @@ async def test_the_module_off_opens_no_menu(db_pool: Pool, tmp_path: Path, chann
     assert "GA-001" not in _rules(replies)
 
 
+async def _daily_summary(pool: Pool, chat: CatalogChat, when: datetime) -> str:
+    """The kernel's daily summary of the walk's modules, sent to the owner; return its text."""
+    door = chat._intake.front_door  # type: ignore[union-attr]  # ready() builds the intake
+    assert door is not None
+    registry = door.registry
+    daily = DailySettings(OWNER, lambda: when, timedelta(minutes=120))
+    await Summary(registry, pool, registry.texts, _services(registry), daily).tick()
+    return str((await _sent(pool, OWNER))[-1]["text"])
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_the_reminder_waits_for_the_summary_by_default(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """live-run #14 edge (R-Q3, R-Q5): on the default route GA-018 is not sent by itself."""
+    """live-run #14 edge (R-Q3, R-Q5): on the default route GA-018 gives way to GA-040, GA-039."""
     async with db_pool.connection() as conn:
         await set_missing_route(conn, None)
+        await conn.execute("DELETE FROM k_notice_sent")
     company = await _company(db_pool, tmp_path)
     chat = company.chat(channel)
     await _new_expense(chat, _PROOF)
 
     sent = await company.task(chat, "daily", _next_month(1))
+    one = await _daily_summary(db_pool, chat, _next_month(1))
+    await _new_expense(chat, _SECOND_PROOF)
+    two = await _daily_summary(db_pool, chat, _next_month(2))
 
     assert "GA-018" not in _rules(sent)
+    assert "1 gasto sin documento." in one
+    assert "2 gastos sin documento." in two
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_amount_the_proof_does_not_give_is_asked(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """live-run #3 edge (R-G4): GA-004 asks for the unread amount, and the typed one is saved."""
+    company = await _company(db_pool, tmp_path)
+    chat = company.chat(channel)
+    company.mail.texts[b"no amount"] = FileText(f"Fecha: {_today():%d/%m/%Y}\nPara: GRIFO SUR")
+    await _menu(chat, "Nuevo gasto")
+
+    asked = await chat.send_file("proof.jpg", "image/jpeg", b"no amount")
+    category = await chat.send("S/ 50")
+    done = await _pick_category(chat, category)
+
+    assert asked.texts_with("GA-004") == ["Gastos\nNo pude leer el monto en la constancia. Escríbelo."]
+    assert _rules(category) == ["GA-003"]
+    assert _rules(done) == ["GA-008"]
+    assert Decimal("50") in company.sheet.grid[_BOOK][7][3:7]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_two_accounts_of_the_currency_ask_which_one_paid(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """live-run #4 edge (R-G7): GA-005, and the book row takes the picked account's code."""
+    company = await _company(db_pool, tmp_path)
+    chat = company.chat(channel)
+    other = {**_ACCOUNT, "code": "BB-PEN", "name": "Banco B", "sheet_code": "B S/"}
+    chat.erp_modules = {"expenses": SETTINGS, "bank": {"accounts": [_ACCOUNT, other]}}
+    await _menu(chat, "Nuevo gasto")
+
+    asked = await chat.send_file("proof.jpg", "image/jpeg", _PROOF)
+    category = await chat.press(next(b.id for b in asked[-1].buttons if "Banco B" in b.title))
+    done = await _pick_category(chat, category)
+
+    assert _rules(asked) == ["GA-005"]
+    assert len(asked[-1].buttons) == 2
+    assert _rules(done) == ["GA-008"]
+    assert company.sheet.grid[_BOOK][7][0] == "B S/"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_typed_ruc_with_an_unusable_name_asks_for_a_short_name(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """live-run #6 edge (R-G5, D10): GA-028 also follows a RUC when the typed name has parentheses."""
+    company = await _company(db_pool, tmp_path)
+    chat = company.chat(channel)
+    await _menu(chat, "Nuevo gasto")
+
+    unknown = await chat.send("Taxi (Lima)")
+    asked = await chat.send("20000000001")
+
+    assert _rules(unknown) == ["GA-006"]
+    assert _rules(asked) == ["GA-028"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_days_to_search_an_invoice_stop_at_90(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """live-run #17 edge (R-A17): GA-548 refuses 91 days and the next answer is still taken."""
+    company = await _company(db_pool, tmp_path)
+    chat = company.chat(channel)
+    settings = await chat.press(_button(await chat.send("/admin"), "Ajustes"))
+    group = await chat.press(_button(settings, "Gastos"))
+    row = next(b for b in group[-1].buttons if "Buscar factura" in f"{b.title} {b.description}")
+    card = await chat.press(row.id)
+    await chat.press(_button(card, "Cambiar"))
+
+    refused = await chat.send("91")
+    preview = await chat.send("90")
+
+    assert refused.texts_with("GA-548") == ["Admin\nEscribe los días, de 0 a 90."]
+    assert _rules(preview) == ["AD-076"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
