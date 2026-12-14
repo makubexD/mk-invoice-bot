@@ -120,6 +120,7 @@ async def test_a_matching_xml_is_accepted(db_pool: Pool, tmp_path: Path) -> None
     assert (await _noted(db_pool, operation_id)).invoice_ok_at is not None
     [filed] = await _invoices(db_pool, operation_id)
     assert (filed.doc, filed.total) == ("E001-12", matching.stated_total)
+    assert filed.name.endswith("_Factura_E001-12.xml"), filed.name
 
 
 async def test_an_unread_number_is_asked(db_pool: Pool, tmp_path: Path) -> None:

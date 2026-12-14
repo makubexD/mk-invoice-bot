@@ -35,7 +35,7 @@ The steps to try by hand once a module is on are listed at the top of [live-run]
 ## What only the owner can do, per module (2026-12-09)
 
 The switch itself is no longer one of them: the host can run `invoicebot module on|off <name>` (manual, ERP modules, "Switching a
-module from the server"), which stores the same switch as the chat, audited as `module_switched` with `via: cli`. What
+module from the server"), which stores the same switch as the chat with `--yes` (without it, it only says what would happen), audited as `module_switched` with `via: cli`. What
 remains is data the bot cannot invent. This is a summary, not the list: each module's own section below has every item.
 
 | Module        | Waits for the owner                                                                                                                     | Why the bot cannot do it                                                                                                    |
@@ -423,13 +423,10 @@ can read it.
 Leave `notices.whatsapp_template` unset: each template message is paid. If ever wanted, it needs a template approved by
 Meta (**[server]**) and "Ajustes" → "WhatsApp" → "Pagar plantillas" (owner only).
 
-## What `/admin` cannot do yet, and what to do about it
+## Google sign-in from the chat
 
-Recommended, not built, most useful first:
+`/admin` → "Ajustes" → "Google" connects an account, also after a token expires. It needs a one-time server setup
+([accounts](accounts.md#connect-google-from-the-chat-r-k42)); until then the server sign-in is the way. The catalog
+first load's read permissions are only asked by the server sign-in (`--catalog-load`).
 
-| #   | Today on the server                       | Recommendation                                                                                                        |
-| --- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| 1   | Google sign-in, also when a token expires | A sign-in link in the chat. Needs a fixed web address first (the tunnel's changes) and another kind of Google client. |
-
-Keep on the server: secrets (bank passwords, API keys, tokens), first loads, deploys, backups and restores. Without 1, a
-new module that needs new Google permissions still needs the server once.
+Keep on the server: secrets (bank passwords, API keys, tokens), first loads, deploys, backups and restores.

@@ -5,12 +5,13 @@ A module names ``PdfUnlocker`` and never the helper process or the secrets behin
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
 
 class PdfLocked(Exception):
-    """No password the unlocker holds opens the PDF."""
+    """None of the named passwords opens the PDF."""
 
 
 class PdfUnreadable(Exception):
@@ -31,13 +32,15 @@ class UnlockedPdf:
 
 
 class PdfUnlocker(Protocol):
-    """Opens a PDF with the passwords it holds.
+    """Opens a PDF with the passwords of the names a caller gives.
 
     Implementers never put a password or the PDF's bytes in an exception message or a log line.
     """
 
-    async def unlock(self, data: bytes) -> UnlockedPdf:
+    async def unlock(self, data: bytes, password_names: Sequence[str]) -> UnlockedPdf:
         """Return the PDF's text and a copy that opens with no password.
+
+        ``password_names`` are secret names; only those are read.
 
         Raises:
             PdfLocked: no password opens it.

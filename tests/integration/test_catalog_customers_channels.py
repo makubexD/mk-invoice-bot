@@ -93,6 +93,21 @@ async def test_new_customer_says_what_it_lacks(chat: CatalogChat, db_pool: Pool)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_emails_screen_lists_them_and_offers_to_add(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C22, R-C10: "Correos" lists the customer's emails with "Agregar correo" and "Volver"."""
+    await _add_spanish(chat)
+    customer = await _only_customer(db_pool)
+    await chat.press(f"cat_cusaddemail_{customer.id}")
+    await chat.send("compras@hosteleria-ejemplo.example")
+
+    [listed] = await chat.press(f"cat_cusemails_{customer.id}")
+
+    assert listed.rule_id == "CA-158"
+    assert "compras@hosteleria-ejemplo.example" in listed.text
+    assert [b.title for b in listed.buttons] == ["Agregar correo", "Volver"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_email_and_representative_show_on_the_card(chat: CatalogChat, db_pool: Pool) -> None:
     """R-C10: a checked email and a picked person are saved and shown."""
     await _add_spanish(chat)

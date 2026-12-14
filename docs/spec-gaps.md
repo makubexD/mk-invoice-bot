@@ -16,7 +16,7 @@ Fixed in the same change: the results text tests cited `R-W3` (computed when ask
 text catalog; they now cite spec section 3, and `tests/unit/test_results_module.py` proves R-W3 (no daily, periodic,
 summary or mail task).
 
-## specs/erp/mvp1 (checked 2026-12-09)
+## specs/erp/mvp1 (checked 2026-12-14)
 
 Covered: all 16 requirements `R-S1` to `R-S16`, the 12 texts of section 5 (`BR-K01` to `BR-K06`, `BR-F24` to
 `BR-F28_none`, compared character for character with `rules/messages_es.py`), the 10 key parser cases of section 4
@@ -24,12 +24,12 @@ Covered: all 16 requirements `R-S1` to `R-S16`, the 12 texts of section 5 (`BR-K
 `E-D061`, `E-D075`, `E-D077`, `E-D110`, `E-D111` and `E-D660`, against `src/`, `migrations/` and `tests/`. The spec
 has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs/manual/sunat.md`) are in place.
 
-No gap open. A field edit on a waiting key invoice now counts as a typed correction and answers BR-K07 without
-downloads (E-D660).
+| Id    | Gap                                                                                                                                                                                                                                                                        |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-S12 | "Te envío el PDF" pins no invoice: with a second invoice open, a PDF sent without quoting gets BR-D14, which asks to reply to "la foto del comprobante" (a key invoice has none). Quoting the bot's question works. Owner call: pin it, or reword the clause and the text. |
+| R-S14 | A date older than `max_invoice_age_days` still shows ⚠️ Revisa when the official PDF's text gave it (`pipeline/summary.py` `review_fields`, D80). Owner call: keep the age warning, or drop it as the clause says.                                                         |
 
-Fixed in the same change: `fetch_key`'s warning for a paid PDF delivered despite an error now names a block's kind
-(R-S2), and a test proves that a corrected key typed without downloads answers BR-K07 and leaves the invoice as it
-was (E-D660).
+Fixed in the same change: with downloads switched off, or no Perunio key, a skip flag left by an earlier block no longer answers "Perunio: parado" instead of BR-K05's downloads-off line (E-D660).
 
 ## specs/erp/inbox (checked 2026-12-14)
 
@@ -47,14 +47,17 @@ Fixed in the same change: "Ignorar remitente" left on the list a mail whose fili
 Covered: requirements `R-C1` to `R-C24` and `R-C27` to `R-C29`, the tables of section 3, the decisions of section 5 and
 the 165 `CA-` texts of section 4 (all equal to the code's, compared by script; the code holds further `CA-` texts from
 the part plans, which were not checked), against `src/`, `migrations/` and `tests/`, by reading the code. `R-C9` to
-`R-C12`, `R-C22` and part of the decisions were only sampled.
+`R-C12` and `R-C22` were checked clause by clause on 2026-12-14; part of the decisions were only sampled.
 
-| Id     | Gap                                                                                                                                                                                                                                                                                                                                      |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-C29  | Not built: no `mail_senders` setting, no match on suppliers' `quote_email`, mail is not closed by default and there is no "remitente no conocido" count. The load reads what `mail_query` returns that passes DMARC or DKIM (`catalog_load/mailbox.py`), so only a `from:` query limits senders. E-D697 still waits for the owner's yes. |
-| R-C23  | A bug left open: a Drive or Gmail listing error ends the whole load; what was already saved stays and no report is queued (`catalog_load/command.py`). Left because the bulk now comes from `catalog-import` and the loader is kept as it is (E-D691).                                                                                   |
-| R-C6   | A RUC that belongs to a vendor answers CA-006 and then shows the home: the catalog has no vendor card, the home search leaves vendors out, and nothing turns a vendor into a supplier. Owner call.                                                                                                                                       |
-| R-C28  | Only 15 of the seed's doubts are sent, and a long message is cut further (`seed.py`); a hidden category's name is printed to the terminal; duplicate and reference errors show only after the schema errors are fixed.                                                                                                                   |
+| Id    | Gap                                                                                                                                                                                                                                                                                                                                      |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-C29 | Not built: no `mail_senders` setting, no match on suppliers' `quote_email`, mail is not closed by default and there is no "remitente no conocido" count. The load reads what `mail_query` returns that passes DMARC or DKIM (`catalog_load/mailbox.py`), so only a `from:` query limits senders. E-D697 still waits for the owner's yes. |
+| R-C23 | A bug left open: a Drive or Gmail listing error ends the whole load; what was already saved stays and no report is queued (`catalog_load/command.py`). Left because the bulk now comes from `catalog-import` and the loader is kept as it is (E-D691).                                                                                   |
+| R-C6  | A RUC that belongs to a vendor answers CA-006 and then shows the home: the catalog has no vendor card, the home search leaves vendors out, and nothing turns a vendor into a supplier. Owner call.                                                                                                                                       |
+| R-C10 | A customer email cannot be removed or corrected: "Correos" only adds (`screens_customers.py`, `parties.add_email`). "Historial" restore is the only way, needs `catalogo` or `admin` and takes other fields back too. Owner call; a button is new copy.                                                                                  |
+| R-C11 | The rename and move pickers show the bare category name, so the same name in two groups gives two identical rows, and CA-171 and CA-191 do not say which was picked. New copy.                                                                                                                                                           |
+| R-C11 | "Unique within the group" is case and accent sensitive: "aceites" is created next to "Aceites". Owner call.                                                                                                                                                                                                                              |
+| R-C9  | A contact's role cannot be left empty: the question offers Ventas, Despacho and Otro, and "no" after "Otro" is saved as the role "no". The "saved" text names the role, so a fix needs new copy.                                                                                                                                         |
 
 Fixed in the same change: typing a vendor's name on the catalog home failed (R-C4), and restoring a supplier's or
 vendor's version wrote back the legal name and address SUNAT had since filled (R-C27, E-D690).
@@ -78,13 +81,11 @@ Covered: requirements `R-E1` to `R-E48`, the settings and tables of sections 3 a
 decisions `E-D400` to `E-D610`, against `src/invoicebot/modules/exports/`, `migrations/` and `tests/`, by reading the
 code. E6d's real issuer is not built (it waits for an issuing `mk-sunat-api`), so it is not listed below.
 
-| Id             | Gap                                                                                                                                                                                                                  |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-E9           | Saved files are named `<number>_<kind>`; the `_<document>` part is never added (`kernel/sale_folder.py`): the number is read only after the save. Needs a rename after reading, or the spec drops it.                |
-| R-E26, R-E28   | EM-059 and EM-054 go to the owner only (`reminders.py`), not to every configured admin as R-E4 asks for the confirmation. Owner call.                                                                                |
-| R-E32          | EM-147 ("Ya lo envié" on EM-207, EM-202 and EM-032) is in neither the catalog nor the code; other mails use EM-137, EM-143 or EM-170. Add the button, or drop the id from the spec.                                  |
-| E-D610         | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                                               |
-| R-E1           | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them.                    |
+| Id           | Gap                                                                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-E26, R-E28 | EM-059 and EM-054 go to the owner only (`reminders.py`), not to every configured admin as R-E4 asks for the confirmation. Owner call.                                                             |
+| E-D610       | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                            |
+| R-E1         | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them. |
 
 Fixed in the same change: new seals undo the BL approval and remake the list from every path (E-D470); a new version
 keeps an accepted invoice only when its total is the same (E-D469); unit facts are read from an HTML table (R-E34); a
@@ -111,8 +112,6 @@ sections, and the 532 texts of section 5 (compared character for character with 
 | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | R-Q15 | The spec asks for SUNAT's USD selling rate for a day. `sunat/mk_adapter.py` `exchange_rate` always raises `SunatUnavailable` (marked `shortcut:`, the library reads none yet), so no price is suggested in production, a USD supplier price gives no cost, and CP-038 marks no "la menor" across currencies. |
 | R-Q37 | "Nueva versión" of a lapsed quotation "with today's prices": `modules/sales/versions.py` copies the old version's prices, costs, margins and rate; VE-050 asks to check them. Needs an owner call.                                                                                                           |
-| R-Q4  | `merma` goes to "the admin"; `kernel/notices.py` skips the person who acted, so an admin who registers a merma gets no CP-088. The spec excludes the actor only for other notice types.                                                                                                                      |
-| R-Q57 | CP-020 offers "Escribir precios" on an open request only; after an order it is left out (`purchases/mail_events.py`), though E-D385 takes later prices there. Spec and code need to agree.                                                                                                                   |
 
 Fixed in the same change: the request card offers "Confirmar pedido" (R-Q74), so a request whose rival never answered
 can be ordered; the quotation card offers "Enviar" and "Ver hilo" (R-Q48); "Otra cosa", a lapsed reply's "Nueva
@@ -133,22 +132,29 @@ tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug foun
 | R-K39 | The person card has no "Canales:" line, and the new `AD-004` and `AD-013` wording is not applied.                                                                                                            |
 | R-K40 | The `AD-016` reply has no "Vincular Telegram" button (`E-D685`).                                                                                                                                             |
 | R-K36 | The proposed texts `AD-700` to `AD-713` are taken by the Historial texts (`R-A40`): they need other ids before this is built.                                                                                |
-| R-K32 | "At most 20 new in 24 hours" counts the requests still stored, and an approval deletes its request, so approved ones leave the count. Only an admin's approval can raise it.                                 |
 
 Fixed in the same change: tests that cited `R-K9` (reserved), and two store tests that cited `R-K2`, for other behavior
 now cite `R-K12`, `R-K6` and spec section 3.
 
 ## specs/erp/mvp4a (checked 2026-12-14)
 
-Covered: requirements `R-G1` to `R-G34` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
-by reading the code; decisions only where a finding touched them. `R-G35` to `R-G40` were not checked.
+Covered: requirements `R-G1` to `R-G40` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
+by reading the code; decisions only where a finding touched them. `R-G39` (the switch) is left unbuilt by `E-D266`.
 
-| Where         | Gap                                                                                                                                                                                                                                                                           |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller.                                                                                                                                                            |
-| R-G5, E-D046  | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)?                                                                                                                |
-| R-A27, E-D037 | A bank account off in `erp.yaml` and turned on with "Activar" gets no statement password, also after a restart: `erp_seams.with_bank` builds the unlocker once, from the file. Owner: read every account's password (changes E-D037), or rebuild it from the stored settings? |
-| R-G33         | The spec accepts any single calendar month; `bank/intake.py` also refuses a month that has not ended, with BA-007, whose text does not say so.                                                                                                                                |
+| Where         | Gap                                                                                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller.                                             |
+| R-G5, E-D046  | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)? |
 
 Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
 an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).
+Also fixed: an account switched on in /admin gets its statement password (R-A27, E-D302). R-G33 now says the month
+must have ended, as the code does; the BA-007 text stays.
+
+## Copy review (2026-12-14): spec and code disagree
+
+| Id                     | Gap                                                                                                                                          |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| VE-202, VE-203, VE-205 | The greeting always uses the customer's short name; the spec says the contact who wrote, else the short name.                                |
+| VE-083, VE-048         | The sentences are filled with button titles; VE-514 to VE-518, which the spec gives for them, are not used.                                  |
+| VE-513, CP-520         | A bounced mail always gives "el servidor … lo rechazó" (VE-512 and CP-519 go unused) as the reason, also for an address that does not exist. |

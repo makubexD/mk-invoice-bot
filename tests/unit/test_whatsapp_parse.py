@@ -7,14 +7,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, AttachmentKind, InboundMessage
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.sender_hash import sender_hash
+from invoicebot.channels.whatsapp.client import WhatsAppClient
+from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
 from invoicebot.channels.whatsapp.parse import ParsedWebhook, parse_webhook
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import Config
+from invoicebot.config.models import Config, MediaLimits, MediaMaxBytes
+from invoicebot.kernel.files import ChannelMedia
 from invoicebot.kernel.people import WHATSAPP_CODE_PATTERN
 from invoicebot.store.whatsapp_ids import Binding
 
@@ -490,3 +494,28 @@ def test_unknown_sender_press_never_asks_to_join(
     parsed = _parse(_payload(message), erp_index)
 
     assert (len(parsed.stale_presses), len(parsed.join_asks)) == (stale, asks)
+
+
+_FAKE_API_VALUE = "not-a-real-one"
+
+
+async def test_a_documents_own_name_reaches_the_media_file(index: ProfileIndex, tmp_path: Path) -> None:
+    """D10: ``document.filename`` comes through the parser and the fetcher, without its path."""
+    body = b"%PDF-1.7\n" + bytes(20)
+    document = {"id": "1234567890", "mime_type": "application/pdf", "filename": "a\\F001-123.pdf"}
+    msg = _only(_parse(_payload(_message(message_type="document", document=document)), index))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "graph.facebook.com":
+            info = {"url": "https://mmg.whatsapp.net/v/media", "mime_type": "application/pdf"}
+            return httpx.Response(200, json=info | {"file_size": len(body)})
+        return httpx.Response(200, content=body)
+
+    caps = MediaMaxBytes(image=1000, pdf=1000, xml=1000, zip=1000)
+    limits = MediaLimits(max_megapixels=1, max_bytes=caps, zip_max_entries=1, zip_max_ratio=1)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = WhatsAppClient(http, phone_number_id="1", graph_api_version="v23.0", token=_FAKE_API_VALUE)
+        media = ChannelMedia({"whatsapp": WhatsAppMediaSource(client)}, tmp_path / "work", limits)
+        file = await media.read("whatsapp", msg.attachments[0])
+
+    assert (file.name, file.data) == ("F001-123.pdf", body)

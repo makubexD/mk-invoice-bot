@@ -100,7 +100,7 @@ async def test_a_hidden_supplier_leaves_the_lists_and_comes_back(chat: CatalogCh
     shown, again = await chat.press(f"cat_suphide_show_{supplier}")
 
     assert asked.rule_id == "CA-012"
-    assert "Su historial (1 precio) se queda. ¿Oculto?" in asked.text
+    assert "Su historial (1 precio) se queda. ¿Lo oculto?" in asked.text
     assert [b.title for b in asked.buttons] == ["Ocultar", "Cancelar"]
     assert done.rule_id == "CA-195"
     assert "Oculto. Lo puedes mostrar de nuevo desde Proveedores → Ocultos." in done.text
@@ -131,6 +131,21 @@ async def test_the_hide_question_counts_two_prices_in_the_plural(chat: CatalogCh
     [asked] = await chat.press(f"cat_suphide_{supplier}")
 
     assert "Su historial (2 precios) se queda." in asked.text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_hidden_products_list_names_the_product(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C22, R-C16: "Ocultos" under Productos lists the hidden product and opens its card."""
+    async with db_pool.connection() as conn:
+        product = await _product(conn)
+    await chat.press(f"cat_prodhide_{product}")
+    await chat.press(f"cat_prodhide_yes_{product}")
+
+    [hidden] = await chat.press("cat_hidden_products")
+
+    assert hidden.rule_id == "CA-198"
+    assert hidden.buttons[0].title == PRODUCT[:20]
+    assert [b.id for b in hidden.buttons] == [f"cat_product_{product}", "cat_products"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

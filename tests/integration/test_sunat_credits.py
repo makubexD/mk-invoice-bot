@@ -13,17 +13,21 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.config.loader import load_config
+from invoicebot.secrets import SecretStore
 from invoicebot.store import kv
 from invoicebot.sunat.credits import CREDITS_KEY, RecordingPort, credits_left
+from invoicebot.sunat.factory import build_port
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.perunio_state import PerunioEvent, PerunioNotices, low_notice, skip, skipped, unskip
-from invoicebot.sunat.port import DocKey, Fetched, SunatBlocked, SunatNotFound
+from invoicebot.sunat.port import DocKey, Fetched, SunatBlocked, SunatDownloadsOff, SunatNotFound
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "sunat_fake.yaml"
 KEY = DocKey("20000000001", "01", "E001", 40, "recibido")
 PDF = frozenset({"pdf"})
+EXAMPLE_CONFIG = Path(__file__).parents[2] / "config" / "example.yaml"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -185,6 +189,18 @@ async def test_a_quota_block_sets_the_flag_notifies_once_and_refuses_the_next_ca
     assert (kind, second.value.kind) == ("quota", "quota")
     assert len(fake.calls) == calls_after_first
     assert events == [PerunioEvent("quota")]
+
+
+async def test_downloads_switched_off_are_said_even_with_a_skip_flag_left_over(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S13, E-D660: an old block must not hide that downloads are now off."""
+    port = build_port(load_config(EXAMPLE_CONFIG), SecretStore({}), db_pool, lookups=False)
+    async with db_pool.connection() as conn:
+        await skip(conn, "quota")
+
+    with pytest.raises(SunatDownloadsOff):
+        await port.fetch_document(KEY, PDF)
 
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)

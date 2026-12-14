@@ -107,7 +107,7 @@ async def _answering(task: TaskContext, msg: InboundMessage) -> AsyncIterator[Mo
 
 
 async def _answer_pdf(task: TaskContext, msg: InboundMessage, settings: BankSettings, seams: Seams) -> None:
-    unlocked = await _open_pdf(task, msg, seams)
+    unlocked = await _open_pdf(task, msg, seams, settings)
     if unlocked is None:
         return
     # In a thread: it scans text nobody vouches for.
@@ -144,11 +144,14 @@ async def _refuse(
             await _not_a_statement(ctx, msg)
 
 
-async def _open_pdf(task: TaskContext, msg: InboundMessage, seams: Seams) -> UnlockedPdf | None:
+async def _open_pdf(
+    task: TaskContext, msg: InboundMessage, seams: Seams, settings: BankSettings
+) -> UnlockedPdf | None:
     """The sent PDF opened, or None after answering why it cannot be."""
     try:
         file = await seams.media.read(msg.channel, msg.attachments[0])
-        return await seams.unlocker.unlock(file.data)
+        names = [a.password_secret for a in settings.active_accounts if a.password_secret]
+        return await seams.unlocker.unlock(file.data, names)
     except PdfLocked:
         async with _answering(task, msg) as ctx:
             await ctx.reply("BA-005", record=ids.RECORD)

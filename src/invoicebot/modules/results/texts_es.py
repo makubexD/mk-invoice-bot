@@ -45,7 +45,7 @@ RESULTS = Catalog(
         ),
         "RS-003": "La cotización no tiene tipo de cambio.\nEscríbelo (soles por 1 {currency}):",
         "RS-004": "Mercadería\n{goods}\nGastos\n{gastos}",
-        "RS-005": "Gastos recientes sin embarque:\n{lines}",
+        "RS-005": "¿Qué gasto añado a este embarque?\n{lines}",
         "RS-008": "No puedo calcularlo: hay montos en {currency} y el tipo de cambio es de otra moneda.",
         "RS-009": "Solo el dueño ve los resultados.",
         "RS-010": "{lines}",

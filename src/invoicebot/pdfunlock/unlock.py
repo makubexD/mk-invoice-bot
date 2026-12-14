@@ -8,7 +8,7 @@ import json
 import logging
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -35,21 +35,21 @@ HELPER_MODULE = "invoicebot.pdfunlock"
 
 @dataclass(frozen=True)
 class HelperUnlocker:
-    """A ``PdfUnlocker`` that runs the helper process; ``passwords`` stay out of ``repr``.
+    """A ``PdfUnlocker`` that runs the helper process; ``read_password`` gives a name its password, or None.
 
     ``helper_prefix`` is the sandbox wrapper put before the helper's argv (D147). ``slot`` is held while the
     helper runs; the app passes its heavy slot, which is not reentrant. ``timeout_s`` times only the run.
     """
 
-    passwords: tuple[str, ...] = field(repr=False)
+    read_password: Callable[[str], str | None] = field(repr=False)
     timeout_s: float = DEFAULT_TIMEOUT_S
     max_bytes: int = DEFAULT_MAX_BYTES
     max_pages: int = DEFAULT_MAX_PAGES
     helper_prefix: tuple[str, ...] = ()
     slot: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(1), repr=False)
 
-    async def unlock(self, data: bytes) -> UnlockedPdf:
-        """Open ``data`` with no password, then with each one (E-D037).
+    async def unlock(self, data: bytes, password_names: Sequence[str]) -> UnlockedPdf:
+        """Open ``data`` with no password, then with each named one (E-D037).
 
         Raises:
             PdfLocked: no password opens it.
@@ -61,9 +61,9 @@ class HelperUnlocker:
             raise PdfUnreadable("the PDF is larger than the limit")
         helper = [sys.executable, "-P", "-m", HELPER_MODULE, str(self.max_bytes), str(self.max_pages)]
         argv = [*self.helper_prefix, *helper]
-        request = json.dumps(
-            {"pdf": base64.b64encode(data).decode("ascii"), "passwords": list(self.passwords)}
-        )
+        named = (self.read_password(name) for name in dict.fromkeys(password_names))
+        passwords = [password for password in named if password is not None]
+        request = json.dumps({"pdf": base64.b64encode(data).decode("ascii"), "passwords": passwords})
         numerator, denominator = BASE64_RATIO
         max_output = self.max_bytes * numerator // denominator + TEXT_ALLOWANCE_BYTES
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
@@ -106,22 +106,23 @@ def build_unlocker(
     helper_prefix: tuple[str, ...],
     slot: asyncio.Semaphore,
 ) -> HelperUnlocker:
-    """Collect the password of every active account from the secret store.
+    """Return an unlocker that may read the password of any account of ``bank_section``.
 
-    A secret the store lacks is skipped and logged by name, never by value.
+    Which of them it reads is chosen at each ``unlock``, so an account switched on later is covered
+    (E-D302). A secret the store lacks is skipped and logged by name, never by value.
     """
-    names = list(
-        dict.fromkeys(
-            account["password_secret"]
-            for account in bank_section.get("accounts", ())
-            if account.get("active", True) and account.get("password_secret")
-        )
-    )
-    secrets = store.scoped(SECRET_ADAPTER, set(names))
-    passwords: list[str] = []
-    for name in names:
+    declared = {
+        account["password_secret"]
+        for account in bank_section.get("accounts", ())
+        if account.get("password_secret")
+    }
+    secrets = store.scoped(SECRET_ADAPTER, declared)
+
+    def read(name: str) -> str | None:
         try:
-            passwords.append(secrets.get(name))
+            return secrets.get(name)
         except SecretMissing:
             logger.error("bank password secret missing", extra={"secret": name})
-    return HelperUnlocker(passwords=tuple(passwords), helper_prefix=helper_prefix, slot=slot)
+            return None
+
+    return HelperUnlocker(read_password=read, helper_prefix=helper_prefix, slot=slot)

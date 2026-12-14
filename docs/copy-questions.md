@@ -159,3 +159,25 @@ and the ¿? pairs.
     "Mensajes" cannot change them.
     - Proposed: keep the name, since whoever runs the server needs it, and end with "Pásale este mensaje a quien
       administra el servidor.", as in question 5.
+
+## Más textos (revisión 2026-12-14)
+
+21. **"a nombre de ningún cliente" (BR-R03, BR-R07).** A boleta with no customer data builds a sentence that is not
+    good Spanish; spec 06 defines the words.
+    - Proposed: its own sentence, "Esta boleta no tiene datos del cliente. ¿En qué flujo lo registro?"
+22. **BR-E03.** "¿La corrijo? fecha=dd/mm/aaaa" asks to correct, but the person types the date.
+    - Proposed: "La fecha {fecha} parece incorrecta. Si está mal, escríbeme fecha=dd/mm/aaaa."
+23. **Singular counts in capture's texts** (BR-P01, BR-P04, BR-S01, BR-O01, BR-O07, `/reiniciar`): "1 facturas".
+    - Proposed: reword as "Facturas: {n}" and the like, changing spec 06 with them.
+24. **EM-207** is the only agency mail with no greeting.
+    - Proposed: start it with "Estimados,", as EM-202 to EM-208 do.
+25. **CP-205** says "Buenos días" at any hour.
+    - Proposed: "Hola, adjunto el pago de {amount}."
+26. **English quotation, Spanish mail.** The quotation PDF can be English (VE-141); the mail body cannot.
+    - Question: should an English quotation go with an English mail?
+27. **Texts in "Mensajes" that change nothing:** VE-107, VE-118, VE-119, VE-176, VE-525, CP-142, CP-157, CP-517,
+    CP-519, as far as a search finds.
+    - Question: use them or remove them?
+28. **Fixed pages and books.** The Google sign-in pages (`api/google_callback.py`) and the accountants' book headers
+    (`modules/expenses/generated.py`) are written in the code.
+    - Proposed: keep them fixed.
