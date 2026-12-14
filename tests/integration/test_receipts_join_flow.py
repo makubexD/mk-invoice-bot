@@ -265,8 +265,7 @@ async def test_the_menu_of_the_person_let_in_is_the_receipt_one_and_a_plain_text
 
     [menu] = [b for b in bot.sent if b.get("scope") == {"type": "chat", "chat_id": STRANGER}]
     names = [entry["command"] for entry in menu["commands"]]
-    assert names[0] == "reembolsos"
-    assert set(names) == {"reembolsos", "guia_recibos", "estado", "pendientes", "cancelar", "reprocesar"}
+    assert names == ["reembolsos", "guia_recibos", "estado", "cancelar", "reprocesar", "pendientes"]
 
     await bot.telegram(text="hola")
     assert await _rules(bot, profile_id) == [

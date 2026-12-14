@@ -85,7 +85,7 @@ VIEW_STEPS = (
 
 
 def plain_name(person: DbPerson) -> str:
-    """Name the person's folder and "Persona" cell: their cleaned name and their id (R-U5, E-D242).
+    """Return the person's legal name in capture's copy of the config: cleaned name and id (E-D240).
 
     The name came from a channel profile, so only letters, digits, spaces and ``. _ -`` are kept.
     """
@@ -274,7 +274,7 @@ class PersonJobs:
 
 
 def per_person(jobs: PersonJobs, registry: Registry, handlers: Mapping[str, Handler]) -> dict[str, Handler]:
-    """Return ``handlers`` with a receipt user's jobs run on their view of the config (R-U4, R-U5).
+    """Return ``handlers`` with a receipt user's jobs run on their view of the config (R-U4).
 
     Any other job runs as before. While the module is off, or once the person is gone, their job also
     reaches the owner's handler, which does not know them and fails it: nothing of theirs is ever
