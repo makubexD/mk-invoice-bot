@@ -178,3 +178,20 @@ async def test_what_the_sale_had_shows_in_the_shipment(
     assert all(f.name in shown.text for f in filed)
     [more] = await chat.press(f"emb_more_{operation.id}")
     assert "Corregir factura" not in [b.title for b in more.buttons]
+
+
+@pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
+async def test_older_files_are_reached_with_mas(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-E10: "Archivos" shows the newest six, and "Más" the ones before them."""
+    chat, _, _, op = await _confirmed(db_pool, tmp_path, channel)
+    for _ in range(8):
+        await _upload(chat, op)
+    names = await _filed(db_pool, op)
+
+    newest = _one(await chat.press(f"emb_files_{op}"), "EM-037")
+    assert [b.title for b in newest.buttons] == ["Subir", "Más", "Volver"]
+    assert [n for n in names if f"{n}\n" in newest.text] == names[2:]
+
+    older = _one(await chat.press(newest.buttons[1].id), "EM-037")
+    assert [n for n in names if f"{n}\n" in older.text] == names[:2]
+    assert [b.title for b in older.buttons] == ["Subir", "Volver"]
