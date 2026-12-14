@@ -7,6 +7,7 @@ import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -19,12 +20,14 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.test_erp_receipt_users import _no_expenses
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.telegram_webhook import WEBHOOK_HEADER
 from invoicebot.channels.telegram.client import TELEGRAM_SECRETS
 from invoicebot.channels.whatsapp.client import WHATSAPP_SECRETS
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, TelegramChannel
+from invoicebot.erp_seams import release_receipt
 from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
@@ -35,6 +38,7 @@ from invoicebot.queue.held import HoldPolicy
 from invoicebot.queue.outbox import OutboxSender
 from invoicebot.secrets import SecretStore
 from invoicebot.store.whatsapp_ids import Binding, bind
+from invoicebot.wiring import receipts
 from invoicebot.wiring.channels import CHANNEL_SECRETS, ChannelWiring
 from invoicebot.wiring.telegram import TelegramBuilder
 from invoicebot.wiring.whatsapp import WhatsAppBuilder
@@ -81,8 +85,10 @@ class _Bot:
         transports = {w.name: w.transport for w in self.wirings}
         await OutboxSender(self.pool, transports, policy=policy).send_pending()
 
-    async def telegram(self, sender: int = STRANGER, *, text: str = MESSAGE, **who: Any) -> None:
-        """Deliver one private Telegram message."""
+    async def telegram(
+        self, sender: int = STRANGER, *, text: str = MESSAGE, photo: bool = False, **who: Any
+    ) -> None:
+        """Deliver one private Telegram message, a photo of no text when ``photo``."""
         number = next(_IDS)
         person = {"id": sender, "is_bot": False, "first_name": "Eva", "username": "eva_ejemplo", **who}
         message = {
@@ -90,7 +96,7 @@ class _Bot:
             "date": int(datetime.now(UTC).timestamp()),
             "chat": {"id": sender, "type": "private"},
             "from": person,
-            "text": text,
+            **({"photo": [{"file_id": "synthetic_photo", "file_size": 1024}]} if photo else {"text": text}),
         }
         await self._telegram_update({"update_id": number, "message": message})
 
@@ -113,6 +119,7 @@ class _Bot:
         user_id: str | None = None,
         kind: str = "text",
         name: str = "Eva Ejemplo",
+        text: str = MESSAGE,
     ) -> None:
         """Deliver one WhatsApp message."""
         sender = {"from": number, "from_user_id": user_id}
@@ -120,8 +127,9 @@ class _Bot:
             "id": f"wamid.join{next(_IDS)}",
             "timestamp": str(int(datetime.now(UTC).timestamp())),
             "type": kind,
-            "text": {"body": MESSAGE},
+            "text": {"body": text},
             **{key: value for key, value in sender.items() if value is not None},
+            **({"image": {"id": f"media{next(_IDS)}", "mime_type": "image/jpeg"}} if kind == "image" else {}),
         }
         contact = {"profile": {"name": name}, "wa_id": number, "user_id": user_id}
         value = {"contacts": [contact], "messages": [message]}
@@ -156,8 +164,18 @@ class _Bot:
 async def _forget(pool: Pool) -> None:
     async with pool.connection() as conn:
         await conn.execute("DELETE FROM whatsapp_user_ids WHERE profile_id ~ '^p-[0-9]+$'")
-        await conn.execute("DELETE FROM messages WHERE profile_id ~ '^p-[0-9]+$'")
+        # The owner's too: a module imported under two names counts update ids twice from one start.
+        await conn.execute(
+            "DELETE FROM messages WHERE profile_id ~ '^p-[0-9]+$' OR profile_id = %s", (OWNER,)
+        )
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s OR recipient ~ '^p-'", (OWNER,))
+        # What a photo from an approved person left (the receipts rig): their jobs, files and invoices.
+        for table in ("jobs", "files", "events", "fetch_attempts", "pending_actions"):
+            await conn.execute(
+                f"DELETE FROM {table} WHERE invoice_id IN"  # noqa: S608 - fixed table names
+                " (SELECT id FROM invoices WHERE profile_id ~ '^p-[0-9]+$')"
+            )
+        await conn.execute("DELETE FROM invoices WHERE profile_id ~ '^p-[0-9]+$'")
         for table in (
             "k_held_messages",
             "outbox",
@@ -185,14 +203,17 @@ async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str, owner_prefers: str) 
     await _forget(db_pool)
     cfg = _config(owner_prefers)
     (tmp_path / "erp.yaml").write_text(erp_yaml, encoding="utf-8")
-    erp = await erp_wiring(
-        db_pool,
-        tmp_path,
-        cfg,
-        AVAILABLE,
-        code_key=CODE_KEY,
-        deps=ModuleDeps(catalog_fake_sunat(), COMPANY_RUC),
+    # ``receipts`` needs ``expenses`` listed (R-U2): an empty stand-in, and capture's receipt intake.
+    with_receipts = "receipts" in erp_yaml
+    deps = ModuleDeps(
+        catalog_fake_sunat(),
+        COMPANY_RUC,
+        data_dir=tmp_path if with_receipts else None,
+        receipt_release=release_receipt if with_receipts else None,
+        receipt_intake=partial(receipts.intake, cfg) if with_receipts else None,
     )
+    available = {**AVAILABLE, "expenses": _no_expenses} if with_receipts else AVAILABLE
+    erp = await erp_wiring(db_pool, tmp_path, cfg, available, code_key=CODE_KEY, deps=deps)
     assert erp is not None
     sent: list[dict[str, Any]] = []
 
@@ -208,7 +229,11 @@ async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str, owner_prefers: str) 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as out:
         for builder in (
             TelegramBuilder(
-                tmp_path, sender_fallback=senders.resolve, invite_pattern=INVITE_PATTERN, erp=erp
+                tmp_path,
+                sender_fallback=senders.resolve,
+                invite_pattern=INVITE_PATTERN,
+                extra_addresses=senders.telegram_ids,  # as app.py: the outbox reaches a person let in
+                erp=erp,
             ),
             WhatsAppBuilder(
                 tmp_path,
