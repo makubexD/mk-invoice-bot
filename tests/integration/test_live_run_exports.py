@@ -1,8 +1,9 @@
 """The "Embarques (14)" script of ``docs/manual/live-run.md``, played on the fake channels (E9).
 
-The owner ``o`` is the admin; ``ana`` is the forwarder, whose one area is ``contenedor``. Buttons are
-pressed by the label the script names, so a wrong label fails here. The customer's mail (step 1), the
-real mail to the forwarder (step 8), SOL (step 10), real Drive (step 13) and the second account are
+The owner ``o`` is the admin; ``ana`` is the forwarder, whose one area is ``contenedor``. Most buttons
+are pressed by the label the script names, so a wrong label fails there; a few (opening a card,
+confirming, Ventas' cancel and old buttons) are pressed by id. The customer's mail (step 1), the real
+mail to the loading contact (step 8), SOL (step 10), real Drive (step 13) and the second account are
 [manual] in the script.
 """
 
@@ -112,11 +113,16 @@ def _files() -> dict[bytes, FileText]:
 async def _forwarder(pool: Pool, tmp_path: Path, channel: Channel = "telegram") -> CatalogChat:
     """``ana``, whose one area is ``contenedor`` (the script's second account)."""
     chat = exports_chat(pool, tmp_path, channel, sender=DB_CHATTER)
+    await _only_area(pool, chat, "contenedor")
+    return chat
+
+
+async def _only_area(pool: Pool, chat: CatalogChat, area: str) -> None:
+    """Leave ``chat``'s person with ``area`` alone."""
     profile_id = await chat.ready()
     async with pool.connection() as conn:
         await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (profile_id,))
-        await store.grant(conn, profile_id, "contenedor", OWNER, await store.db_now(conn))
-    return chat
+        await store.grant(conn, profile_id, area, OWNER, await store.db_now(conn))
 
 
 async def _live(pool: Pool, quote_id: int) -> records.Operation:
@@ -142,8 +148,7 @@ async def _confirmed(pool: Pool, chat: CatalogChat) -> tuple[int, int]:
 
 async def _load(chat: CatalogChat, op: int) -> Replies:
     """Step 7: "Datos de carga", to the notice."""
-    booking = _one(await _tap(chat, await _card(chat, op), "Datos de carga"), "EM-013")
-    assert "booking" in booking.text.lower()
+    _one(await _tap(chat, await _card(chat, op), "Datos de carga"), "EM-013")
     day = await chat.send("BKG123")
     kind = _one(day, "EM-035")
     _one(await _tap(chat, kind, "40' HC"), "EM-014")
@@ -156,8 +161,7 @@ async def _load(chat: CatalogChat, op: int) -> Replies:
 async def _guide_data(chat: CatalogChat, op: int) -> Sent:
     """Steps 9 and 10, to the guide's data (EM-024)."""
     await _tap(chat, _one(await _load(chat, op), "EM-018"), "No avisar")
-    pasting = _one(await _tap(chat, await _card(chat, op), "Datos de unidad"), "EM-020")
-    assert pasting.text
+    _one(await _tap(chat, await _card(chat, op), "Datos de unidad"), "EM-020")
     replies = await chat.send(_PASTE)
     await _tap(chat, _one(replies, "EM-019"), "Correcto")
 
@@ -170,7 +174,7 @@ async def _guide_data(chat: CatalogChat, op: int) -> Sent:
         asked = await chat.send(answer or _GUIDE_FACTS[message.text.split("Falta: ")[1].rstrip(".")])
     assert {"EM-021", "EM-022", "EM-023"} <= set(questions)
     data = _one(asked, "EM-024")
-    assert "SOL" in data.text
+    assert "Contenedor: ABCU1234567" in data.text
     return data
 
 
@@ -253,7 +257,7 @@ async def test_the_forwarder_opens_nothing_else(db_pool: Pool, tmp_path: Path, c
 
 
 async def test_the_list_the_card_and_the_loading_notice(db_pool: Pool, tmp_path: Path) -> None:
-    """R-E11, R-E12, R-E33; live-run #6-#8: EM-001, the card, EM-013 to EM-016 and EM-018."""
+    """R-E11, R-E12; live-run #6-#8: EM-001, the card, EM-013 to EM-016 and EM-018."""
     chat = _world(db_pool, tmp_path, {})
     _, op = await _confirmed(db_pool, chat)
 
@@ -295,11 +299,21 @@ async def test_the_documents_to_the_closed_operation(db_pool: Pool, tmp_path: Pa
     operation = await _operation_by_id(db_pool, op)
     assert operation.state == "closed"
     await _only_contenedor_shown(chat, db_pool, tmp_path)
-    names = {item.name for items in folders._items.values() for item in items}
-    assert {"3_Carga", "4_Documentos", "5_Correos"} <= names
-    kinds = ("Ticket.pdf", "packing_list.pdf", "packing_list_datos", "Factura.xml", "Guía.pdf", "DAM.pdf")
-    assert {f"COT-2027-001_{kind}" for kind in (*kinds, "BL_borrador.pdf")} <= names  # R-E9
+    await _filed_in_drive(folders)
     assert [b.title for b in (await _card(chat, op)).buttons] == ["Archivos"]
+
+
+async def _filed_in_drive(folders: FakeFolders) -> None:
+    """Step 13's Drive check: the operation's folder, its three subfolders and their files (R-E9)."""
+    [operation] = [
+        item for item in await folders.children(OPERATIONS) if item.name.startswith("COT-2027-001_")
+    ]
+    inside = {item.name: item.id for item in await folders.children(operation.id)}
+    assert {"3_Carga", "4_Documentos", "5_Correos"} <= set(inside)
+    documents = ("packing_list.pdf", "packing_list_datos", "Factura.xml", "BL_borrador.pdf", "DAM.pdf")
+    for subfolder, kinds in (("3_Carga", ("Ticket.pdf", "Guía.pdf")), ("4_Documentos", documents)):
+        names = {item.name for item in await folders.children(inside[subfolder])}
+        assert {f"COT-2027-001_{kind}" for kind in kinds} <= names, subfolder
 
 
 async def _only_contenedor_shown(chat: CatalogChat, pool: Pool, tmp_path: Path) -> None:
@@ -355,10 +369,7 @@ async def test_someone_with_only_embarques_is_sent_to_ventas(db_pool: Pool, tmp_
     chat = _world(db_pool, tmp_path, {})
     quote_id, op = await _confirmed(db_pool, chat)
     worker = exports_chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
-    profile_id = await worker.ready()
-    async with db_pool.connection() as conn:
-        await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (profile_id,))
-        await store.grant(conn, profile_id, "embarques", OWNER, await store.db_now(conn))
+    await _only_area(db_pool, worker, "embarques")
 
     await _tap(chat, _one(await _tap(chat, await _more(chat, op), "Cambiar proforma"), "EM-030"), "Crear v2")
     await _ventas_edit(db_pool, quote_id)
@@ -384,7 +395,7 @@ async def test_a_cancelled_sale_and_then_the_shipment(db_pool: Pool, tmp_path: P
 
 
 async def test_repeats_and_wrong_answers_change_nothing_twice(db_pool: Pool, tmp_path: Path) -> None:
-    """R-E6, R-E11; live-run #3, #7, #14: a second "Confirmar", a bad date, and /cancelar."""
+    """R-E6, R-E11; live-run #3, #7: a second "Confirmar", a bad date, and /cancelar (not scripted)."""
     chat = _world(db_pool, tmp_path, {})
     quote_id, op = await _confirmed(db_pool, chat)
 
@@ -393,16 +404,17 @@ async def test_repeats_and_wrong_answers_change_nothing_twice(db_pool: Pool, tmp
     await chat.send("BKG123")
     await chat.press(f"emb_hc_{op}")
     _one(await chat.send("31/02"), "EM-066")
-    _one(await chat.send("20/01"), "EM-015")
+    hour = _one(await chat.send("20/01"), "EM-015")
+    _one(await _tap(chat, hour, "19:00"), "EM-016")
     await chat.send("/cancelar")
     after = await chat.send("Valencia")
 
-    assert "EM-018" not in [reply.rule_id for reply in after]
+    assert not {"EM-018", "EM-066"} & {reply.rule_id for reply in after}
     assert (await _operation_by_id(db_pool, op)).destination_port is None
 
 
 async def test_with_the_module_off_there_is_no_command(db_pool: Pool, tmp_path: Path) -> None:
-    """R-K14; live-run precondition: "Embarques" not turned on, so /embarques is not a command."""
+    """R-K6; live-run precondition: "Embarques" not turned on, so /embarques is not a command."""
     deps = with_data_dir(sales_deps(), tmp_path)
     chat = CatalogChat(db_pool, tmp_path, "telegram", factories=SALES_FACTORIES, deps=deps, sender=OWNER)
     chat.erp_modules = {"sales": SALES_SECTION}
@@ -415,13 +427,10 @@ async def test_with_the_module_off_there_is_no_command(db_pool: Pool, tmp_path: 
 
 
 async def test_another_area_does_not_open_embarques(db_pool: Pool, tmp_path: Path) -> None:
-    """R-K14; live-run #5: someone whose one area is ``ventas``."""
+    """R-K12; live-run #5: someone whose one area is ``ventas``."""
     chat = _world(db_pool, tmp_path, {})
     other = exports_chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
-    profile_id = await other.ready()
-    async with db_pool.connection() as conn:
-        await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (profile_id,))
-        await store.grant(conn, profile_id, "ventas", OWNER, await store.db_now(conn))
+    await _only_area(db_pool, other, "ventas")
     await chat.send("/embarques")
 
     replies = await other.send("/embarques")
@@ -439,6 +448,7 @@ async def test_a_guide_done_by_hand_needs_no_pdf(db_pool: Pool, tmp_path: Path) 
     _one(await chat.send("0"), "EM-066")
     _one(await chat.send("100001"), "EM-066")
     again = _one(await chat.send("100000"), "EM-024")
+    assert "Peso bruto: 100,000 kg" in again.text
     done = await _tap(chat, again, "Ya la hice en SOL")
 
     assert "✓ Guía de remisión" in _one(done, "EM-011").text
@@ -456,8 +466,11 @@ async def test_a_guide_that_differs_is_accepted_by_hand(db_pool: Pool, tmp_path:
     warned = _one(await chat.send_file("guia.pdf", "application/pdf", _GUIDE), "EM-026")
 
     assert "Haré otra" in [button.title for button in warned.buttons]
-    saved = _one(await _tap(chat, warned, "Vale la guía"), "EM-025")
-    assert "✓ Contenedor: ZZZU7654321" in saved.text  # the operation takes the guide's value
+    _one(await _tap(chat, warned, "Vale la guía"), "EM-025")
+    async with db_pool.connection() as conn:
+        unit = await records.get_unit(conn, op)
+    assert unit is not None
+    assert unit.container == "ZZZU7654321"  # the operation takes the guide's value
 
 
 async def test_a_branch_without_anexo_warns(db_pool: Pool, tmp_path: Path) -> None:

@@ -19,7 +19,7 @@ sign-in, Drive or third party:
 - Compras, #6 and #10: looking at the real inbox, "Enviados" and Drive (the folders and files are asserted on fakes).
 - Embarques, #1: accept the quotation by replying to its real mail.
 - Embarques, #2 to #5: use your own second account as the forwarder.
-- Embarques, #8: "Enviar" mails the real forwarder.
+- Embarques, #8: "Enviar" mails the real loading contact.
 - Embarques, #10: issue the guide in SOL.
 - Embarques, #13: look at the real Drive, packing list Sheet and mail thread.
 
@@ -269,7 +269,7 @@ Precondition: `sales` on with a quotation that can be accepted (Ventas flow, end
 5. Edge (R-E5): the forwarder types `/embarques`; expect K-006 "Aún no tienes áreas. Pide acceso al administrador." (a guest area opens no command and no list); a typed answer or a file from the forwarder is refused too.
 6. Embarques user: `/embarques`; expect EM-001 "Embarques abiertos:" with rows `<number> · <customer>` described by the next step (EM-501..509); open the row; card EM-011 `{customer} · booking {booking}` with steps (✓ → ·) and the line "Cobrado: {paid} de {total}" (EM-520), shown only to the admin unless Ajustes "Quién ve lo cobrado" (EM-525) is "Todo Embarques" (E-D419).
 7. Press "Datos de carga" (EM-119): EM-013 booking number (type `BKG123`), EM-035 (press "40' HC"), EM-014 `20/01`, EM-015 hour button or "Otra hora", EM-016 port (R-E11).
-8. Expect EM-018 "Aviso de carga para {contact} ({supplier})" with the EM-201 text, "Ya avisé", "No avisar", and "Enviar" (mail as a new thread, R-E33; the forwarder address must be on the card; "Enviar" is **[manual]**).
+8. Expect EM-018 "Aviso de carga para {contact} ({supplier})" with the EM-201 text, "Ya avisé", "No avisar", and "Enviar" (mail as a new thread, R-E33; the loading contact's address must be on the card; "Enviar" is **[manual]**).
 9. Press "Datos de unidad" (EM-120): EM-020; paste `Contenedor: ABCU1234567` / `Placa: ABC-123` lines; expect EM-019 "Unidad asignada", press "Correcto".
 10. Press "Hacer guía" (EM-125): the bot asks each missing fact one at a time (EM-021 "Falta: {field}.", "DAM" first), with the seals (EM-022) and the pallets (EM-023) among them; expect EM-024 "Datos de la guía… Emítela en SOL y envíame el PDF."; "Cambiar peso" tests EM-036 (1 to 100000 kg); issue it in SOL by hand **[manual]** and press "Subir guía" and send the PDF (or "Ya la hice en SOL", which closes the step with no file); expect EM-025 "Guía {doc} guardada." or EM-026 "⚠ La guía dice {field} {found}; anotado: {expected}." with "Haré otra" / "Vale la guía" (the operation takes the guide's value; R-E17).
 11. Optional rest (ticket, packing list, invoice, BL, "Zarpó", DAM): "Subir ticket" → EM-041, "Ver packing list"; EM-043 the net weight per unit, EM-045 packing list, "Correcto"; "Subir factura" → EM-047 (the invoice data), "Subir factura" again, send the PDF or XML → EM-048/049 (invoice equals proforma v{n}); "Enviar" (EM-145) on the card: EM-053 reply for the agency with "Ya los envié"; "Subir BL" → EM-055 "Borrador del BL" with the button "Conforme" (EM-139; admin approves, EM-058); "Zarpó" EM-060; "Subir DAM" EM-069; admin/embarques "Cerrar operación" → EM-061 "Llegó la DAM regularizada. Operación cerrada." (cannot reopen).
