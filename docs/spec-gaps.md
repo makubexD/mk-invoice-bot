@@ -41,3 +41,15 @@ No product gap beyond the spec's own "Known gaps".
 
 Fixed in the same change: "Ignorar remitente" left on the list a mail whose filing never ended, including the mail the admin ignored from
 (R-I9, E-D649). A test now checks R-I4 for arrival and ignoring (keeping and ignoring a mail sends, drafts and changes nothing).
+
+## specs/erp/receipts (checked 2026-12-14)
+
+Covered: the requirements `R-U1` to `R-U20` (`R-U5` withdrawn), the decisions `E-D240` to `E-D242` and `E-D490` to
+`E-D502`, `K-018`, `K-019` and the `RC-` texts (compared character for character), against
+`src/invoicebot/modules/receipts/`, `wiring/receipts.py`, the kernel's receipt paths, `migrations/versions/0036` and
+`0050` and the receipts tests. Beyond the spec's own "Known limits", one requirement is not met in one case (below).
+`E-D499` holds because a claim records no document date; no test pins it.
+
+| Id                  | Gap                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-U13, R-U14, R-U16 | "The sender is told": a sender who lost `recibos` after sending a claim is not. The outbox drops every `RC-` text for them (`kernel/readers.py`, E-D277), while the claim stays with the admin (R-U7) and can still be approved, rejected or repaid. `test_a_claim_sent_before_the_area_was_taken_stays_with_the_admin` sees it queued only. The same rule drops RC-003 (Known limits). Needs an owner call: should the outcome still reach them? |
