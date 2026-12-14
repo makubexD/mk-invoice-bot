@@ -365,7 +365,7 @@ def _cap_check(
     """Run D92's third check: BR-D06 unless the sender already continued (R-7.13)."""
     if answers.get("cap_ok"):
         return None
-    question = cap_question(reading, resolved.flow, invoice_id)
+    question = cap_question(reading.amount("total"), resolved.flow, invoice_id)
     if question is None:
         return None
     text, buttons = question

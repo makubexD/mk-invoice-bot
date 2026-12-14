@@ -18,7 +18,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open       | Decided: A                 |
 | 7     | Captura         | Old-date warning with the official PDF           | Decided: A                 |
 | 8     | Captura         | Who approves a portal link                       | Decided: A                 |
-| 9     | Captura         | Promised in the spec, not in the bot             | Build two, drop three      |
+| 9     | Captura         | Promised in the spec, not in the bot             | Build one, drop three      |
 | 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub     | See entry                  |
 | 11    | Ventas          | Prices in a new version of a lapsed quotation    | Old prices, you check      |
 | 12    | Ventas, Compras | Names and sentences in mails and notices         | Follow the spec            |
@@ -50,7 +50,7 @@ Bot:  Listo: PERSONA DE EJEMPLO ya puede escribir al bot desde 51XXXXXXXXX.
       [Vincular Telegram]
 ```
 
-- **Blocks:** R-K36 to R-K40 (nothing built). Before building, the drafted AD-700 to AD-713 need other IDs.
+- **Blocks:** R-K36 to R-K40 (nothing built). The drafted texts are AD-750 to AD-763.
 - **Source:** [mockups-people-channels.md](mockups-people-channels.md) section 7; [spec-gaps.md](spec-gaps.md) rows R-K36 to R-K40.
 
 ### 2. Gastos: marking a missing document
@@ -162,10 +162,9 @@ The spec says the owner. The bot lets any admin.
 | Item                                                                | Options      | Recommended and why                    | Row          |
 | ------------------------------------------------------------------- | ------------ | -------------------------------------- | ------------ |
 | a. Report XML and photo differences also for mailed or uploaded XML | build / drop | Build: a wrong amount passes unnoticed | R-2.7        |
-| b. Ask about the S/ 50 cap again when the XML total is higher       | build / drop | Build: the person expects the full sum | R-7.13       |
-| c. Routing by the sender's profile                                  | build / drop | Drop until a rule needs it             | R-3.1        |
-| d. Portal address templates such as `{ruc_emisor}`                  | build / drop | Drop until a portal needs it           | R-5.8        |
-| e. "Forward to me" and e-mail draft options                         | build / drop | Drop: nothing uses them                | R-7.2, R-7.7 |
+| b. Routing by the sender's profile                                  | build / drop | Drop until a rule needs it             | R-3.1        |
+| c. Portal address templates such as `{ruc_emisor}`                  | build / drop | Drop until a portal needs it           | R-5.8        |
+| d. "Forward to me" and e-mail draft options                         | build / drop | Drop: nothing uses them                | R-7.2, R-7.7 |
 
 - **Blocks:** closing these spec rows. **Source:** [spec-gaps.md](spec-gaps.md), the rows named.
 
