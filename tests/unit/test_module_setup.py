@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from invoicebot import app as app_module
 from invoicebot.auth.providers import DRIVE_SCOPE, SHEETS_SCOPE
 from invoicebot.config.loader import load_config
+from invoicebot.erp_seams import LateSeams
 from invoicebot.google_scopes import erp_google_scopes
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import LiveSettings
@@ -108,6 +109,8 @@ def _control(config_dir: Path) -> app_module._AppModuleControl:
         cast(Any, object()),
         (),
         SunatFacts(real=False, paid=False, starts=True, low_credits=20),
+        LateSeams(),
+        None,
     )
 
 
