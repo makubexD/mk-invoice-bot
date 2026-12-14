@@ -44,11 +44,10 @@ from invoicebot.modules.catalog.settings import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.pipeline.intake_config import admin_profiles
 from invoicebot.settings import Settings
-from invoicebot.store.db import create_pool
 
 DEFAULT_CONFIG_PATH = "config/erp.example.yaml"
 _STAND_IN = Path(__file__).resolve().parents[1] / "config" / "example.yaml"
-_DATABASE_TIMEOUT_S = 10.0
+_DATABASE_TIMEOUT_S = 10
 
 
 def _check_catalog(erp: ErpConfig) -> None:
@@ -145,7 +144,8 @@ async def _stored_choices(url: str) -> list[StoredSetting]:
     Raises:
         psycopg.Error: the database cannot be read.
     """
-    async with create_pool(url) as pool, pool.connection(timeout=_DATABASE_TIMEOUT_S) as conn:
+    # One connection, not a pool: a pool logs libpq's message, which names the host and the user.
+    async with await psycopg.AsyncConnection.connect(url, connect_timeout=_DATABASE_TIMEOUT_S) as conn:
         return await stored_settings(conn)
 
 
@@ -160,7 +160,8 @@ def _problems(path: Path, choices: Sequence[StoredSetting]) -> list[str]:
     file = usable_erp_config(path)
     erp = apply(file, choices)
     lines: list[str] = []
-    if file.rejected:
+    # Only what startup would still leave out: a stored choice replaces a bad value.
+    if erp.rejected:
         try:
             read_erp_config(path)
         except ValidationError as exc:

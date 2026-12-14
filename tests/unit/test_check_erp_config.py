@@ -63,15 +63,18 @@ def test_check_pasted_link_names_the_key(tmp_path: Path, capsys: pytest.CaptureF
 
 
 def test_check_unreadable_database_fails_without_naming_it(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """R-A29, E-D520 a database that cannot be read is a problem, and its address stays private."""
     path = tmp_path / "erp.yaml"
     path.write_text("enabled: [admin]\n", encoding="utf-8")
     monkeypatch.setenv("DATABASE_URL", "postgresql://someone@127.0.0.1:1/nothing")
-    script = _script()
-    monkeypatch.setattr(script, "_DATABASE_TIMEOUT_S", 0.2)
 
-    assert script.main([str(path)]) == 1
-    out = capsys.readouterr().out
-    assert out == "database: what /admin stored could not be read (PoolTimeout)\n"
+    assert _script().main([str(path)]) == 1
+    said = capsys.readouterr()
+    assert said.out == "database: what /admin stored could not be read (OperationalError)\n"
+    assert "127.0.0.1" not in said.err + caplog.text
+    assert "someone" not in said.err + caplog.text

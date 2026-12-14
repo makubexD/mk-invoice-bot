@@ -1434,6 +1434,8 @@ def _secret_problem(
 
 def _sol_secrets_unusable(cfg: Config, directory: StoreDirectory, store: SecretStore) -> bool:
     """Return whether an active SOL site lacks its keys or names another taxpayer (R-9.10)."""
+    # shortcut: /admin's SUNAT switch is not read here, so with lookups off a reload still asks
+    # for the SOL keys that startup would not need. It refuses the reload, never signs in.
     if _sol_site(cfg, directory) is None:
         return False
     secrets = _sol_secrets(store)

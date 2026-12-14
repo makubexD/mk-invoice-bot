@@ -27,6 +27,7 @@ def check(
 
     async def run(text: str, rows: dict[str, object]) -> list[str]:
         async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM k_settings")
             for key, value in rows.items():
                 await save_setting(conn, StoredSetting(key, value, "owner", datetime.now(UTC)))
         path = tmp_path / "erp.yaml"
@@ -70,3 +71,14 @@ async def test_check_reads_a_value_chosen_in_datos(check: Check) -> None:
     assert any("from_file" in line for line in before)
     assert any("from_datos" in line for line in after)
     assert not any("from_file" in line for line in after)
+
+
+async def test_check_accepts_a_bad_value_replaced_in_datos(check: Check) -> None:
+    """R-A29, E-D520 a bad value of the file that a stored one replaces is no problem."""
+    text = "enabled: [admin]\noperations_folder_id: 5\n"
+
+    before = await check(text, {})
+    after = await check(text, {"setup/operations_folder_id": "folder-from-datos"})
+
+    assert any("operations_folder_id" in line for line in before)
+    assert after == ["ok"]
