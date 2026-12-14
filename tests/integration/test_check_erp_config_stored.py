@@ -86,3 +86,12 @@ async def test_check_accepts_a_bad_value_replaced_in_datos(check: Check) -> None
 
     assert any("operations_folder_id" in line for line in before)
     assert after == ["ok"]
+
+
+async def test_check_names_only_the_keys_still_bad(check: Check) -> None:
+    """R-A29, E-D520 with one bad value replaced, the error names the other one only."""
+    text = "enabled: [admin]\noperations_folder_id: 5\nmail: 5\n"
+
+    lines = await check(text, {"setup/operations_folder_id": "folder-from-datos"})
+
+    assert [line.split(":")[0] for line in lines] == ["mail"]

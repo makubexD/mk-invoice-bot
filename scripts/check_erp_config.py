@@ -149,6 +149,13 @@ async def _stored_choices(url: str) -> list[StoredSetting]:
         return await stored_settings(conn)
 
 
+def _still_rejected(exc: ValidationError, rejected: tuple[str, ...]) -> list[str]:
+    """One line per error of the file under a key of ``rejected``, without the value."""
+    located = ((".".join(map(str, error["loc"])), error["msg"]) for error in exc.errors())
+    under = tuple(f"{key}." for key in rejected)
+    return [f"{where}: {message}" for where, message in located if f"{where}.".startswith(under)]
+
+
 def _problems(path: Path, choices: Sequence[StoredSetting]) -> list[str]:
     """Every problem of the file at ``path`` with ``choices`` on top.
 
@@ -165,7 +172,7 @@ def _problems(path: Path, choices: Sequence[StoredSetting]) -> list[str]:
         try:
             read_erp_config(path)
         except ValidationError as exc:
-            lines.append(str(exc))
+            lines += _still_rejected(exc, erp.rejected)
     lines += [f"enabled: there is no module '{name}'" for name in erp.enabled if name not in AVAILABLE]
     names = tuple(name for name in erp.enabled if name in AVAILABLE)
     # An expenses section is checked even while off: bank reads its account.
