@@ -154,6 +154,23 @@ an invoice declined with "Ninguno" was filed by itself later, once it was the on
 Also fixed: an account switched on in /admin gets its statement password (R-A27, E-D302). R-G33 now says the month
 must have ended, as the code does; the BA-007 text stays.
 
+## specs/03-design.md (checked 2026-12-14)
+
+Covered: sections 1 to 16 against `src/`, `migrations/`, `deploy/` and `.github/`; no test or deploy script of the live
+host was run. Checked by name only: the table and column list. Sampled only: the Drive, Sheets, Excel and OneDrive sink
+behavior, OCR crop details and regexes, per-adapter secret scoping, the gap and GitHub flows, the golden set and memory
+profile, and the laptop agent's checks. Stale statements were corrected in the design.
+
+| Id    | Gap                                                                                                                                                                                                                                                                                                                                                       |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §15   | A live deploy ships no `stores/`, `portals/` or `sunat_sol.yaml`: the bot reads them beside the live `config.yaml` and nothing copies them there, so a merged change never reaches it. The live `portals/pebsa.yaml` already lacks D228's `captcha.life_s`. Owner call: copy them on each deploy (overwrites edits made on the host), or keep it by hand. |
+| §4    | [Corregir] and the field buttons answer BR-S02 while a captcha is pending, though the summary with those buttons is already sent (`states.EDITABLE`, D97, leaves `WAITING_CAPTCHA` out; D209 came later). The design says any state before `DELIVERING`. Owner call.                                                                                      |
+| §8    | BR-S01 counts every job not parked, retries due hours later included, so a person with 10 invoices each holding two scheduled retries is told "Estoy procesando 20 comprobantes" while the worker is idle. Owner call: what to count.                                                                                                                     |
+| §5    | `llm_fallback.flows.<flow>: true` and `adapter: python:...` are accepted by the config and do nothing.                                                                                                                                                                                                                                                    |
+| §4    | An invoice that failed to read is not closed when the person sends a better photo, so it stays in `/pendientes`.                                                                                                                                                                                                                                          |
+| §9    | No 10 s spacing between requests to one portal and no User-Agent setting; queued fetches run back to back. Owner call: build it or drop the sentence.                                                                                                                                                                                                     |
+| R-7.9 | Microsoft sign-in has the device code only, not the auth-code + PKCE fallback; the work tenant is out of scope (D91). Owner call: amend the requirement.                                                                                                                                                                                                  |
+
 ## Copy review (2026-12-14): spec and code disagree
 
 | Id                     | Gap                                                                                                                                          |
@@ -169,23 +186,23 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 `R-5.4`, `R-5.7`, `R-7.14`, `R-7.16`, `R-8.1`, `R-9.4`, `R-9.10`, `R-9.14` to `R-9.16`, `R-11.1`, `R-11.6`,
 `R-11.13` and the `/pagado`, `/gaps` and `/gap` commands. `R-12.1` to `R-12.6` and `R-12.8` are v1.1.
 
-| Where         | Gap                                                                                                                                                                                                                          |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-1.11, R-8.2 | An upload whose media is unusable (expired, ill-formed ref) is logged and skipped, with no reply. A refused one (BR-E07) is now answered. Owner: what should the sender read?                                              |
-| R-2.7         | XML and photo differences are reported only for a portal or QR fetch (D202); a mailbox or uploaded XML files its base and IGV with no notice.                                                                               |
-| R-3.1         | A routing rule cannot match on the sender profile (`RoutingField` has no such field).                                                                                                                                       |
-| R-5.8         | A portal URL template such as `{ruc_emisor}` is refused by the config check (marked `shortcut:` there).                                                                                                                     |
-| R-6.6         | The ERP's Sheets writes send RAW without the `'` escape the flow A sink adds. Nothing is evaluated on write; owner: does the escape cover them too?                                                                         |
-| R-7.1         | Stale sentence: an issuer with no store file raises `PORTAL_MISSING` only through BR-F07, not at delivery.                                                                                                                  |
-| R-7.2, R-7.7  | `forward_to_self` and `eml_draft` cannot be configured; no caller yet. Spec 03 still lists them.                                                                                                                            |
-| R-7.13        | The cap question (BR-D06) uses the total read before the fetch; a higher XML total raises no warning.                                                                                                                       |
-| R-8.2, BR-S03 | The sender's text does not say which step failed (the admin alert does). It matches spec 06, so the two specs disagree.                                                                                                     |
-| R-9.1         | The 350 MB steady-state limit is never measured; `scripts/memprofile.py` checks only the peak.                                                                                                                              |
-| R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                                                             |
-| R-9.5         | `/estado` shows no step timings, and a step that raised logs no duration.                                                                                                                                                    |
-| R-9.7         | Flow B keeps a chat-sent PDF and the XML after the send (only photos go). Deleting them would break a resend (R-7.8), which attaches the local files. Owner: keep them, or fetch them back from the folder to resend?      |
-| R-9.17        | Owner: fork runs need approval only for first-time contributors (repository setting). The spec says `pip-audit` and bandit run on every push and PR; they are path-gated, so a docs-only PR skips them.                     |
-| R-10.2        | Any admin can approve a taught link; the spec says the owner.                                                                                                                                                                |
+| Where         | Gap                                                                                                                                                                                                                   |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-1.11, R-8.2 | An upload whose media is unusable (expired, ill-formed ref) is logged and skipped, with no reply. A refused one (BR-E07) is now answered. Owner: what should the sender read?                                         |
+| R-2.7         | XML and photo differences are reported only for a portal or QR fetch (D202); a mailbox or uploaded XML files its base and IGV with no notice.                                                                         |
+| R-3.1         | A routing rule cannot match on the sender profile (`RoutingField` has no such field).                                                                                                                                 |
+| R-5.8         | A portal URL template such as `{ruc_emisor}` is refused by the config check (marked `shortcut:` there).                                                                                                               |
+| R-6.6         | The ERP's Sheets writes send RAW without the `'` escape the flow A sink adds. Nothing is evaluated on write; owner: does the escape cover them too?                                                                   |
+| R-7.1         | Stale sentence: an issuer with no store file raises `PORTAL_MISSING` only through BR-F07, not at delivery.                                                                                                            |
+| R-7.2, R-7.7  | `forward_to_self` and `eml_draft` cannot be configured; no caller yet. Spec 03 still lists them.                                                                                                                      |
+| R-7.13        | The cap question (BR-D06) uses the total read before the fetch; a higher XML total raises no warning.                                                                                                                 |
+| R-8.2, BR-S03 | The sender's text does not say which step failed (the admin alert does). It matches spec 06, so the two specs disagree.                                                                                               |
+| R-9.1         | The 350 MB steady-state limit is never measured; `scripts/memprofile.py` checks only the peak.                                                                                                                        |
+| R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                                                       |
+| R-9.5         | `/estado` shows no step timings, and a step that raised logs no duration.                                                                                                                                             |
+| R-9.7         | Flow B keeps a chat-sent PDF and the XML after the send (only photos go). Deleting them would break a resend (R-7.8), which attaches the local files. Owner: keep them, or fetch them back from the folder to resend? |
+| R-9.17        | Owner: fork runs need approval only for first-time contributors (repository setting). The spec says `pip-audit` and bandit run on every push and PR; they are path-gated, so a docs-only PR skips them.               |
+| R-10.2        | Any admin can approve a taught link; the spec says the owner.                                                                                                                                                         |
 
 Fixed in the same change: a refused manual upload got no reply (R-1.11); an unreadable Telegram message was not logged
 (R-1.2); an edit kept the earlier "Confirmar" (D126); BR-D10 after a laptop receipt or "Ya llegó" had no folder link
