@@ -7,14 +7,13 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.exports import documents, packing_data, records, unit
+from invoicebot.modules.exports import documents, records, unit
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_card import card, collected
 from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_load import load_day
-from invoicebot.modules.exports.screens_packing import SEALS, change_seals
+from invoicebot.modules.exports.screens_packing import SEALS, seals_taken
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.exports.screens_unit import GUIDE
 from invoicebot.modules.sales import api as sales_api
@@ -71,10 +70,7 @@ async def _new_seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text
     if noted is None or not new:
         await ctx.reply("EM-062", record=operation.number)
         return
-    try:
-        await change_seals(ctx, seams, operation, {column: new})
-    except (packing_data.PackingListError, StorageUnavailable):
-        await ctx.reply("EM-064", record=operation.number)
+    if not await seals_taken(ctx, seams, operation, {column: new}):
         return
     await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, {column: new})
     await ctx.close_focus()
