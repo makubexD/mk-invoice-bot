@@ -50,7 +50,7 @@ Bot:  Listo: PERSONA DE EJEMPLO ya puede escribir al bot desde 51XXXXXXXXX.
       [Vincular Telegram]
 ```
 
-- **Blocks:** R-K36 to R-K40 (nothing built). Before building, the drafted AD-700 to AD-713 need other IDs.
+- **Blocks:** R-K36 to R-K40 (nothing built). The drafted texts are AD-750 to AD-763.
 - **Source:** [mockups-people-channels.md](mockups-people-channels.md) section 7; [spec-gaps.md](spec-gaps.md) rows R-K36 to R-K40.
 
 ### 2. Gastos: marking a missing document
