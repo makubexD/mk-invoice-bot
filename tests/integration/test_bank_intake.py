@@ -302,7 +302,7 @@ async def test_account_switched_on_in_admin_gets_its_password(db_pool: Pool, tmp
     bank = await _off_bank(db_pool, tmp_path)
     await bank.open()
     await bank.send(_usd())
-    assert bank.unlocker.names == ()
+    assert (bank.unlocker.calls, bank.unlocker.names) == (1, ())
     live = (await bank.chat.module("bank")).settings
     assert live is not None
 
