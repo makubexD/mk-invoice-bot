@@ -35,6 +35,7 @@ type Pool = AsyncConnectionPool[AsyncConnection[Any]]
 FACTORIES = {**AVAILABLE, "catalog": api.build}
 RUC = "20000000001"
 BAD_RUC = "20000000044"  # NO HABIDO in the fake SUNAT
+SUNAT_DOWN_RUC = "20000000028"  # the fake SUNAT fails for it
 GROUP = SEEDED_GROUPS[1]
 
 
@@ -112,6 +113,7 @@ async def test_the_catalog_script(db_pool: Pool, tmp_path: Path, channel: Channe
 
     await _suppliers_steps(chat, db_pool)
     await _contacts_and_products_steps(chat, db_pool)
+    await _price_steps(chat, db_pool)
     await _cleanup_steps(chat)
 
 
@@ -179,7 +181,7 @@ async def _suppliers_steps(chat: CatalogChat, db_pool: Pool) -> None:
 
 
 async def _contacts_and_products_steps(chat: CatalogChat, db_pool: Pool) -> None:
-    """live-run #10-#12."""
+    """live-run #10 and #11."""
     again = await _new_supplier(chat, RUC)
     # 10
     contacts = await _tap(chat, again, "Contactos")
@@ -191,13 +193,16 @@ async def _contacts_and_products_steps(chat: CatalogChat, db_pool: Pool) -> None
     assert _rules(step) == ["CA-134"]
     step = await chat.send("ana@example.com")
     assert "CA-136" in _rules(step)
-    card = await chat.send("Cajas demo")
     card = await _tap(chat, await chat.press("cat_suppliers"), "Cajas demo")
     step = await _tap(chat, card, "Correo cotizaciones")
     assert _rules(step) == ["CA-122"]
     bad = await chat.send("no-es-correo")
     assert _rules(bad) == ["CA-123"]
     await chat.send("ventas@example.com")
+    async with db_pool.connection() as conn:
+        party = await parties.party_by_ruc(conn, RUC)
+    assert party is not None
+    assert party.quote_email == "ventas@example.com"
 
     # 11
     created = await _new_product(chat, "Caja demo 450")
@@ -211,7 +216,9 @@ async def _contacts_and_products_steps(chat: CatalogChat, db_pool: Pool) -> None
     assert _rules(close) == ["CA-102"]
     assert "Caja demo 450" in _titles(close)
 
-    # 12
+
+async def _price_steps(chat: CatalogChat, db_pool: Pool) -> None:
+    """live-run #12."""
     product_id = await _count(db_pool, "SELECT min(id) FROM catalog_products")
     card = await chat.press(f"cat_product_{product_id}")
     step = await _tap(chat, await _tap(chat, card, "Precios"), "Agregar precio")
@@ -228,8 +235,8 @@ async def _contacts_and_products_steps(chat: CatalogChat, db_pool: Pool) -> None
     assert "CA-016" in _rules(priced)
     card = await chat.press(f"cat_product_{product_id}")
     step = await _tap(chat, await _tap(chat, card, "Precios"), "Corregir")
-    if _rules(step) == ["CA-186"]:
-        step = await _tap(chat, step, _titles(step)[0])
+    assert _rules(step) == ["CA-186"]
+    step = await _tap(chat, step, _titles(step)[0])
     assert _rules(step) == ["CA-187"]
     fixed = await chat.send("120.00")
     assert "CA-188" in _rules(fixed)
@@ -255,6 +262,7 @@ async def _cleanup_steps(chat: CatalogChat) -> None:
     assert "CA-195" in _rules(hidden)
     listed = await chat.press("cat_suppliers")
     assert "Cajas demo" not in _titles(listed)
+    assert "⚠ Este demo" in _titles(listed)
     hidden_list = await _tap(chat, listed, "Ocultos")
     assert _rules(hidden_list) == ["CA-198"]
     card = await _tap(chat, hidden_list, "Cajas demo")
@@ -267,7 +275,8 @@ async def _cleanup_steps(chat: CatalogChat) -> None:
     card = await _tap(chat, await chat.press("cat_suppliers"), "Cajas demo")
     history = await _tap(chat, card, "Historial")
     assert _rules(history) == ["CA-556"]
-    version = history[0].buttons[1]  # the hide, under the latest (the show)
+    version = history[0].buttons[1]  # under the latest (the show)
+    assert version.title.endswith("oculto")
     opened = await chat.press(version.id)
     asked = await _tap(chat, opened, "Restaurar versión")
     restored = await _tap(chat, asked, "Sí, restaurar")
@@ -322,7 +331,9 @@ async def test_module_off(db_pool: Pool, tmp_path: Path, channel: Channel) -> No
     """live-run precondition (R-C1): with ``catalog`` off, /catalogo opens no catalog."""
     chat = _chat(db_pool, tmp_path, channel, OWNER, catalog=False)
     replies = await chat.send("/catalogo")
-    assert [r for r in _rules(replies) if (r or "").startswith("CA-")] == []
+    # Capture's help answers, as for any unknown command.
+    assert _rules(replies) == [None]
+    assert "/ayuda: esta lista" in replies[0].text
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -342,7 +353,7 @@ async def test_cancelling_a_hide_and_a_flagged_supplier_changes_nothing(
     saved = await _tap(chat, await _tap(chat, await chat.choose("cat_supname"), "Embalaje demo"), "Listo")
     card = await _tap(chat, saved, "Ver ficha")
     asked = await _tap(chat, card, "Ocultar proveedor")
-    await _tap(chat, asked, _titles(asked)[-1])
+    await _tap(chat, asked, "Cancelar")
     async with db_pool.connection() as conn:
         party = await parties.party_by_ruc(conn, RUC)
     assert party is not None
@@ -357,13 +368,14 @@ async def test_sunat_down_saves_the_supplier_unverified(
     chat = await _catalog_user(db_pool, tmp_path, channel)
     await _new_category(chat, await chat.send("/catalogo"), "Embalaje demo")
 
-    asked = await _new_supplier(chat, "20000000028")
+    asked = await _new_supplier(chat, SUNAT_DOWN_RUC)
     categories = await chat.send("Pallets demo")
+    assert _rules(await _tap(chat, categories, "Listo")) == ["CA-114"]
     await _tap(chat, await _tap(chat, categories, "Embalaje demo"), "Listo")
 
     assert _rules(asked) == ["CA-007"]
     async with db_pool.connection() as conn:
-        party = await parties.party_by_ruc(conn, "20000000028")
+        party = await parties.party_by_ruc(conn, SUNAT_DOWN_RUC)
     assert party is not None
     assert party.verification == "unverified"
 
