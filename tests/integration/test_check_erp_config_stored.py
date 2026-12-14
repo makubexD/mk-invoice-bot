@@ -20,7 +20,11 @@ Check = Callable[[str, dict[str, object]], Awaitable[list[str]]]
 
 @pytest.fixture
 def check(
-    db_pool: Pool, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    empty_settings: None,
+    db_pool: Pool,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Check:
     """Store ``rows`` as /admin does, then run the script on an ``erp.yaml`` of ``text``."""
     monkeypatch.setenv("DATABASE_URL", db_pool.conninfo)
