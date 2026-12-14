@@ -557,6 +557,7 @@ async def _portal(
             conn,
             TeachContext(
                 profiles=context.teach.profiles,
+                owner_profile=context.teach.owner_profile,
                 sender=Addressee(msg.channel, msg.profile_id),
                 resolver=context.teach.resolver,
             ),

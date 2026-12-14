@@ -34,6 +34,7 @@ from invoicebot.pipeline.fetch_key import (
     start_key_fetch,
 )
 from invoicebot.pipeline.intake import handle_inbound
+from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.route import natural_key
 from invoicebot.pipeline.steps import EXTRACT_STEP, FETCH_KEY_STEP
 from invoicebot.queue.jobs import Job, enqueue
@@ -1001,6 +1002,35 @@ async def _owner_sends_a_pdf(pool: AsyncConnectionPool[AsyncConnection[Any]]) ->
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MediaMaxBytes(image=1, pdf=PDF_CAP, xml=1, zip=1),
             timezone=TIMEZONE,
+        )
+
+
+@pytest.mark.parametrize(
+    ("after_press", "taken"), [("nothing", True), ("another_ask", False), ("cancelled", False)]
+)
+async def test_an_unquoted_pdf_after_the_pdf_button_goes_to_that_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, after_press: str, taken: bool
+) -> None:
+    """R-S12: with a second invoice open the pressed one takes the PDF, until BR-F13 asks about another."""
+    invoice_id = await _park(db_pool, tmp_path, SunatNotDownloadable("guia"))
+    async with db_pool.connection() as conn:
+        others = [await create_invoice(conn, PROFILE, "whatsapp") for _ in range(2)]
+        await conn.execute("UPDATE invoices SET state = 'MANUAL_REQUIRED' WHERE id = ANY(%s)", (others,))
+    await _inbound(db_pool, "p1", button=f"k{invoice_id}:pdf")
+    async with db_pool.connection() as conn:
+        if after_press == "another_ask":
+            addressee = Addressee("whatsapp", PROFILE)
+            await queue_message(conn, addressee, "PDF", invoice_id=others[0], rule_id="BR-F13")
+        if after_press == "cancelled":
+            await conn.execute("UPDATE invoices SET state = %s WHERE id = %s", (CANCELLED, invoice_id))
+
+    await _owner_sends_a_pdf(db_pool)
+
+    async with db_pool.connection() as conn:
+        assert (await _replies(conn))[-1][0] == ("BR-S09" if taken else "BR-D14")
+        assert (
+            await _state(conn, invoice_id)
+            == {"nothing": "RECEIVED", "another_ask": "MANUAL_REQUIRED", "cancelled": CANCELLED}[after_press]
         )
 
 

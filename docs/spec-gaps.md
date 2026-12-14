@@ -26,8 +26,6 @@ has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs
 
 | Id    | Gap                                                                                                                                                                                                                                                                        |
 | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-S12 | "Te envío el PDF" pins no invoice: with a second invoice open, a PDF sent without quoting gets BR-D14, which asks to reply to "la foto del comprobante" (a key invoice has none). Quoting the bot's question works. Owner call: pin it, or reword the clause and the text. |
-| R-S14 | A date older than `max_invoice_age_days` still shows ⚠️ Revisa when the official PDF's text gave it (`pipeline/summary.py` `review_fields`, D80). Owner call: keep the age warning, or drop it as the clause says.                                                         |
 
 Fixed in the same change: with downloads switched off, or no Perunio key, a skip flag left by an earlier block no longer answers "Perunio: parado" instead of BR-K05's downloads-off line (E-D660).
 
@@ -216,7 +214,6 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 | R-9.5         | `/estado` shows no step timings, and a step that raised logs no duration.                                                                                                                                             |
 | R-9.7         | Flow B keeps a chat-sent PDF and the XML after the send (only photos go). Deleting them would break a resend (R-7.8), which attaches the local files. Owner: keep them, or fetch them back from the folder to resend? |
 | R-9.17        | Owner: fork runs need approval only for first-time contributors (repository setting). The spec says `pip-audit` and bandit run on every push and PR; they are path-gated, so a docs-only PR skips them.               |
-| R-10.2        | Any admin can approve a taught link; the spec says the owner.                                                                                                                                                         |
 
 Fixed in the same change: a refused manual upload got no reply (R-1.11); an unreadable Telegram message was not logged
 (R-1.2); an edit kept the earlier "Confirmar" (D126); BR-D10 after a laptop receipt or "Ya llegó" had no folder link

@@ -33,6 +33,7 @@ from invoicebot.pipeline.edits import (
 )
 from invoicebot.pipeline.fetch_key import RULE_BACK_PRESSURE as RULE_BACK_PRESSURE
 from invoicebot.pipeline.fetch_key import (
+    asked_key_pdf,
     correct_key,
     handle_key_press,
     is_key_button,
@@ -476,7 +477,8 @@ async def _link_upload(conn: AsyncConnection[Any], msg: InboundMessage) -> int |
     """Link a pdf/xml upload to the stuck invoice it belongs to (R-1.5, S7.5, D102).
 
     The invoice is the one the message quotes, else the profile's only open
-    one. With several open invoices and no resolved quote nothing is linked:
+    one, else the key invoice the bot last asked a PDF for (R-S12). With several
+    open invoices and none of these nothing is linked:
     BR-D14 lists them and asks the sender to reply to the right photo. The
     link, the reply and the ``attach_upload`` job join the caller's
     transaction; no invoice (or another attachment kind) links nothing.
@@ -485,6 +487,8 @@ async def _link_upload(conn: AsyncConnection[Any], msg: InboundMessage) -> int |
         return None
     reply_to = None if msg.reply_to_external_id is None else (msg.channel, msg.reply_to_external_id)
     invoice_id = await find_open_invoice_for_attachment(conn, msg.profile_id, reply_to)
+    if invoice_id is None:
+        invoice_id = await asked_key_pdf(conn, msg.profile_id)
     if invoice_id is None:
         await _ask_which_invoice(conn, msg)
         return None

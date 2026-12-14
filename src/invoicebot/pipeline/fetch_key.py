@@ -41,6 +41,7 @@ from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_REPROCESS, STAT
 from invoicebot.pipeline.route import NATURAL_KEY_FIELDS, RULE_DUPLICATE, natural_key
 from invoicebot.pipeline.steps import DOWNLOAD_STEP, EXTRACT_STEP, FETCH_KEY_STEP
 from invoicebot.pipeline.summary import issuer_desc
+from invoicebot.queue import outbox
 from invoicebot.queue.jobs import Job, enqueue, is_superseded
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import (
@@ -698,11 +699,7 @@ async def take_key_upload(conn: AsyncConnection[Any], msg: InboundMessage, invoi
     treats the upload as an ordinary one. The caller owns the transaction.
     """
     head = await load_invoice_head(conn, invoice_id)
-    if (
-        head is None
-        or head.state not in (MANUAL_REQUIRED, RECEIVED)
-        or await awaiting_key(conn, invoice_id) is None
-    ):
+    if head is None or not await _waits_for_file(conn, invoice_id, head.state):
         return False
     addressee = Addressee(msg.channel, msg.profile_id)
     if not any(attachment.kind == _PDF_ATTACHMENT for attachment in msg.attachments):
@@ -720,6 +717,26 @@ async def take_key_upload(conn: AsyncConnection[Any], msg: InboundMessage, invoi
         rule_id=RULE_PDF_TAKEN,
     )
     return True
+
+
+async def asked_key_pdf(conn: AsyncConnection[Any], profile_id: str) -> int | None:
+    """Return the key invoice whose PDF the bot asked the sender for last, if it still waits (R-S12).
+
+    It takes an unquoted upload when several invoices are open. A newer BR-F13 about another
+    invoice ends the claim.
+    """
+    invoice_id = await outbox.newest_invoice_id(conn, profile_id, RULE_DOCS_NEEDED)
+    if invoice_id is None:
+        return None
+    head = await load_invoice_head(conn, invoice_id)
+    if head is None or not await _waits_for_file(conn, invoice_id, head.state):
+        return None
+    return invoice_id
+
+
+async def _waits_for_file(conn: AsyncConnection[Any], invoice_id: int, state: str) -> bool:
+    """Return whether ``invoice_id`` is a key invoice with no file that an upload can continue."""
+    return state in (MANUAL_REQUIRED, RECEIVED) and await awaiting_key(conn, invoice_id) is not None
 
 
 async def _ask_key_pdf(conn: AsyncConnection[Any], addressee: Addressee, invoice_id: int) -> None:

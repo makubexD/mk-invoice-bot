@@ -1,7 +1,7 @@
 """BR-S06: a portal link taught in chat waits for the owner's approval (R-10.2, R-11.4).
 
 :func:`teach` validates the sender's link with the request guard, stores it as
-``proposed`` and asks every admin to approve or reject it. An approved link is
+``proposed`` and asks the owner to approve or reject it. An approved link is
 never replaced, an invalid one repeats BR-F02, and a newer, different link
 replaces the one that waits and asks the admins again, while the same link again
 only thanks the sender. :func:`handle_press` applies the owner's [Aprobar] or
@@ -103,6 +103,7 @@ class TeachSetup:
     """
 
     profiles: Mapping[str, Profile]
+    owner_profile: str
     resolver: Resolver
     github_repo: str | None = None
 
@@ -112,6 +113,7 @@ class TeachContext:
     """Who teaches, who decides and how a taught link is validated."""
 
     profiles: Mapping[str, Profile]
+    owner_profile: str
     sender: Addressee
     resolver: Resolver
 
@@ -130,7 +132,7 @@ async def teach(
     """Propose a taught portal link and ask the owner to approve it (BR-S06).
 
     An approved link only thanks the sender; an invalid one raises ``TaughtUrlError``.
-    A newer, different link replaces the one waiting for the owner and asks the admins
+    A newer, different link replaces the one waiting for the owner and asks the owner
     again, while the same link again only thanks the sender. The caller owns the
     transaction, so the link and both messages commit together.
     """
@@ -145,7 +147,7 @@ async def teach(
         await _start_probe(conn, ruc_emisor, proposed)
         await queue_admin_alert(
             conn,
-            ctx.profiles,
+            {key: value for key, value in ctx.profiles.items() if key == ctx.owner_profile},
             RULE_TEACH,
             _owner_text(ctx, razon_social, ruc_emisor, url),
             buttons=_decision_buttons(ruc_emisor, proposed),
@@ -196,7 +198,7 @@ async def handle_press(
 ) -> None:
     """Decide a proposed portal link from the owner's [Aprobar] or [Rechazar] (BR-S06, D118).
 
-    Only an admin profile's press counts: a malformed id or any other profile is logged
+    Only the owner's press counts (R-10.2): a malformed id or any other profile is logged
     and changes nothing. A press on a proposal a newer link replaced answers
     BR-S06_stale; any other press with no proposed link at its version, such as a
     second press, answers BR-S06_decided and changes nothing (D226). Approval stores the link as the
@@ -207,8 +209,7 @@ async def handle_press(
     channel. The caller owns the transaction.
     """
     match = None if msg.button_id is None else re.fullmatch(_PRESS_PATTERN, msg.button_id)
-    profile = setup.profiles.get(msg.profile_id)
-    if match is None or profile is None or not profile.admin:
+    if match is None or msg.profile_id != setup.owner_profile:
         logger.info("ignored BR-S06 press", extra={"profile_id": msg.profile_id})
         return
     ruc_emisor = int(match.group(1))

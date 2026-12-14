@@ -338,7 +338,8 @@ def _teach_roles(profile_id: str) -> IntakeRoles:
         profile_id: cfg.profiles["asistente"],
     }
     return IntakeRoles(
-        reprocess_min_interval_s=0, teach=TeachSetup(profiles=profiles, resolver=FakeResolver())
+        reprocess_min_interval_s=0,
+        teach=TeachSetup(profiles=profiles, owner_profile="yo", resolver=FakeResolver()),
     )
 
 
