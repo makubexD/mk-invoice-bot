@@ -19,6 +19,8 @@ from integration.exports_chat import (
     accepted_quote,
     add_branch,
     add_supplier,
+    approve_bl,
+    bl_approved_at,
     clean_exports,  # noqa: F401  autouse once imported
     exports_chat,
 )
@@ -188,3 +190,30 @@ async def test_an_unregistered_branch_blocks_the_guide(db_pool: Pool, tmp_path: 
 
     _one(replies, "EM-009")
     assert (await _unit(db_pool, operation_id)).guide_done_at is None
+
+
+async def test_seals_asked_by_the_guide_undo_the_bl_approval(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E29, E-D470: the guide's seal question notes other seals: the BL approval goes."""
+    chat = _chat(db_pool, tmp_path)
+    operation_id = await _operation(db_pool, chat, _UNIT)
+    await approve_bl(db_pool, operation_id)
+
+    await chat.press(f"emb_guide_{operation_id}")
+    for answer in ("MTC-1", "TUC-1", "TUC-2"):
+        await chat.send(answer)
+    _one(await chat.send("A12345 HL12345"), "EM-023")
+
+    assert await bl_approved_at(db_pool, operation_id) is None
+
+
+async def test_seals_taken_from_the_guide_undo_the_bl_approval(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E29, E-D470: "Vale la guía" with another seal: the BL approval goes."""
+    chat = _chat(db_pool, tmp_path, text="EG07-12 B99999")
+    operation_id = await _operation(db_pool, chat, _UNIT | _SEALS)
+    await approve_bl(db_pool, operation_id)
+
+    warned = _one(await _upload(chat, operation_id), "EM-026")
+    assert "B99999" in warned.text
+    await chat.press(warned.buttons[1].id)
+
+    assert await bl_approved_at(db_pool, operation_id) is None

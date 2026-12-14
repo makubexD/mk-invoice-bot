@@ -22,7 +22,7 @@ from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drafts, ids, records, replies, rights, screens_lines, screens_new
-from invoicebot.modules.sales.audit import By
+from invoicebot.modules.sales.audit import By, audit_dismissed
 from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen
 
 #: What VE-014 shows of the contact and of the lines, so the whole message fits with its buttons.
@@ -142,6 +142,7 @@ async def _dismiss(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: s
         return
     if request.dismissed_by is None:
         await ctx.conn.execute(_DISMISS_SQL, (ctx.person, arg))
+        await audit_dismissed(ctx.conn, By(ctx.person, ctx.now), arg)
     await ctx.reply("VE-017")
 
 

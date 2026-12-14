@@ -87,10 +87,11 @@ async def _ready(
     async with pool.connection() as conn:
         operation = await records.get_operation(conn, operation_id)
         assert operation is not None
-        await records.remember(conn, "carrier", _UNIT["carrier_ruc"], "MTC-1")
-        await records.remember(conn, "vehicle", _UNIT["plate_tractor"], "TUC-1")
-        await records.remember(conn, "vehicle", _UNIT["plate_trailer"], "TUC-2")
-        await records.save_unit(conn, By("ana", await store.db_now(conn)), operation, {"pallets": 20})
+        by = By("ana", await store.db_now(conn))
+        await records.remember(conn, by, operation, "carrier", _UNIT["carrier_ruc"], "MTC-1")
+        await records.remember(conn, by, operation, "vehicle", _UNIT["plate_tractor"], "TUC-1")
+        await records.remember(conn, by, operation, "vehicle", _UNIT["plate_trailer"], "TUC-2")
+        await records.save_unit(conn, by, operation, {"pallets": 20})
         await conn.execute(
             "UPDATE catalog_parties SET tax_id = '12-3456789', address = '1 Main St', country = 'US' "
             "WHERE id = %s",
