@@ -54,7 +54,9 @@ async def test_keeping_and_ignoring_a_mail_acts_on_nothing(db_pool: Pool, tmp_pa
     listed = buttons(await chat.send("/correo"))
     card = buttons(await chat.press(listed["1"]))
     confirm = buttons(await chat.press(card["Ignorar remitente"]))
-    await chat.press(confirm["Confirmar"])
+    done = await chat.press(confirm["Confirmar"])
+
+    assert "No hay correo sin atender." in said(done)
 
     assert after == before
     assert (mail.sent, mail.drafts) == ([], {})

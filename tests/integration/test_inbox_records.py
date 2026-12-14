@@ -148,7 +148,9 @@ async def test_ignoring_takes_a_mail_whose_filing_never_ended_off_the_list(db_po
         (entry,), _ = await records.page(conn, 0, 5)
         assert await records.start_link(conn, entry.id, "u_admin") is not None
         await conn.execute("UPDATE inbox_mail SET decided_at = decided_at - interval '11 minutes'")
+        await records.keep(conn, _mail("b"))
     async with db_pool.connection() as conn:
+        assert await records.get_open(conn, entry.id) is not None
         await records.ignore(conn, "avisos@banco.example", "u_admin", verified=True)
 
         assert await records.page(conn, 0, 5) == ([], 0)

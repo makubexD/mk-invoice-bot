@@ -40,5 +40,5 @@ against `src/invoicebot/modules/inbox/`, the leftover hook in `kernel/mail_watch
 
 No product gap beyond the spec's own "Known gaps".
 
-Fixed in the same change: "Ignorar remitente" left on the list a mail whose filing never ended, the confirmed one
-included (R-I9, E-D649). A test now proves R-I4 (keeping and ignoring a mail sends, drafts and changes nothing).
+Fixed in the same change: "Ignorar remitente" left on the list a mail whose filing never ended, including the mail the admin ignored from
+(R-I9, E-D649). A test now checks R-I4 for arrival and ignoring (keeping and ignoring a mail sends, drafts and changes nothing).
