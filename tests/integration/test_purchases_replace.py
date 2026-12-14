@@ -70,6 +70,8 @@ async def test_a_replacement_is_out_of_the_total_until_accepted(
     assert await _versions(db_pool) == [(1, False, Decimal("0.00"), Decimal("0.00"), None, None)]
     assert await _lines(db_pool) == [(soda, nectar, "pending")]
     assert await _history(db_pool) == [(Decimal("3.0000"), False, "typed", None)]
+    early = await chat.press(f"com_toorder_{request}")
+    assert early[-1].rule_id == "CP-169"  # a total of zero cannot be ordered: the card again
 
     done = await chat.press(_press(saved, "Aceptar reemplazo"))
 

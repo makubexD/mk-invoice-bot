@@ -80,6 +80,10 @@ async def test_the_card_orders_the_only_offer_that_came(db_pool: Pool, tmp_path:
     card = await chat.press(f"com_card_{first}")
     compared = await chat.press(_press(card, "Confirmar pedido"))
     assert compared[-1].rule_id == "CP-038"
+    chosen = await chat.press(_press(compared, "Bebidas Alfa"))
+    await chat.press(_press(chosen, "Solo pagar"))
+    stale = await chat.press(f"com_toorder_{first}")
+    assert stale[-1].rule_id == "CP-093"  # an ordered request only shows its card
 
 
 async def test_ties_and_incomplete_offers(db_pool: Pool, tmp_path: Path) -> None:

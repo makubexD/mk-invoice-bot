@@ -394,6 +394,9 @@ async def test_a_reply_past_the_date_offers_a_new_version(sent: Sent) -> None:
     made = await desk.chat.press(_button(notice, "Nueva versión"))
     assert made[-1].rule_id in {"VE-049", "VE-050"}
     assert (await _quote(desk))[0] == "draft"
+    async with desk.pool.connection() as conn:
+        audited = await conn.execute("SELECT count(*) FROM k_audit WHERE action = 'reply_other'")
+        assert await audited.fetchone() == (1,)  # R-Q20
 
 
 async def test_a_quotation_that_lapsed_since_the_notice_is_not_accepted(sent: Sent) -> None:
