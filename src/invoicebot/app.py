@@ -112,7 +112,7 @@ from invoicebot.kernel.registry import ModuleProblem
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.storage import FileFacts
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
-from invoicebot.logging import configure_logging
+from invoicebot.logging import configure_logging, error_where
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.admin.api import paid_templates_on
 from invoicebot.modules.expenses.api import refuse_copy_tab
@@ -930,7 +930,7 @@ def _check_reload_candidate(settings: Settings) -> RuntimeConfig:
 def _log_reload_failure(task: asyncio.Task[bool]) -> None:
     """Log a reload that raised instead of rejecting, so it never fails silently (R-9.6)."""
     if not task.cancelled() and (err := task.exception()) is not None:
-        logger.error("config reload failed", exc_info=err)
+        logger.error("config reload failed: %s at %s", type(err).__name__, error_where(err))
 
 
 async def _erp_for(

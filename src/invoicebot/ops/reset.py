@@ -104,7 +104,7 @@ async def _delete_folder(drive: Drive, folder: str) -> type[Exception] | None:
     try:
         await drive.delete(folder)
     except (GraphError, GraphTransient, AuthRequired, httpx.TransportError, ValueError) as err:
-        logger.debug("reset: drive folder not deleted: %s", folder)
+        logger.debug("reset: a drive folder was not deleted: %s", type(err).__name__)
         return type(err)
     return None
 

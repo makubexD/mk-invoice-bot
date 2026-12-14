@@ -18,7 +18,7 @@ module ships off. Every name, number and address here and in the tests is invent
 - **R-I7** A mail's card shows sender, subject, time, the start of its text and its file names, and says when the
   mailbox does not vouch for the sender.
 - **R-I8** "Ya está visto" takes the mail off the list.
-- **R-I9** "Ignorar remitente" asks to confirm, then takes every pending mail of that address off the list. The
+- **R-I9** "Ignorar remitente" asks to confirm, then takes every listed mail of that address off the list. The
   ignored addresses are listed under `/correo`, where one can be removed.
 - **R-I10** "Vincular" files the mail's files into an expense the admin picks. A file is downloaded only after that
   tap; one that is not a type expenses files, or is over its size limit, is left out and the reply says so.

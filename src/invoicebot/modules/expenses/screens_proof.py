@@ -183,6 +183,7 @@ async def _ask_account(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
 
 
 REASK[ACCOUNT_STEP] = _ask_account
+REASK[FIELD_STEP] = advance
 
 
 @step(ACCOUNT_STEP)
