@@ -154,11 +154,7 @@ async def reject_media(pool: Pool, rejection: MediaRejection) -> None:
     extract step, which refuses a PDF over the page cap (D122). With ``expected`` set, an
     invoice moved on by ``/cancelar`` raises :class:`StateMoved` and nothing is stored.
     """
-    text = MESSAGES[RULE_MEDIA_REJECTED].format(
-        reason_desc=_reason_desc(rejection.reason, rejection.limits),
-        image_mb=rejection.limits.max_bytes.image // MEGABYTE,
-        pdf_mb=rejection.limits.max_bytes.pdf // MEGABYTE,
-    )
+    text = media_rejected_text(rejection.reason, rejection.limits)
     async with pool.connection() as conn, conn.transaction():
         await set_state(
             conn,
@@ -174,6 +170,15 @@ async def reject_media(pool: Pool, rejection: MediaRejection) -> None:
             rule_id=RULE_MEDIA_REJECTED,
             text=text,
         )
+
+
+def media_rejected_text(reason: RejectReason, limits: MediaLimits) -> str:
+    """Return BR-E07 for ``reason``, with the caps of ``limits`` (R-1.11)."""
+    return MESSAGES[RULE_MEDIA_REJECTED].format(
+        reason_desc=_reason_desc(reason, limits),
+        image_mb=limits.max_bytes.image // MEGABYTE,
+        pdf_mb=limits.max_bytes.pdf // MEGABYTE,
+    )
 
 
 def _reason_desc(reason: RejectReason, limits: MediaLimits) -> str:

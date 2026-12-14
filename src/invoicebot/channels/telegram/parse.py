@@ -70,6 +70,8 @@ class ParsedUpdate:
 
     ``invite_starts`` holds the invite links unknown senders opened (E-D011), and
     ``stale_presses`` the ids of the buttons unknown senders pressed (R-K35).
+    ``unreadable`` holds one entry per private message that could not be read, to be logged
+    (R-1.2): the known sender's digest, or "" when the message names none.
     """
 
     messages: list[InboundMessage]
@@ -79,6 +81,7 @@ class ParsedUpdate:
     invite_starts: list[InviteStart] = field(default_factory=list)
     join_asks: list[JoinAsk] = field(default_factory=list)
     stale_presses: list[str] = field(default_factory=list)
+    unreadable: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -135,15 +138,11 @@ def _parse_message(
     sender_id = _int_field(message.get("from"), "id")
     chat_id = _int_field(chat, "id")
     received_at = _received_at(message.get("date"))
-    if (
-        message_id is None
-        or sender_id is None
-        or chat_id is None
-        or received_at is None
-        or chat_id != sender_id
-        or _str_field(chat, "type") != "private"
-    ):
+    foreign = chat_id is not None and sender_id is not None and chat_id != sender_id
+    if foreign or _str_field(chat, "type") != "private":
         return _empty()
+    if message_id is None or sender_id is None or chat_id is None or received_at is None:
+        return _unreadable("")
     profile_id = index.resolve("telegram", sender_id)
     if profile_id is None:
         invite = _invite_start(message, index, f"{chat_id}:{message_id}", sender_id, received_at)
@@ -155,11 +154,9 @@ def _parse_message(
         ask = _join_ask(message, index, sender_id)
         return unknown if ask is None else replace(unknown, join_asks=[ask])
     content = _content(message)
-    if content is None:
-        return _empty()
-    text = _command_text(replace_unsafe_chars(content.text))
-    if len(text) > INBOUND_TEXT_MAX_CHARS:
-        return _empty()
+    text = "" if content is None else _command_text(replace_unsafe_chars(content.text))
+    if content is None or len(text) > INBOUND_TEXT_MAX_CHARS:
+        return _unreadable(sender_hash(sender_hash_key, str(sender_id)))
     return ParsedUpdate(
         messages=[
             InboundMessage(
@@ -403,6 +400,11 @@ def _unknown_sender(sender_hash_key: str, sender_id: int) -> ParsedUpdate:
     """Report an allowlist miss only through its keyed digest (R-1.2)."""
     digest = sender_hash(sender_hash_key, str(sender_id))
     return ParsedUpdate(messages=[], unknown_senders=[digest], callback_query_ids=[], settled=[])
+
+
+def _unreadable(sender: str) -> ParsedUpdate:
+    """Report a private message that could not be read (R-1.2)."""
+    return replace(_empty(), unreadable=[sender])
 
 
 def _empty() -> ParsedUpdate:

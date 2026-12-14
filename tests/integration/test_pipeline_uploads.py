@@ -28,6 +28,7 @@ from invoicebot.channels.base import (
     MediaTransient,
     MediaUnusable,
 )
+from invoicebot.channels.media_limits import MediaRejected
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaLimits, MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
@@ -567,6 +568,32 @@ async def test_html_uploaded_as_a_pdf_replies_br_d15_and_stores_nothing(
     assert state == "MANUAL_REQUIRED"
     assert files == []
     assert outbox == [(MESSAGES["BR-D15"], "BR-D15")]
+
+
+async def test_upload_over_the_cap_replies_br_e07_once_and_keeps_the_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-1.11, R-1.5: an upload the media checks refuse is answered with BR-E07, once."""
+    profile_id = f"uploads-{uuid4().hex}"
+    invoice_id = await _invoice(db_pool, profile_id)
+    media_ref = f"ref-{uuid4().hex}"
+    await _link_upload(
+        db_pool,
+        invoice_id,
+        profile_id,
+        _Upload("pdf", media_ref, PDF_BYTES, datetime(2026, 11, 14, 10, tzinfo=UTC)),
+    )
+    options = _RunOptions(failures={media_ref: MediaRejected("too_large")})
+
+    await _run(db_pool, tmp_path, invoice_id, {}, options=options)
+    await _run(db_pool, tmp_path, invoice_id, {}, job_id=2, options=options)
+
+    async with db_pool.connection() as conn:
+        state = await _state(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+    assert state == "MANUAL_REQUIRED"
+    assert [rule for _text, rule in outbox] == ["BR-E07"]
+    assert "es demasiado grande" in outbox[0][0]
 
 
 async def test_xlsx_attachment_is_ignored(
