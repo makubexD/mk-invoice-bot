@@ -287,7 +287,7 @@ def dry_deps(
     No password is loaded and no token read: for the Menú listing and the config check.
     """
     seams = SeamInputs(cfg, config_dir, http, _NoSignIn, (), erp)
-    unlocker = HelperUnlocker(passwords=(), slot=HEAVY)
+    unlocker = HelperUnlocker(read_password=lambda _name: None, slot=HEAVY)
     bare = replace(bare, receipt_release=release_receipt)
     deps = with_bank(with_expenses(bare, seams), seams, lambda _section: unlocker, runs_helper=False)
     return with_company_mail(with_sales(deps, seams), seams)

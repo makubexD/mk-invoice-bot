@@ -8,7 +8,7 @@ through the outbox sender into a :class:`FakeChannel`.
 from __future__ import annotations
 
 import itertools
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -73,7 +73,7 @@ modules:
 class _Unlocker:
     """A PDF unlocker these tests never reach: no test here sends a file."""
 
-    async def unlock(self, data: bytes) -> UnlockedPdf:
+    async def unlock(self, data: bytes, password_names: Sequence[str]) -> UnlockedPdf:
         raise PdfLocked
 
 

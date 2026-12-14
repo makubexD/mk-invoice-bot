@@ -94,7 +94,7 @@ class _Walk(_Owner):
             company_ruc=COMPANY_RUC,
             folders=self.folders,
             media=FakeMedia(),
-            pdf_unlocker=HelperUnlocker(passwords=(PASSWORD,)),
+            pdf_unlocker=HelperUnlocker(read_password=lambda _name: PASSWORD),
             control=self.control,
         )
         names = ("admin", "catalog") if bank is None else ("admin", "catalog", "bank")

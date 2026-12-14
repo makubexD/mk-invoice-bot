@@ -30,9 +30,11 @@ from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import FakeFolders, FakeMedia
 from invoicebot.api.intake_route import persist
 from invoicebot.channels.base import Attachment, InboundMessage, OutboundMessage
+from invoicebot.kernel import setting_store
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.pdf_unlock import UnlockedPdf
 from invoicebot.kernel.registry import PARKED_STEP
+from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api, ids, intake
 from invoicebot.modules.bank import store as bank_store
@@ -64,6 +66,7 @@ BA_PEN = {
 }
 BB_USD = {
     "code": "BB-USD",
+    "password_secret": "bank_bb_usd",
     "name": "Banco B",
     "currency": "USD",
     "last4": "5678",
@@ -88,20 +91,22 @@ class _Unlocker:
     """The real unlocker, which a test can hold at the door or make fail."""
 
     def __init__(self) -> None:
-        self._real = HelperUnlocker(passwords=(PASSWORD,), slot=HEAVY)
+        self._real = HelperUnlocker(read_password=lambda _name: PASSWORD, slot=HEAVY)
         self.release = asyncio.Event()
         self.release.set()
         self.began = asyncio.Event()
         self.calls = 0
         self.error: Exception | None = None
+        self.names: tuple[str, ...] = ()
 
-    async def unlock(self, data: bytes) -> UnlockedPdf:
+    async def unlock(self, data: bytes, password_names: Sequence[str]) -> UnlockedPdf:
         self.calls += 1
         self.began.set()
         await self.release.wait()
         if self.error is not None:
             raise self.error
-        return await self._real.unlock(data)
+        self.names = tuple(password_names)
+        return await self._real.unlock(data, password_names)
 
 
 class _Bank:
@@ -276,6 +281,49 @@ async def test_locked_statement_is_kept_without_its_password(bank: _Bank) -> Non
     assert stored != data
     assert "EXTRACTO MENSUAL" in _text_of(stored)
     assert data.hex() not in await bank.stored_text()
+
+
+ACTIVATED = StoredSetting(
+    "bank.accounts.BB-USD", {"name": "Banco B", "sheet_code": "BB", "active": True}, OWNER, NOW
+)
+
+
+async def _off_bank(pool: Pool, tmp_path: Path) -> _Bank:
+    """A bank whose dollar account is off in the file."""
+    async with pool.connection() as conn:
+        await clear_expenses(conn)
+    chat = _Bank(pool, tmp_path)
+    chat.chat.erp_modules["bank"]["accounts"] = [BA_PEN, {**BB_USD, "active": False}]
+    return chat
+
+
+async def test_account_switched_on_in_admin_gets_its_password(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A27, E-D279: "Activar" reaches the next statement's passwords, and "Desactivar" takes it out."""
+    bank = await _off_bank(db_pool, tmp_path)
+    await bank.open()
+    await bank.send(_usd())
+    assert bank.unlocker.names == ()
+    live = (await bank.chat.module("bank")).settings
+    assert live is not None
+
+    live.put(ACTIVATED.key, ACTIVATED)
+    replies = await bank.send(_usd())
+
+    assert bank.unlocker.names == ("bank_bb_usd",)
+    assert [r.rule_id for r in replies] == ["BA-002"]
+
+
+async def test_account_switched_on_keeps_its_password_after_a_restart(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A27, E-D279: the stored "Activar" counts at start, though the file says the account is off."""
+    bank = await _off_bank(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await setting_store.save_setting(conn, ACTIVATED)
+    await bank.open()
+
+    replies = await bank.send(_usd())
+
+    assert bank.unlocker.names == ("bank_bb_usd",)
+    assert [r.rule_id for r in replies] == ["BA-002"]
 
 
 @pytest.mark.parametrize(

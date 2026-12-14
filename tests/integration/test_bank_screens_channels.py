@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -60,7 +60,7 @@ ALL_FILED = "Admin · Estados de cuenta\nEstán todos los estados de cuenta hast
 
 
 class _Unlocker:
-    async def unlock(self, data: bytes) -> UnlockedPdf:
+    async def unlock(self, data: bytes, password_names: Sequence[str]) -> UnlockedPdf:
         raise PdfLocked
 
 
