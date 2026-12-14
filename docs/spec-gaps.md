@@ -59,6 +59,7 @@ code. E6d's real issuer is not built (it waits for an issuing `mk-sunat-api`), s
 | R-E41, R-E45   | An attempt marked unclear (duplicate) and then given up with "La haré en SOL" ends with EM-094 but keeps blocking "Emitir" for that kind for good, with no EM-555. It errs on the safe side; the spec should say so. |
 | EM-160, EM-076 | EM-160 "Confirmar y unir" is not used (EM-071's buttons are quotation numbers); EM-076 carries a `{link}` line the spec table lacks (R-E35 asks for the link). Spec drift only.                                      |
 | E-D610         | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                                               |
+| R-E1           | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them.                   |
 | R-E28, §3      | No test runs the BL reminder outside `exports.bl_from`..`bl_until`, and no chat test sets a non-default `load_hour`, `guide_gross_kg`, `incoterm`, `loading_port`, `documents_at` or `payment_terms`.                |
 
 Fixed in the same change: new seals undo the BL approval and remake the list from every path (E-D470); a new version

@@ -255,11 +255,13 @@ async def test_a_version_on_its_way_is_neither_adopted_nor_discarded(
     assert (sale.agreed_version, sale.current_version) == (1, 2)
 
 
-async def _invoiced(pool: Pool, operation_id: int, quote_id: int, *, accepted: bool) -> None:
-    """An invoice filed for version 1's total, accepted by its check or not."""
+async def _invoiced(
+    pool: Pool, operation_id: int, quote_id: int, *, accepted: bool, total: Decimal | None = None
+) -> None:
+    """An invoice filed for ``total``, else version 1's, accepted by its check or not."""
     async with pool.connection() as conn, conn.transaction():
         lines = await sales_api.sale_lines(conn, quote_id, 1)
-        total = sum(
+        total = total or sum(
             (sales_api.line_amount(line.quantity, line.price or Decimal(0)) for line in lines), Decimal(0)
         )
         operation = await records.get_operation(conn, operation_id)
@@ -273,17 +275,22 @@ async def _invoiced(pool: Pool, operation_id: int, quote_id: int, *, accepted: b
 
 
 @pytest.mark.parametrize(
-    ("accepted", "other_total", "stands"),
-    [(True, False, True), (True, True, False), (False, False, False)],
-    ids=["same total", "other total", "had failed"],
+    ("accepted", "other_total", "invoiced", "stands"),
+    [
+        (True, False, None, True),
+        (True, True, None, False),
+        (True, True, Decimal(6993), True),
+        (False, False, None, False),
+    ],
+    ids=["same total", "other total", "invoiced the new total", "had failed"],
 )
 async def test_an_adopted_version_keeps_an_accepted_invoice_only_at_the_same_total(
-    db_pool: Pool, tmp_path: Path, accepted: bool, other_total: bool, stands: bool
+    db_pool: Pool, tmp_path: Path, accepted: bool, other_total: bool, invoiced: Decimal | None, stands: bool
 ) -> None:
     """R-E20, E-D469: the check after a new version compares the total only."""
     chat = exports_chat(db_pool, tmp_path, "telegram")
     operation_id, quote_id = await _operation(db_pool, chat)
-    await _invoiced(db_pool, operation_id, quote_id, accepted=accepted)
+    await _invoiced(db_pool, operation_id, quote_id, accepted=accepted, total=invoiced)
     await _draft(db_pool, quote_id, *([_line("Agua Ejemplo", 7, 999)] if other_total else []))
 
     replies = await chat.press(f"emb_adopt_{operation_id}_2")
@@ -291,4 +298,4 @@ async def test_an_adopted_version_keeps_an_accepted_invoice_only_at_the_same_tot
     async with db_pool.connection() as conn:
         noted = await documents.get(conn, operation_id)
     assert (noted.invoice_ok_at is not None) is stands
-    assert any(reply.rule_id == "EM-052" for reply in replies) is other_total
+    assert any(reply.rule_id == "EM-052" for reply in replies) is (other_total and not stands)

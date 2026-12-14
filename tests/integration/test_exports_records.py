@@ -123,11 +123,11 @@ async def test_add_file_lists_the_operations_files_oldest_first(conn: Conn) -> N
 async def test_remember_keeps_the_last_value(conn: Conn) -> None:
     """R-E14: a corrected value replaces the remembered one."""
     operation = await _operation(conn)
-    await records.remember(conn, _ANA, operation, "driver", "00000000", "Q00000000")
-    await records.remember(conn, _ANA, operation, "driver", "00000000", "Q11111111")
+    await records.remember(conn, _ANA, operation, "driver", "Q00000000", "00000000")
+    await records.remember(conn, _ANA, operation, "driver", "Q00000000", "11111111")
 
-    assert await records.remembered(conn, "driver", "00000000") == "Q11111111"
-    assert await records.remembered(conn, "vehicle", "00000000") is None
+    assert await records.remembered(conn, "driver", "Q00000000") == "11111111"
+    assert await records.remembered(conn, "vehicle", "Q00000000") is None
 
 
 @pytest.mark.parametrize(
@@ -165,7 +165,7 @@ async def test_a_remembered_value_is_audited_when_it_changes(conn: Conn) -> None
     """R-E1: a new or other remembered value writes an audit row; the same one again does not."""
     operation = await _operation(conn)
 
-    for value in ("Q00000000", "Q00000000", "Q11111111"):
-        await records.remember(conn, _ANA, operation, "driver", "00000000", value)
+    for value in ("00000000", "00000000", "11111111"):
+        await records.remember(conn, _ANA, operation, "driver", "Q00000000", value)
 
     assert await _audited(conn, operation.number) == ["confirm", "remember", "remember"]
