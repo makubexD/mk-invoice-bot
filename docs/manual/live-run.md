@@ -78,22 +78,22 @@ Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensaje
 
 Roles: sender = a person with only the `recibos` area (use a second account; your own photos follow your capture flows); owner or config admin approves (E-D491; a database admin does not hold `recibos`). Precondition: `expenses` on, `receipts` on (Módulos), company RUC in `config.yaml` correct, sender given "Recibos" (Permisos, invite or join). Texts: `src/invoicebot/modules/receipts/texts_es.py`, specs/erp/receipts/spec.md.
 
-1. Sender: `/ayuda`. Expect K-018 "Envíame la foto o el PDF de tu comprobante a nombre de la empresa." Menú lists `/reembolsos`, `/guia_recibos`, `/estado`, `/cancelar`, `/reprocesar`, `/pendientes` (R-U8, R-K41).
-2. Sender: send a photo or PDF of a factura or boleta in the company's name (placeholder RUC, not a real one). Expect RC-003 "<doc> de <proveedor> por <total>. ¿La pagaste tú?" with "Sí, la pagué" and "No la pagué yo".
+1. Sender: `/ayuda`. Expect K-018 "Envíame la foto o el PDF de tu comprobante a nombre de la empresa." Menú lists `/reembolsos`, `/guia_recibos`, `/estado`, `/cancelar`, `/reprocesar`, `/pendientes` (R-U8, R-K41). **[manual]** the menu entries.
+2. Sender: send a photo or PDF of a factura or boleta in the company's name (placeholder RUC, not a real one). Expect RC-003 "<doc> de <proveedor> por <total>. ¿La pagaste tú?" with "Sí, la pagué" and "No la pagué yo". **[manual]** a real photo or PDF.
 3. Sender: "Sí, la pagué". Expect RC-006 "¿Para qué fue? Escríbelo en una línea." Type a reason (max 200 characters).
 4. Sender: expect RC-007 "Enviado para aprobación. Te aviso cuando lo revisen."
 5. Owner: expect the file, then a card RC-009 "<persona> pide reembolso / <doc> de <proveedor> / Total / Para: <motivo>" with "Aprobar" and "Rechazar". Warnings may follow: RC-040 "Ojo: quien lo envió escribió datos a mano...", RC-041 "Ojo: SUNAT no confirmó este documento." (only when SUNAT answered and did not confirm; with the check off no SUNAT warning appears, turn-on [§5](turn-on.md#5-receipts-recibos)).
 6. Owner: "Aprobar". Expect RC-015 "¿En qué categoría va el gasto?" (buttons, "Más categorías"). Pick one.
 7. Owner: expect RC-017 "Aprobado: G-... . Por reembolsar a Ana." Sender gets RC-019 "Aprobaron <doc>. Queda pendiente tu reembolso de <total>."
-8. Check in Drive/Sheets: the expense exists in Gastos with the file as its invoice, folder of the approval month (E-D499); the Gastos book has no row yet (R-U12, R-G15).
+8. Check in Drive/Sheets: the expense exists in Gastos with the file as its invoice, folder of the approval month (E-D499); the Gastos book has no row yet (R-U12, R-G15). **[manual]** real Drive and Sheets.
 9. Owner: `/reembolsos`. Expect RC-028 "Comprobantes por aprobar y por reembolsar:" with rows "Por reembolsar" (RC-035) and the claim; open it: RC-032 "... Paga desde el gasto, con el comprobante de la transferencia." with "Registrar pago".
-10. Owner: "Registrar pago" and, on the expense, register the payment with the transfer proof. Check: it is in `Comprobantes/` and the book now has its row.
+10. Owner: "Registrar pago" opens the expense (GA-009); press "Registrar pago" there, send the transfer proof, answer the amount or date if the bot cannot read them, and pick the account (GA-005, then GA-015). Check: the proof is in `Comprobantes/` and the book now has its row. **[manual]** a real proof, Drive and Sheets.
 11. Sender: within a minute expect RC-025 "Te reembolsaron <total> por <doc>." Then `/reembolsos` for sender: RC-026 "No hay comprobantes pendientes."
 12. Edge, owner: second test document; "Rechazar". Expect RC-021 "¿Por qué lo rechazas? Escríbelo en una línea." with "Sin motivo"; type a reason. Owner gets RC-024 "Rechazado."; sender RC-023 "Rechazaron <doc>. <motivo>" and can send it again (E-D495). Nothing filed.
 13. Edge, sender: press "No la pagué yo" on a document. After the reason, the owner's card is RC-010 "<persona> envía un comprobante que no pagó"; on approval RC-018 "Aprobado: G-...", sender RC-020; no repayment mark.
-14. Edge, sender: send the same document twice. Capture's duplicate answer stops it; a document already registered is flagged RC-012 "Ojo: este documento ya está registrado." on a card, and "Aprobar" is refused with RC-016 "No se puede aprobar: ese documento ya está registrado."
+14. Edge, sender: send the same document twice. Capture's duplicate answer stops it (**[manual]**). When another claim already holds the document, the card warns RC-011 "Ojo: ya lo envió <persona>."; when only capture holds it, RC-012 "Ojo: este documento ya está registrado.". Once it is an expense, "Aprobar" is refused with RC-016 "No se puede aprobar: ese documento ya está registrado."
 15. Edge, sender: send a document made to another buyer's RUC. Expect capture's refusal, no RC-003 question (R-U4).
-16. Edge, sender: type `/ventas` (no area). Expect K-002 "No tienes acceso a Ventas." (or K-005 "Aquí puedes usar: ..." if they have other module commands).
+16. Edge, sender: type `/ventas` (no area). While Ventas is not on yet, expect K-018, as for any other text (R-U3). Once it is on, expect K-002 "No tienes acceso a Ventas." or K-005 (unchecked).
 17. Edge, sender: press an old "Sí, la pagué" after submitting. Expect RC-008 "Eso ya está resuelto."
 18. Edge: with `receipts` turned off in Módulos, sender writes. Expect K-019 "Los recibos todavía no están listos. Avísale a quien te invitó."
 19. Owner: remove "Recibos" from the sender in "Permisos" (AD-006); claims already sent stay with the admin (R-U7).
