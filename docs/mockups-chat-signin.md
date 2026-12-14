@@ -54,10 +54,10 @@ The page says nothing but that sentence. The bot then resumes the invoices parke
 ```text
 Link older than 10 min        Page: "Este enlace venció. Pide otro en el chat."    Bot: AD-803 El enlace venció. [Conectar owner]
 Link used twice / unknown     Page: "Este enlace ya no sirve."                      (no chat message: nothing to say)
-Google says access_denied     Page: "No se dio el permiso."                         Bot: AD-804 No diste el permiso. [Conectar owner]
-Wrong Google account          Page: "Esa cuenta no es la esperada."                 Bot: AD-805 Entraste con otra cuenta; owner es owner@example.com. [Conectar owner]
-Google sends no refresh token Page: "Google no entregó el permiso."                 Bot: AD-806 Google no entregó el permiso. [Conectar owner]
-Code exchange fails/timeouts  Page: "No pude completar esto."                       Bot: AD-807 No pude terminar la conexión. Intenta otra vez. [Conectar owner]
+Google says access_denied     Page: "No se dio el permiso. Vuelve al chat para intentarlo otra vez."                         Bot: AD-804 No diste el permiso. [Conectar owner]
+Wrong Google account          Page: "Esa cuenta no es la esperada. Vuelve al chat para intentarlo otra vez."                 Bot: AD-805 Entraste con otra cuenta; owner es owner@example.com. [Conectar owner]
+Google sends no refresh token Page: "Google no entregó el permiso. Vuelve al chat para intentarlo otra vez."                 Bot: AD-806 Google no entregó el permiso. [Conectar owner]
+Code exchange fails/timeouts  Page: "No pude completar esto. Vuelve al chat para intentarlo otra vez."                       Bot: AD-807 No pude terminar la conexión. Intenta otra vez. [Conectar owner]
 Address not reachable         (nothing arrives)  After 10 min the next "Ajustes → Google" still shows the account as pending.
 ```
 

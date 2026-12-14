@@ -275,7 +275,7 @@ CATALOG = Catalog(
             "{legal_name}\nSUNAT: {estado}, {condicion} · {address}\n¿Con qué nombre corto lo llamamos?"
         ),
         "CA-011": "Guardado en {categories}. Falta: {missing}.",
-        "CA-012": "Deja de salir en las listas. Su historial ({history}) se queda. ¿Oculto?",
+        "CA-012": "Deja de salir en las listas. Su historial ({history}) se queda. ¿Lo oculto?",
         "CA-013": 'No tengo "{text}". ¿Lo creo?',
         "CA-014": "Creado en {category}. Compra: {purchase_unit} · Exporta: {export_unit}.",
         "CA-015": (
@@ -410,12 +410,10 @@ CATALOG = Catalog(
         "CA-210": "Saliste del catálogo.",
         "CA-211": "¿Qué contacto quieres editar o quitar?",
         "CA-212": "{line}",
-        "CA-213": "¿Quito a {name}? Desde el chat no se puede recuperar; habría que agregarlo de nuevo.",
+        "CA-213": "¿Quito a {name}? Se puede recuperar restaurando una versión en «Historial».",
         "CA-214": "Quité a {name}.",
         "CA-215": "¿Qué sede quieres editar o quitar?",
-        "CA-216": (
-            "¿Quito la sede {name}? Desde el chat no se puede recuperar; habría que agregarla de nuevo."
-        ),
+        "CA-216": ("¿Quito la sede {name}? Se puede recuperar restaurando una versión en «Historial»."),
         "CA-217": "Quité la sede {name}.",
         "CA-219": "No tienes permiso para eso.",
         "CA-220": (

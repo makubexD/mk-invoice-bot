@@ -116,7 +116,7 @@ async def test_yesterday(db_pool: Pool) -> None:
     """R-Q3, R-Q5, E-D316: yesterday's counts, whatever the route; own ones for a non-admin."""
     quote = await add_quote(db_pool, "COT-2027-001", state="sent", by=_OTHER)
     await _run(db_pool, f"UPDATE sales_versions SET sent_at = {_YESTERDAY} WHERE quote_id = %s", quote)  # noqa: S608  fixed SQL of this test
-    assert await _said(db_pool, _scope()) == ["Ayer: 1 enviadas, 0 aceptadas, 0 pagos."]
+    assert await _said(db_pool, _scope()) == ["Ayer: enviadas 1, aceptadas 0, pagos 0."]
     await _run(db_pool, f"UPDATE sales_quotes SET accepted_at = {_YESTERDAY} WHERE id = %s", quote)  # noqa: S608  fixed SQL of this test
     await _run(
         db_pool,
@@ -127,5 +127,5 @@ async def test_yesterday(db_pool: Pool) -> None:
     )
     await _run(db_pool, "UPDATE sales_quotes SET pay_state = 'paid' WHERE id = %s", quote)
     own = _scope(_OTHER, everyone=False)
-    assert await _said(db_pool, own) == ["Ayer: 1 enviadas, 1 aceptadas, 1 pagos."]
+    assert await _said(db_pool, own) == ["Ayer: enviadas 1, aceptadas 1, pagos 1."]
     assert await _said(db_pool, _scope("persona-tres", everyone=False)) == []

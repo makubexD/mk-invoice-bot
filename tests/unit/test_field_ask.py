@@ -8,6 +8,7 @@ from invoicebot.pipeline.field_ask import (
     ASK_ACTION,
     ASK_MENU,
     ASKABLE_FIELDS,
+    BUTTON_TITLE_MAX,
     VALUE_ACTION,
     field_buttons,
     field_prompt,
@@ -100,3 +101,12 @@ def test_field_prompt_missing_value_shows_question_mark() -> None:
 def test_field_buttons_skip_igv() -> None:
     """D215: a name outside ASKABLE_FIELDS, such as igv, gets no button."""
     assert field_buttons(3, ["igv"]) == []
+
+
+def test_field_buttons_never_cut_a_word() -> None:
+    """R-3.4, D215: every ask button's title fits the channel's limit whole."""
+    titles = [button.title for button in field_buttons(1, ASKABLE_FIELDS)]
+
+    assert "✏️ tipo" in titles
+    assert "✏️ cliente" in titles
+    assert all(len(title) <= BUTTON_TITLE_MAX for title in titles)

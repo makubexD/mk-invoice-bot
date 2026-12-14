@@ -149,7 +149,7 @@ async def test_an_unread_date_is_asked_until_it_reads(
     again = await chat.send("ayer")
     await chat.send("14/11/2026")
 
-    question = "Gastos\nNo pude leer la fecha en la constancia. Escríbelo."
+    question = "Gastos\nNo pude leer la fecha en la constancia. Escribe el dato."
     assert asked.texts_with("GA-004") == [question]
     assert again.texts_with("GA-004") == [question]
     step, draft = await _focus(db_pool, chat)

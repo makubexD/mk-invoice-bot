@@ -181,7 +181,7 @@ KERNEL = Catalog(
         AYUDA_MENU_DESCRIPTION: "Ver qué puedes hacer",
         SUMMARY_TEXT: "Resumen · {weekday} {date}\n{lines}",
         SUMMARY_AREA_LINE: "{area}: {parts}",
-        SUMMARY_INVOICES: "Facturas: {n} guardadas ayer.",
+        SUMMARY_INVOICES: "Facturas guardadas ayer: {n}.",
         PENDING_LIST: "Pendientes:",
         NOTHING_PENDING: "Ya no hay nada pendiente.",
         BUTTON_PENDING: "Ver pendientes",

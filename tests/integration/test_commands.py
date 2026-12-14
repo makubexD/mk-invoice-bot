@@ -65,6 +65,7 @@ from invoicebot.rules.messages_es import (
     HELP_PORTAL,
     HELP_RESET,
     HELP_REVISAR,
+    KIND_DESC,
     MESSAGES,
     PENDING_BATCH_LINE,
     PENDING_BOUNCED_LINE,
@@ -2163,14 +2164,14 @@ async def test_admin_gaps_lists_each_gap_with_its_issue_link(
 
     reported = GAPS_LINE.format(
         fingerprint=reported_fp,
-        kind=PORTAL_MISSING.kind,
+        kind=KIND_DESC[PORTAL_MISSING.kind],
         subject=GAP_SUBJECT,
         count=1,
         issue=GAPS_ISSUE.format(issue_url=GAP_ISSUE_URL),
     )
     opened = GAPS_LINE.format(
         fingerprint=open_fp,
-        kind=PARSER_MISS.kind,
+        kind=KIND_DESC[PARSER_MISS.kind],
         subject=GAP_SUBJECT,
         count=1,
         issue="",
