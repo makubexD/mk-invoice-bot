@@ -100,7 +100,7 @@ async def test_a_hidden_supplier_leaves_the_lists_and_comes_back(chat: CatalogCh
     shown, again = await chat.press(f"cat_suphide_show_{supplier}")
 
     assert asked.rule_id == "CA-012"
-    assert "Su historial (1 precio) se queda. ¿Oculto?" in asked.text
+    assert "Su historial (1 precio) se queda. ¿Lo oculto?" in asked.text
     assert [b.title for b in asked.buttons] == ["Ocultar", "Cancelar"]
     assert done.rule_id == "CA-195"
     assert "Oculto. Lo puedes mostrar de nuevo desde Proveedores → Ocultos." in done.text

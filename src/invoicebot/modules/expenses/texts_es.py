@@ -12,7 +12,7 @@ EXPENSES = Catalog(
             "Envíame la constancia de pago (foto o PDF). Si aún no pagas, escribe el nombre del proveedor."
         ),
         "GA-003": "Transferencia de {amount} a {payee}. ¿Qué es?",
-        "GA-004": "No pude leer {field} en la constancia. Escríbelo.",
+        "GA-004": "No pude leer {field} en la constancia. Escribe el dato.",
         "GA-005": "¿De qué cuenta salió el pago?",
         "GA-006": 'No tengo a "{text}". Envíame su RUC para registrarlo, o toca "Sin RUC".',
         "GA-007": "¿En qué categoría?",
@@ -28,7 +28,7 @@ EXPENSES = Catalog(
             "{number} queda anulado: conserva su número y su carpeta, y no pediré más documentos. ¿Anulo?"
         ),
         "GA-017": 'No encontré gastos con "{text}".',
-        "GA-018": "Faltan documentos en {n} gastos:\n{lines}",
+        "GA-018": "Gastos con documentos pendientes: {n}\n{lines}",
         "GA-019": (
             "Llegó la factura {doc} de {vendor} por {total}. La guardé en {number} y la fila del libro "
             "de bancos ahora dice:\n{concept}"
@@ -43,7 +43,7 @@ EXPENSES = Catalog(
         "GA-024": "Marcado sin factura. La fila del libro de bancos dice:\n{concept}",
         "GA-025": "Guardado en {path}, sin pago; no se agregó fila al libro de bancos. Falta su factura.",
         "GA-028": "¿Con qué nombre corto lo guardo?",
-        "GA-029": 'Encontré estos con "{text}". ¿Cuál es? Si ninguno, escribe otro nombre.',
+        "GA-029": 'Encontré estos con "{text}". ¿Cuál es? Si no es ninguno, escribe otro nombre.',
         "GA-030": "Libro antiguo y libro nuevo: {state}",
         "GA-033": "Escribe el número del gasto o el nombre del proveedor.",
         "GA-034": "¿Cuál gasto?",
