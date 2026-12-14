@@ -46,7 +46,7 @@ async def _daily(pool: Pool, tmp_path: Path, channel: Channel) -> list[OutboundM
 
 def _lines(sent: OutboundMessage) -> list[str]:
     """Return the lines after GA-018's first sentence."""
-    return sent.text.split("gastos:\n")[1].split("\n")
+    return sent.text.split("pendientes: ")[1].split("\n", 1)[1].split("\n")
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
