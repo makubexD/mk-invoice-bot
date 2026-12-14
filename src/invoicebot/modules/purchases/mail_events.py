@@ -88,14 +88,13 @@ def _base_name(name: str) -> str:
 
 
 def _text_buttons(task: TaskContext, request: records.Request, event_id: int) -> tuple[Button, ...]:
-    """What a person can do about a reply with no file; an ordered request takes no price by hand."""
+    """What a person can do about a reply with no file."""
     if request.state in CLOSED_STATES:
         return ()
     texts = task.texts
-    price = (button("price", texts["CP-117"], request.id),) if request.state in OPEN_STATES else ()
     return (
         button("wait", texts["CP-122"], request.id),
-        *price,
+        button("price", texts["CP-120"], request.id),
         button("inbox", texts["CP-114"], f"{request.id}_{event_id}"),
     )
 

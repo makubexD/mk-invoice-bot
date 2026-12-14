@@ -377,6 +377,8 @@ async def _compare(
         await _tell_assembly(ctx, seams, request, found.doc, short)
         return
     diff = await _difference(ctx, request, gaps)
+    # The notice goes first: the admin who acted reads it too, and the buttons must stay last.
+    await _notice(ctx, seams, request, diff)
     await ctx.reply(
         "CP-061",
         record=record,
@@ -387,7 +389,6 @@ async def _compare(
         diff=diff,
         folder=said.folder,
     )
-    await _notice(ctx, seams, request, diff)
     await _tell_assembly(ctx, seams, request, found.doc, short)
 
 
@@ -415,6 +416,8 @@ async def _tell_assembly(
         if bought_from and not gap.values:
             bought_from.append(ctx.texts["CP-184"])
         warehouse = await supplier_name(ctx, request.supplier_id)
+        name = await product_name(ctx, gap.product_id)
+        await _notice(ctx, seams, request, f"{plain(gap.bought)} → {plain(gap.assembled)} · {name}")
         await ctx.reply(
             "CP-062",
             record=await _record(ctx, request),
@@ -427,12 +430,10 @@ async def _tell_assembly(
             gap=plain(gap.bought - gap.assembled),
             value=" + ".join(money(amount, currency) for currency, amount in gap.values) or _HIDDEN,
         )
-        name = await product_name(ctx, gap.product_id)
-        await _notice(ctx, seams, request, f"{plain(gap.bought)} → {plain(gap.assembled)} · {name}")
 
 
 async def _notice(ctx: ModuleContext, seams: Seams, request: records.Request, diff: str) -> None:
-    """The ``merma`` notice (CP-088) to the admins."""
+    """The ``merma`` notice (CP-088) to the admins, the one who registered it included (R-Q4)."""
     record = await _record(ctx, request)
     who = (await records.people_names(ctx.conn)).get(ctx.person, ctx.person)
 
@@ -440,7 +441,7 @@ async def _notice(ctx: ModuleContext, seams: Seams, request: records.Request, di
         await ctx.notify(profile_id, "CP-088", record=record, who=who, number=request.number, diff=diff)
 
     admins = notices.admins(seams.roles.owner_profile, seams.roles.admin_profiles)
-    await notices.send_notice(ctx.settings, "merma", admins, tell, actor=ctx.person)
+    await notices.send_notice(ctx.settings, "merma", admins, tell)
 
 
 @screen("tellgap")
