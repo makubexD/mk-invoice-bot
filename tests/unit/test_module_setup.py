@@ -11,9 +11,9 @@ import pytest
 from fastapi import FastAPI
 
 from invoicebot import app as app_module
-from invoicebot import cli
 from invoicebot.auth.providers import DRIVE_SCOPE, SHEETS_SCOPE
 from invoicebot.config.loader import load_config
+from invoicebot.google_scopes import erp_google_scopes
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.module_control import SunatFacts
@@ -153,7 +153,7 @@ def test_sign_in_covers_a_module_that_is_still_half_filled(tmp_path: Path) -> No
     (tmp_path / "erp.yaml").write_text("enabled: [admin, expenses]\n", encoding="utf-8")
     rows = _rows(("setup/modules.expenses.account", "box"))
 
-    assert cli._erp_google_scopes(tmp_path, rows) == {"box": [DRIVE_SCOPE, SHEETS_SCOPE]}
+    assert erp_google_scopes(tmp_path, rows) == {"box": [DRIVE_SCOPE, SHEETS_SCOPE]}
 
 
 def test_an_account_choice_adds_one_or_replaces_it_by_code() -> None:

@@ -30,7 +30,13 @@ from psycopg import AsyncConnection
 
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.register_invoice import CaptureRegistrar
-from invoicebot.auth.google_oauth import GOOGLE_CLIENT_SECRET, GoogleTokens, google_secrets
+from invoicebot.auth.google_oauth import (
+    GOOGLE_CLIENT_SECRET,
+    GoogleTokens,
+    OAuthClient,
+    OAuthClients,
+    google_secrets,
+)
 from invoicebot.auth.msal_cache import AuthRequired, TokenProvider
 from invoicebot.auth.providers import (
     MAIL_READWRITE_SCOPE,
@@ -1338,11 +1344,11 @@ def _google_tokens(
         raise ValueError("google config needs AGE_IDENTITY_PATH to decrypt the refresh tokens (D128)")
     client_secret = secrets.get(GOOGLE_CLIENT_SECRET)
     identity = load_identity(settings.age_identity_path)
+    clients = OAuthClients(OAuthClient(google.client_id, client_secret))
     return {
         account: GoogleTokens(
             http,
-            google.client_id,
-            client_secret,
+            clients,
             account,
             google_token_path(settings.data_dir, account),
             identity,

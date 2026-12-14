@@ -1,4 +1,4 @@
-"""Send a stuck invoice back to the step that failed (S4.9, R-11.9)."""
+"""Send a stuck or parked invoice back to its step (S4.9, R-11.9, BR-D01)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,13 @@ from invoicebot.pipeline.steps import DOWNLOAD_STEP, EXTRACT_STEP
 from invoicebot.queue.jobs import enqueue
 from invoicebot.states import BATCHED, DELIVERING, FAILED, FETCHING_DOCS, MANUAL_REQUIRED, RECEIVED
 from invoicebot.store.flow_b import FAILED_BATCH_STATE, get_batch_state
-from invoicebot.store.invoices import has_file, load_flow, set_state, start_fetch_round
+from invoicebot.store.invoices import (
+    has_file,
+    load_flow,
+    resume_pending_auth,
+    set_state,
+    start_fetch_round,
+)
 
 
 async def retry_documents(conn: AsyncConnection[Any], invoice_id: int, state: str) -> bool:
@@ -60,3 +66,14 @@ async def resume_delivery(conn: AsyncConnection[Any], invoice_id: int) -> None:
     """Send a manual invoice back to deliver, which resends its batch (R-11.9)."""
     await set_state(conn, invoice_id, DELIVERING, expected=MANUAL_REQUIRED)
     await enqueue(conn, invoice_id, DELIVER_STEP)
+
+
+async def resume_waiting(conn: AsyncConnection[Any], provider: str, account: str) -> int:
+    """Move the account's invoices parked for sign-in to ``DELIVERING`` with a deliver job each (BR-D01).
+
+    Return how many. The caller owns the transaction, so no invoice is left ``DELIVERING`` without its job.
+    """
+    invoice_ids = await resume_pending_auth(conn, provider, account)
+    for invoice_id in invoice_ids:
+        await enqueue(conn, invoice_id, DELIVER_STEP)
+    return len(invoice_ids)

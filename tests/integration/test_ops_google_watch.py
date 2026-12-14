@@ -11,7 +11,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.auth.google_oauth import GoogleTokens, save_refresh_token
+from invoicebot.auth.google_oauth import GoogleTokens, OAuthClient, OAuthClients, save_refresh_token
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Profile
 from invoicebot.ops.google_watch import watch_google_tokens
@@ -67,7 +67,9 @@ def _tokens(
         path = tmp_path / f"{account}.google.age"
         if signed_in:
             save_refresh_token(path, identity, f"refresh-{account}")
-        result[account] = GoogleTokens(http, "client", "secret", account, path, identity, 5.0)
+        result[account] = GoogleTokens(
+            http, OAuthClients(OAuthClient("client", "secret")), account, path, identity, 5.0
+        )
     return result
 
 

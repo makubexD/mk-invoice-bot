@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from invoicebot.auth.google_oauth import GoogleTokens, google_secrets
+from invoicebot.auth.google_oauth import GoogleTokens, OAuthClient, OAuthClients, google_secrets
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.auth.providers import google_token_path
 from invoicebot.catalog_load.drive import DriveReader
@@ -98,8 +98,7 @@ async def google_files(
     async with httpx.AsyncClient(transport=transport, timeout=google.timeout_s) as http:
         tokens = GoogleTokens(
             http,
-            google.client_id,
-            client_secret,
+            OAuthClients(OAuthClient(google.client_id, client_secret)),
             account,
             google_token_path(settings.data_dir, account),
             load_identity(settings.age_identity_path),
