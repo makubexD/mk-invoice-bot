@@ -539,45 +539,39 @@ forbidden_modules =
     invoicebot.modules.inbox
 
 [importlinter:contract:only-composition-imports-modules]
-name = Only app and cli import ERP modules (R-K3)
-type = forbidden
-source_modules =
-    invoicebot.api
-    invoicebot.auth
-    invoicebot.channels
-    invoicebot.config
-    invoicebot.events
-    invoicebot.extract
-    invoicebot.fetchers
-    invoicebot.filetext
-    invoicebot.gaps
-    invoicebot.github
-    invoicebot.helper
-    invoicebot.importer
-    invoicebot.kernel
-    invoicebot.logging
-    invoicebot.net
-    invoicebot.ops
-    invoicebot.padron
-    invoicebot.pipeline
-    invoicebot.queue
-    invoicebot.rehearse
-    invoicebot.reload
-    invoicebot.routing
-    invoicebot.rules
-    invoicebot.runtime_config
-    invoicebot.sandbox
-    invoicebot.secrets
-    invoicebot.settings
-    invoicebot.sinks
-    invoicebot.states
-    invoicebot.store
-    invoicebot.sunat
-    invoicebot.sunat_origins
-    invoicebot.text
-    invoicebot.wiring
-forbidden_modules =
+name = Only composition code imports an ERP module (R-K3)
+type = protected
+protected_modules =
     invoicebot.modules
+allowed_importers =
+    invoicebot.app
+    invoicebot.cli
+    invoicebot.catalog_load
+    invoicebot.erp_seams
+    invoicebot.expenses_load
+    invoicebot.google_scopes
+    invoicebot.module_switch
+
+[importlinter:contract:composition-imported-by-composition-only]
+# The contract above sees direct imports only: without this one a chain through composition code would pass.
+name = Only composition code imports composition code (R-K3)
+type = protected
+protected_modules =
+    invoicebot.app
+    invoicebot.cli
+    invoicebot.catalog_load
+    invoicebot.erp_seams
+    invoicebot.expenses_load
+    invoicebot.google_scopes
+    invoicebot.module_switch
+allowed_importers =
+    invoicebot.app
+    invoicebot.cli
+    invoicebot.catalog_load
+    invoicebot.erp_seams
+    invoicebot.expenses_load
+    invoicebot.google_scopes
+    invoicebot.module_switch
 
 [importlinter:contract:mk-sunat-one-door]
 name = Only the adapter imports mk_sunat (R-S2)
