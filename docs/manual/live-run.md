@@ -56,7 +56,7 @@ Roles: owner changes; other admin only looks (R-A35). Precondition: module's sec
 
 Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensajes; only the owner changes "Pagar plantillas" (AD-154, AD-156). A cover never gets `admin`. Precondition: none (admin always on); modules whose texts you want must be on.
 
-1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", "Correos", "Cuentas", "WhatsApp", plus "Ventas", "Compras", "Gastos", "Embarques" for modules that are on.
+1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", "Cuentas", "WhatsApp", plus "Ventas", "Compras", "Gastos", "Embarques" for modules that are on.
 2. Admin: "Horarios". Expect AD-065 "Horarios. Toca uno para verlo o cambiarlo." with each row's current value. Pick "Hora revisión SUNAT" (turn-on [§2](turn-on.md#2-catalog-catálogo)).
 3. Admin: expect AD-066 "<ajuste> (original):\n<valor>" with "Cambiar" and "Volver". Press "Cambiar": AD-082 "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00."
 4. Edge, admin: type `25:00`. Expect a refusal saying what is expected (R-A17), nothing saved.
@@ -78,7 +78,7 @@ Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensaje
 
 Roles: sender = a person with only the `recibos` area (use a second account; your own photos follow your capture flows); owner or config admin approves (E-D491; a database admin does not hold `recibos`). Precondition: `expenses` on, `receipts` on (Módulos), company RUC in `config.yaml` correct, sender given "Recibos" (Permisos, invite or join). Texts: `src/invoicebot/modules/receipts/texts_es.py`, specs/erp/receipts/spec.md.
 
-1. Sender: `/ayuda`. Expect K-018 "Envíame la foto o el PDF de tu comprobante a nombre de la empresa." Menú lists `/reembolsos`, `/estado`, `/pendientes`, `/cancelar`, `/reprocesar` (R-U8).
+1. Sender: `/ayuda`. Expect K-018 "Envíame la foto o el PDF de tu comprobante a nombre de la empresa." Menú lists `/reembolsos`, `/estado`, `/pendientes`, `/cancelar`, `/reprocesar` (R-U8) and `/guia_recibos` (R-K41).
 2. Sender: send a photo or PDF of a factura or boleta in the company's name (placeholder RUC, not a real one). Expect RC-003 "<doc> de <proveedor> por <total>. ¿La pagaste tú?" with "Sí, la pagué" and "No la pagué yo".
 3. Sender: "Sí, la pagué". Expect RC-006 "¿Para qué fue? Escríbelo en una línea." Type a reason (max 200 characters).
 4. Sender: expect RC-007 "Enviado para aprobación. Te aviso cuando lo revisen."
@@ -142,14 +142,14 @@ Precondition: `bank` on first with last month's statements filed, then `expenses
 14. [admin/user] Daily reminder (R-G21): expense with a missing document: GA-018 "Faltan documentos en {n} gastos:" with button "Ver pendientes"; no message when nothing is missing. Time set in /admin "Ajustes" > "Horarios" ("Hora revisión gastos").
 15. [admin] Edge, book row edited by hand: delete one bot row, wait for the daily read: owner gets GA-021 "Ya no encuentro en el libro de bancos la fila ... No escribí nada." (R-G17).
 16. [admin] Month check (R-G19, day set by "Día revisión mensual", default 3): all `gastos` holders get GA-023 "Carpeta y libro de bancos: ✓ {n} gastos con su fila ..." plus ✗ lines (GA-506..GA-518), bank lines (BA-503..506) and the old/new book line GA-030; button "Ver los {n}" lists details (GA-037).
-17. [check /admin] "Módulos" > "Gastos" shows module on; "Ajustes" > "Gastos" shows cash name and days to search an invoice (GA-547, 0 to 90).
+17. [check /admin] "Módulos" > "Gastos" shows module on; "Ajustes" > "Gastos" shows cash name and days to search an invoice (GA-547; GA-548 refuses a number outside 0 to 90).
 
 ## Estados de cuenta (bank; no command, via /admin; R-G29..R-G34; texts `BA-`)
 
 Precondition: `bank` on (turn-on [§3](turn-on.md#3-bank-estados-de-cuenta)): Google account, statements folder and one "Nueva cuenta" per account set in /admin "Módulos" > "Estados de cuenta" > "Datos"; PDF password stored on the server as a `bank_...` secret. Roles: owner/admin only (area `admin`; buttons `ban_`).
 
 1. [admin] `/admin` > "Estados de cuenta" (button `STATEMENTS`): reply BA-001 "Faltan por enviar ({n}):" with per-account lines, or BA-003 "Faltan estados de cuenta de meses anteriores ({n}) además de {month}:", or BA-004 "Están todos los estados de cuenta hasta {month}." Buttons: "Ver carpeta" (and the bot now waits for PDFs).
-2. [admin] Tap "Ver carpeta": BA-010 "Carpeta de estados de cuenta: {link}"; check the link opens `EECC` in Drive.
+2. [admin] Tap "Ver carpeta": BA-010 "Carpeta de los estados de cuenta: {link}"; check the link opens `EECC` in Drive.
 3. [admin] Send one real statement PDF (encrypted if the account has a password): expect BA-002 "{account} · {month} {year}. Quité la clave y lo guardé como {name}. Por enviar: {n}." (BA-501) or "Lo guardé como" (BA-502); last missing one gives BA-011 "...Ya están todos los estados de cuenta hasta {last}."
 4. [check Drive] `EECC/<bank>/<currency>/<YYYY>/YYYY-MM_<CODE>_<CUR>_<last4>.pdf` exists, unencrypted; no encrypted original (R-G33).
 5. [admin] Edge, resend the same PDF: BA-008 "Ya tenía {name}. No cambié nada." (or BA-512 "Ya estaba en Drive como" when only in Drive: totals recorded, no second copy; BA-018 lists months that still lack totals).
@@ -191,7 +191,7 @@ Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin a
 10. Edge: a customer with no e-mail on the card: "Enviar" answers VE-039 "no tiene correo en su ficha"; nothing is sent (R-Q33).
 11. Press "Enviar". Expect VE-037 "Enviada a {to}, en su hilo..." or VE-038 "...en un hilo nuevo ..." ("Ya no se puede editar"); a short VE-015 "se está enviando" may show first. Check mail: Sent has subject VE-201 `[<number>] Cotización · <customer>`, body VE-202, PDF attached, signature VE-204. In /admin the quotation is "Enviada" with a validity date.
 12. Admin/owner (other chat): receives VE-088 "{who} envió {number} a {customer}: {total}." (notice, R-Q33).
-13. As the customer (the test address), reply in the thread with a PDF/image attached. Expect to the creator VE-044 `{customer} respondió: "{snippet}"` with "Aceptó y pagó", "Aceptó, sin pago", "Otra cosa" (R-Q38). Check Drive `2_Pagos/` holds the attachment (VE-098 if Drive is down).
+13. As the customer (the test address), reply in the thread with a PDF/image attached. Expect (when the mailbox verifies the sender and the address is on the customer card, E-D693; otherwise VE-527 with only "Otra cosa") to the creator VE-044 `{customer} respondió: "{snippet}"` with "Aceptó y pagó", "Aceptó, sin pago", "Otra cosa" (R-Q38). Check Drive `2_Pagos/` holds the attachment (trusted reply only; VE-098 if Drive is down).
 14. Press "Aceptó, sin pago". Expect VE-047 "Aceptada. No respondo nada..." with "Ver hilo" / "Listo". Card state "Aceptada". No mail is sent to the customer. Edge: the other person (admin) pressing a button on the same reply gets VE-048 "{who} ya lo registró a las {time}: {what}." with "Ver comprobante"/"Corregir" (R-Q39).
 15. Payment: `/ventas` -> "Mis cotizaciones" -> the quotation -> "Registrar pago" (or press "Aceptó y pagó" at step 14). Expect VE-054 "¿Cuánto llegó (USD)?", type `100`; VE-055 account list with "Efectivo" and "la habitual"; VE-057 asks evidence (photo/PDF; a Word/Excel gets VE-078); VE-059 summary with "Confirmar" / "Cambiar fecha" / "Cambiar". Press "Confirmar".
 16. Expect VE-061 "Pagado {paid} de {total} · faltan {owed}. Guardado {file}. Fila en Gastos › {tab}" with "Sigue debiendo", "Cerrar con nota", "Corregir monto". Check Drive `2_Pagos/<number>_pago_01.<ext>` and the Gastos sheet row: concept VE-301 `Transferencia de <customer> · <number>`, amount in D (soles) or F (dollars) (R-Q41). Admin gets VE-089.

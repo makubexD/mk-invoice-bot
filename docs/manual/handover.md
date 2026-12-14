@@ -22,8 +22,7 @@ code (to 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
 
 Not built: issuing the guide, export invoice and credit note from the bot (waits for `mk-sunat-api` to be able to issue;
 issue in SOL meanwhile); the tax trail (mock-ups only); people on both channels (spec and mock-ups only); switching over
-to "Libro de bancos"; a Google sign-in link in the chat and the Perunio credits shown in `/admin` (the server keeper does
-both). Known live bug: forwarding a WhatsApp contact card at the number question answers "Ese número no sirve." (the
+to "Libro de bancos"; a Google sign-in link in the chat (the server keeper does it). Known live bug: forwarding a WhatsApp contact card at the number question answers "Ese número no sirve." (the
 people mock-up proposes the fix) (unsure: whether a fix is merged).
 
 ## 2. Which modules are still off
@@ -63,7 +62,7 @@ folder).
    the free disk space and refreshes the SUNAT list ([§9](sunat.md#9-refresh-the-padrón-by-hand)); then you press `/admin` → "SUNAT" → "Encender" (your
    decision of 2026-12-08). Do not press it before those checks are done
    ([live-run.md, "/admin: Módulos y Datos, SUNAT"](live-run.md#admin-módulos-y-datos-sunat), last steps). turn-on.md [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module)
-   is out of date here: it still tells the server keeper to change a setting file instead.
+   has both: an `[/admin]` paragraph for you and a `[server]` paragraph for the server keeper.
 3. **`catalog`** (you, and the server keeper for the first load):
    [turn-on.md, "2. `catalog` (Catálogo)"](turn-on.md#2-catalog-catálogo). Pass the test-bot gate ([§19](erp-modules.md#19-erp-modules-r-k17-r-k18-r-k24),
    "Before real data"), name who keeps the catalog, then the first load from your Drive folder (dry run first, with its
@@ -78,7 +77,7 @@ folder).
    SUNAT validity check is off, so check each receipt on SUNAT's site before approving it.
 7. **`sales`** (you; the server keeper pins and signs in the mailbox):
    [turn-on.md, "6. `sales` (Ventas)"](turn-on.md#6-sales-ventas). Proforma sheet, mailbox, folder, a throwaway address
-   of yours; answer the four questions in "Decide before turning on".
+   of yours; answer the three questions in "Decide before turning on".
 8. **`results`** (you): [turn-on.md, "7. `results` (Resultados)"](turn-on.md#7-results-resultados). Mark the categories
    that are a container's cost.
 9. **`exports`** (you; no new sign-in, "Ventas" already covers it):
