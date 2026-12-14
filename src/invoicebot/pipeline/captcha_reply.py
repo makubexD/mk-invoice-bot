@@ -10,8 +10,10 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.fetchers.base import FetchReason
 from invoicebot.fetchers.browser.protocol import CAPTCHA_ANSWER_PATTERN
+from invoicebot.pipeline.actions import RULE_FIELD_ASK
 from invoicebot.pipeline.captcha import RULE_ASK, RULE_ASK_AGAIN
 from invoicebot.pipeline.captcha_timeout import RULE_ID as RULE_TIMED_OUT
+from invoicebot.pipeline.edits import RULE_FIELD_CONFIRMED
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import FETCH_STEP
@@ -19,10 +21,10 @@ from invoicebot.pipeline.teach import NOT_QUESTIONS
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
-from invoicebot.states import FETCHING_DOCS, WAITING_CAPTCHA
+from invoicebot.states import FETCHING_DOCS, TERMINAL, WAITING_CAPTCHA
 from invoicebot.store import captchas
 from invoicebot.store.fetch_attempts import list_attempts
-from invoicebot.store.invoices import load_invoice_head, lock_invoice, set_state
+from invoicebot.store.invoices import editing_field, load_invoice_head, lock_invoice, set_state
 
 #: BR-F19's text rule: the captcha already expired (D209).
 RULE_EXPIRED = "BR-F19"
@@ -30,6 +32,7 @@ RULE_EXPIRED = "BR-F19"
 RULE_BAD_SHAPE = "BR-F20_shape"
 #: The newest question that still waits on an answer; a BR-F20_shape nudge keeps the ask open.
 _ASKED_RULES = (RULE_ASK, RULE_ASK_AGAIN, RULE_BAD_SHAPE)
+_FIELD_RULES = frozenset({RULE_FIELD_ASK, RULE_FIELD_CONFIRMED})
 
 
 async def answer(conn: AsyncConnection[Any], profile_id: str, msg: InboundMessage) -> bool:
@@ -42,7 +45,7 @@ async def answer(conn: AsyncConnection[Any], profile_id: str, msg: InboundMessag
     a late answer of letters and digits gets BR-F19; any other text is not handled.
     Returns True when the text was handled. The caller owns the transaction.
     """
-    question = await outbox.last_question(conn, profile_id, NOT_QUESTIONS)
+    question = await _newest_question(conn, profile_id)
     if question is None or not msg.text:
         return False
     rule_id, invoice_id = question
@@ -55,6 +58,39 @@ async def answer(conn: AsyncConnection[Any], profile_id: str, msg: InboundMessag
     if rule_id == RULE_TIMED_OUT:
         return await _answer_late(conn, to, invoice_id, text)
     return await _answer_live(conn, to, invoice_id, text)
+
+
+async def answer_hidden_late(conn: AsyncConnection[Any], profile_id: str, msg: InboundMessage) -> bool:
+    """Answer BR-F19 for a late captcha answer a newer question hides; True when it did (BR-F19).
+
+    For a text nothing else claimed: the sender's newest captcha notice is still the timeout's
+    BR-F05, so it is answered once, and not after its invoice is finished. The caller owns the
+    transaction.
+    """
+    rules = (RULE_ASK, RULE_ASK_AGAIN, RULE_TIMED_OUT, RULE_EXPIRED)
+    notice = await outbox.last_question_among(conn, profile_id, rules)
+    if notice is None or notice[0] != RULE_TIMED_OUT or not msg.text:
+        return False
+    invoice_id = notice[1]
+    await lock_invoice(conn, invoice_id)
+    head = await load_invoice_head(conn, invoice_id)
+    if head is None or head.state in TERMINAL:
+        return False
+    return await _answer_late(conn, Addressee(msg.channel, profile_id), invoice_id, msg.text.strip())
+
+
+async def _newest_question(conn: AsyncConnection[Any], profile_id: str) -> tuple[str, int] | None:
+    """Return the sender's newest question, looking past a BR-E09 that pins no field.
+
+    [Corregir]'s menu and the "unchanged" confirmation wait on nothing, so they do not
+    hide a pending captcha.
+    """
+    question = await outbox.last_question(conn, profile_id, NOT_QUESTIONS)
+    if question is None or question[0] not in _FIELD_RULES:
+        return question
+    if await editing_field(conn, question[1]) is not None:
+        return question
+    return await outbox.last_question(conn, profile_id, NOT_QUESTIONS | _FIELD_RULES)
 
 
 async def _answer_live(conn: AsyncConnection[Any], to: Addressee, invoice_id: int, text: str) -> bool:

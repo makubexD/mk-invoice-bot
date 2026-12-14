@@ -22,6 +22,7 @@ from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, RoutingRule, StoreDirectory
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.fetchers.base import FetchReason
 from invoicebot.net.guard import Resolver
 from invoicebot.pipeline.edits import error_text, parse_field
 from invoicebot.pipeline.extract import ROUTE_STEP
@@ -43,7 +44,8 @@ from invoicebot.rules.messages_es import (
     UNKNOWN_ISSUER,
     state_desc,
 )
-from invoicebot.store import portal_candidates, taught_links
+from invoicebot.store import captchas, portal_candidates, taught_links
+from invoicebot.store.fetch_attempts import record_attempt
 from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import (
     FileRecord,
@@ -733,6 +735,31 @@ async def test_edit_is_applied_while_a_captcha_ask_is_newest(
 
     assert total == ("10.00", "user")
     assert all(rule != "BR-F20_shape" for _, rule in replies)
+
+
+@pytest.mark.parametrize(("typed", "state"), [("total=10.00", "ROUTING"), ("total=49.90", "WAITING_CAPTCHA")])
+async def test_edit_of_the_invoice_waiting_on_a_captcha(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], typed: str, state: str
+) -> None:
+    """D97, D209: a changed value routes again; the same value leaves the captcha answerable."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(
+        db_pool, profile_id, "WAITING_CAPTCHA", _reading(await _today(db_pool)), rule_id="BR-F18"
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await captchas.put(conn, invoice_id, "portal", {}, "x.png", 300)
+        await queue_message(
+            conn, Addressee("whatsapp", profile_id), "captcha", invoice_id=invoice_id, rule_id="BR-F18"
+        )
+
+    await _inbound(db_pool, profile_id, typed)
+
+    async with db_pool.connection() as conn:
+        assert (await _state_rule(conn, invoice_id))[0] == state
+    if state == "WAITING_CAPTCHA":
+        await _inbound(db_pool, profile_id, "AB12")
+        async with db_pool.connection() as conn:
+            assert (await _state_rule(conn, invoice_id))[0] == "FETCHING_DOCS"
 
 
 async def test_editar_pin_targets_the_pressed_invoice_then_the_newest_again(
@@ -2707,3 +2734,22 @@ async def test_a_command_and_an_edit_are_still_what_they_were(
     assert command.invoice_id is None
     assert edit.invoice_id == invoice_id
     assert await _invoice_count(db_pool, profile_id) == 1
+
+
+async def test_a_late_captcha_answer_behind_a_newer_question_gets_br_f19(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F19: a text nothing else takes is still answered when BR-F07 came after the timeout."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, "FETCHING_DOCS", None)
+    async with db_pool.connection() as conn, conn.transaction():
+        await record_attempt(conn, invoice_id, "portal_registry", "portal", FetchReason.CAPTCHA_TIMEOUT, 0)
+        for rule in ("BR-F05", "BR-F07"):
+            await queue_message(
+                conn, Addressee("whatsapp", profile_id), rule, invoice_id=invoice_id, rule_id=rule
+            )
+
+    await _inbound(db_pool, profile_id, "AB12")
+
+    async with db_pool.connection() as conn:
+        assert [rule for _, rule in await _replies(conn, profile_id)] == ["BR-F05", "BR-F07", "BR-F19"]
