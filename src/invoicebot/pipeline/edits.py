@@ -210,7 +210,7 @@ async def apply_edits(
     edits: Edits,
     *,
     timezone: str | None = None,
-    key_downloads: bool = True,
+    key_downloads: bool,
 ) -> int | None:
     """Store accepted edits on their target invoice and send it back to routing (R-3.5, D97).
 
@@ -223,6 +223,7 @@ async def apply_edits(
     drops the stored answers that depended on an edited field (so routing asks only those
     again, R-3.5) and moves to ``ROUTING`` with a ``route`` job, all in the caller's
     transaction. An [Editar] pin on the invoice is cleared once its fields are stored (D90).
+    With ``key_downloads`` False a key correction answers BR-K07 instead (E-D660).
     """
     invoice_id = await edit_target(conn, msg)
     if invoice_id is None:
@@ -258,7 +259,7 @@ async def apply_fields(
     edits: Edits,
     *,
     timezone: str | None = None,
-    key_downloads: bool = True,
+    key_downloads: bool = False,
 ) -> int:
     """Store the validated fields of ``edits`` on ``invoice_id``, route again or confirm them (R-3.5, D215).
 
