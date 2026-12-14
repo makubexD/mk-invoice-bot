@@ -336,8 +336,8 @@ async def _asked_cap(context: DeliverContext, invoice: _Invoice, prepared: _Valu
 
     Routing asks on the total read before the fetch; an XML may carry a higher one. The
     invoice goes back to ``CONFIRMING`` before anything is claimed or sent. An invoice with
-    a claimed sequence number is already being filed and is never asked, so it cannot be
-    cancelled after its folder exists.
+    a claimed sequence number is already being filed and is never asked here, so this question
+    cannot cancel it after its folder exists.
     """
     if "seq" in invoice.flow_data:
         return False

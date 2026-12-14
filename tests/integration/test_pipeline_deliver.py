@@ -628,7 +628,7 @@ async def _gap_links(conn: AsyncConnection[Any], invoice_id: int) -> list[str]:
     return [str(row[0]) for row in await cur.fetchall()]
 
 
-@pytest.mark.parametrize("answers", [{}, {"cap_ok": True, "cap_total": "50.50"}])
+@pytest.mark.parametrize("answers", [{}, {"cap_ok": True, "cap_total": "50.50"}, {"cap_ok": True}])
 async def test_a_higher_filed_total_asks_br_d06_before_filing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, answers: dict[str, Any]
 ) -> None:
@@ -658,17 +658,20 @@ async def test_a_higher_filed_total_asks_br_d06_before_filing(
     assert drive.uploads == {}
 
 
-@pytest.mark.parametrize("flow_data", [{"answers": {"cap_ok": True}}, {"answers": {}, "seq": 1}])
+@pytest.mark.parametrize("progress", ["accepted", "claimed", "saved"])
 async def test_an_accepted_or_already_filed_invoice_is_not_asked_again(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, flow_data: dict[str, Any]
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, progress: str
 ) -> None:
     """R-7.13: an accept with no stored total counts for the read total; a claimed filing goes on."""
     profile_id = f"deliver-{uuid4().hex}"
     cfg = _config(tmp_path, profile_id)
-    if "seq" in flow_data:
-        folder = f"{FOLDER_PREFIX}1_{COMERCIO}"
-        saved = {"folder": folder, "folder_path": f"/Reembolsos/{folder}"}
-        flow_data = {**flow_data, **saved, "year": FECHA.year, "month": FECHA.month}
+    claimed = {"answers": {}, "seq": 1, "year": FECHA.year, "month": FECHA.month}
+    folder = f"{FOLDER_PREFIX}1_{COMERCIO}"
+    flow_data: dict[str, Any] = {
+        "accepted": {"answers": {"cap_ok": True}},
+        "claimed": claimed,  # the number is committed, the uploads failed
+        "saved": {**claimed, "folder": folder, "folder_path": f"/Reembolsos/{folder}"},
+    }[progress]
     invoice_id = await _delivering_invoice(db_pool, tmp_path, profile_id, flow_data=flow_data)
 
     await _handler(db_pool, cfg, FakeDrive(), tmp_path)(_job(invoice_id))
