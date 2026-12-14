@@ -43,7 +43,9 @@ Perunio credits.
 1. **Store the API key ([§5](accounts.md#5-rotate-secrets-and-the-github-app-key)).** Put the key in the age store as `perunio_api_key`. Only the Perunio adapter can read
    it (scope `perunio`). Never paste it into a chat, the repo or a shell variable.
 2. **Turn on the real port.** In the live config, under `sunat:`, set `port: mk_sunat`. With `port: fake`, the
-   fetcher never calls Perunio, and in production the app refuses to start while a flow lists it.
+   fetcher never calls Perunio, and in production the app refuses to start while a flow lists it. A choice made in `/admin` → "SUNAT" overrides `port`
+   for downloads: with it set, on or off, nothing is downloaded and the app starts without the key. Press **Original**
+   there to follow the file.
 3. **Add the fetcher to Mi empresa.** In the live `personal_google` flow, put `perunio` before `manual`:
 
    ```yaml
