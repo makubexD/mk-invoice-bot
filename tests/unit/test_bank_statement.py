@@ -227,6 +227,13 @@ def test_match_reads_the_currency_on_the_line_under_its_label() -> None:
     assert isinstance(match(text, ACCOUNTS), Matched)
 
 
+def test_match_takes_the_labels_currency_over_the_next_lines() -> None:
+    """R-G33: a rate line in dollars under "Moneda: SOLES" does not refuse the statement."""
+    text = _range().replace("Moneda: SOLES", "Moneda: SOLES\nTipo de cambio US$ 3.80")
+
+    assert isinstance(match(text, ACCOUNTS), Matched)
+
+
 def test_match_takes_no_currency_from_a_movement_far_down() -> None:
     """R-G33: a "moneda" below the header belongs to a movement, so the header's currency stands."""
     text = _range().replace("Moneda: SOLES", "Saldos en SOLES")

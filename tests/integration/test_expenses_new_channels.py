@@ -365,7 +365,7 @@ async def test_a_new_payee_without_ruc_gets_its_short_name(
 async def test_a_double_tap_on_sin_ruc_keeps_the_open_draft(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-C22: the second press of an answered button changes nothing; the typed name still lands."""
+    """R-C22: the second press of an answered button asks the open question again; the name still lands."""
     chat = _chat(db_pool, tmp_path, channel)
 
     unknown = await _send_proof(chat)
@@ -374,7 +374,7 @@ async def test_a_double_tap_on_sin_ruc_keeps_the_open_draft(
     again = await chat.press(button)
     done = await chat.send("Taxi Lima")
 
-    assert again == []
+    assert [r.rule_id for r in again] == ["GA-028"]
     assert "Taxi Lima" in done[-1].text
 
 

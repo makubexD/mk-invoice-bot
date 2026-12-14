@@ -103,18 +103,16 @@ def _candidates(lines: Sequence[str], accounts: Sequence[BankAccount]) -> list[B
 
 
 def _read_currency(lines: Sequence[str]) -> Currency | None:
-    """The currency the header names: its "moneda" line and the one under it, else the whole header."""
+    """The currency the header names: on its "moneda" line, else on the line under it, else anywhere in it."""
     head = lines[:_HEAD_LINES]  # further down, a "moneda" is a movement's
     at = next((i for i, line in enumerate(head) if "moneda" in fold(line)), None)
-    scope = head if at is None else head[at : at + 2]
-    text = fold("\n".join(scope)).upper()
-    pen, usd = _PEN_WORDS.search(text) is not None, _USD_WORDS.search(text) is not None
-    if pen == usd and at is not None:  # the label held no currency: look at the whole header
-        text = fold("\n".join(head)).upper()
+    scopes = [head] if at is None else [head[at : at + 1], head[at + 1 : at + 2], head]
+    for scope in scopes:
+        text = fold("\n".join(scope)).upper()
         pen, usd = _PEN_WORDS.search(text) is not None, _USD_WORDS.search(text) is not None
-    if pen == usd:
-        return None
-    return "PEN" if pen else "USD"
+        if pen or usd:  # the first that names a currency decides; one naming both decides nothing
+            return None if pen and usd else "PEN" if pen else "USD"
+    return None
 
 
 def _range_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, None, str] | None:

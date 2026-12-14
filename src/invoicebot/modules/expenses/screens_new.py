@@ -19,7 +19,6 @@ from invoicebot.modules.expenses.screens_proof import (
     FLOWS,
     PAYEE_MAX,
     REASK,
-    TYPED_STEPS,
     Draft,
     Flow,
     account_off,
@@ -97,6 +96,14 @@ async def _offer_new(ctx: ModuleContext, draft: Draft) -> None:
     await ctx.set_focus(_RUC_STEP, draft)
     without = choice("sinruc", "si", draft["ask"], ctx.texts[PIECES["no_ruc"]])
     await ctx.reply("GA-006", buttons=(without,), text=draft["payee"])
+
+
+async def _reoffer_new(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    await _offer_new(ctx, draft)
+
+
+async def _reask_name(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    await _ask_name(ctx, draft)
 
 
 @step(PAYEE_STEP)
@@ -220,7 +227,8 @@ async def _ask_category(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
 
 REASK[PAYEE_STEP] = _find_payee
 REASK[_CATEGORY_STEP] = _ask_category
-TYPED_STEPS.update((_RUC_STEP, _NAME_STEP))
+REASK[_RUC_STEP] = _reoffer_new
+REASK[_NAME_STEP] = _reask_name
 FLOWS["new"] = Flow(fields_done=_find_payee, account_done=_ask_category)
 
 

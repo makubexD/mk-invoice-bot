@@ -18,7 +18,7 @@ from invoicebot.modules.expenses.records import Expense
 from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_card import CARD_STEP, row_id, show_card
-from invoicebot.modules.expenses.screens_proof import TYPED_STEPS, draft_of, new_token, pressed, stale
+from invoicebot.modules.expenses.screens_proof import REASK, draft_of, new_token, pressed, stale
 from invoicebot.modules.expenses.texts_es import PIECES
 
 ATTACH_STEP: Final = "adj_archivo"
@@ -272,4 +272,4 @@ async def _no_invoice(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, ar
     await _confirm(ctx, expense, "GA-024", concept=concept)
 
 
-TYPED_STEPS.update((_NUMBER_STEP, _TOTAL_STEP))
+REASK[_NUMBER_STEP] = REASK[_TOTAL_STEP] = _invoice

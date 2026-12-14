@@ -1,4 +1,4 @@
-"""R-E21: an invoice total written the other way round is asked, never read as another amount."""
+"""R-E25: an invoice total written the other way round is asked, never read as another amount."""
 
 from decimal import Decimal
 
@@ -21,7 +21,7 @@ from invoicebot.modules.exports.invoice import Line, Wanted, check, total_read
     ids=["us", "one-decimal", "whole", "european", "decimal-comma", "dot-thousands"],
 )
 def test_total_read_from_text(line: str, total: Decimal | None) -> None:
-    """R-E21: only the notation the module understands gives a total."""
+    """R-E25: only the notation the module understands gives a total."""
     assert total_read(FileText(line)) == total
 
 
