@@ -82,6 +82,20 @@ async def test_a_correction_replaces_only_what_it_holds(db_pool: Pool, tmp_path:
     assert (noted.plate_tractor, noted.tare_kg, noted.container) == ("BBB-222", Decimal("3900"), None)
 
 
+async def test_a_tare_that_may_be_two_weights_keeps_the_noted_one(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E34: "3.800" is not read, and does not wipe the tare already noted."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id = await _operation(db_pool, chat)
+    shown = await _paste(chat, operation_id, "Contenedor: ABCU1234567\nTara: 3900")
+
+    _one(await chat.press(shown.buttons[1].id), "EM-020")
+    _one(await chat.send("Tara: 3.800"), "EM-066")
+    await chat.send("Placa: BBB-222\nTara: 3.800")
+
+    noted = await _unit(db_pool, operation_id)
+    assert (noted.plate_tractor, noted.tare_kg) == ("BBB-222", Decimal("3900"))
+
+
 async def test_a_message_with_no_known_line_is_asked_again(db_pool: Pool, tmp_path: Path) -> None:
     """R-E13: nothing is saved, and the next message is still read."""
     chat = exports_chat(db_pool, tmp_path, "telegram")

@@ -107,7 +107,10 @@ async def _block(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, text: s
     if await waits(ctx, operation, GUIDE):
         return
     # ``text`` has the lines joined by spaces (E-D273).
-    if not (read := unit.parse("\n".join(msg.text_lines) or text)):
+    read = unit.parse("\n".join(msg.text_lines) or text)
+    if read.get("tare_kg") is None:  # one that may mean two weights does not wipe the noted one
+        read.pop("tare_kg", None)
+    if not read:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-020"])
         return
     if (noted := await note(ctx, operation, read)) is None:
