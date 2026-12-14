@@ -44,9 +44,13 @@ async def empty_outbox(db_pool: Pool) -> AsyncIterator[None]:
     yield
 
 
-async def _ready(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, int]:
+async def _ready(
+    pool: Pool, tmp_path: Path, exports: dict[str, str] | None = None
+) -> tuple[CatalogChat, int]:
     deps = replace(with_data_dir(sales_deps(sheet=NewFileSheets()), tmp_path), reader=FakeReader(dict(_READ)))
     chat = exports_chat(pool, tmp_path, "telegram", deps=deps)
+    if exports:
+        chat.erp_modules = {**chat.erp_modules, "exports": exports}
     return chat, await _operation(pool, chat, _UNIT | _SEALS)
 
 
@@ -171,6 +175,21 @@ async def _due_now(pool: Pool, chat: CatalogChat) -> datetime | None:
         cur = await conn.execute("SELECT due_at FROM exports_reminders WHERE kind = 'bl'")
         row = await cur.fetchone()
     return None if row is None else row[0]
+
+
+@pytest.mark.parametrize(("start", "until"), [("20:00", "21:00"), ("06:00", "07:00")])
+async def test_no_bl_reminder_outside_the_window(
+    db_pool: Pool, tmp_path: Path, start: str, until: str
+) -> None:
+    """R-E28: at noon, outside ``bl_from``..``bl_until``, nothing is sent and the reminder waits."""
+    chat, operation_id = await _ready(db_pool, tmp_path, {"bl_from": start, "bl_until": until})
+    await _upload(chat, operation_id, _CLEAN)
+
+    due = await _due_now(db_pool, chat)
+
+    assert await sent(db_pool, "EM-059") == []
+    assert due is not None
+    assert due > datetime.now(UTC)
 
 
 async def test_the_admin_is_reminded_every_four_hours(db_pool: Pool, tmp_path: Path) -> None:

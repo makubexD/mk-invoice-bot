@@ -10,30 +10,100 @@ Shared shell variables (`LIVE_ROOT`, `APP`) and what **reload** means are define
    the bot host.
 2. First prove the dump restores: run the [restore drill](../../deploy/README.md#restore-drill-r-911) into an empty
    database on the **dev** Postgres. Record the run in its table.
-3. A restore into the live database is not scripted. If it is ever needed, stop the live app first. The drill deletes
-   its plaintext, so decrypt the dump again (rehearsed on dev 2026-12-09, the `age` CLI works as well as `pyrage`):
+3. A restore into the live database is not scripted. First rehearse it on the **dev** Postgres. The drill deletes its
+   plaintext, so decrypt the dump again. The exports make `createdb`, `psql` and `pg_restore` reach the dev container
+   (without them they look for a local server and fail); the password is the public dev one in
+   `deploy/docker-compose.yml`.
 
    ```sh
-   age -d -i ~/age-backup-identity.txt -o /tmp/db.dump /path/to/db-<date>.dump.age
-   createdb -U invoicebot invoicebot_new   # empty; the live one is replaced only after this checks out
-   pg_restore --no-owner -U invoicebot -d invoicebot_new /tmp/db.dump
+   export PGHOST=localhost PGUSER=invoicebot PGPASSWORD=invoicebot
+   (umask 077; age -d -i ~/age-backup-identity.txt -o /tmp/db.dump /path/to/db-<date>.dump.age)
+   createdb invoicebot_new   # empty
+   pg_restore --no-owner -d invoicebot_new /tmp/db.dump
+   psql -d invoicebot_new -tAc "SELECT version_num FROM alembic_version"
+   dropdb invoicebot_new
+   ```
+
+   A `pg_restore` newer than the server prints one `transaction_timeout` error and exits 1; that is the only error to
+   expect here. If you stop after this step, `shred -u /tmp/db.dump`.
+
+4. Restore into live, only when step 3 passed (rehearsed on a throwaway stack 2026-12-14). The live Postgres publishes
+   no port, and its `pg_restore` (16) cannot read the nightly archive, which the app image's `pg_dump` (17) writes
+   (`unsupported version (1.16) in file header`). So the current app image turns the archive into SQL and the live
+   `psql` loads it. Run in bash, from the repo checkout, in a new terminal. Keep it open until the restored bot
+   is checked (undoing needs its variables), then close it: the block exports the live settings.
+
+   ```sh
+   set -o pipefail
+   eval "$(./deploy/deploy-live.sh --print-env | sed 's/^/export /')"
+   service() { podman ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+       --filter "label=com.docker.compose.service=$1"; }
+   PG=$(service postgres)
+   TAG=$(cat "$STATE_DIR/current_tag")
+   podman stop "$(service app)"
+   podman exec "$PG" createdb -U invoicebot invoicebot_new
+   podman run --rm -i "localhost/invoicebot-app:$TAG" pg_restore --no-owner -f - < /tmp/db.dump \
+       | sed '/^SET transaction_timeout/d' \
+       | podman exec -i "$PG" psql -U invoicebot -q -v ON_ERROR_STOP=1 -d invoicebot_new > /dev/null \
+       && echo restored
+   ```
+
+   Go on only if it printed `restored`. If it did not, run `podman exec "$PG" dropdb -U invoicebot invoicebot_new`,
+   `shred -u /tmp/db.dump`, and `./deploy/deploy-live.sh "$TAG"` to start the app again.
+
+   **Read before starting the app.** The restored database is as old as the dump. Everything written since is only in
+   the old database (copy rows back as in §7b). A message or job that was still pending at dump time and finished
+   later is pending again, so the app would send or file it a second time. Look first:
+
+   ```sh
+   podman exec "$PG" psql -U invoicebot -d invoicebot_new -c "SELECT version_num FROM alembic_version" \
+       -c "SELECT id, channel, created_at FROM outbox WHERE state = 'pending' ORDER BY id" \
+       -c "SELECT id, step, invoice_id FROM jobs ORDER BY id"
+   ```
+
+   If those messages must not go out again, mark them (this also drops any that were never sent):
+
+   ```sh
+   podman exec "$PG" psql -U invoicebot -d invoicebot_new \
+       -c "UPDATE outbox SET state = 'dead', last_error = 'restored' WHERE state = 'pending'"
+   ```
+
+   A job listed there runs again when the app starts. One that is no longer in the old database's `jobs`
+   (same query with `-d invoicebot`) has finished: delete it from the restored copy if it must not file or reply
+   twice, with `podman exec "$PG" psql -U invoicebot -d invoicebot_new -c "DELETE FROM jobs WHERE id IN (<ids>)"`.
+
+   Then swap the databases in one transaction and start the app (`deploy-live.sh` migrates it forward). If the swap
+   fails, nothing is renamed and the app is not started; an `invoicebot_old` left from an earlier restore is the usual
+   reason.
+
+   ```sh
+   podman exec "$PG" psql -U invoicebot -d postgres -v ON_ERROR_STOP=1 -1 \
+       -c "ALTER DATABASE invoicebot RENAME TO invoicebot_old" \
+       -c "ALTER DATABASE invoicebot_new RENAME TO invoicebot" \
+       && ./deploy/deploy-live.sh "$TAG"
    shred -u /tmp/db.dump
    ```
 
-   As written, these commands reach the **dev** Postgres on `localhost:5432` (the live one publishes no port, [§1](accounts.md#1-re-authorize-google-and-microsoft)):
-   that is the rehearsal. For the live database run `createdb`, `pg_restore` (dump on stdin: `podman exec -i` and no file
-   argument, e.g. `podman exec -i "$PG" pg_restore --no-owner -U invoicebot -d invoicebot_new < /tmp/db.dump`) and `psql` inside the live Postgres container with `podman exec -i "$PG" ...` (`$PG` is set in [§10](rehearsal.md#10-rehearse-without-whatsapp-d165); or look for it with `podman ps`).
+   If `deploy-live.sh` stops with `Can't locate revision` (the dump is newer than that tag), start the tag
+   [by hand](../../deploy/README.md#go-back-to-an-older-tag-by-hand). If the restored database is no good, stop the
+   app, run the same `psql` with `-c "ALTER DATABASE invoicebot RENAME TO invoicebot_new"` and
+   `-c "ALTER DATABASE invoicebot_old RENAME TO invoicebot"`, then `./deploy/deploy-live.sh "$TAG"`. Drop
+   `invoicebot_old` only when the restored bot has been checked.
 
-   `pg_restore` newer than the server prints one `transaction_timeout` error and exits 1; that is the only error to
-   expect. Check `SELECT version_num FROM alembic_version`, then move the live database aside, rename
-   `invoicebot_new` to `invoicebot` and run `./deploy/deploy-live.sh <current tag>`. If it stops with `Can't locate
-revision` (the dump is newer than that tag), start the tag
-   [by hand](../../deploy/README.md#go-back-to-an-older-tag-by-hand).
+5. The config archive `config-<date>.tar.age` is restored on its own. It holds `$LIVE_ROOT/config` without
+   `secrets*` files, the age identity and every other `*.age` file: no backup has them, so keep your own copy.
 
-4. A nightly dump leaves out the data of `kv` and `padron` (D119). After a restore the padrón is empty until
+   ```sh
+   mkdir -m 700 /tmp/config-restore
+   age -d -i ~/age-backup-identity.txt /path/to/config-<date>.tar.age | tar -xz -C /tmp/config-restore
+   ```
+
+   Copy what you need into `$LIVE_ROOT/config`, then remove `/tmp/config-restore`.
+
+6. A nightly dump leaves out the data of `kv` and `padron` (D119). After a restore the padrón is empty until
    [section 9](sunat.md#9-refresh-the-padrón-by-hand) has run, and the `kv` flags (for example the Perunio skip flag) start over.
-5. The pre-deploy dump `pre-<tag>.sql.gz` (see [deploy/README.md](../../deploy/README.md#what-the-deploy-does)) is plain
-   SQL, not a custom archive, so `pg_restore` cannot read it. Into an empty database:
+7. The pre-deploy dump `pre-<tag>.sql.gz` (see [deploy/README.md](../../deploy/README.md#what-the-deploy-does)) is plain
+   SQL, not a custom archive, so `pg_restore` cannot read it. Into an empty database (on live, `podman exec -i "$PG" psql`):
    `gunzip -c pre-<tag>.sql.gz | psql -U invoicebot -v ON_ERROR_STOP=1 -d invoicebot_new`. It holds the data from just
    before that deploy's migration (after a retried deploy, use the oldest `pre-<tag>-<time>.sql.gz`), so it is newer than the nightly dump and includes the `padron` rows.
 
@@ -49,7 +119,8 @@ damaged, or a change older than the history). Nothing here touches the live data
    restores all of it:
 
    ```sh
-   createdb -U invoicebot invoicebot_scratch
+   export PGHOST=localhost PGUSER=invoicebot PGPASSWORD=invoicebot   # as in step 3 of section 7
+   createdb invoicebot_scratch
    RESTORE_DATABASE_URL="postgresql://invoicebot:invoicebot@localhost:5432/invoicebot_scratch" \
        ./scripts/restore_drill.sh ~/age-backup-identity.txt /path/to/db-<date>.dump.age
    ```
@@ -62,7 +133,7 @@ damaged, or a change older than the history). Nothing here touches the live data
    table on live first, then move them in one transaction. Run the `psql` for live as `podman exec -i "$PG" psql ...` (the live Postgres publishes no host port; load a CSV with `\copy <table> FROM STDIN CSV` and `< rows.csv`, since the container cannot read host paths). Never restore over a live table, never `--clean` on live.
    A hand fix writes no audit row and no version: afterwards make one small edit of the record in the chat, so its
    history has the state. A run of the previous image against the new schema also writes changes with no version.
-5. Drop the scratch copy: `dropdb -U invoicebot invoicebot_scratch`.
+5. Drop the scratch copy: `dropdb invoicebot_scratch`.
 
 ### 7c. Go back to the previous image after a deploy that passed its health check
 
@@ -82,8 +153,9 @@ echo <old tag> > "$STATE_DIR/current_tag"
 
 The old tag must still be in `podman images` (a deploy keeps the running image and four others). Check `/health`,
 then read the notes for the migrations in between: an older image can refuse a new setting or fail on new columns
-(see the notes on an unknown setting and on migration `0033` in [erp-modules.md](erp-modules.md#cotizaciones-host-settings-mvp2b-spec-r-q2)). Restoring the database ([§7](#7-restore-a-backup)) is the last resort, not part of a
-rollback.
+(see the notes on an unknown setting and on migration `0033` in [erp-modules.md](erp-modules.md#cotizaciones-host-settings-mvp2b-spec-r-q2)). Going back past the chat sign-in also needs two config
+lines removed first: see [accounts](accounts.md#connect-google-from-the-chat-r-k42). Restoring the database
+([§7](#7-restore-a-backup)) is the last resort, not part of a rollback.
 
 ## 8. Postgres is down
 
