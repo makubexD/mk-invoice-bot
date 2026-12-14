@@ -151,6 +151,23 @@ async def _choose(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         await _offer(ctx, found[0], found[1])
 
 
+@screen("toorder")
+async def _from_card(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Confirmar pedido" on the card (R-Q74): the comparison once two offers have prices, else CP-033."""
+    request = await visible_request(ctx, arg)
+    version = None
+    if request is not None and request.state in OPEN_STATES:
+        version = await records.shown_version(ctx.conn, request)
+    if request is None or version is None or not version.total_net:
+        await SCREENS["card"](ctx, seams, msg, arg)
+        return
+    if await _ask_pending(ctx, request):
+        return
+    if len(asked := await compare.rivals(ctx, request)) > 1 and await compare.show(ctx, asked):
+        return
+    await _offer(ctx, request, version)
+
+
 @screen("order")
 async def _only_pay(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Solo pagar": accepted with no mail."""

@@ -28,6 +28,7 @@ from integration.test_purchases_payments import ordered, pay
 from integration.test_purchases_prices import _draft, _rows
 from integration.test_purchases_supplier import _press, _ruc, _seed, _titles
 from invoicebot.kernel.files import FileText, InvoiceLine, MediaFile
+from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.store.db import Pool
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import (
@@ -503,3 +504,41 @@ async def test_with_no_thread_there_is_nothing_to_tell(db_pool: Pool, tmp_path: 
 
     assert "Avisar en su hilo" not in _titles(replies)
     assert "Registrar merma" in _titles(replies)
+
+
+@pytest.mark.parametrize("unreachable", ["mail", "drive"])
+async def test_a_thread_file_that_cannot_be_reached_says_cp_198(
+    db_pool: Pool, tmp_path: Path, unreachable: str
+) -> None:
+    """E-D382: a mail or Drive that cannot be reached says CP-198 and nothing is stored."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    button = await _mailed(world, chat, "F001-123.xml", _XML)
+    if unreachable == "mail":
+        world.mail.fail["attachments"] = [StorageUnavailable("gmail")]
+    else:
+        world.folders.fail("put_file")
+
+    await chat.press(button)
+
+    assert await _said(db_pool, "CP-198") == 1
+    assert await _rows(db_pool, _STORED) == [(None, None)]
+
+
+@pytest.mark.parametrize("gone", [False, True], ids=["not-a-pdf", "gone-from-the-mail"])
+async def test_a_thread_pdf_that_is_none_or_is_gone_says_cp_199(
+    db_pool: Pool, tmp_path: Path, gone: bool
+) -> None:
+    """E-D382: what is no PDF, or is gone from the mail, says CP-199 and nothing is stored."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    button = await _mailed(world, chat, "factura.pdf", _PDF if gone else b"not a pdf")
+    await chat.press(button)
+    await chat.send("F001-123")
+    if gone:
+        world.mail.files.clear()
+
+    await chat.send("23.60")
+
+    assert await _said(db_pool, "CP-199") == 1
+    assert await _rows(db_pool, _STORED) == [(None, None)]

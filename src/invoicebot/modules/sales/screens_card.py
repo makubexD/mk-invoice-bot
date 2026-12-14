@@ -1,7 +1,6 @@
 """A quotation's card and the list of quotations (R-Q19, R-Q48, R-Q49).
 
-``ven_open_<id>`` opens a card from anywhere. The card offers only what is built: there is no
-"Enviar" or "Ver hilo" until the mail port exists.
+``ven_open_<id>`` opens a card from anywhere.
 """
 
 from __future__ import annotations
@@ -175,8 +174,11 @@ async def _choices(ctx: ModuleContext, quote: records.Quote, version: records.Ve
     if editable:
         kept = await records.version_lines(ctx.conn, version.id)
         unnamed = not kept or any(line.product_id is None for line in kept)
+        priced = bool(kept) and all(line.price is not None for line in kept)
+        if priced:  # "Enviar" shows the send card, with the PDF, first (R-Q29, R-Q34)
+            rows.append(button("card", ctx.texts["VE-131"], quote.id))
         rows.append(button("resume" if unnamed else "edit", ctx.texts["VE-132"], quote.id))
-        if kept and all(line.price is not None for line in kept):
+        if priced:
             rows.append(button("pdf", ctx.texts["VE-133"], quote.id))
     elif version.pdf_file_id is not None:
         rows.append(button("seepdf", ctx.texts["VE-133"], quote.id))
@@ -187,6 +189,8 @@ async def _choices(ctx: ModuleContext, quote: records.Quote, version: records.Ve
     if await attachable(ctx, quote):
         rows.append(button("attach", ctx.texts["VE-180"], quote.id))
     rows.append(button("copy", ctx.texts["VE-153"], quote.id))
+    if (await records.mail_state(ctx.conn, quote.id)).thread_id is not None:
+        rows.append(button("rthread", ctx.texts["VE-150"], quote.id))
     if quote.state != "cancelled":
         rows.append(button("cancel", ctx.texts["VE-155"], quote.id))
     rows.append(button("list", ctx.texts["VE-139"]))

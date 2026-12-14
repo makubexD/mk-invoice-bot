@@ -96,7 +96,7 @@ async def test_the_list_pages_newest_first(db_pool: Pool, tmp_path: Path, channe
 @pytest.mark.parametrize(
     ("state", "buttons"),
     [
-        ("draft", ["Editar", "Ver PDF", "Copiar para otro", "Anular", "Volver"]),
+        ("draft", ["Enviar", "Editar", "Ver PDF", "Copiar para otro", "Anular", "Volver"]),
         ("sent", ["Ver PDF", "Nueva versión", "Copiar para otro", "Anular", "Volver"]),
         ("cancelled", ["Ver PDF", "Copiar para otro", "Volver"]),
     ],
@@ -104,7 +104,7 @@ async def test_the_list_pages_newest_first(db_pool: Pool, tmp_path: Path, channe
 async def test_the_card_offers_what_fits_the_state(
     db_pool: Pool, tmp_path: Path, state: str, buttons: list[str]
 ) -> None:
-    """R-Q48: VE-051; nothing that needs the mail port."""
+    """R-Q48: VE-051; "Enviar" only while a version can still be sent."""
     quote_id = await _quote(db_pool, "COT-2027-0001", state)
     chat = sales_chat(db_pool, tmp_path, CHANNELS[0])
     await chat.send("/ventas")
