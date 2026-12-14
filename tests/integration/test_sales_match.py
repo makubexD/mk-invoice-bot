@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -171,3 +172,26 @@ async def test_more_lines_than_the_file_holds_are_refused(db_pool: Pool, tmp_pat
 
     assert replies[-1].rule_id == "VE-091"
     assert await _lines(db_pool) == []
+
+
+async def test_a_line_typed_into_the_file_finds_its_product(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q31: a known product added by hand in the file has its product; an unknown one has none."""
+    await _product(db_pool, "Gaseosa Ejemplo 500 ml")
+    await _product(db_pool, "Quinua Ejemplo")
+    sheet = FakeSheet()
+    chat = await _draft(db_pool, tmp_path, CHANNELS[0], sheet)
+    await chat.send("200 gaseosa ejemplo 500 ml")
+    async with db_pool.connection() as conn:
+        row = await (await conn.execute("SELECT file_id FROM sales_versions")).fetchone()
+    assert row is not None
+    written = sheet.named[row[0], proforma.LINES]
+    typed = [[Decimal(5), "saco", "quinua ejemplo", None], [Decimal(1), "caja", "algo nunca visto", None]]
+    sheet.named[row[0], proforma.LINES] = [written[0], *typed, *written[3:]]
+
+    await chat.send("7 gaseosa ejemplo 500 ml")
+
+    assert await _lines(db_pool) == [
+        ("Gaseosa Ejemplo 500 ml", "200", True),
+        ("quinua ejemplo", "5", True),
+        ("algo nunca visto", "1", False),
+    ]

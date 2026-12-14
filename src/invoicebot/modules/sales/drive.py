@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -20,7 +20,8 @@ from psycopg import AsyncConnection
 from invoicebot.kernel import numbers
 from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.storage import Folders, SheetValues, StorageRefused
-from invoicebot.modules.sales import proforma, records
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.sales import ids, proforma, records
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.settings import DEFAULT_LANGUAGE, SalesSettings
 
@@ -53,6 +54,8 @@ class Files:
     operations_folder_id: str
     timezone: str
     turns: Turns = field(default_factory=Turns)
+    #: How a line typed into the file finds its product (R-Q31); None matches nothing.
+    matching: catalog_api.Matching | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +103,7 @@ async def _bring_up_to_date(
         found = await proforma.read(files.sheets, file_id)
         if proforma.is_hand_edit(found, version.file_digest, content):
             edit = proforma.hand_edit(found, record.lines, version.file_digest, content)
+            edit = await _match_products(files, edit)
             await _take(files, by, record, edit, (folder_id, file_id, proforma.digest(found)))
             return edit
         # Said before writing: a write that stops half way leaves ranges of both.
@@ -216,6 +220,23 @@ def pdf_link(file_id: str) -> str:
 def valid_until(version: records.Version, today: date) -> date:
     """The stored day, or for an unsent draft the one it would get if sent today."""
     return version.valid_until or today + timedelta(days=version.validity_days)
+
+
+async def _match_products(files: Files, edit: proforma.HandEdit) -> proforma.HandEdit:
+    """Give each line without a product the one the catalog is sure of; the typed words stay (R-Q31)."""
+    unknown = [line.text for line in edit.lines if line.product_id is None]
+    if files.matching is None or not unknown:
+        return edit
+    async with files.transaction() as conn:
+        matches = await catalog_api.match_names(conn, frozenset({ids.AREA}), unknown, files.matching)
+    found = dict(zip(unknown, (one.product for one in matches), strict=True))
+    lines = tuple(
+        replace(line, product_id=product.id, unit=line.unit or product.export_unit)
+        if line.product_id is None and (product := found[line.text]) is not None
+        else line
+        for line in edit.lines
+    )
+    return replace(edit, lines=lines)
 
 
 async def _take(

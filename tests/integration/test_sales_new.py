@@ -17,6 +17,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.expenses_fakes import FakeFolders, FakeSheet
+from integration.mail_rig import FakeMail
 from integration.sales_chat import OPERATIONS, sales_chat, sales_deps
 from invoicebot.store.db import Pool
 
@@ -86,6 +87,23 @@ async def test_one_match_is_confirmed_and_makes_the_draft(
     assert (currency, terms, days) == ("USD", "50 % adelanto, 50 % antes del embarque", 2)
     assert f"Ventas · {number}" in replies[-1].text
     assert [name for _, name in sheet.named].count("lines") == 1
+
+
+async def test_a_customer_with_an_address_gets_the_gmail_draft_at_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q23, E-D358: "Es este" writes the file and leaves the Gmail draft."""
+    folders, mail = FakeFolders(OPERATIONS), FakeMail()
+    folders.add_top_folder("example-operations-folder-id")
+    chat = sales_chat(db_pool, tmp_path, "telegram", deps=sales_deps(folders, FakeSheet(), mail))
+    await _party(db_pool, "Cliente Uno SL")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET emails = ARRAY['cliente@example.com']")
+
+    await chat.press(_button(await _search(chat, "uno"), "Es este"))
+
+    async with db_pool.connection() as conn:
+        row = await (await conn.execute("SELECT draft_id FROM sales_versions")).fetchone()
+    assert row is not None
+    assert row[0] is not None
 
 
 async def test_a_second_press_makes_no_second_record(db_pool: Pool, tmp_path: Path) -> None:
