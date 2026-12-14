@@ -19,9 +19,16 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import Profile, SelfAlerts
+from invoicebot.ops.backup import (
+    BACKUP_OK_KEY,
+    BACKUP_STALE_AFTER,
+    RULE_BACKUP_ALERT,
+    STALE_BACKUP_KEY,
+)
+from invoicebot.ops.daily import DAILY_TASK_TIMEOUT_S, RULE_DAILY_FAILED
 from invoicebot.pipeline.outgoing import queue_rate_limited_alert
-from invoicebot.rules.messages_es import MESSAGES
-from invoicebot.store import padron
+from invoicebot.rules.messages_es import BACKUP_REASON_DESC, MESSAGES
+from invoicebot.store import ops_state, padron
 from invoicebot.store.db import Pool
 from invoicebot.store.ops_state import not_claimed_since
 
@@ -141,6 +148,8 @@ async def check(
             if await queue_rate_limited_alert(conn, profiles, RULE_DISK, every, RULE_DISK, text):
                 queued.append({"rule_id": RULE_DISK, "disk_pct": round(pct)})
         queued += await _queue_stale_alerts(conn, profiles, every, stopped)
+        if watch is not None and "backup" in watch.daily_keys:
+            queued += await _queue_backup_alert(conn, profiles, every)
     for fields in queued:
         logger.info("selfcheck_alert_queued", extra=fields)
 
@@ -165,6 +174,36 @@ async def _queue_stale_alerts(
         if await queue_rate_limited_alert(conn, profiles, RULE_PADRON_STALE, every, RULE_PADRON_STALE, text):
             queued.append({"rule_id": RULE_PADRON_STALE, "age_days": (db_now - loaded).days})
     return queued
+
+
+async def _queue_backup_alert(
+    conn: AsyncConnection[Any], profiles: Mapping[str, Profile], every: timedelta
+) -> list[dict[str, object]]:
+    """Queue BR-O04 when backups once worked and none has for too long (a killed run alerts nobody).
+
+    A backup that never succeeded has no stamp, so a fresh install stays quiet. A failure told within that
+    time already says why, so this one stays quiet; its own rate key never holds that alert back.
+    """
+    told = [RULE_BACKUP_ALERT, f"{RULE_DAILY_FAILED}:backup"]
+    old, never = await not_claimed_since(conn, [BACKUP_OK_KEY, *told], BACKUP_STALE_AFTER)
+    failure_told_lately = any(key not in old and key not in never for key in told)
+    if BACKUP_OK_KEY not in old or failure_told_lately or not await _backup_run_died(conn):
+        return []
+    text = MESSAGES[RULE_BACKUP_ALERT].format(reason_desc=BACKUP_REASON_DESC["unfinished"])
+    if not await queue_rate_limited_alert(conn, profiles, STALE_BACKUP_KEY, every, RULE_BACKUP_ALERT, text):
+        return []
+    return [{"rule_id": RULE_BACKUP_ALERT}]
+
+
+async def _backup_run_died(conn: AsyncConnection[Any]) -> bool:
+    """Whether a run started after the last upload and is past the time a daily run may take (BR-O04).
+
+    Without one, the stamp is old only because the host was off or today's run is still going.
+    """
+    over, _ = await not_claimed_since(conn, ["backup"], timedelta(seconds=DAILY_TASK_TIMEOUT_S))
+    started = await ops_state.last(conn, "backup")
+    uploaded = await ops_state.last(conn, BACKUP_OK_KEY)
+    return bool(over) and started is not None and uploaded is not None and started > uploaded
 
 
 async def _daily_stopped(pool: Pool, watch: Watch) -> list[str]:

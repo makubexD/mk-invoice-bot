@@ -760,3 +760,30 @@ async def test_a_symlinked_review_directory_is_refused_and_nothing_is_written(tm
         await write_review_files(data_dir, 7, [Attachment("a.pdf", b"data", "application/pdf")])
 
     assert list(outside.iterdir()) == []
+
+
+async def test_revisar_on_an_if_doubtful_flow_holds_a_clean_mail_for_review(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-7.17, D194: /revisar holds the mail for [Enviar] even when if_doubtful finds nothing doubtful."""
+    profile_id = f"review-{uuid4().hex}"
+    invoice_id = await _delivering_invoice(db_pool, tmp_path, profile_id)
+    cfg = _config(tmp_path, profile_id, "if_doubtful", mode_name="dry_run")
+    handler = _handler(db_pool, cfg, tmp_path, DryRun(tmp_path), mode_name="dry_run")
+    await handler(_job(invoice_id))
+    assert await _batch_state(db_pool, invoice_id) == "prepared"
+    roles = IntakeRoles(
+        reprocess_min_interval_s=0, admins=frozenset({profile_id}), review_flows=frozenset({FLOW})
+    )
+
+    await _intake(db_pool, _command(profile_id, f"/revisar {invoice_id}"), roles)
+    await handler(_job(invoice_id))
+
+    assert await _invoice_state(db_pool, invoice_id) == ("BATCHED", "BR-D19")
+    assert await _batch_state(db_pool, invoice_id) == "review"
+
+    await _press_send(db_pool, invoice_id)
+    await handler(_job(invoice_id))
+
+    assert await _invoice_state(db_pool, invoice_id) == ("BATCHED", "BR-D07")
+    assert (await _flow_data(db_pool, invoice_id))["review_asked"] is False

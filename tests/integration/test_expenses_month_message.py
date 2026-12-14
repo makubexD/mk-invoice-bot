@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -25,13 +26,14 @@ from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeRea
 from integration.test_expenses_after import Pool, _World
 from integration.test_expenses_channels import FACTORIES, _expense
 from invoicebot.channels.base import Channel, OutboundMessage
+from invoicebot.kernel.storage import StorageRefused
 from invoicebot.kernel.store import revoke
 from invoicebot.kernel.texts import merge
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank.texts_es import BANK, BANK_LINE_MISSING
-from invoicebot.modules.expenses import month_check, month_message
+from invoicebot.modules.expenses import book_owner, month_check, month_message
 from invoicebot.modules.expenses.texts_es import EXPENSES
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -340,3 +342,35 @@ async def test_without_a_generated_book_there_is_no_line(db_pool: Pool, tmp_path
 
     assert "Libro antiguo" not in text
     assert books is None
+
+
+async def test_an_unread_book_fails_the_daily_run(
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G19, BR-O06: nothing is checked and the run says so, to try again the next day."""
+    sheet = FakeSheet()
+    sheet.fail("read")
+    chat = _chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT), sheet=sheet)
+
+    await _daily(chat, 3)
+
+    assert "TaskDegraded" in {getattr(r, "error_type", None) for r in caplog.records}
+
+
+async def test_a_refused_old_book_sends_the_check_and_fails_the_run(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G38, BR-O06: the check is saved without the books line, and the run says the book is refused."""
+    sheet = FakeSheet()
+    await _book_row(db_pool, sheet, "2025", "10.00")
+    monkeypatch.setattr(book_owner, "read_money", AsyncMock(side_effect=StorageRefused("no")))
+    chat = _chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT), sheet=sheet)
+    chat.erp_modules = {"expenses": SETTINGS | {"generated_book": "generated-file"}}
+
+    await _daily(chat, 3)
+
+    assert "TaskDegraded" in {getattr(r, "error_type", None) for r in caplog.records}
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM expenses_checks")
+        assert await cur.fetchone() == (1,)

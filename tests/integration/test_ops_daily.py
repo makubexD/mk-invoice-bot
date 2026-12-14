@@ -301,7 +301,10 @@ async def test_a_failing_task_is_logged_told_and_does_not_stop_the_next(
 
     assert told == [bad]
     assert calls == [good]
-    assert "daily task failed" in [r.getMessage() for r in caplog.records]
+    [failed] = [r for r in caplog.records if r.getMessage() == "daily task failed"]
+    # R-9.16: the class and the place, never a traceback that could hold the error's text.
+    assert (failed.error_type, failed.exc_info) == ("RuntimeError", None)
+    assert "test_ops_daily.py:" in failed.where
 
 
 async def test_a_task_that_hangs_is_stopped_and_counts_as_failed(

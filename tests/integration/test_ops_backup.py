@@ -157,12 +157,15 @@ async def test_backup_config_over_cap_raises_too_large(job: BackupJob, drive: Fa
     assert drive.uploads == {}
 
 
-async def test_backup_upload_failure_raises_upload(job: BackupJob) -> None:
-    """R-9.11: a Drive that refuses the upload fails the backup as upload."""
+async def test_backup_upload_failure_raises_upload(job: BackupJob, caplog: pytest.LogCaptureFixture) -> None:
+    """R-9.11, R-9.16: a Drive that refuses the upload fails the backup as upload, logged by class."""
     with pytest.raises(BackupError) as raised:
         await run_backup(job, FakeDrive(error=RuntimeError("drive down")), TODAY)
 
     assert raised.value.reason == "upload"
+    [record] = [r for r in caplog.records if r.getMessage() == "backup stage failed"]
+    assert (record.reason, record.error_type) == ("upload", "RuntimeError")
+    assert "drive down" not in caplog.text
 
 
 async def test_backup_never_logs_or_raises_the_database_password(

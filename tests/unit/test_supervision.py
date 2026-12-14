@@ -1,7 +1,10 @@
 """Unit tests for what ``/health`` says of a restarting background task (BR-O06, BR-O07, R-9.14)."""
 
 import asyncio
+from datetime import timedelta
 from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -9,7 +12,9 @@ from fastapi.testclient import TestClient
 
 import invoicebot.app as app_module
 from invoicebot.app import create_app
+from invoicebot.kernel.daily import repeat
 from invoicebot.ops.supervision import LOOP_AFTER, WINDOW_S, Supervision
+from invoicebot.pipeline.park import PARK_SWEEP_S
 
 
 class _Clock:
@@ -56,9 +61,9 @@ def test_only_critical_tasks_are_reported() -> None:
 
 
 async def test_supervise_restarts_a_failing_or_returning_task_and_notes_each_end(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """BR-O06: ``_supervise`` runs the factory again after a raise and after a return, noting both."""
+    """BR-O06, R-9.16: ``_supervise`` runs the factory again after a raise and after a return, noting both."""
     monkeypatch.setattr(app_module, "RESTART_DELAY_S", 0.0)
     calls: list[int] = []
     enough = asyncio.Event()
@@ -79,6 +84,10 @@ async def test_supervise_restarts_a_failing_or_returning_task_and_notes_each_end
 
     assert len(calls) >= LOOP_AFTER + 1
     assert seen.looping() == ["selfcheck"]
+    died = [r for r in caplog.records if "died" in r.getMessage()]
+    assert (died[0].error_type, died[0].exc_info) == ("RuntimeError", None)
+    assert "test_supervision.py:" in died[0].where
+    assert "boom" not in caplog.text
 
 
 def test_health_is_503_naming_the_looping_task() -> None:
@@ -111,3 +120,22 @@ def test_health_is_503_naming_the_looping_task() -> None:
 def test_a_module_loop_is_supervised_under_its_task_name(loop: Any, name: str) -> None:
     """BR-O08: the supervisor logs a module's loop by module and task key, not by its position."""
     assert app_module._periodic_name(loop, 3) == name
+
+
+def test_the_park_sweep_runs_under_the_periodic_runner_with_its_alert() -> None:
+    """BR-O08, D238: a sweep that keeps failing tells the admins, as a module's task does."""
+    cfg = SimpleNamespace(
+        profiles={},
+        ops=SimpleNamespace(self_alerts=SimpleNamespace(realert_hours=1)),
+        limits=SimpleNamespace(question_timeout_h=24),
+        owner=SimpleNamespace(timezone="America/Lima"),
+    )
+    steps = SimpleNamespace(pool=object(), directory=None, settings=SimpleNamespace(data_dir=Path("/data")))
+    started: Any = SimpleNamespace(cfg=cfg, steps=steps)
+    worker: Any = SimpleNamespace(run=None)
+
+    factory: Any = app_module._background_tasks(started, worker, worker, [], None)["park"]
+
+    assert factory.func is repeat
+    assert factory.args[:2] == ("park", timedelta(seconds=PARK_SWEEP_S))
+    assert factory.args[3] is not None

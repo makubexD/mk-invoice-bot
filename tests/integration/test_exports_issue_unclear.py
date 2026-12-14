@@ -441,6 +441,27 @@ async def test_the_next_run_gives_up_with_em094_and_the_upload_works_again(
     assert len(issuer.sent) == 1
 
 
+async def test_a_duplicate_attempt_given_up_ends_with_em094_and_is_not_asked_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E45: after "already registered", "La haré en SOL" tells EM-094, not EM-555, and ends the watch."""
+    chat, operation_id, issuer, warning = await _warned(
+        db_pool, tmp_path, Scripted(IssueUnclear(duplicate=True)), status=(_ABSENT, _ABSENT)
+    )
+    await chat.press(warning.buttons[1].id)
+    await _run(chat, db_pool)
+    asked = len(issuer.asked)
+
+    await _ago(db_pool, "asked_at", 5)
+    await _run(chat, db_pool)
+
+    attempt = await _attempt(db_pool, operation_id)
+    assert (attempt.state, attempt.duplicate) == ("abandoned", True)
+    assert len(await sent(db_pool, "EM-094")) == 1
+    assert await sent(db_pool, "EM-555") == []
+    assert len(issuer.asked) == asked
+
+
 async def test_the_next_run_files_an_accepted_one_being_given_up(db_pool: Pool, tmp_path: Path) -> None:
     """R-E45: SUNAT has it after all: filed with EM-092, not given up."""
     chat, operation_id, _, warning = await _warned(db_pool, tmp_path, status=(_ABSENT, accepted_answer()))

@@ -85,19 +85,26 @@ class _Waiting:
         return self.created_at.astimezone(env.tz).date() - timedelta(days=env.settings.invoice_days_before)
 
 
-async def run(env: ExpensesEnv, task: TaskContext) -> None:
-    """Search for every open expense whose invoice is missing and whose vendor has a RUC."""
+async def run(env: ExpensesEnv, task: TaskContext) -> bool:
+    """Search for every open expense whose invoice is missing and whose vendor has a RUC.
+
+    Returns False when the mailbox or Drive left something for the next run.
+    """
+    complete = True
     by_ruc: dict[str, list[_Waiting]] = {}
     for expense in await _waiting(task):
         by_ruc.setdefault(expense.ruc, []).append(expense)
     for ruc, group in by_ruc.items():
         async with env.search_lock:
-            mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group)) or []
+            mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group))
+            complete = complete and mail is not None
             for expense in group:
                 try:
-                    await _search(env, task, expense, mail)
+                    await _search(env, task, expense, mail or [])
                 except StorageUnavailable:
                     logger.warning("expenses invoices: %s left for the next run", expense.number)
+                    complete = False
+    return complete
 
 
 async def _waiting(task: TaskContext, only: int | None = None) -> list[_Waiting]:

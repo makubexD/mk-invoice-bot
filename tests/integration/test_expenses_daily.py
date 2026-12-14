@@ -19,6 +19,7 @@ from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.test_expenses_after import Pool, _World
 from integration.test_expenses_channels import _expense, _run, send_outside_window
 from invoicebot.channels.base import Channel, OutboundMessage
+from invoicebot.kernel.registry import TaskContext
 from invoicebot.modules.expenses import changes, daily, expenses
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -118,10 +119,15 @@ async def test_an_unreadable_book_does_not_stop_the_reminder(db_pool: Pool, tmp_
     chat = world.chat()
     env = await world.env(chat)
     world.sheet.fail("read")
+    outcomes: list[daily.DailyRun] = []
 
-    sent = await world.run(chat, lambda task: daily.run(env, task))
+    async def run(task: TaskContext) -> None:
+        outcomes.append(await daily.run(env, task))
+
+    sent = await world.run(chat, run)
 
     assert [message.rule_id for message in sent] == ["GA-018"]
+    assert outcomes == [daily.DailyRun(read=False, complete=False)]
 
 
 async def test_a_closed_whatsapp_window_changes_no_expense(db_pool: Pool, tmp_path: Path) -> None:

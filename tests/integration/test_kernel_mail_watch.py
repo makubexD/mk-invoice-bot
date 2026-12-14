@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from mail_rig import FakeMail, Records, clear_mail_tables, sales_task
 
-from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.mail_send import MAX_ATTEMPTS, MailSender
 from invoicebot.kernel.mail_watch import MAX_ROUTE_ATTEMPTS, MailWatch
 from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
@@ -269,3 +269,18 @@ async def test_the_keeper_gets_only_what_no_claimer_took(rig: Rig) -> None:
     assert keeper.calls == [("keep", "avisos@ejemplo.pe", "aviso")]
     seen = await rig.seen()
     assert (seen[asked.id], seen[other.id]) == ("sales", "inbox")
+
+
+async def test_a_send_that_cannot_be_given_up_fails_the_check(rig: Rig) -> None:
+    """BR-O08, D238: past the cap and still waiting, nobody has been told, so the admins are."""
+    await rig.execute(
+        "INSERT INTO k_mail_sends (rfc_message_id, module, record, sent_by, mail, attempts, next_try_at) "
+        "VALUES ('stuck', 'sales', 'C-1', 'yo', '{}', %s, now() + interval '1 hour')",
+        MAX_ATTEMPTS + 1,
+    )
+
+    with pytest.raises(TaskDegraded):
+        await rig.watch.tick()
+
+    await rig.execute("UPDATE k_mail_sends SET attempts = %s", MAX_ATTEMPTS)
+    await rig.watch.tick()

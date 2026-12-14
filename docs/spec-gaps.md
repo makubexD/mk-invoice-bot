@@ -81,12 +81,11 @@ Covered: requirements `R-E1` to `R-E48`, the settings and tables of sections 3 a
 decisions `E-D400` to `E-D610`, against `src/invoicebot/modules/exports/`, `migrations/` and `tests/`, by reading the
 code. E6d's real issuer is not built (it waits for an issuing `mk-sunat-api`), so it is not listed below.
 
-| Id           | Gap                                                                                                                                                                                                                  |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-E26, R-E28 | EM-059 and EM-054 go to the owner only (`reminders.py`), not to every configured admin as R-E4 asks for the confirmation. Owner call.                                                                                |
-| R-E41, R-E45 | An attempt marked unclear (duplicate) and then given up with "La haré en SOL" ends with EM-094 but keeps blocking "Emitir" for that kind for good, with no EM-555. It errs on the safe side; the spec should say so. |
-| E-D610       | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                                               |
-| R-E1         | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them.                    |
+| Id           | Gap                                                                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-E26, R-E28 | EM-059 and EM-054 go to the owner only (`reminders.py`), not to every configured admin as R-E4 asks for the confirmation. Owner call.                                                             |
+| E-D610       | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                            |
+| R-E1         | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them. |
 
 Fixed in the same change: new seals undo the BL approval and remake the list from every path (E-D470); a new version
 keeps an accepted invoice only when its total is the same (E-D469); unit facts are read from an HTML table (R-E34); a
@@ -99,7 +98,6 @@ Covered: the requirements `R-U1` to `R-U20` (`R-U5` withdrawn), the decisions `E
 `E-D503`, `K-018`, `K-019` and the `RC-` texts (compared character for character), against
 `src/invoicebot/modules/receipts/`, `wiring/receipts.py`, the kernel's receipt paths, `migrations/versions/0036` and
 `0050` and the receipts tests. No product gap beyond the spec's own "Known limits".
-`E-D499` holds because a claim records no document date; no test pins it.
 
 Fixed after the check (`E-D503`): a sender who lost `recibos` after sending a claim was never told the outcome, because
 the outbox dropped every `RC-` text for them. The four outcome texts now reach anyone still with the bot.
@@ -134,7 +132,6 @@ tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug foun
 | R-K39 | The person card has no "Canales:" line, and the new `AD-004` and `AD-013` wording is not applied.                                                                                                            |
 | R-K40 | The `AD-016` reply has no "Vincular Telegram" button (`E-D685`).                                                                                                                                             |
 | R-K36 | The proposed texts `AD-700` to `AD-713` are taken by the Historial texts (`R-A40`): they need other ids before this is built.                                                                                |
-| R-K3  | `catalog_load`, `erp_seams`, `expenses_load` and `module_switch` import modules. They are composition code, but the spec names only `app` and `cli`, and the import contract does not list them.             |
 
 Fixed in the same change: tests that cited `R-K9` (reserved), and two store tests that cited `R-K2`, for other behavior
 now cite `R-K12`, `R-K6` and spec section 3.
@@ -171,6 +168,22 @@ profile, and the laptop agent's checks. Stale statements were corrected in the d
 | §9     | No 10 s spacing between requests to one portal and no User-Agent setting; queued fetches run back to back. Owner call: build it or drop the sentence.                                                                                                                                                                                                     |
 | R-7.9  | Microsoft sign-in has the device code only, not the auth-code + PKCE fallback; the work tenant is out of scope (D91). Owner call: amend the requirement.                                                                                                                                                                                                  |
 | R-10.2 | A learned portal is used before the owner approves it (D219, R-11.13); R-10.2 still says only after approval. Owner call: amend R-10.2.                                                                                                                                                                                                                   |
+
+## Observability (checked 2026-12-14)
+
+Covered: worker, jobs, outbox, sweeps, self-check, daily tasks, supervisor, `/health`, config reload, webhook watch and
+every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and reset had only a log-call grep.
+
+| Where          | Gap                                                                          |
+| -------------- | ---------------------------------------------------------------------------- |
+| BR-O01         | A dead outbox row alerts nobody; it is a log line only.                      |
+| BR-O07         | A job has no timeout of its own; a hung one shows only as overdue jobs.      |
+| Google sign-in | Days of inconclusive token checks alert nobody.                              |
+| Microsoft      | No daily token check, unlike Google's.                                       |
+| After commit   | A lost after-commit job alerts nobody.                                       |
+| Modules        | A module that failed to start is shown in /admin but not sent to the admins. |
+| Webhook watch  | Its script sends no notice from its `EXIT` trap when it dies.                |
+| Laptop sweep   | A receipt that fails on every sweep is a log line only.                      |
 
 ## Copy review (2026-12-14): spec and code disagree
 
@@ -210,3 +223,38 @@ Fixed in the same change: a refused manual upload got no reply (R-1.11); an unre
 (R-7.18); a late `motivo=` wrote a second mail job while the laptop held one (R-7.7); `/pagado` matched the read total,
 not the one claimed (R-7.12; deliveries from now on); an unknown backup target passed the reload check (R-9.6); a GitHub close counted as one
 write (R-11.10).
+
+## specs/06-business-rules (checked 2026-12-14)
+
+Covered: routing `BR-R01` to `BR-R10`, `BR-E`, `BR-V`, `BR-F`, `BR-K`, `BR-D`, `BR-P`, `BR-S`, `BR-O` and section 3,
+against `src/` and `tests/`, by reading the code. `BR-S02`, `BR-S04` and `BR-O06` were only spot-checked; `BR-F10` is
+post-MVP (D57).
+
+| Rule             | Gap                                                                                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §3 privacy, D219 | A portal URL reaches GitHub in the probe report while its taught link is only `proposed`; the spec says only once the owner approved it. `test_pipeline_portal_probe.py` asserts today's behaviour. Owner: post the report only after [Aprobar], or amend §3? |
+| BR-F20, D209(4)  | After the captcha tries run out the last reason stays `captcha_wrong`, so BR-F07/F13 says the comprobante was not found, with no captcha bullet, portal link or BR-F21 line.                                                                                  |
+| BR-F03, D219     | A learned portal with an open broken gap still gets the D167 retry and not the BR-F03 line: only directory portals are checked.                                                                                                                               |
+| BR-F18, D208(4)  | A RUC unknown to the store directory shows the portal key (`learned-<ruc>`) instead of a comercio name. Owner: which name?                                                                                                                                    |
+| BR-F19           | A captcha answer typed after the timeout is answered only while BR-F05 is the newest question; a later BR-F07 or BR-F16 hides it.                                                                                                                             |
+| BR-F07, D208     | After a captcha timeout the bullet says the portal had no comprobante, and no portal link is offered. No bullet is specified for this case.                                                                                                                   |
+| BR-F01, D153     | Flow A no longer lists `sunat_sol`, so the owner's own company invoice reads "SUNAT: no aplica (solo para facturas de tu empresa)". Owner.                                                                                                                    |
+| BR-F09           | A mailbox XML over 2 MB is skipped with no reason, so the bullet says nothing was found.                                                                                                                                                                      |
+| BR-E02           | A bad issuer RUC is not rechecked when the sender edits another field (`fecha=`, `total=`): the invoice routes on.                                                                                                                                            |
+| BR-E07           | An unsupported file type is dropped by the channel parsers, so the sender gets nothing.                                                                                                                                                                       |
+| BR-E08           | The LLM fallback is not built: `llm_fallback` flags and `monthly_cap_usd` are accepted and do nothing.                                                                                                                                                        |
+| BR-R03, BR-R07   | The text shows the RUC without the razón social. Mock-up first.                                                                                                                                                                                               |
+| BR-R06           | The unknown-buyer count goes up per routing run, so one invoice edited twice can raise `UNROUTED_BUYER`.                                                                                                                                                      |
+| BR-D01           | A token that expires during a resend (DONE or BATCHED) sends nothing to the sender or the admins; the same for an invalid Excel template.                                                                                                                     |
+| BR-D03           | A folder or Excel failure before the mail exists ends in BR-S03 with no batch. Owner: does "prepared" cover filing?                                                                                                                                           |
+| BR-D17           | The text promises "lo agrego cuando llegue"; nothing adds a PDF after `DONE` (R-5.9 is a MAY). Owner: build it or change the text.                                                                                                                            |
+| BR-D22           | `/revisar` also accepts a `review` batch, to post a lost BR-D19 again; the row names only `prepared`.                                                                                                                                                         |
+| BR-S01           | The cap counts jobs, not comprobantes (progress notes and 24 h rechecks count), so `{n}` overstates and a burst of about 7 can hit a cap of 20. Owner.                                                                                                        |
+| BR-S03           | A resend that fails for good on a `BATCHED` invoice moves it to `FAILED`, though it is already filed (read from code, not reproduced).                                                                                                                        |
+| BR-O05           | The alert is limited to one an hour, so a second bad reload with another reason is silent.                                                                                                                                                                    |
+| BR-D04, BR-S05   | Only the message exists: `/enviar` and the write tools are post-MVP.                                                                                                                                                                                          |
+| BR-F17, D206     | After [Sí] on BR-V02/V06 no progress note is queued, so a slow first fetch is silent until it ends.                                                                                                                                                           |
+
+Fixed in the same change: GitHub gets an issuer name only from the padrón (R-11.12); an edit after [Confirmar] asks
+again (BR-E03, D126; also found by the requirements check); `/revisar` on an `if_doubtful` flow holds the mail (BR-D22); a comprobante accepted after
+BR-V02/V06 gets its summary; a typed `cliente` sets the document type (BR-R10); `45.5` confirms `45.50` (BR-E09).

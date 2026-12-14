@@ -14,6 +14,7 @@ from invoicebot.kernel.context import KernelServices
 from invoicebot.kernel.daily import DailySettings, KernelTaskContext
 from invoicebot.kernel.registry import Module, TaskContext
 from invoicebot.kernel.texts import LiveTexts
+from invoicebot.logging import error_where
 from invoicebot.store.db import Pool
 
 logger = logging.getLogger(__name__)
@@ -66,5 +67,9 @@ class AfterCommit:
                 logger.error(
                     "ERP module %s after-commit job failed",
                     module.name,
-                    extra={"erp_module": module.name, "error_type": type(exc).__name__},
+                    extra={
+                        "erp_module": module.name,
+                        "error_type": type(exc).__name__,
+                        "where": error_where(exc),
+                    },
                 )

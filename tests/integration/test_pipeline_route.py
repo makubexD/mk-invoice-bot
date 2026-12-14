@@ -35,7 +35,14 @@ from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.routing.router import CompiledRule
 from invoicebot.rules.messages_es import SUMMARY_MOVING, SUMMARY_MOVING_QUIET
 from invoicebot.store.flow_b import load_flow_data, merge_flow_data
-from invoicebot.store.invoices import FileRecord, add_file, create_invoice, save_reading, set_state
+from invoicebot.store.invoices import (
+    FileRecord,
+    add_file,
+    create_invoice,
+    load_reading,
+    save_reading,
+    set_state,
+)
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -1710,3 +1717,90 @@ async def test_same_hash_as_an_xml_file_is_not_a_duplicate(
     async with db_pool.connection() as conn:
         row = await _invoice(conn, second)
     assert row[0] != "CANCELLED"
+
+
+async def test_edit_after_confirm_asks_about_the_new_bad_date(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-E03, D126: an edit drops the earlier [Confirmar], so a new bad date is asked about."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    invoice_id = await _routing_invoice(db_pool, profile_id, reading, answers={"confirmed": True})
+    await _run(db_pool, cfg, invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "FETCHING_DOCS")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _text_message(profile_id, "fecha=01/01/2030"),
+            max_queued_per_sender=5,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+    await _run(db_pool, cfg, invoice_id, job=_job(await _latest_job_id(db_pool, invoice_id), invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice(conn, invoice_id))[:2] == ("CONFIRMING", "BR-E03")
+
+
+async def test_typed_owner_dni_routes_to_the_dni_flow(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R10: a typed owner DNI gets document type 1, so it matches the personal_dni rule."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    invoice_id = await _routing_invoice(db_pool, profile_id, _reading(await _today(db_pool), tipo=BOLETA))
+    await _run(db_pool, cfg, invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "FETCHING_DOCS")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _text_message(profile_id, f"cliente={DNI_BUYER}"),
+            max_queued_per_sender=5,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+    dni_rule = CompiledRule(
+        id="BR-R10",
+        flow="personal_dni",
+        when={"num_doc_adq": frozenset({DNI_BUYER}), "tipo_doc_adq": frozenset({"1"})},
+    )
+    directory = StoreDirectory(stores={}, portals={})
+    handler = make_route_handler(db_pool, cfg, directory, (*RULES, dni_rule))
+    await handler(_job(await _latest_job_id(db_pool, invoice_id), invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert await _invoice(conn, invoice_id) == ("VALIDATING", "BR-R10", "personal_dni")
+
+
+async def test_the_same_total_typed_with_fewer_decimals_confirms_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-E09: 45.5 typed on a stored 45.50 is the stored value, so nothing re-routes."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool), total="45.50")
+    invoice_id = await _routing_invoice(db_pool, profile_id, reading)
+    await _run(db_pool, cfg, invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "FETCHING_DOCS")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _text_message(profile_id, "total=45.5"),
+            max_queued_per_sender=5,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice(conn, invoice_id))[0] == "FETCHING_DOCS"
+        assert len(await _texts(conn, profile_id, "BR-E09_ok")) == 1
+        stored = await load_reading(conn, invoice_id)
+        assert stored is not None
+        assert stored.value("total") == "45.50"

@@ -27,6 +27,7 @@ from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.payments import pagado
 from invoicebot.pipeline.questions import RULE_REPROCESS
 from invoicebot.pipeline.resume import retry_delivery, retry_documents, retry_reading
+from invoicebot.pipeline.review import REVIEW_ASKED_KEY
 from invoicebot.pipeline.status import status_text
 from invoicebot.pipeline.teach import TeachContext, TeachSetup, teach
 from invoicebot.queue import outbox
@@ -96,6 +97,7 @@ from invoicebot.store.flow_b import (
     PREPARED_BATCH_STATE,
     REVIEW_BATCH_STATE,
     get_batch_state,
+    merge_flow_data,
 )
 from invoicebot.store.gaps import GapRow, ignore_gap, open_gaps
 from invoicebot.store.invoices import (
@@ -669,6 +671,7 @@ async def _revisar(
         await _reply(conn, msg, RULE_NO_REVIEW, MESSAGES[RULE_NO_REVIEW].format(id=arg))
         return
     await set_state(conn, invoice_id, DELIVERING, expected=BATCHED)
+    await merge_flow_data(conn, invoice_id, {REVIEW_ASKED_KEY: True})
     await enqueue(conn, invoice_id, DELIVER_STEP)
     await _reply(conn, msg, None, REVIEW_STARTED.format(id=invoice_id))
 

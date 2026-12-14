@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -23,13 +24,22 @@ _MAX_LINES = 10
 _NOTICE = "expenses_missing"
 
 
-async def run(env: ExpensesEnv, task: TaskContext) -> bool:
+@dataclass(frozen=True)
+class DailyRun:
+    """How the daily run went: whether the book was read, and whether nothing was left undone."""
+
+    read: bool
+    complete: bool
+
+
+async def run(env: ExpensesEnv, task: TaskContext) -> DailyRun:
     """Read the owner's rows, file what arrived, then remind; no unreachable service stops the reminder.
 
-    Returns whether the database now holds the book's rows: False when the book could not be read or the
-    read waited for an unfinished append.
+    ``read`` is False when the book could not be read or the read waited for an unfinished append; only
+    the first of those, like an unreachable mailbox or Drive, leaves the run incomplete.
     """
     read = False
+    complete = True
     async with env.lock:
         try:
             synced = await book_owner.sync_owner_rows(
@@ -40,10 +50,11 @@ async def run(env: ExpensesEnv, task: TaskContext) -> bool:
                 logger.warning("expenses daily: an append is unfinished; the month check waits")
         except (StorageRefused, StorageUnavailable):
             logger.warning("expenses daily: the book could not be read")
+            complete = False
         await after.report_gone(task)
-    await invoices.run(env, task)
+    searched = await invoices.run(env, task)
     await _remind(task)
-    return read
+    return DailyRun(read, complete and searched)
 
 
 async def _remind(task: TaskContext) -> None:
