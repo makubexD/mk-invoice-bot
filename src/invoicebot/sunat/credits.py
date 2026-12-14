@@ -84,8 +84,16 @@ async def credits_left(conn: AsyncConnection[Any]) -> tuple[int, datetime] | Non
 class RecordingPort:
     """A SunatPort that records Perunio's credits and blocks and refuses calls while blocked (R-S13)."""
 
-    def __init__(self, inner: SunatPort, pool: Pool, notices: PerunioNotices | None = None) -> None:
+    def __init__(
+        self,
+        inner: SunatPort,
+        pool: Pool,
+        notices: PerunioNotices | None = None,
+        *,
+        downloads: bool = True,
+    ) -> None:
         self._inner = inner
+        self._downloads = downloads
         self._pool = pool
         self._notices = notices
         self._pending: set[asyncio.Task[None]] = set()
@@ -94,12 +102,13 @@ class RecordingPort:
     async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
         """Fetch through the inner port and return at once; its credits are recorded in the background.
 
-        A skip flag from an earlier block raises ``SunatBlocked`` without calling the inner port. A
+        A skip flag from an earlier block raises ``SunatBlocked`` without calling the inner port;
+        with downloads off the flag is not read, so the inner port says that instead (E-D660). A
         block from the inner port is re-raised as it came, with its paid files, and recorded in the
         background. The caller keeps the paid files before any record can wait for a pool connection
         (R-S5, E-D055).
         """
-        blocked = await self._read_skip()
+        blocked = await self._read_skip() if self._downloads else None
         if blocked is not None:
             raise SunatBlocked(blocked)
         try:
