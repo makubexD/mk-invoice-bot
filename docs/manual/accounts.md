@@ -67,7 +67,8 @@ Set it up once:
 The chat link does not ask for the catalog first load's read permissions: for an account that needs them, use the
 server recipe with `--catalog-load`.
 
-A token made this way works only with the Web client. The server recipe above still works and uses the Desktop client.
+A token made this way works only with the Web client. After a rollback to a release without the chat sign-in, run
+`auth-google` for each account connected from the chat. The server recipe above still works and uses the Desktop client.
 
 ### The daily Google token check (R-6.7, BR-D28)
 

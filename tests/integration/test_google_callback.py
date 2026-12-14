@@ -218,6 +218,13 @@ async def test_a_callback_that_cannot_get_its_turn_keeps_the_link(
     assert (busy.status_code, after.status_code) == (503, 200)
 
 
+async def test_a_setup_error_from_google_is_not_reported_as_a_refusal(bot: _Bot) -> None:
+    """R-K42: only "access_denied" means the person said no."""
+    await bot.back(state=await bot.link(), error="invalid_scope")
+
+    assert [text_id for _, text_id, _, _ in bot.said] == ["AD-807"]
+
+
 @pytest.mark.parametrize("name", ["state", "code", "error"])
 async def test_a_long_value_is_refused_before_the_database(bot: _Bot, name: str) -> None:
     """R-K42: each value is capped at 2 KB."""

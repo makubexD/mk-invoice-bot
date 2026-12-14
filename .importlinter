@@ -604,3 +604,12 @@ ignore_imports =
     invoicebot.modules.receipts.** -> invoicebot.modules.catalog.api
     invoicebot.modules.receipts.** -> invoicebot.modules.expenses.api
 unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:ops-below-kernel]
+name = Ops never imports the ERP kernel (the kernel imports ops)
+type = forbidden
+source_modules =
+    invoicebot.ops
+forbidden_modules =
+    invoicebot.kernel
+allow_indirect_imports = True

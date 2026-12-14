@@ -50,7 +50,10 @@ from invoicebot.auth.providers import (
     personal_drive,
     scopes_for,
 )
-from invoicebot.channels.base import MediaSource
+from invoicebot.channels.base import (
+    Button,
+    MediaSource,
+)
 from invoicebot.config.models import (
     DEFAULT_RETRY_SCHEDULE,
     EMAIL_INBOX_FETCHER,
@@ -104,9 +107,11 @@ from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_tr
 from invoicebot.google_scopes import erp_google_scopes
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.context import fit_buttons
 from invoicebot.kernel.files import ChannelMedia, MediaSlot
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.google_say import sign_in_say
+from invoicebot.kernel.google_state import account_state
 from invoicebot.kernel.held import CHECKED_ON_RELEASE
 from invoicebot.kernel.module_control import (
     CONNECT_LABEL,
@@ -115,6 +120,7 @@ from invoicebot.kernel.module_control import (
     SignInNeeded,
     SunatFacts,
     Tx,
+    connect_button,
 )
 from invoicebot.kernel.module_health import build_modules
 from invoicebot.kernel.module_setup import effective_erp_config, sunat_lookups
@@ -135,7 +141,6 @@ from invoicebot.ops.backup import BackupError, BackupJob, BackupReason, pg_envir
 from invoicebot.ops.daily import DailyTask, daily_forever, failure_alert
 from invoicebot.ops.google_signin import (
     ChatSignIn,
-    account_state,
     consent_link,
     finish,
 )
@@ -582,7 +587,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         )
         _check_dump_url(settings.database_url)
         daily_tasks = _daily_tasks(
-            cfg, _daily_runs(started, drive, github_app, _connect_label(settings, cfg, store, erp))
+            cfg, _daily_runs(started, drive, github_app, _alert_button(settings, cfg, store, erp))
         )
         background = _background_tasks(started, worker, sender, daily_tasks, erp)
         background |= _optional_tasks(deliver, erp, menus_at_start(cfg, store, http, pool, erp))
@@ -716,6 +721,10 @@ def _background_tasks(
     }
 
 
+#: How long the Google screen waits for one account: it holds the message's transaction.
+GOOGLE_STATE_TIMEOUT_S = 5.0
+
+
 @dataclass(frozen=True)
 class _AppModuleControl:
     """The running app as the admin's :class:`ModuleControl` (R-A32)."""
@@ -741,11 +750,13 @@ class _AppModuleControl:
 
         async def one(name: str, mailbox: str) -> GoogleAccount:
             source = self.late.source(name)
-            state = (
-                await account_state(source, scopes(name))
-                if isinstance(source, GoogleTokens)
-                else GoogleState.SIGNED_OUT
-            )
+            state = GoogleState.SIGNED_OUT
+            if isinstance(source, GoogleTokens):
+                try:
+                    async with asyncio.timeout(GOOGLE_STATE_TIMEOUT_S):
+                        state = await account_state(source, scopes(name))
+                except TimeoutError:
+                    state = GoogleState.UNKNOWN
             return GoogleAccount(name, mailbox, state)
 
         return await asyncio.gather(*(one(n, m) for n, m in sorted(google.accounts.items())))
@@ -1653,21 +1664,26 @@ class DailyRuns:
     google_tokens: Callable[[], Awaitable[None]] | None
 
 
-def _connect_label(
+def _alert_button(
     settings: Settings, cfg: Config, store: SecretStore, erp: ErpWiring | None
-) -> Callable[[str], str] | None:
-    """The token alert's "Conectar" button title, None when a press could not be answered."""
+) -> Callable[[str], Button] | None:
+    """Builds the token alert's "Conectar" button, None when a press could not be answered."""
     if erp is None or _chat_client(settings, cfg, store) is None:
         return None
     texts = erp.services.registry.texts
-    return lambda account: texts[CONNECT_LABEL].format(google=account)
+
+    def button(account: str) -> Button:
+        title = texts[CONNECT_LABEL].format(google=account)
+        return fit_buttons((connect_button(account, title),))[0]
+
+    return button
 
 
 def _daily_runs(
     started: _Started,
     drive: Drive,
     github_app: GitHubApp | None,
-    connect_label: Callable[[str], str] | None,
+    alert_button: Callable[[str], Button] | None,
 ) -> DailyRuns:
     """What the daily timetable runs."""
     return DailyRuns(
@@ -1694,7 +1710,7 @@ def _daily_runs(
                 started.steps.pool,
                 started.cfg.profiles,
                 started.google_tokens,
-                connect_label,
+                alert_button,
             )
             if started.google_tokens
             else None

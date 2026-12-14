@@ -7,7 +7,7 @@ word only: never the code, the state, a token or an address.
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -20,7 +20,6 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.auth.google_consent import consent_url, pkce_challenge
 from invoicebot.auth.google_oauth import (
-    GoogleTokens,
     NoGrant,
     OAuthClient,
     SignIn,
@@ -29,18 +28,12 @@ from invoicebot.auth.google_oauth import (
     exchange_sign_in,
     save_refresh_token,
 )
-from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.auth.providers import (
     DRIVE_FILE_SCOPE,
-    DRIVE_READ_SCOPE,
-    DRIVE_SCOPE,
-    IDENTITY_SCOPES,
     google_token_path,
 )
-from invoicebot.kernel.module_control import GoogleState
 from invoicebot.pipeline.pending_auth import GOOGLE
 from invoicebot.pipeline.resume import resume_waiting
-from invoicebot.sinks.google_api import GoogleError, GoogleTransient
 from invoicebot.store import google_signin
 
 logger = logging.getLogger(__name__)
@@ -130,8 +123,11 @@ async def finish(deps: ChatSignIn, state: str, code: str, error: str) -> Outcome
     request = found.request
     if found.expired:
         outcome = Outcome.EXPIRED
-    elif error:
+    elif error == "access_denied":
         outcome = Outcome.DENIED
+    elif error:  # a setup fault, such as a refused scope: not the person's choice
+        logger.warning("chat sign-in of %s: Google answered an error", request.account)
+        outcome = Outcome.FAILED
     else:
         outcome = await _exchange(deps, request, code)
     logger.info("chat sign-in of %s: %s", request.account, outcome.value)
@@ -169,26 +165,6 @@ async def _report(
         values["count"] = await resume_waiting(conn, GOOGLE, account) if resumes else 0
     connect = None if outcome is Outcome.CONNECTED else account
     await deps.say(conn, request.channel, request.recipient, _TEXTS[outcome], connect, **values)
-
-
-async def account_state(tokens: GoogleTokens, needed: Sequence[str]) -> GoogleState:
-    """Ask Google whether ``tokens``' grant works and covers the ``needed`` scopes (R-K44)."""
-    if not tokens.is_signed_in():
-        return GoogleState.SIGNED_OUT
-    try:
-        await tokens.check()
-    except AuthRequired:
-        return GoogleState.SIGNED_OUT
-    except (GoogleTransient, GoogleError) as err:
-        logger.warning("Google permission check was inconclusive (%s)", type(err).__name__)
-        return GoogleState.UNKNOWN
-    granted = tokens.granted_scopes
-    if granted is None:  # Google listed none, so there is nothing to compare
-        return GoogleState.OK
-    missing = set(needed) - set(IDENTITY_SCOPES) - granted
-    if DRIVE_SCOPE in granted:  # the whole Drive covers its narrower scopes
-        missing -= {DRIVE_FILE_SCOPE, DRIVE_READ_SCOPE}
-    return GoogleState.MISSING if missing else GoogleState.OK
 
 
 async def consent_link(
