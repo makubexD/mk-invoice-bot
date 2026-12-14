@@ -354,6 +354,11 @@ UNKNOWN_ISSUER = "este emisor"
 #: ``{to}`` in BR-D10 when the mail's To addresses are unknown (D195).
 DONE_RECIPIENT_UNKNOWN = "el destinatario"
 
+#: The line a completion message adds when the XML's amounts are not the ones read (R-2.7).
+XML_AMOUNTS_LINE = "⚠️ Usé los montos del XML: {diffs}."
+#: One amount of ``XML_AMOUNTS_LINE``.
+XML_AMOUNT_DIFF = "{name} {xml} (antes {read})"
+
 #: One ``GAP_DIGEST_admin`` line per gap: its missing capability and its subject.
 GAP_DIGEST_LINE = "• {kind_desc} — {subject}"
 

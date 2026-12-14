@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -1036,6 +1037,28 @@ async def test_done_text_names_the_xml_serie_numero_when_the_photo_lacks_them(
     assert flow_data["mail_invoice"] == ["F001", "15160"]
     assert flow_data["claimed_total"]  # R-7.12: /pagado matches the total the claim carried
     assert outbox[0][0].startswith("✅ F001-15160 archivada en ")
+
+
+@pytest.mark.parametrize(("mail_mode", "mode_type"), [("graph", "graph"), ("inbox_rule", "inbox_rule")])
+async def test_done_message_names_the_amounts_the_xml_changed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, mail_mode: str, mode_type: str
+) -> None:
+    """R-2.7, BR-D10, BR-D13: the completion message names the amount read differently from the XML."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id, mail_mode=mail_mode)
+    invoice_id = await _delivering_invoice(db_pool, tmp_path, profile_id)
+    reading = _reading()
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(
+            conn, invoice_id, replace(reading, fields={**reading.fields, "igv": _field("1.80")})
+        )
+    mode = FakeGraphMode() if mode_type == "graph" else FakeInboxRuleMode()
+
+    await _handler(db_pool, cfg, FakeDrive(), tmp_path, mode, mode_name=mail_mode)(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+    assert outbox[0][0].endswith("\n⚠️ Usé los montos del XML: IGV 7.61 (antes 1.80).")
 
 
 async def test_graph_sends_once_and_closes_as_done(

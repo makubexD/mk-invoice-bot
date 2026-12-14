@@ -764,6 +764,26 @@ async def test_done_deletes_the_local_photo_pdf_and_xml(
     assert not seeded.xml.exists()
 
 
+async def test_done_message_names_the_amounts_the_xml_changed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.7, BR-D16: the flow A completion names the amount read differently from the XML."""
+    profile_id = f"google-amounts-{uuid4().hex}"
+    cfg = _config(profile_id)
+    seeded = await _delivering_invoice(db_pool, tmp_path, profile_id)
+    reading = _reading()
+    async with db_pool.connection() as conn, conn.transaction():
+        changed = Reading(fields={**reading.fields, "total": _field("15.61")}, document_url=None)
+        await save_reading(conn, seeded.invoice_id, changed)
+
+    async with _handler(db_pool, cfg, FakeGoogle(), tmp_path / "data") as handler:
+        await handler(_job(seeded.invoice_id))
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+    assert outbox[0][0].endswith("\n⚠️ Usé los montos del XML: total 51.61 (antes 15.61).")
+
+
 async def test_invoice_outside_delivering_is_untouched(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

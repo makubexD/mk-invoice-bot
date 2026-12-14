@@ -158,7 +158,7 @@ The spec says the owner. The bot lets any admin.
 
 | Item                                                                | Options      | Recommended and why                    | Row          |
 | ------------------------------------------------------------------- | ------------ | -------------------------------------- | ------------ |
-| a. Report XML and photo differences also for mailed or uploaded XML | build / drop | Build: a wrong amount passes unnoticed | R-2.7        |
+| a. Report XML and photo differences also for mailed or uploaded XML | built        | Decided 2026-12-14: build              | R-2.7        |
 | b. Ask about the S/ 50 cap again when the XML total is higher       | build / drop | Build: the person expects the full sum | R-7.13       |
 | c. Routing by the sender's profile                                  | build / drop | Drop until a rule needs it             | R-3.1        |
 | d. Portal address templates such as `{ruc_emisor}`                  | build / drop | Drop until a portal needs it           | R-5.8        |

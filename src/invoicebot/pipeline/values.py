@@ -10,8 +10,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date
 
-from invoicebot.extract.fields import Reading
-from invoicebot.rules.messages_es import TIPO_DESC
+from invoicebot.extract.fields import AMOUNT_FIELDS, Reading
+from invoicebot.rules.messages_es import FIELD_DESC, TIPO_DESC, XML_AMOUNT_DIFF, XML_AMOUNTS_LINE
 
 #: The SUNAT ``estadoCp`` codes and the words the templates show for them (R-4.2).
 ESTADO_SUNAT_DESC: Mapping[int, str] = {
@@ -50,6 +50,24 @@ def invoice_values(
         "total": amounts.amount("total"),
         "estado_sunat": _estado_sunat(sunat_status),
     }
+
+
+def xml_amounts_line(reading: Reading, xml_reading: Reading | None) -> str:
+    """Return the line naming each amount the XML files differently from what was read (R-2.7).
+
+    It starts with a newline, to follow a completion message, and is "" when no amount
+    differs. An amount only one of the two holds is not a difference.
+    """
+    if xml_reading is None:
+        return ""
+    diffs = [
+        XML_AMOUNT_DIFF.format(name=desc, xml=xml_reading.amount(name), read=reading.amount(name))
+        for name, desc in FIELD_DESC.items()
+        if name in AMOUNT_FIELDS
+        and None not in (reading.amount(name), xml_reading.amount(name))
+        and reading.amount(name) != xml_reading.amount(name)
+    ]
+    return "\n" + XML_AMOUNTS_LINE.format(diffs=", ".join(diffs)) if diffs else ""
 
 
 def _text(reading: Reading, xml: Reading | None, name: str) -> str | None:
