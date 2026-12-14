@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,9 @@ from invoicebot.modules.sales import api as sales_api
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+#: When the sailing lines are typed, so "14/01" and "02/02" are read the same on any date.
+SAILING_DAY = datetime(2027, 1, 20, 17, 0, tzinfo=UTC)
 
 
 async def _noted(pool: Pool, operation_id: int) -> documents.Documents:
@@ -94,9 +98,12 @@ async def test_zarpo_takes_three_lines_and_then_asks_for_the_dam(db_pool: Pool, 
     chat = exports_chat(db_pool, tmp_path, "telegram")
     operation_id, quote_id = await _operation(db_pool, chat)
     await _documents_done(db_pool, operation_id, quote_id)
+    chat.at(SAILING_DAY)
     _one(await chat.press(f"emb_sail_{operation_id}"), "EM-060")
+    chat.at(SAILING_DAY)
     _one(await chat.send("14/01\nNave Ejemplo"), "EM-060")
 
+    chat.at(SAILING_DAY)
     card = _one(await chat.send("14/01\nNave Ejemplo\n02/02"), "EM-011")
 
     noted = await _noted(db_pool, operation_id)
