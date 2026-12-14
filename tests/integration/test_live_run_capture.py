@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import replace
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -46,9 +47,16 @@ from invoicebot.pipeline.handlers import EXTRACT_STEP
 from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.steps import DELIVER_STEP
 from invoicebot.queue.jobs import enqueue
-from invoicebot.states import FAILED, ROUTING
+from invoicebot.states import FAILED, RECEIVED, ROUTING
 from invoicebot.store.db import Pool
-from invoicebot.store.invoices import FileRecord, add_file, create_invoice, save_reading, set_state
+from invoicebot.store.invoices import (
+    FileRecord,
+    add_file,
+    create_invoice,
+    load_reading,
+    save_reading,
+    set_state,
+)
 
 #: One queued message: its rule id, its text and its buttons as ``(title, id)``.
 Queued = tuple[str | None, str, list[tuple[str, str]]]
@@ -112,7 +120,7 @@ async def _queued(pool: Pool, profile: str, after: int = 0) -> list[Queued]:
 
 
 async def test_a_photo_is_read_filed_and_announced(db_pool: Pool, tmp_path: Path) -> None:
-    """live-run #1, #2, #11: BR-S09, the BR-R10 summary without buttons, then BR-D18 with its row link."""
+    """live-run #1, #2, #11: BR-S09, the BR-R10 summary without buttons, then BR-D18."""
     cfg, profile = _config()
 
     invoice_id = await _read_photo(db_pool, cfg, profile, _qr(cfg, "82001"), tmp_path)
@@ -130,13 +138,13 @@ async def test_a_photo_is_read_filed_and_announced(db_pool: Pool, tmp_path: Path
     queued = await _queued(db_pool, profile)
     [summary] = [each for each in queued if each[0] == "BR-R10"]
     assert "➡️ Boletas a mi DNI" in summary[1]
-    assert summary[2] == []  # 2: a QR reading offers no "Corregir" (D189)
+    assert summary[2] == []  # 2: delivery has started, so no buttons (D206)
     assert queued[-1][0] == "BR-D18"
     old = await _send(db_pool, cfg, profile, button=button_id(invoice_id, "cancel"))
     assert [rule for rule, _, _ in old] == ["BR-S02"]  # 11: an old button
 
 
-async def test_several_photos_in_a_row_are_held_back(db_pool: Pool, tmp_path: Path) -> None:
+async def test_several_photos_in_a_row_are_held_back(db_pool: Pool) -> None:
     """live-run #1: BR-S01 once the sender's queue is full."""
     cfg, profile = _config()
     one = cfg.model_copy(update={"limits": cfg.limits.model_copy(update={"max_queued_per_sender": 1})})
@@ -174,7 +182,15 @@ async def test_a_blurry_photo_is_asked_for_and_the_data_typed(db_pool: Pool, tmp
     typed = f"ruc={ISSUER_RUC} serie=F001 numero=82008 fecha={day} total=49.90"
     await _send(db_pool, cfg, profile, typed.replace(" ", "\n"))
 
-    assert (await _state(db_pool, invoice_id))[0] != "EXTRACT_FAILED"
+    assert (await _state(db_pool, invoice_id))[0] == ROUTING
+    async with db_pool.connection() as conn:
+        reading = await load_reading(conn, invoice_id)
+    assert reading is not None
+    assert [(reading.value(k), reading.fields[k].source) for k in ("serie", "numero")] == [
+        ("F001", "user"),
+        ("82008", "user"),
+    ]
+    assert reading.amount("total") == Decimal("49.90")
 
 
 async def test_estado_and_pendientes(db_pool: Pool, tmp_path: Path) -> None:
@@ -199,16 +215,20 @@ async def test_estado_and_pendientes(db_pool: Pool, tmp_path: Path) -> None:
 
 
 async def test_cancel_and_reprocess(db_pool: Pool, tmp_path: Path) -> None:
-    """live-run #9-#11: the picker, a late press, /reprocesar, a typo id."""
+    """live-run #9-#10: the picker, a late press, /reprocesar, a typo id."""
     cfg, profile = _config()
     [(_, none, _)] = await _send(db_pool, cfg, profile, "/cancelar")
     assert none == "No tienes comprobantes que pueda cancelar."
     invoice_id = await _read_blank(db_pool, cfg, profile, tmp_path)
 
+    [(_, refused, _)] = await _send(db_pool, cfg, profile, f"/reprocesar {invoice_id}")
+    assert "esperando una mejor foto" in refused
     async with db_pool.connection() as conn:
-        await set_state(conn, invoice_id, FAILED, rule_id="BR-E08")
+        await set_state(conn, invoice_id, FAILED, rule_id="BR-S03")
     [(_, again, _)] = await _send(db_pool, cfg, profile, f"/reprocesar {invoice_id}")
     assert again == f"Vuelvo a intentar el comprobante #{invoice_id}."
+    assert (await _state(db_pool, invoice_id))[0] == RECEIVED
+    assert await _newest_job(db_pool, invoice_id, EXTRACT_STEP)
     [(rule, _, _)] = await _send(db_pool, cfg, profile, "/reprocesar 999999999")
     assert rule == "BR-S07"
 
@@ -294,7 +314,8 @@ async def test_an_unclear_buyer_is_asked_about(db_pool: Pool, known: bool, rule:
     asked = (await _queued(db_pool, profile))[-1]
     assert asked[0] == rule
     titles = [title for title, _ in asked[2]]
-    assert titles[:2] == ["Sí", "Cambiar"] if known else titles[-1] == "Cancelar"
+    assert titles[-1] == "Cancelar"
+    assert titles[:2] == ["Sí", "Cambiar"] if known else len(titles) > 1
     [(_, waiting, _)] = await _send(db_pool, cfg, profile, "/pendientes")
     assert f"#{invoice_id} · " in waiting
 
