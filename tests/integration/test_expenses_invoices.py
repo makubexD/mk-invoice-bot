@@ -270,6 +270,25 @@ async def test_a_declined_invoice_is_never_filed_by_itself(search: _Search) -> N
     assert (await search.get(first)).invoice_state == "missing"
 
 
+async def test_another_number_is_still_filed_after_ninguno(search: _Search) -> None:
+    """R-G20, E-D088: "Ninguno" holds for the numbers that were shown, not for the expense."""
+    expense = await search.expense()
+    await search.capture(total="900.00")
+    await search.run_in()
+    async with search.world.pool.connection() as conn:
+        await invoices.decline(conn, expense, person=OWNER, now=NOW)
+        # F001-5 is no longer on offer, so F001-6 is the only candidate.
+        await conn.execute(
+            "DELETE FROM files WHERE invoice_id = (SELECT id FROM invoices WHERE numero = %s)", (f"{5:08}",)
+        )
+        await conn.execute("DELETE FROM invoices WHERE numero = %s", (f"{5:08}",))
+    await search.capture(6)
+
+    await search.run_in()
+
+    assert (await search.get(expense)).invoice_doc == "F001-6"
+
+
 async def test_an_expense_with_no_payment_is_asked(search: _Search) -> None:
     """R-G20: nothing to compare the total with."""
     await search.expense(amount=None)

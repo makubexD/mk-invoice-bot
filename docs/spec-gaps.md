@@ -104,11 +104,11 @@ E-D355, E-D363, E-D370 and E-D382.
 ## specs/erp/mvp4a (checked 2026-12-14)
 
 Covered: requirements `R-G1` to `R-G34` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
-by reading the code; decisions only where a finding touched them. No text mismatch beyond the unbuilt E4c ones.
+by reading the code; decisions only where a finding touched them. `R-G35` to `R-G40` were not checked.
 
 | Where | Gap |
 | ----- | --- |
-| R-G11 | No screen adds a guía or another expected document: `changes.expect_document` has no caller. |
+| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller. |
 | R-G5, E-D046 | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)? |
 | R-A27, E-D037 | A bank account off in `erp.yaml` and turned on with "Activar" gets no statement password, also after a restart: `erp_seams.with_bank` builds the unlocker once, from the file. Owner: read every account's password (changes E-D037), or rebuild it from the stored settings? |
 | R-G33 | The spec accepts any single calendar month; `bank/intake.py` also refuses a month that has not ended, with BA-007, whose text does not say so. |

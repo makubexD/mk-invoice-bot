@@ -122,12 +122,8 @@ async def _search(env: ExpensesEnv, task: TaskContext, expense: _Waiting, mail: 
     found = await _found(env, task, expense, mail)
     if not found:
         return
-    if len(found) == 1:
-        async with task.transaction() as conn:
-            # E-D088: what a person said is not the invoice is never filed without them.
-            declined = found[0].doc in await _logged_docs(conn, _DECLINED, expense.number)
-        if not declined and await file_candidate(env, task, expense.expense_id, found[0], only_if=_certain):
-            return
+    if len(found) == 1 and await file_candidate(env, task, expense.expense_id, found[0], only_if=_certain):
+        return
     await _ask(task, expense, found)
 
 
@@ -252,22 +248,28 @@ def next_page(env: ExpensesEnv, expense_id: int, offset: int, *, person: str) ->
 
 async def decline(conn: Conn, expense: Expense, *, person: str, now: datetime) -> None:
     """Record that none of the offered invoices is the expense's; their numbers are not offered again."""
-    docs = sorted(await _logged_docs(conn, _ASKED, expense.number))
+    await conn.execute(_LOCK_SQL, (expense.id,))  # a filing under way finishes first
+    cur = await conn.execute(
+        "SELECT detail->>'doc' FROM k_audit WHERE module = 'expenses' AND action = %s AND subject = %s",
+        (_OFFERED, f"expense:{expense.number}"),
+    )
+    docs = sorted({row[0] for row in await cur.fetchall()})  # the numbers a person was shown
     await audit_change(conn, now, person, _DECLINED, expense.number, {"docs": docs})
 
 
-async def _logged_docs(conn: Conn, action: str, number: str) -> set[str]:
-    """Return every invoice number the expense's audit rows of ``action`` hold."""
-    cur = await conn.execute(
-        "SELECT detail->'docs' FROM k_audit WHERE module = 'expenses' AND action = %s AND subject = %s",
-        (action, f"expense:{number}"),
-    )
-    return {doc for row in await cur.fetchall() for doc in row[0] or ()}
-
-
 async def _certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
-    """Whether nobody needs to look: not mailed, paid in full, and no other expense waiting (E-D093)."""
+    """Whether nobody needs to look: not mailed, paid in full, no other expense waiting, not declined.
+
+    E-D093, E-D088: what a person said is not the expense's invoice is never filed without them.
+    """
     if candidate.mailed or candidate.total is None or candidate.currency is None:
+        return False
+    declined = await conn.execute(
+        "SELECT 1 FROM k_audit a JOIN expenses_expenses e ON a.subject = 'expense:' || e.number "
+        "WHERE e.id = %s AND a.module = 'expenses' AND a.action = %s AND a.detail->'docs' ? %s",
+        (expense_id, _DECLINED, candidate.doc),
+    )
+    if await declined.fetchone() is not None:
         return False
     if await changes.paid(conn, expense_id) != {candidate.currency: candidate.total}:
         return False
@@ -408,7 +410,11 @@ async def _ask(task: TaskContext, expense: _Waiting, found: Sequence[Candidate])
     async with task.transaction() as conn:
         if await (await conn.execute(_LOCK_SQL, (expense.expense_id,))).fetchone() is None:
             return
-        asked = await _logged_docs(conn, _ASKED, expense.number)
+        cur = await conn.execute(
+            "SELECT detail->'docs' FROM k_audit WHERE module = 'expenses' AND action = %s AND subject = %s",
+            (_ASKED, f"expense:{expense.number}"),
+        )
+        asked = {doc for row in await cur.fetchall() for doc in row[0]}
         docs = [candidate.doc for candidate in found]
         if asked.issuperset(docs):
             return
