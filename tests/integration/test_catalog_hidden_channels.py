@@ -143,6 +143,8 @@ async def test_the_hidden_products_list_names_the_product(chat: CatalogChat, db_
 
     [hidden] = await chat.press("cat_hidden_products")
 
+    assert hidden.rule_id == "CA-198"
+    assert hidden.buttons[0].title == PRODUCT[:20]
     assert [b.id for b in hidden.buttons] == [f"cat_product_{product}", "cat_products"]
 
 
