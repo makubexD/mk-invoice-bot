@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 RULE_REVIEW = "BR-D19"
 #: The flow-data key [Enviar] sets, so the next delivery sends instead of posting again (D194).
 REVIEWED_KEY = "reviewed"
+#: The flow-data mark of a ``/revisar`` run: its mail is held even with nothing doubtful (R-7.17).
+REVIEW_ASKED_KEY = "review_asked"
 #: The flow-data key that holds the digest of the mail the owner was shown (D194).
 DIGEST_KEY = "review_digest"
 
