@@ -319,6 +319,38 @@ async def test_a_run_job_logs_its_ids_and_its_duration(
     assert finished.__dict__["duration_ms"] >= 0
 
 
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (RuntimeError("RUC 20000000001 total 49.90"), "raised RuntimeError"),
+        (StateMoved(1, "EXTRACTED", "CANCELLED"), "invoice_moved_on"),
+    ],
+)
+async def test_a_step_that_raises_logs_its_duration_and_no_error_text(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture, error: Exception, message: str
+) -> None:
+    """R-9.5, R-9.16: the line of a failed step carries its duration and not the error's text."""
+    invoice_id = await _reset(db_pool)
+    caplog.set_level(logging.INFO, logger="invoicebot.queue.worker")
+
+    async def handler(job: Job) -> None:
+        raise error
+
+    worker = Worker(db_pool, {"step_raises": handler}, on_dead=_ignore_dead)
+    task = asyncio.create_task(worker.run())
+    try:
+        job_id = await _enqueue(db_pool, invoice_id, "step_raises")
+        await _wait_for_log(caplog, message)
+    finally:
+        await _stop(task)
+
+    failed = next(record for record in caplog.records if message in record.getMessage())
+    fields = failed.__dict__
+    assert (fields["job_id"], fields["step"], fields["invoice_id"]) == (job_id, "step_raises", invoice_id)
+    assert fields["duration_ms"] >= 0
+    assert not any("20000000001" in str(record.__dict__) for record in caplog.records)
+
+
 async def test_a_job_that_lost_its_lease_is_not_logged_as_done(
     db_pool: Pool, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -339,4 +371,5 @@ async def test_a_job_that_lost_its_lease_is_not_logged_as_done(
 
     lost = next(record for record in caplog.records if "losing its lease" in record.getMessage())
     assert (lost.__dict__["job_id"], lost.__dict__["step"]) == (job_id, "step_lease")
+    assert lost.__dict__["duration_ms"] >= 0
     assert "job_done" not in [record.getMessage() for record in caplog.records]

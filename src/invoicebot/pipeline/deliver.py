@@ -35,6 +35,7 @@ import time
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
 
@@ -84,6 +85,7 @@ from invoicebot.pipeline.outgoing import (
     outbound,
     queue_admin_alert,
     queue_document,
+    queue_message,
     queue_outbound,
     safe_links,
 )
@@ -98,7 +100,14 @@ from invoicebot.pipeline.pending_auth import (
 from invoicebot.pipeline.pending_auth import (
     RULE_AUTH_ADMIN as RULE_AUTH_ADMIN,
 )
-from invoicebot.pipeline.questions import DOCS_ACTION, retry_button
+from invoicebot.pipeline.questions import (
+    CAP_ASKED_KEY,
+    CAP_TOTAL_KEY,
+    DOCS_ACTION,
+    RULE_CAP,
+    cap_question,
+    retry_button,
+)
 from invoicebot.pipeline.review import (
     DIGEST_KEY,
     REVIEW_ASKED_KEY,
@@ -140,7 +149,7 @@ from invoicebot.sinks.folders import comercio_for
 from invoicebot.sinks.mailer import Completion, MailMode, build_mail
 from invoicebot.sinks.onedrive import GraphError
 from invoicebot.sinks.onedrive_folder import file_folder
-from invoicebot.states import BATCHED, DELIVERING, DONE, MANUAL_REQUIRED, StateMoved
+from invoicebot.states import BATCHED, CONFIRMING, DELIVERING, DONE, MANUAL_REQUIRED, StateMoved
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
 from invoicebot.store.flow_b import (
@@ -303,6 +312,8 @@ def make_deliver_handler(context: DeliverContext) -> Handler:
             )
             return
         prepared = await _prepare_values(context, invoice)
+        if await _asked_cap(context, invoice, prepared):
+            return
         result = await _handled(
             context, invoice, _deliver(context, invoice, sinks, prepared), sinks.excel.kind
         )
@@ -321,6 +332,44 @@ def make_deliver_handler(context: DeliverContext) -> Handler:
         )
 
     return handle
+
+
+async def _asked_cap(context: DeliverContext, invoice: _Invoice, prepared: _Values) -> bool:
+    """Ask BR-D06 when the total to be filed is above the cap and not yet accepted (R-7.13).
+
+    Routing asks on the total read before the fetch; an XML may carry a higher one. The
+    invoice goes back to ``CONFIRMING`` before anything is claimed or sent. An invoice with
+    a claimed sequence number is already being filed and is never asked here, so this question
+    cannot cancel it after its folder exists.
+    """
+    if "seq" in invoice.flow_data:
+        return False
+    stored = invoice.flow_data.get("answers")
+    answers: Mapping[str, Any] = stored if isinstance(stored, dict) else {}
+    total = cast("Decimal | None", prepared.values["total"])
+    accepted = answers.get(CAP_TOTAL_KEY)
+    if accepted is None and answers.get("cap_ok"):
+        accepted = invoice.reading.amount("total")  # accepted before the total was stored
+    if accepted is not None and total == Decimal(accepted):
+        return False
+    question = cap_question(total, invoice.flow, invoice.job.invoice_id)
+    if question is None:
+        return False
+    text, buttons = question
+    async with context.pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice.job.invoice_id, CONFIRMING, rule_id=RULE_CAP, expected=DELIVERING)
+        await merge_flow_data(
+            conn, invoice.job.invoice_id, {"answers": {**answers, CAP_ASKED_KEY: str(total)}}
+        )
+        await queue_message(
+            conn,
+            Addressee(invoice.head.origin_channel, invoice.head.profile_id),
+            invoice_id=invoice.job.invoice_id,
+            rule_id=RULE_CAP,
+            text=text,
+            buttons=buttons,
+        )
+    return True
 
 
 def make_resend_handler(context: DeliverContext) -> Mapping[str, Handler]:
