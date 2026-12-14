@@ -4,7 +4,9 @@ One walk per chain of numbered steps, through both real webhooks; the edge steps
 """
 
 # ruff: noqa: F811  # pytest passes the imported ``bot`` fixture by its parameter name
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -95,7 +97,7 @@ async def _invite_to_areas(bot: _Bot, name: str) -> Payload:
 
 async def _invite_by_telegram(bot: _Bot, name: str, telegram_id: int) -> str:
     """Invite ``name`` with Recibos, redeem the link as ``telegram_id`` and return the person."""
-    areas = _one(await _invite_to_areas(bot, name) and [await _last(bot)], "AD-009")
+    areas = await _invite_to_areas(bot, name)
     chosen = (await _tap(bot, areas, "Recibos"))[-1]
     channel = _one(await _tap(bot, chosen, "Listo"), "AD-011")
     link = _one(await _tap(bot, channel, "Telegram"), "AD-012")
@@ -116,7 +118,7 @@ async def _card(bot: _Bot, name: str) -> Payload:
 
 
 async def test_the_owner_invites_a_person_who_joins_by_link(bot: _Bot) -> None:
-    """live-run #1 to #5 and #7: AD-001, AD-002, AD-008, AD-009, AD-011, AD-012, K-018, AD-017."""
+    """R-K19, R-K22, live-run #1 to #5 and #7: AD-001, AD-002, AD-008 to AD-012, K-018, AD-017."""
     menu = _one(await _say(bot, "/admin"), "AD-001")
     assert {"Personas", "Permisos", "Mensajes", "Módulos", "Salir"} <= set(_titles(menu))
     people = _one(await _tap(bot, menu, "Personas"), "AD-002")
@@ -142,7 +144,7 @@ async def test_the_owner_invites_a_person_who_joins_by_link(bot: _Bot) -> None:
 
 
 async def test_no_area_and_a_bad_number_save_nothing(bot: _Bot) -> None:
-    """live-run #4 to #6 (edge): AD-010 with no area; AD-013, then AD-014 for a number with no 51."""
+    """R-K19, live-run #4 to #6 (edge): AD-010 with no area; AD-013, then AD-014 for a number with no 51."""
     areas = await _invite_to_areas(bot, "Ana")
     again = await _tap(bot, areas, "Listo")
     assert "AD-010" in [r["rule_id"] for r in again]
@@ -157,7 +159,7 @@ async def test_no_area_and_a_bad_number_save_nothing(bot: _Bot) -> None:
 
 
 async def test_a_whatsapp_invite_with_no_number_gives_a_code(bot: _Bot) -> None:
-    """live-run #5: "No tengo el número" answers AD-095."""
+    """R-K19, live-run #5: "No tengo el número" answers AD-095."""
     areas = await _invite_to_areas(bot, "Ana")
     chosen = (await _tap(bot, areas, "Recibos"))[-1]
     channel = _one(await _tap(bot, chosen, "Listo"), "AD-011")
@@ -167,7 +169,7 @@ async def test_a_whatsapp_invite_with_no_number_gives_a_code(bot: _Bot) -> None:
 
 
 async def test_permissions_are_given_and_taken(bot: _Bot) -> None:
-    """live-run #8 and #9: AD-018, AD-003, AD-004, AD-005, AD-006."""
+    """R-K24, live-run #8 and #9: AD-018, AD-003, AD-004, AD-005, AD-006."""
     ana = await _invite_by_telegram(bot, "Ana", ANA)
     home = _one(await _menu(bot, "Permisos"), "AD-018")
     assert _titles(home) == ["Ver permisos", "Dejar a cargo", "Salir"]
@@ -184,7 +186,7 @@ async def test_permissions_are_given_and_taken(bot: _Bot) -> None:
 
 
 async def test_the_owners_areas_cannot_be_taken(bot: _Bot) -> None:
-    """live-run #10 (edge): any "Quitar" on the owner's own card answers AD-007."""
+    """R-K13, live-run #10 (edge): any "Quitar" on the owner's own card answers AD-007."""
     await _invite_by_telegram(bot, "Ana", ANA)
     home = _one(await _menu(bot, "Permisos"), "AD-018")
     who = _one(await _tap(bot, home, "Ver permisos"), "AD-003")
@@ -197,7 +199,7 @@ async def test_the_owners_areas_cannot_be_taken(bot: _Bot) -> None:
 
 
 async def test_a_person_without_admin_gets_k002(bot: _Bot) -> None:
-    """live-run #11 (edge): /admin and an old admin button from Ana answer K-002 and change nothing."""
+    """R-A1, live-run #11 (edge): /admin and an old admin button from Ana answer K-002 and change nothing."""
     ana = await _invite_by_telegram(bot, "Ana", ANA)
     card = await _card(bot, "Ana")
 
@@ -207,7 +209,7 @@ async def test_a_person_without_admin_gets_k002(bot: _Bot) -> None:
 
 
 async def test_work_is_left_to_a_cover_and_ended(bot: _Bot) -> None:
-    """live-run #12: AD-019, AD-020, AD-021, AD-022, AD-125, AD-025, AD-026, AD-027, AD-028, AD-029."""
+    """R-K23, live-run #12: AD-019 to AD-022, AD-125, AD-025 to AD-029."""
     ana = await _invite_by_telegram(bot, "Ana", ANA)
     luis = await _invite_by_telegram(bot, "Luis", LUIS)
     # Recibos is nobody's work to cover, so a person holding only that has none to leave (AD-024).
@@ -220,7 +222,8 @@ async def test_work_is_left_to_a_cover_and_ended(bot: _Bot) -> None:
     cover = _one(await _tap(bot, who, "Ana"), "AD-020")
     _one(await _tap(bot, cover, "Luis"), "AD-021")
     assert next(r["rule_id"] for r in await _say(bot, "mañana")) == "AD-022"
-    confirm = (await _say(bot, "31/12"))[-1]
+    ahead = (datetime.now(ZoneInfo("America/Lima")) + timedelta(days=7)).strftime("%d/%m")
+    confirm = _one(await _say(bot, ahead), "AD-023")
 
     done = await _tap(bot, confirm, "Confirmar")
 
@@ -234,7 +237,7 @@ async def test_work_is_left_to_a_cover_and_ended(bot: _Bot) -> None:
 
 
 async def test_a_guest_asks_to_join_and_is_approved(bot: _Bot) -> None:
-    """live-run #13 to #16: K-017, AD-140, AD-168, AD-169, AD-009, K-018, AD-017, AD-142."""
+    """R-K35, live-run #13 to #16: K-017, AD-140, AD-168, AD-169, AD-009, K-018, AD-017, AD-142."""
     await bot.telegram(GUEST)
     assert "Pedí permiso al administrador" in str(bot.answers()[-1])
     answered = len(bot.answers())
@@ -258,7 +261,7 @@ async def test_a_guest_asks_to_join_and_is_approved(bot: _Bot) -> None:
 
 
 async def test_a_rejected_guest_is_told_nothing(bot: _Bot) -> None:
-    """live-run #17: AD-141, and nothing to the guest."""
+    """R-K35, live-run #17: AD-141, and nothing to the guest."""
     await bot.telegram(OTHER_GUEST)
     notice = _one(await bot.queued(), "AD-140")
     answered = len(bot.answers())
@@ -270,7 +273,7 @@ async def test_a_rejected_guest_is_told_nothing(bot: _Bot) -> None:
 
 
 async def test_an_old_button_from_an_unknown_sender_files_no_request(bot: _Bot) -> None:
-    """live-run #18 (edge): K-020 and no request (R-K35)."""
+    """R-K35, live-run #18 (edge): K-020 and no request."""
     await bot.press("ad_done", OTHER_GUEST)
 
     assert "Ya no tienes acceso." in str(bot.sent[-2:])
@@ -278,7 +281,7 @@ async def test_an_old_button_from_an_unknown_sender_files_no_request(bot: _Bot) 
 
 
 async def test_a_person_is_removed(bot: _Bot) -> None:
-    """live-run #19 and #20: AD-171, AD-173, gone from the list, audited; not offered for the owner."""
+    """R-K13, R-K34, live-run #19 and #20: AD-171, AD-173, audited; not for the owner."""
     ana = await _invite_by_telegram(bot, "Ana", ANA)
     card = await _card(bot, "Ana")
     ask = _one(await _tap(bot, card, "Dar de baja"), "AD-171")
