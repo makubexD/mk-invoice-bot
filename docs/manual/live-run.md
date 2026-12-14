@@ -10,9 +10,15 @@ Order: admin first, then the modules in the order of turn-on.md.
 
 ## Manual steps
 
-The other steps of the walked sections are played by `tests/integration/test_live_run_*.py`. These need the real thing:
+The other steps of the walked sections are played by `tests/integration/test_live_run_*.py`. These need a real phone,
+sign-in, Drive or third party:
 
 - Catálogo, #19: the first load reads a real Drive folder (server command).
+- Embarques, #1: accept the quotation by replying to its real mail.
+- Embarques, #2 to #5: use your own second account as the forwarder.
+- Embarques, #8: "Enviar" mails the real forwarder.
+- Embarques, #10: issue the guide in SOL.
+- Embarques, #13: look at the real Drive, packing list Sheet and mail thread.
 
 ## /admin: personas, permisos, invitaciones, solicitudes
 
@@ -251,22 +257,22 @@ Precondition: `catalog`, `bank`, `expenses`, `sales` on and set up (turn-on step
 
 ## Embarques (exports): shipment, container data, forwarder, proforma amounts
 
-Precondition: `sales` on with a quotation that can be accepted (Ventas flow, ends "Aceptada"); `expenses` on; loading place and anexo code in Catálogo (no anexo: EM-009 warning, no guide); "Módulos" → "Embarques" → "Datos", "Encender" (owner); "Mensajes" EM-301 and EM-304 filled (else no packing PDF). Roles: owner/admin (confirms container, approves BL, "Anular embarque"); user with `embarques` (does every other step); the forwarder is a person added in the bot with only the guest area `Contenedor` ("Dar Contenedor", linked to one customer with "Quién confirma"): receives EM-003/004/005/007 and presses only their buttons, has no command (R-E5). Use your own second account as the forwarder.
+Precondition: `sales` on with a quotation that can be accepted (Ventas flow, ends "Aceptada"); `expenses` on; loading place and anexo code in Catálogo (no anexo: EM-009 warning, no guide); "Módulos" → "Embarques" → "Datos", "Encender" (owner); "Mensajes" EM-301 and EM-304 filled (else no packing PDF). Roles: owner/admin (confirms container, approves BL, "Anular embarque"); user with `embarques` (does every other step); the forwarder is a person added in the bot with only the guest area `Contenedor` ("Dar Contenedor", linked to one customer with "Quién confirma"): receives EM-003/004/005/007 and presses only their buttons, has no command (R-E5). Use your own second account as the forwarder. **[manual]**
 
-1. Admin: in Ventas accept a test quotation (`/ventas` → quotation → reply to its mail → "Aceptó, sin pago"). Within about 5 minutes the admin gets EM-002 "Cotización aceptada: {cases} cajas, {total}. ¿Confirmas el contenedor?" (R-E4).
+1. Admin: in Ventas accept a test quotation (`/ventas` → quotation → reply to its mail → "Aceptó, sin pago"; **[manual]** the real mail). Within about 5 minutes the admin gets EM-002 "Cotización aceptada: {cases} cajas, {total}. ¿Confirmas el contenedor?" (R-E4).
 2. Admin: press "Quién confirma" (EM-103); expect EM-006 "¿Quién confirma por {customer}?"; pick the forwarder account (only people with area Contenedor appear).
 3. Forwarder: expect EM-003 "Proforma v{version} aceptada: {cases} cajas, {total}. ¿Confirmas el contenedor?" with "Confirmar" / "Aún no". Press "Aún no": EM-005 "De acuerdo. Queda sin confirmar."; ask the admin to re-send via "Quién confirma", then press "Confirmar".
 4. Forwarder: expect EM-007 "Contenedor confirmado. Gracias." Admin: EM-008 "{person} confirmó el contenedor. Proforma v{version} congelada. ¿Dónde se carga?" with branch buttons and "Va al puerto"; press the branch (EM-009 warns if it has no anexo).
-5. Edge (R-E5): the forwarder types `/embarques`; expect the no-area answer (a guest area opens no command and no list); a typed answer or a file from the forwarder is refused too.
+5. Edge (R-E5): the forwarder types `/embarques`; expect K-006 "Aún no tienes áreas. Pide acceso al administrador." (a guest area opens no command and no list); a typed answer or a file from the forwarder is refused too.
 6. Embarques user: `/embarques`; expect EM-001 "Embarques abiertos:" with rows `<number> · <customer>` described by the next step (EM-501..509); open the row; card EM-011 `{customer} · booking {booking}` with steps (✓ → ·) and the line "Cobrado: {paid} de {total}" (EM-520), shown only to the admin unless Ajustes "Quién ve lo cobrado" (EM-525) is "Todo Embarques" (E-D419).
-7. Press "Datos de carga" (EM-119): EM-013 booking number (type `BKG123`), EM-014 `20/01`, EM-015 hour button or "Otra hora", EM-016 port, EM-035 press "40' HC" (R-E11).
-8. Expect EM-018 "Aviso de carga para {contact} ({supplier})" with the EM-201 text, "Ya avisé", "No avisar", and "Enviar" (mail as a new thread, R-E33; the forwarder address must be on the card).
-9. Press "Datos de unidad" (EM-120): EM-020; paste `Contenedor: ABCD1234567` / `Placa: ABC-123` lines (EM-021 "Falta: {field}." for gaps); expect EM-019 "Unidad asignada".
-10. Press "Hacer guía" (EM-125): answer seals (EM-022) and pallets (EM-023); expect EM-024 "Datos de la guía… Emítela en SOL y envíame el PDF."; "Cambiar peso" tests EM-036 (1 to 100000 kg); issue it in SOL by hand and press "Subir guía" or "Ya la hice en SOL", send the PDF; expect EM-025 "Guía {doc} guardada." or EM-026 "⚠ La guía dice {field} {found}; anotado: {expected}." with "Haré otra" / "Vale la guía" (R-E17).
-11. Optional rest (ticket, packing list, invoice, BL, "Zarpó", DAM): "Subir ticket" → EM-041; EM-045 packing list; "Subir factura" → EM-048/049 (invoice equals proforma v{n}); EM-053 reply for the agency with "Ya los envié"; "Subir BL" → EM-055 "Borrador del BL" with the button "Conforme" (EM-139; admin approves, EM-058); "Zarpó" EM-060; "Subir DAM" EM-069; admin/embarques "Cerrar operación" → EM-061 "Llegó la DAM regularizada. Operación cerrada." (cannot reopen).
-12. Proforma change (amounts): in the card press "Más" → "Cambiar proforma": EM-030 "La agencia ya tiene la proforma v{version}. Un cambio crea la v{next}." (or only after documents are sent) → "Crear v2" (EM-175); after the Ventas edit EM-031 "v2: {cases} cajas, {total} (antes {old_total})" and "Usar v2" (EM-129). Someone without Ventas rights gets EM-034 "Eso se hace en Ventas…".
-13. Check Drive: folder `<number>_<customer>` has `3_Carga`, `4_Documentos`, `5_Correos`; files named `<number>_<kind>[_<doc>].<ext>` (R-E9); the packing list Sheet and PDF; mail in the booking thread via "Más" → "Correos" (EM-542). Check /admin: "Permisos" → "Ver permisos" shows the forwarder with only "Contenedor".
-14. Clean up: "Más" → "Anular embarque" (admin; EM-012 "¿Anular este embarque? Los archivos se conservan."), then "Anular" the quotation in Ventas (EM-033 "Venta anulada en Ventas." on the card).
+7. Press "Datos de carga" (EM-119): EM-013 booking number (type `BKG123`), EM-035 (press "40' HC"), EM-014 `20/01`, EM-015 hour button or "Otra hora", EM-016 port (R-E11).
+8. Expect EM-018 "Aviso de carga para {contact} ({supplier})" with the EM-201 text, "Ya avisé", "No avisar", and "Enviar" (mail as a new thread, R-E33; the forwarder address must be on the card) **[manual]**.
+9. Press "Datos de unidad" (EM-120): EM-020; paste `Contenedor: ABCD1234567` / `Placa: ABC-123` lines; expect EM-019 "Unidad asignada", press "Correcto".
+10. Press "Hacer guía" (EM-125): the bot asks each missing fact one at a time (EM-021 "Falta: {field}.", "DAM" first), with the seals (EM-022) and the pallets (EM-023) among them; expect EM-024 "Datos de la guía… Emítela en SOL y envíame el PDF."; "Cambiar peso" tests EM-036 (1 to 100000 kg); issue it in SOL by hand **[manual]** and press "Subir guía" or "Ya la hice en SOL", send the PDF; expect EM-025 "Guía {doc} guardada." or EM-026 "⚠ La guía dice {field} {found}; anotado: {expected}." with "Haré otra" / "Vale la guía" (R-E17).
+11. Optional rest (ticket, packing list, invoice, BL, "Zarpó", DAM): "Subir ticket" → EM-041; EM-045 packing list; "Subir factura" → EM-047 (the invoice data), "Subir factura" again, send the XML → EM-048/049 (invoice equals proforma v{n}); EM-053 reply for the agency with "Ya los envié"; "Subir BL" → EM-055 "Borrador del BL" with the button "Conforme" (EM-139; admin approves, EM-058); "Zarpó" EM-060; "Subir DAM" EM-069; admin/embarques "Cerrar operación" → EM-061 "Llegó la DAM regularizada. Operación cerrada." (cannot reopen).
+12. Proforma change (amounts): in the card press "Más" → "Cambiar proforma": EM-030 "La agencia ya tiene la proforma v{version}. Un cambio crea la v{next}." (or only after documents are sent) → "Crear v2" (EM-175); after the Ventas edit (with its new PDF) press "Usar v2" (EM-129) on the card: EM-031 "v2: {cases} cajas, {total} (antes {old_total})", then "Usar" → EM-032. Someone without Ventas rights gets EM-034 "Eso se hace en Ventas…".
+13. Check Drive: folder `<number>_<customer>` has `3_Carga`, `4_Documentos`, `5_Correos`; files named `<number>_<kind>[_<doc>].<ext>` (R-E9); the packing list Sheet and PDF; mail in the booking thread via "Más" → "Correos" (EM-542; shown only once the booking has a mail, and not after closing, when the card has only "Archivos"). **[manual]** Check /admin: "Permisos" → "Ver permisos" shows the forwarder with only "Contenedor".
+14. Clean up, on a shipment that is not closed: in Ventas "Anular" the quotation ("Solo anular"); the shipment card then shows EM-033 "Venta anulada en Ventas." and "Anular embarque" (admin; EM-012 "¿Anular este embarque? Los archivos se conservan.").
 
 ## Captura (invoice photo on WhatsApp)
 
