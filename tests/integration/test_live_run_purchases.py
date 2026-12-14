@@ -1,6 +1,6 @@
 """docs/manual/live-run.md, "Compras": the script played end to end on both channels (E9).
 
-[manual]: looking at the throwaway inbox, Enviados and Drive, and the mailbox sign-in.
+[manual]: looking at the throwaway inbox, Enviados and Drive.
 """
 
 from __future__ import annotations
