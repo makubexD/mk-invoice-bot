@@ -4,7 +4,8 @@ The mailbox, Drive and the sheets are fakes. Sending the real mail of step 1 sta
 **[manual]**; here the watcher reads it from the fake mailbox.
 """
 
-from collections.abc import AsyncIterator, Sequence
+import re
+from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -64,6 +65,7 @@ async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
     yield
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
+        await clear_catalog(conn)
 
 
 class _Switches(_Control):
@@ -131,12 +133,25 @@ class _Company:
             verified=verified,
         )
         self.mail.files[sent.id] = files
+        told = len(await _sent(self.pool, OWNER))
         await arrive(chat)
+        assert len(await _sent(self.pool, OWNER)) == told  # R-I4: no instant message
 
-    def stored(self, folder: str) -> list[str]:
+    def drive(self) -> list[str]:
+        """Every file and empty folder under the month's "Compras - Pagos", read without creating any."""
         today = datetime.now(ZoneInfo("America/Lima"))
-        path = f"root/{today:%Y/%m}/Compras - Pagos/{folder}"
-        return sorted(self.folders.files_in(self.folders.mkdir(path)))
+        top = "root"
+        for name in (f"{today:%Y}", f"{today:%m}", "Compras - Pagos"):
+            [top] = [item.id for item in self.folders._items[top] if item.name == name]
+        return sorted(self._under(top, ""))
+
+    def _under(self, folder_id: str, path: str) -> Iterator[str]:
+        for item in self.folders._items[folder_id]:
+            name = f"{path}{item.name}"
+            if item.is_folder and self.folders._items[item.id]:
+                yield from self._under(item.id, f"{name}/")
+            else:
+                yield f"{name}/" if item.is_folder else name
 
     def concepts(self) -> list[str]:
         return [row[2] for _, row in sorted(self.sheet.grid[_BOOK].items()) if len(row) > 2 and row[2]]
@@ -194,13 +209,14 @@ async def _summary(pool: Pool, chat: CatalogChat) -> str:
 
 
 async def _arrive_and_pick(company: _Company, chat: CatalogChat) -> Replies:
-    """live-run #1 to #5 (R-I6, R-I7, R-I10, R-I12): BZ-010, 020, 030, 032."""
+    """R-I6, R-I7, R-I10, R-I12: live-run #1 to #5, BZ-010, 020, 030, 032."""
     # 1 and 2: the mail arrives; /correo lists it, the one from before the module was on not.
     await company.receive(chat, "Factura de julio", PDF, XML)
     listed = await chat.send("/correo")
     assert _rules(listed) == ["BZ-010"]
     assert "Correo sin atender (1):" in said(listed)
-    assert f'1. {VENDOR.replace("/", "∕")} · "Factura de julio" · ' in said(listed)
+    line = rf'1\. {re.escape(VENDOR)} · "Factura de julio" · \d\d/\d\d \d\d:\d\d'
+    assert re.search(line, said(listed))
     assert "Antes de encender" not in said(listed)
     assert _titles(listed) == ["1", "Ignorados"]
 
@@ -223,18 +239,22 @@ async def _arrive_and_pick(company: _Company, chat: CatalogChat) -> Replies:
 
 
 async def _file_the_invoice(company: _Company, chat: CatalogChat, asked: Replies) -> None:
-    """live-run #6 and #7 (R-I10, R-I12): BZ-045, 033; the folder, the book row and the list."""
+    """R-I10, R-I12: live-run #6 and #7, BZ-045, 033; the folder, the book row and the list."""
+    assert company.drive() == ["01_Grifo Sur -- FACTURA PENDIENTE/Comprobantes/Pago_01.jpg"]
     done = await chat.press(buttons(asked)["Es la factura"])
     assert _rules(done)[:2] == ["BZ-045", "BZ-033"]
     assert "factura archivada" in said(done)
-    stored = company.stored("01_Grifo Sur")
-    assert [name for name in stored if name.startswith("Factura_") and name.endswith(".pdf")]
+    assert company.drive() == [
+        "01_Grifo Sur/Comprobantes/Pago_01.jpg",
+        "01_Grifo Sur/F001-123.xml",
+        "01_Grifo Sur/Factura_F001-123.pdf",
+    ]
     assert company.concepts() == ["(01_Grifo Sur) -- F001-123"]
     assert _rules(await chat.send("/correo")) == ["BZ-011"]
 
 
 async def _seen(company: _Company, chat: CatalogChat) -> None:
-    """live-run #8 (R-I8): "Ya está visto" on another mail, and reopening it gives BZ-042."""
+    """R-I8: live-run #8, "Ya está visto" on another mail, and reopening it gives BZ-042."""
     await company.receive(chat, "Estado de cuenta", sender=BANK_NOTICE)
     listed = await chat.send("/correo")
     opened = buttons(listed)["1"]
@@ -247,7 +267,7 @@ async def _seen(company: _Company, chat: CatalogChat) -> None:
 
 
 async def _ignore_and_take_back(company: _Company, chat: CatalogChat) -> None:
-    """live-run #9 (R-I9): BZ-040, 041, 044, 043."""
+    """R-I9: live-run #9, BZ-040, 041, 044, 043."""
     await company.receive(chat, "Publicidad", sender=BANK_NOTICE)
     await company.receive(chat, "Más publicidad", sender=BANK_NOTICE)
     asked = await chat.press(buttons(await _open(chat))["Ignorar remitente"])
@@ -265,7 +285,7 @@ async def _ignore_and_take_back(company: _Company, chat: CatalogChat) -> None:
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_the_whole_script(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """live-run #1 to #10 (R-I1, R-I4, R-I13): every step in order, then "Módulos" and BZ-001."""
+    """R-I1, R-I4, R-I13: live-run #1 to #10, every step in order, then "Módulos" and BZ-001."""
     company = await _company(db_pool, tmp_path)
     chat = company.chat(channel)
     company.mail.add("old", subject="Antes de encender", sender=VENDOR)
@@ -290,7 +310,7 @@ async def test_the_whole_script(db_pool: Pool, tmp_path: Path, channel: Channel)
 
 
 async def test_the_list_pages_and_warns_about_an_unverified_sender(db_pool: Pool, tmp_path: Path) -> None:
-    """live-run #2 and #3 edges (R-I6, R-I7): BZ-011, BZ-010 with "Más", BZ-022."""
+    """R-I6, R-I7: live-run #2 and #3 edges, BZ-011, BZ-010 with "Más", BZ-022."""
     company = await _company(db_pool, tmp_path)
     chat = company.chat("telegram")
     await watching(chat)
@@ -311,7 +331,7 @@ async def test_the_list_pages_and_warns_about_an_unverified_sender(db_pool: Pool
 
 
 async def test_another_document_and_a_later_mail_of_the_thread(db_pool: Pool, tmp_path: Path) -> None:
-    """live-run #4 to #7 edges (R-I10 to R-I12, E-D647): Cancelar, a repeat, BZ-034, "A {number}", BZ-037."""
+    """R-I10 to R-I12, E-D647: live-run #4 to #7 edges, Cancelar, a repeat, BZ-034, "A {number}", BZ-037."""
     company = await _company(db_pool, tmp_path)
     chat = company.chat("telegram")
     await watching(chat)
@@ -321,7 +341,6 @@ async def test_another_document_and_a_later_mail_of_the_thread(db_pool: Pool, tm
     asked = await _pick(chat, await _open(chat))
     back = await chat.press(buttons(asked)["Cancelar"])
     assert _rules(back) == ["BZ-020"]
-    await chat.send("hola")
 
     asked = await _pick(chat, back)
     done = await chat.press(buttons(asked)["Es otro documento"])
@@ -329,14 +348,19 @@ async def test_another_document_and_a_later_mail_of_the_thread(db_pool: Pool, tm
     assert "BZ-034" in _rules(done)
     assert _rules(await chat.press(buttons(asked)["Es otro documento"])) == ["BZ-042"]
     assert company.concepts() == ["(01_Grifo Sur) -- FACTURA PENDIENTE"]
-    assert not [n for n in company.stored("01_Grifo Sur -- FACTURA PENDIENTE") if n.startswith("Factura_")]
+    assert company.drive() == [
+        f"01_Grifo Sur -- FACTURA PENDIENTE/{name}"
+        for name in ("Comprobantes/Pago_01.jpg", "F001-123.pdf", "F001-123.xml")
+    ]
 
     await company.receive(chat, "La factura", PDF, XML, thread="t1")
     card = await _open(chat)
     assert _titles(card)[0].startswith("A G-")
     assert _titles(card)[1] == "Vincular a un gasto"
     asked = await chat.press(buttons(card)[_titles(card)[0]])
-    await chat.press(buttons(asked)["Es la factura"])
+    done = await chat.press(buttons(asked)["Es la factura"])
+    assert _rules(done)[:2] == ["BZ-045", "BZ-033"]
+    assert company.concepts() == ["(01_Grifo Sur) -- F001-123"]
 
     await company.receive(chat, "Guía", GUIDE, thread="t1")
     card = await _open(chat)
@@ -349,7 +373,7 @@ async def test_another_document_and_a_later_mail_of_the_thread(db_pool: Pool, tm
 
 
 async def test_files_that_cannot_be_kept(db_pool: Pool, tmp_path: Path) -> None:
-    """live-run #6 edge (R-I10): BZ-036 when nothing can be saved, BZ-508 for what was left out."""
+    """R-I10: live-run #6 edge, BZ-036 when nothing can be saved, BZ-508 for what was left out."""
     company = await _company(db_pool, tmp_path)
     chat = company.chat("telegram")
     await watching(chat)
@@ -366,7 +390,7 @@ async def test_files_that_cannot_be_kept(db_pool: Pool, tmp_path: Path) -> None:
 
 
 async def test_without_gastos_or_without_the_module(db_pool: Pool, tmp_path: Path) -> None:
-    """live-run precondition edge (R-I1, R-I10): no "Vincular" without Gastos; no /correo without inbox."""
+    """R-I10: live-run precondition edge, no "Vincular" without Gastos; no /correo without inbox."""
     company = await _company(db_pool, tmp_path)
     chat = company.chat("telegram", expenses=False)
     await watching(chat)
@@ -374,4 +398,6 @@ async def test_without_gastos_or_without_the_module(db_pool: Pool, tmp_path: Pat
     assert _titles(await _open(chat)) == ["Ya está visto", "Ignorar remitente", "Volver"]
 
     off = company.chat("telegram", inbox=False)
-    assert "Factura" not in said(await off.send("/correo"))
+    reply = await off.send("/correo")
+    assert _rules(reply) == [None]  # capture's help, not an inbox screen
+    assert said(reply).startswith("Envíame la foto de un comprobante")
