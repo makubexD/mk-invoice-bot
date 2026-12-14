@@ -95,8 +95,11 @@ async def _read_mail(task: TaskContext, seams: Seams, mailbox: CompanyMail, row:
     found = await mailbox.attachments(row.message_id) if theirs or forwarder else ()
     for part, file in enumerate(found[:_MAX_FILES]):
         await _keep(task, seams, operation, (f"{row.message_id}:{part}", mail), file, theirs)
+    left_out = any(_extension(file) for file in found[_MAX_FILES:])
     async with task.transaction() as conn:
         await records.set_mail_kind(conn, row.message_id, "linked")
+        if left_out:
+            await _tell(task, conn, operation, "EM-100", sender=mail.sender, count=_MAX_FILES)
 
 
 async def _give_up(
@@ -105,8 +108,24 @@ async def _give_up(
     """Tell that the mail has to be opened in Gmail, and read it no more, in one transaction."""
     async with task.transaction() as conn:
         await records.set_mail_kind(conn, message_id, "linked")
-        for person in sorted(await task.holders(conn, ids.AREA)):
-            await task.notify(conn, person, text_id, record=operation.number, sender=sender)
+        await _tell(task, conn, operation, text_id, sender)
+
+
+async def _tell(
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    operation: records.Operation,
+    text_id: str,
+    sender: str,
+    count: int = 0,
+) -> None:
+    for person in sorted(await task.holders(conn, ids.AREA)):
+        await task.notify(conn, person, text_id, record=operation.number, sender=sender, count=count)
+
+
+def _extension(file: MediaFile) -> str | None:
+    """The extension a mail's file is saved with, or None for one too big or of another type."""
+    return None if len(file.data) > MAX_BYTES else kind_of(file.data)
 
 
 async def _keep(
@@ -119,7 +138,7 @@ async def _keep(
 ) -> None:
     """Save one file and tell of it, once; one too big or of another type is not saved."""
     message_part, mail = source
-    if len(file.data) > MAX_BYTES or (ext := kind_of(file.data)) is None:
+    if (ext := _extension(file)) is None:
         return
     async with task.transaction() as conn:
         if any(f.source_message_id == message_part for f in await records.files_of(conn, operation.id)):

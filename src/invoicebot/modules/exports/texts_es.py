@@ -109,6 +109,7 @@ EXPORTS = Catalog(
         "EM-086": "{text}",
         "EM-087": "El correo de {sender} es muy grande y no lo pude leer. Ábrelo en Gmail.",
         "EM-088": "No pude guardar todos los archivos de un correo del hilo. Ábrelo en Gmail.",
+        "EM-100": "El correo de {sender} trae más de {count} archivos. Abre los demás en Gmail.",
         "EM-089": (
             "Hay {count} preguntas sin verificar de {sender}. No preguntaré más por ese "
             "remitente: respóndelas y revisa Gmail."
