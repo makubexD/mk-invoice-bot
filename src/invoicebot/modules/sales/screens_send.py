@@ -1,7 +1,4 @@
-"""A priced draft's terms, its send card and "Editar" (R-Q28, R-Q29, R-Q32, R-Q34).
-
-There is no "Enviar" yet: sending needs the mail port.
-"""
+"""A priced draft's terms, its send card and "Editar" (R-Q28, R-Q29, R-Q32, R-Q34)."""
 
 from __future__ import annotations
 

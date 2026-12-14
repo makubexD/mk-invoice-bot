@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal
 
 from invoicebot.channels.base import Button, InboundMessage
@@ -12,6 +13,7 @@ from invoicebot.modules.purchases import money as purchase_money
 from invoicebot.modules.purchases import records, reminders, rights, thread_mail
 from invoicebot.modules.purchases.screens import (
     CLOSED_STATES,
+    OPEN_STATES,
     PRICEABLE_STATES,
     ROWS,
     SCREENS,
@@ -96,7 +98,9 @@ async def _show(ctx: ModuleContext, request: records.Request) -> None:
             text = "CP-169"
     back = purchase_money.returnable(paid, refunded)
     invoiced = await records.invoice_of(ctx.conn, request.id) is not None
-    buttons = _rows(ctx, request, owed, back, await _mail_rows(ctx, request), invoiced=invoiced)
+    priced = version is not None and bool(version.total_net)
+    fits = _Fits(owed, back, invoiced, request.state in OPEN_STATES and priced)
+    buttons = _rows(ctx, request, fits, await _mail_rows(ctx, request))
     await ctx.reply(text, buttons=buttons, record=f"{number} · {supplier}", **values)
 
 
@@ -110,14 +114,18 @@ async def _mail_rows(ctx: ModuleContext, request: records.Request) -> list[Butto
     return rows
 
 
+@dataclass(frozen=True)
+class _Fits:
+    """What the request's money and prices allow on its card."""
+
+    owed: Decimal
+    back: Decimal
+    invoiced: bool
+    orderable: bool
+
+
 def _rows(
-    ctx: ModuleContext,
-    request: records.Request,
-    owed: Decimal,
-    back: Decimal,
-    mail_rows: list[Button],
-    *,
-    invoiced: bool,
+    ctx: ModuleContext, request: records.Request, fits: _Fits, mail_rows: list[Button]
 ) -> tuple[Button, ...]:
     """What fits the state and the person's rights (R-Q74, R-Q77)."""
     rows = []
@@ -125,12 +133,14 @@ def _rows(
         rows.append(button("send", ctx.texts["CP-115"], request.id))
     if request.state in PRICEABLE_STATES:
         rows.append(button("price", ctx.texts["CP-120"], request.id))
+    if fits.orderable:
+        rows.append(button("toorder", ctx.texts["CP-128"], request.id))
     visible_pay = may_pay(ctx)
-    if owed and visible_pay:
+    if fits.owed and visible_pay:
         rows.append(button("pay", ctx.texts["CP-130"], request.id))
-    if back and visible_pay:
+    if fits.back and visible_pay:
         rows.append(button("refund", ctx.texts["CP-135"], request.id))
-    if invoiced and visible_pay:
+    if fits.invoiced and visible_pay:
         rows.append(button("creditnote", ctx.texts["CP-136"], request.id))
     rows += mail_rows
     if request.expense_id is not None and visible_pay:

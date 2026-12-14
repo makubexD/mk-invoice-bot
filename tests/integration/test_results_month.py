@@ -1,6 +1,6 @@
 """R-W17, R-W18: a month of results and what is open today."""
 
-from datetime import UTC, date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -15,6 +15,9 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 from integration.results_chat import Pool, _no_results, chat_for, rs001  # noqa: F401  autouse
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+#: The last evening of January in Lima; in UTC it is already February.
+MONTH_END = datetime(2027, 1, 31, 23, 30, tzinfo=timezone(timedelta(hours=-5)))
 
 
 def _button(replies: Replies, title: str) -> str:
@@ -73,11 +76,11 @@ async def test_an_empty_month_and_a_container_with_no_rate(db_pool: Pool, tmp_pa
     """R-W17: an empty month is zeros; a container with no rate is named and left out."""
     async with db_pool.connection() as conn:
         quote = await results_db.sale(conn, "RK-2026-014", "100", results_db.Terms(rate=None))
-        today = datetime.now(UTC).date()
-        await results_db.embarque(conn, quote, "RK-2026-014", today)
+        await results_db.embarque(conn, quote, "RK-2026-014", MONTH_END.date())
     chat = chat_for(db_pool, tmp_path, CHANNELS[0])
     await chat.send("/resultados")
 
+    chat.at(MONTH_END)
     current = await chat.press("res_month_0")
     empty = await chat.press("res_month_202001")
 
