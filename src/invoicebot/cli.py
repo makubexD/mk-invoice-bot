@@ -54,6 +54,7 @@ from invoicebot.auth.google_oauth import (
     SignInError,
     exchange_sign_in,
     google_secrets,
+    oauth_clients,
     save_refresh_token,
 )
 from invoicebot.auth.msal_cache import AuthRequired, TokenProvider
@@ -707,11 +708,10 @@ def _google_setup(
         parser.error("google settings must be configured to run google-setup (D128)")
     if settings.secrets_path is None or settings.age_identity_path is None:
         parser.error("SECRETS_PATH and AGE_IDENTITY_PATH must be set to create the sheet")
-    client_secret = google_secrets(SecretStore.load(settings.secrets_path, settings.age_identity_path)).get(
-        GOOGLE_CLIENT_SECRET
-    )
+    store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
+    clients = oauth_clients(store, cfg.google.client_id, cfg.google.web_client_id)
     try:
-        lines = asyncio.run(_create_google_setup(settings, cfg, args, target, client_secret, transport))
+        lines = asyncio.run(_create_google_setup(settings, cfg, args, target, clients, transport))
     except AuthRequired as required:
         sys.stderr.write(f"sign-in needed: run invoicebot auth-google --account {required.account}\n")
         return 1
@@ -1087,7 +1087,7 @@ async def _create_google_setup(
     cfg: Config,
     args: argparse.Namespace,
     target: _SetupTarget,
-    client_secret: str,
+    clients: OAuthClients,
     transport: httpx.AsyncBaseTransport | None,
 ) -> list[str]:
     """Create or check the flow's folder and sheet; return the lines to print (R-6.2, D129, D145).
@@ -1111,8 +1111,6 @@ async def _create_google_setup(
     lines: list[str] = []
     async with httpx.AsyncClient(transport=transport, timeout=google.timeout_s) as http:
         identity = load_identity(identity_path)
-
-        clients = OAuthClients(OAuthClient(google.client_id, client_secret))
 
         def tokens_for(account: str) -> GoogleTokens:
             token_path = google_token_path(settings.data_dir, account)

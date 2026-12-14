@@ -31,11 +31,9 @@ from psycopg import AsyncConnection
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.register_invoice import CaptureRegistrar
 from invoicebot.auth.google_oauth import (
-    GOOGLE_CLIENT_SECRET,
     GoogleTokens,
-    OAuthClient,
-    OAuthClients,
     google_secrets,
+    oauth_clients,
 )
 from invoicebot.auth.msal_cache import AuthRequired, TokenProvider
 from invoicebot.auth.providers import (
@@ -1297,7 +1295,8 @@ def _secret_problem(
     failed.update(
         {
             "secrets:sunat_validez": validation is not None and not validation.enabled,
-            "secrets:google": cfg.google is not None and not google_secrets(store).enabled,
+            "secrets:google": cfg.google is not None
+            and not google_secrets(store, web=cfg.google.web_client_id is not None).enabled,
             "secrets:github": cfg.gaps.github.enabled and not _github_secrets(store).enabled,
             "secrets:laptop": _laptop_flow(cfg) is not None and not _laptop_secrets(store).enabled,
             "secrets:sunat_sol": _sol_secrets_unusable(cfg, directory, store),
@@ -1335,16 +1334,10 @@ def _google_tokens(
     google = cfg.google
     if google is None:
         return {}
-    secrets = google_secrets(store)
-    if not secrets.enabled:
-        raise ValueError(
-            f"google config needs the missing secret(s) {', '.join(sorted(secrets.missing))} (R-9.9)"
-        )
+    clients = oauth_clients(store, google.client_id, google.web_client_id)
     if settings.age_identity_path is None:
         raise ValueError("google config needs AGE_IDENTITY_PATH to decrypt the refresh tokens (D128)")
-    client_secret = secrets.get(GOOGLE_CLIENT_SECRET)
     identity = load_identity(settings.age_identity_path)
-    clients = OAuthClients(OAuthClient(google.client_id, client_secret))
     return {
         account: GoogleTokens(
             http,

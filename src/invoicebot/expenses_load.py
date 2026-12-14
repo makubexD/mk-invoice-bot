@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from invoicebot.auth.google_oauth import GoogleTokens, OAuthClient, OAuthClients, google_secrets
+from invoicebot.auth.google_oauth import GoogleTokens, oauth_clients
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.auth.providers import google_token_path
 from invoicebot.config.models import Config
@@ -58,11 +58,12 @@ async def google_seams(
     google = cfg.google
     if google is None or settings.secrets_path is None or settings.age_identity_path is None:
         raise ValueError("expenses-book-load needs google settings and the age store")
-    secrets = google_secrets(SecretStore.load(settings.secrets_path, settings.age_identity_path))
+    store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
+    clients = oauth_clients(store, google.client_id, google.web_client_id)
     async with httpx.AsyncClient(transport=transport, timeout=google.timeout_s) as http:
         tokens = GoogleTokens(
             http,
-            OAuthClients(OAuthClient(google.client_id, secrets.get("google_client_secret"))),
+            clients,
             account,
             google_token_path(settings.data_dir, account),
             load_identity(settings.age_identity_path),

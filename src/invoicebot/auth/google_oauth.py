@@ -43,6 +43,8 @@ REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 GOOGLE_OAUTH_ADAPTER = "google_oauth"
 #: The age-store key that holds the OAuth client secret (D128).
 GOOGLE_CLIENT_SECRET = "google_client_secret"  # noqa: S105  # nosec B105  # the key's name, not a secret
+#: The secret of the Web client, which only the chat sign-in uses (E-D695).
+GOOGLE_WEB_CLIENT_SECRET = "google_web_client_secret"  # noqa: S105  # nosec B105  # the key's name
 
 #: A cached token is refreshed this long before it expires (R-4.3).
 EXPIRY_SKEW_S = 60
@@ -232,9 +234,30 @@ def _scopes_of(payload: object) -> frozenset[str] | None:
     return frozenset(granted.split()) if isinstance(granted, str) else None
 
 
-def google_secrets(store: SecretStore) -> Secrets:
-    """Return the age-store view the Google OAuth clients read their secret through (R-9.10)."""
-    return store.scoped(GOOGLE_OAUTH_ADAPTER, {GOOGLE_CLIENT_SECRET})
+def google_secrets(store: SecretStore, *, web: bool = False) -> Secrets:
+    """Return the age-store view the Google OAuth clients read their secrets through (R-9.10).
+
+    The Web client's secret is declared only when ``web``: the chat sign-in is configured.
+    """
+    names = {GOOGLE_CLIENT_SECRET, GOOGLE_WEB_CLIENT_SECRET} if web else {GOOGLE_CLIENT_SECRET}
+    return store.scoped(GOOGLE_OAUTH_ADAPTER, names)
+
+
+def oauth_clients(store: SecretStore, client_id: str, web_client_id: str | None) -> OAuthClients:
+    """Return the Desktop client and, when ``web_client_id`` is set, the Web one (R-6.5, E-D695).
+
+    Raises:
+        ValueError: a secret they need is missing; only its name is in the message (R-9.9).
+    """
+    secrets = google_secrets(store, web=web_client_id is not None)
+    if not secrets.enabled:
+        raise ValueError(
+            f"google config needs the missing secret(s) {', '.join(sorted(secrets.missing))} (R-9.9)"
+        )
+    desktop = OAuthClient(client_id, secrets.get(GOOGLE_CLIENT_SECRET))
+    if web_client_id is None:
+        return OAuthClients(desktop)
+    return OAuthClients(desktop, OAuthClient(web_client_id, secrets.get(GOOGLE_WEB_CLIENT_SECRET)))
 
 
 async def revoke(client: httpx.AsyncClient, token: str) -> None:
