@@ -49,4 +49,6 @@ async def test_memprofile_reports_two_invoices(
         await process.wait()
 
     assert process.returncode == 0, out.read_text() + err.read_text()
-    assert json.loads(out.read_text())["invoices"] == 2
+    report = json.loads(out.read_text())
+    assert report["invoices"] == 2
+    assert 0 < report["steady_mb"] <= report["peak_mb"]

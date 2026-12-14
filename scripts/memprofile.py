@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report the pipeline's peak memory and latency over synthetic invoices (R-9.1, R-9.2, D160).
+"""Report the pipeline's peak and steady memory and latency over synthetic invoices (R-9.1, R-9.2, D160).
 
 Usage: ``memprofile.py [--invoices N] [--timeout-s S]``. The script builds the real pipeline
 in-process: the WhatsApp webhook route over a real Postgres database, the real extract, route
@@ -14,8 +14,9 @@ webhook secret is a throwaway value generated in-process (``secrets.token_hex``)
 from the environment or the secret store.
 
 The script prints one JSON object with ``peak_mb`` (own max RSS plus the largest helper's),
-``ack_s_max``, ``summary_s_max`` and ``invoices``. It exits 1 when the peak exceeds 800 MB,
-an acknowledgement takes 5 s or more, a summary takes 60 s or more, or an invoice ends with
+``steady_mb`` (own RSS once every summary arrived and the helpers exited), ``ack_s_max``,
+``summary_s_max`` and ``invoices``. It exits 1 when the peak exceeds 800 MB, the steady state
+exceeds 350 MB, an acknowledgement takes 5 s or more, a summary takes 60 s or more, or an invoice ends with
 no summary. When ``GITHUB_STEP_SUMMARY`` is set it appends a Markdown table there.
 """
 
@@ -88,8 +89,10 @@ TOTAL = "49.90"
 APP_SECRET = secrets.token_hex(32)
 VERIFY_TOKEN = secrets.token_hex(16)
 SENDER_HASH_KEY = secrets.token_hex(32)
-#: Limits D160 enforces: 800 MB peak, 5 s per acknowledgement, 60 s per summary (R-9.1, R-9.2).
+#: Limits: 800 MB peak and 350 MB steady (R-9.1), 5 s per acknowledgement and 60 s per summary
+#: (R-9.2, D160).
 PEAK_LIMIT_MB = 800.0
+STEADY_LIMIT_MB = 350.0
 ACK_LIMIT_S = 5.0
 SUMMARY_LIMIT_S = 60.0
 DEFAULT_INVOICES = 10
@@ -127,6 +130,7 @@ class _Report:
     """One measurement run's results (D160)."""
 
     peak_mb: float
+    steady_mb: float
     ack_s_max: float
     summary_s_max: float
     invoices: int
@@ -137,6 +141,7 @@ class _Report:
         """Return whether every threshold and every summary held (R-9.1, R-9.2)."""
         return (
             self.peak_mb <= PEAK_LIMIT_MB
+            and self.steady_mb <= STEADY_LIMIT_MB
             and self.ack_s_max < ACK_LIMIT_S
             and self.summary_s_max < SUMMARY_LIMIT_S
             and self.missing == 0
@@ -160,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     """Return the parser for the memory and latency report (D160)."""
-    parser = argparse.ArgumentParser(description="Report the pipeline's peak memory and latency.")
+    parser = argparse.ArgumentParser(description="Report the pipeline's memory and latency.")
     parser.add_argument(
         "--invoices",
         type=int,
@@ -481,6 +486,7 @@ def _report(posts: list[_Post], found: dict[int, float]) -> _Report:
     """Collect the maxima and the missing count from the run (R-9.1, R-9.2)."""
     return _Report(
         peak_mb=_peak_mb(),
+        steady_mb=_steady_mb(),
         ack_s_max=max(post.ack_s for post in posts),
         summary_s_max=max(found.values(), default=0.0),
         invoices=len(posts),
@@ -495,16 +501,31 @@ def _peak_mb() -> float:
     parent's memory as this script's. A helper's figure is still ``ru_maxrss``, so it includes
     this script's size when it started the helper: the sum can overstate, never understate.
     """
-    status = Path("/proc/self/status").read_text(encoding="utf-8")
-    own = int(status.split("VmHWM:", 1)[1].split()[0])  # kB, like ru_maxrss
+    own = _status_kb("VmHWM")
     children = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     return round((own + children) / _KILOBYTES_PER_MEGABYTE, 1)
+
+
+def _steady_mb() -> float:
+    """Return own current RSS in megabytes (R-9.1).
+
+    Read after the queue drained. Every helper is a one-shot process that has exited by then,
+    so the script's own memory is all there is; it still holds the harness, so it overstates.
+    """
+    return round(_status_kb("VmRSS") / _KILOBYTES_PER_MEGABYTE, 1)
+
+
+def _status_kb(field: str) -> int:
+    """Return one memory field of ``/proc/self/status``, in kilobytes."""
+    status = Path("/proc/self/status").read_text(encoding="utf-8")
+    return int(status.split(f"{field}:", 1)[1].split()[0])
 
 
 def _print_report(report: _Report) -> None:
     """Print the one JSON object and, when GitHub asks, append the Markdown table (D160)."""
     payload = {
         "peak_mb": report.peak_mb,
+        "steady_mb": report.steady_mb,
         "ack_s_max": round(report.ack_s_max, 2),
         "summary_s_max": round(report.summary_s_max, 2),
         "invoices": report.invoices,
@@ -523,6 +544,7 @@ def _markdown(report: _Report) -> str:
         "\n| Metric | Value |\n"
         "| --- | --- |\n"
         f"| Peak memory (MB, limit {PEAK_LIMIT_MB:g}) | {report.peak_mb} |\n"
+        f"| Steady memory (MB, limit {STEADY_LIMIT_MB:g}) | {report.steady_mb} |\n"
         f"| Ack max (s, limit {ACK_LIMIT_S:g}) | {report.ack_s_max:.2f} |\n"
         f"| Summary max (s, limit {SUMMARY_LIMIT_S:g}) | {report.summary_s_max:.2f} |\n"
         f"| Invoices | {report.invoices} |\n"
