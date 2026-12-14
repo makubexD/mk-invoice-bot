@@ -223,7 +223,10 @@ def valid_until(version: records.Version, today: date) -> date:
 
 
 async def _match_products(files: Files, edit: proforma.HandEdit) -> proforma.HandEdit:
-    """Give each line without a product the one the catalog is sure of; the typed words stay (R-Q31)."""
+    """Give each line without a product the one the catalog is sure of; the typed words stay (R-Q31).
+
+    A line typed with another unit keeps no product: quantity and cost are per export unit (R-Q25).
+    """
     unknown = [line.text for line in edit.lines if line.product_id is None]
     if files.matching is None or not unknown:
         return edit
@@ -231,8 +234,10 @@ async def _match_products(files: Files, edit: proforma.HandEdit) -> proforma.Han
         matches = await catalog_api.match_names(conn, frozenset({ids.AREA}), unknown, files.matching)
     found = dict(zip(unknown, (one.product for one in matches), strict=True))
     lines = tuple(
-        replace(line, product_id=product.id, unit=line.unit or product.export_unit)
-        if line.product_id is None and (product := found[line.text]) is not None
+        replace(line, product_id=product.id, unit=product.export_unit)
+        if line.product_id is None
+        and (product := found[line.text]) is not None
+        and (line.unit is None or line.unit.casefold() == (product.export_unit or "").casefold())
         else line
         for line in edit.lines
     )

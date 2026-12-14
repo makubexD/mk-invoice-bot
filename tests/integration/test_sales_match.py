@@ -185,13 +185,18 @@ async def test_a_line_typed_into_the_file_finds_its_product(db_pool: Pool, tmp_p
         row = await (await conn.execute("SELECT file_id FROM sales_versions")).fetchone()
     assert row is not None
     written = sheet.named[row[0], proforma.LINES]
-    typed = [[Decimal(5), "saco", "quinua ejemplo", None], [Decimal(1), "caja", "algo nunca visto", None]]
-    sheet.named[row[0], proforma.LINES] = [written[0], *typed, *written[3:]]
+    typed = [
+        [Decimal(5), None, "quinua ejemplo", None],
+        [Decimal(3), "saco", "gaseosa ejemplo 500ml", None],
+        [Decimal(1), "caja", "algo nunca visto", None],
+    ]
+    sheet.named[row[0], proforma.LINES] = [written[0], *typed, *written[4:]]
 
     await chat.send("7 gaseosa ejemplo 500 ml")
 
     assert await _lines(db_pool) == [
         ("Gaseosa Ejemplo 500 ml", "200", True),
         ("quinua ejemplo", "5", True),
+        ("gaseosa ejemplo 500ml", "3", False),
         ("algo nunca visto", "1", False),
     ]
