@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from decimal import Decimal
 from types import MappingProxyType
 from typing import Any
 
@@ -387,8 +388,16 @@ def _unchanged(reading: Reading | None, fields: Mapping[str, str]) -> bool:
     if reading is None:
         return False
     return all(
-        name in reading.fields and reading.fields[name].value == value for name, value in fields.items()
+        name in reading.fields and _same_value(name, reading.fields[name].value, value)
+        for name, value in fields.items()
     )
+
+
+def _same_value(name: str, stored: str, typed: str) -> bool:
+    """Compare two field values, amounts as numbers so ``45.5`` is ``45.50`` (BR-E09)."""
+    if name == "total":
+        return Decimal(stored) == Decimal(typed)
+    return stored == typed
 
 
 async def _drop_stale_answers(

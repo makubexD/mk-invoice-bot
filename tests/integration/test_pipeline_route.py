@@ -1768,3 +1768,29 @@ async def test_typed_owner_dni_routes_to_the_dni_flow(
 
     async with db_pool.connection() as conn:
         assert await _invoice(conn, invoice_id) == ("VALIDATING", "BR-R10", "personal_dni")
+
+
+async def test_the_same_total_typed_with_fewer_decimals_confirms_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-E09: 45.5 typed on a stored 45.50 is the stored value, so nothing re-routes."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool), total="45.50")
+    invoice_id = await _routing_invoice(db_pool, profile_id, reading)
+    await _run(db_pool, cfg, invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "FETCHING_DOCS")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _text_message(profile_id, "total=45.5"),
+            max_queued_per_sender=5,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice(conn, invoice_id))[0] == "FETCHING_DOCS"
+        assert len(await _texts(conn, profile_id, "BR-E09_ok")) == 1
