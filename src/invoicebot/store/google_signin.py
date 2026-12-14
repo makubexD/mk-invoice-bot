@@ -1,4 +1,4 @@
-"""The chat's pending Google sign-ins: one row per link, redeemed once (R-K42, E-D694).
+"""The chat's pending Google sign-ins: one row per link, redeemed once (R-K42, E-D696).
 
 The state travels in the link and comes back on the public callback; only its hash is stored. Times
 come from the database clock. Nothing here commits: the caller owns the transaction.

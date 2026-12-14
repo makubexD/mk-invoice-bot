@@ -544,3 +544,19 @@ def test_header_mapping_credentials_are_redacted(log_stream: io.StringIO) -> Non
     }
     assert "runtime-token-value" not in output
     assert "runtime-cookie" not in output
+
+
+def test_the_access_log_drops_the_google_callbacks_query(log_stream: io.StringIO) -> None:
+    """R-9.16, R-K42: uvicorn's access line would carry the code and the state."""
+    configure_logging(stream=log_stream)
+
+    logging.getLogger("uvicorn.access").info(
+        '%s - "%s %s HTTP/%s" %d',
+        "127.0.0.1:1",
+        "GET",
+        "/google/callback?state=abc&code=synthetic-code",
+        "1.1",
+        200,
+    )
+
+    assert _records(log_stream)[-1]["event"] == '127.0.0.1:1 - "GET /google/callback?*** HTTP/1.1" 200'

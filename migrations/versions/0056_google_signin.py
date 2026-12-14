@@ -1,4 +1,4 @@
-"""The Google sign-ins asked from the chat, waiting for their callback (R-K42, E-D694).
+"""The Google sign-ins asked from the chat, waiting for their callback (R-K42, E-D696).
 
 Expand only: one new table the previous release never reads. Only the state's SHA-256 is stored, so a
 read of the table cannot replay a link.

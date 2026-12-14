@@ -470,6 +470,22 @@ ADMIN_CATALOG = Catalog(
         "Código del libro: {sheet}\nContraseña: {password}",
         "AD-644": "No guardé la cuenta: choca con otra. Dos cuentas activas de la misma moneda no "
         "comparten los 4 dígitos ni el código del libro, y el del efectivo tampoco se repite.",
+        "AD-800": "Cuentas de Google\n{accounts}",
+        "AD-801": "Abre este enlace con la cuenta {mailbox} y acepta los permisos. Vale 10 minutos y "
+        "sirve una sola vez.",
+        "AD-802": "Listo: {google} ({mailbox}) quedó conectada. Facturas que retomo: {count}.",
+        "AD-803": "El enlace de {google} venció.",
+        "AD-804": "No diste el permiso a {google}.",
+        "AD-805": "Entraste con otra cuenta; {google} es {mailbox}.",
+        "AD-806": "Google no entregó el permiso a {google}.",
+        "AD-807": "No pude terminar la conexión de {google}. Intenta otra vez.",
+        "AD-808": "Conectar {google}",
+        "AD-809": "Abrir Google",
+        "AD-810": "{google} ({mailbox}): conectada, permisos al día",
+        "AD-811": "{google} ({mailbox}): falta un permiso",
+        "AD-812": "{google} ({mailbox}): sin conectar o vencida",
+        "AD-813": "Google",
+        "AD-814": "El ingreso a Google desde el chat no está configurado en el servidor.",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -565,6 +581,7 @@ ADMIN_CATALOG = Catalog(
         "AD-510": VALUE_WORD,
         "AD-511": VALUE_WORD,
         "AD-512": VALUE_WORD,
+        **dict.fromkeys(("AD-808", "AD-809", "AD-813"), LABEL),
         MENU_TITLE: MENU_DESCRIPTION,
     },
     samples={
@@ -643,5 +660,8 @@ ADMIN_CATALOG = Catalog(
         "month": ("el primer mes", "2026-01"),
         "sheet": ("el código del libro", "BCA"),
         "password": ("el nombre de la contraseña", "bank_a"),
+        "accounts": ("las cuentas y su estado", "owner (owner@example.com): falta un permiso"),
+        "google": ("el nombre de la cuenta de Google", "owner"),
+        "mailbox": ("el correo de la cuenta", "owner@example.com"),
     },
 )

@@ -59,6 +59,10 @@ MIN_SECRET_LENGTH = 6
 #: ``https://api.telegram.org/bot<digits>:<token>/...`` (R-9.16).
 BOT_TOKEN_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
 
+#: The chat sign-in's callback as the access log writes it: its query holds the code and the state
+#: (R-K42, R-9.16).
+GOOGLE_CALLBACK_RE = re.compile(r"(/google/callback)\?[^\s\"]*")
+
 #: Loggers that must feed the root handler instead of writing on their own.
 PROPAGATING_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "httpx", "httpcore")
 
@@ -130,6 +134,7 @@ def _redact(text: str, secret_re: re.Pattern[str] | None) -> str:
     # The token goes first: a token that is also a configured secret must still
     # read "bot***" rather than being swallowed whole as "***".
     text = BOT_TOKEN_RE.sub(REDACTED_BOT, text)
+    text = GOOGLE_CALLBACK_RE.sub(r"\1?***", text)
     if secret_re is not None:
         text = secret_re.sub(REDACTED, text)
     return text

@@ -68,6 +68,8 @@ Out of scope. Each item moves to the first MVP that calls it, because the repo f
 | R-K39 | The person's card (AD-004) shows their channels on a line (AD-709): Telegram and WhatsApp, only WhatsApp, only Telegram. Its buttons offer, per channel, the action that adds the missing one or removes the code-linked one (R-K29, R-K36, R-K37). The row count stays within 10 (R-K16).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | R-K40 | The reply that adds a person by WhatsApp number (AD-016) carries "Vincular Telegram" when R-K36 applies, so the second channel is one tap away.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | R-K41 | A person with a module's area also has a how-to card for their role, answered from texts the admin can change: `/guia_admin` (Admin, K-021), `/guia_compras` (Compras, with Catálogo, K-022), `/guia_embarques` (Embarques, K-023), `/guia_recibos` (Recibos, K-027), `/guia_gastos` (Gastos, K-028) and `/guia_ventas` (Ventas, K-029). Banco, Correo and Resultados have no card of their own: they are answered only to the owner and the admins, whose card is `/guia_admin`, and Banco has no command to host one. The menu lines are K-030 to K-032. Each is a Menú command of its module, so it is on only while that module is, and a person without the area is refused as for any command. A test fails when a command a card names is no longer one, or a quoted name is no longer a text of the modules the card describes.       |
+| R-K42 | Google accounts are signed in from the chat. "Ajustes → Google" lists each account of `google.accounts` with its state and, unless it is connected with every permission it needs, offers "Conectar". That sends a link that works once, for 10 minutes of the database clock, to Google's consent page with PKCE. `GET /google/callback` is the only public address added: it reads `state`, `code` and `error` (2 KB each), swaps the code with the Web client, refuses any mailbox but the account's (R-6.5, D138), keeps the refresh token encrypted, resumes the invoices waiting for it (BR-D01) and tells whoever asked. Its page and its logs hold no code, state, token or text of Google's. The feature is off without `google.web_client_id` and `google.signin_redirect_url`; `auth-google` on the server stays. |
+| R-K44 | An account lacks a permission when Google's last token answer lists fewer scopes than the running modules need of it; nothing is stored for it. The alert for a refused token offers the same "Conectar" button. |
 
 R-K9 (the question for a file during focus) is reserved for the first module that accepts files.
 
@@ -214,6 +216,26 @@ E1b button and row titles: "Invitar", "Telegram", "WhatsApp", "{área}" or "✓ 
 Button and row titles: "Personas", "Permisos", "Salir", "Más", "Dar {área}", "Quitar {área}", and the person's
 name cut to 20 characters.
 
+### Google sign-in from the chat (R-K42)
+
+| Id | Text |
+| -- | ---- |
+| AD-800 | Cuentas de Google\n{accounts} |
+| AD-801 | Abre este enlace con la cuenta {mailbox} y acepta los permisos. Vale 10 minutos y sirve una sola vez. |
+| AD-802 | Listo: {google} ({mailbox}) quedó conectada. Facturas que retomo: {count}. |
+| AD-803 | El enlace de {google} venció. |
+| AD-804 | No diste el permiso a {google}. |
+| AD-805 | Entraste con otra cuenta; {google} es {mailbox}. |
+| AD-806 | Google no entregó el permiso a {google}. |
+| AD-807 | No pude terminar la conexión de {google}. Intenta otra vez. |
+| AD-808 | Conectar {google} |
+| AD-809 | Abrir Google |
+| AD-810 | {google} ({mailbox}): conectada, permisos al día |
+| AD-811 | {google} ({mailbox}): falta un permiso |
+| AD-812 | {google} ({mailbox}): sin conectar o vencida |
+| AD-813 | Google |
+| AD-814 | El ingreso a Google desde el chat no está configurado en el servidor. |
+
 ## 5. Decisions
 
 | Id     | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -251,3 +273,5 @@ name cut to 20 characters.
 | E-D685 | The AD-016 button is a shortcut to the same code as the person's "Permisos" button; it needs no new rule beyond R-K36.                                                                                                                                                                                                                                                                                                                                                                                  |
 | E-D686 | Admin parity audit: the admin module has no per-channel branch, so the only gaps were the card and the missing Telegram link. Each new flow has a test on Telegram and WhatsApp payloads (R-K16), card payloads included.                                                                                                                                                                                                                                                                               |
 | E-D687 | A Telegram already held answers AD-705 and keeps the code: it is not a wrong guess, so it does not count toward R-K28.                                                                                                                                                                                                                                                                                                                                                                                  |
+| E-D695 | A refresh token works only with the client that issued it. One the chat's Web client issued is stored as `web:<token>` in the same encrypted file; a plain one is the Desktop client's, so `auth-google`, older files and a rollback keep working. A `web:` token with no Web client configured needs a new sign-in. |
+| E-D696 | A pending sign-in is a `google_signin` row: the state as a hash, the account, its scopes, the PKCE verifier, who asked and the expiry. It is used up by the first callback that names it, and rows older than a day are deleted. |

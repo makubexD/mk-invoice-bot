@@ -49,7 +49,7 @@ stays as the fallback and is not touched.
 ## Handoff 2026-12-14 (steps 1 and 2 done, steps 3 to 7 left)
 
 - Branch `erp/chat-signin-build-1214`, all pushed. No deploy (the watcher's assignment overrides the brief).
-- Ids: R-K42 (requests), R-K44 (granted scopes, cited in one test), E-D694 (table), E-D695 (`web:` token). Main ends at
+- Ids: R-K42 (requests), R-K44 (granted scopes, cited in one test), E-D696 (table), E-D695 (`web:` token). Main ends at
   R-K41 and E-D693: Step 7 writes these in `specs/erp/mvp0/spec.md`. AD-800 to AD-808 are unused. Migration is 0056.
 - Built: `store/google_signin.py` (`create`/`redeem`/`purge`, purged by housekeeping), `auth/google_oauth.py`
   (`exchange_sign_in`, `SignIn`, `OAuthClient(s)`, `SignInError`/`WrongAccount`/`NoGrant`,

@@ -1,4 +1,4 @@
-"""The pending Google sign-ins (R-K42, E-D694)."""
+"""The pending Google sign-ins (R-K42, E-D696)."""
 
 from typing import Any
 
@@ -42,7 +42,7 @@ async def test_an_unknown_state_is_nothing(db_pool: Pool) -> None:
 
 
 async def test_the_state_itself_is_not_stored(db_pool: Pool) -> None:
-    """E-D694: the table holds the hash, never the state."""
+    """E-D696: the table holds the hash, never the state."""
     async with db_pool.connection() as conn:
         state = await google_signin.create(conn, REQUEST)
         cur = await conn.execute("SELECT google_signin::text FROM google_signin")

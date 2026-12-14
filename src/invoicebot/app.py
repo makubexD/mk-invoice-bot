@@ -24,10 +24,11 @@ import httpx
 import psycopg
 import pyrage  # type: ignore[import-untyped]  # pyrage ships no type information
 import yaml
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.responses import JSONResponse
 from psycopg import AsyncConnection
 
+from invoicebot.api.google_callback import google_callback_router
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.register_invoice import CaptureRegistrar
 from invoicebot.auth.google_oauth import (
@@ -100,6 +101,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import ChannelMedia, MediaSlot
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.google_say import sign_in_say
 from invoicebot.kernel.held import CHECKED_ON_RELEASE
 from invoicebot.kernel.module_control import SignInNeeded, SunatFacts, Tx
 from invoicebot.kernel.module_health import build_modules
@@ -119,6 +121,7 @@ from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
 from invoicebot.ops.backup import BackupError, BackupJob, BackupReason, pg_environment, run_backup
 from invoicebot.ops.daily import DailyTask, daily_forever, failure_alert
+from invoicebot.ops.google_signin import ChatSignIn, finish
 from invoicebot.ops.google_watch import watch_google_tokens
 from invoicebot.ops.housekeeping import housekeep
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
@@ -523,7 +526,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         # Fail fast: a host without the namespaces rolls back instead of running bare helpers (D147).
         await check_sandbox(prefixes, SANDBOX_CHECK_TIMEOUT_S)
         # Mounted only once every fail-closed check passed: a stored message needs workers.
-        _mount_routers(app, wirings)
+        _mount_routers(app, wirings, _google_callbacks(settings, cfg, store, erp, (pool, http)))
         # One token source per Google account for the whole process: two instances on the
         # same token file would race on a refresh (D135).
         google_tokens = _google_tokens(settings, cfg, http, store, _erp_google_accounts(settings, choices))
@@ -788,10 +791,36 @@ def _erp_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> Module
     return with_issuer(with_company_mail(with_sales(banked, seams), seams), seams, store.names("sunat_"))
 
 
-def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:
-    for wiring in wirings:
-        if wiring.router is not None:
-            app.include_router(wiring.router)
+def _mount_routers(app: FastAPI, wirings: list[ChannelWiring], others: list[APIRouter]) -> None:
+    for router in [*(wiring.router for wiring in wirings), *others]:
+        if router is not None:
+            app.include_router(router)
+
+
+def _google_callbacks(
+    settings: Settings,
+    cfg: Config,
+    store: SecretStore,
+    erp: ErpWiring | None,
+    io: tuple[Pool, httpx.AsyncClient],
+) -> list[APIRouter]:
+    """The chat sign-in's callback, only with a Web client and an admin chat to ask from (R-K42)."""
+    google = cfg.google
+    if erp is None or google is None or google.signin_redirect_url is None:
+        return []
+    web = oauth_clients(store, google.client_id, google.web_client_id).web
+    if web is None or settings.age_identity_path is None:
+        return []
+    deps = ChatSignIn(
+        *io,
+        web,
+        google.accounts,
+        google.signin_redirect_url,
+        settings.data_dir,
+        load_identity(settings.age_identity_path),
+        sign_in_say(erp.services),
+    )
+    return [google_callback_router(partial(finish, deps))]
 
 
 def _optional_tasks(
