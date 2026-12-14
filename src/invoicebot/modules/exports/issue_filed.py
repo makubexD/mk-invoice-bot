@@ -90,7 +90,7 @@ async def file_one(task: TaskContext, seams: Seams) -> bool:
                     word,
                     ext,
                     mime,
-                    doc_of(issue),
+                    None if test else doc_of(issue),  # R-E47: a test file's name ends in the mark
                 )
                 saved[ext] = await drive.save(seams.folders, seams.operations_folder_id, filing, bytes(data))
         except StorageUnavailable as err:

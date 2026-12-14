@@ -176,7 +176,7 @@ async def _read(seams: Seams, media: MediaFile) -> FileText:
 
 def _number(kind: str, read: FileText) -> str | None:
     """The document number ``read`` states, for the kinds whose file name carries it (R-E9)."""
-    if kind == "invoice":
+    if kind in ("invoice", "credit_note"):
         return invoice.number_read(read)
     return checks.guide_number(read.text) if kind == "guide" else None
 
