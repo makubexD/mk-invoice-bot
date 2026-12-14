@@ -81,15 +81,12 @@ Covered: requirements `R-E1` to `R-E48`, the settings and tables of sections 3 a
 decisions `E-D400` to `E-D610`, against `src/invoicebot/modules/exports/`, `migrations/` and `tests/`, by reading the
 code. E6d's real issuer is not built (it waits for an issuing `mk-sunat-api`), so it is not listed below.
 
-| Id             | Gap                                                                                                                                                                                                                  |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-E9           | Saved files are named `<number>_<kind>`; the `_<document>` part is never added (`kernel/sale_folder.py`): the number is read only after the save. Needs a rename after reading, or the spec drops it.                |
-| R-E26, R-E28   | EM-059 and EM-054 go to the owner only (`reminders.py`), not to every configured admin as R-E4 asks for the confirmation. Owner call.                                                                                |
-| R-E32          | EM-147 ("Ya lo envié" on EM-207, EM-202 and EM-032) is in neither the catalog nor the code; other mails use EM-137, EM-143 or EM-170. Add the button, or drop the id from the spec.                                  |
-| R-E41, R-E45   | An attempt marked unclear (duplicate) and then given up with "La haré en SOL" ends with EM-094 but keeps blocking "Emitir" for that kind for good, with no EM-555. It errs on the safe side; the spec should say so. |
-| EM-160, EM-076 | EM-160 "Confirmar y unir" is not used (EM-071's buttons are quotation numbers); EM-076 carries a `{link}` line the spec table lacks (R-E35 asks for the link). Spec drift only.                                      |
-| E-D610         | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                                               |
-| R-E1           | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them.                    |
+| Id           | Gap                                                                                                                                                                                                                  |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-E26, R-E28 | EM-059 and EM-054 go to the owner only (`reminders.py`), not to every configured admin as R-E4 asks for the confirmation. Owner call.                                                                                |
+| R-E41, R-E45 | An attempt marked unclear (duplicate) and then given up with "La haré en SOL" ends with EM-094 but keeps blocking "Emitir" for that kind for good, with no EM-555. It errs on the safe side; the spec should say so. |
+| E-D610       | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                                               |
+| R-E1         | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them.                    |
 
 Fixed in the same change: new seals undo the BL approval and remake the list from every path (E-D470); a new version
 keeps an accepted invoice only when its total is the same (E-D469); unit facts are read from an HTML table (R-E34); a

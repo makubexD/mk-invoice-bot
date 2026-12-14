@@ -140,6 +140,9 @@ async def test_a_guide_that_matches_is_done(db_pool: Pool, tmp_path: Path) -> No
     noted = await _unit(db_pool, operation_id)
     assert noted.guide_done_at is not None
     assert noted.guide_doc == "EG07-00000012"
+    async with db_pool.connection() as conn:
+        [filed] = await records.files_of(conn, operation_id)
+    assert filed.name.endswith("_Guía_EG07-00000012.pdf"), filed.name
 
 
 async def test_a_photo_with_no_text_is_filed_and_its_number_asked(db_pool: Pool, tmp_path: Path) -> None:

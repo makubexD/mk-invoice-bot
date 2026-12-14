@@ -310,8 +310,18 @@ async def _filed_in_drive(folders: FakeFolders) -> None:
     ]
     inside = {item.name: item.id for item in await folders.children(operation.id)}
     assert {"3_Carga", "4_Documentos", "5_Correos"} <= set(inside)
-    documents = ("packing_list.pdf", "packing_list_datos", "Factura.xml", "BL_borrador.pdf", "DAM.pdf")
-    for subfolder, kinds in (("3_Carga", ("Ticket.pdf", "Guía.pdf")), ("4_Documentos", documents)):
+    # A document whose number was read ends in it (R-E9).
+    expected = {
+        "3_Carga": ("Ticket.pdf", "Guía_EG07-00000012.pdf"),
+        "4_Documentos": (
+            "packing_list.pdf",
+            "packing_list_datos",
+            "Factura_E001-12.xml",
+            "BL_borrador.pdf",
+            "DAM.pdf",
+        ),
+    }
+    for subfolder, kinds in expected.items():
         names = {item.name for item in await folders.children(inside[subfolder])}
         assert {f"COT-2027-001_{kind}" for kind in kinds} <= names, subfolder
 
