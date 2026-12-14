@@ -30,7 +30,7 @@ from invoicebot.extract.fields import Reading
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import invalid_question
 from invoicebot.pipeline.steps import FETCH_PROGRESS_STEP, FETCH_STEP, SUNAT_RECHECK_STEP
-from invoicebot.pipeline.summary_post import discard_summary_inputs, save_summary_inputs
+from invoicebot.pipeline.summary_post import hold_summary_inputs, save_summary_inputs
 from invoicebot.queue.jobs import Job, db_now_plus, enqueue
 from invoicebot.queue.retry import backoff_minutes
 from invoicebot.queue.worker import Handler
@@ -221,7 +221,9 @@ async def _ask(conn: AsyncConnection[Any], inputs: _Inputs, verdict: Verdict) ->
         raise RuntimeError("an ask verdict has no rule")
     text, buttons = invalid_question(inputs.invoice_id, rule_id)
     await set_state(conn, inputs.invoice_id, CONFIRM_INVALID, rule_id=rule_id, expected=VALIDATING)
-    await discard_summary_inputs(conn, inputs.invoice_id)
+    await hold_summary_inputs(
+        conn, inputs.invoice_id, rule_id=inputs.rule_id, extra_lines=_issuer_lines(verdict)
+    )
     await _reply(conn, inputs.invoice, inputs.invoice_id, rule_id, text, buttons)
 
 
@@ -230,10 +232,15 @@ def _extra_lines(verdict: Verdict) -> tuple[str, ...]:
     lines: list[str] = []
     if verdict.rule_id is not None:
         lines.append(MESSAGES[verdict.rule_id])
-    if verdict.issuer_line is not None:
-        estado, condicion = verdict.issuer_line
-        lines.append(MESSAGES[RULE_ISSUER_STATE].format(estado=estado, condicion=condicion))
-    return tuple(lines)
+    return (*lines, *_issuer_lines(verdict))
+
+
+def _issuer_lines(verdict: Verdict) -> tuple[str, ...]:
+    """Return BR-V03's line when the verdict has one (D125)."""
+    if verdict.issuer_line is None:
+        return ()
+    estado, condicion = verdict.issuer_line
+    return (MESSAGES[RULE_ISSUER_STATE].format(estado=estado, condicion=condicion),)
 
 
 async def recheck_run_after(conn: AsyncConnection[Any], verdict: Verdict, attempt: int) -> datetime | None:

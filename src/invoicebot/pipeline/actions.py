@@ -84,6 +84,7 @@ from invoicebot.pipeline.steps import (
     SEND_DOCUMENTS_STEP,
 )
 from invoicebot.pipeline.summary import review_fields
+from invoicebot.pipeline.summary_post import release_summary_inputs
 from invoicebot.pipeline.unreadable import RULE_UNREADABLE, unreadable_text
 from invoicebot.queue.jobs import enqueue
 from invoicebot.queue.outbox import last_rule
@@ -437,6 +438,7 @@ async def _invalid_ok(
         return ()
     _, rule_id = await _invoice_state(conn, invoice_id)
     await set_state(conn, invoice_id, FETCHING_DOCS, rule_id=rule_id, expected=CONFIRM_INVALID)
+    await release_summary_inputs(conn, invoice_id)
     await start_fetch_round(conn, invoice_id)
     await enqueue(conn, invoice_id, FETCH_STEP)
     return ()
