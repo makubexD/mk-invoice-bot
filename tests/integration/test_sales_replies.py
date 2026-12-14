@@ -37,9 +37,8 @@ _ALL = ["Aceptó y pagó", "Aceptó, sin pago", "Otra cosa"]
 type Sent = tuple[Desk, MailWatch]
 
 
-@pytest_asyncio.fixture(loop_scope="session")
-async def sent(db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Sent]:
-    """A sent quotation, with expenses on, and the watch past its first look."""
+async def _sent(pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Sent:
+    """A sent quotation and the watch past its first look."""
     built: list[MailWatch] = []
 
     class Kept(MailWatch):
@@ -48,13 +47,27 @@ async def sent(db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
             built.append(self)
 
     monkeypatch.setattr(wiring, "MailWatch", Kept)
-    monkeypatch.setattr(test_sales_send, "sales_chat", pay_chat)
-    desk = Desk(db_pool)
+    desk = Desk(pool)
     await desk.open(tmp_path, [_BUYER])
     await desk.press()
     (watch,) = built
     await watch.tick()
-    yield desk, watch
+    return desk, watch
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def sent(db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Sent]:
+    """A sent quotation, with expenses on."""
+    monkeypatch.setattr(test_sales_send, "sales_chat", pay_chat)
+    yield await _sent(db_pool, tmp_path, monkeypatch)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def sent_without_expenses(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[Sent]:
+    """A sent quotation, with expenses off."""
+    yield await _sent(db_pool, tmp_path, monkeypatch)
 
 
 async def _replied(desk: Desk, watch: MailWatch, *files: MediaFile) -> OutboundMessage:
@@ -263,6 +276,54 @@ async def test_something_else_changes_nothing(sent: Sent) -> None:
     assert reply.rule_id == "VE-046"
     assert _titles(reply) == ["Nueva versión", "Responder", "Listo"]
     assert await _quote(desk) == ("sent", False, "pending")
+
+
+async def test_with_expenses_off_no_payment_is_offered_and_it_is_accepted(
+    sent_without_expenses: Sent,
+) -> None:
+    """E-D310, R-Q38: no "Aceptó y pagó" without a Gastos book; accepting still works."""
+    desk, watch = sent_without_expenses
+    notice = await _replied(desk, watch)
+    assert _titles(notice) == ["Aceptó, sin pago", "Otra cosa"]
+
+    replies = await desk.chat.press(_button(notice, "Aceptó, sin pago"))
+
+    assert [r.rule_id for r in replies] == ["VE-047"]
+    assert await _quote(desk) == ("accepted", True, "pending")
+    assert await _answers(desk) == [("accepted", OWNER)]
+
+
+async def test_an_old_paid_press_with_expenses_off_offers_the_other_answers(
+    sent_without_expenses: Sent,
+) -> None:
+    """E-D694: a button from before Gastos was turned off says the reply again, still answerable."""
+    desk, watch = sent_without_expenses
+    notice = await _replied(desk, watch, _PDF)
+    old = _button(notice, "Otra cosa").replace("rother", "rpay")
+
+    (again,) = await desk.chat.press(old)
+
+    assert again.rule_id == "VE-044"
+    assert "Conforme, gracias" in again.text
+    assert "voucher.pdf" in again.text
+    assert _titles(again) == ["Aceptó, sin pago", "Otra cosa"]
+    assert await _answers(desk) == [(None, None)]
+    replies = await desk.chat.press(_button(again, "Aceptó, sin pago"))
+    assert [r.rule_id for r in replies] == ["VE-047"]
+
+
+async def test_a_quotation_already_paid_offers_no_payment_under_a_reply(sent: Sent) -> None:
+    """E-D694: nothing is owed, so no "Aceptó y pagó" on the notice; an older one says the reply again."""
+    desk, watch = sent
+    await desk.sql("UPDATE sales_quotes SET pay_state = 'paid'")
+    notice = await _replied(desk, watch)
+    assert _titles(notice) == ["Aceptó, sin pago", "Otra cosa"]
+
+    (again,) = await desk.chat.press(_button(notice, "Otra cosa").replace("rother", "rpay"))
+
+    assert again.rule_id == "VE-044"
+    assert _titles(again) == ["Aceptó, sin pago", "Otra cosa"]
+    assert await _answers(desk) == [(None, None)]
 
 
 async def test_accepted_and_paid_takes_the_replys_file_as_evidence(sent: Sent) -> None:
