@@ -46,6 +46,22 @@ stays as the fallback and is not touched.
 - uvicorn's access line carries the callback's query string, so the log redaction drops it.
 - `docs/runbook.md` is now `docs/manual/`; the capture alert text (BR-D28) stays, the button title is `AD-808`.
 
+## Handoff 2026-12-14 (steps 1 and 2 done, steps 3 to 7 left)
+
+- Branch `erp/chat-signin-build-1214`, all pushed. No deploy (the watcher's assignment overrides the brief).
+- Ids: R-K42 (requests), R-K44 (granted scopes, cited in one test), E-D694 (table), E-D695 (`web:` token). Main ends at
+  R-K41 and E-D693: Step 7 writes these in `specs/erp/mvp0/spec.md`. AD-800 to AD-808 are unused. Migration is 0056.
+- Built: `store/google_signin.py` (`create`/`redeem`/`purge`, purged by housekeeping), `auth/google_oauth.py`
+  (`exchange_sign_in`, `SignIn`, `OAuthClient(s)`, `SignInError`/`WrongAccount`/`NoGrant`,
+  `save_refresh_token(web=True)`, `GoogleTokens.granted_scopes`), `google_scopes.erp_google_scopes`,
+  `pipeline.resume.resume_waiting(conn, provider, account)` (only when the scopes hold `DRIVE_FILE_SCOPE`).
+- Step 3: pass `web=` into every `OAuthClients(...)` (`app.py`, `cli.py`, `expenses_load.py`,
+  `catalog_load/command.py`); require the web secret only when `web_client_id` is set.
+- Step 4: redact `/google/callback?...` in `logging.py` next to `BOT_TOKEN_RE` (uvicorn's access line).
+- Step 5: the screen reaches Google through `ModuleControl`, as `admin/sunat_screen.py` does.
+- Step 6: the test file is `tests/integration/test_ops_google_watch.py`; check the alert's button press reaches the
+  admin handler and its permission check.
+
 ## Step 1: table and store functions `[inline: schema and one-time-use logic, security relevant]`
 
 Files: `migrations/versions/<next>_google_signin.py`, `src/invoicebot/store/google_signin.py`,
