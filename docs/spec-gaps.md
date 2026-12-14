@@ -48,6 +48,7 @@ Covered: the requirements `R-U1` to `R-U20` (`R-U5` withdrawn), the decisions `E
 `E-D502`, `K-018`, `K-019` and the `RC-` texts (compared character for character), against
 `src/invoicebot/modules/receipts/`, `wiring/receipts.py`, the kernel's receipt paths, `migrations/versions/0036` and
 `0050` and the receipts tests. No bug beyond the spec's own "Known limits".
+`E-D499` holds because a claim records no document date; no test pins it.
 
 | Id                  | Gap                                                                                                                                                                                                                                                                                                            |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
