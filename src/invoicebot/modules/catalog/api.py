@@ -78,7 +78,7 @@ from invoicebot.modules.catalog.parties import Branch, NewVendor, Party
 from invoicebot.modules.catalog.prices import NewPrice, Price
 from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
-from invoicebot.modules.catalog.ruc import RucProblem
+from invoicebot.modules.catalog.ruc import RUC_LENGTH, RucProblem
 from invoicebot.modules.catalog.search import Hit, HitKind
 from invoicebot.modules.catalog.settings import ANEXO_ADDRESS_MAX, CatalogSettings, CompanyAnexo, LoadSource
 from invoicebot.modules.catalog.suppliers import (
@@ -117,6 +117,7 @@ __all__ = [
     "NAME_MIN",
     "NET_WEIGHT_LIMIT_KG",
     "OPEN_BUTTON_ID",
+    "RUC_LENGTH",
     "Branch",
     "CatalogDenied",
     "CatalogSettings",

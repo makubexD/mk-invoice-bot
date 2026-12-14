@@ -35,6 +35,8 @@ from invoicebot.modules import AVAILABLE
 from invoicebot.modules.expenses import drive, expenses
 from invoicebot.modules.expenses.records import ExpensesEnv, NewExpense
 from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.sunat.fake import FakeSunat
+from invoicebot.sunat.port import SunatInvalid
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -67,12 +69,13 @@ class _Setup:
     media: FakeMedia = field(default_factory=FakeMedia)
     folders: FakeFolders = field(default_factory=lambda: FakeFolders("root"))
     sheet: FakeSheet = field(default_factory=FakeSheet)
+    sunat: FakeSunat = field(default_factory=catalog_fake_sunat)
 
 
 def _chat(pool: Pool, tmp_path: Path, channel: Channel, setup: _Setup | None = None) -> CatalogChat:
     setup = setup or _Setup()
     deps = ModuleDeps(
-        sunat=catalog_fake_sunat(),
+        sunat=setup.sunat,
         company_ruc=COMPANY_RUC,
         folders=setup.folders,
         sheets=setup.sheet,
@@ -341,6 +344,33 @@ async def test_a_new_payee_is_added_by_ruc(db_pool: Pool, tmp_path: Path, channe
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT kind, short_name FROM catalog_parties WHERE ruc = %s", (RUC,))
         assert await cur.fetchall() == [("vendor", "GRIFO SUR")]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize(
+    ("ruc", "rule", "said"),
+    [
+        ("2000000000", "GA-048", "tiene 10 dígitos; debe tener 11"),
+        ("20000000002", "GA-048", "el dígito verificador no cuadra"),
+        ("20000000052", "GA-049", "SUNAT no tiene el RUC 20000000052."),
+    ],
+)
+async def test_a_refused_ruc_says_why_and_is_asked_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel, ruc: str, rule: str, said: str
+) -> None:
+    """R-G5, E-D046: the reason, "Sin RUC" still offered, and the next RUC is taken."""
+    sunat = catalog_fake_sunat()
+    sunat.fail("20000000052", SunatInvalid())
+    chat = _chat(db_pool, tmp_path, channel, _Setup(sunat=sunat))
+
+    await _send_proof(chat)
+    refused = await chat.send(ruc)
+    done = await chat.send(RUC)
+
+    assert [r.rule_id for r in refused] == [rule]
+    assert said in refused[-1].text
+    assert _button(refused, "Sin RUC")
+    assert [r.rule_id for r in done] == ["GA-003"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
