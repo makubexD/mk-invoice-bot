@@ -47,12 +47,36 @@ def test_numbers_of_a_guide_are_not_plates() -> None:
 
 
 @pytest.mark.parametrize(
-    ("noted", "written", "mark"),
-    [("HL12345", "HL12346", "✗"), ("123456", "654321", "?"), ("L200", "L300", "?")],
+    ("noted", "written", "found"),
+    [
+        ("HL12345", "HL12346", "HL12346"),
+        ("123456", "Precinto 654321", "654321"),
+        ("123456", "PRECINTO DE LÍNEA N° 654321.", "654321"),
+        ("123456", "Precinto 1: 654321", "654321"),
+        ("123456", "Precintos:\n654321", "654321"),
+        ("123456", "Seal No. 654321", "654321"),
+        ("L200", "Precinto aduana: L300", "L300"),
+    ],
 )
-def test_only_a_seal_with_a_shape_of_its_own_can_be_wrong(noted: str, written: str, mark: str) -> None:
-    """R-E16: digits alone, or a very short seal, are never taken as another seal."""
-    assert [c.mark for c in checks.compare(f"Precinto {written}", {"seal_line": noted})] == [mark]
+def test_another_seal_is_wrong(noted: str, written: str, found: str) -> None:
+    """R-E16: a mixed seal anywhere; digits or a short one after a seal label."""
+    assert _marks(written, {"seal_line": noted}) == [("✗", found)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["654321", "Teléfono 654321", "Precinto del contenedor. RUC 654321", "Precinto: 12/12/2026"],
+)
+def test_digits_without_a_seal_label_are_not_another_seal(text: str) -> None:
+    """R-E16: a date or a phone number is never taken as a seal."""
+    assert _marks(text, {"seal_line": "123456"}) == [("?", None)]
+
+
+def test_the_second_seal_after_one_label_is_checked() -> None:
+    """R-E16: "Precintos: a / b" reads both."""
+    expected = {"seal_customs": "111111", "seal_line": "222222"}
+
+    assert _marks("Precintos: 111111 / 999999", expected) == [("✓", None), ("✗", "999999")]
 
 
 def test_an_empty_read_is_all_unread() -> None:

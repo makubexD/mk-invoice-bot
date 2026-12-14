@@ -24,6 +24,16 @@ _SHAPES = {
 }
 #: A seal this long with letters and digits has a shape of its own.
 _SEAL_SHAPE_MIN = 5
+#: What a seal label introduces, up to two values: "Precinto línea N° 123456 / 654321".
+_SEAL_VALUE = r"[A-Z0-9]+(?:-[A-Z0-9]+)*"
+_SEAL_LABELLED = re.compile(
+    r"(?<![A-Z])(?:PRECINTOS?|SEALS?)"
+    r"(?:[ \t]+(?:DE[ \t]+)?(?:ADUANAS?|L[IÍ]NEA|NAVIERA|ADICIONAL))?"
+    r"(?:[ \t]*[1-3](?=[ \t]*[:.]))?"
+    r"(?:[ \t]*(?:N[°º]|NRO\.?|NO\.|#))?"
+    r"[ \t]*[:.]?[ \t]*\n?[ \t]*"
+    rf"({_SEAL_VALUE}(?:[ \t]*(?:/|,| Y )[ \t]*{_SEAL_VALUE})?)"
+)
 _GUIDE = re.compile(r"(?<![A-Z0-9])(EG[0-9]{2}|T[0-9]{3}) ?- ?(?:N[°º] ?)?([0-9]{1,8})(?![0-9])")
 
 
@@ -44,12 +54,22 @@ def _whole(pattern: str) -> str:
 def _shape(field: str, value: str) -> str | None:
     if field in _SHAPES:
         return _SHAPES[field]
-    # shortcut: a seal of digits only is never ``✗``; any date or phone number would look like another one.
-    mixed = any(c.isalpha() for c in value) and any(c.isdigit() for c in value)
-    if not mixed or len(value) < _SEAL_SHAPE_MIN:
+    if not field.startswith("seal_") or not value:
         return None
     runs = re.findall(r"[A-Z]+|[0-9]+", value)
     return "".join(f"[A-Z]{{{len(r)}}}" if r.isalpha() else f"[0-9]{{{len(r)}}}" for r in runs)
+
+
+def _searched(field: str, value: str, upper: str) -> str:
+    """Where another value of ``field`` may be: anywhere when it has a shape of its own.
+
+    A seal of digits only, or a very short one, looks like a date or a quantity, so it counts only
+    after a seal label.
+    """
+    mixed = any(c.isalpha() for c in value) and any(c.isdigit() for c in value)
+    if field in _SHAPES or (mixed and len(value) >= _SEAL_SHAPE_MIN):
+        return upper
+    return " | ".join(found[1] for found in _SEAL_LABELLED.finditer(upper))
 
 
 def compare(text: str, expected: Mapping[str, str]) -> list[Check]:
@@ -66,7 +86,8 @@ def compare(text: str, expected: Mapping[str, str]) -> list[Check]:
             checked.append(Check(field, value, "✓"))
             continue
         shape = _shape(field, wanted)
-        seen = () if shape is None else (m[0] for m in re.finditer(_whole(shape), upper))
+        area = "" if shape is None else _searched(field, wanted, upper)
+        seen = () if shape is None else (m[0] for m in re.finditer(_whole(shape), area))
         other = next((found for found in seen if code(found) not in noted), None)
         checked.append(Check(field, value, "?" if other is None else "✗", other))
     return checked

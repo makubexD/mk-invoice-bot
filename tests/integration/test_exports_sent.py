@@ -116,6 +116,24 @@ async def test_the_first_reminder_is_planned(
         assert await cur.fetchall() == [(due,)]
 
 
+async def test_the_reminder_hour_is_the_configured_one(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E26: ``exports.documents_at`` of the ticket's day is when the first reminder is due."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    chat.erp_modules = {**chat.erp_modules, "exports": {"documents_at": "09:15"}}
+    operation_id, _ = await _operation(db_pool, chat)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO exports_documents (operation_id, ticket_at) VALUES (%s, %s)",
+            (operation_id, "2027-01-11 08:00-05"),
+        )
+
+    await run_gate(chat, db_pool, "reminders")
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT due_at FROM exports_reminders WHERE kind = 'documents'")
+        assert await cur.fetchall() == [(datetime(2027, 1, 11, 14, 15, tzinfo=UTC),)]
+
+
 async def test_the_reminder_comes_back_each_morning_until_sent(db_pool: Pool, tmp_path: Path) -> None:
     """R-E26: EM-054 with "Ver qué falta"; none once sent."""
     chat, operation_id, _ = await _ready(db_pool, tmp_path)
