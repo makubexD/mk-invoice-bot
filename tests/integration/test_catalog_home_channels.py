@@ -136,6 +136,22 @@ async def test_typed_text_lists_the_hits(chat: CatalogChat, seeded: None) -> Non
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_typed_text_leaves_vendors_out(
+    chat: CatalogChat, seeded: None, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-C4: a vendor has no catalog card, so the home lists the other hits and does not fail on it."""
+    vendor = parties.NewVendor("Taxi Bebidas")
+    async with db_pool.connection() as conn:
+        await parties.add_vendor(conn, vendor, actor=OWNER, now=NOW)
+    await chat.press("cat_open")
+
+    rule_id, _, titles = _only(await chat.send("bebidas"))
+
+    assert rule_id == "CA-101"
+    assert titles == ["Bebidas Ejemplo", "Bebidas", "Nuevo proveedor", "Volver"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_unknown_text_offers_to_create_or_search_similar(chat: CatalogChat, seeded: None) -> None:
     """R-C4: a text nothing holds offers "Crear producto" and "Buscar parecido"."""
     await chat.press("cat_open")

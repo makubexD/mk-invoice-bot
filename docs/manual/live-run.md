@@ -10,13 +10,23 @@ Order: admin first, then the modules in the order of turn-on.md.
 
 ## Manual steps
 
-The other steps of the walked sections are played by `tests/integration/test_live_run_*.py`. These need the real thing:
+The other steps of the walked sections are played by `tests/integration/test_live_run_*.py`. These need a real phone,
+sign-in, Drive or third party:
 
 - `/admin` personas, #5 and #7: open the invite link (`t.me` or `wa.me`) on the second phone.
 - `/admin` personas, #9: see the second phone's Telegram Menú change.
 - `/admin` Módulos, #6: see `/reembolsos` in a Recibos user's Telegram Menú.
+- `/admin` Ajustes, #17: a notice outside the 24-hour window needs a template Meta approved.
 - Catálogo, #19: the first load reads a real Drive folder (server command).
+- Ventas, #6 and #9: look at the real PDF, and edit the real Google file.
+- Ventas, #11 and #23: see the sent mail and the reminder draft in Gmail.
+- Ventas, #13: a real customer mailbox replies (the address must be verified by Gmail).
 - Compras, #6 and #10: looking at the real inbox, "Enviados" and Drive (the folders and files are asserted on fakes).
+- Embarques, #1: accept the quotation by replying to its real mail.
+- Embarques, #2 to #5: use your own second account as the forwarder.
+- Embarques, #8: "Enviar" mails the real loading contact.
+- Embarques, #10: issue the guide in SOL.
+- Embarques, #13: look at the real Drive, packing list Sheet and mail thread.
 
 ## /admin: personas, permisos, invitaciones, solicitudes
 
@@ -66,23 +76,23 @@ Roles: owner changes; other admin only looks (R-A35). Precondition: module's sec
 
 Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensajes; only the owner changes "Pagar plantillas" (AD-154, AD-156). A cover never gets `admin`. Precondition: none (admin always on); modules whose texts you want must be on.
 
-1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", "Cuentas", "WhatsApp", plus "Ventas", "Compras", "Gastos", "Embarques" for modules that are on.
+1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", plus "Cuentas" (bank on) and "Ventas", "Compras", "Gastos", "Embarques" for modules that are on, then "WhatsApp", "Historial" and "Volver".
 2. Admin: "Horarios". Expect AD-065 "Horarios. Toca uno para verlo o cambiarlo." with each row's current value. Pick "Hora revisión SUNAT" (turn-on [§2](turn-on.md#2-catalog-catálogo)).
 3. Admin: expect AD-066 "<ajuste> (original):\n<valor>" with "Cambiar" and "Volver". Press "Cambiar": AD-082 "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00."
 4. Edge, admin: type `25:00`. Expect a refusal saying what is expected (R-A17), nothing saved.
 5. Admin: type `07:30`. Expect the preview AD-076 "... quedará así:" with "Guardar" and "Cancelar"; "Guardar": AD-084 "Listo: cambié ... Si hoy ya se cumplió, vale desde mañana."
 6. Admin: reopen the card, press "Original". Expect AD-078 "¿Vuelvo al original de ...?", "Sí, volver": AD-085 "... vuelve al original. ..."
-7. Admin: "Ajustes" → "Archivos" → a folder setting (needs `expenses`/`bank` Datos). Paste a Drive link: AD-067 asks it; AD-072 "No puedo abrirlo..." if the bot account has no access.
+7. Admin: "Ajustes" → "Archivos" → a folder setting (needs `expenses`/`bank` Datos). Paste a Drive link: AD-067 asks it; AD-072 "No puedo abrirlo..." if the bot account has no access; a folder it can open shows the preview AD-076, "Guardar" saves it.
 8. Edge, other admin (not owner): "Ajustes" → "WhatsApp" → "Pago de WhatsApp" → "Pagar plantillas". Expect AD-154 "Solo el dueño puede activar «Pago de WhatsApp»." Leave it at "No pagar" (turn-on: paid templates stay off).
-9. Admin: `/admin` → "Avisos". Expect AD-030 "¿Qué aviso cambio?" with one row per notice type, route as description; pick one: AD-031 "<tipo>: <ruta>. ¿Cómo lo quieres?" with "Al momento", "En el resumen", "Silencio". Pick one: AD-032 "Listo: <tipo>, <ruta>."
+9. Admin: `/admin` → "Avisos". Expect AD-030 "¿Qué aviso cambio?" with one row per notice type, route as description; pick one: AD-031 "<tipo>: <ruta>. ¿Cómo lo quieres?" with "Al momento", "En el resumen", "Silencio", "Volver". Pick one: AD-032 "Listo: <tipo>, <ruta>."
 10. Admin: `/admin` → "Mensajes". Expect AD-039 "Escribe una palabra del mensaje o su código. Ejemplo: enlace, o AD-012." with "Cambiados", "Por área", "Volver".
 11. Admin: type `AD-012`. Expect "Así se ve:" (AD-041) then the card AD-047 "AD-012 · Admin / Texto (original): ..." with "Cambiar" and "Volver". A search word with no hit: AD-042 "No encontré nada con «...». Prueba otra palabra."
 12. Admin: "Cambiar". Expect AD-048 "Escribe el texto nuevo. Deja {name} y {link} tal cual." Type the text without `{link}`: AD-056 "Falta {link}. Escríbelo otra vez con {name} y {link}." Nothing saved.
 13. Admin: type a valid text keeping both `{name}` and `{link}`. Expect AD-050 "Así quedará:" with "Guardar", "Cambiar", "Cancelar". "Guardar": AD-051 "Listo: AD-012 cambiado. Se usa desde ahora."
-14. Check: "Mensajes" → "Cambiados" lists AD-012 (AD-044 "Mensajes cambiados: 1."); the card says "cambiado el dd/mm por <nombre>" (AD-502). Making a new invite uses the new text, with no restart.
+14. Check: "Mensajes" → "Cambiados" lists AD-012 (AD-044 "Mensajes cambiados: 1."); the card says "cambiado el dd/mm por <nombre>" (AD-502). Making a new Telegram invite uses the new text, with no restart (a WhatsApp invite by number sends AD-016, not AD-012).
 15. Admin: open AD-012 → "Original". Expect AD-052 "¿Vuelvo al texto original?" → "Sí, volver": AD-053 "Listo: AD-012 vuelve al original." "Cambiados" now empty: AD-043 "No hay mensajes cambiados."
 16. Admin: "Mensajes" → "Por área" (AD-045 "¿De qué área?"): pick "Recibos" or "Catálogo" to see their `RC-`/`CA-` texts (AD-046).
-17. WhatsApp notices, optional: owner `/admin` → "Ajustes" → "WhatsApp"; leave "No pagar" unless Meta approved a template (turn-on "Optional: WhatsApp notices outside the 24-hour window"). Outside 24 h a notice waits until the person writes next.
+17. WhatsApp notices, optional: owner `/admin` → "Ajustes" → "WhatsApp"; leave "No pagar" unless Meta approved a template (turn-on "Optional: WhatsApp notices outside the 24-hour window"). **[manual]** Outside 24 h a notice waits until the person writes next.
 
 ## Recibos (receipts)
 
@@ -189,29 +199,29 @@ Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin a
 
 **Precondition:** `sales` on and set up (turn-on.md section 6: proforma sheet, company mailbox signed in, operations folder, "Ventas" given in "Permisos" and the person's e-mail (AD-103 "Correo") on their card); `expenses` on (else no "Registrar pago"). Use a throwaway customer in Catálogo with your own test e-mail (placeholder `prueba@example.com`). Role: a user with Ventas unless stated; the admin sees all quotations (R-Q49).
 
-1. User (Ventas): type `/ventas`. Expect VE-001 "Hola {name}. ¿Qué hacemos?" with "Nueva cotización", "Mis cotizaciones" (admin: "Cotizaciones"), "Por cobrar (n)".
+1. User (Ventas): type `/ventas`. Expect VE-001 "Hola {name}. ¿Qué hacemos?" with "Nueva cotización", "Mis cotizaciones" (admin: "Cotizaciones"), "Por cobrar (n)", then "Catálogo" (with that area) and "Salir".
 2. Press "Nueva cotización". Expect VE-002 "¿Para qué cliente? Escribe parte del nombre." Type part of the test customer's name.
 3. Expect VE-003 (customer, currency, terms) with "Es este" / "Otro cliente". Press "Es este". Expect VE-006 "Productos y cantidades, uno por línea." (R-Q23). Check Drive: folder `<number>_<customer>/1_Cotizacion/` with `<number>_proforma_v1` (R-Q30).
-4. Type `100 gaseosa 500 ml`. Expect VE-007 "Aún sin precio. Borrador guardado." with "Pedir a proveedor", "Poner precios ya", "Salir (borrador)". Press "Poner precios ya".
-5. Expect VE-018/VE-019 suggested prices with "Usar sugerido" / "Escribir precios" (or VE-020 with "Escribir T.C." if SUNAT rate is missing). Press "Escribir precios", type `gaseosa a 1.50`. Expect VE-024/025/026 (internal margin), then VE-029 terms with "Usar estas" / "Cambiar texto"; press "Usar estas".
-6. Expect VE-031 "Borrador listo para enviar" and VE-032 card (customer, total, terms, "válida hasta") with "Enviar", "Editar", "Ver PDF". Press "Ver PDF": VE-043 gives the PDF link; open it and check it has no cost or margin (R-Q26).
+4. Type `100 inca kola 500 ml` (a product in the catalog; a name made only of filler words such as "gaseosa 500 ml" is never matched by itself and asks VE-013 "Parecidos a ..."). Expect VE-007 "Aún sin precio. Borrador guardado." with "Poner precios ya", "Salir (borrador)", and "Pedir a proveedor" only with `purchases` on and the "Compras" area. Press "Poner precios ya".
+5. With a supplier price on the product expect VE-018/VE-019 suggested prices with "Usar sugerido", "Cambiar % o T.C." (in soles: "Cambiar %"), "Escribir precios" (or VE-020 with "Escribir T.C." if SUNAT rate is missing); with none, VE-028 asks each price. Press "Escribir precios", type `inca kola a 1.50`. Expect VE-024/025/026 (internal margin), then VE-029 terms with "Usar estas" / "Cambiar texto"; press "Usar estas".
+6. **[manual, in part]** Expect VE-031 "Borrador listo para enviar" and VE-032 card (customer, total, terms, "válida hasta") with "Enviar", "Editar", "Ver PDF". Press "Ver PDF": VE-043 gives the PDF link; open it and check it has no cost or margin (R-Q26).
 7. Press "Editar": VE-033 "¿Qué cambio?" with "Precios", "Cantidades", "Condiciones de pago", "Validez" (VE-034), "Idioma del PDF" (only if 2+ templates), "Volver". Change "Validez" once and see VE-032 date move (R-Q34).
 8. Edge (refusal): add a line with no price, press "Enviar". Expect VE-027 "Falta el precio de {product}. No envío con líneas sin precio." with "Escribir precio" / "Quitar línea" (R-Q29). Fix it.
-9. Edge: edit the proforma Google file by hand (change a quantity), then press "Enviar". Expect VE-040 "El archivo cambió en Drive. Ahora dice:" with "Enviar así", "Ver PDF", "Cancelar" (R-Q31). Press "Cancelar": nothing changes.
+9. **[manual, in part]** Edge: edit the proforma Google file by hand (change a quantity), then press "Enviar". Expect VE-040 "El archivo cambió en Drive. Ahora dice:" with "Enviar así", "Ver PDF", "Cancelar" (R-Q31). Press "Cancelar": nothing changes.
 10. Edge: a customer with no e-mail on the card: "Enviar" answers VE-039 "no tiene correo en su ficha"; nothing is sent (R-Q33).
-11. Press "Enviar". Expect VE-037 "Enviada a {to}, en su hilo..." or VE-038 "...en un hilo nuevo ..." ("Ya no se puede editar"); a short VE-015 "se está enviando" may show first. Check mail: Sent has subject VE-201 `[<number>] Cotización · <customer>`, body VE-202, PDF attached, signature VE-204. In /admin the quotation is "Enviada" with a validity date.
+11. **[manual, in part]** Press "Enviar". Expect VE-037 "Enviada a {to}, en su hilo..." or VE-038 "...en un hilo nuevo ..." ("Ya no se puede editar"); a short VE-015 "se está enviando" may show first. Check mail: Sent has subject VE-201 `[<number>] Cotización · <customer>`, body VE-202, PDF attached, signature VE-204. In /admin the quotation is "Enviada" with a validity date.
 12. Admin/owner (other chat): receives VE-088 "{who} envió {number} a {customer}: {total}." (notice, R-Q33).
-13. As the customer (the test address), reply in the thread with a PDF/image attached. Expect (when the mailbox verifies the sender and the address is on the customer card, E-D693; otherwise VE-527 with only "Otra cosa") to the creator VE-044 `{customer} respondió: "{snippet}"` with "Aceptó y pagó", "Aceptó, sin pago", "Otra cosa" (R-Q38). Check Drive `2_Pagos/` holds the attachment (trusted reply only; VE-098 if Drive is down).
-14. Press "Aceptó, sin pago". Expect VE-047 "Aceptada. No respondo nada..." with "Ver hilo" / "Listo". Card state "Aceptada". No mail is sent to the customer. Edge: the other person (admin) pressing a button on the same reply gets VE-048 "{who} ya lo registró a las {time}: {what}." with "Ver comprobante"/"Corregir" (R-Q39).
-15. Payment: `/ventas` -> "Mis cotizaciones" -> the quotation -> "Registrar pago" (or press "Aceptó y pagó" at step 14). Expect VE-054 "¿Cuánto llegó (USD)?", type `100`; VE-055 account list with "Efectivo" and "la habitual"; VE-057 asks evidence (photo/PDF; a Word/Excel gets VE-078); VE-059 summary with "Confirmar" / "Cambiar fecha" / "Cambiar". Press "Confirmar".
+13. **[manual, in part]** As the customer (the test address), reply in the thread with a PDF/image attached. Expect (when the mailbox verifies the sender and the address is on the customer card, E-D693; otherwise VE-527 with only "Otra cosa") to the creator VE-044 `{customer} respondió: "{snippet}"` with "Aceptó y pagó", "Aceptó, sin pago", "Otra cosa" (R-Q38). Check Drive `2_Pagos/` holds the attachment (trusted reply only; VE-098 if Drive is down).
+14. Press "Aceptó, sin pago". Expect VE-047 "Aceptada. No respondo nada..." with "Ver hilo" / "Listo". Card state "Aceptada". No mail is sent to the customer. Edge: the other person (admin) pressing a button on the same reply gets VE-048 "{who} ya lo registró a las {time}: {what}." with "Ver comprobante"/"Corregir" when the first answer recorded a payment, without buttons otherwise (R-Q39).
+15. Payment: `/ventas` -> "Mis cotizaciones" -> the quotation -> "Registrar pago" (or press "Aceptó y pagó" at step 14). Expect VE-054 "¿Cuánto llegó (USD)?", type `100`; VE-055 account list with "Efectivo" and "la habitual"; VE-057 asks evidence (photo/PDF; a Word/Excel gets VE-078; not asked after "Aceptó y pagó" when the reply carried a file, which is the evidence); VE-059 summary with "Confirmar" / "Cambiar fecha" / "Cambiar". Press "Confirmar".
 16. Expect VE-061 "Pagado {paid} de {total} · faltan {owed}. Guardado {file}. Fila en Gastos › {tab}" with "Sigue debiendo", "Cerrar con nota", "Corregir monto". Check Drive `2_Pagos/<number>_pago_01.<ext>` and the Gastos sheet row: concept VE-301 `Transferencia de <customer> · <number>`, amount in D (soles) or F (dollars) (R-Q41). Admin gets VE-089.
 17. Favour: register a second payment larger than owed. Expect VE-063 "Es más de lo que debe {number}" with "Queda a favor", "Corregir monto" ("Repartir" only if the customer owes on another quotation). Press "Queda a favor": VE-067 "quedan {extra} a favor del cliente" (R-Q42).
-18. Favour applied: on the card press "Nueva versión" (VE-049 "Copié la v{prev} como borrador. ¿Qué cambio?"), raise a price, send it. Expect VE-042 "Enviada en el mismo hilo como {file}. La v{prev} queda como historial."; the card's payment state now counts the favour (E-D355; R-Q33). Mail body is VE-203 (version 2).
-19. Correction: press "Corregir monto" under a payment answer. Expect VE-075 "Corrijo el pago de {amount} del {date}.", re-enter, "Confirmar". Expect VE-076 "Pago corregido. La fila de Gastos ahora dice:". Check the same Gastos row changed, no new row. Only the registrar or admin may do this (R-Q44).
+18. Favour applied: on the card press "Nueva versión" (VE-049 "Copié la v{prev} como borrador. ¿Qué cambio?"), raise a price, press "Usar estas", send it. Expect VE-042 "Enviada en el mismo hilo como {file}. La v{prev} queda como historial."; the card's payment state now counts the favour (E-D355; R-Q33). Mail body is VE-203 (version 2).
+19. Correction: press "Corregir monto" under a payment answer. Expect VE-075 "Corrijo el pago de {amount} del {date}.", re-enter, "Confirmar". Expect VE-076 "Pago corregido. La fila de Gastos ahora dice:". Check the same Gastos row changed, no new row. It asks the account and the evidence again before VE-059. Only the registrar or admin may do this (R-Q44).
 20. Bounce: send a second test quotation to a non-existent address `noexiste@example.invalid`. Expect VE-086 "No se pudo entregar a {to}: {reason}. La cotización sigue en Borrador." with "Corregir correo", "Ver tarjeta", "Más tarde". Press "Corregir correo": VE-087 "Escribe el correo correcto de {customer}." type `prueba@example.com`; send card returns (R-Q46).
-21. Anular: on a draft press "Anular": VE-080 "¿Anulo el borrador? El número {number} queda cerrado." with "Anular"/"Volver"; confirm: VE-084 "Anulada." On a sent one: VE-081 "¿Anulo {number} ({customer}, enviada)? No escribo al cliente." with "Solo anular". Check no mail went out and the number stays taken.
+21. Anular (on a card opened from "Mis cotizaciones"): on a draft press "Anular": VE-080 "¿Anulo el borrador? El número {number} queda cerrado." with "Anular"/"Volver"; confirm: VE-084 "Anulada." On a sent one: VE-081 "¿Anulo {number} ({customer}, enviada)? No escribo al cliente." with "Solo anular". Check no mail went out and the number stays taken.
 22. Anular with money: on the paid quotation press "Anular": VE-082 "{customer} ya pagó {paid}. ¿Qué se hace con ese dinero?" with "Devolución", "Queda a favor", "Otro" (VE-069 asks a note). Expect VE-083 "Anulada. Pagado {paid} · nota: {note}." No Gastos row is written (R-Q47). If open purchases exist: VE-085 with "Anular {supplier}" / "Dejarlas".
-23. Por cobrar: `/ventas` -> "Por cobrar (n)" lists VE-071 rows (VE-522 `{customer} · faltan {owed}`); open one: VE-073 with "Registrar pago", "Recordar cliente". "Recordar cliente": VE-074 "Dejé un borrador de recordatorio en su hilo de Gmail" - check Gmail Drafts (VE-205), nothing sent. Empty: VE-072.
+23. **[manual, in part]** Por cobrar: `/ventas` -> "Por cobrar (n)" lists VE-071 rows (VE-522 `{customer} · faltan {owed}`); open one: VE-073 with "Registrar pago", "Recordar cliente". "Recordar cliente": VE-074 "Dejé un borrador de recordatorio en su hilo de Gmail" - check Gmail Drafts (VE-205), nothing sent. Empty: VE-072.
 24. Cleanup: "Anular" test quotations; in Catálogo "Ocultar cliente" the test customer (turn-on.md section 6).
 
 ## Resultados (`/resultados`)
@@ -221,14 +231,14 @@ Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin a
 1. Admin who is not the owner: type `/resultados`. Expect RS-009 "Solo el dueño ve los resultados." (R-W2).
 2. Owner, before any quotation is accepted: `/resultados` answers RS-011 "Todavía no hay cotizaciones aceptadas."
 3. Owner: type `/resultados`. Expect the newest container's RS-001 card titled `Resultados · <number> · <customer>`: "Venta ... / − Mercadería sin IGV ... / − Gastos del embarque (n) ... / = Resultado: ... margen". Buttons "Ver costos", "Otros embarques", "Mes".
-4. Check "(proforma)" (RS-502) beside the sale while export invoices are not yet read, and "(pedido)" (RS-503) beside goods without a supplier invoice; the title ends "provisional" (RS-514) with "Falta: factura de exportación, factura del proveedor, compra, gastos." (RS-509/510-513; R-W14). Nothing is guessed.
+4. Check "(proforma)" (RS-502) beside the sale while export invoices are not yet read, and "(pedido)" (RS-503) beside goods without a supplier invoice; the title ends "provisional" (RS-514) with "Falta: ..." naming what is missing, for example "factura de exportación, compra, gastos" or, with a purchase, "factura de exportación, factura del proveedor, gastos" (RS-509/510-513; R-W14). Nothing is guessed.
 5. Edge: a container whose quotation has no rate: the card is replaced by RS-003 "La cotización no tiene tipo de cambio. Escríbelo (soles por 1 USD):". Type `abc` or `0`: RS-012 "Escribe un número mayor que 0 y menor que 100, con hasta 4 decimales". Type `3.50`: the RS-001 card returns with "(T.C. 3.50)" (RS-504), and the rate is kept for that container (R-W13).
 6. Press "Ver costos": RS-004 "Mercadería / Gastos" with lines `<supplier> · factura <doc> · <net> + IGV <igv>` (RS-515), `· pedido ·` (RS-516) or `sin pedido confirmado` (RS-517); gastos marked "sin factura" (RS-518). Buttons "Añadir gasto", "Quitar gasto", "Volver".
 7. Press "Añadir gasto": RS-005 "Gastos recientes sin embarque:" - pick one (not a Compras supplier payment, R-W8). The RS-001 numbers change by that amount. Check the same gasto in /admin or the Gastos sheet is unchanged (only its container link).
 8. Press "Quitar gasto": RS-013 "¿Qué gasto quito de este embarque?"; pick it. With none: RS-015 "Este embarque no tiene gastos."; with none to add: RS-014 "No hay gastos sin embarque." Edge: pressing an old button for a gasto that moved: RS-018 "Ese gasto ya cambió. No hice nada."
 9. Press "Volver", then "Otros embarques": RS-010 list, newest first, each with result, margin and "cobrado n %" (RS-521) (R-W16); "Más" pages (RS-106).
 10. Press "Mes": RS-020 "Embarques cargados: ... Ventas: ... Resultado de embarques: ... − Gastos sin embarque: ... = Queda en el mes: ... IGV por recuperar de estos embarques: ..." then "Hoy, de todos los meses: Por cobrar / Por pagar / Gastos sin factura" (R-W17, R-W18). Compare "Por cobrar" with the Ventas "Por cobrar" list. A container with no rate or a dollar gasto with no container is named and left out (RS-527/RS-528).
-11. Press "Gastos sin embarque" on the month card: RS-021 list with "Total"; "Mes anterior" moves a month back; "Embarques" returns to the list.
+11. Press "Gastos sin embarque" on the month card: RS-021 list with "Total"; "Volver" returns to the month. On the month card, "Mes anterior" moves a month back and "Embarques" returns to the list.
 12. Cross-check in Gastos: register a gasto in a container category as a person with Gastos only: it asks which container by number only, with "De ninguno", and shows no amounts (R-W6; texts `GA-` in expenses).
 
 ## Compras (purchases): supplier quotation, mail, order
@@ -255,22 +265,22 @@ Precondition: `catalog`, `bank`, `expenses`, `sales` on and set up (turn-on step
 
 ## Embarques (exports): shipment, container data, forwarder, proforma amounts
 
-Precondition: `sales` on with a quotation that can be accepted (Ventas flow, ends "Aceptada"); `expenses` on; loading place and anexo code in Catálogo (no anexo: EM-009 warning, no guide); "Módulos" → "Embarques" → "Datos", "Encender" (owner); "Mensajes" EM-301 and EM-304 filled (else no packing PDF). Roles: owner/admin (confirms container, approves BL, "Anular embarque"); user with `embarques` (does every other step); the forwarder is a person added in the bot with only the guest area `Contenedor` ("Dar Contenedor", linked to one customer with "Quién confirma"): receives EM-003/004/005/007 and presses only their buttons, has no command (R-E5). Use your own second account as the forwarder.
+Precondition: `sales` on with a quotation that can be accepted (Ventas flow, ends "Aceptada"); `expenses` on; loading place and anexo code in Catálogo (no anexo: EM-009 warning, no guide); "Módulos" → "Embarques" → "Datos", "Encender" (owner); "Mensajes" EM-301 and EM-304 filled (else no packing PDF). Roles: owner/admin (confirms container, approves BL, "Anular embarque"); user with `embarques` (does every other step); the forwarder is a person added in the bot with only the guest area `Contenedor` ("Dar Contenedor", linked to one customer with "Quién confirma"): receives EM-003/004/005/007 and presses only their buttons, has no command (R-E5). Use your own second account as the forwarder. **[manual]**
 
-1. Admin: in Ventas accept a test quotation (`/ventas` → quotation → reply to its mail → "Aceptó, sin pago"). Within about 5 minutes the admin gets EM-002 "Cotización aceptada: {cases} cajas, {total}. ¿Confirmas el contenedor?" (R-E4).
+1. Admin: in Ventas accept a test quotation (`/ventas` → quotation → reply to its mail → "Aceptó, sin pago"; **[manual]** the real mail). Within about 5 minutes the admin gets EM-002 "Cotización aceptada: {cases} cajas, {total}. ¿Confirmas el contenedor?" (R-E4).
 2. Admin: press "Quién confirma" (EM-103); expect EM-006 "¿Quién confirma por {customer}?"; pick the forwarder account (only people with area Contenedor appear).
 3. Forwarder: expect EM-003 "Proforma v{version} aceptada: {cases} cajas, {total}. ¿Confirmas el contenedor?" with "Confirmar" / "Aún no". Press "Aún no": EM-005 "De acuerdo. Queda sin confirmar."; ask the admin to re-send via "Quién confirma", then press "Confirmar".
 4. Forwarder: expect EM-007 "Contenedor confirmado. Gracias." Admin: EM-008 "{person} confirmó el contenedor. Proforma v{version} congelada. ¿Dónde se carga?" with branch buttons and "Va al puerto"; press the branch (EM-009 warns if it has no anexo).
-5. Edge (R-E5): the forwarder types `/embarques`; expect the no-area answer (a guest area opens no command and no list); a typed answer or a file from the forwarder is refused too.
+5. Edge (R-E5): the forwarder types `/embarques`; expect K-006 "Aún no tienes áreas. Pide acceso al administrador." (a guest area opens no command and no list); a typed answer or a file from the forwarder is refused too.
 6. Embarques user: `/embarques`; expect EM-001 "Embarques abiertos:" with rows `<number> · <customer>` described by the next step (EM-501..509); open the row; card EM-011 `{customer} · booking {booking}` with steps (✓ → ·) and the line "Cobrado: {paid} de {total}" (EM-520), shown only to the admin unless Ajustes "Quién ve lo cobrado" (EM-525) is "Todo Embarques" (E-D419).
-7. Press "Datos de carga" (EM-119): EM-013 booking number (type `BKG123`), EM-014 `20/01`, EM-015 hour button or "Otra hora", EM-016 port, EM-035 press "40' HC" (R-E11).
-8. Expect EM-018 "Aviso de carga para {contact} ({supplier})" with the EM-201 text, "Ya avisé", "No avisar", and "Enviar" (mail as a new thread, R-E33; the forwarder address must be on the card).
-9. Press "Datos de unidad" (EM-120): EM-020; paste `Contenedor: ABCD1234567` / `Placa: ABC-123` lines (EM-021 "Falta: {field}." for gaps); expect EM-019 "Unidad asignada".
-10. Press "Hacer guía" (EM-125): answer seals (EM-022) and pallets (EM-023); expect EM-024 "Datos de la guía… Emítela en SOL y envíame el PDF."; "Cambiar peso" tests EM-036 (1 to 100000 kg); issue it in SOL by hand and press "Subir guía" or "Ya la hice en SOL", send the PDF; expect EM-025 "Guía {doc} guardada." or EM-026 "⚠ La guía dice {field} {found}; anotado: {expected}." with "Haré otra" / "Vale la guía" (R-E17).
-11. Optional rest (ticket, packing list, invoice, BL, "Zarpó", DAM): "Subir ticket" → EM-041; EM-045 packing list; "Subir factura" → EM-048/049 (invoice equals proforma v{n}); EM-053 reply for the agency with "Ya los envié"; "Subir BL" → EM-055 "Borrador del BL" with the button "Conforme" (EM-139; admin approves, EM-058); "Zarpó" EM-060; "Subir DAM" EM-069; admin/embarques "Cerrar operación" → EM-061 "Llegó la DAM regularizada. Operación cerrada." (cannot reopen).
-12. Proforma change (amounts): in the card press "Más" → "Cambiar proforma": EM-030 "La agencia ya tiene la proforma v{version}. Un cambio crea la v{next}." (or only after documents are sent) → "Crear v2" (EM-175); after the Ventas edit EM-031 "v2: {cases} cajas, {total} (antes {old_total})" and "Usar v2" (EM-129). Someone without Ventas rights gets EM-034 "Eso se hace en Ventas…".
-13. Check Drive: folder `<number>_<customer>` has `3_Carga`, `4_Documentos`, `5_Correos`; files named `<number>_<kind>[_<doc>].<ext>` (R-E9); the packing list Sheet and PDF; mail in the booking thread via "Más" → "Correos" (EM-542). Check /admin: "Permisos" → "Ver permisos" shows the forwarder with only "Contenedor".
-14. Clean up: "Más" → "Anular embarque" (admin; EM-012 "¿Anular este embarque? Los archivos se conservan."), then "Anular" the quotation in Ventas (EM-033 "Venta anulada en Ventas." on the card).
+7. Press "Datos de carga" (EM-119): EM-013 booking number (type `BKG123`), EM-035 (press "40' HC"), EM-014 `20/01`, EM-015 hour button or "Otra hora", EM-016 port (R-E11).
+8. Expect EM-018 "Aviso de carga para {contact} ({supplier})" with the EM-201 text, "Ya avisé", "No avisar", and "Enviar" (mail as a new thread, R-E33; the loading contact's address must be on the card; "Enviar" is **[manual]**).
+9. Press "Datos de unidad" (EM-120): EM-020; paste `Contenedor: ABCU1234567` / `Placa: ABC-123` lines; expect EM-019 "Unidad asignada", press "Correcto".
+10. Press "Hacer guía" (EM-125): the bot asks each missing fact one at a time (EM-021 "Falta: {field}.", "DAM" first), with the seals (EM-022) and the pallets (EM-023) among them; expect EM-024 "Datos de la guía… Emítela en SOL y envíame el PDF."; "Cambiar peso" tests EM-036 (1 to 100000 kg); issue it in SOL by hand **[manual]** and press "Subir guía" and send the PDF (or "Ya la hice en SOL", which closes the step with no file); expect EM-025 "Guía {doc} guardada." or EM-026 "⚠ La guía dice {field} {found}; anotado: {expected}." with "Haré otra" / "Vale la guía" (the operation takes the guide's value; R-E17).
+11. Optional rest (ticket, packing list, invoice, BL, "Zarpó", DAM): "Subir ticket" → EM-041, "Ver packing list"; EM-043 the net weight per unit, EM-045 packing list, "Correcto"; "Subir factura" → EM-047 (the invoice data), "Subir factura" again, send the PDF or XML → EM-048/049 (invoice equals proforma v{n}); "Enviar" (EM-145) on the card: EM-053 reply for the agency with "Ya los envié"; "Subir BL" → EM-055 "Borrador del BL" with the button "Conforme" (EM-139; admin approves, EM-058); "Zarpó" EM-060; "Subir DAM" EM-069; admin/embarques "Cerrar operación" → EM-061 "Llegó la DAM regularizada. Operación cerrada." (cannot reopen).
+12. Proforma change (amounts): in the card press "Más" → "Cambiar proforma": EM-030 "La agencia ya tiene la proforma v{version}. Un cambio crea la v{next}." (or only after documents are sent) → "Crear v2" (EM-175); after the Ventas edit (with its new PDF) press "Usar v2" (EM-129) on the card: EM-031 "v2: {cases} cajas, {total} (antes {old_total})", then "Usar" → EM-032. Someone without Ventas rights sees neither "Cambiar proforma" nor "Usar v2"; an old button answers EM-034 "Eso se hace en Ventas…".
+13. Check Drive: folder `<number>_<customer>` has `3_Carga`, `4_Documentos`, `5_Correos`; files named `<number>_<kind>[_<doc>].<ext>` (R-E9); the packing list Sheet and PDF; mail in the booking thread via "Más" → "Correos" (EM-542; shown only once the booking has a mail, and not after closing, when the card has only "Archivos"; Drive, Sheet and mail are **[manual]**). Check /admin: "Permisos" → "Ver permisos" shows the forwarder with only "Contenedor".
+14. Clean up, on a shipment that is not closed: in Ventas "Anular" the quotation ("Solo anular"); the shipment card then shows EM-033 "Venta anulada en Ventas." and "Anular embarque" (admin; EM-012 "¿Anular este embarque? Los archivos se conservan.").
 
 ## Captura (invoice photo on WhatsApp)
 
@@ -292,6 +302,10 @@ Precondition: capture is always on; the sender has a profile allowed to use a fl
 
 Spec and code disagree here; the script follows the code. Fix the spec (or the code) when the run settles it.
 
+- R-Q39 gives whoever answers second "Ver comprobante" and "Corregir"; the code adds them only when the first answer
+  recorded a payment.
+- R-Q25 and R-Q29 offer "Pedir a proveedor" with no condition; the code shows it only with `purchases` on and the
+  "Compras" area.
 - R-K22 (mvp0) lists only ventas, compras and embarques for invites; E-D241 adds recibos, gastos and contenedor, and the
   code allows them (`catalogo` is left out on purpose, R-C1).
 - R-A2 and R-K18 omit the /admin rows "Módulos", "SUNAT" and "Solicitudes (n)"; the code has them.

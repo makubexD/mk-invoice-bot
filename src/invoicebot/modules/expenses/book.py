@@ -116,7 +116,12 @@ async def _fresh(tx: Tx, row_id: int, state: str) -> BookRow | None:
 
 def book_of(row: BookRow, book: BookSettings) -> BookSettings:
     """Return where ``row``'s sheet row is: its own tab, or the configured book when it has none (E-D092)."""
-    if row.sheet_row is None or row.spreadsheet_id is None or row.tab is None:
+    return book if row.sheet_row is None else _kept_book(row, book)
+
+
+def _kept_book(row: BookRow, book: BookSettings) -> BookSettings:
+    """Return the tab ``row`` was started in, or the configured book when none was chosen yet."""
+    if row.spreadsheet_id is None or row.tab is None:
         return book
     return book.model_copy(update={"spreadsheet_id": row.spreadsheet_id, "tab": row.tab})
 
@@ -220,6 +225,7 @@ async def _append_one(
     tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, now: datetime
 ) -> tuple[int | None, bool, bool]:
     """Append one row; return the sheet row written (if any), whether the run must stop, and if it is held."""
+    book = _kept_book(row, book)  # E-D092: also once an earlier attempt's sheet row is cleared
     settled, held = await _settle_earlier_attempt(tx, sheets, book, row, now)
     if held:
         return None, False, True
