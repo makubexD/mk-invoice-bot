@@ -50,6 +50,9 @@ MEDIA_MAX_BYTES = MediaMaxBytes(image=10 * MEGABYTE, pdf=10 * MEGABYTE, xml=MEGA
 #: The day a test pays: yesterday, so its ``dd/mm`` names this very day on any run date (R-7.12).
 PAID_ON = datetime.now(ZoneInfo(TIMEZONE)).date() - timedelta(days=1)
 PAID_DAY = f"{PAID_ON:%d/%m}"
+#: Two invoice times two days apart, inside the database clock's 180-day candidate window (R-7.12).
+OLDER = datetime.now(UTC).replace(hour=15, minute=0, second=0, microsecond=0) - timedelta(days=40)
+NEWER = OLDER + timedelta(days=2)
 #: An invoice id no test creates.
 UNKNOWN_INVOICE_ID = 999_999_999
 
@@ -270,13 +273,11 @@ async def test_command_amount_with_two_sets_lists_them_oldest_first_as_br_p02(
     """R-7.12: two matching sets answer BR-P02 with one button each, oldest set first."""
     profile_id = _unique("profile")
     flow = _flow()
-    older = datetime(2026, 11, 1, 15, 0, tzinfo=UTC)
-    newer = datetime(2026, 11, 3, 15, 0, tzinfo=UTC)
     async with db_pool.connection() as conn:
-        old_a = await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=older)
-        old_b = await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=older)
-        new_a = await _invoice(conn, profile_id, flow.flow_id, "70.00", created_at=newer)
-        new_b = await _invoice(conn, profile_id, flow.flow_id, "30.00", created_at=newer)
+        old_a = await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=OLDER)
+        old_b = await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=OLDER)
+        new_a = await _invoice(conn, profile_id, flow.flow_id, "70.00", created_at=NEWER)
+        new_b = await _invoice(conn, profile_id, flow.flow_id, "30.00", created_at=NEWER)
         await _run(conn, profile_id, f"{PAID_DAY} 100.00", flow)
         replies = await _replies(conn, profile_id)
         proposals = await _proposals(conn, profile_id)
@@ -285,8 +286,8 @@ async def test_command_amount_with_two_sets_lists_them_oldest_first_as_br_p02(
     proposal_id, _paid_on, amount, sets = proposals[0]
     assert amount == Decimal("100.00")
     assert sets == [[old_a, old_b], [new_a, new_b]]
-    old_line = PAYMENT_SET_LINE.format(n=1, fecha_min="01/11", count=2, ids=f"#{old_a} #{old_b}")
-    new_line = PAYMENT_SET_LINE.format(n=2, fecha_min="03/11", count=2, ids=f"#{new_a} #{new_b}")
+    old_line = PAYMENT_SET_LINE.format(n=1, fecha_min=f"{OLDER:%d/%m}", count=2, ids=f"#{old_a} #{old_b}")
+    new_line = PAYMENT_SET_LINE.format(n=2, fecha_min=f"{NEWER:%d/%m}", count=2, ids=f"#{new_a} #{new_b}")
     assert replies == [
         (
             MESSAGES["BR-P02"].format(monto="100.00", set_lines=f"{old_line}\n{new_line}"),
@@ -306,13 +307,11 @@ async def test_br_p02_outbox_buttons_build_a_valid_whatsapp_payload(
     """R-7.12: BR-P02's outbox buttons build a WhatsApp payload, so no title overflows Meta's limit."""
     profile_id = _unique("profile")
     flow = _flow()
-    older = datetime(2026, 11, 1, 15, 0, tzinfo=UTC)
-    newer = datetime(2026, 11, 3, 15, 0, tzinfo=UTC)
     async with db_pool.connection() as conn:
-        await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=older)
-        await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=older)
-        await _invoice(conn, profile_id, flow.flow_id, "70.00", created_at=newer)
-        await _invoice(conn, profile_id, flow.flow_id, "30.00", created_at=newer)
+        await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=OLDER)
+        await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=OLDER)
+        await _invoice(conn, profile_id, flow.flow_id, "70.00", created_at=NEWER)
+        await _invoice(conn, profile_id, flow.flow_id, "30.00", created_at=NEWER)
         await _run(conn, profile_id, f"{PAID_DAY} 100.00", flow)
         replies = await _replies(conn, profile_id)
 
@@ -330,13 +329,11 @@ async def test_br_p02_buttons_all_start_with_the_payment_prefix(
     """R-7.12: every button payments builds starts with the prefix intake routes presses on."""
     profile_id = _unique("profile")
     flow = _flow()
-    older = datetime(2026, 11, 1, 15, 0, tzinfo=UTC)
-    newer = datetime(2026, 11, 3, 15, 0, tzinfo=UTC)
     async with db_pool.connection() as conn:
-        await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=older)
-        await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=older)
-        await _invoice(conn, profile_id, flow.flow_id, "70.00", created_at=newer)
-        await _invoice(conn, profile_id, flow.flow_id, "30.00", created_at=newer)
+        await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=OLDER)
+        await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=OLDER)
+        await _invoice(conn, profile_id, flow.flow_id, "70.00", created_at=NEWER)
+        await _invoice(conn, profile_id, flow.flow_id, "30.00", created_at=NEWER)
         await _run(conn, profile_id, f"{PAID_DAY} 100.00", flow)
         replies = await _replies(conn, profile_id)
 
@@ -352,18 +349,17 @@ async def test_command_amount_without_a_matching_set_lists_pending_as_br_p03(
     """R-7.12: an amount no set adds up to answers BR-P03 with the pending invoices."""
     profile_id = _unique("profile")
     flow = _flow()
-    older = datetime(2026, 11, 1, 15, 0, tzinfo=UTC)
     async with db_pool.connection() as conn:
-        first = await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=older)
-        second = await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=older)
+        first = await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=OLDER)
+        second = await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=OLDER)
         await _run(conn, profile_id, f"{PAID_DAY} 100.01", flow)
         replies = await _replies(conn, profile_id)
         proposals = await _proposals(conn, profile_id)
 
     lines = "\n".join(
         [
-            PAYMENT_LINE.format(id=first, fecha="01/11", monto="60.00"),
-            PAYMENT_LINE.format(id=second, fecha="01/11", monto="40.00"),
+            PAYMENT_LINE.format(id=first, fecha=f"{OLDER:%d/%m}", monto="60.00"),
+            PAYMENT_LINE.format(id=second, fecha=f"{OLDER:%d/%m}", monto="40.00"),
         ]
     )
     text = MESSAGES["BR-P03"].format(monto="100.01", fecha=PAID_DAY, invoice_lines=lines)
@@ -377,18 +373,17 @@ async def test_command_ids_naming_a_non_candidate_answers_br_p03(
     """BR-P03: the #id form naming a non-candidate lists what is pending and shows no amount."""
     profile_id = _unique("profile")
     flow = _flow()
-    older = datetime(2026, 11, 1, 15, 0, tzinfo=UTC)
     async with db_pool.connection() as conn:
-        first = await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=older)
-        second = await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=older)
+        first = await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=OLDER)
+        second = await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=OLDER)
         await _run(conn, profile_id, f"{PAID_DAY} #{first} #{UNKNOWN_INVOICE_ID}", flow)
         replies = await _replies(conn, profile_id)
         proposals = await _proposals(conn, profile_id)
 
     lines = "\n".join(
         [
-            PAYMENT_LINE.format(id=first, fecha="01/11", monto="60.00"),
-            PAYMENT_LINE.format(id=second, fecha="01/11", monto="40.00"),
+            PAYMENT_LINE.format(id=first, fecha=f"{OLDER:%d/%m}", monto="60.00"),
+            PAYMENT_LINE.format(id=second, fecha=f"{OLDER:%d/%m}", monto="40.00"),
         ]
     )
     text = PAYMENT_IDS_NOT_PENDING.format(fecha=PAID_DAY, invoice_lines=lines)
@@ -638,13 +633,11 @@ async def test_br_p02_set_lines_show_the_invoice_date(
     """BR-P02: the set lines show the invoice date, not the date the invoice was created."""
     profile_id = _unique("profile")
     flow = _flow()
-    older = datetime(2026, 11, 1, 15, 0, tzinfo=UTC)
-    newer = datetime(2026, 11, 3, 15, 0, tzinfo=UTC)
     async with db_pool.connection() as conn:
-        old_a = await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=older)
-        old_b = await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=older)
-        new_a = await _invoice(conn, profile_id, flow.flow_id, "70.00", created_at=newer)
-        new_b = await _invoice(conn, profile_id, flow.flow_id, "30.00", created_at=newer)
+        old_a = await _invoice(conn, profile_id, flow.flow_id, "60.00", created_at=OLDER)
+        old_b = await _invoice(conn, profile_id, flow.flow_id, "40.00", created_at=OLDER)
+        new_a = await _invoice(conn, profile_id, flow.flow_id, "70.00", created_at=NEWER)
+        new_b = await _invoice(conn, profile_id, flow.flow_id, "30.00", created_at=NEWER)
         for invoice_id in (old_a, old_b):
             await _set_fecha(conn, invoice_id, date(2026, 9, 5))
         for invoice_id in (new_a, new_b):
