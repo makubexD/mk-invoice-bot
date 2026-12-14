@@ -85,7 +85,7 @@ EXPORTS = Catalog(
         "EM-064": "No pude leer o guardar el archivo. Envíalo otra vez.",
         "EM-065": "Número del documento:",
         "EM-066": "No entendí el dato. {hint}",
-        "EM-067": "Importe total del documento:",
+        "EM-067": "Importe total del documento (ejemplo: 3,000.50):",
         "EM-068": (
             "Con lo escrito a mano, facturas menos notas dan {total}, como la proforma."
             "\n{typed}\nFalta que el administrador lo confirme."

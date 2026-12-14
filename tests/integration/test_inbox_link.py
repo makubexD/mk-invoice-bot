@@ -18,6 +18,7 @@ from integration.inbox_chat import (
     _empty_inbox,  # noqa: F401  autouse
     arrive,
     buttons,
+    chat_for,
     said,
     watching,
 )
@@ -72,16 +73,23 @@ def _chat(pool: Pool, tmp_path: Path, mail: FakeMail, folders: FakeFolders) -> C
     return chat
 
 
-async def _expense(pool: Pool) -> int:
+async def _expense(pool: Pool, nn: int = 1) -> int:
     async with pool.connection() as conn:
-        party = await add_party(conn, "Servicios Ejemplo")
+        party = await add_party(conn, "Servicios Ejemplo" if nn == 1 else f"Servicios Ejemplo {nn}")
         row = await (
             await conn.execute(
                 "INSERT INTO expenses_expenses (number, year, month, nn, folder_name, party_id, "
                 "category_id, invoice_state, state, created_by, created_at) VALUES "
-                "('G-2026-11-01', 2026, 11, 1, '01_Servicios', %s, %s, 'missing', 'open', 'owner', %s) "
+                "(%s, 2026, 11, %s, %s, %s, %s, 'missing', 'open', 'owner', %s) "
                 "RETURNING id",
-                (party, await category_id(conn, "Combustible"), datetime.now(UTC)),
+                (
+                    f"G-2026-11-{nn:02d}",
+                    nn,
+                    f"{nn:02d}_Servicios",
+                    party,
+                    await category_id(conn, "Combustible"),
+                    datetime.now(UTC),
+                ),
             )
         ).fetchone()
     assert row is not None
@@ -264,3 +272,79 @@ async def test_the_suggested_expense_with_its_invoice_takes_files_unasked(
 
     assert "Guardé" in said(done)
     assert "factura" not in said(done)
+
+
+async def test_back_and_cancel_on_the_way_to_filing_hold_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I10: Volver, Cancelar and typed text leave the mail on the list; a later answer still files it."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _expense(db_pool)
+    sent = mail.add("t1", subject="Factura", sender=VENDOR, attachment_names=("F002-318.pdf",))
+    mail.files[sent.id] = (PDF, XML)
+    await arrive(chat)
+
+    card = await chat.press(buttons(await chat.send("/correo"))["1"])
+    chosen = await chat.press(buttons(card)["Vincular a un gasto"])
+    card = await chat.press(buttons(chosen)["Volver"])
+    chosen = await chat.press(buttons(card)["Vincular a un gasto"])
+    question = await chat.press(buttons(chosen)["1"])
+    card = await chat.press(buttons(question)["Cancelar"])
+    await chat.send("hola")
+    assert await _state(db_pool) == [("pending", "missing")]
+
+    done = await chat.press(buttons(question)["Es la factura"])
+
+    assert "factura archivada" in said(done)
+    opened = await chat.press(buttons(done)["G-2026-11-01"])
+    assert "G-2026-11-01" in said(opened)
+    assert await _state(db_pool) == [("linked", "filed")]
+
+
+async def test_an_old_more_button_shows_the_expenses_left_not_none(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I10: the page "Más" pointed at emptied meanwhile; the first page is shown, not "no hay gastos"."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    for nn in range(1, 7):
+        await _expense(db_pool, nn)
+    mail.add("t1", subject="Factura", sender=VENDOR, attachment_names=("a.pdf",))
+    await arrive(chat)
+    card = await chat.press(buttons(await chat.send("/correo"))["1"])
+    first = await chat.press(buttons(card)["Vincular a un gasto"])
+    assert "Más" in buttons(first)
+    await _sql(
+        db_pool,
+        "UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = now() WHERE nn = 6",
+    )
+
+    stale = await chat.press(buttons(first)["Más"])
+
+    assert "G-2026-11-01" in said(stale)
+    assert "Más" not in buttons(stale)
+
+
+async def test_a_pick_after_gastos_is_turned_off_answers(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I10: with Gastos off the old button shows the mail again, without "Vincular", and holds nothing."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _expense(db_pool)
+    mail.add("t1", subject="Factura", sender=VENDOR, attachment_names=("a.pdf",))
+    await arrive(chat)
+    card = await chat.press(buttons(await chat.send("/correo"))["1"])
+    chosen = await chat.press(buttons(card)["Vincular a un gasto"])
+    question = await chat.press(buttons(chosen)["1"])
+    without = chat_for(db_pool, tmp_path, "telegram", mail)
+
+    for stale in (
+        buttons(card)["Vincular a un gasto"],
+        buttons(chosen)["1"],
+        buttons(question)["Es la factura"],
+        buttons(question)["Es otro documento"],
+    ):
+        reply = await without.press(stale)
+
+        assert "Factura" in said(reply)
+        assert "Vincular a un gasto" not in buttons(reply)
+    assert await _state(db_pool) == [("pending", "missing")]

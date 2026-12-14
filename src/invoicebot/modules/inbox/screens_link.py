@@ -50,6 +50,17 @@ def _plain(names: tuple[str, ...]) -> str:
     return ", ".join(shown.line(name, _NAME_MAX) for name in names)
 
 
+async def _filable(ctx: ModuleContext, msg: InboundMessage, arg: str) -> records.Entry | None:
+    """The listed mail a filing button names, or None with the reason shown.
+
+    With Gastos off since the button was sent, the mail's card is shown: it no longer offers "Vincular".
+    """
+    if not ctx.module_on("expenses"):
+        await screens.card(ctx, msg, arg)
+        return None
+    return await screens.open_entry(ctx, arg)
+
+
 async def _usable(ctx: ModuleContext, expense_id: int) -> expenses_api.Expense | None:
     """The expense when files may still go to it, else say so."""
     expense = await expenses_api.get_expense(ctx.conn, ctx.areas, person=ctx.person, expense_id=expense_id)
@@ -71,15 +82,17 @@ class Linking:
         """The buttons these answer, by the word after ``bz_``."""
         return {"link": self._choose, "pick": self._picked, "inv": self._invoice, "oth": self._other}
 
-    async def _choose(self, ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+    async def _choose(self, ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
         entry_arg, page = _pair(arg)
-        if not ctx.module_on("expenses") or (entry := await screens.open_entry(ctx, entry_arg)) is None:
+        if (entry := await _filable(ctx, msg, entry_arg)) is None:
             return
         rows = await expenses_api.open_expenses(ctx.conn, ctx.areas, person=ctx.person, limit=_OPEN_MAX)
         standings = await expenses_api.standings(ctx.conn, [row.expense_id for row in rows])
         waiting = [row for row in rows if standings[row.expense_id].invoice_missing]
         back = screens.button("open", ctx.texts[texts_es.BACK], entry.id)
-        start = max(page, 0) * screens.PAGE
+        # The page a "Más" button pointed at may have emptied since it was sent.
+        page = page if 0 <= page * screens.PAGE < len(waiting) else 0
+        start = page * screens.PAGE
         part = waiting[start : start + screens.PAGE]
         if not part:
             await screens.reply(ctx, "BZ-031", [back])
@@ -92,12 +105,12 @@ class Linking:
             screens.button("pick", str(n), f"{entry.id}-{row.expense_id}") for n, row in enumerate(part, 1)
         ]
         if start + screens.PAGE < len(waiting):
-            buttons.append(screens.button("link", ctx.texts[texts_es.MORE], f"{entry.id}-{max(page, 0) + 1}"))
+            buttons.append(screens.button("link", ctx.texts[texts_es.MORE], f"{entry.id}-{page + 1}"))
         await screens.reply(ctx, "BZ-030", [*buttons, back], lines="\n".join(lines))
 
-    async def _picked(self, ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+    async def _picked(self, ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
         entry_arg, expense_id = _pair(arg)
-        if not ctx.module_on("expenses") or (entry := await screens.open_entry(ctx, entry_arg)) is None:
+        if (entry := await _filable(ctx, msg, entry_arg)) is None:
             return
         if (expense := await _usable(ctx, expense_id)) is None:
             return
@@ -115,15 +128,15 @@ class Linking:
             ctx, "BZ-032", buttons, file=name, number=expense.number, warning=screens.warning(ctx, entry)
         )
 
-    async def _invoice(self, ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
-        await self._answered(ctx, arg, as_invoice=True)
+    async def _invoice(self, ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
+        await self._answered(ctx, msg, arg, as_invoice=True)
 
-    async def _other(self, ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
-        await self._answered(ctx, arg, as_invoice=False)
+    async def _other(self, ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
+        await self._answered(ctx, msg, arg, as_invoice=False)
 
-    async def _answered(self, ctx: ModuleContext, arg: str, *, as_invoice: bool) -> None:
+    async def _answered(self, ctx: ModuleContext, msg: InboundMessage, arg: str, *, as_invoice: bool) -> None:
         entry_arg, expense_id = _pair(arg)
-        if not ctx.module_on("expenses") or (entry := await screens.open_entry(ctx, entry_arg)) is None:
+        if (entry := await _filable(ctx, msg, entry_arg)) is None:
             return
         if await _usable(ctx, expense_id) is not None:
             await self._start(ctx, entry, expense_id, as_invoice=as_invoice)

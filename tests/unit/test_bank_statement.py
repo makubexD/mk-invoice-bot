@@ -209,3 +209,34 @@ def test_match_total_too_big_to_store_is_left_unread() -> None:
 
     assert isinstance(result, Matched)
     assert (result.total_in, result.total_out) == (None, Decimal("800.00"))
+
+
+@pytest.mark.parametrize("dash", ["–", "—"], ids=["en-dash", "em-dash"])
+def test_match_reads_a_range_written_with_a_long_dash(dash: str) -> None:
+    """R-G33: a PDF may join the two dates with a long dash."""
+    result = match(_range().replace(" al ", f" {dash} "), ACCOUNTS)
+
+    assert isinstance(result, Matched)
+    assert (result.year, result.month) == (2026, 11)
+
+
+def test_match_reads_the_currency_on_the_line_under_its_label() -> None:
+    """R-G33: a header set in columns puts "Moneda" and its value on two lines."""
+    text = _range().replace("Moneda: SOLES", "Moneda\nSOLES")
+
+    assert isinstance(match(text, ACCOUNTS), Matched)
+
+
+def test_match_takes_the_labels_currency_over_the_next_lines() -> None:
+    """R-G33: a rate line in dollars under "Moneda: SOLES" does not refuse the statement."""
+    text = _range().replace("Moneda: SOLES", "Moneda: SOLES\nTipo de cambio US$ 3.80")
+
+    assert isinstance(match(text, ACCOUNTS), Matched)
+
+
+def test_match_takes_no_currency_from_a_movement_far_down() -> None:
+    """R-G33: a "moneda" below the header belongs to a movement, so the header's currency stands."""
+    text = _range().replace("Moneda: SOLES", "Saldos en SOLES")
+    movements = "\n".join(["mov"] * 20)
+
+    assert isinstance(match(f"{text}\n{movements}\nCompra de moneda USD", ACCOUNTS), Matched)

@@ -10,11 +10,11 @@ Order: admin first, then the modules in the order of turn-on.md.
 
 ## Manual steps
 
-The other steps of the walked sections are played by `tests/integration/test_live_run_*.py`. These need a real phone or
-sign-in:
+The other steps of the walked sections are played by `tests/integration/test_live_run_*.py`. These need the real thing:
 
 - `/admin` personas, #5 and #7: open the invite link (`t.me` or `wa.me`) on the second phone.
 - `/admin` personas, #9: see the second phone's Telegram Menú change.
+- Catálogo, #19: the first load reads a real Drive folder (server command).
 
 ## /admin: personas, permisos, invitaciones, solicitudes
 
@@ -87,28 +87,28 @@ Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensaje
 Roles: sender = a person with only the `recibos` area (use a second account; your own photos follow your capture flows); owner or config admin approves (E-D491; a database admin does not hold `recibos`). Precondition: `expenses` on, `receipts` on (Módulos), company RUC in `config.yaml` correct, sender given "Recibos" (Permisos, invite or join). Texts: `src/invoicebot/modules/receipts/texts_es.py`, specs/erp/receipts/spec.md.
 
 1. Sender: `/ayuda`. Expect K-018 "Envíame la foto o el PDF de tu comprobante a nombre de la empresa." Menú lists `/reembolsos`, `/guia_recibos`, `/estado`, `/cancelar`, `/reprocesar`, `/pendientes` (R-U8, R-K41).
-2. Sender: send a photo or PDF of a factura or boleta in the company's name (placeholder RUC, not a real one). Expect RC-003 "<doc> de <proveedor> por <total>. ¿La pagaste tú?" with "Sí, la pagué" and "No la pagué yo".
+2. Sender: send a photo or PDF of a factura or boleta in the company's name (placeholder RUC, not a real one). Expect RC-003 "<doc> de <proveedor> por <total>. ¿La pagaste tú?" with "Sí, la pagué" and "No la pagué yo". **[manual]** a real photo or PDF.
 3. Sender: "Sí, la pagué". Expect RC-006 "¿Para qué fue? Escríbelo en una línea." Type a reason (max 200 characters).
 4. Sender: expect RC-007 "Enviado para aprobación. Te aviso cuando lo revisen."
 5. Owner: expect the file, then a card RC-009 "<persona> pide reembolso / <doc> de <proveedor> / Total / Para: <motivo>" with "Aprobar" and "Rechazar". Warnings may follow: RC-040 "Ojo: quien lo envió escribió datos a mano...", RC-041 "Ojo: SUNAT no confirmó este documento." (only when SUNAT answered and did not confirm; with the check off no SUNAT warning appears, turn-on [§5](turn-on.md#5-receipts-recibos)).
 6. Owner: "Aprobar". Expect RC-015 "¿En qué categoría va el gasto?" (buttons, "Más categorías"). Pick one.
 7. Owner: expect RC-017 "Aprobado: G-... . Por reembolsar a Ana." Sender gets RC-019 "Aprobaron <doc>. Queda pendiente tu reembolso de <total>."
-8. Check in Drive/Sheets: the expense exists in Gastos with the file as its invoice, folder of the approval month (E-D499); the Gastos book has no row yet (R-U12, R-G15).
+8. Check in Drive/Sheets: the expense exists in Gastos with the file as its invoice, folder of the approval month (E-D499); the Gastos book has no row yet (R-U12, R-G15). **[manual]** real Drive and Sheets.
 9. Owner: `/reembolsos`. Expect RC-028 "Comprobantes por aprobar y por reembolsar:" with rows "Por reembolsar" (RC-035) and the claim; open it: RC-032 "... Paga desde el gasto, con el comprobante de la transferencia." with "Registrar pago".
-10. Owner: "Registrar pago" and, on the expense, register the payment with the transfer proof. Check: it is in `Comprobantes/` and the book now has its row.
+10. Owner: "Registrar pago" opens the expense (GA-009); press "Registrar pago" there, send the transfer proof, answer the amount or date if the bot cannot read them, and pick the account (GA-005, then GA-015). Check: the proof is in `Comprobantes/` and the book now has its row. **[manual]** a real proof, Drive and Sheets.
 11. Sender: within a minute expect RC-025 "Te reembolsaron <total> por <doc>." Then `/reembolsos` for sender: RC-026 "No hay comprobantes pendientes."
 12. Edge, owner: second test document; "Rechazar". Expect RC-021 "¿Por qué lo rechazas? Escríbelo en una línea." with "Sin motivo"; type a reason. Owner gets RC-024 "Rechazado."; sender RC-023 "Rechazaron <doc>. <motivo>" and can send it again (E-D495). Nothing filed.
 13. Edge, sender: press "No la pagué yo" on a document. After the reason, the owner's card is RC-010 "<persona> envía un comprobante que no pagó"; on approval RC-018 "Aprobado: G-...", sender RC-020; no repayment mark.
-14. Edge, sender: send the same document twice. Capture's duplicate answer stops it; a document already registered is flagged RC-012 "Ojo: este documento ya está registrado." on a card, and "Aprobar" is refused with RC-016 "No se puede aprobar: ese documento ya está registrado."
+14. Edge: send the same document twice from the same sender. Capture's duplicate answer (BR-E04) stops it. When a second person with `recibos` sends it, their claim's card warns RC-011 "Ojo: ya lo envió <persona>."; when only capture holds it, RC-012 "Ojo: este documento ya está registrado.". Once it is an expense, "Aprobar" is refused with RC-016 "No se puede aprobar: ese documento ya está registrado."
 15. Edge, sender: send a document made to another buyer's RUC. Expect capture's refusal, no RC-003 question (R-U4).
-16. Edge, sender: type `/ventas` (no area). Expect K-002 "No tienes acceso a Ventas." (or K-005 "Aquí puedes usar: ..." if they have other module commands).
+16. Edge, sender: type `/ventas` (no area). While Ventas is not on yet, expect K-018, as for any other text (R-U3). Once it is on, expect K-002 "No tienes acceso a Ventas."
 17. Edge, sender: press an old "Sí, la pagué" after submitting. Expect RC-008 "Eso ya está resuelto."
 18. Edge: with `receipts` turned off in Módulos, sender writes. Expect K-019 "Los recibos todavía no están listos. Avísale a quien te invitó."
 19. Owner: remove "Recibos" from the sender in "Permisos" (AD-006); claims already sent stay with the admin (R-U7).
 
 ## Catálogo (catalog)
 
-Roles: user with `catalogo` (and `admin`) holds every action; only `admin` edits a supplier's bank account (R-C18); Compras may add suppliers/products/prices but not merge, hide, manage categories or answer doubts; Ventas adds customers and products. Precondition: `catalog` on (Módulos; every setting has a default), person given "Catálogo" (Permisos), real SUNAT lookups optional (turn-on [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module); with the fake port a supplier saves as "sin verificar"). Texts: `src/invoicebot/modules/catalog/texts_es.py`, specs/erp/mvp2a R-C1 to R-C27.
+Roles: user with `catalogo` (and `admin`) holds every action; only `admin` edits a supplier's bank account (R-C18); Compras may add suppliers/products/prices through its own flows, not `/catalogo` (step 15); Ventas adds customers and products. Precondition: `catalog` on (Módulos; every setting has a default), person given "Catálogo" (Permisos), real SUNAT lookups optional (turn-on [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module); with the fake port a supplier saves as "sin verificar"). Texts: `src/invoicebot/modules/catalog/texts_es.py`, specs/erp/mvp2a R-C1 to R-C27.
 
 1. Catalog user: `/catalogo`. Expect CA-001 "Proveedores: N · Clientes: N · Productos: N · Dudas por revisar: N" with "Proveedores", "Clientes", "Productos", "Categorías", "Revisar dudas (n)", "Historial", then "Volver" (an `admin` holder) or "Salir".
 2. Edge, user: "Proveedores" → "Nuevo proveedor" with no category yet. Type a RUC and a short name; at the category step expect CA-115 "Aún no hay categorías. Créalas en Catálogo → Categorías." and the supplier is not saved.
@@ -120,15 +120,15 @@ Roles: user with `catalogo` (and `admin`) holds every action; only `admin` edits
 8. Edge, user: use a RUC that SUNAT lists as not ACTIVO/HABIDO. Expect CA-008 "⚠ <nombre> SUNAT: ..., ..." with "Guardar igual" and "No guardar"; saved ones carry "⚠" in lists (CA-116).
 9. Edge, user: repeat the same RUC. Expect CA-006 "Ese RUC ya es <nombre corto> (desde ...). Te muestro su ficha."
 10. Catalog user: open the supplier card: "Contactos" → "Agregar contacto": CA-131 "Nombre:", CA-132/133 "Cargo", CA-134 'Correo y celular (uno por línea, o "no"):' (placeholder ana@example.com); expect CA-136 "Contacto ... guardado." Also "Correo cotizaciones" (CA-122, CA-123 on a bad address).
-11. Catalog user: "Productos" → "Nuevo producto": type a name. Expect CA-163 "¿En qué categoría?", CA-164 "¿Cómo lo compras?", CA-165 "¿Cómo lo exportas?", then CA-014 "Creado en <cat>. Compra: ... · Exporta: ...". A similar name first gives CA-102 'Parecidos a "..."' with "Crear producto" or "Buscar parecido".
-12. Catalog user: product card → "Agregar precio". Expect CA-182 "¿Proveedor?", CA-184 "Precio por <unidad>, sin IGV, en <moneda>:" (placeholder 119.90; CA-185 if text), then CA-016 "Guardado: <proveedor> · <monto> · <mes> · <origen>." Wrong one: "Corregir" → CA-188 "Corregido: ... El anterior queda tachado."
+11. Catalog user: "Productos" → "Nuevo producto": type a name. Expect CA-163 "¿En qué categoría?", CA-164 "¿Cómo lo compras?", CA-165 "¿Cómo lo exportas?", then CA-014 "Creado en <cat>. Compra: ... · Exporta: ...". A name close to another is still created, followed by CA-169 (a doubt for step 13). To see lookalikes before creating: "Productos" → type a name with no hit → CA-013 with "Crear producto" or "Buscar parecido" → CA-102 'Parecidos a "..."'.
+12. Catalog user: product card → "Precios" → "Agregar precio". Expect CA-182 "¿Proveedor?" (for a product with no price yet only "Otro proveedor": CA-183, type part of the name, then pick it), CA-184 "Precio por <unidad>, sin IGV, en <moneda>:" (placeholder 119.90; CA-185 if text), then CA-016 "Guardado: <proveedor> · <monto> · <mes> · <origen>." Wrong one: "Precios" → "Corregir" → CA-186 "¿Qué precio corriges?" (pick the price) → CA-187, type the right price → CA-188 "Corregido: ... El anterior queda tachado."
 13. Catalog user: "Revisar dudas" when two products look alike. Expect CA-020 '¿Son el mismo producto? A · "..." B · "..."' with "Sí, unir", "Son distintos", "Saltar", "Más tarde"; "Sí, unir": CA-021 'Unidos como "...". ...'. No doubts: CA-197 "No quedan dudas por revisar."
-14. Catalog user: supplier card → "Ocultar proveedor". Expect CA-012 "Deja de salir en las listas. Su historial (...) se queda. ¿Oculto?" → "Ocultar": CA-195 "Oculto. Lo puedes mostrar de nuevo desde <lista> → Ocultos." "Ocultos" → "Mostrar": CA-196 "Visible de nuevo en ...".
+14. Catalog user: supplier card → "Ocultar proveedor". Expect CA-012 "Deja de salir en las listas. Su historial (...) se queda. ¿Oculto?" → "Ocultar": CA-195 "Oculto. Lo puedes mostrar de nuevo desde <lista> → Ocultos." "Ocultos" → the supplier → its card → "Mostrar": CA-196 "Visible de nuevo en ...".
 15. Edge, Compras-only user: type `/catalogo`. Expect K-002 "No tienes acceso a Catálogo." (the area is checked at the front door, so hide, merge and "Categorías" are out of reach). Only `admin` sees the bank-account edit ("Cuenta bancaria").
 16. Edge, no area: a person without "Catálogo" types `/catalogo`. Expect K-002 "No tienes acceso a Catálogo."
-17. Catalog user: supplier card → "Historial" (CA-553). Expect CA-556 "Historial de <nombre>. Toca un cambio para verlo; el de arriba es el último." Open the hide version: "Restaurar versión" → asks "¿Restauro «<nombre>» como estaba el <fecha>? ..." → "Sí, restaurar": CA-559 "Restauré «<nombre>» como estaba el <fecha>." The restore is a new version, marked "restaurado" (CA-570). The chat shows time, person, action and field count, never values.
-18. Check in Drive/Sheets and /admin: the Catálogo counts (CA-001) went up by one supplier/product; `/admin` → "Ajustes" → "Empresa" → anexos (company's own anexos) and "Horarios" → "Hora revisión SUNAT" exist; "Mensajes" → "Por área" → "Catálogo" lists `CA-` texts. Hide the test supplier, customer and category afterwards (turn-on [§6](turn-on.md#6-sales-ventas), "Ocultar cliente").
-19. Optional, owner: the first load (`invoicebot catalog-load --drive <folder id> --dry-run`) is a [server] step, not chat; after it the admin gets CA-030 "Terminé de leer tu Drive (...)" with "Revisar dudas", "Ver resumen", "Más tarde" (R-C24).
+17. Catalog user: supplier card → "Historial" (CA-553). Expect CA-556 "Historial de <nombre>. Toca un cambio para verlo; el de arriba es el último." Open the hide version: "Restaurar versión" → asks "¿Restauro «<nombre>» como estaba el <fecha>? ..." → "Sí, restaurar": CA-559 "Restauré «<nombre>» como estaba el <fecha>." The restore is a new version, marked "restaurado" (CA-570). Restoring the hide version hides the supplier again (show it from "Ocultos"). The chat shows time, person, action and field count, never values.
+18. Check in the chat and /admin (the catalog writes nothing to Drive or Sheets): the Catálogo counts (CA-001) include the new suppliers and products that are not hidden; `/admin` → "Ajustes" → "Empresa" → anexos (company's own anexos) and "Horarios" → "Hora revisión SUNAT" exist; "Mensajes" → "Por área" → "Catálogo" lists `CA-` texts. Hide the test supplier, customer and category afterwards (turn-on [§6](turn-on.md#6-sales-ventas), "Ocultar cliente").
+19. **[manual]** Optional, owner: the first load (`invoicebot catalog-load --drive <folder id> --dry-run`) is a [server] step, not chat; after it the admin gets CA-030 "Terminé de leer tu Drive (...)" with "Revisar dudas", "Ver resumen", "Más tarde" (R-C24).
 
 ## Gastos (`/gastos`, area `gastos`; R-G1..R-G23, spec mvp4a; texts `GA-`)
 
