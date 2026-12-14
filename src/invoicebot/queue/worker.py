@@ -41,6 +41,11 @@ def _context(job: Job) -> dict[str, object]:
     return {"job_id": job.id, "step": job.step, "invoice_id": job.invoice_id}
 
 
+def _elapsed_ms(started: float) -> int:
+    """Whole milliseconds since ``started`` on the performance counter (R-9.5)."""
+    return int((time.perf_counter() - started) * 1000)
+
+
 class Worker:
     """Claim and run jobs until cancelled (R-9.4)."""
 
@@ -124,6 +129,7 @@ class Worker:
                     **context,
                     "expected": moved.expected,
                     "actual": moved.actual,
+                    "duration_ms": _elapsed_ms(started),
                 },
             )
         except Exception as exc:
@@ -134,7 +140,7 @@ class Worker:
                 job.step,
                 type(exc).__name__,
                 error_where(exc),
-                extra=context,
+                extra={**context, "duration_ms": _elapsed_ms(started)},
             )
             await self._record_failure(job, describe_error(exc))
             return
@@ -144,12 +150,11 @@ class Worker:
                     "worker %s: job %d finished after losing its lease",
                     self._worker_id,
                     job.id,
-                    extra=context,
+                    extra={**context, "duration_ms": _elapsed_ms(started)},
                 )
                 return
         if succeeded:
-            duration_ms = int((time.perf_counter() - started) * 1000)
-            logger.info("job_done", extra={**context, "duration_ms": duration_ms})
+            logger.info("job_done", extra={**context, "duration_ms": _elapsed_ms(started)})
 
     async def _record_failure(self, job: Job, error: str) -> None:
         """Record a failed attempt; a lost lease is only logged (R-9.4)."""
