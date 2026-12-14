@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
@@ -24,16 +25,19 @@ _SHAPES = {
 }
 #: A seal this long with letters and digits has a shape of its own.
 _SEAL_SHAPE_MIN = 5
-#: What a seal label introduces, up to two values: "Precinto línea N° 123456 / 654321".
+#: What a seal label introduces: "Precinto aduanero N° 123456 / 654321", "Seal No: 123456".
+_SEAL_WORDS = (
+    r"\(S\)|DE|DEL|ADUANA|ADUANAS|ADUANERO|L[IÍ]NEA|NAVIERA|ADICIONAL|SEGURIDAD|SUNAT|CONTENEDOR|Y"
+    r"|N\.?[°O]|N[UÚ]MERO|NRO|NOS|NR|NUMBER"
+)
 _SEAL_VALUE = r"[A-Z0-9]+(?:-[A-Z0-9]+)*"
 _SEAL_LABELLED = re.compile(
-    r"(?<![A-Z])(?:PRECINTOS?|SEALS?)"
-    r"(?:[ \t]+(?:DE[ \t]+)?(?:ADUANAS?|L[IÍ]NEA|NAVIERA|ADICIONAL))?"
-    r"(?:[ \t]*[1-3](?=[ \t]*[:.]))?"
-    r"(?:[ \t]*(?:N[°º]|NRO\.?|NO\.|#))?"
-    r"[ \t]*(?:[:.][ \t]*)?(?:\n[ \t]*)?"  # no two runs of blanks side by side: they backtrack
-    rf"({_SEAL_VALUE}(?:[ \t]*(?:/|,| Y )[ \t]*{_SEAL_VALUE})?)"
+    r"(?<![A-Z])(?:PRECINTOS?|SEALS?)(?![A-Z])"
+    rf"(?:[ \t]*(?:(?:{_SEAL_WORDS})(?![A-Z])\.?|[1-3](?=[ \t]*[:.])))*"
+    r"[ \t]*(?:[:.#][ \t]*)?(?:\n[ \t]*)*"  # no two runs of blanks side by side: they backtrack
+    rf"({_SEAL_VALUE}(?:[ \t]*(?:[/,-]|Y(?![A-Z0-9]))[ \t]*{_SEAL_VALUE}){{0,3}})"
 )
+
 _GUIDE = re.compile(r"(?<![A-Z0-9])(EG[0-9]{2}|T[0-9]{3}) ?- ?(?:N[°º] ?)?([0-9]{1,8})(?![0-9])")
 
 
@@ -51,10 +55,17 @@ def _whole(pattern: str) -> str:
     return f"(?<![A-Z0-9])(?:{pattern})(?![A-Z0-9])"
 
 
+def _own_shape(value: str) -> bool:
+    """Whether a value of letters and digits is long enough to be told apart anywhere."""
+    mixed = any(c.isalpha() for c in value) and any(c.isdigit() for c in value)
+    return mixed and len(value) >= _SEAL_SHAPE_MIN
+
+
 def _shape(field: str, value: str) -> str | None:
     if field in _SHAPES:
         return _SHAPES[field]
-    if not field.startswith("seal_") or not value:
+    seal = field.startswith("seal_") and any(c.isdigit() for c in value)
+    if not seal and not _own_shape(value):
         return None
     runs = re.findall(r"[A-Z]+|[0-9]+", value)
     return "".join(f"[A-Z]{{{len(r)}}}" if r.isalpha() else f"[0-9]{{{len(r)}}}" for r in runs)
@@ -66,10 +77,10 @@ def _searched(field: str, value: str, upper: str) -> str:
     A seal of digits only, or a very short one, looks like a date or a quantity, so it counts only
     after a seal label.
     """
-    mixed = any(c.isalpha() for c in value) and any(c.isdigit() for c in value)
-    if field in _SHAPES or (mixed and len(value) >= _SEAL_SHAPE_MIN):
+    if not field.startswith("seal_") or _own_shape(value):
         return upper
-    return " | ".join(found[1] for found in _SEAL_LABELLED.finditer(upper))
+    plain = unicodedata.normalize("NFKC", upper).upper().replace("\r", "")
+    return " | ".join(found[1] for found in _SEAL_LABELLED.finditer(plain))
 
 
 def compare(text: str, expected: Mapping[str, str]) -> list[Check]:

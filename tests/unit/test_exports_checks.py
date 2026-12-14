@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from invoicebot.modules.exports import checks
@@ -56,6 +58,16 @@ def test_numbers_of_a_guide_are_not_plates() -> None:
         ("123456", "Precintos:\n654321", "654321"),
         ("123456", "Seal No. 654321", "654321"),
         ("L200", "Precinto aduana: L300", "L300"),
+        ("123456", "Precinto aduanero: 654321", "654321"),
+        ("123456", "PRECINTO SUNAT 654321", "654321"),
+        ("123456", "Precinto de seguridad:\r\n\r\n654321", "654321"),
+        ("123456", "Precinto línea naviera: 654321", "654321"),
+        ("123456", "Precintos aduana y línea: 654321", "654321"),
+        ("123456", "SEAL NO 654321", "654321"),
+        ("123456", "Seal Number: 654321", "654321"),
+        ("123456", "Seal(s): 654321", "654321"),
+        ("123456", "Precinto N.º\xa0654321", "654321"),
+        ("123456", "Precinto N° 1: 654321", "654321"),
     ],
 )
 def test_another_seal_is_wrong(noted: str, written: str, found: str) -> None:
@@ -77,6 +89,27 @@ def test_the_second_seal_after_one_label_is_checked() -> None:
     expected = {"seal_customs": "111111", "seal_line": "222222"}
 
     assert _marks("Precintos: 111111 / 999999", expected) == [("✓", None), ("✗", "999999")]
+
+
+def test_the_seals_after_a_dash_are_read() -> None:
+    """R-E16: "Precintos: a - b" reads both."""
+    expected = {"seal_customs": "111111", "seal_line": "222222"}
+
+    assert _marks("Precintos: 111111 - 999999", expected) == [("✓", None), ("✗", "999999")]
+
+
+@pytest.mark.parametrize("text", ["PRECINTO" + " \t" * 20_000 + "!", "SEAL" + " " * 40_000 + "Y !"])
+def test_a_padded_label_is_read_at_once(text: str) -> None:
+    """R-E16: file text is untrusted, so the label pattern must not backtrack on blanks."""
+    started = time.monotonic()
+
+    assert _marks(text, {"seal_line": "123456"}) == [("?", None)]
+    assert time.monotonic() - started < 1
+
+
+def test_another_tax_id_is_still_told_apart() -> None:
+    """R-E24: a tax id of letters and digits needs no label."""
+    assert _marks("DE123456780", {"tax_id": "DE123456789"}) == [("✗", "DE123456780")]
 
 
 def test_an_empty_read_is_all_unread() -> None:
