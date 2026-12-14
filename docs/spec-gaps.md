@@ -67,10 +67,10 @@ Covered: requirements `R-A1` to `R-A40`, the text ids of §4 (246, all equal to 
 decisions of §5 (`E-D164`, `E-D166`, `E-D210` and `E-D524` only lightly), against `src/`, `migrations/` and `tests/`.
 A7 and A9 (§6, §7) are deferred by the spec.
 
-| Where | Gap |
-| ----- | --- |
-| E-D528 | With SUNAT lookups off, a flow that lists `sunat_sol` and has SOL secrets still signs in to SUNAT: `app.py` does not read the switch there. Owner: does "nothing is asked of SUNAT" cover it? |
-| R-A29, E-D520 | `scripts/check_erp_config.py` reads `erp.yaml` alone, not what /admin stored: a folder or account set in "Datos" shows as missing, and a module switched in /admin is judged on the file. |
+| Where         | Gap                                                                                                                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E-D528        | With SUNAT lookups off, a flow that lists `sunat_sol` and has SOL secrets still signs in to SUNAT: `app.py` does not read the switch there. Owner: does "nothing is asked of SUNAT" cover it? |
+| R-A29, E-D520 | `scripts/check_erp_config.py` reads `erp.yaml` alone, not what /admin stored: a folder or account set in "Datos" shows as missing, and a module switched in /admin is judged on the file.     |
 
 Fixed in the same change: "Por área" paged nothing, so WhatsApp refused the list with more than nine areas (R-A10);
 Historial showed a removed permission or ended cover as added, and no value for a list change (R-A40); the export
