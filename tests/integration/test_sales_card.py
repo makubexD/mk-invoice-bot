@@ -93,6 +93,23 @@ async def test_the_list_pages_newest_first(db_pool: Pool, tmp_path: Path, channe
     assert _titles(replies) == ["COT-2027-0003", "COT-2027-0002", "COT-2027-0001", "Volver"]
 
 
+@pytest.mark.parametrize("paid", ["pending", "partial"])
+async def test_the_row_of_a_sent_quotation_says_when_it_lapses(
+    db_pool: Pool, tmp_path: Path, paid: str
+) -> None:
+    """R-Q48, E-D340: "vence" only while it can still lapse, so not once it has a payment."""
+    quote_id = await _quote(db_pool, "COT-2027-0001", "sent")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET pay_state = %s WHERE id = %s", (paid, quote_id))
+    chat = sales_chat(db_pool, tmp_path, CHANNELS[0])
+    await chat.send("/ventas")
+
+    replies = await chat.press("ven_list")
+
+    description = replies[-1].buttons[0].description or ""
+    assert ("vence 05/03/2027" in description) == (paid == "pending")
+
+
 @pytest.mark.parametrize(
     ("state", "buttons"),
     [
