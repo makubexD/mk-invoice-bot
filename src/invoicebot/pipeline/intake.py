@@ -25,7 +25,12 @@ from invoicebot.pipeline.commands import (
     handle_command,
     parse_command,
 )
-from invoicebot.pipeline.edits import answer_field, apply_edits, parse_edits
+from invoicebot.pipeline.edits import (
+    RULE_NO_KEY_DOWNLOADS,
+    answer_field,
+    apply_edits,
+    parse_edits,
+)
 from invoicebot.pipeline.fetch_key import RULE_BACK_PRESSURE as RULE_BACK_PRESSURE
 from invoicebot.pipeline.fetch_key import (
     correct_key,
@@ -79,7 +84,6 @@ RULE_LONE_XML = "BR-E10"
 
 #: BR-K02: the typed key's RUC is wrong (R-S8).
 RULE_BAD_KEY_RUC = "BR-K02"
-RULE_NO_KEY_DOWNLOADS = "BR-K07"
 #: Rule that acknowledges a queued invoice (BR-S09).
 RULE_ACK = "BR-S09"
 #: Rule that asks which open invoice an ambiguous upload belongs to (BR-D14).
@@ -380,7 +384,7 @@ async def _store_with_overrides(
             return keyed
     invoice_id = None
     if edits.fields or edits.errors:
-        invoice_id = await apply_edits(conn, msg, edits, timezone=timezone)
+        invoice_id = await apply_edits(conn, msg, edits, timezone=timezone, key_downloads=roles.key_downloads)
     if overrides:
         invoice_id = await apply_overrides(conn, msg, overrides) or invoice_id
     return IntakeResult(status="stored", invoice_id=invoice_id)

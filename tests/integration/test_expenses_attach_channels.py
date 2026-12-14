@@ -282,6 +282,22 @@ async def test_adjuntar_aqui_files_the_kept_pdf_without_asking_for_it(
     assert [r.rule_id for r in (*kinds, *total)] == ["GA-010", "GA-013"]
 
 
+async def test_a_second_tap_on_the_kind_asks_the_total_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-C22: the old kind button at the typed total shows that question again and keeps the file."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"gas_card_{expense.id}")
+    await _pdf(chat, "F001-123.pdf")
+    await chat.press("k_fq_att")
+    kind = chat.button_for("gas_kind_invoice")
+    await chat.press(kind)
+
+    again = await chat.press(kind)
+    done = await chat.send("118.00")
+
+    assert [r.rule_id for r in (*again, *done)] == ["GA-013", "GA-014"]
+
+
 async def test_an_old_adjuntar_never_files_on_another_expense(db_pool: Pool, tmp_path: Path) -> None:
     """R-G26: a file sent at one card is not attached from another."""
     first = await _expense(db_pool)

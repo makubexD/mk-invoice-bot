@@ -31,6 +31,9 @@ from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
+#: 31 December, 19:30 in Lima: UTC is already a year ahead.
+NEW_YEARS_EVE = datetime(2027, 1, 1, 0, 30, tzinfo=UTC)
+
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def rig(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Rig]:
@@ -68,9 +71,11 @@ async def _unit(rig: Rig, operation: records.Operation) -> records.Unit | None:
 async def test_a_loading_day_is_offered_then_a_change_and_the_same_is_silent(rig: Rig) -> None:
     """R-E34: EM-072 changes nothing until "Confirmar"; EM-073 for another day; no repeat."""
     operation = await rig.operation("COT-2027-001", "ABC123456")
-    day = date(datetime.now(UTC).year + 1, 1, 12)
+    day = date(2027, 1, 12)
 
-    await rig.arrives("t1", "ABC123456", body="La carga es el 12 de enero a las 19hr.")
+    await rig.arrives(
+        "t1", "ABC123456", body="La carga es el 12 de enero a las 19hr.", received=NEW_YEARS_EVE
+    )
     [offer] = await sent(rig.pool, "EM-072")
     assert "19:00" in offer.text
     assert (await _now(rig, operation)).load_date is None
@@ -79,10 +84,10 @@ async def test_a_loading_day_is_offered_then_a_change_and_the_same_is_silent(rig
     found = await _now(rig, operation)
     assert (found.load_date, found.load_time) == (day, time(19, 0))
 
-    await rig.arrives("t1", "Re: ABC123456", body="Confirmamos carga 12/01.")
+    await rig.arrives("t1", "Re: ABC123456", body="Confirmamos carga 12/01.", received=NEW_YEARS_EVE)
     assert await sent(rig.pool, "EM-073") == []
 
-    await rig.arrives("t1", "Re: ABC123456", body="La carga pasa al 15 de enero.")
+    await rig.arrives("t1", "Re: ABC123456", body="La carga pasa al 15 de enero.", received=NEW_YEARS_EVE)
     [change] = await sent(rig.pool, "EM-073")
     assert "12/01" in change.text
     assert "15/01" in change.text

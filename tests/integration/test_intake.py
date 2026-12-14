@@ -2577,6 +2577,33 @@ async def test_a_typed_key_correction_without_downloads_answers_br_k07_and_chang
         assert [rule for _, rule in await _replies(conn, profile_id)] == ["BR-K07"]
 
 
+@pytest.mark.parametrize(
+    ("downloads", "serie", "jobs", "rule"),
+    [(False, "E001", [], "BR-K07"), (True, "E002", ["fetch_key"], "REPROCESS_STARTED")],
+    ids=["off", "on"],
+)
+async def test_a_key_corrected_as_an_edit_follows_the_downloads_switch(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    downloads: bool,
+    serie: str,
+    jobs: list[str],
+    rule: str,
+) -> None:
+    """E-D660, BR-K07, R-S12: ``serie=E002`` changes the key and fetches again only with downloads on."""
+    profile_id = _profile()
+    invoice_id = await _key_invoice_waiting(db_pool, profile_id)
+
+    await _inbound(db_pool, profile_id, "serie=E002", replace(NO_ROLES, key_downloads=downloads))
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT flow_data_json->'clave'->>'serie' FROM invoices WHERE id = %s", (invoice_id,)
+        )
+        assert await cur.fetchone() == (serie,)
+        assert await _jobs(conn, invoice_id) == jobs
+        assert [r for _, r in await _replies(conn, profile_id)] == [rule]
+
+
 async def test_a_key_with_a_short_ruc_is_refused_with_br_k02(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

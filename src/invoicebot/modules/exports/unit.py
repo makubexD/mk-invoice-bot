@@ -48,7 +48,8 @@ _CONTAINER = re.compile(r"[A-Z]{3}[UJZ][0-9]{7}")
 _PLATE = re.compile(r"([A-Z0-9]{3})-?([0-9]{3})")
 # shortcut: customs office, year, regime and number; the spec gives no sample of a DAM.
 _DAM = re.compile(r"([0-9]{3})[- ]?(20[0-9]{2})[- ]?([0-9]{2})[- ]?([0-9]{1,6})")
-_KG = re.compile(r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,5})(\.[0-9]{1,3})?(?: ?kgs?)?", re.IGNORECASE)
+#: ``3.800`` is 3800 kg to a Peruvian, 3.8 to another: it is not read, it is asked.
+_KG = re.compile(r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,5})(\.[0-9]{1,2})?(?: ?kgs?)?", re.IGNORECASE)
 
 
 def _words(label: str) -> str:
