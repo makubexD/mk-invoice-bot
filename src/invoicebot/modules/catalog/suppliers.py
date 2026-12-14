@@ -28,6 +28,7 @@ from invoicebot.sunat.port import (
 
 logger = logging.getLogger(__name__)
 
+FLAG: Final = "⚠ "
 _ACTIVE: Final = "ACTIVO"
 _FOUND_DOMICILE: Final = "HABIDO"
 #: The audit actor of a change no person asked for (R-C19).
@@ -124,6 +125,18 @@ async def lookup_supplier(
             source="port",
         )
     )
+
+
+def party_mark(estado: str | None, condicion: str | None) -> str | None:
+    """Return the mark of a saved party, or None when it has none or SUNAT was never asked (R-C7)."""
+    if estado is None or condicion is None:
+        return None
+    return flagged(estado, condicion)
+
+
+def marked_name(name: str, estado: str | None, condicion: str | None) -> str:
+    """Return ``name`` as a row shows it, led by the warning sign when the party is marked (R-C7)."""
+    return name if party_mark(estado, condicion) is None else FLAG + name
 
 
 def flagged(estado: str, condicion: str) -> str | None:

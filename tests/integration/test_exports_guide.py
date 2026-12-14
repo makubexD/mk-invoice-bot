@@ -112,6 +112,21 @@ async def test_what_is_missing_is_asked_one_at_a_time(
     assert "Peso bruto: 23,000 kg" in _one(await chat.send("23000"), "EM-024").text
 
 
+async def test_the_usual_gross_weight_is_the_configured_one(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E15: ``exports.guide_gross_kg`` is the weight until one is noted."""
+    chat = _chat(db_pool, tmp_path)
+    chat.erp_modules = {**chat.erp_modules, "exports": {"guide_gross_kg": 21000}}
+    operation_id = await _operation(db_pool, chat, _UNIT | _SEALS)
+
+    await chat.press(f"emb_guide_{operation_id}")
+    await chat.send("MTC-1")
+    await chat.send("TUC-1")
+    await chat.send("TUC-2")
+    data = _one(await chat.send("20"), "EM-024")
+
+    assert "Peso bruto: 21,000 kg" in data.text
+
+
 async def test_a_guide_that_matches_is_done(db_pool: Pool, tmp_path: Path) -> None:
     """R-E17: all ``✓`` or ``?``: filed, done, with the number read and what could not be."""
     text = "EG07-12 DAM 118-2027-40-012345 ABCU1234567 AAA-111 BBB-222 Q00000001 A12345"

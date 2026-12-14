@@ -402,13 +402,13 @@ If no previous tag is recorded, the failure is reported and nothing is restarted
 
 Once a newer migration has run, `deploy.sh <older tag>` (and `deploy-live.sh`) stops at `alembic upgrade head` with
 `Can't locate revision`, and the running app is left as it is. This also holds after an automatic rollback. To start
-the older image on the migrated database, skip the script (rehearsed on a throwaway stack, 2026-12-09, without the
-live override file):
+the older image on the migrated database, skip the script (rehearsed on a throwaway stack with the live override file,
+2026-12-14):
 
 ```sh
 cd <repo checkout>                            # the -f paths are relative
 LIVE_ROOT="${LIVE_ROOT:-$HOME/.local/share/invoicebot}"
-podman image exists localhost/invoicebot-app:<old tag> && echo present   # a deploy keeps only the 5 newest
+podman image exists localhost/invoicebot-app:<old tag> && echo present   # a deploy keeps the running image and 4 others
 APP_IMAGE=localhost/invoicebot-app:<old tag> CONFIG_DIR="$LIVE_ROOT/config" DB_SECRETS_DIR="$LIVE_ROOT/db" \
     podman compose -p invoicebot-live -f deploy/docker-compose.yml -f deploy/compose.live.yml \
     up -d --no-build --force-recreate app
@@ -432,12 +432,13 @@ never under `config/`, which the backup tars), and never target the live
 database:
 
 ```sh
-createdb -U invoicebot invoicebot_drill
+export PGHOST=localhost PGUSER=invoicebot PGPASSWORD=invoicebot   # the dev Postgres
+createdb invoicebot_drill
 RESTORE_DATABASE_URL="postgresql://invoicebot:invoicebot@localhost:5432/invoicebot_drill" \
     ./scripts/restore_drill.sh ~/age-backup-identity.txt /path/to/db-2026-11-16.dump.age
 ```
 
-The age CLI is not installed on the development host or in CI, so the script
+So that it needs no age CLI (CI has none), the script
 decrypts with `pyrage` inside the repository's `uv` environment: it reads the
 `AGE-SECRET-KEY-` line of the identity file and clears the plaintext dump on
 exit. It needs `psql` and `pg_restore`. The drill refuses a target that already
@@ -454,6 +455,7 @@ Record each run:
 | 2026-11-18       | `db-2026-11-18.dump.age` (44 KB, first live backup)       | Pass: restored into an empty `invoicebot_drill` on the dev Postgres, `invoices: 0`. It found that the Microsoft token lookup never matched a real sign-in (fixed the same day).                                                                                                                   |
 | 2026-12-09       | `db-2026-12-09.dump.age` (throwaway DB at migration 0053) | Pass: drill restored into an empty database, `invoices: 0`, 98 tables as in the source, `alembic_version` 0053; a second run refused the non-empty target. Also restored with `pg_restore --no-owner` (one expected `transaction_timeout` error) and the plain `pre-<tag>.sql.gz` through `psql`. |
 | 2026-12-09       | `db-2026-12-09.dump.age` (throwaway DB at migration 0055) | Pass: `invoices: 0`, 100 tables as in the source, a second run refused the target. Also failed-deploy rollback, manual rollback and a `pre-<tag>` restore.                                                                                                                                        |
+| 2026-12-14       | `db-2026-12-14.dump.age` (throwaway DB at migration 0056) | Pass: `invoices: 0`, 101 tables as in the source, `kv` and `padron` empty, a second run refused                                                                                                                                                                                                   |
 
 ## Uptime check (R-9.14)
 

@@ -29,12 +29,16 @@ _PDF = b"%PDF-1.4 invoice"
 _TAX_ID = "12-3456789"
 
 
-async def _ready(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, dict[bytes, FileText], int, FileText]:
+async def _ready(
+    pool: Pool, tmp_path: Path, exports: dict[str, str] | None = None
+) -> tuple[CatalogChat, dict[bytes, FileText], int, FileText]:
     """The admin's chat, what the reader will say, an operation and the XML that matches its proforma."""
     files: dict[bytes, FileText] = {}
     reader = FakeReader(files)
     deps = replace(with_data_dir(sales_deps(sheet=NewFileSheets()), tmp_path), reader=reader)
     chat = exports_chat(pool, tmp_path, "telegram", deps=deps)
+    if exports:
+        chat.erp_modules = {**chat.erp_modules, "exports": exports}
     operation_id = await _operation(pool, chat, _UNIT | _SEALS)
     return chat, files, operation_id, await _matching(pool, operation_id)
 
@@ -92,6 +96,17 @@ async def test_the_data_to_type_in_sol_is_shown(db_pool: Pool, tmp_path: Path) -
     for part in (_TAX_ID, first.description, "IGV 0.00", "CAJAS -- FOB CALLAO", "Forma de pago: Contado"):
         assert part in data.text
     assert [b.title for b in data.buttons] == ["Subir factura"]
+
+
+async def test_the_typed_data_takes_the_configured_terms(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E24: ``incoterm``, ``loading_port`` and ``payment_terms`` are what EM-047 says."""
+    section = {"incoterm": "CIF", "loading_port": "PAITA", "payment_terms": "Crédito"}
+    chat, _, operation_id, _ = await _ready(db_pool, tmp_path, section)
+
+    data = _one(await chat.press(f"emb_invoice_{operation_id}"), "EM-047")
+
+    assert "CAJAS -- CIF PAITA" in data.text
+    assert "Forma de pago: Crédito" in data.text
 
 
 async def test_a_matching_xml_is_accepted(db_pool: Pool, tmp_path: Path) -> None:

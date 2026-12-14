@@ -16,10 +16,12 @@ sign-in, Drive, bank file or third party:
 
 - `/admin` personas, #5 and #7: open the invite link (`t.me` or `wa.me`) on the second phone.
 - `/admin` personas, #9: see the second phone's Telegram Menú change.
+- `/admin` Módulos, #6: see `/reembolsos` in a Recibos user's Telegram Menú.
 - `/admin` Ajustes, #17: a notice outside the 24-hour window needs a template Meta approved.
 - Recibos, #2: send a real photo or PDF of a receipt.
 - Recibos, #8 and #10: check the real Drive and Sheets after filing and after paying, and send a real transfer proof (#10).
 - Catálogo, #19: the first load reads a real Drive folder (server command).
+- Correo sin atender, #1: send the real mail to the company mailbox.
 - Gastos, precondition: sign in both Google accounts; run on copies of the real book and folders, with a test bot.
 - Gastos, #3: read a real bank's payment proof.
 - Estados de cuenta, #2: the folder link opens `EECC` in Drive.
@@ -67,18 +69,18 @@ Roles: owner (el dueño; config profile, always holds every area), admin (a pers
 Roles: owner changes; other admin only looks (R-A35). Precondition: module's secrets and `google.accounts` set on the server (turn-on.md, "Every time a module is turned on"); for Recibos, `expenses` must be on first.
 
 1. Owner: `/admin` → "Módulos". Expect AD-610 "¿Qué módulo quieres ver?" with one row per module and its state: "encendido", "apagado" or "con error" (AD-175 to AD-177), e.g. "Recibos", "Catálogo", "Estados de cuenta", "Gastos", "Ventas".
-2. Owner: open "Recibos". Expect AD-612 "Recibos: apagado." with "Encender" and "Datos" (Datos shows only for modules that need data; Recibos has none of its own).
+2. Owner: open "Recibos". Expect AD-612 "Recibos: apagado." with "Encender" and "Volver" ("Datos" shows only for modules that need data; Recibos has none of its own).
 3. Edge, owner: with "Gastos" still off press "Encender" on "Recibos". Expect both messages: AD-618 "Todavía no se puede encender Recibos." then AD-616 "… Antes tiene que funcionar: Gastos." Nothing stored.
 4. Owner: turn "Gastos" on first (its "Datos" per step 7), then "Recibos" → "Encender". Expect AD-620 "¿Encender Recibos? El bot se reinicia y no contesta por un momento." with "Confirmar" and "Cancelar".
 5. Owner: "Confirmar". Expect AD-622 "Recibos: guardado. El bot se está reiniciando." Wait about a minute, send `/admin` again.
-6. Check: "Módulos" → "Recibos" now says AD-611 "Recibos: encendido." The Telegram Menú of a Recibos user lists `/reembolsos`.
-7. Owner, a module with Datos (e.g. "Gastos", turn-on [§4](turn-on.md#4-expenses-gastos)): "Datos". Expect AD-623 "Gastos: ¿qué dato quieres poner?" and rows, in order, "Cuenta Google", "Correo de facturas", "Carpeta de facturas", "Libro de gastos", "Copia contable" each marked "falta" or "puesto". Pick "Carpeta de facturas": AD-624 "Pega el enlace de la carpeta de Drive para «...»". Paste a placeholder Drive folder link.
-8. Owner: expect a preview then "Guardar"; AD-629 "Listo: guardé Carpeta de facturas." (AD-630 when a restart follows). A foreign or locked folder gives AD-093/AD-094; a non-link gives AD-070; picking a folder before the Google account gives AD-627 "Primero elige la cuenta Google de este módulo."
+6. **[manual, in part]** Check: "Módulos" → "Recibos" now says AD-611 "Recibos: encendido." The Telegram Menú of a Recibos user lists `/reembolsos`.
+7. Owner, a module with Datos (e.g. "Gastos", turn-on [§4](turn-on.md#4-expenses-gastos)): "Datos". Expect AD-623 "Gastos: ¿qué dato quieres poner?" and rows, in order, "Cuenta Google", "Correo de facturas", "Carpeta de facturas", "Libro de gastos", "Copia contable" each marked "falta" or "puesto". Set "Cuenta Google" first (a folder picked before it gives AD-627 "Primero elige la cuenta Google de este módulo." with only "Cancelar", plus "Original" if a folder is already stored). Then pick "Carpeta de facturas": AD-624 "Pega el enlace de la carpeta de Drive para «...»". Paste a placeholder Drive folder link.
+8. Owner: expect the preview AD-076 "Carpeta de facturas quedará así: …" then "Guardar"; AD-629 "Listo: guardé Carpeta de facturas." (AD-630 when a restart follows). A foreign or locked folder gives AD-093/AD-094; a non-link gives AD-070.
 9. Owner: on a Google account row, check the token line: "Google bien el dd-mm" or "Google: reautorizar" (AD-680, AD-681).
-10. Owner: open an already-set field and press "Original". Expect AD-646 "Listo: ... vuelve al original." (AD-647 when the bot restarts). Refused with AD-648 when a running module uses it.
+10. Owner: open an already-set field and press "Original". Expect AD-078 "¿Vuelvo al original de …?"; press "Sí, volver": AD-646 "Listo: ... vuelve al original." (AD-647 when the bot restarts). When a running module uses the field, "Original" answers AD-648 at once, with no question.
 11. Edge, other admin (not owner): `/admin` → "Módulos" → "Recibos". Expect the plain AD-612/AD-611 card with only "Volver", no "Encender"/"Apagar"; an old switch press answers AD-156 "Solo el dueño puede cambiar «...»." and stores nothing.
 12. Edge, owner: "Apagar" "Gastos" while "Recibos" is on. Expect AD-619 "No se puede apagar Gastos: lo necesita Recibos. Apaga eso primero."
-13. Owner: `/admin` → "SUNAT". Expect AD-660 "Búsquedas en SUNAT: ... Buscar un RUC es gratis. Bajar una factura se paga ... Encender y apagar nunca activan nada de pago." With the fake port it says "de prueba, sin consultar a SUNAT" (AD-665). "Encender" asks AD-666 and restarts the bot; do not press it unless turn-on [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module) is done.
+13. Owner: `/admin` → "SUNAT". Expect AD-660 "Búsquedas en SUNAT: ... Buscar un RUC es gratis. Bajar una factura se paga ... Encender y apagar nunca activan nada de pago." With the fake port it says "de prueba, sin consultar a SUNAT" (AD-665). "Encender" asks AD-666 (press "Cancelar"; "Confirmar" restarts the bot); do not confirm it unless turn-on [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module) is done.
 14. Check: other admin sees the SUNAT card but no change buttons.
 
 ## /admin: Ajustes, Mensajes, Avisos, WhatsApp
@@ -193,13 +195,13 @@ Precondition: `bank` on (turn-on [§3](turn-on.md#3-bank-estados-de-cuenta)): Go
 
 Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin atender" > "Encender"; turn-on [§10](turn-on.md#10-inbox-correo)); `expenses` on for linking. Only admin-area people (owner, admins) see it. Mail from before the module was on is not listed.
 
-1. [outside] Send the company mailbox a mail from an outside address with a PDF attached; wait for the watcher (not an instant message: R-I4).
-2. [admin] Type `/correo`: BZ-010 "Correo sin atender ({count}):" numbered lines `n. sender · "subject" · dd/mm` (BZ-505), five per page, buttons "Ver correo", "Más", "Ignorados". Empty: BZ-011 "No hay correo sin atender."
-3. [admin] Tap "Ver correo": card BZ-020 "De: ... / "asunto" · hora / "texto" / Adjuntos: ..."; if the sender is unverified BZ-022 "⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar." Buttons: "Vincular a un gasto", "Ya está visto", "Ignorar remitente", "Volver".
-4. [admin] Tap "Vincular a un gasto": BZ-030 "¿A qué gasto lo vinculo?" with expense lines (BZ-507) and "A {number}" buttons; a previously linked thread/sender is offered first (R-I11). No expenses: BZ-031 "No hay gastos sin factura. Regístralo en /gastos y vuelve aquí."
-5. [admin] Pick the expense: BZ-032 "¿{file} es la factura de {number}?" with "Es la factura" / "Es otro documento" (R-I12); BZ-045 "Guardando los archivos…".
-6. [expect] "Es la factura" with number, total and currency readable: BZ-033 "Guardé {files} en {number} · factura archivada."; otherwise BZ-034 "...La factura sigue pendiente: adjúntala desde el gasto."; "Es otro documento": BZ-037 "Guardé {files} en {number}."; unsupported/oversize files: BZ-508 "No guardé: {files}."
-7. [check Drive/Sheets] The expense folder holds the file(s) (invoice as `Factura_...pdf` only on the invoice path); the book row concept changes to `-- <serie-número>` only if invoiced; the mail leaves the list (/correo again).
+1. **[manual]** [outside] Send the company mailbox a mail from an outside address with a PDF attached (with its XML too, if step 6 should file the invoice); wait for the watcher (not an instant message: R-I4).
+2. [admin] Type `/correo`: BZ-010 "Correo sin atender ({count}):" numbered lines `n. sender · "subject" · dd/mm hh:mm` (BZ-505), five per page, one button per line (`1` to `5`) that opens that mail, "Más" when there are more, and "Ignorados". Empty: BZ-011 "No hay correo sin atender." with "Ignorados".
+3. [admin] Tap a number: card BZ-020 "De: ... / "asunto" · dd/mm hh:mm / "texto" / Adjuntos: ..."; if the sender is unverified the card adds BZ-022 "⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar." Buttons: "Vincular a un gasto" (only with a file attached and `expenses` on), "Ya está visto", "Ignorar remitente", "Volver". A verified mail with a file, from a thread or address linked before, shows "A {number}" first when `expenses` is on and that expense is not cancelled (R-I11).
+4. [admin] Tap "Vincular a un gasto": BZ-030 "¿A qué gasto lo vinculo?" lists the expenses still without invoice (BZ-507), with a number button each, "Más" and "Volver". None: BZ-031 "No hay gastos sin factura. Regístralo en /gastos y vuelve aquí."
+5. [admin] Pick the expense: with a PDF in the mail, BZ-032 "¿{file} es la factura de {number}?" with "Es la factura" / "Es otro documento" / "Cancelar" (R-I12). Answering gives BZ-045 "Guardando los archivos…". With no PDF, or from "A {number}" on an expense that has its invoice, there is no question.
+6. [expect] "Es la factura" with number, total and currency read from the XML beside the PDF, issued by the expense's supplier, a number not used before: BZ-033 "Guardé {files} en {number} · factura archivada."; otherwise, and for "Es otro documento", while the expense still waits for its invoice: BZ-034 "...La factura sigue pendiente: adjúntala desde el gasto."; on an expense that has it: BZ-037 "Guardé {files} en {number}.". Files of a type or size that cannot be saved are named after it (BZ-508 "No guardé: {files}."); when none can be saved: BZ-036.
+7. [check Drive/Sheets] The expense folder holds the file(s) (invoice as `Factura_...pdf` only on the invoice path); on that path the folder loses "-- FACTURA PENDIENTE" and the book row concept changes to `-- <serie-número>`; the mail leaves the list (/correo again).
 8. [admin] Edge, "Ya está visto" on another mail: it leaves the list (R-I8); reopening a gone mail gives BZ-042 "Ese correo ya no está en la lista."
 9. [admin] Edge, "Ignorar remitente": BZ-040 "¿Dejo de mostrar los correos de {sender}?" > "Confirmar" (or "Cancelar"); all pending mail of that address leaves the list (R-I9). `/correo` > "Ignorados": BZ-041 "Remitentes ignorados: ... Toca un número para quitarlo."; removing it: BZ-044 "Volveré a mostrar los correos nuevos de {sender}."; none: BZ-043.
 10. [check /admin] "Módulos" shows "Correo sin atender" on; next 08:00 summary has one line "Correo sin atender: {count}" (BZ-001, R-I13) when mails from the last day are pending. A non-admin typing `/correo` gets no list (R-I1).
@@ -333,3 +335,4 @@ Spec and code disagree here; the script follows the code. Fix the spec (or the c
 - R-C14 makes an exact name the product with no question; a name with only general words ("gaseosa 500 ml") has no
   brand word, so the matcher never calls it exact and Compras asks CP-100 (owner: spec or code?).
 - R-Q51 lists "Catálogo" in the Compras home for everyone; the code shows it only to someone with the catalog.
+- The inbox spec shows each /correo line with the day only (BZ-010); the screen shows the day and the time.

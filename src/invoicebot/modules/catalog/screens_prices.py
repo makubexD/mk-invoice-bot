@@ -21,6 +21,7 @@ from invoicebot.modules.catalog.format import currency_word, day, money, month, 
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.rights import require
 from invoicebot.modules.catalog.screens_suppliers import supplier_of
+from invoicebot.modules.catalog.suppliers import marked_name
 from invoicebot.modules.catalog.view import back, button, clip, show
 
 _SCREEN: Final = "prices"
@@ -141,7 +142,8 @@ async def _ask_supplier(ctx: CatalogContext, product: products.Product) -> None:
     for party_id in await prices.suppliers_for(ctx.conn, product.id):
         party = await supplier_of(ctx, party_id)
         if party is not None and party.hidden_at is None:
-            offered.append((party.id, party.short_name))
+            name = marked_name(party.short_name, party.sunat_estado, party.sunat_condicion)
+            offered.append((party.id, name))
     await ctx.set_focus("price_supplier", focus_state(_SCREEN, record=product.id))
     other = button(ids.button_id("pricesearch"), ctx.texts[texts_es.OTHER_SUPPLIER])
     await _show_suppliers(ctx, product, offered[:_SUGGESTED_ROWS], [other])
@@ -192,7 +194,8 @@ async def _typed_supplier(ctx: CatalogContext, msg: InboundMessage, text: str) -
         to_prices = back(ctx, ids.button_id(_SCREEN, record=product.id))
         await show(ctx, "CA-103", [to_prices], record=_heading(ctx, product))
         return
-    await _show_suppliers(ctx, product, [(hit.id, hit.title) for hit in hits], [])
+    found = [(hit.id, marked_name(hit.title, hit.sunat_estado, hit.sunat_condicion)) for hit in hits]
+    await _show_suppliers(ctx, product, found, [])
 
 
 @screen("pricesup", "add_price")
