@@ -2,6 +2,7 @@
 
 The app's own module control runs and the bot is rebuilt at each restart, so a switch or a stored
 value takes effect as on the server. [manual] part: the Telegram Menú of a Recibos user.
+Not played: AD-647 ("Original" with a restart).
 """
 
 # ruff: noqa: F811  # pytest passes the imported ``bot`` fixture by its parameter name
@@ -32,6 +33,7 @@ pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures
 
 _BOOK = SPREADSHEET.format("bookAAAAAAAAAAAAAAAAAAAA")
 _COPY = SPREADSHEET.format("copyAAAAAAAAAAAAAAAAAAAA")
+_FOLDER_KEY = "setup/modules.expenses.facturas_folder_id"
 _FIELDS = ["Cuenta Google", "Correo de facturas", "Carpeta de facturas", "Libro de gastos", "Copia contable"]
 
 
@@ -85,7 +87,7 @@ async def _fill_gastos(server: Bot) -> None:
 
 
 async def test_recibos_goes_on_after_gastos(server: Bot) -> None:
-    """live-run #1-#6, #12 (R-A30, R-A32): the states, the refusal, the switch and its dependency."""
+    """R-A30, R-A32, live-run #1-#6, #12: the states, the refusal, the switch and its dependency."""
     home = await _modules(server)  # 1
     assert _rules(home) == ["AD-610"]
     states = _rows(home)
@@ -121,12 +123,12 @@ async def test_recibos_goes_on_after_gastos(server: Bot) -> None:
 
     await server.module_card("Gastos")  # 12
     refused = await server.press("Apagar")
-    assert _rules(refused)[-1] == "AD-619", refused
+    assert _rules(refused) == ["AD-619"], refused
     assert "Recibos" in refused[-1].text
 
 
 async def test_gastos_data_is_set_checked_and_undone(server: Bot, monkeypatch: pytest.MonkeyPatch) -> None:
-    """live-run #7-#10 (R-A31, R-A33): the rows, the refusals, the token line and "Original"."""
+    """R-A31, R-A33, live-run #7-#10: the rows, the refusals, the token line and "Original"."""
     await server.module_card("Gastos")  # 7
     data = await server.press("Datos")
     assert _rules(data) == ["AD-623"]
@@ -135,6 +137,7 @@ async def test_gastos_data_is_set_checked_and_undone(server: Bot, monkeypatch: p
 
     early = await server.press("Carpeta de facturas")  # 8, no account yet
     assert _rules(early) == ["AD-627"]
+    assert _titles(early) == ["Cancelar"]
     await server.press("Cancelar")
 
     await server.datos("Gastos", "Cuenta Google", "owner")
@@ -149,17 +152,22 @@ async def test_gastos_data_is_set_checked_and_undone(server: Bot, monkeypatch: p
             assert _rules(await server.say(FOLDER.format(INVOICES))) == [rule]
 
     preview = await server.say(FOLDER.format(INVOICES))
+    assert _rules(preview) == ["AD-076"]
     assert _titles(preview) == ["Guardar", "Cancelar"]
-    assert "settings/expenses.folder" not in str(await _stored(server))
+    assert _FOLDER_KEY not in await _stored(server)
     assert _rules(await server.press("Guardar")) == ["AD-629"]
+    assert _FOLDER_KEY in await _stored(server)
 
-    async with server.pool.connection() as conn:
-        await record_ok(conn, "owner")
-    await _token_line(server, "Google bien el")  # 9
-    async with server.pool.connection() as conn:
-        await conn.execute("DELETE FROM ops_state WHERE key LIKE 'google\\_%'")
-        await record_refused(conn, "owner")
-    await _token_line(server, "Google: reautorizar")
+    try:  # step 9; the token state outlives the test in the worker's database
+        async with server.pool.connection() as conn:
+            await record_ok(conn, "owner")
+        await _token_line(server, "Google bien el")
+        await _forget_tokens(server)
+        async with server.pool.connection() as conn:
+            await record_refused(conn, "owner")
+        await _token_line(server, "Google: reautorizar")
+    finally:
+        await _forget_tokens(server)
 
     await _field(server, "Carpeta de facturas")  # 10
     question = await server.press("Original")
@@ -167,6 +175,11 @@ async def test_gastos_data_is_set_checked_and_undone(server: Bot, monkeypatch: p
     assert _rules(await server.press("Sí, volver")) == ["AD-646"]
     await server.module_card("Gastos")
     assert _rows(await server.press("Datos"))["Carpeta de facturas"] == "falta"
+
+
+async def _forget_tokens(server: Bot) -> None:
+    async with server.pool.connection() as conn:
+        await conn.execute("DELETE FROM ops_state WHERE key LIKE 'google\\_%'")
 
 
 async def _token_line(server: Bot, shown: str) -> None:
@@ -177,7 +190,7 @@ async def _token_line(server: Bot, shown: str) -> None:
 
 
 async def test_a_running_module_restarts_or_refuses(server: Bot) -> None:
-    """live-run #8, #10 (R-A32, R-A33): AD-630 when a restart follows, AD-648 while it is used."""
+    """R-A32, R-A33, live-run #8, #10: AD-630 when a restart follows, AD-648 while it is used."""
     await _fill_gastos(server)
     await server.switch_on("Gastos")
 
@@ -200,7 +213,7 @@ async def _another_admin(server: Bot) -> Chat:
 
 
 async def test_another_admin_only_looks_at_modules_and_sunat(server: Bot) -> None:
-    """live-run #11, #14 edge (R-A35, R-A37): the cards with "Volver" only; an old switch refused."""
+    """R-A35, R-A37, live-run #11, #14 edge: the cards with "Volver" only; an old switch refused."""
     other = await _another_admin(server)
     [menu] = await other.send("/admin")
     [modules] = await other.press(menu, "Módulos")
@@ -208,7 +221,7 @@ async def test_another_admin_only_looks_at_modules_and_sunat(server: Bot) -> Non
     assert card.rule_id == "AD-612"
     assert [b.title for b in card.buttons] == ["Volver"]
 
-    for button_id in ("ad_mod_on_receipts", "ad_mod_off_receipts"):
+    for button_id in (f"ad_mod_{verb}_receipts" for verb in ("on", "off", "yes_on", "yes_off")):
         [answer] = await other.send(button_id=button_id)
         assert answer.rule_id == "AD-156"
     assert await _stored(server) == set()
@@ -219,7 +232,7 @@ async def test_another_admin_only_looks_at_modules_and_sunat(server: Bot) -> Non
 
 
 async def test_the_sunat_card_asks_before_it_switches(server: Bot) -> None:
-    """live-run #13 (R-A37): the free and paid lines, the fake port named, AD-666 before a restart."""
+    """R-A37, live-run #13: the free and paid lines, the fake port named, AD-666 before a restart."""
     await server.say("/admin")
     card = await server.press("SUNAT")
     assert _rules(card) == ["AD-660"]
