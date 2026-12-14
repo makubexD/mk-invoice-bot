@@ -10,12 +10,15 @@ import pytest
 from pydantic import ValidationError
 
 from invoicebot.channels.base import (
+    FILE_NAME_MAX,
     INBOUND_TEXT_MAX_CHARS,
+    Attachment,
     Button,
     Document,
     InboundMessage,
     Link,
     OutboundMessage,
+    clean_file_name,
     split_lines,
 )
 from invoicebot.channels.profiles import ProfileIndex, sender_role
@@ -235,3 +238,32 @@ def test_split_lines_keeps_each_line_clean() -> None:
 def test_split_lines_of_one_line_is_empty() -> None:
     """R-12.8: a one-line message has only its ``text``."""
     assert split_lines("200 gaseosa\n") == ()
+
+
+@pytest.mark.parametrize(
+    ("raw", "cleaned"),
+    [
+        ("Certificado.pdf", "Certificado.pdf"),
+        ("../../etc/passwd", "passwd"),
+        ("a\\b\\c.pdf", "c.pdf"),
+        ("uno\x00dos\n\u202e.pdf", "uno dos  .pdf"),
+        ("..hidden.pdf", "hidden.pdf"),
+        ("x" * 200 + ".pdf", "x" * (FILE_NAME_MAX - 4) + ".pdf"),
+        ("a." + "x" * 200, "a." + "x" * (FILE_NAME_MAX - 2)),
+        ("carpeta/", None),
+        (" . ", None),
+        (None, None),
+    ],
+)
+def test_a_senders_file_name_is_cleaned(raw: str | None, cleaned: str | None) -> None:
+    """D10: no path parts, unsafe characters or leading dots, and a capped length."""
+    assert clean_file_name(raw) == cleaned
+
+
+def test_a_stored_attachment_without_a_name_loads_and_stores_as_before() -> None:
+    """R-K16: the field is new, so it is neither required nor written when empty."""
+    stored = {"kind": "pdf", "media_ref": "m1", "mime": "application/pdf", "size": 3}
+
+    assert Attachment.model_validate(stored).model_dump(mode="json") == stored
+    named = stored | {"name": "a.pdf"}
+    assert Attachment.model_validate(named).model_dump(mode="json") == named

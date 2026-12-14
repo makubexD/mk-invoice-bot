@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal, NamedTuple, Protocol
 from urllib.parse import urlparse
 
@@ -46,6 +46,25 @@ BUTTONS_LABEL_MAX_CHARS = 20
 HTTPS_PORT = 443
 #: A document's MIME type: a type and a subtype of plain token characters (D194).
 _MIME = re.compile(r"[\w.+-]+/[\w.+-]+", re.ASCII)
+#: The longest name kept for a received file, and the longest extension kept whole when it is cut.
+FILE_NAME_MAX = 100
+_SUFFIX_MAX = 10
+
+
+def clean_file_name(raw: str | None) -> str | None:
+    """Return a sender's file name made safe to show and store (D10), or ``None`` when nothing is left.
+
+    Path parts (either separator), unsafe characters and leading dots go, and a long name is cut
+    keeping its extension. It names a document for a person; it is never a path on this host.
+    """
+    if raw is None:
+        return None
+    name = replace_unsafe_chars(re.split(r"[/\\]", raw)[-1]).lstrip(". ")
+    if len(name) > FILE_NAME_MAX:
+        suffix = PurePosixPath(name).suffix
+        suffix = suffix if len(suffix) <= _SUFFIX_MAX else ""
+        name = name[: FILE_NAME_MAX - len(suffix)] + suffix
+    return name or None
 
 
 def _has_control(text: str, *, space: bool) -> bool:
@@ -63,6 +82,16 @@ class Attachment(BaseModel):
     media_ref: str
     mime: str
     size: int
+    #: The name the sender's file had, through ``clean_file_name``; a compressed photo has none.
+    name: str | None = Field(default=None, max_length=FILE_NAME_MAX)
+
+    @model_serializer(mode="wrap")
+    def _drop_empty_name(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Leave out a ``None`` name, so a message without one is stored as before (R-K16)."""
+        data: dict[str, Any] = handler(self)
+        if data.get("name") is None:
+            data.pop("name", None)
+        return data
 
 
 class InboundMessage(BaseModel):

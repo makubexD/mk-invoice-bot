@@ -21,6 +21,7 @@ from invoicebot.channels.base import (
     Attachment,
     InboundMessage,
     JoinAsk,
+    clean_file_name,
     clean_name,
     split_lines,
 )
@@ -284,7 +285,8 @@ def _document_content(message: dict[str, Any]) -> _Content | None:
     kind = document_kind(mime)
     if kind is None:
         return _Content()
-    attachment = Attachment(kind=kind, media_ref=media_ref, mime=mime, size=0)
+    name = clean_file_name(_str_field(message.get("document"), "filename"))
+    attachment = Attachment(kind=kind, media_ref=media_ref, mime=mime, size=0, name=name)
     return _Content(attachments=[attachment])
 
 

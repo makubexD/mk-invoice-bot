@@ -112,10 +112,9 @@ missing documents:
 
 "Adjuntar" then "Guía" fills the expected guía, as the code already does.
 
-A named document cannot be saved from the chat today. "Otro documento" is meant to take its label from the file's
-name (D10), but neither channel passes a name: every such file is labelled `file` or `foto`. So "falta Certificado"
-would never clear. This is also true of "Otro documento" as it works now. Proposed: GA-010 lists each expected name,
-and pressing it files the document under that name.
+A named document is saved with "Otro documento", which takes its label from the file's name (D10). So it clears
+"falta Certificado" only when the file is named "Certificado". A compressed photo has no name and is labelled `foto`,
+which clears nothing. Proposed: GA-010 lists each expected name, and pressing it files the document under that name.
 
 ```text
 ¿Qué adjuntas?
@@ -160,7 +159,7 @@ steps 2 and 5 are tied to their question, so an old one records nothing and gets
 ## Open points for the owner
 
 1. **Named documents (section 4).** List the expected names under "Adjuntar", as drawn? Without it, or "Ya no
-   falta", a named document stays "falta" for good. Recommended: yes; otherwise offer "Guía" only.
+   falta", a named document stays "falta" for good unless its file has that very name. Recommended: yes; otherwise offer "Guía" only.
 2. **Removing (section 5).** Add "Ya no falta"? Recommended: yes.
 3. **Other places to start.** Only the card, or also right after "Nuevo gasto"? Recommended: only the card.
 4. **Two of the same.** Refuse a second "falta guía" while the first is open (section 2c)? A shipment with two

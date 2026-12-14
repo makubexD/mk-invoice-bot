@@ -6,15 +6,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, InboundMessage
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.sender_hash import sender_hash
-from invoicebot.channels.telegram.client import GETFILE_MAX_BYTES
+from invoicebot.channels.telegram.client import GETFILE_MAX_BYTES, TelegramClient
+from invoicebot.channels.telegram.media import TelegramMediaSource
 from invoicebot.channels.telegram.parse import InviteStart, ParsedUpdate, SettledKeyboard, parse_update
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import Config
+from invoicebot.config.models import Config, MediaLimits, MediaMaxBytes
+from invoicebot.kernel.files import ChannelMedia
 from invoicebot.kernel.people import INVITE_PATTERN
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
@@ -200,7 +203,9 @@ def test_octet_stream_xml_name_is_kept_as_xml(index: ProfileIndex) -> None:
     """R-1.4, D227: an octet-stream document named .XML becomes an xml attachment."""
     attachments = _document_attachments(index, mime_type="application/octet-stream", file_name="factura.XML")
 
-    assert attachments == [Attachment(kind="xml", media_ref="document3", mime="application/xml", size=2048)]
+    assert attachments == [
+        Attachment(kind="xml", media_ref="document3", mime="application/xml", size=2048, name="factura.XML")
+    ]
 
 
 def test_octet_stream_other_name_has_no_attachment(index: ProfileIndex) -> None:
@@ -452,3 +457,27 @@ def test_unknown_sender_press_is_reported_as_stale_and_asks_nothing(index: Profi
     assert parsed.join_asks == []
     assert parsed.messages == []
     assert parsed.callback_query_ids == []
+
+
+_FAKE_API_VALUE = "not-a-real-one"
+
+
+async def test_a_documents_own_name_reaches_the_media_file(index: ProfileIndex, tmp_path: Path) -> None:
+    """D10: ``document.file_name`` comes through the parser and the fetcher, without its path."""
+    body = b"%PDF-1.7\n" + bytes(20)
+    document = {"file_id": "BQfake-doc", "mime_type": "application/pdf", "file_name": "../F001-123.pdf"}
+    msg = _only(_parse(_update(_message(document=document)), index))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/file/"):
+            return httpx.Response(200, content=body)
+        return httpx.Response(200, json={"ok": True, "result": {"file_path": "documents/file_1.pdf"}})
+
+    caps = MediaMaxBytes(image=1000, pdf=1000, xml=1000, zip=1000)
+    limits = MediaLimits(max_megapixels=1, max_bytes=caps, zip_max_entries=1, zip_max_ratio=1)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        source = TelegramMediaSource(TelegramClient(http, token=_FAKE_API_VALUE))
+        media = ChannelMedia({"telegram": source}, tmp_path / "work", limits)
+        file = await media.read("telegram", msg.attachments[0])
+
+    assert (file.name, file.data) == ("F001-123.pdf", body)
