@@ -272,17 +272,17 @@ Precondition: `sales` on with a quotation that can be accepted (Ventas flow, end
 
 Precondition: capture is always on; the sender has a profile allowed to use a flow (R-3.8, else BR-R05 "No tienes permiso para registrar comprobantes de {flow}…"). Role: any registered sender (owner or user). Use a synthetic or your own real invoice photo, never a shared one.
 
-1. Send a clear photo of a factura made to the company. Expect BR-S09 "📥 Recibido. Estoy leyendo tu comprobante #{id}." (several in a row: BR-S01 "Estoy procesando {n} comprobantes tuyos…").
-2. Expect the summary (R-3.4) with the detected flow (BR-R01/R02 "➡️ {flow}") and, when a field was read from the printed text, the buttons "✏️ Corregir" and "✖️ Anular"; a QR/XML-read one has none (D189).
+1. **[manual]** a real photo on the real channel. Send a clear photo of a factura made to the company. Expect BR-S09 "📥 Recibido. Estoy leyendo tu comprobante #{id}." (several in a row: BR-S01 "Estoy procesando {n} comprobantes tuyos…").
+2. Expect the summary (R-3.4, sent once the bot starts looking for the files) with the detected flow (BR-R01/R02 "➡️ {flow}") and, when a field was read from the printed text, the buttons "✏️ Corregir" and "✖️ Anular"; a QR/XML-read one has none (D189).
 3. If the buyer is unclear: BR-R04 "No pude leer bien el {doc} del cliente… ¿Correcto?" with "Sí" and "Cambiar"; unknown buyer with `routing.unmatched: ask`: BR-R03 "¿En qué flujo lo registro?" with the flow buttons plus "Cancelar".
 4. Press "✏️ Corregir": field buttons appear (D215); press one and type the value (or type `total=45.50`; aliases `ruc`, `fecha`, `cliente`); the summary is shown again.
 5. Type `/estado`; expect the five newest with "Para ver uno: /estado {id}" (ESTADO_HINT), or "Aún no tengo comprobantes tuyos." if none; `/estado 12` gives "El comprobante #12 está {state}." plus "Último aviso: …".
 6. Type `/pendientes`; expect "Esto espera algo de ti:" with lines `#{id} · {issuer} · {total} · {state}` (a bounced flow B mail: "el correo rebotó; reenvíalo y toca [Ya lo envié]"), or "No tienes comprobantes pendientes." Pressing a pending question answers it (R-3.7).
 7. Edge: send the same invoice again; expect BR-E04 "Este comprobante ya lo registré el {dd/mm} (#{id}): {issuer}, S/ {total}." (R-3.6).
 8. Edge: send a blurry photo; expect BR-E01 "No pude leer este comprobante. Envíame una foto más cerca y con buena luz, o escríbeme los datos, uno por línea: ruc=… serie=F001 numero=123 fecha=dd/mm/aaaa total=…"; type those lines.
-9. `/cancelar` with no id: "¿Cuál quieres cancelar?" with one button per cancellable invoice (`#{id} · {serie}-{numero}`), or "No tienes comprobantes que pueda cancelar."; press one: "🚫 Cancelado: no registraré el comprobante #{id}." A late one: "El comprobante #{id} ya está {state}; ya no se puede cancelar."
-10. `/reprocesar 12` (or bare `/reprocesar` and press a button): "Vuelvo a intentar el comprobante #{id}." (a FAILED one is re-read; a typo id answers BR-S07 "No encontré el comprobante #{id}.").
-11. Check afterwards: the delivery message (BR-D24 "📎 Ver documentos" button, "📂 Abrir carpeta"/"📄 Abrir fila" links) and the Drive folder and Sheets row of the flow; /admin shows nothing to do for capture. An old button gives BR-S02 "Ese botón ya no aplica: el comprobante #{id} ya está {state}."
+9. `/cancelar` with no id: "¿Cuál quieres cancelar?" with one button per cancellable invoice (`#{id} · {serie}-{numero}`), or "No tienes comprobantes que pueda cancelar."; press one: "🚫 Cancelado: no registraré el comprobante #{id}." A second press of the same button: "El comprobante #{id} ya está {state}; ya no se puede cancelar."
+10. `/reprocesar 12` (or bare `/reprocesar` and press a button): "Vuelvo a intentar el comprobante #{id}." (only one that failed or waits for its files; one waiting for a better photo is told so; a typo id answers BR-S07 "No encontré el comprobante #{id}.").
+11. **[manual]** Drive and Sheets. Check afterwards: the delivery message (BR-D24 "📎 Ver documentos" button, "📂 Abrir carpeta"/"📄 Abrir fila" links) and the Drive folder and Sheets row of the flow; /admin shows nothing to do for capture. An old button gives BR-S02 "Ese botón ya no aplica: el comprobante #{id} ya está {state}."
 
 ## Differences found while writing this script
 
