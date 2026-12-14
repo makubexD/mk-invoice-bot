@@ -43,9 +43,13 @@ class ConsentError(Exception):
 def pkce_pair() -> tuple[str, str]:
     """Return a ``(verifier, challenge)`` pair: the challenge is base64url SHA-256 (D128)."""
     verifier = secrets.token_urlsafe(VERIFIER_BYTES)
+    return verifier, pkce_challenge(verifier)
+
+
+def pkce_challenge(verifier: str) -> str:
+    """Return the S256 challenge of ``verifier``."""
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
-    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
-    return verifier, challenge
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
 def consent_url(
@@ -54,22 +58,27 @@ def consent_url(
     scopes: Sequence[str],
     state: str,
     challenge: str,
+    *,
+    login_hint: str | None = None,
 ) -> str:
-    """Build the URL the owner opens to grant ``scopes`` to this sign-in (R-6.5, D128)."""
-    query = urlencode(
-        {
-            "client_id": client_id,
-            "redirect_uri": redirect_uri,
-            "response_type": RESPONSE_TYPE_CODE,
-            "scope": " ".join(scopes),
-            "state": state,
-            "code_challenge": challenge,
-            "code_challenge_method": CODE_CHALLENGE_METHOD,
-            "access_type": ACCESS_TYPE_OFFLINE,
-            "prompt": PROMPT_CONSENT,
-        }
-    )
-    return f"{AUTHORIZATION_URL}?{query}"
+    """Build the URL the owner opens to grant ``scopes`` to this sign-in (R-6.5, D128).
+
+    ``login_hint`` is the mailbox Google offers first; the sign-in still checks who answered.
+    """
+    params = {
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "response_type": RESPONSE_TYPE_CODE,
+        "scope": " ".join(scopes),
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": CODE_CHALLENGE_METHOD,
+        "access_type": ACCESS_TYPE_OFFLINE,
+        "prompt": PROMPT_CONSENT,
+    }
+    if login_hint is not None:
+        params["login_hint"] = login_hint
+    return f"{AUTHORIZATION_URL}?{urlencode(params)}"
 
 
 def parse_redirect(path: str, expected_state: str) -> str:

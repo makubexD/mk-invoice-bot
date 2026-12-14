@@ -22,6 +22,7 @@ from invoicebot.auth.providers import (
 )
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
+from invoicebot.google_scopes import erp_google_scopes
 from invoicebot.settings import Settings
 
 _IDENTITY = [OPENID_SCOPE, EMAIL_SCOPE]
@@ -44,7 +45,7 @@ def _needs(
     if mail is not None:
         erp["mail"] = {"account": mail}
     (tmp_path / "erp.yaml").write_text(json.dumps(erp), encoding="utf-8")  # JSON is YAML
-    return cli._erp_google_scopes(tmp_path)
+    return erp_google_scopes(tmp_path)
 
 
 @pytest.mark.parametrize("account", ["owner", "invoices_a"])

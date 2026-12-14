@@ -34,6 +34,7 @@ from invoicebot.pipeline.review import RULE_REVIEW
 from invoicebot.queue.outbox import has_pending_document
 from invoicebot.sinks.mailer import MAIL_DIRECTORY
 from invoicebot.states import CANCELLED, FAILED, TERMINAL
+from invoicebot.store import google_signin
 from invoicebot.store.db import Pool
 from invoicebot.store.retention import delete_stale_jobs
 
@@ -55,6 +56,7 @@ async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> Non
     """
     async with pool.connection() as conn, conn.transaction():
         jobs = await delete_stale_jobs(conn)
+        await google_signin.purge(conn)
     tmp_dirs = await _remove_stale(pool, data_dir / TMP_DIRECTORY, "tmp", keep_paid=True)
     captcha_dirs = await _remove_stale(pool, data_dir / CAPTCHA_DIRECTORY, "captchas")
     mail_dirs = await _remove_stale(pool, data_dir / MAIL_DIRECTORY, "mail", RULE_REVIEW)

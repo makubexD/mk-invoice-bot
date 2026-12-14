@@ -21,14 +21,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import base64
 import hmac
-import json
 import logging
 import secrets
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -49,20 +47,19 @@ from invoicebot.auth.google_consent import (
 )
 from invoicebot.auth.google_oauth import (
     GOOGLE_CLIENT_SECRET,
-    TOKEN_URL,
     GoogleTokens,
+    OAuthClient,
+    OAuthClients,
+    SignIn,
+    SignInError,
+    exchange_sign_in,
     google_secrets,
-    revoke,
+    oauth_clients,
     save_refresh_token,
 )
 from invoicebot.auth.msal_cache import AuthRequired, TokenProvider
 from invoicebot.auth.providers import (
     DRIVE_FILE_SCOPE,
-    DRIVE_SCOPE,
-    GMAIL_COMPOSE_SCOPE,
-    GMAIL_READ_SCOPE,
-    IDENTITY_SCOPES,
-    SHEETS_SCOPE,
     build_token_provider,
     delivery_accounts,
     google_accounts,
@@ -107,7 +104,6 @@ from invoicebot.config.models import (
     whatsapp_channel,
 )
 from invoicebot.erp_seams import (
-    drive_account,
     dry_deps,
 )
 from invoicebot.expenses_load import LoadRun as BookLoadRun
@@ -115,11 +111,12 @@ from invoicebot.expenses_load import google_seams
 from invoicebot.expenses_load import run_load as run_book_load
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
+from invoicebot.google_scopes import erp_google_scopes
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaSlot
 from invoicebot.kernel.menu import module_menus
-from invoicebot.kernel.module_setup import SETUP, effective_erp_config, sunat_lookups
+from invoicebot.kernel.module_setup import effective_erp_config, sunat_lookups
 from invoicebot.kernel.registry import ModuleState, Registry
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.text_store import stored_texts
@@ -128,14 +125,12 @@ from invoicebot.module_switch import SwitchRequest, switch_module
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
-from invoicebot.net.http import json_or_none
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
-from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
 from invoicebot.pipeline.pending_auth import GOOGLE, MICROSOFT
-from invoicebot.queue.jobs import enqueue
+from invoicebot.pipeline.resume import resume_waiting
 from invoicebot.secrets import Secrets, SecretStore, load_identity
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
@@ -143,11 +138,9 @@ from invoicebot.sinks.google_drive import GoogleDrive
 from invoicebot.sinks.google_sheets import GoogleSheets
 from invoicebot.sinks.onedrive import GraphError, GraphTransient
 from invoicebot.store.db import create_pool
-from invoicebot.store.invoices import resume_pending_auth
 from invoicebot.store.reset import ResetBusy
 from invoicebot.sunat.factory import build_port
 from invoicebot.sunat.port import SunatPort
-from invoicebot.text import normalize_email
 
 _SAMPLE = TypeAdapter(FetchInvoice)
 #: How long the Google sign-in waits for the browser's redirect (D128).
@@ -182,17 +175,12 @@ _BAD_REQUEST_RESPONSE = (
 #: The random bytes behind the Google sign-in's ``state`` (R-6.5).
 _STATE_BYTES = 32
 #: An id_token is ``header.payload.signature`` (R-6.5, D138).
-_ID_TOKEN_PARTS = 3
 #: The age-store secret the Google sign-in reads (D128).
 
 #: The root folder ``google-setup`` creates for flow A's invoices (D129).
 GOOGLE_SETUP_FOLDER_NAME = "Comprobantes"
 #: The spreadsheet title ``google-setup`` gives the invoices sheet (D129).
 GOOGLE_SETUP_SHEET_TITLE = "Comprobantes"
-
-
-class _SignInError(Exception):
-    """The token endpoint did not hand back a usable refresh token (R-6.4)."""
 
 
 #: The verdict line for each reason that says something about the XML itself.
@@ -641,7 +629,7 @@ def _auth_google(
     sign-in exits 1, writes no token and resumes nothing, so no invoice leaves
     ``PENDING_AUTH`` without a working token.
     """
-    erp_scopes = _erp_google_scopes(settings.config_path.parent, _stored_choices(settings))
+    erp_scopes = erp_google_scopes(settings.config_path.parent, _stored_choices(settings))
     account: str = args.account
     catalog_load: bool = args.catalog_load
     accounts = google_accounts(cfg, erp_scopes)
@@ -664,7 +652,7 @@ def _auth_google(
     request = _SignIn(account, scopes)
     try:
         asyncio.run(_google_sign_in(settings, cfg, request, client_secret, show, transport))
-    except (ConsentError, TimeoutError, _SignInError, httpx.HTTPError) as error:
+    except (ConsentError, TimeoutError, SignInError, httpx.HTTPError) as error:
         sys.stderr.write(f"sign-in failed: {error}\n")
         return 1
     if catalog_load:
@@ -720,11 +708,10 @@ def _google_setup(
         parser.error("google settings must be configured to run google-setup (D128)")
     if settings.secrets_path is None or settings.age_identity_path is None:
         parser.error("SECRETS_PATH and AGE_IDENTITY_PATH must be set to create the sheet")
-    client_secret = google_secrets(SecretStore.load(settings.secrets_path, settings.age_identity_path)).get(
-        GOOGLE_CLIENT_SECRET
-    )
+    store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
+    clients = oauth_clients(store, cfg.google.client_id, cfg.google.web_client_id)
     try:
-        lines = asyncio.run(_create_google_setup(settings, cfg, args, target, client_secret, transport))
+        lines = asyncio.run(_create_google_setup(settings, cfg, args, target, clients, transport))
     except AuthRequired as required:
         sys.stderr.write(f"sign-in needed: run invoicebot auth-google --account {required.account}\n")
         return 1
@@ -1100,7 +1087,7 @@ async def _create_google_setup(
     cfg: Config,
     args: argparse.Namespace,
     target: _SetupTarget,
-    client_secret: str,
+    clients: OAuthClients,
     transport: httpx.AsyncBaseTransport | None,
 ) -> list[str]:
     """Create or check the flow's folder and sheet; return the lines to print (R-6.2, D129, D145).
@@ -1117,7 +1104,7 @@ async def _create_google_setup(
     """
     identity_path = settings.age_identity_path
     if identity_path is None:
-        raise _SignInError("AGE_IDENTITY_PATH must be set to create the sheet")
+        raise SignInError("AGE_IDENTITY_PATH must be set to create the sheet")
     google = _google_settings(cfg)
     sink = target.sink
     header = [SHEETS_KEY_COLUMN, *sink.columns]
@@ -1127,9 +1114,7 @@ async def _create_google_setup(
 
         def tokens_for(account: str) -> GoogleTokens:
             token_path = google_token_path(settings.data_dir, account)
-            return GoogleTokens(
-                http, google.client_id, client_secret, account, token_path, identity, google.timeout_s
-            )
+            return GoogleTokens(http, clients, account, token_path, identity, google.timeout_s)
 
         if target.drive is not None:
             account = target.drive.account
@@ -1156,10 +1141,10 @@ def _google_settings(cfg: Config) -> Google:
     """Return the Google OAuth client settings, or fail when config has none (D128).
 
     Raises:
-        _SignInError: no ``google`` block is configured, so no client id or timeout exists.
+        SignInError: no ``google`` block is configured, so no client id or timeout exists.
     """
     if cfg.google is None:
-        raise _SignInError("google settings must be configured to sign in (D128)")
+        raise SignInError("google settings must be configured to sign in (D128)")
     return cfg.google
 
 
@@ -1189,55 +1174,6 @@ def _erp_in_use(settings: Settings) -> ErpConfig:
     return effective_erp_config(settings.config_path.parent, _stored_choices(settings))
 
 
-def _erp_google_scopes(config_dir: Path, choices: Sequence[StoredSetting] = ()) -> dict[str, list[str]]:
-    """Return what the ERP needs of each Google account: its modules' and the company mailbox's.
-
-    E-D049 for the enabled modules; R-Q9 for ``mail``, which needs no module. A module with
-    settings saved from /admin counts too, so its files can be checked before it is on (R-A33).
-    """
-    erp = effective_erp_config(config_dir, choices)
-    needs: dict[str, list[str]] = {}
-    # A half-filled section of an enabled module must not stop the sign-in that completes it.
-    if "expenses" in erp.enabled and _complete(ExpenseSettings, erp):
-        expenses = ExpenseSettings.from_erp(erp)
-        needs[expenses.account] = [DRIVE_SCOPE, SHEETS_SCOPE]
-        needs.setdefault(expenses.mailbox_account, []).append(GMAIL_READ_SCOPE)
-    bank = drive_account(erp)
-    if bank is not None and DRIVE_SCOPE not in needs.setdefault(bank, []):
-        needs[bank].append(DRIVE_SCOPE)
-    if bank is not None and "sales" in erp.enabled and SHEETS_SCOPE not in needs[bank]:
-        needs[bank].append(SHEETS_SCOPE)
-    if erp.mail is not None:
-        scopes = needs.setdefault(erp.mail.account, [])
-        scopes.extend(scope for scope in (GMAIL_READ_SCOPE, GMAIL_COMPOSE_SCOPE) if scope not in scopes)
-    for account, scope in _setup_scopes(erp, choices):
-        if scope not in needs.setdefault(account, []):
-            needs[account].append(scope)
-    return needs
-
-
-def _complete(model: type[ExpenseSettings], erp: ErpConfig) -> bool:
-    try:
-        model.from_erp(erp)
-    except ValueError:
-        return False
-    return True
-
-
-def _setup_scopes(erp: ErpConfig, choices: Sequence[StoredSetting]) -> Iterator[tuple[str, str]]:
-    """Yield what the accounts of a module with saved settings need, complete or not."""
-    paths = [row.key.removeprefix(SETUP).split(".") for row in choices if row.key.startswith(SETUP)]
-    touched = {path[1] for path in paths if path[0] == "modules" and len(path) > 1}
-    if ["operations_folder_id"] in paths:
-        touched.add("expenses")  # its account is the ERP's Drive account
-    for module in touched:
-        section = erp.modules.get(module, {})
-        if account := section.get("account") or erp.drive_account:
-            yield from ((account, DRIVE_SCOPE), (account, SHEETS_SCOPE))
-        if mailbox := section.get("mailbox_account"):
-            yield mailbox, GMAIL_READ_SCOPE
-
-
 async def _google_sign_in(
     settings: Settings,
     cfg: Config,
@@ -1251,13 +1187,13 @@ async def _google_sign_in(
     Raises:
         ConsentError: the redirect's state does not match or carries no code.
         TimeoutError: no redirect arrives within ``SIGN_IN_TIMEOUT_S``.
-        _SignInError: the token endpoint refuses the code, the id_token does not name the
+        SignInError: the token endpoint refuses the code, the id_token does not name the
             account's pinned mailbox, the endpoint returns no refresh token, or it grants
             fewer scopes than the account needs.
     """
     identity_path = settings.age_identity_path
     if identity_path is None:
-        raise _SignInError("AGE_IDENTITY_PATH must be set to sign in")
+        raise SignInError("AGE_IDENTITY_PATH must be set to sign in")
     google = _google_settings(cfg)
     verifier, challenge = pkce_pair()
     state = secrets.token_urlsafe(_STATE_BYTES)
@@ -1271,156 +1207,21 @@ async def _google_sign_in(
     async with server:
         sockets = server.sockets
         if not sockets:
-            raise _SignInError("the sign-in listener did not bind")
+            raise SignInError("the sign-in listener did not bind")
         redirect_uri = f"http://127.0.0.1:{sockets[0].getsockname()[1]}"
         show(consent_url(google.client_id, redirect_uri, scopes, state, challenge))
         async with asyncio.timeout(SIGN_IN_TIMEOUT_S):
             path = await redirect_path
     code = parse_redirect(path, state)
     async with httpx.AsyncClient(transport=transport, timeout=google.timeout_s) as client:
-        response = await _exchange_code(client, google.client_id, client_secret, code, verifier, redirect_uri)
-        await _require_pinned_mailbox(client, response, cfg, account)
-    data_scopes = [scope for scope in scopes if scope not in IDENTITY_SCOPES]
-    refresh_token = _granted_refresh_token(response, data_scopes)
+        wanted = SignIn(account, scopes, google.accounts, redirect_uri, verifier)
+        oauth = OAuthClient(google.client_id, client_secret)
+        refresh_token = await exchange_sign_in(client, oauth, code, wanted)
     save_refresh_token(
         google_token_path(settings.data_dir, account),
         load_identity(identity_path),
         refresh_token,
     )
-
-
-async def _exchange_code(
-    client: httpx.AsyncClient,
-    client_id: str,
-    client_secret: str,
-    code: str,
-    verifier: str,
-    redirect_uri: str,
-) -> httpx.Response:
-    """Swap the authorization code at Google's token endpoint and return its answer (R-6.4).
-
-    Raises:
-        _SignInError: the endpoint answers non-200.
-        httpx.HTTPError: the request never reached Google.
-    """
-    response = await client.post(
-        TOKEN_URL,
-        data={
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "code": code,
-            "code_verifier": verifier,
-            "grant_type": "authorization_code",
-            "redirect_uri": redirect_uri,
-        },
-    )
-    if response.status_code != httpx.codes.OK:
-        raise _SignInError(f"the token endpoint answered {response.status_code} (R-6.4)")
-    return response
-
-
-def _id_token_claims(response: httpx.Response) -> dict[str, object] | None:
-    """Return the id_token's payload, or None when it is missing or malformed (R-6.5, D138).
-
-    The signature is not checked: the token arrives from Google's TLS token endpoint in
-    the same answer to the code exchange (D138). Only the middle base64url part is read.
-    """
-    body = json_or_none(response)
-    if not isinstance(body, dict):
-        return None
-    id_token = body.get("id_token")
-    if not isinstance(id_token, str):
-        return None
-    parts = id_token.split(".")
-    if len(parts) != _ID_TOKEN_PARTS:
-        return None
-    try:
-        payload = base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
-        claims = json.loads(payload)
-    except (TypeError, ValueError):
-        return None
-    return claims if isinstance(claims, dict) else None
-
-
-async def _require_pinned_mailbox(
-    client: httpx.AsyncClient, response: httpx.Response, cfg: Config, account: str
-) -> None:
-    """Refuse a sign-in that is not the mailbox ``account`` is pinned to (R-6.5, D138).
-
-    Before refusing, revoke the grant the wrong sign-in obtained, so it cannot be used
-    afterwards. The refusal stands even when the revocation fails.
-
-    Raises:
-        _SignInError: the id_token is missing or malformed, its ``email_verified`` is not
-            true, or its ``email`` differs from ``google.accounts[account]``. The message
-            names the expected and the signed-in address.
-    """
-    expected = _google_settings(cfg).accounts[account]
-    claims = _id_token_claims(response)
-    address = claims.get("email") if claims is not None else None
-    signed_in = address if isinstance(address, str) else "an unreadable id_token"
-    if (
-        isinstance(address, str)
-        and claims is not None
-        and claims.get("email_verified") is True
-        and normalize_email(address) == normalize_email(expected)
-    ):
-        return
-    token = _token_to_revoke(response)
-    if token is not None and not _pinned_elsewhere(address, cfg):
-        await revoke(client, token)
-    raise _SignInError(f"signed in as {signed_in}, but account {account!r} is pinned to {expected}")
-
-
-def _pinned_elsewhere(address: object, cfg: Config) -> bool:
-    """True when ``address`` is another configured account's mailbox (D138).
-
-    Google's revoke drops the whole grant for that user and client, so revoking a sign-in
-    into another account's mailbox would sign that account out too; it is left alone.
-    """
-    if not isinstance(address, str):
-        return False
-    pinned = {normalize_email(mailbox) for mailbox in _google_settings(cfg).accounts.values()}
-    return normalize_email(address) in pinned
-
-
-def _token_to_revoke(response: httpx.Response) -> str | None:
-    """Return a token from a refused sign-in's answer: its refresh token, else its access token (D138)."""
-    payload = json_or_none(response)
-    if not isinstance(payload, dict):
-        return None
-    for key in ("refresh_token", "access_token"):
-        token = payload.get(key)
-        if isinstance(token, str) and token:
-            return token
-    return None
-
-
-def _granted_refresh_token(response: httpx.Response, scopes: Sequence[str]) -> str:
-    """Return the refresh token in a token response, once every scope is granted (R-6.4, R-6.5).
-
-    Raises:
-        _SignInError: the body is not a token response, carries no refresh token, or its
-            ``scope`` lacks one of ``scopes``. The message never echoes a token or the
-            body (R-9.9).
-    """
-    payload = json_or_none(response)
-    if not isinstance(payload, dict):
-        payload = {}
-    refresh_token = payload.get("refresh_token")
-    if not isinstance(refresh_token, str) or not refresh_token:
-        raise _SignInError(
-            "the token response has no refresh_token; remove this app's access at "
-            "https://myaccount.google.com/permissions and sign in again"
-        )
-    granted = payload.get("scope")
-    granted_scopes = granted.split() if isinstance(granted, str) else []
-    missing = [scope for scope in scopes if scope not in granted_scopes]
-    if missing:
-        raise _SignInError(
-            f"Google did not grant: {' '.join(missing)}; sign in again and allow every permission"
-        )
-    return refresh_token
 
 
 async def _answer_redirect(
@@ -1468,22 +1269,14 @@ def _request_path(line: bytes, expected_state: str) -> str:
 
 
 async def _resume_pending_auth(database_url: str, provider: str, account: str) -> int:
-    """Move the account's waiting invoices to ``DELIVERING`` with a deliver job (BR-D01).
-
-    The move and each invoice's deliver job share one transaction, so a crash never leaves an
-    invoice ``DELIVERING`` without its job.
-    """
+    """Put the account's waiting invoices back to delivery (BR-D01)."""
     pool = create_pool(database_url)
     await pool.open(wait=True)
-    invoice_ids: list[int] = []
     try:
         async with pool.connection() as conn, conn.transaction():
-            invoice_ids = await resume_pending_auth(conn, provider, account)
-            for invoice_id in invoice_ids:
-                await enqueue(conn, invoice_id, DELIVER_STEP)
+            return await resume_waiting(conn, provider, account)
     finally:
         await pool.close()
-    return len(invoice_ids)
 
 
 def _portal_test(
