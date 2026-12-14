@@ -546,7 +546,8 @@ def test_header_mapping_credentials_are_redacted(log_stream: io.StringIO) -> Non
     assert "runtime-cookie" not in output
 
 
-def test_the_access_log_drops_the_google_callbacks_query(log_stream: io.StringIO) -> None:
+@pytest.mark.parametrize("path", ["/google/callback", "/google/callback/"])
+def test_the_access_log_drops_the_google_callbacks_query(log_stream: io.StringIO, path: str) -> None:
     """R-9.16, R-K42: uvicorn's access line would carry the code and the state."""
     configure_logging(stream=log_stream)
 
@@ -554,7 +555,7 @@ def test_the_access_log_drops_the_google_callbacks_query(log_stream: io.StringIO
         '%s - "%s %s HTTP/%s" %d',
         "127.0.0.1:1",
         "GET",
-        "/google/callback?state=abc&code=synthetic-code",
+        f"{path}?state=abc&code=synthetic-code",
         "1.1",
         200,
     )

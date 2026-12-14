@@ -5,9 +5,10 @@ is asked. Whoever asked gets one message naming the outcome. Logs hold the accou
 word only: never the code, the state, a token or an address.
 """
 
+import asyncio
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
@@ -44,12 +45,17 @@ from invoicebot.store import google_signin
 
 logger = logging.getLogger(__name__)
 
+#: How long a callback waits for its turn to look its state up, in seconds.
+_TURN_S = 1.0
+
 
 class Outcome(Enum):
     """How a callback ended; the route gives each one its page."""
 
     CONNECTED = "connected"
     UNUSABLE = "unusable"
+    #: Too many callbacks at once; the link is not used up.
+    BUSY = "busy"
     EXPIRED = "expired"
     DENIED = "denied"
     WRONG_ACCOUNT = "wrong_account"
@@ -98,6 +104,8 @@ class ChatSignIn:
     data_dir: Path
     identity: pyrage.x25519.Identity
     say: Say
+    #: Anyone can call the callback, so lookups take turns and hold one pool connection at most.
+    turn: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 async def finish(deps: ChatSignIn, state: str, code: str, error: str) -> Outcome:
@@ -105,8 +113,18 @@ async def finish(deps: ChatSignIn, state: str, code: str, error: str) -> Outcome
 
     ``code`` and ``error`` are empty when Google did not send them.
     """
-    async with deps.pool.connection() as conn, conn.transaction():
-        found = await google_signin.redeem(conn, state) if state else None
+    if not google_signin.is_state(state):
+        return Outcome.UNUSABLE
+    try:
+        async with asyncio.timeout(_TURN_S):
+            await deps.turn.acquire()
+    except TimeoutError:
+        return Outcome.BUSY
+    try:
+        async with deps.pool.connection() as conn, conn.transaction():
+            found = await google_signin.redeem(conn, state)
+    finally:
+        deps.turn.release()
     if found is None:
         return Outcome.UNUSABLE
     request = found.request

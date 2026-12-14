@@ -5,6 +5,7 @@ come from the database clock. Nothing here commits: the caller owns the transact
 """
 
 import hashlib
+import re
 import secrets
 from dataclasses import dataclass
 from typing import Any
@@ -13,6 +14,8 @@ from psycopg import AsyncConnection
 
 #: Random bytes of a state.
 _STATE_BYTES = 32
+#: What :func:`create` returns: ``_STATE_BYTES`` in unpadded base64url.
+_STATE_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 #: How long a link works, in minutes (mock-up 2); the texts say the same.
 LIFETIME_MINUTES = 10
 #: How long a row is kept, so a late press of an old link can still be told it expired.
@@ -59,6 +62,11 @@ async def create(conn: AsyncConnection[Any], request: SignInRequest) -> str:
         ),
     )
     return state
+
+
+def is_state(value: str) -> bool:
+    """Whether ``value`` could be a state at all, so junk is refused without a query."""
+    return _STATE_SHAPE.fullmatch(value) is not None
 
 
 async def redeem(conn: AsyncConnection[Any], state: str) -> Redeemed | None:

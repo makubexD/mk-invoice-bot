@@ -19,6 +19,7 @@ MAX_VALUE_CHARS = 2048
 _PAGES = {
     Outcome.CONNECTED: (200, "Listo. Ya puedes cerrar esta ventana y volver al chat."),
     Outcome.UNUSABLE: (410, "Este enlace ya no sirve."),
+    Outcome.BUSY: (503, "Hay muchas visitas. Vuelve a cargar la página en un momento."),
     Outcome.EXPIRED: (410, "Este enlace venció. Pide otro en el chat."),
     Outcome.DENIED: (200, "No se dio el permiso."),
     Outcome.WRONG_ACCOUNT: (403, "Esa cuenta no es la esperada."),

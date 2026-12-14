@@ -20,6 +20,7 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.api.google_callback import google_callback_router
 from invoicebot.auth.google_oauth import OAuthClient
 from invoicebot.auth.providers import DRIVE_FILE_SCOPE, google_token_path
+from invoicebot.ops import google_signin as google_signin_ops
 from invoicebot.ops.google_signin import ChatSignIn, finish
 from invoicebot.store import google_signin
 
@@ -63,6 +64,8 @@ class _Bot:
     google: _Google
     data_dir: Path
     client: httpx.AsyncClient
+    #: Set by the fixture, which needs the bot to build it.
+    deps: ChatSignIn | None = None
     said: list[tuple[str, str, str | None, dict[str, object]]] = field(default_factory=list)
 
     async def link(self, account: str = "owner") -> str:
@@ -111,6 +114,7 @@ async def bot(db_pool: Pool, tmp_path: Path) -> AsyncIterator[_Bot]:
             pyrage.x25519.Identity.generate(),
             say,
         )
+        found.deps = deps
         app.include_router(google_callback_router(lambda *values: finish(deps, *values)))
         yield found
 
@@ -144,7 +148,7 @@ async def test_a_link_works_once(bot: _Bot) -> None:
     assert len(bot.said) == 1
 
 
-@pytest.mark.parametrize("state", ["", "never-issued"])
+@pytest.mark.parametrize("state", ["", "never-issued", "a" * 43])
 async def test_an_unknown_state_says_nothing(bot: _Bot, state: str) -> None:
     """R-K42: nothing to tell, and nothing is asked of Google."""
     page = await bot.back(state=state, code=CODE)
@@ -197,6 +201,21 @@ async def test_a_sign_in_that_fails_saves_no_token(
     assert page.status_code == status
     assert not bot.token_saved
     assert [(said[1], said[2]) for said in bot.said] == [(text_id, "owner")]
+
+
+async def test_a_callback_that_cannot_get_its_turn_keeps_the_link(
+    bot: _Bot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K42: a flood answers 503 without a query, and the link still works afterwards."""
+    monkeypatch.setattr(google_signin_ops, "_TURN_S", 0.01)
+    state = await bot.link()
+    assert bot.deps is not None
+
+    async with bot.deps.turn:
+        busy = await bot.back(state=state, code=CODE)
+    after = await bot.back(state=state, code=CODE)
+
+    assert (busy.status_code, after.status_code) == (503, 200)
 
 
 @pytest.mark.parametrize("name", ["state", "code", "error"])
