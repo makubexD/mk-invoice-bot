@@ -220,7 +220,16 @@ async def test_ajustes_lists_the_groups_that_hold_a_setting_in_order(owner: Owne
     """R-A19: only groups with a setting, in the spec's order, each row with its value."""
     [home] = await owner.say(button_id="ad_s_home")
 
-    assert titles(home) == ["Horarios", "Ventas", "Compras", "Gastos", "WhatsApp", "Historial", "Volver"]
+    assert titles(home) == [
+        "Horarios",
+        "Ventas",
+        "Compras",
+        "Gastos",
+        "WhatsApp",
+        "Google",
+        "Historial",
+        "Volver",
+    ]
     [sales] = await owner.press(home, "Ventas")
     assert [b.description for b in sales.buttons][:1] == ["10%"]
 
@@ -235,7 +244,7 @@ async def test_ajustes_pages_its_groups_when_historial_does_not_fit(
     assert titles(first) == ["Horarios", "Ventas", "Compras", "Más", "Volver"]
 
     [second] = await owner.press(first, "Más")
-    assert titles(second) == ["Gastos", "WhatsApp", "Historial", "Volver"]
+    assert titles(second) == ["Gastos", "WhatsApp", "Google", "Historial", "Volver"]
 
 
 async def test_a_choice_is_picked_by_button_saved_and_audited(owner: Owner) -> None:
