@@ -61,6 +61,7 @@ class Desk:
             emails,
         )
         deps = sales_deps(self.folders, self.sheet, self.mail)
+        self.channel = channel
         self.chat = sales_chat(self.pool, tmp_path, channel, deps=deps)
         await self.chat.send("/ventas")
         await self.chat.press("ven_new")

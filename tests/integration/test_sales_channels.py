@@ -9,14 +9,17 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
+from integration import catalog_chat
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
+    OWNER,
     Channel,
     clean_catalog_chat,
 )
 from integration.sales_pay_chat import clean_payments  # noqa: F401  autouse once imported
 from integration.test_sales_mail_events import _bounce, _told
 from integration.test_sales_send import Desk, clean  # noqa: F401  clean is autouse once imported
+from invoicebot.config.models import Config
 from invoicebot.kernel import wiring
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.store.db import Pool
@@ -40,8 +43,17 @@ async def watched(
             built.append(self)
 
     monkeypatch.setattr(wiring, "MailWatch", Kept)
-    desk = Desk(db_pool)
     channel: Channel = request.param
+    example = catalog_chat._config
+
+    def on_channel() -> Config:
+        """The owner prefers this channel, so the watch's notices go there too."""
+        cfg = example()
+        owner = cfg.profiles[OWNER].model_copy(update={"preferred_channel": channel})
+        return cfg.model_copy(update={"profiles": {**cfg.profiles, OWNER: owner}})
+
+    monkeypatch.setattr(catalog_chat, "_config", on_channel)
+    desk = Desk(db_pool)
     await desk.open(tmp_path, [_BUYER], channel)
     (watch,) = built
     await watch.tick()
@@ -73,6 +85,7 @@ async def test_a_reply_is_told_with_its_answers(watched: Watched) -> None:
 
     (notice,) = await _told(desk, watch)
 
+    assert notice.channel == desk.channel
     assert _titles(notice) == ["Aceptó, sin pago", "Otra cosa"]  # no "pagó" with expenses off
     await desk.chat.press(notice.buttons[0].id)
     assert await desk.sql("SELECT state FROM sales_quotes") == [("accepted",)]
@@ -87,8 +100,9 @@ async def test_a_mail_request_is_told(watched: Watched) -> None:
     (notice,) = await _told(desk, watch)
 
     assert notice.rule_id == "VE-014"
+    assert notice.channel == desk.channel
     assert _titles(notice) == ["Revisar borrador", "Ver correo", "No es una solicitud"]
-    assert await desk.chat.press(notice.buttons[2].id)
+    assert [r.rule_id for r in await desk.chat.press(notice.buttons[2].id)] == ["VE-017"]
 
 
 async def test_a_bounce_is_told_and_the_address_corrected(watched: Watched) -> None:
@@ -99,6 +113,7 @@ async def test_a_bounce_is_told_and_the_address_corrected(watched: Watched) -> N
 
     (notice,) = [m for m in await _told(desk, watch) if m.rule_id == "VE-086"]
 
+    assert notice.channel == desk.channel
     assert _titles(notice) == ["Corregir correo", "Ver tarjeta", "Más tarde"]
     assert [r.rule_id for r in await desk.chat.press(notice.buttons[0].id)] == ["VE-087"]
     assert (await desk.chat.send("nuevo@example.com"))[-1].rule_id == "VE-032"
