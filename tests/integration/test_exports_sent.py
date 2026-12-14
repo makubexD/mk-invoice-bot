@@ -141,15 +141,20 @@ async def test_the_reminder_hour_is_the_configured_one(db_pool: Pool, tmp_path: 
         assert await cur.fetchall() == [(datetime(2027, 1, 11, 14, 15, tzinfo=UTC),)]
 
 
-async def test_every_admin_gets_the_unsent_reminder(db_pool: Pool, tmp_path: Path) -> None:
-    """R-E26: each admin once, the load owner among them."""
+async def test_every_admin_and_the_load_owner_get_the_unsent_reminder(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E26: each admin once, and a load owner who is not one."""
     other = await add_person(db_pool, "Rosa", area="admin")
-    chat, _, _ = await _ready(db_pool, tmp_path)
+    worker = await add_person(db_pool, "Pedro", area="embarques")
+    chat, operation_id, _ = await _ready(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE exports_operations SET load_owner = %s WHERE id = %s", (worker, operation_id)
+        )
 
     await run_gate(chat, db_pool, "reminders")
 
     told = [message.profile_id for message in await sent(db_pool, "EM-054")]
-    assert sorted(told) == sorted([OWNER, other])
+    assert sorted(told) == sorted([OWNER, other, worker])
 
 
 async def test_the_reminder_comes_back_each_morning_until_sent(db_pool: Pool, tmp_path: Path) -> None:

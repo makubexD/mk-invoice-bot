@@ -486,7 +486,7 @@ async def save_unit(
         sql.SQL(", ").join(sql.SQL("{} = excluded.{}").format(c, c) for c in columns),
     )
     await conn.execute(query, dict(changes))
-    told = {k: _NOT_KEPT if k in _PERSONAL else v for k, v in _plain(changes).items()}
+    told = {k: _NOT_KEPT if k in _PERSONAL and v is not None else v for k, v in _plain(changes).items()}
     await audit_change(conn, by, "unit", operation.number, told)
 
 
@@ -621,7 +621,8 @@ async def remember(
     """
     if (await conn.execute(_REMEMBER_SQL, (kind, key, value))).rowcount:
         # A driver's key is their licence and its value their DNI (R-E14).
-        detail = {"kind": kind} if kind == "driver" else {"kind": kind, "key": key, "value": value}
+        named = dict.fromkeys(sorted(_PERSONAL), _NOT_KEPT)
+        detail = {"kind": kind, **(named if kind == "driver" else {"key": key, "value": value})}
         await audit_change(conn, by, "remember", operation.number, detail)
 
 

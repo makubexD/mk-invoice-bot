@@ -178,6 +178,7 @@ async def test_the_history_keeps_no_driver_licence_or_dni(conn: Conn) -> None:
 
     await records.save_unit(conn, _ANA, operation, unit)
     await records.remember(conn, _ANA, operation, "driver", "Q00000001", "00000001")
+    await records.save_unit(conn, _ANA, operation, {"driver_dni": None})
 
     cur = await conn.execute(
         "SELECT detail FROM k_audit WHERE module = 'exports' AND subject = %s"
@@ -186,6 +187,7 @@ async def test_the_history_keeps_no_driver_licence_or_dni(conn: Conn) -> None:
     )
     assert [row[0] for row in await cur.fetchall()] == [
         {"driver_name": "Juan Ejemplo", "driver_dni": "(no se guarda)", "driver_licence": "(no se guarda)"},
-        {"kind": "driver"},
+        {"kind": "driver", "driver_dni": "(no se guarda)", "driver_licence": "(no se guarda)"},
+        {"driver_dni": None},
     ]
     assert await records.remembered(conn, "driver", "Q00000001") == "00000001"
