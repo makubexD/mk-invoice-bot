@@ -631,6 +631,7 @@ async def test_a_failing_job_does_not_stop_the_next_and_is_logged_once(
     assert "job-ran" in actions
     [record] = [r for r in caplog.records if r.name == "invoicebot.kernel.after"]
     assert (record.erp_module, record.error_type) == ("toy", "RuntimeError")
+    assert "test_kernel_front_door_run.py:" in record.where
     assert "secret" not in caplog.text
 
 

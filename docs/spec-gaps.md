@@ -151,6 +151,22 @@ an invoice declined with "Ninguno" was filed by itself later, once it was the on
 Also fixed: an account switched on in /admin gets its statement password (R-A27, E-D302). R-G33 now says the month
 must have ended, as the code does; the BA-007 text stays.
 
+## Observability (checked 2026-12-14)
+
+Covered: worker, jobs, outbox, sweeps, self-check, daily tasks, supervisor, `/health`, config reload, webhook watch and
+every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and reset had only a log-call grep.
+
+| Where          | Gap                                                                                  |
+| -------------- | ------------------------------------------------------------------------------------ |
+| BR-O01         | A dead outbox row alerts nobody; it is a log line only.                              |
+| BR-O07         | A job has no timeout of its own; a hung one shows only as overdue jobs.              |
+| Google sign-in | Days of inconclusive token checks alert nobody.                                      |
+| Microsoft      | No daily token check, unlike Google's.                                               |
+| After commit   | A lost after-commit job alerts nobody.                                               |
+| Modules        | A module that failed to start is shown in /admin but not sent to the admins.         |
+| Webhook watch  | Its script sends no notice from its `EXIT` trap when it dies.                        |
+| Laptop sweep   | A receipt that fails on every sweep is a log line only.                              |
+
 ## Copy review (2026-12-14): spec and code disagree
 
 | Id                     | Gap                                                                                                                                          |

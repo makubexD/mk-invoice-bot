@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import time, timedelta
 
 from invoicebot.config.models import Profile
+from invoicebot.logging import error_where
 from invoicebot.pipeline.outgoing import queue_rate_limited_alert
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.store.db import Pool
@@ -79,6 +80,12 @@ def stuck_alert(pool: Pool, profiles: Mapping[str, Profile], every: timedelta) -
     return alert
 
 
+def _log_failure(message: str, task_key: str, err: BaseException) -> None:
+    """Log the class and the place only: an error's text can hold a RUC or a file name (R-9.16)."""
+    extra = {"task": task_key, "error_type": type(err).__name__, "where": error_where(err)}
+    logger.error(message, extra=extra)
+
+
 async def _run_one(task: DailyTask, on_failure: FailureHook | None) -> None:
     """Run one claimed task, logging its start and outcome; a failure or timeout raises the alert."""
     logger.info("daily task started", extra={"task": task.key})
@@ -86,13 +93,13 @@ async def _run_one(task: DailyTask, on_failure: FailureHook | None) -> None:
     try:
         async with asyncio.timeout(DAILY_TASK_TIMEOUT_S) as deadline:
             await task.run()
-    except TimeoutError:
+    except TimeoutError as timeout:
         if deadline.expired():
             logger.error("daily task timed out", extra={"task": task.key, "limit_s": DAILY_TASK_TIMEOUT_S})
         else:
-            logger.exception("daily task failed", extra={"task": task.key})
-    except Exception:
-        logger.exception("daily task failed", extra={"task": task.key})
+            _log_failure("daily task failed", task.key, timeout)
+    except Exception as err:  # the job runner's boundary: one task must not stop the next
+        _log_failure("daily task failed", task.key, err)
     else:
         logger.info(
             "daily task finished",
@@ -102,8 +109,8 @@ async def _run_one(task: DailyTask, on_failure: FailureHook | None) -> None:
     if on_failure is not None:
         try:
             await on_failure(task.key)
-        except Exception:  # the alert must not stop the tasks after this one
-            logger.exception("daily task alert failed", extra={"task": task.key})
+        except Exception as err:  # the alert must not stop the tasks after this one
+            _log_failure("daily task alert failed", task.key, err)
 
 
 async def run_due(

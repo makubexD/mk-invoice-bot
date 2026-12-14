@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -23,6 +24,7 @@ from integration.test_kernel_capture_lookup import _RUC, _invoice, clean  # noqa
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.mail import MailMessage
+from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import api, changes, drive, expenses, invoices, sync
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, NewPayment
@@ -451,3 +453,19 @@ async def test_a_mailed_file_that_is_no_pdf_is_not_offered(search: _Search) -> N
     search.mail.messages.append(MailMessage(_ARRIVED, (fake,)))
 
     assert await search.run_in() == []
+
+
+async def test_an_unreadable_mailbox_leaves_the_search_incomplete(
+    search: _Search, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G20, BR-O06: the next run searches again, and this one says it left work undone."""
+    await search.expense()
+    monkeypatch.setattr(search.env.mail, "find", AsyncMock(side_effect=StorageUnavailable("down")))
+    results: list[bool] = []
+
+    async def run(task: TaskContext) -> None:
+        results.append(await invoices.run(search.env, task))
+
+    await search.world.run(search.world.chat(), run)
+
+    assert results == [False]
