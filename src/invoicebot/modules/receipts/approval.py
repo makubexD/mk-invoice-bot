@@ -74,6 +74,9 @@ async def _ask_category(ctx: ModuleContext, claim_id: int, start: int) -> bool:
     found = await _categories(ctx)
     if start > 0 and start >= len(found):
         return False
+    if not found:
+        await ctx.reply(t.NO_CATEGORIES)  # a question with no buttons would be a dead end
+        return True
     rows = [
         TABLE.button("cat", name[:_ROW_TITLE_MAX], f"{claim_id}_{category_id}", group)
         for category_id, name, group in found[start : start + _PAGE]

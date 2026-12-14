@@ -32,5 +32,3 @@ job). No defect was found, so no code changed.
 - A burst gets one BR-S01 answer per refused message (40 for 50 photos). It follows BR-S01 as written, but the person
   receives a wall of identical messages. Suggested: answer once per minute per sender; a spec change, so left to the
   owner.
-- `cli.py` has three `httpx.AsyncClient` without an explicit timeout (SUNAT and Microsoft helper commands); httpx's
-  default of 5 s applies. Only the operator's CLI runs them.
