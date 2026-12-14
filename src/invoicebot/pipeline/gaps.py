@@ -208,11 +208,14 @@ async def _queue_overdue(conn: AsyncConnection[Any], profiles: Mapping[str, Prof
 
 
 async def writes_today(pool: Pool, tz: str) -> int:
-    """Return the GitHub outbox rows sent since local midnight on the database clock (R-11.10)."""
+    """Return the GitHub writes sent since local midnight on the database clock (R-11.10).
+
+    A ``close_issue`` row counts two: it closes the issue and then comments on it.
+    """
     async with pool.connection() as conn:
         cur = await conn.execute(
             """
-            SELECT count(*)
+            SELECT count(*) + count(*) FILTER (WHERE payload_json->>'op' = 'close_issue')
             FROM outbox
             WHERE channel = 'github' AND state = 'sent'
               AND sent_at >= date_trunc('day', now() AT TIME ZONE %(tz)s) AT TIME ZONE %(tz)s
