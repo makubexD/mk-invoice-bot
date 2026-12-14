@@ -256,6 +256,7 @@ class MailSender:
         if row is None:
             return
         module, record, sent_by = row
+        logger.info("mail send %s left (%s)", send_id, module)
         await register_thread(conn, sent.thread_id, module, record)
         await self._handlers[module].sent(tasks[module], conn, MailSend(send_id, record, sent_by))
 
@@ -356,3 +357,7 @@ class MailSender:
             if given_up is not None:
                 send = MailSend(row.send_id, row.record, row.sent_by)
                 await self._handlers[row.module].failed(task, conn, send)
+        if given_up is not None:  # after the commit: a failing handler rolls the give-up back
+            logger.error(
+                "mail send %s given up after %d attempts (%s)", row.send_id, row.attempts, row.module
+            )

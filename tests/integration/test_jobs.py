@@ -526,6 +526,38 @@ async def test_a_failing_on_dead_in_claim_still_parks_the_job(
     assert invoice == ("FAILED", "BR-S03")
 
 
+async def test_a_failed_attempt_logs_its_number_and_what_happens_next(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-9.4: a failure says which attempt it was, and whether a retry or the park follows."""
+    async with db_pool.connection() as conn:
+        await _clear_jobs(conn)
+        invoice_id = await _insert_invoice(conn)
+        await _enqueue(conn, invoice_id)
+    job = await _claim(db_pool, "worker-a")
+    assert job is not None
+    with caplog.at_level("WARNING", logger="invoicebot.queue.jobs"):
+        async with db_pool.connection() as conn:
+            await fail(conn, job, "boom", on_dead=_ignore_dead)
+    retried = caplog.text
+    caplog.clear()
+
+    async with db_pool.connection() as conn:
+        await _clear_jobs(conn)
+        invoice_id = await _insert_invoice(conn)
+        job_id = await _enqueue(conn, invoice_id)
+        await conn.execute("UPDATE jobs SET attempts = %s WHERE id = %s", (MAX_ATTEMPTS - 1, job_id))
+    last = await _claim(db_pool, "worker-b")
+    assert last is not None
+    with caplog.at_level("WARNING", logger="invoicebot.queue.jobs"):
+        async with db_pool.connection() as conn:
+            await fail(conn, last, "boom", on_dead=_ignore_dead)
+
+    assert f"attempt 1 of {MAX_ATTEMPTS}, retry in {backoff_minutes(1)} min" in retried
+    assert f"attempt {MAX_ATTEMPTS} of {MAX_ATTEMPTS}, parked" in caplog.text
+    assert "boom" not in retried + caplog.text
+
+
 async def test_a_failing_on_dead_logs_no_error_text(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
 ) -> None:

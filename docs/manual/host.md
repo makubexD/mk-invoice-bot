@@ -127,6 +127,14 @@ a dead outbox row's error, a sales file that cannot be filed), so do not paste a
 
 - **Some failures raise no alert; they are log only.** Grep for the words in quotes:
   - `is dead` (outbox; `dead (permanent)` for a refusal that is not retried): a message that never left. BR-O01 counts only rows still waiting, so a dead row alerts nobody.
+  - `job N (step) failed, attempt K of 5` (a queue job): `retry in M min` or `parked`. A parked job fails its invoice and
+    tells the admins (BR-S03); a job whose worker died twice is parked by `worker X: job N died twice; parking it`.
+  - `mail send ... given up after` (a mail the sender could not deliver; the module tells the person in chat) and
+    `mail send ... left` (it went). A send stuck before either line is waiting for the next sweep.
+  - `exports issue N: accepted but not filed` (SUNAT accepted the document, Drive refused the file). The filing is retried
+    every 30 seconds; the person gets EM-092 only once it is filed.
+  - A periodic task's failure line carries `where` (file and line of the error) as a log field; the text of the error is
+    never logged.
   - `after-commit job failed` (a module's follow-up, such as filing or a notice, lost after its message was saved).
     Look for these when something is missing and no alert came.
 - **A task that ends "degraded".** A periodic task that left work undone for a lasting reason (Drive refused or down,

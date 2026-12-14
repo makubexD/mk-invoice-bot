@@ -126,6 +126,18 @@ async def test_a_drive_failure_is_filed_on_the_next_run_with_one_send(db_pool: P
     assert len(await sent(db_pool, "EM-092")) == 1
 
 
+async def test_a_drive_failure_while_filing_is_logged_by_class(
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-E44: an accepted invoice that could not be filed leaves a log line naming the issue and the class."""
+    chat, _operation_id, _issuer, folders = await _taken(db_pool, tmp_path, _ACCEPTED)
+    folders.fail("put_file")
+    with caplog.at_level("WARNING"):
+        await run_gate(chat, db_pool, "issue")
+
+    assert "accepted but not filed" in caplog.text
+
+
 async def test_an_accepted_test_document_is_saved_as_prueba_and_counts_for_nothing(
     db_pool: Pool, tmp_path: Path
 ) -> None:
