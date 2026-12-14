@@ -166,8 +166,8 @@ async def ignore(conn: Conn, address: str, by: str, *, verified: bool) -> None:
         (address, by, verified),
     )
     await conn.execute(
-        "UPDATE inbox_mail SET state = 'ignored', decided_by = %s, decided_at = now()"
-        " WHERE sender = %s AND state = 'pending' AND (%s OR NOT verified)",
+        "UPDATE inbox_open SET state = 'ignored', decided_by = %s, decided_at = now()"
+        " WHERE sender = %s AND (%s OR NOT verified)",
         (by, address, verified),
     )
 

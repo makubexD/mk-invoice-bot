@@ -31,3 +31,14 @@ has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs
 Fixed in the same change: `fetch_key`'s warning for a paid PDF delivered despite an error now names a block's kind
 (R-S2), and a test proves that a corrected key typed without downloads answers BR-K07 and leaves the invoice as it
 was (E-D660).
+
+## specs/erp/inbox (checked 2026-12-14)
+
+Covered: all 13 requirements `R-I1` to `R-I13`, the `BZ-` texts of the table and the decisions `E-D640` to `E-D649`,
+against `src/invoicebot/modules/inbox/`, the leftover hook in `kernel/mail_watch.py`, expenses' `file_mail`,
+`migrations/versions/0051_inbox.py` and the inbox tests.
+
+No product gap beyond the spec's own "Known gaps".
+
+Fixed in the same change: "Ignorar remitente" left on the list a mail whose filing never ended, including the mail the admin ignored from
+(R-I9, E-D649). A test now checks R-I4 for arrival and ignoring (keeping and ignoring a mail sends, drafts and changes nothing).
