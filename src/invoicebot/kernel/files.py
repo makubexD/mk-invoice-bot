@@ -175,7 +175,8 @@ class ChannelMedia:
         try:
             downloaded = await self._download(source, attachment, out_dir)
             data = await asyncio.to_thread(downloaded.path.read_bytes)
-            name = downloaded.path.name if attachment.kind != "photo" else PHOTO_FALLBACK_NAME
+            fallback = downloaded.path.name if attachment.kind != "photo" else PHOTO_FALLBACK_NAME
+            name = attachment.name or fallback
             return MediaFile(data=data, mime=downloaded.mime, name=name)
         finally:
             await asyncio.to_thread(shutil.rmtree, out_dir, True)
