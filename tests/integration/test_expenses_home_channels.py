@@ -115,7 +115,7 @@ async def test_the_home_buttons_are_the_stored_titles(db_pool: Pool, tmp_path: P
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_gastos_without_the_area_is_refused(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-G1, R-K9: a person who holds only compras gets K-002."""
+    """R-G1, R-K12: a person who holds only compras gets K-002."""
     chat = _chat(db_pool, tmp_path, channel, SENDER)
 
     replies = await chat.send("/gastos")

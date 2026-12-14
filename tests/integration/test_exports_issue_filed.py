@@ -150,7 +150,7 @@ async def test_an_accepted_test_document_is_saved_as_prueba_and_counts_for_nothi
     async with db_pool.connection() as conn:
         done = await (await conn.execute("SELECT invoice_ok_at FROM exports_documents")).fetchone()
     assert _names(folders)
-    assert all("_PRUEBA" in name for name in _names(folders))
+    assert all(name.rsplit(".", 1)[0].endswith("_PRUEBA") for name in _names(folders))
     assert [each for each in await _files(db_pool, operation_id) if each.kind == "invoice"] == []
     assert done is None or done[0] is None
     assert message.text.endswith("PRUEBA: no es un documento real.")

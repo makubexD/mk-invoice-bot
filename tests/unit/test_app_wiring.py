@@ -480,15 +480,30 @@ def test_todo_sol_site_registers_no_fetcher() -> None:
     cfg = load_config(EXAMPLE)
 
     assert (
-        _sol_fetcher(cfg, _sol_directory("todo"), _sol_store("20000000010"), HelperPrefixes((), ())) is None
+        _sol_fetcher(cfg, _sol_directory("todo"), _sol_store("20000000010"), HelperPrefixes((), ()), None)
+        is None
     )
+
+
+@pytest.mark.parametrize(("lookups", "built"), [(False, False), (True, True)], ids=["off", "on"])
+def test_sol_fetcher_follows_the_sunat_switch(lookups: bool, built: bool) -> None:
+    """E-D528: with SUNAT lookups off no flow signs in to SUNAT."""
+    cfg = _with_owner_ruc(load_config(EXAMPLE), "20000000010")
+
+    fetcher = _sol_fetcher(
+        cfg, _sol_directory("active"), _sol_store("20000000010"), HelperPrefixes((), ()), lookups
+    )
+
+    assert (fetcher is not None) is built
 
 
 def test_active_sol_site_with_matching_secrets_registers_the_fetcher() -> None:
     """R-5.2: an active site with matching SOL secrets builds the fetcher."""
     cfg = _with_owner_ruc(load_config(EXAMPLE), "20000000010")
 
-    fetcher = _sol_fetcher(cfg, _sol_directory("active"), _sol_store("20000000010"), HelperPrefixes((), ()))
+    fetcher = _sol_fetcher(
+        cfg, _sol_directory("active"), _sol_store("20000000010"), HelperPrefixes((), ()), None
+    )
 
     assert isinstance(fetcher, SunatSolFetcher)
 
@@ -498,7 +513,7 @@ def test_mismatched_sol_ruc_stops_startup_naming_only_the_key() -> None:
     cfg = _with_owner_ruc(load_config(EXAMPLE), "20000000010")
 
     with pytest.raises(ValueError, match="sol_ruc") as raised:
-        _sol_fetcher(cfg, _sol_directory("active"), _sol_store("20000000028"), HelperPrefixes((), ()))
+        _sol_fetcher(cfg, _sol_directory("active"), _sol_store("20000000028"), HelperPrefixes((), ()), None)
 
     assert "20000000010" not in str(raised.value)
     assert "20000000028" not in str(raised.value)
