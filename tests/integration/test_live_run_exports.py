@@ -294,11 +294,22 @@ async def test_the_documents_to_the_closed_operation(db_pool: Pool, tmp_path: Pa
 
     operation = await _operation_by_id(db_pool, op)
     assert operation.state == "closed"
+    await _only_contenedor_shown(chat, db_pool, tmp_path)
     names = {item.name for items in folders._items.values() for item in items}
     assert {"3_Carga", "4_Documentos", "5_Correos"} <= names
     kinds = ("Ticket.pdf", "packing_list.pdf", "packing_list_datos", "Factura.xml", "Guía.pdf", "DAM.pdf")
     assert {f"COT-2027-001_{kind}" for kind in (*kinds, "BL_borrador.pdf")} <= names  # R-E9
     assert [b.title for b in (await _card(chat, op)).buttons] == ["Archivos"]
+
+
+async def _only_contenedor_shown(chat: CatalogChat, pool: Pool, tmp_path: Path) -> None:
+    """Step 13's /admin check: "Ver permisos" shows the forwarder with "Contenedor" alone."""
+    await _forwarder(pool, tmp_path)
+    menu = await chat.send("/admin")
+    areas = await _tap(chat, menu[-1], "Permisos")
+    shown = await _tap(chat, areas[-1], "Ver permisos")
+    of_ana = _one(await _tap(chat, shown[-1], "Ana"), "AD-004")
+    assert "Ana tiene: Contenedor." in of_ana.text
 
 
 async def _operation_by_id(pool: Pool, op: int) -> records.Operation:
@@ -320,7 +331,7 @@ async def test_a_proforma_change_makes_a_new_version(db_pool: Pool, tmp_path: Pa
 
     asked = _one(await _tap(chat, await _more(chat, op), "Cambiar proforma"), "EM-030")
     created = await _tap(chat, asked, "Crear v2")
-    assert [reply.rule_id for reply in created if reply.rule_id.startswith("VE-")]
+    assert [reply.rule_id for reply in created if (reply.rule_id or "").startswith("VE-")]
     await _ventas_edit(db_pool, quote_id)
     shown = _one(await _tap(chat, await _card(chat, op), "Usar v2"), "EM-031")
     assert "v2: 2 cajas, USD 2,000.00 (antes USD 1,000.00)" in shown.text
@@ -329,6 +340,7 @@ async def test_a_proforma_change_makes_a_new_version(db_pool: Pool, tmp_path: Pa
 
 async def _ventas_edit(pool: Pool, quote_id: int) -> None:
     """Step 12's edit of v2 in Ventas: one more case, and its PDF."""
+    # shortcut: written to the store; the Ventas walk plays the edit screens and the PDF.
     async with pool.connection() as conn, conn.transaction():
         by = sales_api.By(OWNER, await store.db_now(conn))
         quote = await sales_records.get_quote(conn, quote_id)
