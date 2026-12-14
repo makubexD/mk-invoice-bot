@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import re
+from datetime import time
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.config import LATEST_TIME, ErpConfig
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.modules.catalog import api as catalog_api
 
 _TimeOfDay = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
-#: A time something starts at: up to 23:50, as ``AD-082`` says, or it could be missed (admin spec R-A25).
-_StartTime = Annotated[str, Field(pattern=r"^(([01]\d|2[0-2]):[0-5]\d|23:([0-4]\d|50))$")]
+
+
+def _not_late(value: str) -> str:
+    """``value``, unless it is later than a task can be looked for (admin spec R-A25)."""
+    if time.fromisoformat(value) > LATEST_TIME:
+        raise ValueError(f"a start time is at most {LATEST_TIME:%H:%M}")
+    return value
+
+
+#: A time something starts at: up to 23:50, as ``AD-082`` says; a window's end may be later.
+_StartTime = Annotated[_TimeOfDay, AfterValidator(_not_late)]
 _Word = Annotated[str, Field(min_length=1, max_length=60)]
 #: The longest list of forwarder addresses, as typed in /admin.
 FORWARDERS_MAX_CHARS = 300

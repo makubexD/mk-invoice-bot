@@ -770,8 +770,8 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
 async def _end_cover(ctx: ModuleContext, holder: store.Person, covered: str) -> None:
     """End one cover now and tell the admin and the holder (AD-028, AD-029, R-K23)."""
     await store.end_cover(ctx.conn, holder.profile_id, covered, ctx.now)
-    await history.record(ctx, "cover_ended", holder.profile_id, {"before": covered})
     names = await _names(ctx)
+    await history.record(ctx, "cover_ended", holder.profile_id, {"before": names.get(covered, covered)})
     await ctx.reply("AD-028", holder=holder.display_name)
     await ctx.notify(holder.profile_id, "AD-029", name=names.get(covered, covered))
     ctx.refresh_menu(holder.profile_id)

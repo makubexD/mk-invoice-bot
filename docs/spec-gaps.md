@@ -55,4 +55,5 @@ A7 and A9 (§6, §7) are deferred by the spec.
 
 Fixed in the same change: "Por área" paged nothing, so WhatsApp refused the list with more than nine areas (R-A10);
 Historial showed a removed permission or ended cover as added, and no value for a list change (R-A40); the export
-start times took up to 23:59 while `AD-082` and R-A25 say 23:50. R-A40 now says Historial's pages fit one message, as built.
+start times took up to 23:59 while `AD-082` and R-A25 say 23:50. R-A40 now says Historial's pages fit one message, as built. Window ends may still be later, and Historial rows written before this change
+keep their old form.
