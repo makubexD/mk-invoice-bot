@@ -158,10 +158,13 @@ async def test_after_an_order_a_pdf_may_be_the_invoice(db_pool: Pool, tmp_path: 
     assert await state_of(db_pool, request) == "accepted"
 
 
-async def test_after_an_order_a_text_reply_still_takes_prices(db_pool: Pool, tmp_path: Path) -> None:
-    """R-Q57, E-D385: CP-020 on an accepted request offers "Escribir precios", and it asks CP-015."""
+@pytest.mark.parametrize("state", ["sent", "accepted"])
+async def test_a_text_reply_takes_prices_before_and_after_an_order(
+    db_pool: Pool, tmp_path: Path, state: str
+) -> None:
+    """R-Q57, E-D385: CP-020 offers "Escribir precios", and it asks CP-015."""
     chat, mail, request = await _sent_request(db_pool, tmp_path)
-    await _set_state(db_pool, request, "accepted")
+    await _set_state(db_pool, request, state)
 
     told = await _answered(db_pool, chat, mail)
 
