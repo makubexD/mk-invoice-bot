@@ -171,8 +171,8 @@ lines removed first: see [accounts](accounts.md#connect-google-from-the-chat-r-k
 ## 24. What to look at when something seems stuck (BR-O06 to BR-O10)
 
 Read the log with `podman logs --since 1h "$APP" 2>&1 | grep "<words>"` (`$APP` as in [§1](accounts.md#1-re-authorize-google-and-microsoft)). Lines name the task or job in
-plain words. Periodic task lines hold only error classes. A traceback can hold more (a daily task's, a job's `last_error`,
-a dead outbox row's error, a sales file that cannot be filed), so do not paste a log line or a traceback in public.
+plain words. Task failure lines hold only the error class and place (`where`). A traceback or a stored error can hold more
+(a job's `last_error`, a dead outbox row's error, a sales file that cannot be filed), so do not paste them in public.
 
 - **A daily job did not run** (backup, retention, housekeeping, padrón, digest, token checks, a module's
   `erp_<module>_<task>`). Grep `daily task`. Each run logs `started`, then `finished` with its seconds, or `failed` or
@@ -187,7 +187,7 @@ a dead outbox row's error, a sales file that cannot be filed), so do not paste a
   the first one five minutes after a start). Grep `raised` and `background task` for the cause.
 - **Messages do not leave.** The admins get BR-O01 (the outbox backlog); the channel's token may be refused (BR-O03).
 - **A background task keeps dying.** Grep `background task`: `died` or `returned`. The supervisor restarts it every few
-  seconds and logs each time; the cause is the traceback above it. When `selfcheck`, `daily` or `outbox` ends three
+  seconds and logs each time, with the error class and place. When `selfcheck`, `daily` or `outbox` ends three
   times within an hour, `/health` answers 503 `{"status": "degraded", "db": "ok", "restarting": ["selfcheck"]}` and the
   uptime monitor alerts: no chat alert is sent for this, since the outbox may be the task that is failing. The record
   is in memory (a restart of the app clears it) and an hour without an end clears it. Module tasks are logged as
@@ -203,8 +203,6 @@ a dead outbox row's error, a sales file that cannot be filed), so do not paste a
     tells the admins (BR-S03); a job whose worker died twice is parked by `worker X: job N died twice; parking it`.
   - `mail send ... given up after` (a mail the sender could not deliver; the module tells the person in chat) and
     `mail send ... left` (it went). A send stuck before either line is waiting for the next sweep.
-  - `exports issue N: accepted but not filed` (SUNAT accepted the document, Drive refused the file). The filing is retried
-    every 30 seconds; the person gets EM-092 only once it is filed.
   - A periodic task's failure line carries `where` (file and line of the error) as a log field; the text of the error is
     never logged.
   - `after-commit job failed` (a module's follow-up, such as filing or a notice, lost after its message was saved).
@@ -213,10 +211,18 @@ a dead outbox row's error, a sales file that cannot be filed), so do not paste a
   a mailbox that needs signing in, a mail that keeps failing, a claim or a summary that fails) ends its run with
   `TaskDegraded`, so the log says `periodic task <name> failed: TaskDegraded (n in a row)` and the third in a row sends
   the admins BR-O08. The line before it says the cause: `expenses sync:`, `sales evidence:`, `a supplier's PDF`,
-  `exports mail:`, `mail ... not routed`, `daily summary failed`, `receipt claim ... failed`. The mail given up after
+  `exports mail:`, `mail ... not routed`, `daily summary failed`, `receipt claim ... failed`, `accepted but not filed`
+  (SUNAT accepted the document, Drive did not take the file; retried every 30 seconds, EM-092 once it is filed). A
+  mail send that can no longer be given up also ends the mail watch this way. The expenses daily run does the same
+  after its reminder (`expenses daily:`, `expenses invoices:`, `expenses month check:`); being a daily task, it sends
+  BR-O06. The mail given up after
   five checks is logged as `given up after`; the alert comes earlier, from the third held check.
   The count is of runs, not of time: a task that runs every few seconds alerts within a minute. A cause that no retry
   fixes (a deleted staged file, a refused folder or mail) alerts again every `realert_hours` until someone fixes it.
 - **The padrón** refresh logs its own download and import failures (`padron refresh failed`) as a warning; only a file over 9 days old alerts (BR-O10).
 
-The backup has its own alert (BR-O04), the disk BR-O02 and a bad config BR-O05.
+The park and laptop sweeps are periodic tasks too (`periodic task park`, `periodic task laptop`), first run one
+interval after a start.
+
+The backup has its own alert (BR-O04), also sent when no backup has uploaded for over 26 hours after one once did
+(no `backup uploaded` in the log), the disk BR-O02 and a bad config BR-O05.

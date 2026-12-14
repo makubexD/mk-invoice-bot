@@ -108,6 +108,7 @@ from invoicebot.google_scopes import erp_google_scopes
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import fit_buttons
+from invoicebot.kernel.daily import repeat
 from invoicebot.kernel.files import ChannelMedia, MediaSlot
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.google_say import sign_in_say
@@ -137,8 +138,15 @@ from invoicebot.modules.expenses.api import refuse_copy_tab
 from invoicebot.net.graph_timing import TimingTransport
 from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
-from invoicebot.ops.backup import BackupError, BackupJob, BackupReason, pg_environment, run_backup
-from invoicebot.ops.daily import DailyTask, daily_forever, failure_alert
+from invoicebot.ops.backup import (
+    BACKUP_OK_KEY,
+    BackupError,
+    BackupJob,
+    BackupReason,
+    pg_environment,
+    run_backup,
+)
+from invoicebot.ops.daily import DailyTask, daily_forever, failure_alert, stuck_alert
 from invoicebot.ops.google_signin import (
     ChatSignIn,
     consent_link,
@@ -237,7 +245,7 @@ from invoicebot.sinks.mailer import DryRun, LaptopOutlook, MailerSend, mail_mode
 from invoicebot.sinks.mailer_graph import GraphMailer
 from invoicebot.sinks.mailer_smtp import SmtpEndpoint, SmtpMailer
 from invoicebot.sinks.onedrive import GraphDrive
-from invoicebot.store import learned_portals
+from invoicebot.store import learned_portals, ops_state
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool, create_pool, ping
 from invoicebot.store.gaps import get_gap
@@ -705,7 +713,17 @@ def _background_tasks(
     return {
         "worker": worker.run,
         "outbox": partial(_send_forever, sender),
-        "park": partial(_park_forever, started.steps.pool, started.cfg.limits.question_timeout_h),
+        "park": partial(
+            repeat,
+            "park",
+            timedelta(seconds=PARK_SWEEP_S),
+            partial(_park, started.steps.pool, started.cfg.limits.question_timeout_h),
+            stuck_alert(
+                started.steps.pool,
+                started.cfg.profiles,
+                timedelta(hours=started.cfg.ops.self_alerts.realert_hours),
+            ),
+        ),
         "reevaluate": partial(_reevaluate_at_start, started.steps.pool, started.cfg, started.steps.directory),
         "daily": partial(
             daily_forever,
@@ -1334,7 +1352,13 @@ def _deliver_handlers(
     if found is not None:
         root, key = found
         laptop = LaptopOutlook(drive, root, key, partial(datetime.now, UTC))
-        laptop_task = partial(_laptop_forever, pool, drive, root, key, cfg.mail, laptop_flows)
+        laptop_task = partial(
+            repeat,
+            "laptop",
+            timedelta(seconds=LAPTOP_SWEEP_S),
+            partial(_laptop_sweep, pool, drive, root, key, cfg.mail, laptop_flows),
+            stuck_alert(pool, cfg.profiles, timedelta(hours=cfg.ops.self_alerts.realert_hours)),
+        )
     modes = mail_modes(
         cfg, DryRun(settings.data_dir), MailerSend(mailer), bot_mailer, laptop, _smtp_send(cfg, provider)
     )
@@ -1822,6 +1846,8 @@ async def _run_backup(settings: Settings, cfg: Config, pool: Pool, drive: Drive)
         logger.warning("backup failed", extra={"reason": error.reason})
         await _alert_backup_failure(pool, cfg, error.reason)
         return
+    async with pool.connection() as conn:
+        await ops_state.stamp(conn, BACKUP_OK_KEY)
     logger.info(
         "backup uploaded",
         extra={"dump_bytes": sizes.dump_bytes, "config_bytes": sizes.config_bytes},
@@ -2081,21 +2107,17 @@ async def _send_forever(sender: OutboxSender) -> None:
         await asyncio.sleep(OUTBOX_INTERVAL_S)
 
 
-async def _park_forever(pool: Pool, timeout_h: int) -> None:
-    """Park unanswered questions every ``PARK_SWEEP_S`` seconds (BR-S08)."""
-    while True:
-        await park_stale_questions(pool, timeout_h)
-        await asyncio.sleep(PARK_SWEEP_S)
+async def _park(pool: Pool, timeout_h: int) -> None:
+    """Park unanswered questions once (BR-S08)."""
+    await park_stale_questions(pool, timeout_h)
 
 
-async def _laptop_forever(
+async def _laptop_sweep(
     pool: Pool, drive: Drive, root: str, key: bytes, mail: Mail, laptop_flows: frozenset[str]
 ) -> None:
-    """Apply signed receipts and alert on overdue jobs every ``LAPTOP_SWEEP_S`` seconds (R-7.8, R-7.14)."""
-    while True:
-        await poll_receipts(pool, drive, root, key, laptop_flows)
-        await check_overdue(pool, drive, root, mail, laptop_flows)
-        await asyncio.sleep(LAPTOP_SWEEP_S)
+    """Apply signed receipts and alert on overdue jobs once (R-7.8, R-7.14)."""
+    await poll_receipts(pool, drive, root, key, laptop_flows)
+    await check_overdue(pool, drive, root, mail, laptop_flows)
 
 
 @asynccontextmanager
@@ -2138,8 +2160,12 @@ async def _supervise(name: str, factory: TaskFactory, supervision: Supervision) 
         try:
             await factory()
             logger.error("background task %s returned; restarting", name)
-        except Exception:  # top-level boundary: log, wait, restart
-            logger.exception("background task %s died; restarting", name)
+        except Exception as err:  # top-level boundary: log, wait, restart
+            logger.error(
+                "background task %s died; restarting",
+                name,
+                extra={"error_type": type(err).__name__, "where": error_where(err)},
+            )
         supervision.ended(name)
         await asyncio.sleep(RESTART_DELAY_S)
 

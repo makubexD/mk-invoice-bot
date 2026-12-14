@@ -19,8 +19,9 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import Profile, SelfAlerts
+from invoicebot.ops.backup import BACKUP_OK_KEY, BACKUP_STALE_AFTER
 from invoicebot.pipeline.outgoing import queue_rate_limited_alert
-from invoicebot.rules.messages_es import MESSAGES
+from invoicebot.rules.messages_es import BACKUP_REASON_DESC, MESSAGES
 from invoicebot.store import padron
 from invoicebot.store.db import Pool
 from invoicebot.store.ops_state import not_claimed_since
@@ -38,6 +39,7 @@ RULE_OUTBOX_BACKLOG = "BR-O01"
 RULE_DISK = "BR-O02"
 RULE_JOBS_OVERDUE = "BR-O07"
 RULE_DAILY_STALE = "BR-O09"
+RULE_BACKUP = "BR-O04"
 RULE_PADRON_STALE = "BR-O10"
 
 #: A daily task whose last claim is older than this has stopped running (BR-O09): a day and two hours.
@@ -141,6 +143,8 @@ async def check(
             if await queue_rate_limited_alert(conn, profiles, RULE_DISK, every, RULE_DISK, text):
                 queued.append({"rule_id": RULE_DISK, "disk_pct": round(pct)})
         queued += await _queue_stale_alerts(conn, profiles, every, stopped)
+        if watch is not None and "backup" in watch.daily_keys:
+            queued += await _queue_backup_alert(conn, profiles, every)
     for fields in queued:
         logger.info("selfcheck_alert_queued", extra=fields)
 
@@ -165,6 +169,22 @@ async def _queue_stale_alerts(
         if await queue_rate_limited_alert(conn, profiles, RULE_PADRON_STALE, every, RULE_PADRON_STALE, text):
             queued.append({"rule_id": RULE_PADRON_STALE, "age_days": (db_now - loaded).days})
     return queued
+
+
+async def _queue_backup_alert(
+    conn: AsyncConnection[Any], profiles: Mapping[str, Profile], every: timedelta
+) -> list[dict[str, object]]:
+    """Queue BR-O04 when backups once worked and none has for too long (a killed run alerts nobody).
+
+    A backup that never succeeded has no stamp, so a fresh install stays quiet.
+    """
+    old, _never = await not_claimed_since(conn, [BACKUP_OK_KEY], BACKUP_STALE_AFTER)
+    if not old:
+        return []
+    text = MESSAGES[RULE_BACKUP].format(reason_desc=BACKUP_REASON_DESC["unfinished"])
+    if not await queue_rate_limited_alert(conn, profiles, RULE_BACKUP, every, RULE_BACKUP, text):
+        return []
+    return [{"rule_id": RULE_BACKUP}]
 
 
 async def _daily_stopped(pool: Pool, watch: Watch) -> list[str]:

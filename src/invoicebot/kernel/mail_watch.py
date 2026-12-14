@@ -16,7 +16,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel.leftover_mail import LeftoverKeeper
 from invoicebot.kernel.mail import CompanyMail, HistoryGone, ReadMail, SentMail
-from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.mail_send import MAX_ATTEMPTS, MailSender
 from invoicebot.kernel.registry import MailClaimer, MailHandler, MailSend, TaskContext, TaskDegraded
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 
@@ -43,6 +43,11 @@ _FAILED_SQL = """
     INSERT INTO k_mail_failures (message_id, attempts) VALUES (%s, 1)
     ON CONFLICT (message_id) DO UPDATE SET attempts = k_mail_failures.attempts + 1
     RETURNING attempts
+"""
+
+
+_STUCK_SEND_SQL = """
+    SELECT 1 FROM k_mail_sends WHERE state = 'sending' AND attempts > %s AND module = ANY(%s) LIMIT 1
 """
 
 
@@ -97,6 +102,11 @@ class MailWatch:
             # A held cursor means a message keeps failing: the third check in a row tells the admins (BR-O08),
             # before it is given up after MAX_ROUTE_ATTEMPTS.
             raise TaskDegraded("a mail could not be routed; the cursor is held")
+        async with self._transaction() as conn:
+            values = (MAX_ATTEMPTS, sorted(self._handlers))
+            if await (await conn.execute(_STUCK_SEND_SQL, values)).fetchone():
+                # Its give-up keeps failing, so the person who sent it has heard nothing (BR-O08).
+                raise TaskDegraded("a mail send could not be given up")
 
     async def _move(self, cursor: str) -> None:
         async with self._transaction() as conn:

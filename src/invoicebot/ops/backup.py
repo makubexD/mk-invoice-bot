@@ -16,13 +16,14 @@ import logging
 import os
 import tarfile
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import pyrage  # type: ignore[import-untyped]  # pyrage ships no type information
 
+from invoicebot.logging import error_where
 from invoicebot.sinks.base import Drive
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,10 @@ DUMP_OPTIONS = ("--format=custom", "--exclude-table-data=kv", "--exclude-table-d
 
 #: Config files never put in the tarball: the age secrets and encrypted stores (R-9.9, D119).
 EXCLUDED_NAMES = ("secrets*", "*.age")
+
+#: The ``ops_state`` key stamped by each backup that uploaded, and how old it may get (BR-O04).
+BACKUP_OK_KEY = "backup_ok"
+BACKUP_STALE_AFTER = timedelta(hours=26)
 
 #: The stage that failed; BR-O04 maps each to its description.
 BackupReason = Literal["dump", "too_large", "encrypt", "upload"]
@@ -99,10 +104,17 @@ async def run_backup(job: BackupJob, drive: Drive, today: date) -> BackupSizes:
     for name, data in artifacts:
         try:
             await drive.upload(f"{job.target}/{name}", data)
-        except Exception:
+        except Exception as err:
             # The Drive port has no shared error type, so this boundary maps every adapter failure.
+            _log_stage("upload", err)
             raise BackupError("upload") from None
     return BackupSizes(dump_bytes=len(encrypted_dump), config_bytes=len(encrypted_config))
+
+
+def _log_stage(stage: BackupReason, err: Exception) -> None:
+    """Name the failed stage's error class and place; the error's text may hold a path (R-9.16)."""
+    extra = {"reason": stage, "error_type": type(err).__name__, "where": error_where(err)}
+    logger.warning("backup stage failed", extra=extra)
 
 
 async def _dump(job: BackupJob) -> bytes:
@@ -129,7 +141,8 @@ async def _dump(job: BackupJob) -> bytes:
                 await asyncio.gather(stderr, return_exceptions=True)
     except BackupError:
         raise
-    except (TimeoutError, OSError):
+    except (TimeoutError, OSError) as err:
+        _log_stage("dump", err)
         if process is not None:
             if process.returncode is None:
                 process.kill()

@@ -371,6 +371,7 @@ BACKUP_REASON_DESC: dict[str, str] = {
     "too_large": "el respaldo supera el tamaño máximo",
     "encrypt": "no pude cifrar el respaldo",
     "upload": "no pude subirlo a OneDrive",
+    "unfinished": "no llegó a terminar",
 }
 
 #: Spec 06 §3 ``kind_desc``: the capability each gap kind is missing, keyed by kind.

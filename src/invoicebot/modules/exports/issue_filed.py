@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from decimal import Decimal
 
-from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import documents, drive, issue_codec, issues, records
@@ -95,7 +95,8 @@ async def file_one(task: TaskContext, seams: Seams) -> bool:
                 saved[ext] = await drive.save(seams.folders, seams.operations_folder_id, filing, bytes(data))
         except StorageUnavailable as err:
             logger.warning("exports issue %s: accepted but not filed: %s", issue.id, type(err).__name__)
-            return False
+            # Nothing is written yet, and filing is the run's last step: the next run tries again (R-E44).
+            raise TaskDegraded("an accepted document is not filed") from err
         if not test:
             await _record(conn, by, operation, issue, saved["pdf"] if "pdf" in saved else saved["xml"])
         await issues.filed(conn, issue.id)

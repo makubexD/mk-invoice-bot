@@ -23,6 +23,7 @@ from invoicebot.kernel.registry import (
     ModuleTask,
     PeriodicTask,
     TaskContext,
+    TaskDegraded,
 )
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.expenses import (
@@ -57,8 +58,10 @@ async def _sync(seams: screens.Seams, task: TaskContext) -> None:
 async def _daily(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> None:
     env = seams.env(task.timezone)
     # Against an unread book every folder looks unpaid, and a saved check never runs again.
-    if await daily.run(env, task):
-        await month_message.run(env, erp, task)
+    outcome = await daily.run(env, task)
+    checked = await month_message.run(env, erp, task) if outcome.read else True
+    if not (outcome.complete and checked):
+        raise TaskDegraded("the expenses daily run left work undone")
 
 
 def build(

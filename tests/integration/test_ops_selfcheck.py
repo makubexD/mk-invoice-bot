@@ -5,18 +5,21 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot import app as app_module
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, Profile
+from invoicebot.ops.backup import BACKUP_OK_KEY, BackupError, BackupSizes
 from invoicebot.ops.selfcheck import DAILY_STALE_AFTER, Watch, check
 from invoicebot.queue import outbox
 from invoicebot.queue.outbox import OutboxRow, OutboxSender, OutsideWindow
-from invoicebot.store import kv
+from invoicebot.store import kv, ops_state
 from invoicebot.store.padron import RUC_LOADED_KEY
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -41,7 +44,7 @@ async def clean_outbox_and_selfcheck_claims(
         await conn.execute("DELETE FROM invoices WHERE profile_id = 'yo' AND state = 'FETCHING'")
         await conn.execute(
             "DELETE FROM ops_state WHERE key IN (%s, %s, %s) "
-            "OR key LIKE 'BR-O09:%%' OR key LIKE 'test.daily.%%'",
+            "OR key LIKE 'BR-O09:%%' OR key LIKE 'test.daily.%%' OR key IN ('BR-O04', 'backup_ok')",
             (RULE_OUTBOX_BACKLOG, RULE_DISK, RULE_JOBS_OVERDUE),
         )
         await conn.execute("DELETE FROM ops_state WHERE key = %s", (RULE_PADRON_STALE,))
@@ -348,3 +351,51 @@ async def test_a_queued_overdue_jobs_alert_is_logged_with_its_count(
 
     logged = [(record.__dict__["rule_id"], record.__dict__["count"]) for record in caplog.records]
     assert logged == [(RULE_JOBS_OVERDUE, 3)]
+
+
+@pytest.mark.parametrize(
+    ("hours", "expected"),
+    [(27, ["🗄️ Falló la copia de seguridad de anoche (no llegó a terminar)."]), (1, []), (None, [])],
+)
+async def test_a_backup_that_stopped_uploading_is_told(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    hours: int | None,
+    expected: list[str],
+) -> None:
+    """BR-O04, D238: a killed backup alerts after 26 h; a recent one or a fresh install stays quiet."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM ops_state WHERE key = %s", (BACKUP_OK_KEY,))
+        if hours is not None:
+            await ops_state.stamp(conn, BACKUP_OK_KEY)
+            await conn.execute(
+                "UPDATE ops_state SET last_at = now() - %s WHERE key = %s",
+                (timedelta(hours=hours), BACKUP_OK_KEY),
+            )
+    # Only the backup alert is under test: BR-O09 for the unclaimed key is a separate rule.
+    monkeypatch.setattr("invoicebot.ops.selfcheck._daily_stopped", AsyncMock(return_value=[]))
+    cfg = load_config(EXAMPLE)
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 1.0, Watch(("backup",)))
+
+    assert await _alert_texts(db_pool, "BR-O04") == expected
+
+
+@pytest.mark.parametrize("reason", [None, "upload"])
+async def test_only_an_uploaded_backup_is_stamped(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    reason: str | None,
+) -> None:
+    """BR-O04, D238: the stamp the self-check reads is written by a backup that uploaded."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM ops_state WHERE key = %s", (BACKUP_OK_KEY,))
+    failure = None if reason is None else BackupError("upload")
+    run = AsyncMock(return_value=BackupSizes(1, 1), side_effect=failure)
+    monkeypatch.setattr(app_module, "run_backup", run)
+    monkeypatch.setattr(app_module, "_backup_job", lambda *_: None)
+
+    await app_module._run_backup(None, load_config(EXAMPLE), db_pool, None)  # type: ignore[arg-type]
+
+    async with db_pool.connection() as conn:
+        assert (await ops_state.last(conn, BACKUP_OK_KEY) is None) == (reason is not None)

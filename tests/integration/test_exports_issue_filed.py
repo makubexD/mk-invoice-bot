@@ -26,6 +26,7 @@ from integration.test_exports_issue_chat import (
     _section,
     clean_series,  # noqa: F401  autouse once imported
 )
+from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.modules.exports import records
 from invoicebot.store.db import Pool
 from invoicebot.sunat.fake_issuer import FakeIssuer, Scripted
@@ -116,7 +117,8 @@ async def test_a_drive_failure_is_filed_on_the_next_run_with_one_send(db_pool: P
     """R-E44: the answer is kept, so a Drive outage retries the filing and never the sending."""
     chat, operation_id, issuer, folders = await _taken(db_pool, tmp_path, _ACCEPTED)
     folders.fail("put_file")
-    await run_gate(chat, db_pool, "issue")
+    with pytest.raises(TaskDegraded):
+        await run_gate(chat, db_pool, "issue")
     [first] = await _attempts(db_pool, operation_id)
     await run_gate(chat, db_pool, "issue")
     [second] = await _attempts(db_pool, operation_id)
@@ -130,10 +132,10 @@ async def test_a_drive_failure_is_filed_on_the_next_run_with_one_send(db_pool: P
 async def test_a_drive_failure_while_filing_is_logged_by_class(
     db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """R-E44: an accepted invoice that could not be filed leaves a log line naming the issue and the class."""
+    """R-E44, BR-O08: an unfiled invoice fails the run, logged by class."""
     chat, _operation_id, _issuer, folders = await _taken(db_pool, tmp_path, _ACCEPTED)
     folders.fail("put_file")
-    with caplog.at_level("WARNING"):
+    with caplog.at_level("WARNING"), pytest.raises(TaskDegraded):
         await run_gate(chat, db_pool, "issue")
 
     assert "accepted but not filed" in caplog.text

@@ -14,7 +14,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import heading
 from invoicebot.kernel.registry import ModuleContext, TaskContext
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import books_check, month_check, rights, screens
 from invoicebot.modules.expenses.format import cut
@@ -33,24 +33,29 @@ _PAGE = 9
 _ITEM_MAX = 105
 
 
-async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> None:
+async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> bool:
     """Check the month before, once, on the first run on or after ``month_check_day`` (D7).
 
-    An unreachable Drive saves nothing, so the next day's run tries again.
+    An unreachable Drive saves nothing, so the next day's run tries again. Returns False when Drive or
+    a book left the check undone or short.
     """
     today = task.now().astimezone(env.tz).date()
     if today.day < env.settings.month_check_day:
-        return
+        return True
     last = today.replace(day=1) - timedelta(days=1)
     try:
         async with task.transaction() as conn:
             if await _is_checked(conn, last):
-                return
+                return True
         # Outside a transaction: it waits for the book's lock.
-        books = await books_check.compare(task.transaction, env, last.year, last.month)
+        complete = True
+        try:
+            books = await books_check.compare(task.transaction, env, last.year, last.month)
+        except StorageRefused:
+            books, complete = None, False
         async with task.transaction() as conn:
             if await _is_checked(conn, last):
-                return
+                return True
             found = await month_check.run(
                 conn, erp, env.settings.facturas_folder_id, env.folders.children, last.year, last.month
             )
@@ -75,6 +80,8 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> None:
                 await task.notify(conn, person, "GA-023", record=record, buttons=buttons, **values)
     except StorageUnavailable:
         logger.warning("expenses month check: Drive or the book could not be read")
+        return False
+    return complete
 
 
 async def _is_checked(conn: AsyncConnection[Any], month: date) -> bool:

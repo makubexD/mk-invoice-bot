@@ -58,7 +58,7 @@ class BooksCheck:
 
 
 async def compare(tx: Tx, env: ExpensesEnv, year: int, month: int) -> BooksCheck | None:
-    """Compare the month's totals; None without a generated book or when the old one refuses the read.
+    """Compare the month's totals; None without a generated book.
 
     The old book is read fresh from the configured tab and every tab that holds one of the month's rows, so
     a month checked after ``book.tab`` moved on is still found. A tab never loaded holds none, so it is not
@@ -66,6 +66,7 @@ async def compare(tx: Tx, env: ExpensesEnv, year: int, month: int) -> BooksCheck
     them; call it with no transaction open, since every holder of the lock takes it before a connection.
 
     Raises:
+        StorageRefused: the old book refused the read, which a later run does not fix.
         StorageUnavailable: the old book could not be reached; a later run may.
     """
     if env.settings.generated_book is None:
@@ -82,7 +83,7 @@ async def compare(tx: Tx, env: ExpensesEnv, year: int, month: int) -> BooksCheck
                 old += await book_owner.read_money(env.sheets, place)
     except StorageRefused:
         logger.warning("expenses month check: the old book refused the read; GA-030 left out")
-        return None
+        raise
     in_month = (
         r for r in old if r.row_date is not None and (r.row_date.year, r.row_date.month) == (year, month)
     )
