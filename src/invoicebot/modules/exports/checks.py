@@ -31,7 +31,7 @@ _SEAL_LABELLED = re.compile(
     r"(?:[ \t]+(?:DE[ \t]+)?(?:ADUANAS?|L[IÍ]NEA|NAVIERA|ADICIONAL))?"
     r"(?:[ \t]*[1-3](?=[ \t]*[:.]))?"
     r"(?:[ \t]*(?:N[°º]|NRO\.?|NO\.|#))?"
-    r"[ \t]*[:.]?[ \t]*\n?[ \t]*"
+    r"[ \t]*(?:[:.][ \t]*)?(?:\n[ \t]*)?"  # no two runs of blanks side by side: they backtrack
     rf"({_SEAL_VALUE}(?:[ \t]*(?:/|,| Y )[ \t]*{_SEAL_VALUE})?)"
 )
 _GUIDE = re.compile(r"(?<![A-Z0-9])(EG[0-9]{2}|T[0-9]{3}) ?- ?(?:N[°º] ?)?([0-9]{1,8})(?![0-9])")
