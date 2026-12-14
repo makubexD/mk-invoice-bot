@@ -59,7 +59,7 @@ code. E6d's real issuer is not built (it waits for an issuing `mk-sunat-api`), s
 | R-E41, R-E45   | An attempt marked unclear (duplicate) and then given up with "La haré en SOL" ends with EM-094 but keeps blocking "Emitir" for that kind for good, with no EM-555. It errs on the safe side; the spec should say so. |
 | EM-160, EM-076 | EM-160 "Confirmar y unir" is not used (EM-071's buttons are quotation numbers); EM-076 carries a `{link}` line the spec table lacks (R-E35 asks for the link). Spec drift only.                                      |
 | E-D610         | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                                               |
-| R-E1           | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them.                   |
+| R-E1           | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them.                    |
 | R-E28, §3      | No test runs the BL reminder outside `exports.bl_from`..`bl_until`, and no chat test sets a non-default `load_hour`, `guide_gross_kg`, `incoterm`, `loading_port`, `documents_at` or `payment_terms`.                |
 
 Fixed in the same change: new seals undo the BL approval and remake the list from every path (E-D470); a new version
@@ -84,19 +84,39 @@ Covered: the requirements `R-Q1` to `R-Q79`, the decisions `E-D130` to `E-D694` 
 sections, and the 532 texts of section 5 (compared character for character with the catalogs: all equal), against
 `src/`, `migrations/` and `tests/`.
 
-| Id     | Gap                                                                                                                                                                                                                                                                                                          |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| R-Q15  | The spec asks for SUNAT's USD selling rate for a day. `sunat/mk_adapter.py` `exchange_rate` always raises `SunatUnavailable` (marked `shortcut:`, the library reads none yet), so no price is suggested in production, a USD supplier price gives no cost, and CP-038 marks no "la menor" across currencies. |
-| R-Q37  | "Nueva versión" of a lapsed quotation "with today's prices": `modules/sales/versions.py` copies the old version's prices, costs, margins and rate; VE-050 asks to check them. Needs an owner call.                                                                                                           |
-| R-Q31  | A line added by hand in the file is matched only against the version's earlier line texts (`modules/sales/proforma.py`), not the catalog, so a known product typed there has no product and no cost until settled through "Editar".                                                                          |
-| R-Q23  | "Es este" writes the folder and file but no Gmail draft (`screens_new.py` calls `drive.write_file`); the draft appears with the next write, and "Enviar" makes one anyway (E-D358 ties it to the first write).                                                                                               |
-| R-Q4   | `merma` goes to "the admin"; `kernel/notices.py` skips the person who acted, so an admin who registers a merma gets no CP-088. The spec excludes the actor only for other notice types.                                                                                                                      |
-| R-Q48  | The row description omits VE-521 for a sent quotation that has any payment (`screens_card.py`).                                                                                                                                                                                                              |
-| R-Q57  | CP-020 offers "Escribir precios" on an open request only; after an order it is left out (`purchases/mail_events.py`), though E-D385 takes later prices there. Spec and code need to agree.                                                                                                                   |
-| R-Q19  | The "Enviar" press, customer replies, mail requests and bounces are tested on Telegram only, not on both channels.                                                                                                                                                                                           |
-| R-Q33  | No test asserts the sale mail's body (VE-202, VE-203) or the signature with the sender's name (VE-204).                                                                                                                                                                                                      |
+| Id    | Gap                                                                                                                                                                                                                                                                                                          |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| R-Q15 | The spec asks for SUNAT's USD selling rate for a day. `sunat/mk_adapter.py` `exchange_rate` always raises `SunatUnavailable` (marked `shortcut:`, the library reads none yet), so no price is suggested in production, a USD supplier price gives no cost, and CP-038 marks no "la menor" across currencies. |
+| R-Q37 | "Nueva versión" of a lapsed quotation "with today's prices": `modules/sales/versions.py` copies the old version's prices, costs, margins and rate; VE-050 asks to check them. Needs an owner call.                                                                                                           |
+| R-Q31 | A line added by hand in the file is matched only against the version's earlier line texts (`modules/sales/proforma.py`), not the catalog, so a known product typed there has no product and no cost until settled through "Editar".                                                                          |
+| R-Q23 | "Es este" writes the folder and file but no Gmail draft (`screens_new.py` calls `drive.write_file`); the draft appears with the next write, and "Enviar" makes one anyway (E-D358 ties it to the first write).                                                                                               |
+| R-Q4  | `merma` goes to "the admin"; `kernel/notices.py` skips the person who acted, so an admin who registers a merma gets no CP-088. The spec excludes the actor only for other notice types.                                                                                                                      |
+| R-Q48 | The row description omits VE-521 for a sent quotation that has any payment (`screens_card.py`).                                                                                                                                                                                                              |
+| R-Q57 | CP-020 offers "Escribir precios" on an open request only; after an order it is left out (`purchases/mail_events.py`), though E-D385 takes later prices there. Spec and code need to agree.                                                                                                                   |
+| R-Q19 | The "Enviar" press, customer replies, mail requests and bounces are tested on Telegram only, not on both channels.                                                                                                                                                                                           |
+| R-Q33 | No test asserts the sale mail's body (VE-202, VE-203) or the signature with the sender's name (VE-204).                                                                                                                                                                                                      |
 
 Fixed in the same change: the request card offers "Confirmar pedido" (R-Q74), so a request whose rival never answered
 can be ordered; the quotation card offers "Enviar" and "Ver hilo" (R-Q48); "Otra cosa", a lapsed reply's "Nueva
 versión" and "No es una solicitud" write an audit row (R-Q20); and tests were added for E-D272 (VE-093), E-D278,
 E-D355, E-D363, E-D370 and E-D382.
+
+## specs/erp/mvp0 (checked 2026-12-14)
+
+Covered: all 40 requirements (`R-K1` to `R-K41`, `R-K9` being reserved), the 33 decisions `E-D001` to `E-D014`,
+`E-D214`, `E-D215`, `E-D221` to `E-D225`, `E-D440` to `E-D443` and `E-D680` to `E-D687`, and the 81 texts in the
+tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug found. `R-K36` to `R-K40` are not built.
+
+| Id    | Gap                                                                                                                                                                                                          |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| R-K36 | No "Vincular Telegram": the person card offers only the WhatsApp link and a link code has no channel (`E-D683`, `E-D684`, `E-D687`). The design is a draft for the owner, `docs/mockups-people-channels.md`. |
+| R-K37 | No "Desvincular Telegram".                                                                                                                                                                                   |
+| R-K38 | Contact cards are not read on either channel (`E-D680` to `E-D682`): a card sent at the number question still answers `AD-014`.                                                                              |
+| R-K39 | The person card has no "Canales:" line, and the new `AD-004` and `AD-013` wording is not applied.                                                                                                            |
+| R-K40 | The `AD-016` reply has no "Vincular Telegram" button (`E-D685`).                                                                                                                                             |
+| R-K36 | The proposed texts `AD-700` to `AD-713` are taken by the Historial texts (`R-A40`): they need other ids before this is built.                                                                                |
+| R-K32 | "At most 20 new in 24 hours" counts the requests still stored, and an approval deletes its request, so approved ones leave the count. Only the owner's approvals can raise it.                               |
+| R-K3  | `catalog_load`, `erp_seams`, `expenses_load` and `module_switch` import modules. They are composition code, but the spec names only `app` and `cli`, and the import contract does not list them.             |
+
+Fixed in the same change: tests that cited `R-K9` (reserved) or `R-K2` (the module package shape) for other behavior
+now cite `R-K12`, `R-K6` and spec section 3.

@@ -357,7 +357,7 @@ async def test_an_admin_who_is_not_the_owner(db_pool: Pool, tmp_path: Path, chan
 
 
 async def test_the_module_off(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-K9: live-run precondition, no button and an old one does nothing."""
+    """R-K6: live-run precondition, no button and an old one does nothing."""
     walk = _Walk(db_pool, tmp_path, channel, bank=None)
 
     assert "Estados de cuenta" not in _titles(await walk.say("/admin"))
