@@ -261,7 +261,7 @@ def test_a_senders_file_name_is_cleaned(raw: str | None, cleaned: str | None) ->
 
 
 def test_a_stored_attachment_without_a_name_loads_and_stores_as_before() -> None:
-    """R-K16: the field is new, so it is neither required nor written when empty."""
+    """R-9.13: the field is new, so it is neither required nor written when empty."""
     stored = {"kind": "pdf", "media_ref": "m1", "mime": "application/pdf", "size": 3}
 
     assert Attachment.model_validate(stored).model_dump(mode="json") == stored

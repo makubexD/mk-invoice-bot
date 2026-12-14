@@ -87,7 +87,7 @@ class Attachment(BaseModel):
 
     @model_serializer(mode="wrap")
     def _drop_empty_name(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """Leave out a ``None`` name, so a message without one is stored as before (R-K16)."""
+        """Leave out a ``None`` name, so a message without one is stored as before (R-9.13)."""
         data: dict[str, Any] = handler(self)
         if data.get("name") is None:
             data.pop("name", None)
