@@ -36,7 +36,7 @@ from invoicebot.config.models import Extraction
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.extract.validate import RULE_BAD_DATE, buyer_number_fits
 from invoicebot.pipeline.docs_help import send_pdf, teach_portal, wait_mail
-from invoicebot.pipeline.done import RULE_DONE, done_text
+from invoicebot.pipeline.done import RULE_DONE, done_links, done_text
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.field_ask import (
     ASK_ACTION,
@@ -48,7 +48,14 @@ from invoicebot.pipeline.field_ask import (
     likely_values,
     picker,
 )
-from invoicebot.pipeline.outgoing import RULE_STALE_BUTTON, Addressee, queue_message, queue_stale
+from invoicebot.pipeline.outgoing import (
+    RULE_STALE_BUTTON,
+    Addressee,
+    outbound,
+    queue_message,
+    queue_outbound,
+    queue_stale,
+)
 from invoicebot.pipeline.questions import (
     BRAND_ACTION,
     CANCEL_ACTION,
@@ -734,7 +741,13 @@ async def _arrived(
         await enqueue(conn, invoice_id, FOLDER_STATUS_STEP)
         await set_state(conn, invoice_id, DONE, rule_id=RULE_DONE)
         photos = tuple(await take_photo_paths(conn, invoice_id))
-    await _reply(conn, msg, invoice_id, RULE_DONE, await done_text(conn, invoice_id))
+    message = outbound(
+        Addressee(msg.channel, msg.profile_id),
+        await done_text(conn, invoice_id),
+        rule_id=RULE_DONE,
+        links=await done_links(conn, invoice_id),
+    )
+    await queue_outbound(conn, message, invoice_id=invoice_id)
     return photos
 
 

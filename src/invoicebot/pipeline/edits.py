@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Final
 
 from psycopg import AsyncConnection
 
@@ -86,8 +86,8 @@ STALE_ANSWERS: Mapping[str, frozenset[str]] = {
     "serie": frozenset({"comercio"}),
     "total": frozenset({"cap_ok"}),
 }
-#: The answer any edit drops: the sender confirmed a summary that no longer holds (BR-E03, D126).
-ALWAYS_STALE: frozenset[str] = frozenset({"confirmed"})
+#: [Confirmar] was said of the values as they were, so any changed value drops it (D126).
+_CONFIRMED: Final = frozenset({"confirmed"})
 _DATE_PATTERN = re.compile(r"([0-9]{2})[/-]([0-9]{2})[/-]([0-9]{4})")
 #: At most 10 integer digits, since ``invoices.total`` is ``NUMERIC(12,2)`` (R-3.5).
 _TOTAL_PATTERN = re.compile(r"[0-9]{1,10}(?:[.,][0-9]{1,2})?")
@@ -406,8 +406,8 @@ async def _drop_stale_answers(
     invoice_id: int,
     edited: Mapping[str, str],
 ) -> None:
-    """Remove the routing answers an edited field invalidates; keep the rest (R-3.5, D92)."""
-    stale = ALWAYS_STALE.union(*(STALE_ANSWERS.get(name, frozenset()) for name in edited))
+    """Remove [Confirmar] and the answers the edited fields invalidate (R-3.5, D92, D126)."""
+    stale = _CONFIRMED.union(*(STALE_ANSWERS.get(name, frozenset()) for name in edited))
     stored = (await load_flow_data(conn, invoice_id)).get("answers")
     if not isinstance(stored, dict):
         return

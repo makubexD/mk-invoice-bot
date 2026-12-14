@@ -20,6 +20,7 @@ from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.rules.messages_es import MESSAGES, OVERRIDES_SAVED, state_desc
 from invoicebot.store.flow_b import get_batch_state, merge_flow_data, open_batch, set_batch_state
 from invoicebot.store.invoices import create_invoice, set_flow, set_state
+from invoicebot.store.mail_jobs import add_mail_job, set_receipt_error
 from invoicebot.store.messages import link_message_to_invoice, store_inbound
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -160,6 +161,38 @@ async def test_late_override_reopens_a_prepared_batch(
     assert jobs == ["deliver"]
     assert batch_state == "prepared"
     assert texts == [(None, OVERRIDES_SAVED.format(id=invoice_id))]
+
+
+@pytest.mark.parametrize("error", [None, "Outlook failed"])
+async def test_override_after_the_laptop_hand_off_changes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], error: str | None
+) -> None:
+    """R-7.7, BR-D11: once a job was written, receipted with an error or not, no second one is."""
+    profile_id = _profile()
+    async with db_pool.connection() as conn, conn.transaction():
+        invoice_id = await create_invoice(conn, profile_id, "whatsapp")
+        await set_flow(conn, invoice_id, FLOW)
+        await set_state(conn, invoice_id, BATCHED, rule_id=RULE_BATCHED)
+        await open_batch(conn, invoice_id, FLOW, "prepared")
+        job_id = uuid4().hex
+        await add_mail_job(conn, job_id, invoice_id)
+        if error is not None:
+            await set_receipt_error(conn, job_id, error)
+    msg = _message(profile_id, external_id=_external_id(), text="motivo=Viaje")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        overrides = await _overrides(conn, invoice_id)
+        state = await _invoice_state(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert overrides is None
+    assert state == (BATCHED, RULE_BATCHED)
+    assert jobs == []
+    assert [rule for rule, _text in texts] == ["BR-S02"]
 
 
 async def test_override_on_a_done_invoice_gets_br_s02(

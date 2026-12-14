@@ -740,3 +740,19 @@ async def test_the_issue_carries_only_the_padron_business_name(
         await conn.execute("DELETE FROM padron WHERE ruc = %s", (ISSUER_RUC_INT,))
 
     assert payload["fields"]["razon_social"] == padron_name
+
+
+async def test_writes_today_counts_a_close_as_two_writes(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.10: a close_issue row patches the issue and comments on it, so it spends two."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            """
+            INSERT INTO outbox (channel, "to", payload_json, state, sent_at)
+            VALUES ('github', 'owner/repo', '{"op": "close_issue"}'::jsonb, 'sent', now()),
+                   ('github', 'owner/repo', '{"op": "comment"}'::jsonb, 'sent', now())
+            """
+        )
+
+    assert await writes_today(db_pool, "America/Lima") == 3

@@ -6,13 +6,18 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import Link
 from invoicebot.extract.fields import Reading
-from invoicebot.rules.messages_es import DONE_RECIPIENT_UNKNOWN, MESSAGES
+from invoicebot.pipeline.outgoing import safe_links
+from invoicebot.rules.messages_es import DONE_RECIPIENT_UNKNOWN, LINK_TITLE_FOLDER, MESSAGES
 from invoicebot.store.flow_b import load_flow_data
 from invoicebot.store.invoices import load_reading
 
 #: BR-D10: the invoice is filed and its mail was accepted (spec 06, D195).
 RULE_DONE = "BR-D10"
+
+#: The flow-data key that holds the filed folder's web link (D194).
+FOLDER_URL_KEY = "folder_url"
 
 #: The flow-data key that holds the mail's To addresses (D195).
 MAIL_TO_KEY = "mail_to"
@@ -44,3 +49,9 @@ def _serie_numero(saved: object, reading: Reading) -> tuple[str | None, str | No
     if isinstance(saved, list) and len(saved) == 2 and all(isinstance(v, str) for v in saved):
         return saved[0], saved[1]
     return reading.value("serie"), reading.value("numero")
+
+
+async def done_links(conn: AsyncConnection[Any], invoice_id: int) -> list[Link]:
+    """Return the invoice folder's link for BR-D10, or none when the delivery saved no link (R-7.18)."""
+    url = (await load_flow_data(conn, invoice_id)).get(FOLDER_URL_KEY)
+    return safe_links([(LINK_TITLE_FOLDER, url if isinstance(url, str) else "")])

@@ -13,6 +13,7 @@ import httpx
 import pyrage
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from invoicebot import app as app_module
 from invoicebot.app import (
@@ -48,7 +49,7 @@ from invoicebot.app import (
 from invoicebot.auth.google_oauth import GOOGLE_CLIENT_SECRET, GOOGLE_OAUTH_ADAPTER, google_secrets
 from invoicebot.channels.whatsapp.client import WHATSAPP_ADAPTER, WHATSAPP_SECRETS
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import Config, ConsoleChannel, StoreDirectory, SunatSolSite
+from invoicebot.config.models import BackupTarget, Config, ConsoleChannel, StoreDirectory, SunatSolSite
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.fetchers.sunat_sol import SECRETS, SunatSolFetcher
 from invoicebot.kernel.wiring import ErpWiring
@@ -249,15 +250,10 @@ def test_daily_tasks_retention_wraps_past_midnight() -> None:
     assert {task.key: task.at for task in tasks}["retention"] == time(0, 15)
 
 
-def test_daily_tasks_with_another_backup_target_kind_raise() -> None:
-    """D119: a backup target kind other than onedrive fails startup naming the kind."""
-    cfg = load_config(EXAMPLE)
-    target = cfg.ops.backup.target.model_copy(update={"kind": "s3"})
-    backup = cfg.ops.backup.model_copy(update={"target": target})
-    unsupported = cfg.model_copy(update={"ops": cfg.ops.model_copy(update={"backup": backup})})
-
-    with pytest.raises(ValueError, match="s3"):
-        _daily_tasks(unsupported, _runs())
+def test_another_backup_target_kind_is_refused_by_the_config() -> None:
+    """D119, R-9.6: a kind other than onedrive fails the load, so a reload keeps the old config."""
+    with pytest.raises(ValidationError, match="onedrive"):
+        BackupTarget.model_validate({"kind": "s3", "path": "/Backups"})
 
 
 def test_daily_tasks_with_github_health_add_it_at_the_digest_time() -> None:

@@ -16,7 +16,7 @@ Fixed in the same change: the results text tests cited `R-W3` (computed when ask
 text catalog; they now cite spec section 3, and `tests/unit/test_results_module.py` proves R-W3 (no daily, periodic,
 summary or mail task).
 
-## specs/erp/mvp1 (checked 2026-12-09)
+## specs/erp/mvp1 (checked 2026-12-14)
 
 Covered: all 16 requirements `R-S1` to `R-S16`, the 12 texts of section 5 (`BR-K01` to `BR-K06`, `BR-F24` to
 `BR-F28_none`, compared character for character with `rules/messages_es.py`), the 10 key parser cases of section 4
@@ -24,12 +24,12 @@ Covered: all 16 requirements `R-S1` to `R-S16`, the 12 texts of section 5 (`BR-K
 `E-D061`, `E-D075`, `E-D077`, `E-D110`, `E-D111` and `E-D660`, against `src/`, `migrations/` and `tests/`. The spec
 has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs/manual/sunat.md`) are in place.
 
-No gap open. A field edit on a waiting key invoice now counts as a typed correction and answers BR-K07 without
-downloads (E-D660).
+| Id    | Gap                                                                                                                                                                                                                                                                        |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-S12 | "Te envío el PDF" pins no invoice: with a second invoice open, a PDF sent without quoting gets BR-D14, which asks to reply to "la foto del comprobante" (a key invoice has none). Quoting the bot's question works. Owner call: pin it, or reword the clause and the text. |
+| R-S14 | A date older than `max_invoice_age_days` still shows ⚠️ Revisa when the official PDF's text gave it (`pipeline/summary.py` `review_fields`, D80). Owner call: keep the age warning, or drop it as the clause says.                                                         |
 
-Fixed in the same change: `fetch_key`'s warning for a paid PDF delivered despite an error now names a block's kind
-(R-S2), and a test proves that a corrected key typed without downloads answers BR-K07 and leaves the invoice as it
-was (E-D660).
+Fixed in the same change: with downloads switched off, or no Perunio key, a skip flag left by an earlier block no longer answers "Perunio: parado" instead of BR-K05's downloads-off line (E-D660).
 
 ## specs/erp/inbox (checked 2026-12-14)
 
@@ -162,6 +162,37 @@ must have ended, as the code does; the BA-007 text stays.
 | VE-083, VE-048         | The sentences are filled with button titles; VE-514 to VE-518, which the spec gives for them, are not used.                                  |
 | VE-513, CP-520         | A bounced mail always gives "el servidor … lo rechazó" (VE-512 and CP-519 go unused) as the reason, also for an address that does not exist. |
 
+## specs/02-requirements (checked 2026-12-14)
+
+Covered: `R-1` to `R-12` against `src/`, `migrations/`, `deploy/` and `tests/`, by reading the code; no live or deploy
+run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `R-2.10`, `R-2.14`, `R-3.4`, `R-3.5`,
+`R-5.4`, `R-5.7`, `R-7.14`, `R-7.16`, `R-8.1`, `R-9.4`, `R-9.10`, `R-9.14` to `R-9.16`, `R-11.1`, `R-11.6`,
+`R-11.13` and the `/pagado`, `/gaps` and `/gap` commands. `R-12.1` to `R-12.6` and `R-12.8` are v1.1.
+
+| Where         | Gap                                                                                                                                                                                                                   |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-1.11, R-8.2 | An upload whose media is unusable (expired, ill-formed ref) is logged and skipped, with no reply. A refused one (BR-E07) is now answered. Owner: what should the sender read?                                         |
+| R-2.7         | XML and photo differences are reported only for a portal or QR fetch (D202); a mailbox or uploaded XML files its base and IGV with no notice.                                                                         |
+| R-3.1         | A routing rule cannot match on the sender profile (`RoutingField` has no such field).                                                                                                                                 |
+| R-5.8         | A portal URL template such as `{ruc_emisor}` is refused by the config check (marked `shortcut:` there).                                                                                                               |
+| R-6.6         | The ERP's Sheets writes send RAW without the `'` escape the flow A sink adds. Nothing is evaluated on write; owner: does the escape cover them too?                                                                   |
+| R-7.1         | Stale sentence: an issuer with no store file raises `PORTAL_MISSING` only through BR-F07, not at delivery.                                                                                                            |
+| R-7.2, R-7.7  | `forward_to_self` and `eml_draft` cannot be configured; no caller yet. Spec 03 still lists them.                                                                                                                      |
+| R-7.13        | The cap question (BR-D06) uses the total read before the fetch; a higher XML total raises no warning.                                                                                                                 |
+| R-8.2, BR-S03 | The sender's text does not say which step failed (the admin alert does). It matches spec 06, so the two specs disagree.                                                                                               |
+| R-9.1         | The 350 MB steady-state limit is never measured; `scripts/memprofile.py` checks only the peak.                                                                                                                        |
+| R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                                                       |
+| R-9.5         | `/estado` shows no step timings, and a step that raised logs no duration.                                                                                                                                             |
+| R-9.7         | Flow B keeps a chat-sent PDF and the XML after the send (only photos go). Deleting them would break a resend (R-7.8), which attaches the local files. Owner: keep them, or fetch them back from the folder to resend? |
+| R-9.17        | Owner: fork runs need approval only for first-time contributors (repository setting). The spec says `pip-audit` and bandit run on every push and PR; they are path-gated, so a docs-only PR skips them.               |
+| R-10.2        | Any admin can approve a taught link; the spec says the owner.                                                                                                                                                         |
+
+Fixed in the same change: a refused manual upload got no reply (R-1.11); an unreadable Telegram message was not logged
+(R-1.2); an edit kept the earlier "Confirmar" (D126); BR-D10 after a laptop receipt or "Ya llegó" had no folder link
+(R-7.18); a late `motivo=` wrote a second mail job while the laptop held one (R-7.7); `/pagado` matched the read total,
+not the one claimed (R-7.12; deliveries from now on); an unknown backup target passed the reload check (R-9.6); a GitHub close counted as one
+write (R-11.10).
+
 ## specs/06-business-rules (checked 2026-12-14)
 
 Covered: routing `BR-R01` to `BR-R10`, `BR-E`, `BR-V`, `BR-F`, `BR-K`, `BR-D`, `BR-P`, `BR-S`, `BR-O` and section 3,
@@ -179,7 +210,7 @@ post-MVP (D57).
 | BR-F01, D153     | Flow A no longer lists `sunat_sol`, so the owner's own company invoice reads "SUNAT: no aplica (solo para facturas de tu empresa)". Owner.                                                                                                                    |
 | BR-F09           | A mailbox XML over 2 MB is skipped with no reason, so the bullet says nothing was found.                                                                                                                                                                      |
 | BR-E02           | A bad issuer RUC is not rechecked when the sender edits another field (`fecha=`, `total=`): the invoice routes on.                                                                                                                                            |
-| BR-E07           | An unsupported file type is dropped by the channel parsers, and a rejected upload for `MANUAL_REQUIRED` is only logged: the sender gets nothing.                                                                                                              |
+| BR-E07           | An unsupported file type is dropped by the channel parsers, so the sender gets nothing.                                                                                                                                                                       |
 | BR-E08           | The LLM fallback is not built: `llm_fallback` flags and `monthly_cap_usd` are accepted and do nothing.                                                                                                                                                        |
 | BR-R03, BR-R07   | The text shows the RUC without the razón social. Mock-up first.                                                                                                                                                                                               |
 | BR-R06           | The unknown-buyer count goes up per routing run, so one invoice edited twice can raise `UNROUTED_BUYER`.                                                                                                                                                      |
@@ -194,5 +225,5 @@ post-MVP (D57).
 | BR-F17, D206     | After [Sí] on BR-V02/V06 no progress note is queued, so a slow first fetch is silent until it ends.                                                                                                                                                           |
 
 Fixed in the same change: GitHub gets an issuer name only from the padrón (R-11.12); an edit after [Confirmar] asks
-again (BR-E03, D126); `/revisar` on an `if_doubtful` flow holds the mail (BR-D22); a comprobante accepted after
+again (BR-E03, D126; also found by the requirements check); `/revisar` on an `if_doubtful` flow holds the mail (BR-D22); a comprobante accepted after
 BR-V02/V06 gets its summary; a typed `cliente` sets the document type (BR-R10); `45.5` confirms `45.50` (BR-E09).

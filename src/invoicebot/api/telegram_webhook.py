@@ -74,6 +74,14 @@ def _secret_matches(header: str | None, secret: str) -> bool:
     return hmac.compare_digest(header.encode(), secret.encode())
 
 
+def _log_dropped(parsed: ParsedUpdate) -> None:
+    """Log who was ignored and what could not be read, by digest only (R-1.2)."""
+    for digest in dict.fromkeys(parsed.unknown_senders):
+        logger.info("ignored sender %s", digest)
+    for unread in parsed.unreadable:
+        logger.warning("unreadable message from %s", unread or "no sender")
+
+
 def make_router(deps: TelegramWebhookDeps) -> APIRouter:
     """Build the Telegram webhook router over ``deps``."""
     router = APIRouter()
@@ -97,8 +105,7 @@ def make_router(deps: TelegramWebhookDeps) -> APIRouter:
             sender_hash_key=deps.sender_hash_key,
             now=datetime.now(UTC),
         )
-        for digest in dict.fromkeys(parsed.unknown_senders):
-            logger.info("ignored sender %s", digest)
+        _log_dropped(parsed)
         response = await intake(deps.intake_deps, parsed.messages)
         if response.status_code == 200:
             response = await _unknown_arrivals(deps, parsed, response)

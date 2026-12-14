@@ -241,6 +241,16 @@ async def test_budget_reached_reschedules_without_a_request() -> None:
     assert tokens.calls == 0
 
 
+async def test_a_close_waits_when_only_one_write_is_left() -> None:
+    """R-11.10: a close spends two writes, so it does not start on the last one."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("no request may be sent over budget")
+
+    with pytest.raises(SendLater):
+        await _run(handler, {"op": "close_issue"}, Recorder(writes_today=BUDGET - 1))
+
+
 async def test_token_error_calls_the_hook_and_reschedules() -> None:
     """BR-D05: a token failure calls on_token_error and raises SendLater for an hour."""
 

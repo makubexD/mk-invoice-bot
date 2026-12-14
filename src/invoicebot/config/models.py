@@ -838,7 +838,8 @@ class Gaps(BaseModel):
 class BackupTarget(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: str
+    #: The one target implemented (D119); refused here, so a reload cannot accept another (R-9.6).
+    kind: Literal["onedrive"]
     path: str
 
 

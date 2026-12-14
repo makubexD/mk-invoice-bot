@@ -364,8 +364,6 @@ SUNAT_SETTLE_S = 10.0
 RESTART_DELAY_S = 5.0
 #: How long shutdown waits for a running ``/reiniciar`` reset before the clients close (D229).
 RESET_DRAIN_S = 30.0
-#: The only backup target this build uploads to: the personal OneDrive (D119).
-BACKUP_TARGET_KIND = "onedrive"
 #: The dump command; the connection details reach it through the child's environment (D119).
 PG_DUMP_CMD = ("pg_dump",)
 #: BR-O04's alert ceiling: at most one backup-failure alert per twelve hours.
@@ -1748,11 +1746,6 @@ def _daily_tasks(cfg: Config, runs: DailyRuns) -> list[DailyTask]:
     The GitHub App health check runs at the digest time only when GitHub is
     configured; so does the Google token check (R-6.7), only when Google has accounts.
     """
-    kind = cfg.ops.backup.target.kind
-    if kind != BACKUP_TARGET_KIND:
-        raise ValueError(
-            f"unsupported backup target kind {kind!r}: only {BACKUP_TARGET_KIND!r} is implemented"
-        )
     backup_at = cfg.ops.backup.at
     retention_at = (datetime.combine(date.min, backup_at) + RETENTION_DELAY).time()
     tasks = [

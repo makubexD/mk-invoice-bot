@@ -12,6 +12,9 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+#: The flow-data flag set while a resend is handing the mail over again (R-7.8).
+RESENDING_KEY = "resending"
+
 
 @dataclass(frozen=True)
 class MailJobState:

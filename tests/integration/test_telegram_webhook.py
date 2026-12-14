@@ -461,6 +461,22 @@ async def test_slow_acknowledgement_still_returns_200(
     )
 
 
+async def test_an_unreadable_message_is_logged_by_digest(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-1.2: a message that cannot be read is logged, and the sender's id stays out of the log."""
+    sender = _sender()
+    unreadable = _text_update(sender.user_id)
+    unreadable["message"]["text"] = "a" * 5000
+    with caplog.at_level(logging.INFO, logger="invoicebot.api.telegram_webhook"):
+        async with _client(db_pool, sender, _bot()) as client:
+            response = await _post(client, _body(unreadable))
+
+    assert response.status_code == 200
+    assert f"unreadable message from {sender_hash(HASH_KEY, str(sender.user_id))}" in caplog.text
+    assert str(sender.user_id) not in caplog.text
+
+
 async def test_unknown_sender_is_ignored_without_storing_or_answering(
     db_pool: Pool, caplog: pytest.LogCaptureFixture
 ) -> None:
