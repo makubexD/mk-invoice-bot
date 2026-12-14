@@ -264,7 +264,10 @@ async def test_import_sends_every_doubt_and_names_a_hidden_category_by_place(
             (REPORT_RULE_ID,),
         )
         sent = "\n".join(row[0] for row in await cur.fetchall())
-        await conn.execute("UPDATE catalog_categories SET hidden_at = now() WHERE name = 'Categoria Demo'")
+        hid = await conn.execute(
+            "UPDATE catalog_categories SET hidden_at = now() WHERE name = 'Categoria Demo'"
+        )
+    assert hid.rowcount == 1  # of the two spellings, the first in sorted order is stored
     assert all(f"Duda {number} " in sent for number in range(1, 26))
 
     shown.clear()
