@@ -362,6 +362,39 @@ async def test_a_new_payee_without_ruc_gets_its_short_name(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_double_tap_on_sin_ruc_keeps_the_open_draft(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-C22: the second press of an answered button changes nothing; the typed name still lands."""
+    chat = _chat(db_pool, tmp_path, channel)
+
+    unknown = await _send_proof(chat)
+    button = _button(unknown, "Sin RUC")
+    await chat.press(button)
+    again = await chat.press(button)
+    done = await chat.send("Taxi Lima")
+
+    assert again == []
+    assert "Taxi Lima" in done[-1].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_message_without_text_keeps_the_payee_being_asked(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G5: an empty message at the RUC question asks it again about the same payee."""
+    chat = _chat(db_pool, tmp_path, channel)
+
+    unknown = await _send_proof(chat)
+    empty = await chat.send("")
+    done = await chat.send(RUC)
+
+    assert [r.rule_id for r in unknown] == ["GA-006"]
+    assert [r.rule_id for r in empty] == ["GA-006"]
+    assert [r.rule_id for r in done] == ["GA-003"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_two_accounts_are_asked(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
     """R-G7: GA-005 lists both; the pick goes on to the category."""
     await _known_payee(db_pool)

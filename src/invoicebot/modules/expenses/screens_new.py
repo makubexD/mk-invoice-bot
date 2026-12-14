@@ -19,6 +19,7 @@ from invoicebot.modules.expenses.screens_proof import (
     FLOWS,
     PAYEE_MAX,
     REASK,
+    TYPED_STEPS,
     Draft,
     Flow,
     account_off,
@@ -100,7 +101,9 @@ async def _offer_new(ctx: ModuleContext, draft: Draft) -> None:
 
 @step(PAYEE_STEP)
 async def _another_name(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
-    await _find_payee(ctx, seams, {**draft_of(ctx), "payee": text[:PAYEE_MAX].strip()})
+    draft = draft_of(ctx)
+    # A photo without a caption is no name: ask again about the one already given.
+    await _find_payee(ctx, seams, {**draft, "payee": text[:PAYEE_MAX].strip() or draft["payee"]})
 
 
 @screen("payee")
@@ -120,7 +123,7 @@ async def _typed_ruc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, tex
     """Add the vendor with the RUC sent; anything but digits is another name to search."""
     draft = draft_of(ctx)
     if not text.isdecimal():
-        await _find_payee(ctx, seams, {**draft, "payee": text[:PAYEE_MAX].strip()})
+        await _find_payee(ctx, seams, {**draft, "payee": text[:PAYEE_MAX].strip() or draft["payee"]})
         return
     name = names.clean_short_name(draft["payee"])
     if name is None:
@@ -217,6 +220,7 @@ async def _ask_category(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
 
 REASK[PAYEE_STEP] = _find_payee
 REASK[_CATEGORY_STEP] = _ask_category
+TYPED_STEPS.update((_RUC_STEP, _NAME_STEP))
 FLOWS["new"] = Flow(fields_done=_find_payee, account_done=_ask_category)
 
 

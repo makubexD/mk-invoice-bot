@@ -51,6 +51,9 @@ class Flow:
 FLOWS: dict[str, Flow] = {}
 #: What asks again the question open at a focus step, for a button of an older one (R-C22).
 REASK: dict[str, DraftFn] = {}
+#: The steps that wait for typed text: an older button (a double tap) changes nothing there, so the
+#: draft and its proof are not lost to the home screen.
+TYPED_STEPS: set[str] = {FIELD_STEP}
 
 
 def new_token() -> int:
@@ -84,7 +87,9 @@ def pressed(ctx: ModuleContext, step_name: str, arg: str) -> str | None:
 
 
 async def stale(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> None:
-    """Answer an older question's button: show the open question again, else the home (R-C22)."""
+    """Answer an older question's button: ask the open one again, keep a typed one, else go home (R-C22)."""
+    if ctx.focus is not None and ctx.focus.step in TYPED_STEPS:
+        return
     ask_again = REASK.get(ctx.focus.step) if ctx.focus is not None else None
     if ask_again is None:
         await SCREENS["home"](ctx, seams, msg, "")
