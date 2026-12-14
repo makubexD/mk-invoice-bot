@@ -211,7 +211,8 @@ def with_bank(
 
     ``unlocker`` gets the validated ``modules.bank`` section and is not called otherwise, so no
     password is read while ``bank`` is off. A caller whose helper will open PDFs needs
-    ``inputs.helper_prefix``, the sandbox: the helper opens a sent PDF with the passwords of the accounts on (E-D127, E-D302).
+    ``inputs.helper_prefix``, the sandbox: the helper opens a sent PDF with the passwords of the
+    accounts on (E-D127, E-D302).
     The Menú listing passes ``runs_helper=False``.
     """
     try:

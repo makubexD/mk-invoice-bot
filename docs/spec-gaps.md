@@ -154,3 +154,5 @@ by reading the code; decisions only where a finding touched them. `R-G35` to `R-
 
 Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
 an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).
+Also fixed: an account switched on in /admin gets its statement password (R-A27, E-D302). R-G33 now says the month
+must have ended, as the code does; the BA-007 text stays.
