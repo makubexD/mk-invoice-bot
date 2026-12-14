@@ -16,6 +16,7 @@ sign-in, Drive, bank file or third party:
 
 - `/admin` personas, #5 and #7: open the invite link (`t.me` or `wa.me`) on the second phone.
 - `/admin` personas, #9: see the second phone's Telegram Menú change.
+- `/admin` Módulos, #6: see `/reembolsos` in a Recibos user's Telegram Menú.
 - `/admin` Ajustes, #17: a notice outside the 24-hour window needs a template Meta approved.
 - Recibos, #2: send a real photo or PDF of a receipt.
 - Recibos, #8 and #10: check the real Drive and Sheets after filing and after paying, and send a real transfer proof (#10).
@@ -68,18 +69,18 @@ Roles: owner (el dueño; config profile, always holds every area), admin (a pers
 Roles: owner changes; other admin only looks (R-A35). Precondition: module's secrets and `google.accounts` set on the server (turn-on.md, "Every time a module is turned on"); for Recibos, `expenses` must be on first.
 
 1. Owner: `/admin` → "Módulos". Expect AD-610 "¿Qué módulo quieres ver?" with one row per module and its state: "encendido", "apagado" or "con error" (AD-175 to AD-177), e.g. "Recibos", "Catálogo", "Estados de cuenta", "Gastos", "Ventas".
-2. Owner: open "Recibos". Expect AD-612 "Recibos: apagado." with "Encender" and "Datos" (Datos shows only for modules that need data; Recibos has none of its own).
+2. Owner: open "Recibos". Expect AD-612 "Recibos: apagado." with "Encender" and "Volver" ("Datos" shows only for modules that need data; Recibos has none of its own).
 3. Edge, owner: with "Gastos" still off press "Encender" on "Recibos". Expect both messages: AD-618 "Todavía no se puede encender Recibos." then AD-616 "… Antes tiene que funcionar: Gastos." Nothing stored.
 4. Owner: turn "Gastos" on first (its "Datos" per step 7), then "Recibos" → "Encender". Expect AD-620 "¿Encender Recibos? El bot se reinicia y no contesta por un momento." with "Confirmar" and "Cancelar".
 5. Owner: "Confirmar". Expect AD-622 "Recibos: guardado. El bot se está reiniciando." Wait about a minute, send `/admin` again.
-6. Check: "Módulos" → "Recibos" now says AD-611 "Recibos: encendido." The Telegram Menú of a Recibos user lists `/reembolsos`.
-7. Owner, a module with Datos (e.g. "Gastos", turn-on [§4](turn-on.md#4-expenses-gastos)): "Datos". Expect AD-623 "Gastos: ¿qué dato quieres poner?" and rows, in order, "Cuenta Google", "Correo de facturas", "Carpeta de facturas", "Libro de gastos", "Copia contable" each marked "falta" or "puesto". Pick "Carpeta de facturas": AD-624 "Pega el enlace de la carpeta de Drive para «...»". Paste a placeholder Drive folder link.
-8. Owner: expect a preview then "Guardar"; AD-629 "Listo: guardé Carpeta de facturas." (AD-630 when a restart follows). A foreign or locked folder gives AD-093/AD-094; a non-link gives AD-070; picking a folder before the Google account gives AD-627 "Primero elige la cuenta Google de este módulo."
+6. **[manual, in part]** Check: "Módulos" → "Recibos" now says AD-611 "Recibos: encendido." The Telegram Menú of a Recibos user lists `/reembolsos`.
+7. Owner, a module with Datos (e.g. "Gastos", turn-on [§4](turn-on.md#4-expenses-gastos)): "Datos". Expect AD-623 "Gastos: ¿qué dato quieres poner?" and rows, in order, "Cuenta Google", "Correo de facturas", "Carpeta de facturas", "Libro de gastos", "Copia contable" each marked "falta" or "puesto". Set "Cuenta Google" first (a folder picked before it gives AD-627 "Primero elige la cuenta Google de este módulo." with only "Cancelar", plus "Original" if a folder is already stored). Then pick "Carpeta de facturas": AD-624 "Pega el enlace de la carpeta de Drive para «...»". Paste a placeholder Drive folder link.
+8. Owner: expect the preview AD-076 "Carpeta de facturas quedará así: …" then "Guardar"; AD-629 "Listo: guardé Carpeta de facturas." (AD-630 when a restart follows). A foreign or locked folder gives AD-093/AD-094; a non-link gives AD-070.
 9. Owner: on a Google account row, check the token line: "Google bien el dd-mm" or "Google: reautorizar" (AD-680, AD-681).
-10. Owner: open an already-set field and press "Original". Expect AD-646 "Listo: ... vuelve al original." (AD-647 when the bot restarts). Refused with AD-648 when a running module uses it.
+10. Owner: open an already-set field and press "Original". Expect AD-078 "¿Vuelvo al original de …?"; press "Sí, volver": AD-646 "Listo: ... vuelve al original." (AD-647 when the bot restarts). When a running module uses the field, "Original" answers AD-648 at once, with no question.
 11. Edge, other admin (not owner): `/admin` → "Módulos" → "Recibos". Expect the plain AD-612/AD-611 card with only "Volver", no "Encender"/"Apagar"; an old switch press answers AD-156 "Solo el dueño puede cambiar «...»." and stores nothing.
 12. Edge, owner: "Apagar" "Gastos" while "Recibos" is on. Expect AD-619 "No se puede apagar Gastos: lo necesita Recibos. Apaga eso primero."
-13. Owner: `/admin` → "SUNAT". Expect AD-660 "Búsquedas en SUNAT: ... Buscar un RUC es gratis. Bajar una factura se paga ... Encender y apagar nunca activan nada de pago." With the fake port it says "de prueba, sin consultar a SUNAT" (AD-665). "Encender" asks AD-666 and restarts the bot; do not press it unless turn-on [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module) is done.
+13. Owner: `/admin` → "SUNAT". Expect AD-660 "Búsquedas en SUNAT: ... Buscar un RUC es gratis. Bajar una factura se paga ... Encender y apagar nunca activan nada de pago." With the fake port it says "de prueba, sin consultar a SUNAT" (AD-665). "Encender" asks AD-666 (press "Cancelar"; "Confirmar" restarts the bot); do not confirm it unless turn-on [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module) is done.
 14. Check: other admin sees the SUNAT card but no change buttons.
 
 ## /admin: Ajustes, Mensajes, Avisos, WhatsApp
