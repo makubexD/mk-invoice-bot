@@ -156,9 +156,11 @@ and the ¿? pairs.
 20. **BR-O06 and BR-O08.** "La tarea diaria «{task}» falló…" and "La tarea periódica «{task}» falló {n} veces
     seguidas. Mira el registro del bot." go to the administrators. `{task}` is the bot's own name for the task, such as
     `exports_issue_off`, and "the bot's log" is only on the server. These texts belong to capture, so
-    "Mensajes" cannot change them.
-    - Proposed: keep the name, since whoever runs the server needs it, and end with "Pásale este mensaje a quien
-      administra el servidor.", as in question 5.
+    "Mensajes" cannot change them. BR-O09 ("La tarea diaria «{task}» no ha corrido…") shows the same name, and BR-O05
+    ("La nueva configuración no es válida; sigo con la anterior ({reason}).") puts a code of the server's in the
+    parentheses, such as `yaml`, `validation` or `routing`.
+    - Proposed: keep the name and the code, since whoever runs the server needs them, and end all four with "Pásale
+      este mensaje a quien administra el servidor.", as in question 5.
 
 ## Más textos (revisión 2026-12-14)
 
