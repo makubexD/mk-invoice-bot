@@ -85,7 +85,16 @@ async def _category_picked(ctx: ModuleContext, seams: Seams, msg: InboundMessage
         # Nobody to list: the lines first, and the supplier is searched for after them.
         await _ask_lines(ctx)
         return
-    rows = [button("newsup", s.short_name[:BUTTONS_LABEL_MAX_CHARS], s.id) for s in sellers]
+    rows = [
+        button(
+            "newsup",
+            catalog_api.marked_name(s.short_name, s.sunat_estado, s.sunat_condicion)[
+                :BUTTONS_LABEL_MAX_CHARS
+            ],
+            s.id,
+        )
+        for s in sellers
+    ]
     await ctx.set_focus(CATEGORY, {"offered": [s.id for s in sellers]})
     start = number_in(offset)
     buttons = paged(ctx, rows, start, [], f"newcat_{category}")
