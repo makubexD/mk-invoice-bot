@@ -861,7 +861,7 @@ def _erp_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> Module
     so a ``seams.override`` is replaced.
     """
     seams = replace(seams, override=_erp_in_use(seams.config_dir, bare.choices))
-    # Bank's unlocker holds its passwords, read from the store through the HEAVY helper slot.
+    # Bank's unlocker reads the passwords of the accounts on at each statement; its helper runs in HEAVY.
     unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
     banked = with_bank(with_expenses(bare, seams), seams, unlocker)
     return with_issuer(with_company_mail(with_sales(banked, seams), seams), seams, store.names("sunat_"))
