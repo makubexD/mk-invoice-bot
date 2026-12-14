@@ -205,6 +205,26 @@ async def test_a_deactivated_person_gets_nothing_about_an_area(db_pool: Pool) ->
     assert whatsapp.sent == []
 
 
+@pytest.mark.parametrize("rule_id", ["RC-019", "RC-020", "RC-023", "RC-025"])
+@pytest.mark.parametrize("active", [True, False])
+async def test_a_claims_outcome_reaches_its_sender_unless_they_were_removed(
+    db_pool: Pool, rule_id: str, active: bool
+) -> None:
+    """E-D503: without ``recibos`` an active person still hears the outcome, a removed one does not."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active, created_at) "
+            "VALUES (%s, 'Persona', 'config', %s, now())",
+            (PERSON, active),
+        )
+    await _queue(db_pool, rule_id)
+    whatsapp = Channel()
+
+    await _sender(db_pool, whatsapp).send_pending()
+
+    assert whatsapp.sent == (["aviso"] if active else [])
+
+
 @pytest.mark.parametrize("rule_id", ["AD-140", "BA-901", "CA-901", "GA-901", "GA-544", "VE-901", "ZZ-901"])
 async def test_an_area_text_needs_its_area(db_pool: Pool, rule_id: str) -> None:
     """R-Q8, E-D277: checked with the module switched off, and for an enabled module's own prefix."""
