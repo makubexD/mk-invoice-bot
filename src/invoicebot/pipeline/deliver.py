@@ -335,12 +335,18 @@ async def _asked_cap(context: DeliverContext, invoice: _Invoice, prepared: _Valu
     """Ask BR-D06 when the total to be filed is above the cap and not yet accepted (R-7.13).
 
     Routing asks on the total read before the fetch; an XML may carry a higher one. The
-    invoice goes back to ``CONFIRMING`` before anything is claimed or sent.
+    invoice goes back to ``CONFIRMING`` before anything is claimed or sent. An invoice with
+    a claimed sequence number is already being filed and is never asked, so it cannot be
+    cancelled after its folder exists.
     """
+    if "seq" in invoice.flow_data:
+        return False
     stored = invoice.flow_data.get("answers")
     answers: Mapping[str, Any] = stored if isinstance(stored, dict) else {}
     total = cast("Decimal | None", prepared.values["total"])
     accepted = answers.get(CAP_TOTAL_KEY)
+    if accepted is None and answers.get("cap_ok"):
+        accepted = invoice.reading.amount("total")  # accepted before the total was stored
     if accepted is not None and total == Decimal(accepted):
         return False
     question = cap_question(total, invoice.flow, invoice.job.invoice_id)

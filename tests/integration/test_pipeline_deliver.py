@@ -658,6 +658,66 @@ async def test_a_higher_filed_total_asks_br_d06_before_filing(
     assert drive.uploads == {}
 
 
+@pytest.mark.parametrize("flow_data", [{"answers": {"cap_ok": True}}, {"answers": {}, "seq": 1}])
+async def test_an_accepted_or_already_filed_invoice_is_not_asked_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, flow_data: dict[str, Any]
+) -> None:
+    """R-7.13: an accept with no stored total counts for the read total; a claimed filing goes on."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id)
+    if "seq" in flow_data:
+        folder = f"{FOLDER_PREFIX}1_{COMERCIO}"
+        saved = {"folder": folder, "folder_path": f"/Reembolsos/{folder}"}
+        flow_data = {**flow_data, **saved, "year": FECHA.year, "month": FECHA.month}
+    invoice_id = await _delivering_invoice(db_pool, tmp_path, profile_id, flow_data=flow_data)
+
+    await _handler(db_pool, cfg, FakeDrive(), tmp_path)(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert await _invoice_state(conn, invoice_id) == ("BATCHED", "BR-D07")
+
+
+@pytest.mark.parametrize(
+    ("answer", "state", "queued"),
+    [("cancel", "CANCELLED", []), ("total=60.00", "ROUTING", ["route"])],
+)
+async def test_cancel_or_edit_leaves_the_delivery_cap_question(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    answer: str,
+    state: str,
+    queued: list[str],
+) -> None:
+    """R-7.13, BR-D06: [Cancelar] ends it and an edit routes again, both dropping nothing filed."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id)
+    invoice_id = await _delivering_invoice(db_pool, tmp_path, profile_id, flow_data={"answers": {}})
+    drive = FakeDrive()
+    await _handler(db_pool, cfg, drive, tmp_path)(_job(invoice_id))
+    pressed = answer == "cancel"
+    msg = InboundMessage(
+        channel="whatsapp",
+        external_id=f"ext-{uuid4().hex}",
+        profile_id=profile_id,
+        sender_role="owner",
+        button_id=button_id(invoice_id, answer) if pressed else None,
+        text="" if pressed else answer,
+        received_at=datetime.now(UTC),
+    )
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(conn, msg, max_queued_per_sender=5, media_max_bytes={}, timezone="America/Lima")
+        invoice = await _invoice_state(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        stored = (await load_flow_data(conn, invoice_id))["answers"]
+
+    assert invoice[0] == state
+    assert jobs == queued
+    assert "cap_total" not in stored
+    assert pressed or "cap_asked" not in stored
+    assert drive.created == []
+
+
 async def test_continue_after_the_fetch_goes_back_to_delivery(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
