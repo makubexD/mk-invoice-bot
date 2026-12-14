@@ -30,8 +30,8 @@ Shared shell variables (`LIVE_ROOT`, `APP`) and what **reload** means are define
 4. Restore into live, only when step 3 passed (rehearsed on a throwaway stack 2026-12-14). The live Postgres publishes
    no port, and its `pg_restore` (16) cannot read the nightly archive, which the app image's `pg_dump` (17) writes
    (`unsupported version (1.16) in file header`). So the current app image turns the archive into SQL and the live
-   `psql` loads it. Run in bash, from the repo checkout, in a new terminal that you close afterwards (the block
-   exports the live settings):
+   `psql` loads it. Run in bash, from the repo checkout, in a new terminal. Keep it open until the restored bot
+   is checked (undoing needs its variables), then close it: the block exports the live settings.
 
    ```sh
    set -o pipefail
@@ -67,6 +67,10 @@ Shared shell variables (`LIVE_ROOT`, `APP`) and what **reload** means are define
    podman exec "$PG" psql -U invoicebot -d invoicebot_new \
        -c "UPDATE outbox SET state = 'dead', last_error = 'restored' WHERE state = 'pending'"
    ```
+
+   A job listed there runs again when the app starts. One that is no longer in the old database's `jobs`
+   (same query with `-d invoicebot`) has finished: delete it from the restored copy if it must not file or reply
+   twice, with `podman exec "$PG" psql -U invoicebot -d invoicebot_new -c "DELETE FROM jobs WHERE id IN (<ids>)"`.
 
    Then swap the databases in one transaction and start the app (`deploy-live.sh` migrates it forward). If the swap
    fails, nothing is renamed and the app is not started; an `invoicebot_old` left from an earlier restore is the usual
