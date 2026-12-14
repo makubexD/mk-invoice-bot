@@ -22,7 +22,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub     | See entry                  |
 | 11    | Ventas          | Prices in a new version of a lapsed quotation    | Old prices, you check      |
 | 12    | Ventas, Compras | Names and sentences in mails and notices         | Follow the spec            |
-| 13    | Embarques       | Who gets the reminders; DNI in the history       | All admins; remove DNI     |
+| 13    | Embarques       | Who gets the reminders; DNI in the history       | Decided: all, remove       |
 | 14    | Gastos          | Say why a RUC was refused                        | Yes                        |
 | 15    | Catálogo        | Five small card and category fixes               | Do them                    |
 | 16    | Catálogo        | Allowed senders for the mail load                | Leave unbuilt              |
@@ -219,7 +219,8 @@ The spec version of 12b and 12c puts CP-519, VE-512 and VE-514 to VE-518 to use,
 | a. "BL sin aprobar" and "sin packing list" reminders skip the other admins | all admins / owner only | All admins, as R-E4 is built (the load owner keeps EM-054) | R-E26, R-E28 |
 | b. The history keeps the driver's licence and DNI                          | remove values / keep    | Remove: personal data nobody needs there                   | R-E1         |
 
-- **Blocks:** these two fixes. **Source:** spec-gaps rows R-E26, R-E28 and R-E1.
+- **Decided** 2026-12-14 by the coordinator, you may overrule: all admins get both reminders, and the
+  history names the licence and DNI without their values (rows already stored stay as they are).
 
 ### 14. Gastos: a refused RUC
 
