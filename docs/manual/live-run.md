@@ -15,6 +15,7 @@ The other steps of the walked sections are played by `tests/integration/test_liv
 - `/admin` personas, #5 and #7: open the invite link (`t.me` or `wa.me`) on the second phone.
 - `/admin` personas, #9: see the second phone's Telegram Menú change.
 - Catálogo, #19: the first load reads a real Drive folder (server command).
+- Correo sin atender, #1: send the real mail to the company mailbox.
 - Compras, #6 and #10: looking at the real inbox, "Enviados" and Drive (the folders and files are asserted on fakes).
 
 ## /admin: personas, permisos, invitaciones, solicitudes
@@ -173,13 +174,13 @@ Precondition: `bank` on (turn-on [§3](turn-on.md#3-bank-estados-de-cuenta)): Go
 
 Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin atender" > "Encender"; turn-on [§10](turn-on.md#10-inbox-correo)); `expenses` on for linking. Only admin-area people (owner, admins) see it. Mail from before the module was on is not listed.
 
-1. [outside] Send the company mailbox a mail from an outside address with a PDF attached; wait for the watcher (not an instant message: R-I4).
-2. [admin] Type `/correo`: BZ-010 "Correo sin atender ({count}):" numbered lines `n. sender · "subject" · dd/mm` (BZ-505), five per page, buttons "Ver correo", "Más", "Ignorados". Empty: BZ-011 "No hay correo sin atender."
-3. [admin] Tap "Ver correo": card BZ-020 "De: ... / "asunto" · hora / "texto" / Adjuntos: ..."; if the sender is unverified BZ-022 "⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar." Buttons: "Vincular a un gasto", "Ya está visto", "Ignorar remitente", "Volver".
-4. [admin] Tap "Vincular a un gasto": BZ-030 "¿A qué gasto lo vinculo?" with expense lines (BZ-507) and "A {number}" buttons; a previously linked thread/sender is offered first (R-I11). No expenses: BZ-031 "No hay gastos sin factura. Regístralo en /gastos y vuelve aquí."
-5. [admin] Pick the expense: BZ-032 "¿{file} es la factura de {number}?" with "Es la factura" / "Es otro documento" (R-I12); BZ-045 "Guardando los archivos…".
-6. [expect] "Es la factura" with number, total and currency readable: BZ-033 "Guardé {files} en {number} · factura archivada."; otherwise BZ-034 "...La factura sigue pendiente: adjúntala desde el gasto."; "Es otro documento": BZ-037 "Guardé {files} en {number}."; unsupported/oversize files: BZ-508 "No guardé: {files}."
-7. [check Drive/Sheets] The expense folder holds the file(s) (invoice as `Factura_...pdf` only on the invoice path); the book row concept changes to `-- <serie-número>` only if invoiced; the mail leaves the list (/correo again).
+1. **[manual]** [outside] Send the company mailbox a mail from an outside address with a PDF attached (with its XML too, if step 6 should file the invoice); wait for the watcher (not an instant message: R-I4).
+2. [admin] Type `/correo`: BZ-010 "Correo sin atender ({count}):" numbered lines `n. sender · "subject" · dd/mm hh:mm` (BZ-505), five per page, one button per line (`1` to `5`) that opens that mail, "Más" when there are more, and "Ignorados". Empty: BZ-011 "No hay correo sin atender." with "Ignorados".
+3. [admin] Tap a number: card BZ-020 "De: ... / "asunto" · dd/mm hh:mm / "texto" / Adjuntos: ..."; if the sender is unverified the card adds BZ-022 "⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar." Buttons: "Vincular a un gasto" (only with a file attached and `expenses` on), "Ya está visto", "Ignorar remitente", "Volver". A verified mail from a thread or address linked before shows "A {number}" first (R-I11).
+4. [admin] Tap "Vincular a un gasto": BZ-030 "¿A qué gasto lo vinculo?" lists the expenses still without invoice (BZ-507), with a number button each, "Más" and "Volver". None: BZ-031 "No hay gastos sin factura. Regístralo en /gastos y vuelve aquí."
+5. [admin] Pick the expense: with a PDF in the mail, BZ-032 "¿{file} es la factura de {number}?" with "Es la factura" / "Es otro documento" / "Cancelar" (R-I12). Answering gives BZ-045 "Guardando los archivos…". With no PDF, or from "A {number}" on an expense that has its invoice, there is no question.
+6. [expect] "Es la factura" with number, total and currency read from the XML beside the PDF: BZ-033 "Guardé {files} en {number} · factura archivada."; otherwise, and for "Es otro documento", while the expense still waits for its invoice: BZ-034 "...La factura sigue pendiente: adjúntala desde el gasto."; on an expense that has it: BZ-037 "Guardé {files} en {number}.". Files of a type or size that cannot be saved are named after it (BZ-508 "No guardé: {files}."); when none can be saved: BZ-036.
+7. [check Drive/Sheets] The expense folder holds the file(s) (invoice as `Factura_...pdf` only on the invoice path); on that path the folder loses "-- FACTURA PENDIENTE" and the book row concept changes to `-- <serie-número>`; the mail leaves the list (/correo again).
 8. [admin] Edge, "Ya está visto" on another mail: it leaves the list (R-I8); reopening a gone mail gives BZ-042 "Ese correo ya no está en la lista."
 9. [admin] Edge, "Ignorar remitente": BZ-040 "¿Dejo de mostrar los correos de {sender}?" > "Confirmar" (or "Cancelar"); all pending mail of that address leaves the list (R-I9). `/correo` > "Ignorados": BZ-041 "Remitentes ignorados: ... Toca un número para quitarlo."; removing it: BZ-044 "Volveré a mostrar los correos nuevos de {sender}."; none: BZ-043.
 10. [check /admin] "Módulos" shows "Correo sin atender" on; next 08:00 summary has one line "Correo sin atender: {count}" (BZ-001, R-I13) when mails from the last day are pending. A non-admin typing `/correo` gets no list (R-I1).
@@ -309,3 +310,4 @@ Spec and code disagree here; the script follows the code. Fix the spec (or the c
 - R-C14 makes an exact name the product with no question; a name with only general words ("gaseosa 500 ml") has no
   brand word, so the matcher never calls it exact and Compras asks CP-100 (owner: spec or code?).
 - R-Q51 lists "Catálogo" in the Compras home for everyone; the code shows it only to someone with the catalog.
+- The inbox spec shows each /correo line with the day only (BZ-010); the screen shows the day and the time.
