@@ -114,12 +114,15 @@ class _KeyEdit:
     state: str
     key: KeyText
     timezone: str | None
+    key_downloads: bool
 
 
 #: The document types a serie's first letter never implies: credit and debit notes.
 NOTE_TIPOS = frozenset({"07", "08"})
 #: BR-E09_ok: one field's answer matched the reading and is confirmed (D215).
 RULE_FIELD_CONFIRMED = "BR-E09_ok"
+#: BR-K07: no document can be downloaded by its key, so none is corrected (E-D660).
+RULE_NO_KEY_DOWNLOADS = "BR-K07"
 
 
 def parse_edits(text: str) -> Edits:
@@ -207,6 +210,7 @@ async def apply_edits(
     edits: Edits,
     *,
     timezone: str | None = None,
+    key_downloads: bool = True,
 ) -> int | None:
     """Store accepted edits on their target invoice and send it back to routing (R-3.5, D97).
 
@@ -226,7 +230,7 @@ async def apply_edits(
     if edits.errors:
         await _reply_error(conn, msg, invoice_id, edits.errors[0])
         return invoice_id
-    return await apply_fields(conn, msg, invoice_id, edits, timezone=timezone)
+    return await apply_fields(conn, msg, invoice_id, edits, timezone=timezone, key_downloads=key_downloads)
 
 
 async def answer_field(
@@ -254,6 +258,7 @@ async def apply_fields(
     edits: Edits,
     *,
     timezone: str | None = None,
+    key_downloads: bool = True,
 ) -> int:
     """Store the validated fields of ``edits`` on ``invoice_id``, route again or confirm them (R-3.5, D215).
 
@@ -270,7 +275,7 @@ async def apply_fields(
     fields = edits.fields
     key = await awaiting_key(conn, invoice_id)
     if key is not None:
-        await _edit_key(conn, msg, _KeyEdit(invoice_id, state, key, timezone), edits)
+        await _edit_key(conn, msg, _KeyEdit(invoice_id, state, key, timezone, key_downloads), edits)
         return invoice_id
     stored = await load_reading(conn, invoice_id)
     reading = _edited_reading(stored, fields)
@@ -309,12 +314,17 @@ async def _edit_key(conn: AsyncConnection[Any], msg: InboundMessage, target: _Ke
     duplicate answer; only a typed edit carries it, the one way to edit an invoice with no summary.
     A credit or debit note keeps its tipo when the serie changes, since the tipo a serie implies is
     an invoice's or a boleta's and would buy another document. A typed tipo wins (R-S9).
+    Where nothing can be downloaded by key the answer is BR-K07 and nothing changes (E-D660).
     """
     fields = edits.fields
     other = set(fields) - set(NATURAL_KEY_FIELDS)
     if target.timezone is None or target.state != MANUAL_REQUIRED or other:
         text = EDIT_LATE.format(id=target.invoice_id, state_desc=state_desc(target.state))
         await _reply(conn, msg, target.invoice_id, text)
+        return
+    if not target.key_downloads:
+        text = MESSAGES[RULE_NO_KEY_DOWNLOADS]
+        await _reply(conn, msg, target.invoice_id, text, rule_id=RULE_NO_KEY_DOWNLOADS)
         return
     old = target.key
     keeps_tipo = old.tipo in NOTE_TIPOS and edits.tipo_inferred

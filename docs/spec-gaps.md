@@ -24,9 +24,8 @@ Covered: all 16 requirements `R-S1` to `R-S16`, the 12 texts of section 5 (`BR-K
 `E-D061`, `E-D075`, `E-D077`, `E-D110`, `E-D111` and `E-D660`, against `src/`, `migrations/` and `tests/`. The spec
 has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs/manual/sunat.md`) are in place.
 
-| Id     | Gap                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E-D660 | "A typed correction included, answers BR-K07 and changes nothing": a corrected key typed as a whole key does (`pipeline/intake.py`). A correction typed as an edit (`serie=E002` on a waiting key invoice, `pipeline/edits.py` `_edit_key`) never checks for downloads: it rewrites the key, queues `fetch_key` and ends with BR-K05 "downloads off". Needs an owner call: does an edit count as a typed correction? |
+No gap open. A field edit on a waiting key invoice now counts as a typed correction and answers BR-K07 without
+downloads (E-D660).
 
 Fixed in the same change: `fetch_key`'s warning for a paid PDF delivered despite an error now names a block's kind
 (R-S2), and a test proves that a corrected key typed without downloads answers BR-K07 and leaves the invoice as it
