@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     OWNER,
     clean_catalog_chat,
 )
+from integration.sales_pay_chat import clean_payments  # noqa: F401  autouse once imported
 from integration.test_sales_send import Desk, clean  # noqa: F401  clean is autouse once imported
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import wiring
@@ -376,3 +378,62 @@ async def test_a_bounce_after_adoption_is_told_and_unsends_nothing(
 
     assert [b.id.split("_")[1] for b in told.buttons] == ["open", "exit"]
     assert await desk.sql("SELECT sent_at IS NOT NULL FROM sales_versions WHERE version = 2") == [(True,)]
+
+
+_FAVOR_SQL = (
+    "SELECT q.pay_state, q.favor_amount, s.amount FROM sales_quotes q"
+    " JOIN sales_shares s ON s.quote_id = q.id"
+)
+
+
+async def _paid_with_favor(desk: Desk, extra: Decimal) -> Decimal:
+    """Pay the sent total, with ``extra`` kept in favour; returns that total."""
+    ((total,),) = await desk.sql("SELECT total FROM sales_versions")
+    ((receipt,),) = await desk.sql(
+        "INSERT INTO sales_receipts (customer_id, arrived_on, account_code, currency, amount,"
+        " account_amount, created_by) SELECT customer_id, '2027-01-14', 'CASH', currency, %s, %s,"
+        " 'tester' FROM sales_quotes RETURNING id",
+        total + extra,
+        total + extra,
+    )
+    await desk.sql(
+        "INSERT INTO sales_shares (receipt_id, quote_id, amount) VALUES (%s, %s, %s)",
+        receipt,
+        desk.quote_id,
+        total,
+    )
+    async with desk.pool.connection() as conn:
+        await records.add_favor(conn, desk.quote_id, extra)
+        await records.set_pay_state(conn, desk.quote_id)
+    return Decimal(total)
+
+
+@pytest.mark.parametrize("by_gmail", [False, True], ids=["bot", "gmail"])
+async def test_sending_a_dearer_new_version_uses_the_money_in_favor(
+    watched: tuple[Desk, MailWatch], by_gmail: bool
+) -> None:
+    """E-D355: untouched while a draft; once "Enviada" the favour pays what the new total adds."""
+    desk, watch = watched
+    await desk.press()
+    await watch.tick()
+    old = await _paid_with_favor(desk, Decimal(100))
+    await desk.press("newver")
+    async with desk.pool.connection() as conn:
+        quote = await records.get_quote(conn, desk.quote_id, lock=True)
+        assert quote is not None
+        line = records.Line("Agua Ejemplo", Decimal(1), None, None, old + 10, None)
+        await records.replace_lines(conn, By(OWNER, datetime.now(UTC)), quote, [line])
+    await desk.press("pdf")  # v2's own file, the one a Gmail send would carry
+    drafted = await desk.sql(_FAVOR_SQL)
+
+    if by_gmail:
+        await _gmail_send(desk, await _pdf_name(desk))
+        await watch.tick()
+    else:
+        await desk.press()
+
+    assert drafted[0][1:] == (Decimal(100), old)
+    assert (await desk.state())[0] == "sent"
+    ((new,),) = await desk.sql("SELECT total FROM sales_versions ORDER BY version DESC LIMIT 1")
+    assert new > old
+    assert await desk.sql(_FAVOR_SQL) == [("paid", Decimal(100) - (new - old), new)]

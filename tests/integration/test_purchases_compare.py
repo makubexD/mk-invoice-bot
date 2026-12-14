@@ -63,6 +63,25 @@ async def test_the_second_priced_offer_opens_the_comparison(
     assert await _states(db_pool) == [("accepted", 1), ("rejected", None)]
 
 
+async def test_the_card_orders_the_only_offer_that_came(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q74, R-Q60: with one of two suppliers answering, its card still orders."""
+    (alfa, beta), (soda,) = await _seed(db_pool, ["Bebidas Alfa", "Bebidas Beta"], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    me = await chat.ready()
+    first = await _draft(db_pool, me, alfa, [soda])
+    second = await _draft(db_pool, me, beta, [soda])
+    await _priced(chat, first, "3")
+
+    card = await chat.press(f"com_card_{first}")
+    offered = await chat.press(_press(card, "Confirmar pedido"))
+
+    assert offered[-1].rule_id == "CP-033"
+    await _priced(chat, second, "2")
+    card = await chat.press(f"com_card_{first}")
+    compared = await chat.press(_press(card, "Confirmar pedido"))
+    assert compared[-1].rule_id == "CP-038"
+
+
 async def test_ties_and_incomplete_offers(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q61: equal totals are both "la menor"; an incomplete offer never is."""
     names = ["Bebidas Alfa", "Bebidas Beta", "Bebidas Gama"]

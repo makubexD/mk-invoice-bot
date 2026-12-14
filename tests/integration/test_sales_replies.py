@@ -276,6 +276,9 @@ async def test_something_else_changes_nothing(sent: Sent) -> None:
     assert reply.rule_id == "VE-046"
     assert _titles(reply) == ["Nueva versión", "Responder", "Listo"]
     assert await _quote(desk) == ("sent", False, "pending")
+    async with desk.pool.connection() as conn:
+        audited = await conn.execute("SELECT 1 FROM k_audit WHERE action = 'reply_other'")
+        assert await audited.fetchone() is not None  # R-Q20
 
 
 async def test_with_expenses_off_no_payment_is_offered_and_it_is_accepted(
@@ -469,3 +472,15 @@ async def test_a_sender_who_is_staff_and_on_the_customers_card_is_the_customer(s
     notice = await _replied(desk, watch)
 
     assert notice.rule_id == "VE-044"
+
+
+async def test_a_reply_to_a_draft_offers_only_otra_cosa(sent: Sent) -> None:
+    """E-D363: VE-044 while a new version is a draft, with nothing to accept."""
+    desk, watch = sent
+    await desk.press("newver")
+    assert (await _quote(desk))[0] == "draft"
+
+    notice = await _replied(desk, watch)
+
+    assert notice.rule_id == "VE-044"
+    assert _titles(notice) == ["Otra cosa"]
