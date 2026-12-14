@@ -16,11 +16,14 @@ from integration.catalog_chat import (
 )
 from integration.exports_chat import (
     accepted_quote,
+    approve_bl,
+    bl_approved_at,
     clean_exports,  # noqa: F401  autouse once imported
     exports_chat,
 )
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
-from invoicebot.modules.exports import records
+from integration.test_exports_packing_file import _List, seller  # noqa: F401  autouse once imported
+from invoicebot.modules.exports import documents, records
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -150,3 +153,18 @@ async def test_a_new_block_waits_for_correct_again(db_pool: Pool, tmp_path: Path
     await _paste(chat, operation_id, "Contenedor: ABCU7654321")
 
     assert (await _unit(db_pool, operation_id)).confirmed_at is None
+
+
+async def test_a_block_with_other_seals_redoes_the_list_and_the_bl(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E29, E-D470: seals typed in "Datos de unidad" go to the Sheet; list and approval are undone."""
+    made = _List(db_pool, tmp_path)
+    await made.start()
+    await made.confirm()
+    await approve_bl(db_pool, made.id)
+
+    await _paste(made.chat, made.id, "Precinto línea: HL99999")
+
+    assert made.row("Precinto línea")[1] == "HL99999"
+    assert await bl_approved_at(db_pool, made.id) is None
+    async with db_pool.connection() as conn:
+        assert (await documents.get(conn, made.id)).packing_list_at is None

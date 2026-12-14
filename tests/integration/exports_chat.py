@@ -20,7 +20,7 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import parties
-from invoicebot.modules.exports import module
+from invoicebot.modules.exports import documents, module
 from invoicebot.store.db import Pool
 from invoicebot.sunat.issue_port import Issuer
 
@@ -141,3 +141,20 @@ async def sent(pool: Pool, text_id: str) -> list[OutboundMessage]:
         cur = await conn.execute("SELECT payload_json FROM outbox ORDER BY id")
         queued = [OutboundMessage.model_validate(row[0]) for row in await cur.fetchall()]
     return [message for message in queued if message.rule_id == text_id]
+
+
+async def approve_bl(pool: Pool, operation_id: int) -> None:
+    """The BL approved, as other seals find it (R-E29)."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO exports_documents (operation_id, bl_approved_at) VALUES (%s, now())"
+            " ON CONFLICT (operation_id) DO UPDATE SET bl_approved_at = now()",
+            (operation_id,),
+        )
+
+
+async def bl_approved_at(pool: Pool, operation_id: int) -> datetime | None:
+    """When the BL was approved; None once the approval no longer stands."""
+    async with pool.connection() as conn:
+        noted = await documents.get(conn, operation_id)
+    return noted.bl_approved_at

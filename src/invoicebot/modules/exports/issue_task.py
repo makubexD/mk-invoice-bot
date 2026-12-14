@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from invoicebot.kernel import store
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.modules.exports import issue_codec, issue_filed, issues, records
+from invoicebot.modules.exports import issue_codec, issue_filed, issue_rules, issues, records
 from invoicebot.modules.exports.audit import By, audit_change
 from invoicebot.modules.exports.screens import Seams, button
 from invoicebot.modules.exports.settings import ExportsSettings
@@ -76,9 +76,7 @@ async def _one(task: TaskContext, settings: ExportsSettings, issuer: Issuer | No
         if issuer is None:
             await _not_sent(task, conn, issue, operation.number, "unavailable")
             return True
-        if (
-            reason := await _refusal(task, conn, settings, issue, operation.state, operation.quote_id)
-        ) is not None:
+        if (reason := await _refusal(task, conn, settings, issue, operation)) is not None:
             await _not_sent(task, conn, issue, operation.number, reason)
             return True
         document = issue_codec.decode(issue.kind, issue.series, issue.number, issue.data)
@@ -123,20 +121,23 @@ async def _refusal(
     conn: issues.Conn,
     settings: ExportsSettings,
     issue: issues.Issue,
-    operation_state: str,
-    quote_id: int,
+    operation: records.Operation,
 ) -> str | None:
     """The reason the attempt may not go out now, or None.
 
     It repeats the checks of R-E41 that can change between the tap and the task: the switch, the environment,
-    the operation and the sale. The facts the tap already proved (the data, the other documents) are not
-    recomputed.
+    the operation, the sale, a guide's loading place and an invoice's payment terms. The facts the tap already
+    proved (the data, the other documents) are not recomputed.
     """
     if issue.kind not in settings.issuing.kinds or issue.environment != settings.issuing.environment:
         return _DATA
-    if operation_state != "open":
+    if operation.state != "open":
         return _DATA
-    sale = await sales_api.sale(conn, quote_id)
+    if issue.kind == "guide" and operation.load_mode == "port":
+        return _DATA
+    if issue.kind == "invoice" and settings.payment_terms != issue_rules.PAYMENT_TERMS:
+        return _DATA
+    sale = await sales_api.sale(conn, operation.quote_id)
     if sale is None or sale.state == "cancelled":
         return _DATA
     waited = task.now() - issue.approved_at

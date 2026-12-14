@@ -17,6 +17,7 @@ from invoicebot.modules.exports.screens import FILED, GATHER, Seams, Upload, but
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import show_files
 from invoicebot.modules.exports.screens_issue import issue_button, waits
+from invoicebot.modules.exports.screens_packing import seals_taken
 from invoicebot.modules.exports.screens_place import refuse_origin, workable
 from invoicebot.modules.exports.screens_unit import GUIDE, facts, note
 from invoicebot.modules.sales import api as sales_api
@@ -198,6 +199,8 @@ async def _answer(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: 
             return
         await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, {"pallets": pallets})
     elif read := _answered(field, text):
+        if not await seals_taken(ctx, seams, operation, read):
+            return
         await note(ctx, operation, read)
     else:
         asked = ctx.texts["EM-022"]
@@ -306,7 +309,10 @@ async def _stands(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
     if focus is None or focus.step != "checked" or focus.state.get("operation") != operation.id:
         await card(ctx, seams, operation.id)  # answered before, or the question is gone
         return
-    await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, dict(focus.state["found"]))
+    found = dict(focus.state["found"])
+    if not await seals_taken(ctx, seams, operation, found):
+        return
+    await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, found)
     await _done(ctx, operation, focus.state.get("doc"), str(focus.state["checks"]))
 
 

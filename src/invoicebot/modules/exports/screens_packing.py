@@ -193,7 +193,8 @@ async def change_seals(
     """
     noted = await records.get_unit(ctx.conn, operation.id)
     old = {name: getattr(noted, name, None) or "" for name in SEALS}
-    new = {name: str(seals[name]) for name in SEALS if name in seals and str(seals[name]) != old[name]}
+    typed = {name: str(seals[name] or "") for name in SEALS if name in seals}
+    new = {name: value for name, value in typed.items() if value != old[name]}
     if not new:
         return
     held = await documents.get(ctx.conn, operation.id)
@@ -206,6 +207,21 @@ async def change_seals(
             checked = resealed(checked, name, old[name], value)
         changes["bl_checks"] = checked
     await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+
+
+async def seals_taken(
+    ctx: ModuleContext, seams: Seams, operation: records.Operation, read: Mapping[str, object]
+) -> bool:
+    """:func:`change_seals` for what is about to be noted; False, with EM-064, when nothing may be.
+
+    Every path that notes a unit's seals asks this first.
+    """
+    try:
+        await change_seals(ctx, seams, operation, read)
+    except (packing_data.PackingListError, StorageUnavailable):
+        await ctx.reply("EM-064", record=operation.number)
+        return False
+    return True
 
 
 async def _show_list(ctx: ModuleContext, seams: Seams, operation: records.Operation) -> None:

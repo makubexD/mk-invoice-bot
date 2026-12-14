@@ -33,15 +33,15 @@ async def rivals(
     ]
 
 
-async def show(ctx: ModuleContext, asked: list[records.Request]) -> None:
-    """CP-038 once two have prices: a row a supplier, cheapest first; before that, nothing.
+async def show(ctx: ModuleContext, asked: list[records.Request]) -> bool:
+    """CP-038 once two have prices: a row a supplier, cheapest first; before that, nothing and False.
 
     A row confirms that offer. An incomplete one is never "la menor", and offers in different
     currencies have none.
     """
     offers = [offer for request in asked if (offer := await _offer(ctx, request)) is not None]
     if len(offers) < 2:
-        return
+        return False
     offers.sort(key=lambda offer: offer.net)
     lowest = None
     # shortcut: no "la menor" across currencies, since the SUNAT library reads no exchange rate yet.
@@ -66,6 +66,7 @@ async def show(ctx: ModuleContext, asked: list[records.Request]) -> None:
         answered=len(offers),
         asked=len(asked),
     )
+    return True
 
 
 async def _offer(ctx: ModuleContext, request: records.Request) -> _Offer | None:

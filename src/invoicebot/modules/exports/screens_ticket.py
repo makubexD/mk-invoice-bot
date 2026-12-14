@@ -13,13 +13,12 @@ from typing import Any
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.amounts import plain
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.exports import checks, documents, packing_data, records, ticket, unit
+from invoicebot.modules.exports import checks, documents, records, ticket, unit
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_files import ask_file
 from invoicebot.modules.exports.screens_issue import waits
-from invoicebot.modules.exports.screens_packing import change_seals
+from invoicebot.modules.exports.screens_packing import seals_taken
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.exports.screens_unit import GUIDE, note
 
@@ -98,12 +97,7 @@ async def _note_seals(
     ctx: ModuleContext, seams: Seams, operation: records.Operation, seals: Mapping[str, unit.Value]
 ) -> bool:
     """Note the seals, in a made list's Sheet too; False when not written (EM-064) or a guide waits."""
-    if await waits(ctx, operation, GUIDE):
-        return False
-    try:
-        await change_seals(ctx, seams, operation, seals)
-    except (packing_data.PackingListError, StorageUnavailable):
-        await ctx.reply("EM-064", record=operation.number)
+    if await waits(ctx, operation, GUIDE) or not await seals_taken(ctx, seams, operation, seals):
         return False
     await note(ctx, operation, seals)
     return True

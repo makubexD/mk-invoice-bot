@@ -17,7 +17,9 @@ from integration.catalog_chat import (
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
 from integration.exports_chat import (
+    Issuing,
     clean_exports,  # noqa: F401  autouse once imported
+    exports_chat,
     run_gate,
     sent,
 )
@@ -209,3 +211,30 @@ async def test_a_prepare_that_refuses_ends_that_attempt_not_sent(db_pool: Pool, 
     assert await _state(db_pool, operation_id) == "not_sent"
     [attempt] = await _attempts(db_pool, operation_id)
     assert attempt.sunat_text == "access"
+
+
+@pytest.mark.parametrize(
+    ("change", "extra"),
+    [
+        ("UPDATE exports_operations SET load_mode = 'port'; UPDATE exports_issues SET kind = 'guide'", {}),
+        (None, {"payment_terms": "Crédito 30 días"}),
+    ],
+    ids=["guide to the port", "invoice on credit"],
+)
+async def test_what_r_e41_no_longer_offers_is_not_sent(
+    db_pool: Pool, tmp_path: Path, change: str | None, extra: dict[str, str]
+) -> None:
+    """R-E43: a guide for a port loading, or an invoice once the terms are not "Contado", is refused."""
+    chat, operation_id, issuer = await _waiting(db_pool, tmp_path, kinds=("guide", "invoice"))
+    if change is not None:
+        async with db_pool.connection() as conn:
+            await conn.execute(change)  # type: ignore[arg-type]  # fixed text, no input
+    else:  # the settings as they are when the task runs
+        section = _section(("guide", "invoice")) | extra
+        chat = exports_chat(db_pool, tmp_path, "telegram", issuing=Issuing(issuer, section))
+        await chat.send("/embarques")
+    await run_gate(chat, db_pool, "issue")
+
+    assert issuer.sent == []
+    assert await _state(db_pool, operation_id) == "not_sent"
+    assert len(await sent(db_pool, "EM-094")) == 1
