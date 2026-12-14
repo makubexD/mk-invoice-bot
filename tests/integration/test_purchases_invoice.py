@@ -105,6 +105,8 @@ async def test_a_short_invoice_before_any_payment_offers_the_merma_once(
     again = await chat.press(f"com_merma_{request}")
 
     assert "10 → 8" in replies[-1].text
+    # R-Q4: the admin, though they did it themselves; the buttons stay last.
+    assert [reply.rule_id for reply in replies[-2:]] == ["CP-088", "CP-061"]
     assert registered[-1].rule_id == "CP-066"
     assert again[-1].rule_id == "CP-093"
     assert await _rows(db_pool, _MERMA) == [(True, Decimal(10), Decimal(8), None, "o")]
