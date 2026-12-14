@@ -156,16 +156,16 @@ must have ended, as the code does; the BA-007 text stays.
 Covered: worker, jobs, outbox, sweeps, self-check, daily tasks, supervisor, `/health`, config reload, webhook watch and
 every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and reset had only a log-call grep.
 
-| Where          | Gap                                                                                  |
-| -------------- | ------------------------------------------------------------------------------------ |
-| BR-O01         | A dead outbox row alerts nobody; it is a log line only.                              |
-| BR-O07         | A job has no timeout of its own; a hung one shows only as overdue jobs.              |
-| Google sign-in | Days of inconclusive token checks alert nobody.                                      |
-| Microsoft      | No daily token check, unlike Google's.                                               |
-| After commit   | A lost after-commit job alerts nobody.                                               |
-| Modules        | A module that failed to start is shown in /admin but not sent to the admins.         |
-| Webhook watch  | Its script sends no notice from its `EXIT` trap when it dies.                        |
-| Laptop sweep   | A receipt that fails on every sweep is a log line only.                              |
+| Where          | Gap                                                                          |
+| -------------- | ---------------------------------------------------------------------------- |
+| BR-O01         | A dead outbox row alerts nobody; it is a log line only.                      |
+| BR-O07         | A job has no timeout of its own; a hung one shows only as overdue jobs.      |
+| Google sign-in | Days of inconclusive token checks alert nobody.                              |
+| Microsoft      | No daily token check, unlike Google's.                                       |
+| After commit   | A lost after-commit job alerts nobody.                                       |
+| Modules        | A module that failed to start is shown in /admin but not sent to the admins. |
+| Webhook watch  | Its script sends no notice from its `EXIT` trap when it dies.                |
+| Laptop sweep   | A receipt that fails on every sweep is a log line only.                      |
 
 ## Copy review (2026-12-14): spec and code disagree
 
@@ -191,7 +191,6 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 | R-6.6         | The ERP's Sheets writes send RAW without the `'` escape the flow A sink adds. Nothing is evaluated on write; owner: does the escape cover them too?                                                                   |
 | R-7.1         | Stale sentence: an issuer with no store file raises `PORTAL_MISSING` only through BR-F07, not at delivery.                                                                                                            |
 | R-7.2, R-7.7  | `forward_to_self` and `eml_draft` cannot be configured; no caller yet. Spec 03 still lists them.                                                                                                                      |
-| R-7.13        | The cap question (BR-D06) uses the total read before the fetch; a higher XML total raises no warning.                                                                                                                 |
 | R-8.2, BR-S03 | The sender's text does not say which step failed (the admin alert does). It matches spec 06, so the two specs disagree.                                                                                               |
 | R-9.1         | The 350 MB steady-state limit is never measured; `scripts/memprofile.py` checks only the peak.                                                                                                                        |
 | R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                                                       |

@@ -59,6 +59,8 @@ from invoicebot.pipeline.outgoing import (
 from invoicebot.pipeline.questions import (
     BRAND_ACTION,
     CANCEL_ACTION,
+    CAP_ASKED_KEY,
+    CAP_TOTAL_KEY,
     CHANGE_ACTION,
     CONFIRM_ACTION,
     CONTINUE_ACTION,
@@ -408,10 +410,26 @@ async def _continue(
     _press: ButtonPress,
     _laptop_flows: frozenset[str],
 ) -> tuple[Path, ...]:
-    """Record that the sender accepted BR-D06's cap and re-run routing (BR-D06)."""
+    """Record that the sender accepted BR-D06's cap for this total, and go on (BR-D06, R-7.13).
+
+    A question asked at delivery goes back to delivery, since the documents are already
+    fetched; one asked by routing re-runs routing.
+    """
     if not await _still_asks(conn, invoice_id, msg, ASKED_RULES[CONTINUE_ACTION]):
         return ()
-    await _record_answer(conn, invoice_id, RULE_CAP, {"cap_ok": True})
+    stored = (await load_flow_data(conn, invoice_id)).get("answers")
+    answers: dict[str, Any] = dict(stored) if isinstance(stored, dict) else {}
+    asked = answers.pop(CAP_ASKED_KEY, None)
+    if asked is None:
+        reading = await load_reading(conn, invoice_id)
+        total = None if reading is None else reading.amount("total")
+        accepted = None if total is None else str(total)
+        await _record_answer(conn, invoice_id, RULE_CAP, {"cap_ok": True, CAP_TOTAL_KEY: accepted})
+        return ()
+    answers.update({"cap_ok": True, CAP_TOTAL_KEY: asked})
+    await merge_flow_data(conn, invoice_id, {"answers": answers})
+    await set_state(conn, invoice_id, DELIVERING, rule_id=RULE_CAP, expected=CONFIRMING)
+    await enqueue(conn, invoice_id, DELIVER_STEP)
     return ()
 
 
