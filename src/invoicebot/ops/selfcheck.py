@@ -27,6 +27,7 @@ from invoicebot.ops.backup import (
 )
 from invoicebot.ops.daily import DAILY_TASK_TIMEOUT_S, RULE_DAILY_FAILED
 from invoicebot.pipeline.outgoing import queue_rate_limited_alert
+from invoicebot.queue.held import AREA_LOST
 from invoicebot.rules.messages_es import BACKUP_REASON_DESC, MESSAGES
 from invoicebot.store import ops_state, padron
 from invoicebot.store.db import Pool
@@ -39,6 +40,20 @@ SELFCHECK_SWEEP_S = 300
 
 #: The outbox state of a row that has not been sent yet (migrations/versions/0003_outbox_retry.py).
 PENDING = "pending"
+
+#: The unsent messages (BR-O01): those waiting, and those given up after failed sends since the last
+#: alert, or within one alert window before any. A row closed because its person lost the area was
+#: never meant to go.
+UNSENT_SQL = """
+    SELECT count(*) FILTER (WHERE state = 'pending'),
+           now() - min(created_at) FILTER (WHERE state = 'pending'),
+           count(*),
+           now() - min(created_at)
+    FROM outbox
+    WHERE state = 'pending'
+       OR (state = 'dead' AND attempts > 0 AND last_error IS DISTINCT FROM %(area_lost)s
+           AND run_after > coalesce(%(told_at)s, now() - %(every)s))
+"""
 
 #: The rule ids, which are also the ``ops_state`` rate-limit keys (BR-O01, BR-O02, BR-O07).
 RULE_OUTBOX_BACKLOG = "BR-O01"
@@ -99,23 +114,24 @@ async def check(
 ) -> None:
     """Queue BR-O01, BR-O02, BR-O07, BR-O09 and BR-O10's rate-limited admin alerts at a threshold.
 
-    The pending count and the oldest pending age come from one query on the
-    database clock. Gap ``github`` rows waiting on a ``SendLater`` are still
-    ``pending``, so they count toward BR-O01 with no special case; held rows wait
-    for their person and do not (E-D220). Both alerts
+    The unsent counts and ages come from one query on the database clock; a message
+    given up raises BR-O01 too, whatever the thresholds. Gap ``github`` rows waiting
+    on a ``SendLater`` are still ``pending``, so they count toward BR-O01 with no
+    special case; held rows wait for their person and do not (E-D220). Both alerts
     are queued in one transaction per check run. ``disk_usage`` returns the used
     percentage of the volume and is called off the event loop.
     """
+    every = timedelta(hours=alerts.realert_hours)
     async with pool.connection() as conn:
-        cur = await conn.execute(
-            "SELECT count(*), now() - min(created_at) FROM outbox WHERE state = %s",
-            (PENDING,),
-        )
+        told_at = await ops_state.last(conn, RULE_OUTBOX_BACKLOG)
+        values = {"area_lost": AREA_LOST, "told_at": told_at, "every": every}
+        cur = await conn.execute(UNSENT_SQL, values)
         row = await cur.fetchone()
     if row is None:
-        raise RuntimeError("SELECT count(*), now() - min(created_at) FROM outbox yielded no row")
-    count = int(row[0])
-    oldest = cast(timedelta | None, row[1])
+        raise RuntimeError("the count of unsent outbox rows yielded no row")
+    waiting, unsent = int(row[0]), int(row[2])
+    waiting_age = cast(timedelta | None, row[1])
+    oldest = cast(timedelta | None, row[3])
     async with pool.connection() as conn:
         cur = await conn.execute(OVERDUE_JOBS_SQL, (timedelta(minutes=alerts.outbox_backlog.max_age_min),))
         overdue = await cur.fetchone()
@@ -123,20 +139,20 @@ async def check(
     stopped = [] if watch is None else await _daily_stopped(pool, watch)
 
     backlog = alerts.outbox_backlog
-    too_many = count > backlog.max_rows
-    too_old = oldest is not None and oldest > timedelta(minutes=backlog.max_age_min)
-    every = timedelta(hours=alerts.realert_hours)
+    too_many = waiting > backlog.max_rows
+    too_old = waiting_age is not None and waiting_age > timedelta(minutes=backlog.max_age_min)
+    given_up = unsent > waiting
     # Logged after the commit, so a line never claims an alert that was rolled back.
     queued: list[dict[str, object]] = []
     async with pool.connection() as conn, conn.transaction():
-        if too_many or too_old:
+        if too_many or too_old or given_up:
             text = MESSAGES[RULE_OUTBOX_BACKLOG].format(
-                n=count, age=_age_text(oldest) if oldest is not None else "0 min"
+                n=unsent, age=_age_text(oldest) if oldest is not None else "0 min"
             )
             if await queue_rate_limited_alert(
                 conn, profiles, RULE_OUTBOX_BACKLOG, every, RULE_OUTBOX_BACKLOG, text
             ):
-                queued.append({"rule_id": RULE_OUTBOX_BACKLOG, "count": count})
+                queued.append({"rule_id": RULE_OUTBOX_BACKLOG, "count": unsent})
         if overdue is not None and int(overdue[0]) > 0:
             text = MESSAGES[RULE_JOBS_OVERDUE].format(n=int(overdue[0]), age=_age_text(overdue[1]))
             if await queue_rate_limited_alert(

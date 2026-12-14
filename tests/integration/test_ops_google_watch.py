@@ -1,6 +1,7 @@
 """Integration tests for the daily Google token check (R-6.7, BR-D28)."""
 
 from collections.abc import AsyncIterator, Callable
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -228,3 +229,26 @@ async def test_the_refusal_alert_offers_the_sign_in_only_when_the_chat_can_do_it
         [(payload,)] = await cur.fetchall()
     assert (payload.get("buttons") or []) == expected
     assert "refresh" not in str(payload)
+
+
+@pytest.mark.parametrize(("days", "told"), [(1, 0), (2, 1)], ids=["second-day", "third-day"])
+async def test_days_without_an_answer_tell_the_admins_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, days: int, told: int
+) -> None:
+    """BR-O08: the third daily check in a row with no answer alerts, once."""
+    google = _Google()
+    google.answers["owner"] = httpx.Response(503)
+
+    await _run(db_pool, google, tmp_path, ("owner",))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE ops_state SET last_at = now() - %s", (timedelta(days=days),))
+    await _run(db_pool, google, tmp_path, ("owner",))
+    await _run(db_pool, google, tmp_path, ("owner",))
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = 'BR-O08'"
+        )
+        texts = [str(row[0]) for row in await cur.fetchall()]
+    assert len(texts) == told
+    assert all("«Google (owner)» falló 3 veces" in text for text in texts)

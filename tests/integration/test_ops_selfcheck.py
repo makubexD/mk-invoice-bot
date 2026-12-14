@@ -18,6 +18,7 @@ from invoicebot.config.models import Config, Profile
 from invoicebot.ops.backup import BACKUP_OK_KEY, BackupError, BackupSizes
 from invoicebot.ops.selfcheck import DAILY_STALE_AFTER, Watch, check
 from invoicebot.queue import outbox
+from invoicebot.queue.held import AREA_LOST
 from invoicebot.queue.outbox import OutboxRow, OutboxSender, OutsideWindow
 from invoicebot.store import kv, ops_state
 from invoicebot.store.padron import RUC_LOADED_KEY
@@ -425,3 +426,62 @@ async def test_a_failure_told_lately_keeps_the_stopped_backup_alert_quiet(
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 1.0, Watch(("backup",)))
 
     assert await _alert_texts(db_pool, "BR-O04") == []
+
+
+@pytest.mark.parametrize(
+    ("last_error", "attempts", "given_up_ago", "alerts"),
+    [
+        ("PermanentSendError", 1, timedelta(), 1),
+        (AREA_LOST, 1, timedelta(), 0),
+        ("held too long", 0, timedelta(), 0),
+        ("PermanentSendError", 1, timedelta(days=2), 0),
+    ],
+    ids=["given-up", "area-lost", "never-tried", "long-ago"],
+)
+async def test_a_message_given_up_after_failed_sends_alerts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    last_error: str,
+    attempts: int,
+    given_up_ago: timedelta,
+    alerts: int,
+) -> None:
+    """BR-O01: one dead row raises the alert; a row never meant to go does not."""
+    cfg = load_config(EXAMPLE)
+    await _queue_pending(db_pool, rows=1)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE outbox SET state = 'dead', last_error = %s, attempts = %s, run_after = now() - %s",
+            (last_error, attempts, given_up_ago),
+        )
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    texts = await _alert_texts(db_pool, RULE_OUTBOX_BACKLOG)
+    assert len(texts) == alerts
+    assert all("Hay 1 mensajes sin enviar" in text for text in texts)
+
+
+async def test_a_row_the_sender_gives_up_is_told_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O01: an old row that fails for good now is new; after the alert it is not told again."""
+    cfg = load_config(EXAMPLE)
+    await _queue_pending(db_pool, rows=1, age=timedelta(days=3))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE outbox SET run_after = now() - interval '3 days'")
+
+    async def refused(_row: OutboxRow) -> str | None:
+        raise outbox.PermanentSendError
+
+    await OutboxSender(db_pool, {"whatsapp": refused}).send_pending()
+    every = timedelta(hours=cfg.ops.self_alerts.realert_hours)
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+    assert len(await _alert_texts(db_pool, RULE_OUTBOX_BACKLOG)) == 1
+    async with db_pool.connection() as conn:  # the window has passed, and the alert itself was sent
+        await conn.execute("UPDATE outbox SET state = 'sent' WHERE state = 'pending'")
+        await conn.execute("UPDATE ops_state SET last_at = now() - %s", (every,))
+        await conn.execute("UPDATE outbox SET run_after = now() - %s WHERE state = 'dead'", (every * 2,))
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    assert len(await _alert_texts(db_pool, RULE_OUTBOX_BACKLOG)) == 1

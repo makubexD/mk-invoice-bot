@@ -373,3 +373,22 @@ async def test_a_job_that_lost_its_lease_is_not_logged_as_done(
     assert (lost.__dict__["job_id"], lost.__dict__["step"]) == (job_id, "step_lease")
     assert lost.__dict__["duration_ms"] >= 0
     assert "job_done" not in [record.getMessage() for record in caplog.records]
+
+
+async def test_a_handler_that_outlives_its_lease_is_a_failed_attempt(db_pool: Pool) -> None:
+    """BR-O07: a hung job is cut off and retried, and the worker goes on."""
+    invoice_id = await _reset(db_pool)
+
+    async def handler(job: Job) -> None:
+        await asyncio.sleep(30)
+
+    worker = Worker(db_pool, {"step_hangs": handler}, on_dead=_ignore_dead, lease_s=1)
+    task = asyncio.create_task(worker.run())
+    try:
+        job_id = await _enqueue(db_pool, invoice_id, "step_hangs")
+        attempts, last_error = await _wait_for_failure(db_pool, job_id, deadline_s=5.0)
+    finally:
+        await _stop(task)
+
+    assert attempts == 1
+    assert "TimeoutError" in last_error
