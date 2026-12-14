@@ -32,6 +32,7 @@ from invoicebot.channels.whatsapp.parse import parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes
 from invoicebot.kernel.files import SlowSlots
+from invoicebot.kernel.registry import Module
 from invoicebot.kernel.store import add_db_person, db_now, grant
 from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
 from invoicebot.pipeline.handlers import MEGABYTE
@@ -238,6 +239,13 @@ class CatalogChat:
         """The slow-work slots the modules share, for a test that fills them."""
         assert self._deps is not None
         return self._deps.slots
+
+    async def module(self, name: str) -> Module:
+        """Return the built module ``name``, for a test that runs its timed tasks."""
+        await self.ready()
+        assert self._intake is not None
+        assert self._intake.front_door is not None
+        return self._intake.front_door.registry.by_name(name)
 
     async def send(self, text: str) -> Replies:
         """Deliver one typed text and return the rows it queued."""
