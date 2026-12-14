@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from invoicebot.auth.google_oauth import GoogleTokens, google_secrets
+from invoicebot.auth.google_oauth import GoogleTokens, oauth_clients
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.auth.providers import google_token_path
 from invoicebot.catalog_load.drive import DriveReader
@@ -94,12 +94,11 @@ async def google_files(
         raise ValueError("catalog-load needs load.account, google settings and the age store")
     google = cfg.google
     store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
-    client_secret = google_secrets(store).get("google_client_secret")
+    clients = oauth_clients(store, google.client_id, google.web_client_id)
     async with httpx.AsyncClient(transport=transport, timeout=google.timeout_s) as http:
         tokens = GoogleTokens(
             http,
-            google.client_id,
-            client_secret,
+            clients,
             account,
             google_token_path(settings.data_dir, account),
             load_identity(settings.age_identity_path),

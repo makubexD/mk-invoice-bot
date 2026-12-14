@@ -453,6 +453,10 @@ class Google(BaseModel):
 
     # A desktop app's public client id, so it is config and not a secret (D128).
     client_id: str
+    #: E-D695: the Web client of the chat sign-in, and the public address Google sends the person back
+    #: to. Its secret is the age-store secret ``google_web_client_secret``. Neither or both.
+    web_client_id: str | None = Field(None, min_length=1)
+    signin_redirect_url: str | None = Field(None, pattern=r"^https://[^/?#\s]+/google/callback$")
     timeout_s: PositiveInt = 30
     #: D130: the most rows the sheets sink reads to find the invoice's key.
     max_rows: PositiveInt = 20000
@@ -460,6 +464,13 @@ class Google(BaseModel):
     max_message_bytes: PositiveInt = 8_388_608
     #: D138: the mailbox each account name is pinned to, checked by `auth-google`.
     accounts: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _chat_sign_in_is_whole(self) -> Self:
+        """R-K42: the Web client is no use without its redirect address, nor the other way round."""
+        if (self.web_client_id is None) != (self.signin_redirect_url is None):
+            raise ValueError("google.web_client_id and google.signin_redirect_url go together")
+        return self
 
     @field_validator("accounts")
     @classmethod

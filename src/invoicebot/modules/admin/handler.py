@@ -38,6 +38,7 @@ from invoicebot.kernel.registry import (
     command_word,
 )
 from invoicebot.modules.admin import (
+    google_screen,
     history,
     join,
     messages,
@@ -167,6 +168,8 @@ def _section(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl | N
         return partial(module_screens.press, msg=msg, control=control)
     if control is not None and button.startswith(sunat_screen.PREFIX):
         return partial(sunat_screen.press, control=control)
+    if button.startswith(google_screen.PREFIX):
+        return partial(google_screen.press, control=control)
     if button.startswith(notices.PREFIX) and notices.available(ctx):
         return notices.press
     return None
@@ -436,7 +439,8 @@ class AdminHandler:
         else:
             changed = await store.revoke(ctx.conn, person.profile_id, area)
         if changed:
-            await history.record(ctx, "grant" if giving else "revoke", person.profile_id, {"area": area})
+            detail = {"area": area} if giving else {"before": area}
+            await history.record(ctx, "grant" if giving else "revoke", person.profile_id, detail)
             ctx.refresh_menu(person.profile_id)
         await self._show_person(ctx, "AD-005" if giving else "AD-006", person, area=AREA_TITLES[area])
 
@@ -769,8 +773,8 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
 async def _end_cover(ctx: ModuleContext, holder: store.Person, covered: str) -> None:
     """End one cover now and tell the admin and the holder (AD-028, AD-029, R-K23)."""
     await store.end_cover(ctx.conn, holder.profile_id, covered, ctx.now)
-    await history.record(ctx, "cover_ended", holder.profile_id, {"covered": covered})
     names = await _names(ctx)
+    await history.record(ctx, "cover_ended", holder.profile_id, {"before": names.get(covered, covered)})
     await ctx.reply("AD-028", holder=holder.display_name)
     await ctx.notify(holder.profile_id, "AD-029", name=names.get(covered, covered))
     ctx.refresh_menu(holder.profile_id)

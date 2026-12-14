@@ -16,9 +16,10 @@ from invoicebot.channels.whatsapp.client import WhatsAppClient
 from invoicebot.channels.whatsapp.transport import PaidTemplates, address_book, make_transport
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
+from invoicebot.kernel.registry import Catalog, Module
 from invoicebot.kernel.store import Cover, add_cover
 from invoicebot.kernel.text_store import StoredText, save_text, stored_texts
-from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
+from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin.messages import TEXT_STEPS
 from invoicebot.queue.outbox import OutboxRow
@@ -31,14 +32,20 @@ OTHER = "luis"
 BEARER = "synthetic-bearer-value"
 
 
-async def _start(pool: Pool, tmp_path: Path, channel: Channel, enabled: str = "admin") -> Chat:
+async def _start(
+    pool: Pool,
+    tmp_path: Path,
+    channel: Channel,
+    enabled: str = "admin",
+    available: dict[str, ModuleFactory] = AVAILABLE,
+) -> Chat:
     async with pool.connection() as conn:
         for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     (tmp_path / "erp.yaml").write_text(f"enabled: [{enabled}]\n", encoding="utf-8")
     deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
     erp = await erp_wiring(
-        pool, tmp_path, load_config(EXAMPLE_CONFIG), AVAILABLE, deps=deps, code_key=CODE_KEY
+        pool, tmp_path, load_config(EXAMPLE_CONFIG), available, deps=deps, code_key=CODE_KEY
     )
     assert erp is not None
     return Chat(pool, erp.front_door, channel)
@@ -158,6 +165,33 @@ async def test_por_area_lists_only_the_enabled_catalogs(chat: Chat) -> None:
     assert general.rule_id == "AD-046"
     assert "Mensajes de General: " in general.text
     assert none.rule_id == "AD-042"
+
+
+def _empty_module(name: str) -> ModuleFactory:
+    """A module that only brings a catalog, so that "Por área" has one more area."""
+
+    async def handle(_ctx: object, _msg: object) -> None:
+        raise AssertionError("not called")
+
+    catalog = Catalog(prefix=f"{name.upper()}-", entries={}, title=name)
+    module = Module(name, "admin", name, (), f"x{name}_", handle, catalog)
+    return lambda _erp, _roles, _deps: module
+
+
+async def test_more_areas_than_a_list_holds_come_in_pages(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A10: WhatsApp takes 10 rows, so eleven catalogs come as eight, "Más" and "Volver"."""
+    names = [name for name in AVAILABLE if name != "admin"][:9]
+    available = {"admin": AVAILABLE["admin"], **{name: _empty_module(name) for name in names}}
+    chat = await _start(db_pool, tmp_path, "whatsapp", ", ".join(available), available)
+    await chat.send("/admin")
+    [home] = await chat.send(button_id="ad_m_home")
+
+    [first] = await chat.press(home, "Por área")
+    [second] = await chat.press(first, "Más")
+
+    assert titles(first) == ["General", "Admin", *names[:6], "Más", "Volver"]
+    assert titles(second) == [*names[6:], "Volver"]
+    assert await _send_on_whatsapp(db_pool, tmp_path, chat.fake.sent) == len(chat.fake.sent)
 
 
 async def test_the_longest_changed_text_can_still_be_shown(db_pool: Pool, tmp_path: Path) -> None:

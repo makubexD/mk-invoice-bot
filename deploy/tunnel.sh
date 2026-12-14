@@ -13,7 +13,7 @@ LOCAL_URL="http://127.0.0.1:8080"
 QUICKTUNNEL_URL="http://127.0.0.1:20241/quicktunnel"
 CF_UNIT="invoicebot-cftunnel"
 CF_TRIES=30
-FUNNEL_PATHS=(/health /webhook/telegram /webhook/whatsapp)
+FUNNEL_PATHS=(/health /webhook/telegram /webhook/whatsapp /google/callback)
 
 usage() {
     printf 'usage: tunnel.sh up funnel|cloudflare | url | current\n' >&2

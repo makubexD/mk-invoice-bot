@@ -21,6 +21,7 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
 from invoicebot.erp_google.drive import GoogleFolders
 from invoicebot.erp_seams import SeamInputs, with_bank, with_expenses
+from invoicebot.google_scopes import erp_google_scopes
 from invoicebot.kernel.files import MediaSlot
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
@@ -214,7 +215,7 @@ def test_signing_in_for_bank_asks_for_the_full_drive(tmp_path: Path) -> None:
     """E-D049: bank files into folders the owner made."""
     _write_erp(tmp_path, "bank")
 
-    assert cli._erp_google_scopes(tmp_path) == {"owner": [DRIVE_SCOPE]}
+    assert erp_google_scopes(tmp_path) == {"owner": [DRIVE_SCOPE]}
 
 
 async def test_bank_without_the_helper_sandbox_reads_no_password(

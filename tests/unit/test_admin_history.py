@@ -58,9 +58,11 @@ def test_secrets_are_masked(subject: str, detail: dict[str, object], expected: d
         ({"before": None, "after": True}, "— → sí"),
         ({"before": "a" * 100, "after": ["x", "y"]}, "a" * 39 + "… → x, y"),
         ({"area": "expenses"}, "— → expenses"),
+        ({"added": [3, 7]}, "— → 3, 7"),
+        ({"removed": [3, 7]}, "3, 7 → —"),
         ({"channel": "telegram"}, ""),
     ],
-    ids=["bool", "long", "area", "none"],
+    ids=["bool", "long", "area", "added", "removed", "none"],
 )
 def test_a_change_shows_its_old_and_new_value(detail: dict[str, object], expected: str) -> None:
     """R-A40: old and new value on one line, cut to fit; a row with neither shows nothing."""

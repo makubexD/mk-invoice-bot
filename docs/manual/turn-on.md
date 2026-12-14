@@ -40,7 +40,7 @@ remains is data the bot cannot invent. This is a summary, not the list: each mod
 | Module | Waits for the owner | Why the bot cannot do it |
 | ------ | ------------------- | ------------------------ |
 | SUNAT lookups | nothing | a setting; `sunat.port: mk_sunat` and a restart |
-| `catalog` | the Google account and the Drive folder of the first load, and the senders whose mail may be read | the load reads real files and mail; the sender list decides whose prices are believed |
+| `catalog` | the Google account and the Drive folder of the first load, and the senders whose mail may be read, set as `from:` terms in `mail_query` | the load reads real files and mail; until R-C29's sender list is built, that query is what limits whose prices are believed |
 | `bank` | the statements folder, the accounts' last four digits and each PDF password (a `bank_…` secret) | a password is a secret only the bank's customer holds |
 | `expenses` | the invoices folder, the book and its tab, the accountants' copy, both Google sign-ins | consent to a Google account is given by its owner, in a browser |
 | `receipts` | who may send receipts | a permission, given in "Permisos" |
@@ -116,7 +116,7 @@ database, a hand test on the phone of whoever will keep the catalog, one trial l
 - Who keeps the catalog.
 - The company's own anexo codes and addresses.
 - For the first load: the Google account, the Drive folder with the old invoices and sheets, what each one holds, and
-  which senders' mail to read.
+  which senders' mail to read (set as `from:` terms in `mail_query`; R-C29's list is not built).
 
 **[/admin]** "Encender"; every setting has a default. **[server]** The first load needs `modules.catalog.load`, then
 `invoicebot catalog-load --drive <folder id>` (`--dry-run` first), with its own read-only Google sign-in, revoked

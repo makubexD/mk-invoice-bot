@@ -24,24 +24,36 @@ import httpx
 import psycopg
 import pyrage  # type: ignore[import-untyped]  # pyrage ships no type information
 import yaml
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.responses import JSONResponse
 from psycopg import AsyncConnection
 
+from invoicebot.api.google_callback import google_callback_router
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.register_invoice import CaptureRegistrar
-from invoicebot.auth.google_oauth import GOOGLE_CLIENT_SECRET, GoogleTokens, google_secrets
+from invoicebot.auth.google_consent import pkce_pair
+from invoicebot.auth.google_oauth import (
+    GoogleTokens,
+    OAuthClient,
+    google_secrets,
+    oauth_clients,
+)
 from invoicebot.auth.msal_cache import AuthRequired, TokenProvider
 from invoicebot.auth.providers import (
+    IDENTITY_SCOPES,
     MAIL_READWRITE_SCOPE,
     build_token_provider,
     google_accounts,
+    google_scopes_for,
     google_token_path,
     microsoft_accounts,
     personal_drive,
     scopes_for,
 )
-from invoicebot.channels.base import MediaSource
+from invoicebot.channels.base import (
+    Button,
+    MediaSource,
+)
 from invoicebot.config.models import (
     DEFAULT_RETRY_SCHEDULE,
     EMAIL_INBOX_FETCHER,
@@ -92,12 +104,24 @@ from invoicebot.fetchers.qr_url import QR_URL_FETCHER, QrUrlFetcher, allowed_hos
 from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolFetcher
 from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
+from invoicebot.google_scopes import erp_google_scopes
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.context import fit_buttons
 from invoicebot.kernel.files import ChannelMedia, MediaSlot
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.google_say import sign_in_say
+from invoicebot.kernel.google_state import account_state
 from invoicebot.kernel.held import CHECKED_ON_RELEASE
-from invoicebot.kernel.module_control import SignInNeeded, SunatFacts, Tx
+from invoicebot.kernel.module_control import (
+    CONNECT_LABEL,
+    GoogleAccount,
+    GoogleState,
+    SignInNeeded,
+    SunatFacts,
+    Tx,
+    connect_button,
+)
 from invoicebot.kernel.module_health import build_modules
 from invoicebot.kernel.module_setup import effective_erp_config, sunat_lookups
 from invoicebot.kernel.people import INVITE_PATTERN
@@ -115,6 +139,11 @@ from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
 from invoicebot.ops.backup import BackupError, BackupJob, BackupReason, pg_environment, run_backup
 from invoicebot.ops.daily import DailyTask, daily_forever, failure_alert
+from invoicebot.ops.google_signin import (
+    ChatSignIn,
+    consent_link,
+    finish,
+)
 from invoicebot.ops.google_watch import watch_google_tokens
 from invoicebot.ops.housekeeping import housekeep
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
@@ -212,6 +241,7 @@ from invoicebot.store import learned_portals
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool, create_pool, ping
 from invoicebot.store.gaps import get_gap
+from invoicebot.store.google_signin import SignInRequest
 from invoicebot.store.retention import prune
 from invoicebot.sunat import token as sunat
 from invoicebot.sunat.credits import RecordingPort, credits_left
@@ -486,6 +516,8 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                         late.tokens,
                         store.names("bank_"),
                         _sunat_facts(cfg, store),
+                        late,
+                        _chat_client(settings, cfg, store),
                     ),
                 ),
                 SeamInputs(cfg, settings.config_path.parent, http, late.tokens, prefixes.image),
@@ -519,7 +551,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         # Fail fast: a host without the namespaces rolls back instead of running bare helpers (D147).
         await check_sandbox(prefixes, SANDBOX_CHECK_TIMEOUT_S)
         # Mounted only once every fail-closed check passed: a stored message needs workers.
-        _mount_routers(app, wirings)
+        _mount_routers(app, wirings, _google_callbacks(settings, cfg, store, erp, (pool, http)))
         # One token source per Google account for the whole process: two instances on the
         # same token file would race on a refresh (D135).
         google_tokens = _google_tokens(settings, cfg, http, store, _erp_google_accounts(settings, choices))
@@ -554,7 +586,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             pool, transports, policy=_hold_policy(cfg, wirings, pool), may_send=_send_check(cfg, erp)
         )
         _check_dump_url(settings.database_url)
-        daily_tasks = _daily_tasks(cfg, _daily_runs(started, drive, github_app))
+        daily_tasks = _daily_tasks(
+            cfg, _daily_runs(started, drive, github_app, _alert_button(settings, cfg, store, erp))
+        )
         background = _background_tasks(started, worker, sender, daily_tasks, erp)
         background |= _optional_tasks(deliver, erp, menus_at_start(cfg, store, http, pool, erp))
         async with (
@@ -687,6 +721,10 @@ def _background_tasks(
     }
 
 
+#: How long the Google screen waits for one account: it holds the message's transaction.
+GOOGLE_STATE_TIMEOUT_S = 5.0
+
+
 @dataclass(frozen=True)
 class _AppModuleControl:
     """The running app as the admin's :class:`ModuleControl` (R-A32)."""
@@ -699,6 +737,42 @@ class _AppModuleControl:
     tokens: Callable[[str], GoogleTokenSource]
     passwords: tuple[str, ...]
     server_sunat: SunatFacts
+    late: LateSeams
+    #: The Web client and its redirect address; None when the chat sign-in is off.
+    chat_client: tuple[OAuthClient, str] | None
+
+    async def google_states(self, stored: Sequence[StoredSetting]) -> Sequence[GoogleAccount] | None:
+        """Ask Google how each account of ``google.accounts`` stands, all at once."""
+        google = self.cfg.google
+        if google is None or self.chat_client is None:
+            return None
+        scopes = _google_scopes(self.cfg, self.settings.config_path.parent, stored)
+
+        async def one(name: str, mailbox: str) -> GoogleAccount:
+            source = self.late.source(name)
+            state = GoogleState.SIGNED_OUT
+            if isinstance(source, GoogleTokens):
+                try:
+                    async with asyncio.timeout(GOOGLE_STATE_TIMEOUT_S):
+                        state = await account_state(source, scopes(name))
+                except TimeoutError:
+                    state = GoogleState.UNKNOWN
+            return GoogleAccount(name, mailbox, state)
+
+        return await asyncio.gather(*(one(n, m) for n, m in sorted(google.accounts.items())))
+
+    async def google_link(
+        self, conn: AsyncConnection[Any], account: str, channel: str, recipient: str
+    ) -> tuple[str, str] | None:
+        """Store one sign-in request of ``account`` and build its consent address."""
+        google = self.cfg.google
+        if google is None or self.chat_client is None or account not in google.accounts:
+            return None
+        client, redirect_uri = self.chat_client
+        scopes = _google_scopes(self.cfg, self.settings.config_path.parent, await stored_settings(conn))
+        wanted = SignInRequest(account, scopes(account), pkce_pair()[0], channel, recipient)
+        mailbox = google.accounts[account]
+        return mailbox, await consent_link(conn, client.client_id, redirect_uri, wanted, mailbox)
 
     def sunat_facts(self) -> SunatFacts:
         """What ``config.yaml`` and the secrets said at this start."""
@@ -784,10 +858,58 @@ def _erp_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> Module
     return with_issuer(with_company_mail(with_sales(banked, seams), seams), seams, store.names("sunat_"))
 
 
-def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:
-    for wiring in wirings:
-        if wiring.router is not None:
-            app.include_router(wiring.router)
+def _mount_routers(app: FastAPI, wirings: list[ChannelWiring], others: list[APIRouter]) -> None:
+    for router in [*(wiring.router for wiring in wirings), *others]:
+        if router is not None:
+            app.include_router(router)
+
+
+def _google_scopes(
+    cfg: Config, config_dir: Path, stored: Sequence[StoredSetting]
+) -> Callable[[str], tuple[str, ...]]:
+    """What each account's sign-in asks Google for, as ``auth-google`` does (E-D049)."""
+    erp_scopes = erp_google_scopes(config_dir, stored)
+
+    def of(account: str) -> tuple[str, ...]:
+        try:
+            return tuple(google_scopes_for(cfg, account, erp_scopes))
+        except ValueError:  # nothing uses the account yet: the sign-in only proves who it is
+            return IDENTITY_SCOPES
+
+    return of
+
+
+def _chat_client(settings: Settings, cfg: Config, store: SecretStore) -> tuple[OAuthClient, str] | None:
+    """The chat sign-in's Web client and redirect address, None when it is off (R-K42)."""
+    google = cfg.google
+    if google is None or google.signin_redirect_url is None or settings.age_identity_path is None:
+        return None
+    web = oauth_clients(store, google.client_id, google.web_client_id).web
+    return None if web is None else (web, google.signin_redirect_url)
+
+
+def _google_callbacks(
+    settings: Settings,
+    cfg: Config,
+    store: SecretStore,
+    erp: ErpWiring | None,
+    io: tuple[Pool, httpx.AsyncClient],
+) -> list[APIRouter]:
+    """The chat sign-in's callback, only with a Web client and an admin chat to ask from (R-K42)."""
+    client = _chat_client(settings, cfg, store)
+    if erp is None or client is None or cfg.google is None or settings.age_identity_path is None:
+        return []
+    web, redirect_uri = client
+    deps = ChatSignIn(
+        *io,
+        web,
+        cfg.google.accounts,
+        redirect_uri,
+        settings.data_dir,
+        load_identity(settings.age_identity_path),
+        sign_in_say(erp.services),
+    )
+    return [google_callback_router(partial(finish, deps))]
 
 
 def _optional_tasks(
@@ -1291,7 +1413,8 @@ def _secret_problem(
     failed.update(
         {
             "secrets:sunat_validez": validation is not None and not validation.enabled,
-            "secrets:google": cfg.google is not None and not google_secrets(store).enabled,
+            "secrets:google": cfg.google is not None
+            and not google_secrets(store, web=cfg.google.web_client_id is not None).enabled,
             "secrets:github": cfg.gaps.github.enabled and not _github_secrets(store).enabled,
             "secrets:laptop": _laptop_flow(cfg) is not None and not _laptop_secrets(store).enabled,
             "secrets:sunat_sol": _sol_secrets_unusable(cfg, directory, store),
@@ -1329,20 +1452,14 @@ def _google_tokens(
     google = cfg.google
     if google is None:
         return {}
-    secrets = google_secrets(store)
-    if not secrets.enabled:
-        raise ValueError(
-            f"google config needs the missing secret(s) {', '.join(sorted(secrets.missing))} (R-9.9)"
-        )
+    clients = oauth_clients(store, google.client_id, google.web_client_id)
     if settings.age_identity_path is None:
         raise ValueError("google config needs AGE_IDENTITY_PATH to decrypt the refresh tokens (D128)")
-    client_secret = secrets.get(GOOGLE_CLIENT_SECRET)
     identity = load_identity(settings.age_identity_path)
     return {
         account: GoogleTokens(
             http,
-            google.client_id,
-            client_secret,
+            clients,
             account,
             google_token_path(settings.data_dir, account),
             identity,
@@ -1547,7 +1664,27 @@ class DailyRuns:
     google_tokens: Callable[[], Awaitable[None]] | None
 
 
-def _daily_runs(started: _Started, drive: Drive, github_app: GitHubApp | None) -> DailyRuns:
+def _alert_button(
+    settings: Settings, cfg: Config, store: SecretStore, erp: ErpWiring | None
+) -> Callable[[str], Button] | None:
+    """Builds the token alert's "Conectar" button, None when a press could not be answered."""
+    if erp is None or _chat_client(settings, cfg, store) is None:
+        return None
+    texts = erp.services.registry.texts
+
+    def button(account: str) -> Button:
+        title = texts[CONNECT_LABEL].format(google=account)
+        return fit_buttons((connect_button(account, title),))[0]
+
+    return button
+
+
+def _daily_runs(
+    started: _Started,
+    drive: Drive,
+    github_app: GitHubApp | None,
+    alert_button: Callable[[str], Button] | None,
+) -> DailyRuns:
     """What the daily timetable runs."""
     return DailyRuns(
         backup=partial(_run_backup, started.steps.settings, started.cfg, started.steps.pool, drive),
@@ -1568,7 +1705,13 @@ def _daily_runs(started: _Started, drive: Drive, github_app: GitHubApp | None) -
         digest=partial(daily_digest, started.steps.pool, started.cfg.profiles, started.cfg.gaps),
         github_health=_github_health_run(github_app, started.steps.pool, started.cfg),
         google_tokens=(
-            partial(watch_google_tokens, started.steps.pool, started.cfg.profiles, started.google_tokens)
+            partial(
+                watch_google_tokens,
+                started.steps.pool,
+                started.cfg.profiles,
+                started.google_tokens,
+                alert_button,
+            )
             if started.google_tokens
             else None
         ),

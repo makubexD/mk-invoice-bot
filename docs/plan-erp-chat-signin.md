@@ -34,6 +34,43 @@ stays as the fallback and is not touched.
 - Tokens, codes and states never appear in chat text, logs or exceptions: logs hold the account name and an outcome
   word only.
 
+## Amendment 2026-12-14 (found while starting the build)
+
+- A refresh token works only with the client that issued it, so the bot must know which client a stored token is for.
+  A chat (Web client) token is stored as `web:<token>` inside the same encrypted file; a plain token is the Desktop
+  client's, so `auth-google`, older files and a rollback keep working. `GoogleTokens` picks the client from that prefix,
+  and a `web:` token with no Web client configured is `AuthRequired` (the admins are told), not a quiet refusal.
+- "Missing permission" comes from the `scope` of a refresh answer; nothing new is stored for it.
+- The code exchange, the account check, the ERP's scope needs and the resume of parked invoices move out of `cli.py`
+  so the route and the screen share them. The screen reaches them through `ModuleControl`, like the SUNAT screen.
+- uvicorn's access line carries the callback's query string, so the log redaction drops it.
+- `docs/runbook.md` is now `docs/manual/`; the capture alert text (BR-D28) stays, the button title is `AD-808`.
+
+## Handoff 2026-12-14 (steps 1 to 4 done, steps 5 to 7 left)
+
+- Branch `erp/chat-signin-build-1214`, main merged in, all pushed. Coordinator: pinned top priority, inline, no
+  mk-exec; own tests only plus ruff, mypy, lint-imports; PR, review (Opus) and py-security-auditor, merge on
+  pr-ready 0; no deploy, no live config; tell the owner when merged.
+- Ids: R-K42, R-K44, E-D695, E-D696 (main took E-D694). Already in `specs/erp/mvp0/spec.md`, with the texts
+  AD-800 to AD-814, which are all in the admin catalog. Migration 0056.
+- Built in step 4: `ops/google_signin.py` (`finish`, `ChatSignIn`, `Say`, `CONNECT_PREFIX`, `connect_button`),
+  `kernel/google_say.py` (`sign_in_say`), `api/google_callback.py`, `app._google_callbacks`, log redaction.
+- Step 5: AD-800 list (`{accounts}` lines of AD-810/811/812), AD-801 with the AD-809 URL link, AD-813 the Ajustes
+  row, AD-814 feature off. The button id is `ad_g_connect_<account>`. Add `login_hint` to `consent_url`. Reach
+  Google through `ModuleControl`, as `admin/sunat_screen.py` does.
+- Step 6: the test file is `tests/integration/test_ops_google_watch.py`; check the alert's button press reaches
+  the admin handler and its permission check.
+- Step 7: left are `deploy/tunnel.sh` (`FUNNEL_PATHS`) and `docs/manual/accounts.md`; the spec is written.
+
+### Other open items of this session (not part of this plan)
+
+- PR #304 (spec check of /admin, branch `erp/spec-check-admin-1214`): reviewed (Opus, final commit), labelled, CI
+  green, but main moved and it conflicts. Merge origin/main into it (no force push), wait for CI, `pr-ready 304`.
+- Brief `backlog/claimed/1214-1154-...-spec-check-mvp0.md`, after this plan, on `erp/spec-check-mvp0-1214`. Checked
+  already by agents, to verify and write up: R-K36 to R-K40 (E-D680 to E-D687) are not built; their proposed ids
+  AD-700 to AD-713 are already taken by Historial; R-K32's daily cap counts only rows still waiting, so each
+  approval frees a slot (`kernel/join_requests.py`); E-D011 does not say a malformed code becomes a join request.
+
 ## Step 1: table and store functions `[inline: schema and one-time-use logic, security relevant]`
 
 Files: `migrations/versions/<next>_google_signin.py`, `src/invoicebot/store/google_signin.py`,
@@ -55,7 +92,9 @@ Test: `uv run pytest -q tests/integration/test_google_signin_store.py`
 
 ## Step 2: share the code exchange and the account check `[inline: moves security code between modules]`
 
-Files: `src/invoicebot/auth/google_oauth.py`, `src/invoicebot/cli.py`, `tests/unit/test_auth_google_oauth.py`.
+Files: `src/invoicebot/auth/google_oauth.py`, `src/invoicebot/cli.py`, `src/invoicebot/erp_google/scopes.py`,
+`src/invoicebot/pipeline/resume.py`, `tests/unit/test_auth_google_oauth.py`, and the `GoogleTokens` callers
+(`app.py`, `expenses_load.py`, `catalog_load/command.py`) with their tests.
 
 Change: move the authorization-code exchange and the address check that `cli.py` holds into `auth/google_oauth.py`
 as functions taking the client, the client id and secret, the redirect URI and the verifier; `cli.py` calls them
@@ -67,6 +106,9 @@ Cases (R-6.5):
 - A response without a refresh token raises the same error `auth-google` raises today.
 - An address that differs from the pinned one is refused and no token is returned.
 - A transport error and a non-200 answer raise, and the message holds no code, token or response body.
+- A `web:` token refreshes with the Web client id and secret; a plain token with the Desktop pair.
+- A `web:` token with no Web client raises `AuthRequired`.
+- After a refresh the granted scopes are readable.
 
 Test: `uv run pytest -q tests/unit/test_auth_google_oauth.py tests/unit/test_cli_auth_google.py`
 
@@ -89,7 +131,8 @@ Test: `uv run pytest -q tests/unit/test_config_google_web.py`
 
 ## Step 4: the callback route `[inline: public endpoint on untrusted input]`
 
-Files: `src/invoicebot/api/google_callback.py`, `src/invoicebot/app.py`, `tests/integration/test_google_callback.py`.
+Files: `src/invoicebot/api/google_callback.py`, `src/invoicebot/app.py`, `src/invoicebot/logging.py`, `tests/integration/test_google_callback.py`. The router is
+mounted in the lifespan, after the fail-closed checks. No database transaction is held across the Google call.
 
 Change: `GET /google/callback` reads `code`, `state` and `error` (each capped at 2 KB), redeems the state, exchanges the
 code, saves the refresh token with `save_refresh_token`, resumes the parked invoices, queues the chat message through
@@ -112,7 +155,8 @@ Test: `uv run pytest -q tests/integration/test_google_callback.py`
 ## Step 5: the admin screen and the button `[inline: user-facing flow, owner-only copy]`
 
 Files: `src/invoicebot/modules/admin/google_screen.py`, `src/invoicebot/modules/admin/texts_es.py`,
-`tests/integration/test_admin_google.py`.
+`src/invoicebot/modules/admin/handler.py`, `src/invoicebot/modules/admin/settings_screens.py`,
+`src/invoicebot/kernel/module_control.py`, `src/invoicebot/app.py`, `tests/integration/test_admin_google.py`.
 
 Change: "Ajustes → Google" lists each account and its state (connected, missing permission, expired) from the token
 store and the config; "Conectar <cuenta>" creates a request (step 1) and sends `AD-801` with the URL button. Texts
@@ -130,7 +174,7 @@ Test: `uv run pytest -q tests/integration/test_admin_google.py`
 
 ## Step 6: the expiry alert gets the button `[worker]`
 
-Files: `src/invoicebot/ops/google_watch.py`, `src/invoicebot/rules/messages_es.py`,
+Files: `src/invoicebot/ops/google_watch.py`, `src/invoicebot/app.py`,
 `tests/unit/test_ops_google_watch.py`.
 
 Change: the alert for a refused token carries "Conectar <cuenta>" when the feature is on; the text is `AD-808`.
@@ -144,7 +188,7 @@ Test: `uv run pytest -q tests/unit/test_ops_google_watch.py`
 
 ## Step 7: Funnel path, runbook and spec `[worker]`
 
-Files: `deploy/tunnel.sh`, `docs/runbook.md`, `specs/erp/mvp0/spec.md`.
+Files: `deploy/tunnel.sh`, `docs/manual/accounts.md`, `specs/erp/mvp0/spec.md`.
 
 Change: add `/google/callback` to `FUNNEL_PATHS`; a runbook section "Conectar Google desde el chat" with the two owner
 items (Web client and its secret, consent screen in production), the Funnel switch, and the server fallback; spec

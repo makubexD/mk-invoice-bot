@@ -251,6 +251,13 @@ class _World:
             assert row is not None
             return int(row[0])
 
+    async def audit_detail(self, action: str) -> dict[str, str]:
+        """Return the detail of the one ``k_audit`` row with ``action``."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT detail FROM k_audit WHERE action = %s", (action,))
+            [row] = await cur.fetchall()
+        return dict(row[0])
+
     async def covers_of(self, holder: str, at: datetime) -> list[store.Cover]:
         """Return the covers ``holder`` has active at ``at``."""
         async with self.pool.connection() as conn:
@@ -408,6 +415,7 @@ async def test_ver_permisos_shows_the_cover_and_terminar_encargo_ends_it(world: 
 
     assert {r.rule_id for r in ended} == {"AD-028", "AD-029"}
     assert await world.outbox("AD-029") == [LUIS.profile_id]
+    assert (await world.audit_detail("cover_ended"))["before"] == ANA_NAME
     assert await world.covers_of(LUIS.profile_id, AFTER_FLOW) == []
     replies = await world.deliver(LUIS, text=VENTAS_COMMAND, at=AFTER_FLOW)
     assert [r.rule_id for r in replies] == ["K-002"]
