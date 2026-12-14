@@ -70,7 +70,13 @@ from invoicebot.pipeline.actions import (
     send_not_confirmed,
 )
 from invoicebot.pipeline.chat_docs import keep_documents
-from invoicebot.pipeline.done import MAIL_INVOICE_KEY, MAIL_TO_KEY, RULE_DONE, done_text
+from invoicebot.pipeline.done import (
+    FOLDER_URL_KEY,
+    MAIL_INVOICE_KEY,
+    MAIL_TO_KEY,
+    RULE_DONE,
+    done_text,
+)
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, raise_gap
 from invoicebot.pipeline.outgoing import (
     Addressee,
@@ -196,8 +202,6 @@ LAPTOP_OUTLOOK_MODE = "laptop_outlook"
 #: The flow-data key a laptop resend sets before its upload. ``False`` clears it, because
 #: :func:`merge_flow_data` merges and cannot delete a key (D89).
 RESENDING_KEY = "resending"
-#: The flow-data key of the invoice folder's browser link, saved so a retry reuses it (D194).
-FOLDER_URL_KEY = "folder_url"
 #: The invoice states a resend job acts on: delivered, not still in flight (R-7.8, R-7.14).
 RESEND_STATES = frozenset({DONE, BATCHED})
 

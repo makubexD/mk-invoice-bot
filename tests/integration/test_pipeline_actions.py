@@ -18,7 +18,7 @@ from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
-from invoicebot.pipeline.actions import INVALID_OK_ACTION, FieldAskSetup, send_not_confirmed
+from invoicebot.pipeline.actions import ARRIVED_ACTION, INVALID_OK_ACTION, FieldAskSetup, send_not_confirmed
 from invoicebot.pipeline.done import MAIL_TO_KEY
 from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_prompt
 from invoicebot.pipeline.handlers import MEGABYTE
@@ -303,6 +303,27 @@ async def _prepared_laptop_invoice(pool: AsyncConnectionPool[AsyncConnection[Any
         await merge_flow_data(conn, invoice_id, {"folder": FOLDER, MAIL_TO_KEY: MAIL_TO})
         await open_batch(conn, invoice_id, FLOW, "prepared")
     return invoice_id
+
+
+async def test_arrived_links_the_filed_folder(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-7.18, BR-D10: [Ya llegó] answers with the folder's link."""
+    profile_id = _profile()
+    invoice_id = await _prepared_laptop_invoice(db_pool, profile_id)
+    url = "https://example.com/folder"
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {"folder_url": url})
+
+    await _press_once(db_pool, invoice_id, ARRIVED_ACTION, profile_id)
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            """SELECT payload_json->'links'->0->>'url' FROM outbox
+            WHERE "to" = %s AND payload_json->>'rule_id' = 'BR-D10'""",
+            (profile_id,),
+        )
+        assert await cur.fetchone() == (url,)
 
 
 async def _invoice_row(conn: AsyncConnection[Any], invoice_id: int) -> tuple[str, str | None]:

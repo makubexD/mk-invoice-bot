@@ -24,8 +24,8 @@ from psycopg import AsyncConnection
 from invoicebot.config.models import Mail
 from invoicebot.logging import error_where
 from invoicebot.pipeline.actions import send_not_confirmed
-from invoicebot.pipeline.done import RULE_DONE, done_text
-from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.pipeline.done import RULE_DONE, done_links, done_text
+from invoicebot.pipeline.outgoing import Addressee, outbound, queue_message, queue_outbound
 from invoicebot.pipeline.steps import FOLDER_STATUS_STEP
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
@@ -225,14 +225,13 @@ async def _sent(conn: AsyncConnection[Any], invoice_id: int, job_id: str) -> lis
 
 async def _queue_done(conn: AsyncConnection[Any], invoice_id: int) -> None:
     """Queue BR-D10 to the invoice's sender with the folder the delivery filed (R-7.8, R-7.14)."""
-    await queue_message(
-        conn,
+    message = outbound(
         await _sender(conn, invoice_id),
         await done_text(conn, invoice_id),
-        invoice_id=invoice_id,
         rule_id=RULE_DONE,
-        buttons=[],
+        links=await done_links(conn, invoice_id),
     )
+    await queue_outbound(conn, message, invoice_id=invoice_id)
 
 
 async def _not_confirmed(
