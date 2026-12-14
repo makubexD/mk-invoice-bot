@@ -11,12 +11,14 @@ import pytest
 import pytest_asyncio
 
 from integration.catalog_chat import (
+    OWNER,
     CatalogChat,
     Replies,
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
 from integration.expenses_fakes import FakeReader, NewFileSheets
 from integration.exports_chat import (
+    add_person,
     clean_exports,  # noqa: F401  autouse once imported
     exports_chat,
     run_gate,
@@ -207,6 +209,18 @@ async def test_the_admin_is_reminded_every_four_hours(db_pool: Pool, tmp_path: P
     await chat.press(reminder.buttons[1].id)
     assert (await _noted(db_pool, operation_id)).bl_approved_at is not None
     assert await _due_now(db_pool, chat) is None
+
+
+async def test_every_admin_gets_the_bl_reminder(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E28: EM-059 to each admin."""
+    other = await add_person(db_pool, "Rosa", area="admin")
+    chat, operation_id = await _ready(db_pool, tmp_path)
+    await _upload(chat, operation_id, _CLEAN)
+
+    await _due_now(db_pool, chat)
+
+    told = [message.profile_id for message in await sent(db_pool, "EM-059")]
+    assert sorted(told) == sorted([OWNER, other])
 
 
 async def test_a_seal_change_retires_ya_lo_aprobe(db_pool: Pool, tmp_path: Path) -> None:
