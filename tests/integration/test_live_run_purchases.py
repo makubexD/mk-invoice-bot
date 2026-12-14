@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -122,6 +123,7 @@ async def _ask_and_send(paying: Paying, buyer: CatalogChat) -> None:
     sent = await _tap(buyer, ready, "Enviar")
     assert _rules(sent) == ["CP-011", "CP-086"]  # #6, CP-086 is the admin's
     assert await _queued(paying.pool, OWNER, "CP-086")
+    assert not await _queued(paying.pool, SENDER, "CP-086")
     (mail,) = paying.mail.sent
     assert mail.to == (ADDRESS,)
     assert mail.subject.startswith("Pedido de precios: ")
@@ -152,6 +154,9 @@ async def _reply_and_price(paying: Paying, buyer: CatalogChat) -> Replies:
     filed = paying.folders.mkdir(f"{OPERATIONS}/{request.name}/1_Cotizacion/Proveedores")
     (pdf,) = await paying.folders.children(filed)
     assert pdf.name.endswith(f"_compra_{SUPPLIER}_cotizacion.pdf")
+    async with paying.pool.connection() as conn:  # the price is in the catalog's history
+        cur = await conn.execute("SELECT amount FROM catalog_prices ORDER BY id DESC LIMIT 1")
+        assert await cur.fetchone() == (Decimal("2.00"),)
     return saved
 
 
@@ -173,14 +178,18 @@ async def test_the_walk_from_compras_to_an_accepted_order(
     (owes,) = await _queued(db_pool, OWNER, "CP-037")
     assert [b.title for b in owes.buttons] == ["Pagar", "Más tarde"]
     admin = paying.chat(channel, OWNER)
-    await admin.press(owes.buttons[1].id)
+    later = await admin.press(owes.buttons[1].id)
+    assert later[-1].rule_id == "CP-093"  # "Más tarde" leaves it to pay
+    assert "faltan S/ 236.00" in later[-1].text
 
     listed = await _tap(buyer, await buyer.send("/compras"), "Mis compras (1)")  # #13
     (row,) = [b for b in listed[-1].buttons if b.id.startswith("com_card_")]
     card = await buyer.press(row.id)
     assert card[-1].rule_id == "CP-093"
     assert "Aceptada" in card[-1].text
-    assert "Ver hilo" in _titles(card)
+    thread = await _tap(buyer, card, "Ver hilo")
+    assert thread[-1].rule_id == "CP-010"
+    assert ADDRESS in thread[-1].text
     assert "Anular" in _titles(card)
 
 
@@ -282,4 +291,6 @@ async def test_the_module_off(db_pool: Pool, tmp_path: Path) -> None:
 
     answer = await chat.send("/compras")
 
-    assert not [rule for rule in _rules(answer) if rule and rule.startswith("CP-")]
+    (help_text,) = answer  # capture's own help, which knows no /compras
+    assert help_text.rule_id is None
+    assert "/compras" not in help_text.text
