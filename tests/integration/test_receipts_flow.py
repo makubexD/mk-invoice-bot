@@ -98,6 +98,28 @@ async def _approve(owner: CatalogChat, claim_id: int) -> Replies:
     return await owner.press(next(b.id for b in categories[0].buttons if b.id.startswith("rc_cat_")))
 
 
+async def test_an_old_claim_is_filed_in_the_month_it_is_approved(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D499: the expense's month is that of approval, not of the claim or its document."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER, channel="telegram")
+    _, claim_id = await _sender_and_claim(world)
+    await _run(world, "ask")
+    await world.chat.press(f"rc_notpaid_{claim_id}")
+    await world.chat.send("Cinta para el taller")
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE receipts_claims SET created_at = now() - interval '70 days' WHERE id = %s",
+            (claim_id,),
+        )
+
+    await _approve(world.owner_chat("telegram"), claim_id)
+
+    assert await world.rows(
+        "SELECT (e.year, e.month) = (extract(year FROM c.decided_at AT TIME ZONE 'America/Lima')::int,"
+        " extract(month FROM c.decided_at AT TIME ZONE 'America/Lima')::int)"
+        " FROM expenses_expenses e JOIN receipts_claims c ON c.expense_id = e.id"
+    ) == [(True,)]
+
+
 async def _focus(world: _World, person: str) -> tuple[str, dict[str, object]] | None:
     rows = await world.rows("SELECT step, state FROM k_focus WHERE profile_id = %s", (person,))
     return None if not rows else (rows[0][0], rows[0][1])

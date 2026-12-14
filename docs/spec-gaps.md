@@ -83,8 +83,6 @@ code. E6d's real issuer is not built (it waits for an issuing `mk-sunat-api`), s
 | R-E9           | Saved files are named `<number>_<kind>`; the `_<document>` part is never added (`kernel/sale_folder.py`): the number is read only after the save. Needs a rename after reading, or the spec drops it.                |
 | R-E26, R-E28   | EM-059 and EM-054 go to the owner only (`reminders.py`), not to every configured admin as R-E4 asks for the confirmation. Owner call.                                                                                |
 | R-E32          | EM-147 ("Ya lo envié" on EM-207, EM-202 and EM-032) is in neither the catalog nor the code; other mails use EM-137, EM-143 or EM-170. Add the button, or drop the id from the spec.                                  |
-| R-E41, R-E45   | An attempt marked unclear (duplicate) and then given up with "La haré en SOL" ends with EM-094 but keeps blocking "Emitir" for that kind for good, with no EM-555. It errs on the safe side; the spec should say so. |
-| EM-160, EM-076 | EM-160 "Confirmar y unir" is not used (EM-071's buttons are quotation numbers); EM-076 carries a `{link}` line the spec table lacks (R-E35 asks for the link). Spec drift only.                                      |
 | E-D610         | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                                               |
 | R-E1           | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them.                    |
 
@@ -99,7 +97,6 @@ Covered: the requirements `R-U1` to `R-U20` (`R-U5` withdrawn), the decisions `E
 `E-D503`, `K-018`, `K-019` and the `RC-` texts (compared character for character), against
 `src/invoicebot/modules/receipts/`, `wiring/receipts.py`, the kernel's receipt paths, `migrations/versions/0036` and
 `0050` and the receipts tests. No product gap beyond the spec's own "Known limits".
-`E-D499` holds because a claim records no document date; no test pins it.
 
 Fixed after the check (`E-D503`): a sender who lost `recibos` after sending a claim was never told the outcome, because
 the outbox dropped every `RC-` text for them. The four outcome texts now reach anyone still with the bot.
@@ -137,7 +134,6 @@ tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug foun
 | R-K40 | The `AD-016` reply has no "Vincular Telegram" button (`E-D685`).                                                                                                                                             |
 | R-K36 | The proposed texts `AD-700` to `AD-713` are taken by the Historial texts (`R-A40`): they need other ids before this is built.                                                                                |
 | R-K32 | "At most 20 new in 24 hours" counts the requests still stored, and an approval deletes its request, so approved ones leave the count. Only an admin's approval can raise it.                                 |
-| R-K3  | `catalog_load`, `erp_seams`, `expenses_load` and `module_switch` import modules. They are composition code, but the spec names only `app` and `cli`, and the import contract does not list them.             |
 
 Fixed in the same change: tests that cited `R-K9` (reserved), and two store tests that cited `R-K2`, for other behavior
 now cite `R-K12`, `R-K6` and spec section 3.
