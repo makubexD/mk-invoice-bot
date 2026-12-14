@@ -190,5 +190,5 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 Fixed in the same change: a refused manual upload got no reply (R-1.11); an unreadable Telegram message was not logged
 (R-1.2); an edit kept the earlier "Confirmar" (D126); BR-D10 after a laptop receipt or "Ya llegó" had no folder link
 (R-7.18); a late `motivo=` wrote a second mail job while the laptop held one (R-7.7); `/pagado` matched the read total,
-not the one claimed (R-7.12); an unknown backup target passed the reload check (R-9.6); a GitHub close counted as one
+not the one claimed (R-7.12; deliveries from now on); an unknown backup target passed the reload check (R-9.6); a GitHub close counted as one
 write (R-11.10).

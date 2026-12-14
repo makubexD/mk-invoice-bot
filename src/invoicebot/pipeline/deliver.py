@@ -169,7 +169,7 @@ from invoicebot.store.invoices import (
     photo_paths,
     set_state,
 )
-from invoicebot.store.mail_jobs import add_mail_job, waiting_job_age_hours
+from invoicebot.store.mail_jobs import RESENDING_KEY, add_mail_job, waiting_job_age_hours
 from invoicebot.store.payments import CLAIMED_TOTAL_KEY
 
 logger = logging.getLogger(__name__)
@@ -200,9 +200,6 @@ AUTH_PROVIDER_SLUGS: dict[str, str] = {
 DRY_RUN_MODE = "dry_run"
 #: The laptop mode's name, the one a flow lists as ``laptop_outlook`` (R-7.14).
 LAPTOP_OUTLOOK_MODE = "laptop_outlook"
-#: The flow-data key a laptop resend sets before its upload. ``False`` clears it, because
-#: :func:`merge_flow_data` merges and cannot delete a key (D89).
-RESENDING_KEY = "resending"
 #: The invoice states a resend job acts on: delivered, not still in flight (R-7.8, R-7.14).
 RESEND_STATES = frozenset({DONE, BATCHED})
 
