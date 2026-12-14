@@ -47,6 +47,7 @@ from invoicebot.kernel.texts import merge
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.admin.module_fields import NEW_ACCOUNT
 from invoicebot.modules.bank import ids
 from invoicebot.modules.bank.texts_es import BANK
 from invoicebot.modules.expenses import month_check
@@ -176,7 +177,9 @@ async def test_script_from_the_first_screen_to_the_last_statement(walk: _Walk) -
 
     done = await walk.statements()
     assert _ids(done) == ["BA-004"]
-    assert await walk.focus() != ("bank", ids.WAITING)
+    focus = await walk.focus()
+    assert focus is None or focus[0] != "bank"
+    assert await walk.remind(NOW) == []  # #8: nothing is sent once all are in sync
 
 
 async def test_the_same_pdf_again_while_one_is_missing(walk: _Walk) -> None:
@@ -200,6 +203,24 @@ async def test_missing_older_months(db_pool: Pool, tmp_path: Path, channel: Chan
 
     assert _ids(opened) == ["BA-003"]
     assert "(2) además de noviembre:" in opened[0].text
+    assert await walk.focus() == ("bank", ids.WAITING)
+
+
+async def test_only_older_months_missing_still_waits(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G31, E-D670: live-run #1, BA-003 takes the older PDF when the last month is already filed."""
+    accounts = [{**account, "first_month": "2026-10"} for account in SETTINGS["accounts"]]
+    walk = _Walk(db_pool, tmp_path, channel, bank={**SETTINGS, "accounts": accounts})
+    await walk.statements()
+    await walk.send(PEN_PDF)
+    await walk.send(USD_PDF)
+
+    again = await walk.statements()
+
+    assert _ids(again) == ["BA-003"]
+    assert "además" not in again[0].text
+    assert await walk.focus() == ("bank", ids.WAITING)
+    october = statement_pdf(range_lines("1234", "SOLES", date(2026, 10, 1), date(2026, 10, 31)))
+    assert _ids(await walk.send(october)) == ["BA-002"]
 
 
 async def test_files_only_in_drive(walk: _Walk) -> None:
@@ -214,8 +235,13 @@ async def test_files_only_in_drive(walk: _Walk) -> None:
 
     filed = await walk.send(PEN_PDF)
 
+    assert _ids(filed) == ["BA-002"]
     assert "Ya estaba en Drive como" in filed[0].text
     assert walk.stored("Banco A", "Soles") == {_PEN_NAME: b"kept by hand"}
+    left = await walk.statements()
+    assert _ids(left) == ["BA-018"]
+    assert "Banco B" in left[0].text
+    assert "Banco A" not in left[0].text  # its totals are recorded now
 
 
 @pytest.mark.parametrize(
@@ -232,7 +258,7 @@ async def test_files_only_in_drive(walk: _Walk) -> None:
             "no es un mes completo",
         ),
         (
-            statement_pdf(month_lines_of("5678", "USD", "NOVIEMBRE", 2026), password="otra"),  # noqa: S106
+            statement_pdf(month_lines_of("5678", "USD", "NOVIEMBRE", 2026), password="otra"),  # noqa: S106  # synthetic
             "BA-005",
             "Envíamelo sin clave",
         ),
@@ -255,6 +281,10 @@ async def test_refusals(walk: _Walk, pdf: bytes, rule_id: str, said: str) -> Non
     assert _titles(refused) == (["Es una factura"] if rule_id == "BA-006" else [])
     assert not [call for call in walk.folders.calls if call[0] == "put_file"]
     assert await walk.focus() == ("bank", ids.WAITING)
+    if rule_id == "BA-006":
+        before = await walk.invoices()
+        await walk.tap(refused, "Es una factura")
+        assert await walk.invoices() == before + 1
 
 
 async def test_the_reminder_and_remind_me_tomorrow(walk: _Walk) -> None:
@@ -308,7 +338,22 @@ async def test_someone_without_admin(db_pool: Pool, tmp_path: Path, channel: Cha
     walk = _Walk(db_pool, tmp_path, channel, sender=SENDER)
 
     assert _ids(await walk.press(ids.OPEN)) == ["K-002"]
-    assert "Estados de cuenta" not in _titles(await walk.say("/admin"))
+    assert _ids(await walk.say("/admin")) == ["K-002"]
+
+
+async def test_an_admin_who_is_not_the_owner(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G29, R-A34: live-run #1 and #9, an admin reaches the statements but cannot add an account."""
+    walk = _Walk(db_pool, tmp_path, channel, sender=SENDER)
+    await walk.chat.ready()
+    async with db_pool.connection() as conn:
+        await kernel_store.grant(conn, SENDER, "admin", OWNER, await kernel_store.db_now(conn))
+
+    assert _ids(await walk.statements()) == ["BA-001"]
+    modules = await walk.tap(await walk.say("/admin"), "Módulos")
+    data = await walk.tap(await walk.tap(modules, "Estados de cuenta"), "Datos")
+    assert _ids(data) == ["AD-651"]
+    assert "Nueva cuenta" not in _titles(data)
+    assert not [r for r in await walk.press(NEW_ACCOUNT) if r.rule_id.startswith("AD-63")]
 
 
 async def test_the_module_off(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
@@ -316,7 +361,7 @@ async def test_the_module_off(db_pool: Pool, tmp_path: Path, channel: Channel) -
     walk = _Walk(db_pool, tmp_path, channel, bank=None)
 
     assert "Estados de cuenta" not in _titles(await walk.say("/admin"))
-    assert not [r for r in await walk.press(ids.OPEN) if r.rule_id.startswith("BA-")]
+    assert await walk.press(ids.OPEN) == []
 
 
 async def _open_new_account(walk: _Walk) -> Replies:
@@ -355,18 +400,24 @@ async def test_a_new_account_is_asked_saved_and_listed(
     card = await restarted.tap(accounts, "Cuenta BCP-S")
     assert "Banco Soles" in card[0].text
     assert "Código del libro" in card[0].text + " ".join(_titles(card))
+    assert "BCA" in card[0].text
     status = await restarted.statements()
     assert "(3)" in status[0].text
 
 
-async def test_a_new_account_refuses_a_taken_code_and_a_clash(walk: _Walk) -> None:
-    """R-A34: live-run #9, AD-642 for a taken code; AD-644 for the same currency and book code."""
+@pytest.mark.parametrize(
+    ("question", "taken_value"), [("AD-639", "BA"), ("AD-634", "1234")], ids=["book-code", "last-digits"]
+)
+async def test_a_new_account_refuses_a_taken_code_and_a_clash(
+    walk: _Walk, question: str, taken_value: str
+) -> None:
+    """R-A34: live-run #9, AD-642 for a taken code; AD-644 for a clash in one currency."""
     asked = await _open_new_account(walk)
     taken = await walk.say("ba-pen")
     assert _ids(asked) == ["AD-631"]
     assert _ids(taken) == ["AD-642"]
 
-    clash = tuple((r, "BA" if r == "AD-639" else v, b) for r, v, b in _NEW_ACCOUNT)
+    clash = tuple((r, taken_value if r == question else v, b) for r, v, b in _NEW_ACCOUNT)
     refused = await _answer_all(walk, clash)
 
     assert _ids(refused) == ["AD-644"]
@@ -379,8 +430,8 @@ async def test_a_cancelled_new_account_stores_nothing(walk: _Walk) -> None:
     await walk.tap(preview, "Cancelar")
 
     async with walk.pool.connection() as conn:
-        cur = await conn.execute("SELECT count(*) FROM k_settings")
-        assert await cur.fetchone() == (0,)
+        keys = [row.key for row in await stored_settings(conn)]
+    assert not [key for key in keys if "BCP-S" in key]
     assert walk.control.restarts == 0
 
 
@@ -389,10 +440,11 @@ async def test_the_month_check_reads_the_filed_statements(walk: _Walk) -> None:
     erp = ErpConfig(enabled=("expenses", "bank"), modules={"expenses": EXPENSES, "bank": SETTINGS})
     drive = FakeFolders(EXPENSES["facturas_folder_id"])
 
-    async def lines() -> list[str]:
+    async def lines() -> list[tuple[str, str]]:
         async with walk.pool.connection() as conn:
             found = await month_check.run(conn, erp, drive.root_id, drive.children, 2026, 11)
-        return [line.render(merge([KERNEL, BANK])).strip() for line in found.bank]
+        texts = merge([KERNEL, BANK])
+        return [(line.text_id, line.render(texts).strip()) for line in found.bank]
 
     async def book(amount_in: str, amount_out: str) -> None:
         async with walk.pool.connection() as conn:
@@ -406,15 +458,18 @@ async def test_the_month_check_reads_the_filed_statements(walk: _Walk) -> None:
     await walk.statements()
     await walk.send(PEN_PDF)
     [pen, usd] = await lines()
-    assert pen.startswith("✗ ")
-    assert "difiere del estado de cuenta" in pen
-    assert usd.endswith("falta el estado de cuenta.")
+    assert (pen[0], usd[0]) == ("BA-504", "BA-505")
+    assert pen[1].startswith("✗ ")
+    assert "difiere del estado de cuenta" in pen[1]
+    assert usd[1].endswith("falta el estado de cuenta.")
 
     await book("1200.00", "800.00")
     [pen, usd] = await lines()
-    assert pen.endswith("igual que el estado de cuenta.")
+    assert pen[0] == "BA-503"
+    assert pen[1].endswith("igual que el estado de cuenta.")
 
     no_totals = month_lines_of("5678", "USD", "NOVIEMBRE", 2026, total_in=None, total_out=None)
     await walk.send(statement_pdf(no_totals))
     [pen, usd] = await lines()
-    assert usd.endswith("no pude leer los totales.")
+    assert usd[0] == "BA-506"
+    assert usd[1].endswith("no pude leer los totales.")
