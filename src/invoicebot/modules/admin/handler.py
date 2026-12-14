@@ -38,6 +38,7 @@ from invoicebot.kernel.registry import (
     command_word,
 )
 from invoicebot.modules.admin import (
+    google_screen,
     history,
     join,
     messages,
@@ -167,6 +168,8 @@ def _section(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl | N
         return partial(module_screens.press, msg=msg, control=control)
     if control is not None and button.startswith(sunat_screen.PREFIX):
         return partial(sunat_screen.press, control=control)
+    if button.startswith(google_screen.PREFIX):
+        return partial(google_screen.press, control=control)
     if button.startswith(notices.PREFIX) and notices.available(ctx):
         return notices.press
     return None

@@ -486,6 +486,7 @@ ADMIN_CATALOG = Catalog(
         "AD-812": "{google} ({mailbox}): sin conectar o vencida",
         "AD-813": "Google",
         "AD-814": "El ingreso a Google desde el chat no está configurado en el servidor.",
+        "AD-815": "{google} ({mailbox}): no pude comprobarlo ahora",
     },
     title=AREA_TITLES["admin"],
     kinds={

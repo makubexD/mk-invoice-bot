@@ -6,7 +6,8 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, ChannelName
 from invoicebot.kernel.context import KernelServices, fit, fit_buttons
-from invoicebot.ops.google_signin import CONNECT_LABEL, Say, connect_button
+from invoicebot.kernel.module_control import CONNECT_LABEL, connect_button
+from invoicebot.ops.google_signin import Say
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
 

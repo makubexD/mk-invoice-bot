@@ -15,6 +15,7 @@ from integration.settings_shop import EXAMPLE_CONFIG
 from invoicebot import app
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.config.loader import load_config
+from invoicebot.erp_seams import LateSeams
 from invoicebot.kernel.module_control import SunatFacts
 from invoicebot.kernel.module_setup import SUNAT_LOOKUPS
 from invoicebot.kernel.setting_store import StoredSetting, delete_setting, save_setting, stored_settings
@@ -167,6 +168,8 @@ async def test_the_app_control_reads_the_stored_credits(db_pool: Pool) -> None:
         cast(Any, object()),
         (),
         SunatFacts(real=True, paid=True, starts=True, low_credits=20),
+        LateSeams(),
+        None,
     )
     async with db_pool.connection() as conn:
         await kv.delete(conn, CREDITS_KEY)

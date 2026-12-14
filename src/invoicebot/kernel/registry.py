@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, ChannelName, Document, InboundMessage, SenderRole
+from invoicebot.channels.base import Button, ChannelName, Document, InboundMessage, Link, SenderRole
 from invoicebot.kernel.igv import igv_section
 from invoicebot.kernel.live_settings import LiveSection, LiveSettings
 from invoicebot.kernel.mail import ReadMail
@@ -188,6 +188,9 @@ class ModuleContext(Protocol):
         self, text_id: str, *, buttons: tuple[Button, ...] = (), record: str | None = None, **values: object
     ) -> None:
         """Queue the catalog text with its area (and ``record``) heading and ``rule_id=text_id``."""
+
+    async def reply_link(self, text_id: str, link: Link, **values: object) -> None:
+        """Queue the catalog text with one address button under it."""
 
     def after_commit(self, job: Callable[[TaskContext], Awaitable[None]]) -> None:
         """Run ``job`` after this message commits; a failed handler drops it (D5)."""

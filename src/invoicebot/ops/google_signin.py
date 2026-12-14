@@ -6,7 +6,7 @@ word only: never the code, the state, a token or an address.
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -17,7 +17,9 @@ import pyrage  # type: ignore[import-untyped]  # pyrage ships no type informatio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.auth.google_consent import consent_url, pkce_challenge
 from invoicebot.auth.google_oauth import (
+    GoogleTokens,
     NoGrant,
     OAuthClient,
     SignIn,
@@ -26,18 +28,21 @@ from invoicebot.auth.google_oauth import (
     exchange_sign_in,
     save_refresh_token,
 )
-from invoicebot.auth.providers import DRIVE_FILE_SCOPE, google_token_path
-from invoicebot.channels.base import Button
+from invoicebot.auth.msal_cache import AuthRequired
+from invoicebot.auth.providers import (
+    DRIVE_FILE_SCOPE,
+    DRIVE_READ_SCOPE,
+    DRIVE_SCOPE,
+    IDENTITY_SCOPES,
+    google_token_path,
+)
+from invoicebot.kernel.module_control import GoogleState
 from invoicebot.pipeline.pending_auth import GOOGLE
 from invoicebot.pipeline.resume import resume_waiting
+from invoicebot.sinks.google_api import GoogleError, GoogleTransient
 from invoicebot.store import google_signin
 
 logger = logging.getLogger(__name__)
-
-#: The admin's button that asks for a new link to one account; the account name follows.
-CONNECT_PREFIX = "ad_g_connect_"
-#: The label of that button.
-CONNECT_LABEL = "AD-808"
 
 
 class Outcome(Enum):
@@ -148,6 +153,43 @@ async def _report(
     await deps.say(conn, request.channel, request.recipient, _TEXTS[outcome], connect, **values)
 
 
-def connect_button(account: str, label: str) -> Button:
-    """The "Conectar" button of ``account``, with ``label`` already filled in."""
-    return Button(id=f"{CONNECT_PREFIX}{account}", title=label)
+async def account_state(tokens: GoogleTokens, needed: Sequence[str]) -> GoogleState:
+    """Ask Google whether ``tokens``' grant works and covers the ``needed`` scopes (R-K44)."""
+    if not tokens.is_signed_in():
+        return GoogleState.SIGNED_OUT
+    try:
+        await tokens.check()
+    except AuthRequired:
+        return GoogleState.SIGNED_OUT
+    except (GoogleTransient, GoogleError) as err:
+        logger.warning("Google permission check was inconclusive (%s)", type(err).__name__)
+        return GoogleState.UNKNOWN
+    granted = tokens.granted_scopes
+    if granted is None:  # Google listed none, so there is nothing to compare
+        return GoogleState.OK
+    missing = set(needed) - set(IDENTITY_SCOPES) - granted
+    if DRIVE_SCOPE in granted:  # the whole Drive covers its narrower scopes
+        missing -= {DRIVE_FILE_SCOPE, DRIVE_READ_SCOPE}
+    return GoogleState.MISSING if missing else GoogleState.OK
+
+
+async def consent_link(
+    conn: AsyncConnection[Any],
+    client_id: str,
+    redirect_uri: str,
+    wanted: google_signin.SignInRequest,
+    mailbox: str,
+) -> str:
+    """Store ``wanted`` and return the address that grants it, offering ``mailbox`` first (R-K42).
+
+    The verifier of ``wanted`` comes from :func:`pkce_pair`; its challenge is derived again here.
+    """
+    state = await google_signin.create(conn, wanted)
+    return consent_url(
+        client_id,
+        redirect_uri,
+        wanted.scopes,
+        state,
+        pkce_challenge(wanted.verifier),
+        login_hint=mailbox,
+    )
