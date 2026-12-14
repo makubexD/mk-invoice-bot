@@ -109,6 +109,7 @@ async def _ajustes(admin: _Admin) -> None:
         "Empresa",
         "Gastos",
         "WhatsApp",
+        "Google",
         "Historial",
         "Volver",
     ]
