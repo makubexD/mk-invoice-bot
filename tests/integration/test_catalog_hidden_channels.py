@@ -134,6 +134,19 @@ async def test_the_hide_question_counts_two_prices_in_the_plural(chat: CatalogCh
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_hidden_products_list_names_the_product(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C22, R-C16: "Ocultos" under Productos lists the hidden product and opens its card."""
+    async with db_pool.connection() as conn:
+        product = await _product(conn)
+    await chat.press(f"cat_prodhide_{product}")
+    await chat.press(f"cat_prodhide_yes_{product}")
+
+    [hidden] = await chat.press("cat_hidden_products")
+
+    assert [b.id for b in hidden.buttons] == [f"cat_product_{product}", "cat_products"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_hidden_product_is_out_of_search_and_matching(chat: CatalogChat, db_pool: Pool) -> None:
     """R-C16: a hidden product is neither found nor matched."""
     async with db_pool.connection() as conn:
