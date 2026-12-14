@@ -2,6 +2,7 @@
 
 What is built but off, in the order to turn it on. The server commands are in [erp-modules](erp-modules.md) unless said
 otherwise; this page says what each step needs. Settings are named, never their values.
+The steps to try by hand once a module is on are listed at the top of [live-run](live-run.md#manual-steps).
 
 - **[server]**: only possible on the server. Whoever looks after the server does it.
 - **[/admin]**: done in the chat, by the owner or an admin. Changes in "Módulos" and "Datos" are the owner's alone.
