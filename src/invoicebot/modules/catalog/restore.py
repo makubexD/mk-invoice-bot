@@ -29,7 +29,7 @@ _COLUMNS: Final = {
     "catalog_categories": ["group_id", "name", "hidden_at"],
 }
 #: What SUNAT said is a fact about today, not an edit: a restore leaves it as it is. A customer's
-#: legal name and address are typed; a supplier's or vendor's are SUNAT's.
+#: address is typed; a supplier's or vendor's name and address are SUNAT's.
 _FROM_SUNAT: Final = frozenset({"legal_name", "address"})
 #: The bank account is restored only for a person who holds the bank right (R-C18).
 _BANK: Final = "bank"

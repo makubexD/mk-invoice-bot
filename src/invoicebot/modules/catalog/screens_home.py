@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final, get_args
+from typing import Final
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import doubts, ids, load, parties, products, texts_es
@@ -21,7 +21,7 @@ from invoicebot.modules.catalog.view import back, button, clip, page_number, sho
 # A list holds at most 10 rows (R-C22); these are what each screen's own rows leave for records.
 _HIT_ROWS: Final = 7
 # A vendor is Gastos' record (E-D048): the catalog has no card or result line for one.
-_HOME_KINDS: Final = tuple(kind for kind in get_args(catalog_search.HitKind) if kind != "vendor")
+_HOME_KINDS: Final[tuple[catalog_search.HitKind, ...]] = ("supplier", "customer", "product", "category")
 _LIST_ROWS: Final = 6
 _SIMILAR_ROWS: Final = 7
 _SIMILAR_MIN: Final = 0.5
