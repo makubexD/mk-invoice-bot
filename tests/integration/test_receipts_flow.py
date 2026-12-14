@@ -99,7 +99,7 @@ async def _approve(owner: CatalogChat, claim_id: int) -> Replies:
 
 
 async def test_an_old_claim_is_filed_in_the_month_it_is_approved(db_pool: Pool, tmp_path: Path) -> None:
-    """E-D499: the expense's month is that of approval, not of the claim or its document."""
+    """E-D499: the expense's month is that of approval, not of the claim."""
     world = _World(db_pool, tmp_path, sender=DB_CHATTER, channel="telegram")
     _, claim_id = await _sender_and_claim(world)
     await _run(world, "ask")
