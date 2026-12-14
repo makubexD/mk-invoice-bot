@@ -9,6 +9,7 @@ real mail to the forwarder (step 8), SOL (step 10), real Drive (step 13) and the
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -53,7 +54,7 @@ _TICKET = b"%PDF-1.4 ticket"
 _XML = b"<Invoice/>"
 _BL = b"%PDF-1.4 bl draft"
 _DAM = b"%PDF-1.4 dam"
-_PASTE = "Contenedor: ABCU1234567\nPlaca: AAA-111"
+_PASTE = "Contenedor: ABCU1234567\nPlaca: ABC-123"
 _GUIDE_QUESTIONS = {"EM-021": "", "EM-022": "A12345 HL12345", "EM-023": "20"}
 _GUIDE_FACTS = {  # by the label EM-021 asks for
     "DAM": "118-2027-40-012345",
@@ -101,7 +102,7 @@ def _world(
 
 def _files() -> dict[bytes, FileText]:
     return {
-        _GUIDE: FileText("EG07-12 ABCU1234567 AAA-111"),
+        _GUIDE: FileText("EG07-12 ABCU1234567 ABC-123"),
         _TICKET: FileText("ABCU1234567 Peso Neto 22,100 kg"),
         _BL: FileText("PORT OF LOADING: CALLAO"),
         _DAM: FileText(""),
@@ -135,7 +136,7 @@ async def _confirmed(pool: Pool, chat: CatalogChat) -> tuple[int, int]:
     quote_id = await accepted_quote(pool, "COT-2027-001")
     asked = _one(await chat.press(f"emb_ok_{quote_id}"), "EM-008")
     contacts = _one(await _tap(chat, asked, "Patio"), "EM-010")
-    await chat.press(contacts.buttons[0].id)
+    await _tap(chat, contacts, "Rosa")
     return quote_id, (await _live(pool, quote_id)).id
 
 
@@ -148,17 +149,17 @@ async def _load(chat: CatalogChat, op: int) -> Replies:
     _one(await _tap(chat, kind, "40' HC"), "EM-014")
     hour = _one(await chat.send("20/01"), "EM-015")
     assert "Otra hora" in [button.title for button in hour.buttons]
-    _one(await chat.press(hour.buttons[0].id), "EM-016")
+    _one(await _tap(chat, hour, "19:00"), "EM-016")
     return await chat.send("Valencia")
 
 
-async def _unit_and_guide(chat: CatalogChat, op: int) -> Sent:
-    """Steps 9 and 10, to the saved guide."""
-    await chat.press((await _load(chat, op))[-1].buttons[0].id)
+async def _guide_data(chat: CatalogChat, op: int) -> Sent:
+    """Steps 9 and 10, to the guide's data (EM-024)."""
+    await _tap(chat, _one(await _load(chat, op), "EM-018"), "No avisar")
     pasting = _one(await _tap(chat, await _card(chat, op), "Datos de unidad"), "EM-020")
     assert pasting.text
     replies = await chat.send(_PASTE)
-    await chat.press(_one(replies, "EM-019").buttons[0].id)
+    await _tap(chat, _one(replies, "EM-019"), "Correcto")
 
     asked = await _tap(chat, await _card(chat, op), "Hacer guía")
     questions: list[str] = []  # facts one at a time, seals and pallets among them
@@ -170,7 +171,12 @@ async def _unit_and_guide(chat: CatalogChat, op: int) -> Sent:
     assert {"EM-021", "EM-022", "EM-023"} <= set(questions)
     data = _one(asked, "EM-024")
     assert "SOL" in data.text
-    _one(await _tap(chat, data, "Cambiar peso"), "EM-036")
+    return data
+
+
+async def _unit_and_guide(chat: CatalogChat, op: int) -> Sent:
+    """Steps 9 and 10, to the saved guide."""
+    data = await _guide_data(chat, op)
     _one(await _tap(chat, data, "Subir guía"), "EM-017")
     return _one(await chat.send_file("guia.pdf", "application/pdf", _GUIDE), "EM-025")
 
@@ -179,25 +185,26 @@ async def _to_closed(chat: CatalogChat, pool: Pool, op: int, files: dict[bytes, 
     """Step 11: ticket, packing list, invoice, sending, BL, "Zarpó", DAM."""
     _one(await _tap(chat, await _card(chat, op), "Subir ticket"), "EM-017")
     weighed = _one(await chat.send_file("ticket.pdf", "application/pdf", _TICKET), "EM-041")
-    await chat.press(weighed.buttons[0].id)
+    await _tap(chat, weighed, "Ver packing list")
     listed = _one(await chat.send("0.5"), "EM-045")
-    await chat.press(listed.buttons[0].id)
+    await _tap(chat, listed, "Correcto")
 
     files[_XML] = await _matching(pool, op)
     data = _one(await _tap(chat, await _card(chat, op), "Subir factura"), "EM-047")
     _one(await _tap(chat, data, "Subir factura"), "EM-017")
     _one(await chat.send_file("factura.xml", "application/xml", _XML), "EM-048")
 
-    card = await _card(chat, op)
-    forwarder = _one(await chat.press(card.buttons[0].id), "EM-053")
-    await _tap(chat, forwarder, "Ya los envié")
+    forwarder = _one(await _tap(chat, await _card(chat, op), "Enviar"), "EM-053")
+    _one(await _tap(chat, forwarder, "Ya los envié"), "EM-011")
 
     _one(await _tap(chat, await _card(chat, op), "Subir BL"), "EM-017")
     draft = _one(await chat.send_file("bl.pdf", "application/pdf", _BL), "EM-055")
     _one(await _tap(chat, draft, "Conforme"), "EM-058")
 
     _one(await _tap(chat, await _card(chat, op), "Zarpó"), "EM-060")
-    await chat.send("14/01\nNave Ejemplo\n02/02")
+    today = datetime.now(UTC).date()  # dates ahead of today: a fixed one goes wrong part of the year
+    sail, arrival = (f"{today + timedelta(days=days):%d/%m}" for days in (5, 25))
+    _one(await chat.send(f"{sail}\nNave Ejemplo\n{arrival}"), "EM-011")
     _one(await _tap(chat, await _card(chat, op), "Subir DAM"), "EM-017")
     asked = _one(await chat.send_file("dam.pdf", "application/pdf", _DAM), "EM-069")
     _one(await _tap(chat, asked, "Cerrar operación"), "EM-061")
@@ -208,18 +215,21 @@ async def test_the_forwarder_is_asked_and_confirms(db_pool: Pool, tmp_path: Path
     await add_branch(db_pool, await add_supplier(db_pool, "Rosa"), "Patio")
     await accepted_quote(db_pool, "COT-2027-001")
     forwarder = await _forwarder(db_pool, tmp_path)
+    forwarder_id = await forwarder.ready()
     chat = _world(db_pool, tmp_path, {})
     await chat.send("/embarques")
 
     await run_gate(chat, db_pool)
     [asked] = await sent(db_pool, "EM-002")
     who = _one(await _tap(chat, asked, "Quién confirma"), "EM-006")
-    await chat.press(who.buttons[0].id)
+    assert [button.title for button in who.buttons] == ["Ana"]
+    await _tap(chat, who, "Ana")
 
     [question] = await sent(db_pool, "EM-003")
+    assert question.recipient == forwarder_id
     _one(await _tap(forwarder, question, "Aún no"), "EM-005")
     again = _one(await _tap(chat, asked, "Quién confirma"), "EM-006")
-    await chat.press(again.buttons[0].id)
+    await _tap(chat, again, "Ana")
     [_, repeated] = await sent(db_pool, "EM-003")
     _one(await _tap(forwarder, repeated, "Confirmar"), "EM-007")
 
@@ -286,6 +296,8 @@ async def test_the_documents_to_the_closed_operation(db_pool: Pool, tmp_path: Pa
     assert operation.state == "closed"
     names = {item.name for items in folders._items.values() for item in items}
     assert {"3_Carga", "4_Documentos", "5_Correos"} <= names
+    kinds = ("Ticket.pdf", "packing_list.pdf", "packing_list_datos", "Factura.xml", "Guía.pdf", "DAM.pdf")
+    assert {f"COT-2027-001_{kind}" for kind in (*kinds, "BL_borrador.pdf")} <= names  # R-E9
     assert [b.title for b in (await _card(chat, op)).buttons] == ["Archivos"]
 
 
@@ -307,7 +319,8 @@ async def test_a_proforma_change_makes_a_new_version(db_pool: Pool, tmp_path: Pa
     quote_id, op = await _confirmed(db_pool, chat)
 
     asked = _one(await _tap(chat, await _more(chat, op), "Cambiar proforma"), "EM-030")
-    await _tap(chat, asked, "Crear v2")
+    created = await _tap(chat, asked, "Crear v2")
+    assert [reply.rule_id for reply in created if reply.rule_id.startswith("VE-")]
     await _ventas_edit(db_pool, quote_id)
     shown = _one(await _tap(chat, await _card(chat, op), "Usar v2"), "EM-031")
     assert "v2: 2 cajas, USD 2,000.00 (antes USD 1,000.00)" in shown.text
@@ -326,18 +339,22 @@ async def _ventas_edit(pool: Pool, quote_id: int) -> None:
 
 
 async def test_someone_with_only_embarques_is_sent_to_ventas(db_pool: Pool, tmp_path: Path) -> None:
-    """R-E2, E-D419; live-run #6, #12: no "Cobrado" line, and EM-034 for a new version."""
+    """R-E2, E-D419; live-run #6, #12: no "Cobrado" line, no proforma buttons, EM-034 for an old one."""
     chat = _world(db_pool, tmp_path, {})
-    _, op = await _confirmed(db_pool, chat)
+    quote_id, op = await _confirmed(db_pool, chat)
     worker = exports_chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
     profile_id = await worker.ready()
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (profile_id,))
         await store.grant(conn, profile_id, "embarques", OWNER, await store.db_now(conn))
 
+    await _tap(chat, _one(await _tap(chat, await _more(chat, op), "Cambiar proforma"), "EM-030"), "Crear v2")
+    await _ventas_edit(db_pool, quote_id)
     card = await _card(worker, op)
     assert "Cobrado" not in card.text
-    _one(await worker.press(f"emb_adopt_{op}_2"), "EM-034")
+    assert "Usar v2" not in [button.title for button in card.buttons]
+    assert "Cambiar proforma" not in [button.title for button in (await _more(worker, op)).buttons]
+    _one(await worker.press(f"emb_adopt_{op}_2"), "EM-034")  # an old button
 
 
 async def test_a_cancelled_sale_and_then_the_shipment(db_pool: Pool, tmp_path: Path) -> None:
@@ -350,7 +367,7 @@ async def test_a_cancelled_sale_and_then_the_shipment(db_pool: Pool, tmp_path: P
 
     card = _one(await chat.press(f"emb_open_{op}"), "EM-033")
     asked = _one(await _tap(chat, card, "Anular embarque"), "EM-012")
-    await chat.press(asked.buttons[0].id)
+    await _tap(chat, asked, "Anular embarque")
     assert (await _operation_by_id(db_pool, op)).state == "cancelled"
 
 
@@ -380,4 +397,62 @@ async def test_with_the_module_off_there_is_no_command(db_pool: Pool, tmp_path: 
 
     replies = await chat.send("/embarques")
 
-    assert not [reply for reply in replies if reply.rule_id and reply.rule_id.startswith("EM-")]
+    [help_text] = replies  # capture answers, as for any unknown command
+    assert "/ayuda" in help_text.text
+    assert "embarques" not in help_text.text.lower()
+
+
+async def test_another_area_does_not_open_embarques(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K14; live-run #5: someone whose one area is ``ventas``."""
+    chat = _world(db_pool, tmp_path, {})
+    other = exports_chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
+    profile_id = await other.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (profile_id,))
+        await store.grant(conn, profile_id, "ventas", OWNER, await store.db_now(conn))
+    await chat.send("/embarques")
+
+    replies = await other.send("/embarques")
+
+    assert [reply.rule_id for reply in replies] == ["K-002"]
+
+
+async def test_a_guide_done_by_hand_needs_no_pdf(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E17; live-run #10: "Cambiar peso" limits, then "Ya la hice en SOL" closes the step."""
+    chat = _world(db_pool, tmp_path, _files())
+    _, op = await _confirmed(db_pool, chat)
+    data = await _guide_data(chat, op)
+
+    _one(await _tap(chat, data, "Cambiar peso"), "EM-036")
+    _one(await chat.send("0"), "EM-066")
+    _one(await chat.send("100001"), "EM-066")
+    again = _one(await chat.send("100000"), "EM-024")
+    done = await _tap(chat, again, "Ya la hice en SOL")
+
+    assert "✓ Guía de remisión" in _one(done, "EM-011").text
+    assert "EM-025" not in [reply.rule_id for reply in done]
+
+
+async def test_a_guide_that_differs_is_accepted_by_hand(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E17; live-run #10: EM-026 for another container, then "Vale la guía" keeps the guide's."""
+    files = _files() | {_GUIDE: FileText("EG07-12 ZZZU7654321 ABC-123")}
+    chat = _world(db_pool, tmp_path, files)
+    _, op = await _confirmed(db_pool, chat)
+    data = await _guide_data(chat, op)
+
+    _one(await _tap(chat, data, "Subir guía"), "EM-017")
+    warned = _one(await chat.send_file("guia.pdf", "application/pdf", _GUIDE), "EM-026")
+
+    assert "Haré otra" in [button.title for button in warned.buttons]
+    saved = _one(await _tap(chat, warned, "Vale la guía"), "EM-025")
+    assert "✓ Contenedor: ZZZU7654321" in saved.text  # the operation takes the guide's value
+
+
+async def test_a_branch_without_anexo_warns(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E6; live-run #4: EM-009 when the loading place has no anexo code."""
+    await add_branch(db_pool, await add_supplier(db_pool, "Rosa"), "Patio", anexo=None)
+    quote_id = await accepted_quote(db_pool, "COT-2027-001")
+    chat = _world(db_pool, tmp_path, {})
+    asked = _one(await chat.press(f"emb_ok_{quote_id}"), "EM-008")
+
+    _one(await _tap(chat, asked, "Patio"), "EM-009")
