@@ -122,8 +122,12 @@ async def _search(env: ExpensesEnv, task: TaskContext, expense: _Waiting, mail: 
     found = await _found(env, task, expense, mail)
     if not found:
         return
-    if len(found) == 1 and await file_candidate(env, task, expense.expense_id, found[0], only_if=_certain):
-        return
+    if len(found) == 1:
+        async with task.transaction() as conn:
+            # E-D088: what a person said is not the invoice is never filed without them.
+            declined = found[0].doc in await _logged_docs(conn, _DECLINED, expense.number)
+        if not declined and await file_candidate(env, task, expense.expense_id, found[0], only_if=_certain):
+            return
     await _ask(task, expense, found)
 
 
@@ -248,7 +252,17 @@ def next_page(env: ExpensesEnv, expense_id: int, offset: int, *, person: str) ->
 
 async def decline(conn: Conn, expense: Expense, *, person: str, now: datetime) -> None:
     """Record that none of the offered invoices is the expense's; their numbers are not offered again."""
-    await audit_change(conn, now, person, _DECLINED, expense.number, {})
+    docs = sorted(await _logged_docs(conn, _ASKED, expense.number))
+    await audit_change(conn, now, person, _DECLINED, expense.number, {"docs": docs})
+
+
+async def _logged_docs(conn: Conn, action: str, number: str) -> set[str]:
+    """Return every invoice number the expense's audit rows of ``action`` hold."""
+    cur = await conn.execute(
+        "SELECT detail->'docs' FROM k_audit WHERE module = 'expenses' AND action = %s AND subject = %s",
+        (action, f"expense:{number}"),
+    )
+    return {doc for row in await cur.fetchall() for doc in row[0] or ()}
 
 
 async def _certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
@@ -394,11 +408,7 @@ async def _ask(task: TaskContext, expense: _Waiting, found: Sequence[Candidate])
     async with task.transaction() as conn:
         if await (await conn.execute(_LOCK_SQL, (expense.expense_id,))).fetchone() is None:
             return
-        cur = await conn.execute(
-            "SELECT detail->'docs' FROM k_audit WHERE module = 'expenses' AND action = %s AND subject = %s",
-            (_ASKED, f"expense:{expense.number}"),
-        )
-        asked = {doc for row in await cur.fetchall() for doc in row[0]}
+        asked = await _logged_docs(conn, _ASKED, expense.number)
         docs = [candidate.doc for candidate in found]
         if asked.issuperset(docs):
             return

@@ -253,6 +253,23 @@ async def test_two_expenses_waiting_for_the_vendor_are_both_asked(search: _Searc
     assert [(await search.get(e)).invoice_state for e in (first, second)] == ["missing", "missing"]
 
 
+async def test_a_declined_invoice_is_never_filed_by_itself(search: _Search) -> None:
+    """R-G20, E-D088: "Ninguno" stands, also once the expense is the only one the invoice fits."""
+    first, second = await search.expense(), await search.expense()
+    await search.capture()
+    await search.run_in()
+    async with search.world.pool.connection() as conn:
+        await invoices.decline(conn, first, person=OWNER, now=NOW)
+        await conn.execute(
+            "UPDATE expenses_expenses SET invoice_state = 'not_applicable' WHERE id = %s", (second.id,)
+        )
+
+    sent = await search.run_in()
+
+    assert sent == []
+    assert (await search.get(first)).invoice_state == "missing"
+
+
 async def test_an_expense_with_no_payment_is_asked(search: _Search) -> None:
     """R-G20: nothing to compare the total with."""
     await search.expense(amount=None)

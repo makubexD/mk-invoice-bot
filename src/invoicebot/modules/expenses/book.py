@@ -220,6 +220,9 @@ async def _append_one(
     tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, now: datetime
 ) -> tuple[int | None, bool, bool]:
     """Append one row; return the sheet row written (if any), whether the run must stop, and if it is held."""
+    if row.spreadsheet_id is not None and row.tab is not None:
+        # E-D092: an append started earlier stays in its own tab, also once its sheet row is cleared.
+        book = book.model_copy(update={"spreadsheet_id": row.spreadsheet_id, "tab": row.tab})
     settled, held = await _settle_earlier_attempt(tx, sheets, book, row, now)
     if held:
         return None, False, True

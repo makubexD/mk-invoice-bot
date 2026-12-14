@@ -108,6 +108,21 @@ async def test_an_append_cut_short_is_confirmed_in_its_own_tab(db_pool: Pool) ->
     assert len(sheet.writes) == 1
 
 
+async def test_an_append_that_never_landed_is_retried_in_its_own_tab(db_pool: Pool) -> None:
+    """E-D092, R-G15: the unfinished append goes to the tab it was started in."""
+    sheet = FakeSheet()
+    await _open_expense(db_pool, sheet)
+    sheet.fail("write")
+    with pytest.raises(StorageUnavailable):
+        await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
+
+    result = await book.append_pending(db_pool.connection, sheet, NEXT, NOW)
+
+    assert result.held == []
+    assert [write[:2] for write in sheet.writes] == [("book-sheet-id", "2026")]
+    assert [(r.state, r.tab) for r in await _rows(db_pool)] == [("present", "2026")]
+
+
 async def test_a_new_payment_goes_to_the_new_tab(db_pool: Pool) -> None:
     """E-D092: appends follow the configured book."""
     sheet = FakeSheet()

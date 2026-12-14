@@ -100,3 +100,19 @@ Fixed in the same change: the request card offers "Confirmar pedido" (R-Q74), so
 can be ordered; the quotation card offers "Enviar" and "Ver hilo" (R-Q48); "Otra cosa", a lapsed reply's "Nueva
 versión" and "No es una solicitud" write an audit row (R-Q20); and tests were added for E-D272 (VE-093), E-D278,
 E-D355, E-D363, E-D370 and E-D382.
+
+## specs/erp/mvp4a (checked 2026-12-14)
+
+Covered: requirements `R-G1` to `R-G34` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
+by reading the code; decisions only where a finding touched them. No text mismatch beyond the unbuilt E4c ones.
+
+| Where | Gap |
+| ----- | --- |
+| R-G11 | No screen adds a guía or another expected document: `changes.expect_document` has no caller. |
+| R-G5, E-D046 | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)? |
+| R-A27, E-D037 | A bank account off in `erp.yaml` and turned on with "Activar" gets no statement password, also after a restart: `erp_seams.with_bank` builds the unlocker once, from the file. Owner: read every account's password (changes E-D037), or rebuild it from the stored settings? |
+| R-G33 | The spec accepts any single calendar month; `bank/intake.py` also refuses a month that has not ended, with BA-007, whose text does not say so. |
+
+Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
+an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).
+
