@@ -161,3 +161,34 @@ an invoice declined with "Ninguno" was filed by itself later, once it was the on
 | VE-202, VE-203, VE-205 | The greeting always uses the customer's short name; the spec says the contact who wrote, else the short name.                                |
 | VE-083, VE-048         | The sentences are filled with button titles; VE-514 to VE-518, which the spec gives for them, are not used.                                  |
 | VE-513, CP-520         | A bounced mail always gives "el servidor … lo rechazó" (VE-512 and CP-519 go unused) as the reason, also for an address that does not exist. |
+
+## specs/02-requirements (checked 2026-12-14)
+
+Covered: `R-1` to `R-12` against `src/`, `migrations/`, `deploy/` and `tests/`, by reading the code; no live or deploy
+run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `R-2.10`, `R-2.14`, `R-3.4`, `R-3.5`,
+`R-5.4`, `R-5.7`, `R-7.14`, `R-7.16`, `R-8.1`, `R-9.4`, `R-9.10`, `R-9.14` to `R-9.16`, `R-11.1`, `R-11.6`,
+`R-11.13` and the `/pagado`, `/gaps` and `/gap` commands. `R-12.1` to `R-12.6` and `R-12.8` are v1.1.
+
+| Where         | Gap                                                                                                                                                                                                                          |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-1.11, R-8.2 | An upload whose media is unusable (expired, ill-formed ref) is logged and skipped, with no reply. A refused one (BR-E07) is now answered. Owner: what should the sender read?                                              |
+| R-2.7         | XML and photo differences are reported only for a portal or QR fetch (D202); a mailbox or uploaded XML files its base and IGV with no notice.                                                                               |
+| R-3.1         | A routing rule cannot match on the sender profile (`RoutingField` has no such field).                                                                                                                                       |
+| R-5.8         | A portal URL template such as `{ruc_emisor}` is refused by the config check (marked `shortcut:` there).                                                                                                                     |
+| R-6.6         | The ERP's Sheets writes send RAW without the `'` escape the flow A sink adds. Nothing is evaluated on write; owner: does the escape cover them too?                                                                         |
+| R-7.1         | Stale sentence: an issuer with no store file raises `PORTAL_MISSING` only through BR-F07, not at delivery.                                                                                                                  |
+| R-7.2, R-7.7  | `forward_to_self` and `eml_draft` cannot be configured; no caller yet. Spec 03 still lists them.                                                                                                                            |
+| R-7.13        | The cap question (BR-D06) uses the total read before the fetch; a higher XML total raises no warning.                                                                                                                       |
+| R-8.2, BR-S03 | The sender's text does not say which step failed (the admin alert does). It matches spec 06, so the two specs disagree.                                                                                                     |
+| R-9.1         | The 350 MB steady-state limit is never measured; `scripts/memprofile.py` checks only the peak.                                                                                                                              |
+| R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                                                             |
+| R-9.5         | `/estado` shows no step timings, and a step that raised logs no duration.                                                                                                                                                    |
+| R-9.7         | Flow B keeps a chat-sent PDF and the XML after the send (only photos go). Deleting them would break a resend (R-7.8), which attaches the local files. Owner: keep them, or fetch them back from the folder to resend?      |
+| R-9.17        | Owner: fork runs need approval only for first-time contributors (repository setting). The spec says `pip-audit` and bandit run on every push and PR; they are path-gated, so a docs-only PR skips them.                     |
+| R-10.2        | Any admin can approve a taught link; the spec says the owner.                                                                                                                                                                |
+
+Fixed in the same change: a refused manual upload got no reply (R-1.11); an unreadable Telegram message was not logged
+(R-1.2); an edit kept the earlier "Confirmar" (D126); BR-D10 after a laptop receipt or "Ya llegó" had no folder link
+(R-7.18); a late `motivo=` wrote a second mail job while the laptop held one (R-7.7); `/pagado` matched the read total,
+not the one claimed (R-7.12); an unknown backup target passed the reload check (R-9.6); a GitHub close counted as one
+write (R-11.10).
