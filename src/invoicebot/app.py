@@ -109,6 +109,7 @@ from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.google_say import sign_in_say
 from invoicebot.kernel.held import CHECKED_ON_RELEASE
 from invoicebot.kernel.module_control import (
+    CONNECT_LABEL,
     GoogleAccount,
     GoogleState,
     SignInNeeded,
@@ -580,7 +581,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             pool, transports, policy=_hold_policy(cfg, wirings, pool), may_send=_send_check(cfg, erp)
         )
         _check_dump_url(settings.database_url)
-        daily_tasks = _daily_tasks(cfg, _daily_runs(started, drive, github_app))
+        daily_tasks = _daily_tasks(
+            cfg, _daily_runs(started, drive, github_app, _connect_label(settings, cfg, store, erp))
+        )
         background = _background_tasks(started, worker, sender, daily_tasks, erp)
         background |= _optional_tasks(deliver, erp, menus_at_start(cfg, store, http, pool, erp))
         async with (
@@ -1650,7 +1653,22 @@ class DailyRuns:
     google_tokens: Callable[[], Awaitable[None]] | None
 
 
-def _daily_runs(started: _Started, drive: Drive, github_app: GitHubApp | None) -> DailyRuns:
+def _connect_label(
+    settings: Settings, cfg: Config, store: SecretStore, erp: ErpWiring | None
+) -> Callable[[str], str] | None:
+    """The token alert's "Conectar" button title, None when a press could not be answered."""
+    if erp is None or _chat_client(settings, cfg, store) is None:
+        return None
+    texts = erp.services.registry.texts
+    return lambda account: texts[CONNECT_LABEL].format(google=account)
+
+
+def _daily_runs(
+    started: _Started,
+    drive: Drive,
+    github_app: GitHubApp | None,
+    connect_label: Callable[[str], str] | None,
+) -> DailyRuns:
     """What the daily timetable runs."""
     return DailyRuns(
         backup=partial(_run_backup, started.steps.settings, started.cfg, started.steps.pool, drive),
@@ -1671,7 +1689,13 @@ def _daily_runs(started: _Started, drive: Drive, github_app: GitHubApp | None) -
         digest=partial(daily_digest, started.steps.pool, started.cfg.profiles, started.cfg.gaps),
         github_health=_github_health_run(github_app, started.steps.pool, started.cfg),
         google_tokens=(
-            partial(watch_google_tokens, started.steps.pool, started.cfg.profiles, started.google_tokens)
+            partial(
+                watch_google_tokens,
+                started.steps.pool,
+                started.cfg.profiles,
+                started.google_tokens,
+                connect_label,
+            )
             if started.google_tokens
             else None
         ),

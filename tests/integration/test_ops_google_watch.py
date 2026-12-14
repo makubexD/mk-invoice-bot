@@ -86,9 +86,10 @@ async def _run(
     google: _Google,
     tmp_path: Path,
     accounts: tuple[str, ...],
+    connect_label: Callable[[str], str] | None = None,
 ) -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(google)) as http:
-        await watch_google_tokens(pool, _profiles(), _tokens(http, tmp_path, accounts))
+        await watch_google_tokens(pool, _profiles(), _tokens(http, tmp_path, accounts), connect_label)
 
 
 async def test_a_refused_token_tells_the_admins_once_with_the_command(
@@ -157,7 +158,7 @@ async def test_an_account_never_signed_in_is_left_alone(
     google = _Google()
     async with httpx.AsyncClient(transport=httpx.MockTransport(google)) as http:
         tokens = _tokens(http, tmp_path, ("owner",), signed_in=False)
-        await watch_google_tokens(db_pool, _profiles(), tokens)
+        await watch_google_tokens(db_pool, _profiles(), tokens, None)
 
     assert await _alerts(db_pool) == []
     assert google.requests == []
@@ -196,3 +197,29 @@ async def test_the_check_calls_only_the_token_endpoint(
     await _run(db_pool, google, tmp_path, ("owner",))
 
     assert [str(request.url) for request in google.requests] == ["https://oauth2.googleapis.com/token"]
+
+
+@pytest.mark.parametrize(
+    ("connect_label", "expected"),
+    [
+        (lambda account: f"Conectar {account}", [{"id": "ad_g_connect_owner", "title": "Conectar owner"}]),
+        (None, []),
+    ],
+)
+async def test_the_refusal_alert_offers_the_sign_in_only_when_the_chat_can_do_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    connect_label: Callable[[str], str] | None,
+    expected: list[dict[str, str]],
+) -> None:
+    """R-K42, BR-D28: the alert carries "Conectar" with the account, and no token."""
+    google = _Google()
+    google.answers["owner"] = REVOKED
+
+    await _run(db_pool, google, tmp_path, ("owner",), connect_label)
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' = 'BR-D28'")
+        [(payload,)] = await cur.fetchall()
+    assert (payload.get("buttons") or []) == expected
+    assert "refresh" not in str(payload)
