@@ -348,7 +348,7 @@ async def test_a_step_that_raises_logs_its_duration_and_no_error_text(
     fields = failed.__dict__
     assert (fields["job_id"], fields["step"], fields["invoice_id"]) == (job_id, "step_raises", invoice_id)
     assert fields["duration_ms"] >= 0
-    assert "20000000001" not in caplog.text
+    assert not any("20000000001" in str(record.__dict__) for record in caplog.records)
 
 
 async def test_a_job_that_lost_its_lease_is_not_logged_as_done(
@@ -371,4 +371,5 @@ async def test_a_job_that_lost_its_lease_is_not_logged_as_done(
 
     lost = next(record for record in caplog.records if "losing its lease" in record.getMessage())
     assert (lost.__dict__["job_id"], lost.__dict__["step"]) == (job_id, "step_lease")
+    assert lost.__dict__["duration_ms"] >= 0
     assert "job_done" not in [record.getMessage() for record in caplog.records]

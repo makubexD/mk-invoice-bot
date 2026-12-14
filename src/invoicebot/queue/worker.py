@@ -150,7 +150,7 @@ class Worker:
                     "worker %s: job %d finished after losing its lease",
                     self._worker_id,
                     job.id,
-                    extra=context,
+                    extra={**context, "duration_ms": _elapsed_ms(started)},
                 )
                 return
         if succeeded:

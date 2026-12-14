@@ -14,7 +14,7 @@ webhook secret is a throwaway value generated in-process (``secrets.token_hex``)
 from the environment or the secret store.
 
 The script prints one JSON object with ``peak_mb`` (own max RSS plus the largest helper's),
-``steady_mb`` (own RSS once every summary arrived and the helpers exited), ``ack_s_max``,
+``steady_mb`` (own RSS after the last summary, capture pipeline only), ``ack_s_max``,
 ``summary_s_max`` and ``invoices``. It exits 1 when the peak exceeds 800 MB, the steady state
 exceeds 350 MB, an acknowledgement takes 5 s or more, a summary takes 60 s or more, or an invoice ends with
 no summary. When ``GITHUB_STEP_SUMMARY`` is set it appends a Markdown table there.
@@ -509,8 +509,8 @@ def _peak_mb() -> float:
 def _steady_mb() -> float:
     """Return own current RSS in megabytes (R-9.1).
 
-    Read after the queue drained. Every helper is a one-shot process that has exited by then,
-    so the script's own memory is all there is; it still holds the harness, so it overstates.
+    One reading after the last summary. It covers the capture pipeline and this harness only,
+    not the ERP modules or the rest of the app. Helpers are one-shot and have exited by then.
     """
     return round(_status_kb("VmRSS") / _KILOBYTES_PER_MEGABYTE, 1)
 

@@ -5,13 +5,13 @@ Nothing here is built. It waits for [copy question 29](copy-questions.md). The v
 Today:
 
 ```
-El comprobante #12 está entregado.
+El comprobante #12 está terminado.
 ```
 
 Proposed, for an admin:
 
 ```
-El comprobante #12 está entregado.
+El comprobante #12 está terminado.
 
 Tiempos:
 • Descarga de la foto: 1 s
