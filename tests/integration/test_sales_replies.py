@@ -296,19 +296,34 @@ async def test_with_expenses_off_no_payment_is_offered_and_it_is_accepted(
 async def test_an_old_paid_press_with_expenses_off_offers_the_other_answers(
     sent_without_expenses: Sent,
 ) -> None:
-    """E-D310: a button from before Gastos was turned off says the reply again, still answerable."""
+    """E-D694: a button from before Gastos was turned off says the reply again, still answerable."""
     desk, watch = sent_without_expenses
-    notice = await _replied(desk, watch)
+    notice = await _replied(desk, watch, _PDF)
     old = _button(notice, "Otra cosa").replace("rother", "rpay")
 
     (again,) = await desk.chat.press(old)
 
     assert again.rule_id == "VE-044"
     assert "Conforme, gracias" in again.text
+    assert "voucher.pdf" in again.text
     assert _titles(again) == ["Aceptó, sin pago", "Otra cosa"]
     assert await _answers(desk) == [(None, None)]
     replies = await desk.chat.press(_button(again, "Aceptó, sin pago"))
     assert [r.rule_id for r in replies] == ["VE-047"]
+
+
+async def test_a_quotation_already_paid_offers_no_payment_under_a_reply(sent: Sent) -> None:
+    """E-D694: nothing is owed, so no "Aceptó y pagó" on the notice; an older one says the reply again."""
+    desk, watch = sent
+    await desk.sql("UPDATE sales_quotes SET pay_state = 'paid'")
+    notice = await _replied(desk, watch)
+    assert _titles(notice) == ["Aceptó, sin pago", "Otra cosa"]
+
+    (again,) = await desk.chat.press(_button(notice, "Otra cosa").replace("rother", "rpay"))
+
+    assert again.rule_id == "VE-044"
+    assert _titles(again) == ["Aceptó, sin pago", "Otra cosa"]
+    assert await _answers(desk) == [(None, None)]
 
 
 async def test_accepted_and_paid_takes_the_replys_file_as_evidence(sent: Sent) -> None:

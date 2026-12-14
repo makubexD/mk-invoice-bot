@@ -165,7 +165,7 @@ def _choices(
 
 
 async def offer_without_payment(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> None:
-    """VE-044 again for an old "Aceptó y pagó" while Gastos is off: the rest still answers (E-D310)."""
+    """VE-044 again for an old "Aceptó y pagó" that can register nothing: the rest still answers."""
     await ctx.reply(
         "VE-044",
         record=quote.number,
