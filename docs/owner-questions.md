@@ -1,0 +1,300 @@
+# Questions for the owner: open decisions (2026-12-14)
+
+Message wording questions are in [copy-questions.md](copy-questions.md) and are not repeated here.
+Chat texts below are drafts or existing texts shown for context. All names and amounts are invented.
+Answer with the number and the letter, for example "1C, 2 yes".
+
+## Summary
+
+| #     | Area            | Decide                                           | Recommended                |
+| ----- | --------------- | ------------------------------------------------ | -------------------------- |
+| **A** |                 | **Blocking: a build waits for you**              |                            |
+| 1     | People          | Add Telegram to a WhatsApp person, contact cards | Approve the mock-ups       |
+| 2     | Gastos          | "A document is missing" screens                  | Build as drawn             |
+| 3     | Embarques       | "Resultado" button on the card                   | Once sailed                |
+| 4     | Recibos         | Answer to a plain "hola"                         | Once a day                 |
+| **B** |                 | **A fix or a spec correction waits for you**     |                            |
+| 5     | Captura         | Reply when a file cannot be downloaded           | New short text             |
+| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open       | Keep it on that invoice    |
+| 7     | Captura         | Old-date warning with the official PDF           | Keep the warning           |
+| 8     | Captura         | Who approves a portal link                       | Owner only                 |
+| 9     | Captura         | Promised in the spec, not in the bot             | Build two, drop three      |
+| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub     | See entry                  |
+| 11    | Ventas          | Prices in a new version of a lapsed quotation    | Old prices, you check      |
+| 12    | Ventas, Compras | Names and sentences in mails and notices         | Follow the spec            |
+| 13    | Embarques       | Who gets the reminders; DNI in the history       | All admins; remove DNI     |
+| 14    | Gastos          | Say why a RUC was refused                        | Yes                        |
+| 15    | Catálogo        | Five small card and category fixes               | Do them                    |
+| 16    | Catálogo        | Allowed senders for the mail load                | Leave unbuilt              |
+| **C** |                 | **Later or on hold**                             |                            |
+| 17    | Impuestos       | Tax trail, five points                           | As in the mock-ups         |
+| 18    | Repo            | Make it private and rename it (O1 to O4)         | Wait for Meta verification |
+
+## A. Blocking: a build waits for you
+
+### 1. People on both channels
+
+Approve [the mock-ups](mockups-people-channels.md) and answer four points?
+
+| Point                                | Options                                  | Recommended and why                              |
+| ------------------------------------ | ---------------------------------------- | ------------------------------------------------ |
+| a. Contact card with 2 or 3 numbers  | show a choice / ask to type              | Show the choice: no typing mistakes              |
+| b. Contact card with no country code | refuse / read it as Peruvian             | Refuse: a guess could let in a stranger          |
+| c. "Vincular Telegram" after adding  | on the confirmation / only in "Permisos" | On the confirmation: one tap                     |
+| d. "Desvincular Telegram"            | only if WhatsApp stays / always          | Only if it stays: nobody is left with no channel |
+
+```text
+Bot:  ¿Cuál es el WhatsApp de PERSONA DE EJEMPLO? Comparte su contacto o escribe el número con código de país.
+Tú:   [contacto]
+Bot:  Listo: PERSONA DE EJEMPLO ya puede escribir al bot desde 51XXXXXXXXX.
+      [Vincular Telegram]
+```
+
+- **Blocks:** R-K36 to R-K40 (nothing built). Before building, the drafted AD-700 to AD-713 need other IDs.
+- **Source:** [mockups-people-channels.md](mockups-people-channels.md) section 7; [spec-gaps.md](spec-gaps.md) rows R-K36 to R-K40.
+
+### 2. Gastos: marking a missing document
+
+Today an expense only expects its invoice. Add a way to say a guía or another paper is still missing?
+
+```text
+Gastos · Proveedor de ejemplo · S/ 120.00
+[Falta un documento]                        <- new
+Bot:  ¿Qué documento de G-2026-12-07 falta?
+      [Guía] [Otro documento] [Volver]
+Bot:  Anotado: falta guía.
+```
+
+| Point                                                                                  | Options                  | Recommended and why                                           |
+| -------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------- |
+| a. List expected names under "Adjuntar"                                                | yes / only offer "Guía"  | Yes: else it stays "falta" unless the file has that very name |
+| b. A "Ya no falta" button                                                              | yes / no                 | Yes: undoes a mistake                                         |
+| c. Where to start                                                                      | card / also after saving | Card only: less to ask                                        |
+| d. A second "falta guía" while one is open                                             | refuse / allow           | Refuse: avoids double taps                                    |
+| e. Words "Falta un documento", "Ya no falta"                                           | accept / change          | Accept: short and clear                                       |
+| f. A mailed file clears a paper by its name; a mailed guía does not clear "falta guía" | leave / change           | Leave until the screens are used                              |
+
+- **Blocks:** R-G11 (the screens).
+- **Source:** [mockups-expected-document.md](mockups-expected-document.md), "Open points"; spec-gaps row R-G11, mvp4a E-D063.
+
+### 3. Embarques: "Resultado" button on the card
+
+Today only `/resultados` opens a container's result.
+
+- **A.** After sailing: a row in "Más", and a button on the closed card. Label "Resultado", no "Volver" back to the card.
+- **B.** A fourth button on the open card from day one.
+
+```text
+EM-011 (closed card)
+Embarques · RK-2026-012
+[Archivos] [Resultado]
+```
+
+- **Recommended:** A. With B, WhatsApp hides the next-step button inside a list.
+- **Blocks:** the button (E-D464).
+- **Source:** [mockups-results-button.md](mockups-results-button.md), "Open points"; spec-gaps row E-D464.
+
+### 4. Recibos: a person writes "hola"
+
+With Recibos on, the bot says nothing to a receipt user's plain text, so it looks down.
+
+- **A.** Stay silent.
+- **B.** Answer every time.
+- **C.** Answer once a day.
+
+```text
+Asistente:  hola
+Bot:        Envíame la foto o el PDF de tu comprobante a nombre de la empresa.
+```
+
+- **Recommended:** C. They get an answer without the same line filling the chat. **4D, yes or no:** should it also name `/reembolsos`?
+- **Blocks:** this change only.
+- **Source:** [mockups-receipt-plain-text.md](mockups-receipt-plain-text.md), "Question".
+
+## B. A fix or a spec correction waits for you
+
+### 5. Captura: a file the bot cannot download
+
+An expired or broken upload gets no reply. What should the sender read?
+
+- **A.** `No pude descargar tu archivo. Envíamelo otra vez.` (new)
+- **B.** Reuse the "No puedo procesar este archivo" message.
+- **C.** Nothing.
+- **Recommended:** A. It says what happened and what to do.
+- **Blocks:** the reply. **Source:** spec-gaps row R-1.11, R-8.2.
+
+### 6. Captura: SUNAT key, then "Te envío el PDF"
+
+With a second invoice open, a PDF sent without quoting gets "Tienes varios comprobantes esperando archivos".
+
+- **A.** The PDF goes to the invoice where the button was pressed.
+- **B.** Keep it and change the wording to say "reply to the question".
+
+```text
+Tú:   [📎 Te envío el PDF]  (and then the PDF)
+Bot:  (files it on that invoice)
+```
+
+- **Recommended:** A. You already said which invoice by pressing the button.
+- **Blocks:** R-S12. **Source:** spec-gaps row R-S12.
+
+### 7. Captura: old invoice read from the official PDF
+
+The spec says no "⚠️ Revisa" when the official PDF gave the data. The bot still shows it for an old date.
+
+- **A.** Keep the age warning and correct the spec. **B.** Remove it.
+- **Recommended:** A. An old invoice needs a look however it was read.
+- **Blocks:** R-S14. **Source:** spec-gaps row R-S14.
+
+### 8. Captura: who approves a taught portal link
+
+The spec says the owner. The bot lets any admin.
+
+- **A.** Owner only. **B.** Any admin (correct the spec).
+- **Recommended:** A. It decides which websites the bot opens.
+- **Blocks:** R-10.2. **Source:** spec-gaps row R-10.2.
+
+### 9. Captura: promised in the spec, missing in the bot
+
+| Item                                                                | Options      | Recommended and why                    | Row          |
+| ------------------------------------------------------------------- | ------------ | -------------------------------------- | ------------ |
+| a. Report XML and photo differences also for mailed or uploaded XML | build / drop | Build: a wrong amount passes unnoticed | R-2.7        |
+| b. Ask about the S/ 50 cap again when the XML total is higher       | build / drop | Build: the person expects the full sum | R-7.13       |
+| c. Routing by the sender's profile                                  | build / drop | Drop until a rule needs it             | R-3.1        |
+| d. Portal address templates such as `{ruc_emisor}`                  | build / drop | Drop until a portal needs it           | R-5.8        |
+| e. "Forward to me" and e-mail draft options                         | build / drop | Drop: nothing uses them                | R-7.2, R-7.7 |
+
+- **Blocks:** closing these spec rows. **Source:** [spec-gaps.md](spec-gaps.md), the rows named.
+
+### 10. Captura and safety: three small calls
+
+| Question                                                                                                              | Options                                | Recommended and why                                   | Row    |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------- | ------ |
+| a. ERP sheet rows skip the leading `'` that invoice rows get (both are written as plain text, so nothing is run)      | add it / leave and correct the spec    | Leave: the mark may show in the cells                 | R-6.6  |
+| b. Flow B (work meal) PDF and XML stay on the server after sending                                                    | keep / delete and fetch back on resend | Keep and correct the spec: resend needs them          | R-9.7  |
+| c. GitHub approval for outside pull requests is asked only the first time; two security checks skip docs-only changes | all outside runs / first time only     | All outside runs: the repo is public. Accept the skip | R-9.17 |
+
+**10d**, spec against spec: a failed job does not tell the sender which step failed (R-8.2), and BR-S03 gives that
+detail only to the admin. **Recommended:** keep the bot as it is and correct R-8.2, because the sender cannot act on it.
+
+- **Source:** spec-gaps rows R-6.6, R-9.7, R-9.17, and R-8.2, BR-S03.
+
+### 11. Ventas: new version of a lapsed quotation
+
+On 2026-12-07 you said a new version takes today's prices. The bot copies the old prices and asks you to check them.
+
+- **A.** Keep the copy, correct the spec and reword VE-045, which promises "precios de hoy". **B.** Build today's suggested prices.
+- **Recommended:** A for now. There is no automatic SUNAT dollar rate yet (R-Q15), so suggestions would be incomplete.
+
+```text
+Bot:  Copié la v1 como borrador, válida 15 días desde que se envíe. Revisa los precios.
+```
+
+- **Blocks:** R-Q37. **Source:** spec-gaps row R-Q37.
+
+### 12. Ventas and Compras: the spec and the bot say different things
+
+| Question                                    | Spec version (recommended)                                    | Why                          |
+| ------------------------------------------- | ------------------------------------------------------------- | ---------------------------- |
+| a. Who the customer mail greets             | the contact who wrote, else the short name                    | A person, not a company      |
+| b. "Anulada" and "ya lo registró" sentences | own sentences, not button titles                              | Reads naturally and editable |
+| c. Reason when a mail bounces               | "la dirección no existe" when so, not "el servidor … rechazó" | You know to fix the address  |
+
+```text
+a. Estimado(a) PERSONA DE EJEMPLO: adjuntamos nuestra cotización COT-2027-001...
+b. Asistente ya lo registró a las 10:15: aceptó, sin pago.
+c. (the bounce notice with) la dirección no existe
+```
+
+The other option for each is to keep the bot as it is and correct the spec.
+
+The spec version of 12b and 12c puts CP-519, VE-512 and VE-514 to VE-518 to use, so it also answers
+[copy question 27](copy-questions.md) for CP-519. For 12a, answer it together with copy question 1 (the greeting word).
+
+- **Blocks:** these three fixes. **Source:** spec-gaps, "Copy review" (VE-202, VE-203, VE-205; VE-083, VE-048; VE-513, CP-520).
+
+### 13. Embarques: reminders and driver data
+
+| Question                                                                   | Options                 | Recommended and why                                        | Row          |
+| -------------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------------- | ------------ |
+| a. "BL sin aprobar" and "sin packing list" reminders skip the other admins | all admins / owner only | All admins, as R-E4 is built (the load owner keeps EM-054) | R-E26, R-E28 |
+| b. The history keeps the driver's licence and DNI                          | remove values / keep    | Remove: personal data nobody needs there                   | R-E1         |
+
+- **Blocks:** these two fixes. **Source:** spec-gaps rows R-E26, R-E28 and R-E1.
+
+### 14. Gastos: a refused RUC
+
+The bot repeats "No tengo a..." with no reason. Should it say why, as Catálogo does?
+
+```text
+Bot:  SUNAT no tiene el RUC 20XXXXXXXXX. Revísalo y envíamelo de nuevo.
+```
+
+- **Options:** yes / no. **Recommended:** yes, you can tell a typing mistake from a fault.
+- **Blocks:** this fix. **Source:** spec-gaps row R-G5, E-D046.
+
+### 15. Catálogo: five small fixes
+
+| Question                                                | Options                    | Recommended and why        | Row   |
+| ------------------------------------------------------- | -------------------------- | -------------------------- | ----- |
+| a. A RUC saved by Gastos cannot become a supplier       | add a button / leave       | Add: today there is no way | R-C6  |
+| b. A wrong customer e-mail cannot be removed            | add a button / use history | Add: quotations go to it   | R-C10 |
+| c. "aceites" can be created next to "Aceites"           | same name / different      | Same: it is a duplicate    | R-C11 |
+| d. Two identical category names look alike when picking | show the group / leave     | Show the group             | R-C11 |
+| e. A contact with no role gets the role "no"            | add "Sin cargo" / leave    | Add it                     | R-C9  |
+
+```text
+a. Ese RUC ya es Proveedor de ejemplo (gastos).  [Hacer proveedor]
+b. [Correos]  compras@example.com  [Quitar]
+d. [Aceites · Alimentos] [Aceites · Embalaje]
+e. ¿Cargo de PERSONA DE EJEMPLO?  [Ventas] [Despacho] [Otro] [Sin cargo]
+```
+
+- **Blocks:** these fixes. **Source:** spec-gaps rows R-C6, R-C9, R-C10, R-C11.
+
+### 16. Catálogo: allowed senders for the mail load
+
+Should the first catalog load read mail only from senders you list (E-D697)?
+
+- **A.** Yes, a list in the settings. **B.** Only suppliers already in the catalog. **C.** Leave unbuilt.
+- **Recommended:** C. The bulk now comes from the reviewed file (E-D691). If you use the mail loader again, choose A:
+  today nothing but the search text limits who is read.
+- **Blocks:** R-C29. **Source:** spec-gaps row R-C29.
+
+## C. Later or on hold
+
+### 17. Impuestos (tax trail, lowest priority)
+
+`/impuestos` would show each month's tax as paid or unpaid, with its papers, and the pending IGV refunds.
+
+```text
+Impuestos 2026
+Nov · por pagar S/ 1,240.00 (guía recibida)
+[Noviembre] [Devoluciones]
+```
+
+| Point                         | Options                       | Recommended and why                           |
+| ----------------------------- | ----------------------------- | --------------------------------------------- |
+| a. First month                | January of build year / older | January: older rows stay in the book          |
+| b. Bank fees from statements  | read lines / your rows        | Your rows: small amounts                      |
+| c. Track detracciones balance | now / later                   | Later: ask the accountants what they can send |
+| d. Who enters refund requests | you / from mail               | You: three taps                               |
+| e. Build                      | at once / in parts            | In parts: months and refunds first            |
+
+- **Blocks:** E10 (no spec yet). **Source:** [mockups-e10-tax-trail.md](mockups-e10-tax-trail.md), "Open points".
+
+### 18. Make the repo private and rename it to mk-invoice-erp
+
+On 2026-11-20 you chose to wait until Meta is verified and development is done. On 2026-12-09 you approved the
+preparation. The preparation is merged and the repo is still public. The history scan was clean; run it again just
+before the switch.
+
+| Item                                    | Options                                                   | Recommended and why                                           |
+| --------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------- |
+| O1. GitHub Actions minutes once private | pay or set a limit / skip some checks / lighter PR checks | Lighter PR checks plus a limit: use far exceeds the free tier |
+| O2. Where the public privacy page lives | separate public repo / static host                        | Separate public repo: free                                    |
+| O3. Secret scanning is lost             | accept / add a local check before each push               | Add the local check                                           |
+| O4. Go-ahead                            | go / wait                                                 | Wait for Meta, as you first chose                             |
+
+- **Blocks:** the last step of E9 (the switch).
+- **Source:** [plan-erp-closing.md](plan-erp-closing.md), "Owner items".
