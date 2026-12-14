@@ -40,11 +40,15 @@ async def _operation(pool: Pool) -> records.Operation:
     return operation
 
 
-async def _confirmed(pool: Pool, tmp_path: Path, channel: Channel = "telegram") -> tuple[CatalogChat, int]:
+async def _confirmed(
+    pool: Pool, tmp_path: Path, channel: Channel = "telegram", exports: dict[str, str] | None = None
+) -> tuple[CatalogChat, int]:
     supplier = await add_supplier(pool, "Rosa", "Luis")
     await add_branch(pool, supplier, "Patio")
     chat = exports_chat(pool, tmp_path, channel)
     chat.company_anexos = [("0002", "Av. Ejemplo 1")]
+    if exports:
+        chat.erp_modules = {**chat.erp_modules, "exports": exports}
     quote_id = await accepted_quote(pool, "COT-2027-001")
     await chat.press(f"emb_ok_{quote_id}")
     return chat, (await _operation(pool)).id
@@ -83,6 +87,18 @@ async def test_the_questions_end_in_the_notice(db_pool: Pool, tmp_path: Path, ch
     assert (operation.load_time, operation.destination_port) == (time(19, 0), "Valencia")
     card = _one(await chat.press(notice.buttons[0].id), "EM-011")
     assert "✓ Carga\n→ Unidad" in card.text
+
+
+@_LOOP
+async def test_the_usual_hour_is_the_configured_one(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E11: ``exports.load_hour`` is what "La de siempre" notes."""
+    chat, op = await _confirmed(db_pool, tmp_path, exports={"load_hour": "06:30"})
+    await _at_patio(chat, op)
+
+    notice = await _filled(chat, op)
+
+    assert "a las 06:30 en " in notice.text
+    assert (await _operation(db_pool)).load_time == time(6, 30)
 
 
 @_LOOP
