@@ -22,7 +22,7 @@ job). No defect was found, so no code changed.
 ## Not measured, and why
 
 - **A restart of Postgres itself.** The dev database is shared with other test runs; killing its connections (above)
-  is the safe proxy. A restart in the live stack is part of `deploy-main.sh`'s health check and rollback.
+  is the safe proxy. A restart in the live stack is part of `deploy.sh`'s health check and rollback.
 - **A slow (not failing) Drive or Gmail call.** The fakes cannot be slow and the real clients carry their timeouts
   (`google.timeout_s`, 30 s in the example config; WhatsApp and Telegram `REQUEST_TIMEOUT_SECONDS`). A real slow call
   needs the live run.

@@ -139,7 +139,7 @@ A change is stored in `k_settings` and wins over `erp.yaml`, so editing the file
 a deploy that tightens a check, a stored value that no longer passes is not used and the log names its key.
 
 Ajustes also edits percentages, short texts, times, choices (an account among them) and lists of pairs, in the groups
-Horarios, Ventas, Compras and Gastos. A group with no setting of an enabled module stays hidden. A time changed after
+Horarios, Ventas, Compras, Gastos and Embarques. A group with no setting of an enabled module stays hidden. A time changed after
 today's run applies from tomorrow. A list of pairs is added to and removed from one pair at a time.
 
 Horarios holds the time of the daily expense tasks, of the statements reminder and of the SUNAT recheck, and the days of
@@ -248,7 +248,7 @@ included.
 
 - **Contacts and branches.** On a supplier's **Contactos** or **Sedes**, **Editar o quitar** picks one. Editing
   asks its questions again and keeps the same row; a branch keeps its anexo when SUNAT's list can't be read.
-  Removing asks first and only hides the row: the chat has no way back, so add it again if it was a mistake. The
+  Removing asks first and only hides the row; the supplier's **Historial** → **Restaurar versión** brings it back (R-C27). The
   new audit rows name the changed fields, never a contact's email or phone.
 - **Ocultas.** Hiding a category asks first and says how many products and suppliers use it; they keep it. The
   name stays taken in its group. **Categorías → Ocultas** lists the hidden ones; tapping one shows it again.
@@ -648,7 +648,8 @@ The load notice has "Enviar" only when the supplier's contact has an email on it
 Rollback: before going back to an image without this module, remove the area `contenedor` from whoever has it
 ("Permisos"); the older image has no title for it and fails on that person's screens.
 
-The guide check never marks a digits-only seal as different: read it yourself on the PDF.
+A digits-only or very short seal is marked different only when another number of the same shape follows a seal label
+(Precinto, Seal); otherwise it shows "?": read it yourself on the PDF.
 
 Before the first packing list (P4), once:
 
@@ -705,6 +706,6 @@ bot restarts, so the module's own "first check" in the turn-on guide still decid
 
 It writes the same `switch/<name>` row and the audit rows `module_switched` and `module_choice_removed`, with
 `before`, `after` and `via: cli` (secrets masked), authored by the owner's profile, so Ajustes → Historial lists
-them. Unlike the chat's switch, it does not restart the bot: nothing applies until you run `podman compose restart`.
+them. Unlike the chat's switch, it does not restart the bot: nothing applies until you run `podman restart -t 90 "$APP"`.
 After the restart, run the module's first check with fake entries only (never a real third party), and if it fails
 run `module original <name> --yes` or `module off <name> --yes` and restart again. The admin module cannot be switched.

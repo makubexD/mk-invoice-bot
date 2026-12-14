@@ -3,15 +3,14 @@
 The closing run (E9): the owner walks each script below on WhatsApp, with the module on and set up as in
 [turn-on.md](turn-on.md) (server commands in [the manual](README.md)). Each step says who does it, what to type or
 press, what the bot answers (text ID in brackets) and what to check. Phone numbers, RUCs and addresses are
-placeholders: use your own test ones. Nothing here was run: a step marked "(unchecked)" or "or" was read from the
-specs and the texts, not from the screen code, so correct it on the first pass and fix the script.
+placeholders: use your own test ones. Not yet walked on a real phone: a step marked "(unchecked)" or "or" was read from the specs and the texts, not from the
+screen code, so correct it on the first pass and fix the script.
 
 Order: admin first, then the modules in the order of turn-on.md.
 
 ## Manual steps
 
-Do these by hand. Every other step is run by `tests/integration/test_live_run_*.py` on each CI run, except in "/admin:
-Módulos y Datos, SUNAT" and "Correo sin atender", which have no walk test yet (#317, #315). These need a real phone,
+Do these by hand. Every other step is run by `tests/integration/test_live_run_*.py` on each CI run, except AD-647 ("Original" with a restart), which no walk test plays. These need a real phone,
 sign-in, Drive, bank file or third party:
 
 - `/admin` personas, #5 and #7: open the invite link (`t.me` or `wa.me`) on the second phone.
@@ -87,14 +86,14 @@ Roles: owner changes; other admin only looks (R-A35). Precondition: module's sec
 
 Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensajes; only the owner changes "Pagar plantillas" (AD-154, AD-156). A cover never gets `admin`. Precondition: none (admin always on); modules whose texts you want must be on.
 
-1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", plus "Cuentas" (bank on) and "Ventas", "Compras", "Gastos", "Embarques" for modules that are on, then "WhatsApp", "Google", "Historial" and "Volver".
+1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", plus "Cuentas" (bank on) and "Ventas", "Compras", "Gastos", "Embarques" for modules that are on, then "WhatsApp", "Google", "Historial" (owner only) and "Volver". With many modules on, the list ends with "Más", and "WhatsApp", "Google" and "Historial" are on the second list.
 2. Admin: "Horarios". Expect AD-065 "Horarios. Toca uno para verlo o cambiarlo." with each row's current value. Pick "Hora revisión SUNAT" (turn-on [§2](turn-on.md#2-catalog-catálogo)).
 3. Admin: expect AD-066 "<ajuste> (original):\n<valor>" with "Cambiar" and "Volver". Press "Cambiar": AD-082 "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00."
 4. Edge, admin: type `25:00`. Expect a refusal saying what is expected (R-A17), nothing saved.
 5. Admin: type `07:30`. Expect the preview AD-076 "... quedará así:" with "Guardar" and "Cancelar"; "Guardar": AD-084 "Listo: cambié ... Si hoy ya se cumplió, vale desde mañana."
 6. Admin: reopen the card, press "Original". Expect AD-078 "¿Vuelvo al original de ...?", "Sí, volver": AD-085 "... vuelve al original. ..."
 7. Admin: "Ajustes" → "Archivos" → a folder setting (needs `expenses`/`bank` Datos). Paste a Drive link: AD-067 asks it; AD-072 "No puedo abrirlo..." if the bot account has no access; a folder it can open shows the preview AD-076, "Guardar" saves it.
-8. Edge, other admin (not owner): "Ajustes" → "WhatsApp" → "Pago de WhatsApp" → "Pagar plantillas". Expect AD-154 "Solo el dueño puede activar «Pago de WhatsApp»." Leave it at "No pagar" (turn-on: paid templates stay off).
+8. Edge, other admin (not owner): "Ajustes" → ("Más" if shown) → "WhatsApp" → "Pago de WhatsApp" → "Pagar plantillas". Expect AD-154 "Solo el dueño puede activar «Pago de WhatsApp»." Leave it at "No pagar" (turn-on: paid templates stay off).
 9. Admin: `/admin` → "Avisos". Expect AD-030 "¿Qué aviso cambio?" with one row per notice type, route as description; pick one: AD-031 "<tipo>: <ruta>. ¿Cómo lo quieres?" with "Al momento", "En el resumen", "Silencio", "Volver". Pick one: AD-032 "Listo: <tipo>, <ruta>."
 10. Admin: `/admin` → "Mensajes". Expect AD-039 "Escribe una palabra del mensaje o su código. Ejemplo: enlace, o AD-012." with "Cambiados", "Por área", "Volver".
 11. Admin: type `AD-012`. Expect "Así se ve:" (AD-041) then the card AD-047 "AD-012 · Admin / Texto (original): ..." with "Cambiar" and "Volver". A search word with no hit: AD-042 "No encontré nada con «...». Prueba otra palabra."
@@ -103,7 +102,7 @@ Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensaje
 14. Check: "Mensajes" → "Cambiados" lists AD-012 (AD-044 "Mensajes cambiados: 1."); the card says "cambiado el dd/mm por <nombre>" (AD-502). Making a new Telegram invite uses the new text, with no restart (a WhatsApp invite by number sends AD-016, not AD-012).
 15. Admin: open AD-012 → "Original". Expect AD-052 "¿Vuelvo al texto original?" → "Sí, volver": AD-053 "Listo: AD-012 vuelve al original." "Cambiados" now empty: AD-043 "No hay mensajes cambiados."
 16. Admin: "Mensajes" → "Por área" (AD-045 "¿De qué área?"): pick "Recibos" or "Catálogo" to see their `RC-`/`CA-` texts (AD-046).
-17. WhatsApp notices, optional: owner `/admin` → "Ajustes" → "WhatsApp"; leave "No pagar" unless Meta approved a template (turn-on "Optional: WhatsApp notices outside the 24-hour window"). **[manual]** Outside 24 h a notice waits until the person writes next.
+17. WhatsApp notices, optional: owner `/admin` → "Ajustes" → ("Más" if shown) → "WhatsApp"; leave "No pagar" unless Meta approved a template (turn-on "Optional: WhatsApp notices outside the 24-hour window"). **[manual]** Outside 24 h a notice waits until the person writes next.
 
 ## Recibos (receipts)
 
@@ -324,8 +323,7 @@ Spec and code disagree here; the script follows the code. Fix the spec (or the c
 - R-C3 omits the catalog's "Historial" (CA-553, R-C27); "Revisar dudas" is CA-368 on the home and CA-363 on the first-load summary.
 - R-G3 says E4c adds "Libro de bancos" to /gastos; the menu has four entries (GA-101 to GA-104).
 - R-G4 says nothing is saved before a confirmation; the Gastos flow has no "Confirmar": the category press saves (GA-008, or GA-025 with no payment).
-- R-Q48 lists "Enviar" and "Ver hilo" on the quotation card (VE-051); "Enviar" is on the send card VE-032 and
-  "Ver hilo" appears after a customer reply (VE-046, VE-047).
+
 - E-D360: a bounce always reads VE-513 ("el servidor del cliente lo rechazó"); VE-512 is unused.
 - R-E2 gives container confirmation to the admin; R-E5 lets the forwarder (area Contenedor) confirm (EM-003).
 - R-E6 shows only branches with a loading service plus "Va al puerto"; turn-on.md only says "pick the loading place".

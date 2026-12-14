@@ -9,7 +9,8 @@ code (to 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
 - **Capture** (invoice photos on WhatsApp and Telegram): on.
 - **The chat admin** (`/admin`): people, permissions, invitations, requests to join, covering for someone, removing a
   person, "Ajustes", "Mensajes", "Módulos" with "Datos" (turn a module on and paste its folders and sheets), a "SUNAT"
-  switch, a daily check that each Google sign-in still works.
+  switch, a daily check that each Google sign-in still works, and "Ajustes" → "Google" to connect a Google account from the
+  chat (off until the server keeper sets it up, [accounts](accounts.md#connect-google-from-the-chat-r-k42)).
 - **Catálogo**: suppliers, customers, products, categories, doubts, first load from Drive, import from a reviewed file,
   history with "Restaurar versión".
 - **Estados de cuenta** (bank statements), **Gastos** (the book and the accountants' copy, plus the first load and
@@ -22,7 +23,7 @@ code (to 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
 
 Not built: issuing the guide, export invoice and credit note from the bot (waits for `mk-sunat-api` to be able to issue;
 issue in SOL meanwhile); the tax trail (mock-ups only); people on both channels (spec and mock-ups only); switching over
-to "Libro de bancos"; a Google sign-in link in the chat (the server keeper does it). Known live bug: forwarding a WhatsApp contact card at the number question answers "Ese número no sirve." (the
+to "Libro de bancos". Known live bug: forwarding a WhatsApp contact card at the number question answers "Ese número no sirve." (the
 people mock-up proposes the fix) (unsure: whether a fix is merged).
 
 ## 2. Which modules are still off
