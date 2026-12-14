@@ -17,7 +17,7 @@ Shared shell variables (`LIVE_ROOT`, `APP`) and what **reload** means are define
 
    ```sh
    export PGHOST=localhost PGUSER=invoicebot PGPASSWORD=invoicebot
-   age -d -i ~/age-backup-identity.txt -o /tmp/db.dump /path/to/db-<date>.dump.age
+   (umask 077; age -d -i ~/age-backup-identity.txt -o /tmp/db.dump /path/to/db-<date>.dump.age)
    createdb invoicebot_new   # empty
    pg_restore --no-owner -d invoicebot_new /tmp/db.dump
    psql -d invoicebot_new -tAc "SELECT version_num FROM alembic_version"
@@ -30,7 +30,8 @@ Shared shell variables (`LIVE_ROOT`, `APP`) and what **reload** means are define
 4. Restore into live, only when step 3 passed (rehearsed on a throwaway stack 2026-12-14). The live Postgres publishes
    no port, and its `pg_restore` (16) cannot read the nightly archive, which the app image's `pg_dump` (17) writes
    (`unsupported version (1.16) in file header`). So the current app image turns the archive into SQL and the live
-   `psql` loads it. Run in bash, from the repo checkout:
+   `psql` loads it. Run in bash, from the repo checkout, in a new terminal that you close afterwards (the block
+   exports the live settings):
 
    ```sh
    set -o pipefail
@@ -47,25 +48,46 @@ Shared shell variables (`LIVE_ROOT`, `APP`) and what **reload** means are define
        && echo restored
    ```
 
-   Go on only if it printed `restored`, and check `SELECT version_num FROM alembic_version` there; if it did not, run
-   `podman exec "$PG" dropdb -U invoicebot invoicebot_new` and `./deploy/deploy-live.sh "$TAG"` to start the app
-   again. Then move the live
-   database aside, put the restored one in its place and start the app (`deploy-live.sh` migrates it forward):
+   Go on only if it printed `restored`. If it did not, run `podman exec "$PG" dropdb -U invoicebot invoicebot_new`,
+   `shred -u /tmp/db.dump`, and `./deploy/deploy-live.sh "$TAG"` to start the app again.
+
+   **Read before starting the app.** The restored database is as old as the dump. Everything written since is only in
+   the old database (copy rows back as in §7b). A message or job that was still pending at dump time and finished
+   later is pending again, so the app would send or file it a second time. Look first:
 
    ```sh
-   podman exec "$PG" psql -U invoicebot -d postgres -v ON_ERROR_STOP=1 \
+   podman exec "$PG" psql -U invoicebot -d invoicebot_new -c "SELECT version_num FROM alembic_version" \
+       -c "SELECT id, channel, created_at FROM outbox WHERE state = 'pending' ORDER BY id" \
+       -c "SELECT id, step, invoice_id FROM jobs ORDER BY id"
+   ```
+
+   If those messages must not go out again, mark them (this also drops any that were never sent):
+
+   ```sh
+   podman exec "$PG" psql -U invoicebot -d invoicebot_new \
+       -c "UPDATE outbox SET state = 'dead', last_error = 'restored' WHERE state = 'pending'"
+   ```
+
+   Then swap the databases in one transaction and start the app (`deploy-live.sh` migrates it forward). If the swap
+   fails, nothing is renamed and the app is not started; an `invoicebot_old` left from an earlier restore is the usual
+   reason.
+
+   ```sh
+   podman exec "$PG" psql -U invoicebot -d postgres -v ON_ERROR_STOP=1 -1 \
        -c "ALTER DATABASE invoicebot RENAME TO invoicebot_old" \
-       -c "ALTER DATABASE invoicebot_new RENAME TO invoicebot"
-   ./deploy/deploy-live.sh "$TAG"
+       -c "ALTER DATABASE invoicebot_new RENAME TO invoicebot" \
+       && ./deploy/deploy-live.sh "$TAG"
    shred -u /tmp/db.dump
    ```
 
-   If it stops with `Can't locate revision` (the dump is newer than that tag), start the tag
-   [by hand](../../deploy/README.md#go-back-to-an-older-tag-by-hand). Drop `invoicebot_old` only when the restored bot
-   has been checked.
+   If `deploy-live.sh` stops with `Can't locate revision` (the dump is newer than that tag), start the tag
+   [by hand](../../deploy/README.md#go-back-to-an-older-tag-by-hand). If the restored database is no good, stop the
+   app, run the same `psql` with `-c "ALTER DATABASE invoicebot RENAME TO invoicebot_new"` and
+   `-c "ALTER DATABASE invoicebot_old RENAME TO invoicebot"`, then `./deploy/deploy-live.sh "$TAG"`. Drop
+   `invoicebot_old` only when the restored bot has been checked.
 
 5. The config archive `config-<date>.tar.age` is restored on its own. It holds `$LIVE_ROOT/config` without
-   `secrets.age`, the age identity and every other `*.age` file: no backup has them, so keep your own copy.
+   `secrets*` files, the age identity and every other `*.age` file: no backup has them, so keep your own copy.
 
    ```sh
    mkdir -m 700 /tmp/config-restore

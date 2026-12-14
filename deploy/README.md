@@ -438,7 +438,7 @@ RESTORE_DATABASE_URL="postgresql://invoicebot:invoicebot@localhost:5432/invoiceb
     ./scripts/restore_drill.sh ~/age-backup-identity.txt /path/to/db-2026-11-16.dump.age
 ```
 
-The age CLI is not installed on the development host or in CI, so the script
+So that it needs no age CLI (CI has none), the script
 decrypts with `pyrage` inside the repository's `uv` environment: it reads the
 `AGE-SECRET-KEY-` line of the identity file and clears the plaintext dump on
 exit. It needs `psql` and `pg_restore`. The drill refuses a target that already
