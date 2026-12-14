@@ -47,7 +47,7 @@ from invoicebot.pipeline.overrides import (
     edit_target,
     without_accents,
 )
-from invoicebot.pipeline.questions import unreadable_buttons
+from invoicebot.pipeline.questions import CAP_ASKED_KEY, CAP_TOTAL_KEY, unreadable_buttons
 from invoicebot.pipeline.route import NATURAL_KEY_FIELDS
 from invoicebot.pipeline.unreadable import ALIASES, RULE_UNREADABLE, unreadable_text
 from invoicebot.queue import outbox
@@ -81,13 +81,14 @@ TIPO_BY_SERIE_PREFIX: Mapping[str, str] = {"F": "01", "B": "03"}
 #: The stored routing answers (D92) each edited field invalidates: the flow, the buyer
 #: check and the cap follow the buyer, the brand the issuer and serie, the cap the total (R-3.5).
 STALE_ANSWERS: Mapping[str, frozenset[str]] = {
-    "num_doc_adq": frozenset({"flow", "buyer_ok", "cap_ok"}),
+    "num_doc_adq": frozenset({"flow", "buyer_ok", "cap_ok", CAP_TOTAL_KEY}),
     "ruc_emisor": frozenset({"comercio"}),
     "serie": frozenset({"comercio"}),
-    "total": frozenset({"cap_ok"}),
+    "total": frozenset({"cap_ok", CAP_TOTAL_KEY}),
 }
-#: [Confirmar] was said of the values as they were, so any changed value drops it (D126).
-_CONFIRMED: Final = frozenset({"confirmed"})
+#: [Confirmar] was said of the values as they were, and a cap question asked at delivery is
+#: left behind by the edit's new round, so any changed value drops both (D126, R-7.13).
+_STALE_ON_ANY_EDIT: Final = frozenset({"confirmed", CAP_ASKED_KEY})
 _DATE_PATTERN = re.compile(r"([0-9]{2})[/-]([0-9]{2})[/-]([0-9]{4})")
 #: At most 10 integer digits, since ``invoices.total`` is ``NUMERIC(12,2)`` (R-3.5).
 _TOTAL_PATTERN = re.compile(r"[0-9]{1,10}(?:[.,][0-9]{1,2})?")
@@ -407,7 +408,7 @@ async def _drop_stale_answers(
     edited: Mapping[str, str],
 ) -> None:
     """Remove [Confirmar] and the answers the edited fields invalidate (R-3.5, D92, D126)."""
-    stale = _CONFIRMED.union(*(STALE_ANSWERS.get(name, frozenset()) for name in edited))
+    stale = _STALE_ON_ANY_EDIT.union(*(STALE_ANSWERS.get(name, frozenset()) for name in edited))
     stored = (await load_flow_data(conn, invoice_id)).get("answers")
     if not isinstance(stored, dict):
         return

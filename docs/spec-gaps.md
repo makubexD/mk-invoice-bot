@@ -81,11 +81,9 @@ Covered: requirements `R-E1` to `R-E48`, the settings and tables of sections 3 a
 decisions `E-D400` to `E-D610`, against `src/invoicebot/modules/exports/`, `migrations/` and `tests/`, by reading the
 code. E6d's real issuer is not built (it waits for an issuing `mk-sunat-api`), so it is not listed below.
 
-| Id           | Gap                                                                                                                                                                                               |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-E26, R-E28 | EM-059 and EM-054 go to the owner only (`reminders.py`), not to every configured admin as R-E4 asks for the confirmation. Owner call.                                                             |
-| E-D610       | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                            |
-| R-E1         | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them. |
+| Id     | Gap                                                                                                                                                    |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| E-D610 | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them. |
 
 Fixed in the same change: new seals undo the BL approval and remake the list from every path (E-D470); a new version
 keeps an accepted invoice only when its total is the same (E-D469); unit facts are read from an HTML table (R-E34); a
@@ -206,11 +204,10 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 | R-5.8         | A portal URL template such as `{ruc_emisor}` is refused by the config check (marked `shortcut:` there).                                                                                                               |
 | R-6.6         | The ERP's Sheets writes send RAW without the `'` escape the flow A sink adds. Nothing is evaluated on write; owner: does the escape cover them too?                                                                   |
 | R-7.2, R-7.7  | `forward_to_self` and `eml_draft` cannot be configured; no caller yet. Spec 03 still lists them.                                                                                                                      |
-| R-7.13        | The cap question (BR-D06) uses the total read before the fetch; a higher XML total raises no warning.                                                                                                                 |
 | R-8.2, BR-S03 | The sender's text does not say which step failed (the admin alert does). It matches spec 06, so the two specs disagree.                                                                                               |
-| R-9.1         | The 350 MB steady-state limit is never measured; `scripts/memprofile.py` checks only the peak.                                                                                                                        |
+| R-9.1         | Measured over synthetic invoices, capture pipeline only (no ERP modules): 2026-12-14, 10 invoices, dev machine, steady 117.8 MB (limit 350), peak 234.2 MB. No live-host number.                                      |
 | R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                                                       |
-| R-9.5         | `/estado` shows no step timings, and a step that raised logs no duration.                                                                                                                                             |
+| R-9.5         | `/estado` shows no step timings: the text waits for the owner ([mock-up](mockups-estado-step-timings.md), copy question 29) and durations are only logged.                                                            |
 | R-9.7         | Flow B keeps a chat-sent PDF and the XML after the send (only photos go). Deleting them would break a resend (R-7.8), which attaches the local files. Owner: keep them, or fetch them back from the folder to resend? |
 | R-9.17        | Owner: fork runs need approval only for first-time contributors (repository setting). The spec says `pip-audit` and bandit run on every push and PR; they are path-gated, so a docs-only PR skips them.               |
 | R-10.2        | Any admin can approve a taught link; the spec says the owner.                                                                                                                                                         |

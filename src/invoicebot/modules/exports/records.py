@@ -109,6 +109,9 @@ _OPERATION_FIELDS = frozenset(
 _TOLD = frozenset({"load_date", "load_time", "branch_id", "contact_id"})
 #: What moves the loading reminder: it is planned again from the new loading (R-E18).
 _REPLANS = frozenset({"load_mode", "load_date", "load_time"})
+#: The unit's facts that are a driver's personal data: the history names them and keeps no value (R-E1).
+_PERSONAL = frozenset({"driver_dni", "driver_licence"})
+_NOT_KEPT = "(no se guarda)"
 #: The columns :func:`save_unit` may write; the two times are the database's.
 _UNIT_FIELDS = frozenset(f.name for f in fields(Unit)) - {"operation_id", "confirmed_at", "guide_done_at"}
 
@@ -483,7 +486,8 @@ async def save_unit(
         sql.SQL(", ").join(sql.SQL("{} = excluded.{}").format(c, c) for c in columns),
     )
     await conn.execute(query, dict(changes))
-    await audit_change(conn, by, "unit", operation.number, _plain(changes))
+    told = {k: _NOT_KEPT if k in _PERSONAL and v is not None else v for k, v in _plain(changes).items()}
+    await audit_change(conn, by, "unit", operation.number, told)
 
 
 async def confirm_unit(conn: AsyncConnection[Any], by: By, operation: Operation) -> None:
@@ -616,7 +620,9 @@ async def remember(
     ``operation`` is the one it was typed on, for the audit row of a new or another value.
     """
     if (await conn.execute(_REMEMBER_SQL, (kind, key, value))).rowcount:
-        detail = {"kind": kind, "key": key, "value": value}
+        # A driver's key is their licence and its value their DNI (R-E14).
+        named = dict.fromkeys(sorted(_PERSONAL), _NOT_KEPT)
+        detail = {"kind": kind, **(named if kind == "driver" else {"key": key, "value": value})}
         await audit_change(conn, by, "remember", operation.number, detail)
 
 

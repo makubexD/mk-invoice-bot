@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.auth.msal_cache import AuthRequired
+from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import button_id, command_button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import (
@@ -38,6 +40,7 @@ from invoicebot.pipeline.deliver import (
     make_deliver_handler,
     make_resend_handler,
 )
+from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.steps import RESEND_EML_STEP, RESEND_LAPTOP_STEP
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
@@ -448,7 +451,12 @@ async def _delivering_invoice(
     flow: str = FLOW,
     flow_data: dict[str, Any] | None = None,
 ) -> int:
-    """Create an invoice with a reading, a PDF and an XML, and return its id."""
+    """Create an invoice with a reading, a PDF and an XML, and return its id.
+
+    Its total is above the flow's cap, so the sender's [Continuar] is stored unless ``flow_data``
+    carries its own answers (R-7.13).
+    """
+    flow_data = {"answers": {"cap_ok": True, "cap_total": "51.61"}, **(flow_data or {})}
     pdf = tmp_path / f"{uuid4().hex}.pdf"
     pdf.write_bytes(PDF_BYTES)
     xml = tmp_path / f"{uuid4().hex}.xml"
@@ -470,8 +478,7 @@ async def _delivering_invoice(
                     size=len(data),
                 ),
             )
-        if flow_data:
-            await merge_flow_data(conn, invoice_id, flow_data)
+        await merge_flow_data(conn, invoice_id, flow_data)
     return invoice_id
 
 
@@ -621,6 +628,135 @@ async def _gap_links(conn: AsyncConnection[Any], invoice_id: int) -> list[str]:
     return [str(row[0]) for row in await cur.fetchall()]
 
 
+@pytest.mark.parametrize("answers", [{}, {"cap_ok": True, "cap_total": "50.50"}, {"cap_ok": True}])
+async def test_a_higher_filed_total_asks_br_d06_before_filing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, answers: dict[str, Any]
+) -> None:
+    """R-7.13, BR-D06: an XML total above the cap that nobody accepted asks, and files nothing."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id)
+    invoice_id = await _delivering_invoice(db_pool, tmp_path, profile_id, flow_data={"answers": answers})
+    async with db_pool.connection() as conn, conn.transaction():
+        lower = _reading()
+        await save_reading(
+            conn, invoice_id, replace(lower, fields={**lower.fields, "total": _field("40.00")})
+        )
+    drive = FakeDrive()
+
+    await _handler(db_pool, cfg, drive, tmp_path)(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        invoice = await _invoice_state(conn, invoice_id)
+        stored = (await load_flow_data(conn, invoice_id))["answers"]
+        outbox = await _outbox(conn, profile_id)
+    assert invoice == ("CONFIRMING", "BR-D06")
+    assert stored == {**answers, "cap_asked": "51.61"}
+    assert [(rule_id, text) for text, rule_id, _ in outbox] == [
+        ("BR-D06", MESSAGES["BR-D06"].format(total="51.61", cap="50.00"))
+    ]
+    assert drive.created == []
+    assert drive.uploads == {}
+
+
+@pytest.mark.parametrize("progress", ["accepted", "claimed", "saved"])
+async def test_an_accepted_or_already_filed_invoice_is_not_asked_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, progress: str
+) -> None:
+    """R-7.13: an accept with no stored total counts for the read total; a claimed filing goes on."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id)
+    claimed = {"answers": {}, "seq": 1, "year": FECHA.year, "month": FECHA.month}
+    folder = f"{FOLDER_PREFIX}1_{COMERCIO}"
+    flow_data: dict[str, Any] = {
+        "accepted": {"answers": {"cap_ok": True}},
+        "claimed": claimed,  # the number is committed, the uploads failed
+        "saved": {**claimed, "folder": folder, "folder_path": f"/Reembolsos/{folder}"},
+    }[progress]
+    invoice_id = await _delivering_invoice(db_pool, tmp_path, profile_id, flow_data=flow_data)
+
+    await _handler(db_pool, cfg, FakeDrive(), tmp_path)(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert await _invoice_state(conn, invoice_id) == ("BATCHED", "BR-D07")
+
+
+@pytest.mark.parametrize(
+    ("answer", "state", "queued"),
+    [("cancel", "CANCELLED", []), ("total=60.00", "ROUTING", ["route"])],
+)
+async def test_cancel_or_edit_leaves_the_delivery_cap_question(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    answer: str,
+    state: str,
+    queued: list[str],
+) -> None:
+    """R-7.13, BR-D06: [Cancelar] ends it and an edit routes again, both dropping nothing filed."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id)
+    invoice_id = await _delivering_invoice(db_pool, tmp_path, profile_id, flow_data={"answers": {}})
+    drive = FakeDrive()
+    await _handler(db_pool, cfg, drive, tmp_path)(_job(invoice_id))
+    pressed = answer == "cancel"
+    msg = InboundMessage(
+        channel="whatsapp",
+        external_id=f"ext-{uuid4().hex}",
+        profile_id=profile_id,
+        sender_role="owner",
+        button_id=button_id(invoice_id, answer) if pressed else None,
+        text="" if pressed else answer,
+        received_at=datetime.now(UTC),
+    )
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(conn, msg, max_queued_per_sender=5, media_max_bytes={}, timezone="America/Lima")
+        invoice = await _invoice_state(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        stored = (await load_flow_data(conn, invoice_id))["answers"]
+
+    assert invoice[0] == state
+    assert jobs == queued
+    assert "cap_total" not in stored
+    assert pressed or "cap_asked" not in stored
+    assert drive.created == []
+
+
+async def test_continue_after_the_fetch_goes_back_to_delivery(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-7.13, BR-D06: [Continuar] queues deliver, not route, and the invoice is then filed."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id)
+    invoice_id = await _delivering_invoice(db_pool, tmp_path, profile_id, flow_data={"answers": {}})
+    drive = FakeDrive()
+    handler = _handler(db_pool, cfg, drive, tmp_path)
+    await handler(_job(invoice_id))
+    press = InboundMessage(
+        channel="whatsapp",
+        external_id=f"ext-{uuid4().hex}",
+        profile_id=profile_id,
+        sender_role="owner",
+        button_id=button_id(invoice_id, "continue"),
+        received_at=datetime.now(UTC),
+    )
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, press, max_queued_per_sender=5, media_max_bytes={}, timezone="America/Lima"
+        )
+        invoice = await _invoice_state(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        stored = (await load_flow_data(conn, invoice_id))["answers"]
+    assert invoice[0] == "DELIVERING"
+    assert jobs == ["deliver"]
+    assert stored == {"cap_ok": True, "cap_total": "51.61"}
+
+    await handler(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert await _invoice_state(conn, invoice_id) == ("BATCHED", "BR-D07")
+
+
 async def test_dry_run_batches_the_invoice_with_br_d07(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
@@ -673,7 +809,10 @@ async def test_a_chosen_brand_files_the_invoice_under_it(
     profile_id = f"deliver-{uuid4().hex}"
     cfg = _config(tmp_path, profile_id)
     invoice_id = await _delivering_invoice(
-        db_pool, tmp_path, profile_id, flow_data={"answers": {"comercio": SECOND_COMERCIO}}
+        db_pool,
+        tmp_path,
+        profile_id,
+        flow_data={"answers": {"cap_ok": True, "cap_total": "51.61", "comercio": SECOND_COMERCIO}},
     )
     drive = FakeDrive()
 
