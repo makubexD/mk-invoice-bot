@@ -279,3 +279,13 @@ async def test_a_sixth_file_that_would_not_be_kept_is_not_told(files: Files) -> 
 
     assert len(await files.saved()) == 5
     assert await sent(files.rig.pool, "EM-100") == []
+
+
+async def test_unusable_files_do_not_use_up_the_five(files: Files) -> None:
+    """R-E34: the five are of an allowed type and size, wherever they sit in the mail."""
+    bad = ((f"{n}.exe", b"MZ\x90") for n in range(2))
+    await files.arrives(*bad, *((f"{n}.pdf", PDF) for n in range(5)))
+    await files.run()
+
+    assert len(await files.saved()) == 5
+    assert await sent(files.rig.pool, "EM-100") == []

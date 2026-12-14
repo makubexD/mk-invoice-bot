@@ -109,7 +109,6 @@ EXPORTS = Catalog(
         "EM-086": "{text}",
         "EM-087": "El correo de {sender} es muy grande y no lo pude leer. Ábrelo en Gmail.",
         "EM-088": "No pude guardar todos los archivos de un correo del hilo. Ábrelo en Gmail.",
-        "EM-100": "El correo de {sender} trae más de {count} archivos. Abre los demás en Gmail.",
         "EM-089": (
             "Hay {count} preguntas sin verificar de {sender}. No preguntaré más por ese "
             "remitente: respóndelas y revisa Gmail."
@@ -127,6 +126,7 @@ EXPORTS = Catalog(
         "EM-097": "Los datos cambiaron. Revísalos otra vez.",
         "EM-098": "{doc} sigue sin respuesta de SUNAT. Espera.",
         "EM-099": "Para emitir desde aquí falta:\n{missing}\nEmítela en SOL.",
+        "EM-100": "El correo de {sender} trae más de {count} archivos. Abre los demás en Gmail.",
         "EM-101": "Confirmar",
         "EM-102": "Aún no",
         "EM-103": "Quién confirma",
@@ -588,6 +588,7 @@ EXPORTS = Catalog(
         "total": ("el total", "USD 10,000.00"),
         "type": ("el tipo", "40' HC"),
         "unit": ("los datos de la unidad", "Contenedor ABCU1234567"),
+        "EM-100.count": ("cuántos archivos se guardan", "5"),
         "EM-043.unit": ("la unidad de venta", "caja"),
         "version": ("la versión", "2"),
         "weight": ("el peso en kg", "22,100"),

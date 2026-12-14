@@ -93,12 +93,13 @@ async def _read_mail(task: TaskContext, seams: Seams, mailbox: CompanyMail, row:
         await _give_up(task, operation, row.message_id, "EM-087", sender=mail.sender)
         return
     found = await mailbox.attachments(row.message_id) if theirs or forwarder else ()
-    for part, file in enumerate(found[:_MAX_FILES]):
+    # The index in the mail stays in the dedup key, so a retry saves nothing twice.
+    usable = [(part, file) for part, file in enumerate(found) if _extension(file)]
+    for part, file in usable[:_MAX_FILES]:
         await _keep(task, seams, operation, (f"{row.message_id}:{part}", mail), file, theirs)
-    left_out = any(_extension(file) for file in found[_MAX_FILES:])
     async with task.transaction() as conn:
         await records.set_mail_kind(conn, row.message_id, "linked")
-        if left_out:
+        if len(usable) > _MAX_FILES:
             await _tell(task, conn, operation, "EM-100", sender=mail.sender, count=_MAX_FILES)
 
 
