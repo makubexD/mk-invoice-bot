@@ -48,7 +48,12 @@ def build_port(
         SecretMissing: the file decides, a flow lists the ``perunio`` fetcher and ``mk_sunat``
             has no key for it.
     """
-    return RecordingPort(_inner(cfg, store, pool, lookups), pool, notices)
+    return RecordingPort(
+        _inner(cfg, store, pool, lookups),
+        pool,
+        notices,
+        downloads=key_downloads(cfg, store, lookups),
+    )
 
 
 def _inner(cfg: Config, store: SecretStore, pool: Pool, lookups: bool | None) -> SunatPort:

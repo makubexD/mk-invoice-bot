@@ -16,7 +16,7 @@ Fixed in the same change: the results text tests cited `R-W3` (computed when ask
 text catalog; they now cite spec section 3, and `tests/unit/test_results_module.py` proves R-W3 (no daily, periodic,
 summary or mail task).
 
-## specs/erp/mvp1 (checked 2026-12-09)
+## specs/erp/mvp1 (checked 2026-12-14)
 
 Covered: all 16 requirements `R-S1` to `R-S16`, the 12 texts of section 5 (`BR-K01` to `BR-K06`, `BR-F24` to
 `BR-F28_none`, compared character for character with `rules/messages_es.py`), the 10 key parser cases of section 4
@@ -24,12 +24,12 @@ Covered: all 16 requirements `R-S1` to `R-S16`, the 12 texts of section 5 (`BR-K
 `E-D061`, `E-D075`, `E-D077`, `E-D110`, `E-D111` and `E-D660`, against `src/`, `migrations/` and `tests/`. The spec
 has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs/manual/sunat.md`) are in place.
 
-No gap open. A field edit on a waiting key invoice now counts as a typed correction and answers BR-K07 without
-downloads (E-D660).
+| Id    | Gap                                                                                                                                                                                                                                                                        |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-S12 | "Te envío el PDF" pins no invoice: with a second invoice open, a PDF sent without quoting gets BR-D14, which asks to reply to "la foto del comprobante" (a key invoice has none). Quoting the bot's question works. Owner call: pin it, or reword the clause and the text. |
+| R-S14 | A date older than `max_invoice_age_days` still shows ⚠️ Revisa when the official PDF's text gave it (`pipeline/summary.py` `review_fields`, D80). Owner call: keep the age warning, or drop it as the clause says.                                                         |
 
-Fixed in the same change: `fetch_key`'s warning for a paid PDF delivered despite an error now names a block's kind
-(R-S2), and a test proves that a corrected key typed without downloads answers BR-K07 and leaves the invoice as it
-was (E-D660).
+Fixed in the same change: with downloads switched off, or no Perunio key, a skip flag left by an earlier block no longer answers "Perunio: parado" instead of BR-K05's downloads-off line (E-D660).
 
 ## specs/erp/inbox (checked 2026-12-14)
 
