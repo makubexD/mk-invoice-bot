@@ -354,24 +354,31 @@ async def test_a_queued_overdue_jobs_alert_is_logged_with_its_count(
 
 
 @pytest.mark.parametrize(
-    ("hours", "expected"),
-    [(31, ["🗄️ Falló la copia de seguridad de anoche (no llegó a terminar)."]), (1, []), (None, [])],
+    ("hours", "started", "expected"),
+    [
+        (31, 29, ["🗄️ Falló la copia de seguridad de anoche (no llegó a terminar)."]),
+        (31, 32, []),  # the host was off: no run since the last upload
+        (31, 1, []),  # the run is still going
+        (1, None, []),
+        (None, 29, []),
+    ],
 )
 async def test_a_backup_that_stopped_uploading_is_told(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     monkeypatch: pytest.MonkeyPatch,
     hours: int | None,
+    started: int | None,
     expected: list[str],
 ) -> None:
-    """BR-O04, D238: a killed backup alerts after 30 h; a recent one or a fresh install stays quiet."""
+    """BR-O04, D238: a killed backup alerts after 30 h; downtime, a running run or a new install is quiet."""
     async with db_pool.connection() as conn:
-        await conn.execute("DELETE FROM ops_state WHERE key = %s", (BACKUP_OK_KEY,))
-        if hours is not None:
-            await ops_state.stamp(conn, BACKUP_OK_KEY)
-            await conn.execute(
-                "UPDATE ops_state SET last_at = now() - %s WHERE key = %s",
-                (timedelta(hours=hours), BACKUP_OK_KEY),
-            )
+        for key, age in ((BACKUP_OK_KEY, hours), ("backup", started)):
+            await conn.execute("DELETE FROM ops_state WHERE key = %s", (key,))
+            if age is not None:
+                await ops_state.stamp(conn, key)
+                await conn.execute(
+                    "UPDATE ops_state SET last_at = now() - %s WHERE key = %s", (timedelta(hours=age), key)
+                )
     # Only the backup alert is under test: BR-O09 for the unclaimed key is a separate rule.
     monkeypatch.setattr("invoicebot.ops.selfcheck._daily_stopped", AsyncMock(return_value=[]))
     cfg = load_config(EXAMPLE)
@@ -401,16 +408,17 @@ async def test_only_an_uploaded_backup_is_stamped(
         assert (await ops_state.last(conn, BACKUP_OK_KEY) is None) == (reason is not None)
 
 
+@pytest.mark.parametrize("told", ["BR-O04", "BR-O06:backup"])
 async def test_a_failure_told_lately_keeps_the_stopped_backup_alert_quiet(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], monkeypatch: pytest.MonkeyPatch
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], monkeypatch: pytest.MonkeyPatch, told: str
 ) -> None:
     """BR-O04, D238: the failure alert says why, so the stale one neither repeats nor holds it back."""
     async with db_pool.connection() as conn:
-        await ops_state.stamp(conn, BACKUP_OK_KEY)
-        await ops_state.stamp(conn, "BR-O04")
-        await conn.execute(
-            "UPDATE ops_state SET last_at = now() - %s WHERE key = %s", (timedelta(hours=31), BACKUP_OK_KEY)
-        )
+        for key, age in ((BACKUP_OK_KEY, 31), ("backup", 29), (told, 0)):
+            await ops_state.stamp(conn, key)
+            await conn.execute(
+                "UPDATE ops_state SET last_at = now() - %s WHERE key = %s", (timedelta(hours=age), key)
+            )
     monkeypatch.setattr("invoicebot.ops.selfcheck._daily_stopped", AsyncMock(return_value=[]))
     cfg = load_config(EXAMPLE)
 

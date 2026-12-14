@@ -1845,12 +1845,12 @@ async def _run_backup(settings: Settings, cfg: Config, pool: Pool, drive: Drive)
         logger.warning("backup failed", extra={"reason": error.reason})
         await _alert_backup_failure(pool, cfg, error.reason)
         return
-    async with pool.connection() as conn:
-        await ops_state.stamp(conn, BACKUP_OK_KEY)
     logger.info(
         "backup uploaded",
         extra={"dump_bytes": sizes.dump_bytes, "config_bytes": sizes.config_bytes},
     )
+    async with pool.connection() as conn:
+        await ops_state.stamp(conn, BACKUP_OK_KEY)
 
 
 async def _run_padron_refresh(pool: Pool, http: httpx.AsyncClient, cfg: Config, data_dir: Path) -> None:
