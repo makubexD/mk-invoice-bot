@@ -53,10 +53,6 @@ Covered: the requirements `R-U1` to `R-U20` (`R-U5` withdrawn), the decisions `E
 Fixed after the check (`E-D503`): a sender who lost `recibos` after sending a claim was never told the outcome, because
 the outbox dropped every `RC-` text for them. The four outcome texts now reach anyone still with the bot.
 
-| Id                  | Gap                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-U13, R-U14, R-U16 | "The sender is told": a sender who lost `recibos` after sending a claim is not. The outbox drops every `RC-` text for them (`kernel/readers.py`, E-D277), while the claim stays with the admin (R-U7) and can still be approved, rejected or repaid. `test_a_claim_sent_before_the_area_was_taken_stays_with_the_admin` sees it queued only. The same rule drops RC-003 (Known limits). Needs an owner call: should the outcome still reach them? |
-
 ## specs/erp/mvp2b (checked 2026-12-14)
 
 Covered: the requirements `R-Q1` to `R-Q79`, the decisions `E-D130` to `E-D694` of section 6, the scope, settings and data
