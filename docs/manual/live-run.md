@@ -8,6 +8,12 @@ specs and the texts, not from the screen code, so correct it on the first pass a
 
 Order: admin first, then the modules in the order of turn-on.md.
 
+## Manual steps
+
+The other steps of the walked sections are played by `tests/integration/test_live_run_*.py`. These need the real thing:
+
+- Catálogo, #19: the first load reads a real Drive folder (server command).
+
 ## /admin: personas, permisos, invitaciones, solicitudes
 
 Roles: owner (el dueño; config profile, always holds every area), admin (a person with the `admin` area), user (a person with only a business area), guest (unknown sender). Precondition: `admin` is on (it is always on, no switch, R-A32). Second Telegram or WhatsApp account needed for the user and guest steps. Texts: `src/invoicebot/modules/admin/texts_es.py`.
@@ -112,15 +118,15 @@ Roles: user with `catalogo` (and `admin`) holds every action; only `admin` edits
 8. Edge, user: use a RUC that SUNAT lists as not ACTIVO/HABIDO. Expect CA-008 "⚠ <nombre> SUNAT: ..., ..." with "Guardar igual" and "No guardar"; saved ones carry "⚠" in lists (CA-116).
 9. Edge, user: repeat the same RUC. Expect CA-006 "Ese RUC ya es <nombre corto> (desde ...). Te muestro su ficha."
 10. Catalog user: open the supplier card: "Contactos" → "Agregar contacto": CA-131 "Nombre:", CA-132/133 "Cargo", CA-134 'Correo y celular (uno por línea, o "no"):' (placeholder ana@example.com); expect CA-136 "Contacto ... guardado." Also "Correo cotizaciones" (CA-122, CA-123 on a bad address).
-11. Catalog user: "Productos" → "Nuevo producto": type a name. Expect CA-163 "¿En qué categoría?", CA-164 "¿Cómo lo compras?", CA-165 "¿Cómo lo exportas?", then CA-014 "Creado en <cat>. Compra: ... · Exporta: ...". A similar name first gives CA-102 'Parecidos a "..."' with "Crear producto" or "Buscar parecido".
-12. Catalog user: product card → "Agregar precio". Expect CA-182 "¿Proveedor?", CA-184 "Precio por <unidad>, sin IGV, en <moneda>:" (placeholder 119.90; CA-185 if text), then CA-016 "Guardado: <proveedor> · <monto> · <mes> · <origen>." Wrong one: "Corregir" → CA-188 "Corregido: ... El anterior queda tachado."
+11. Catalog user: "Productos" → "Nuevo producto": type a name. Expect CA-163 "¿En qué categoría?", CA-164 "¿Cómo lo compras?", CA-165 "¿Cómo lo exportas?", then CA-014 "Creado en <cat>. Compra: ... · Exporta: ...". A name close to another is still created, followed by CA-169 (a doubt for step 13). To see lookalikes before creating: "Productos" → type a name with no hit → CA-013 with "Crear producto" or "Buscar parecido" → CA-102 'Parecidos a "..."'.
+12. Catalog user: product card → "Precios" → "Agregar precio". Expect CA-182 "¿Proveedor?" (for a product with no price yet only "Otro proveedor": CA-183, type part of the name, then pick it), CA-184 "Precio por <unidad>, sin IGV, en <moneda>:" (placeholder 119.90; CA-185 if text), then CA-016 "Guardado: <proveedor> · <monto> · <mes> · <origen>." Wrong one: "Precios" → "Corregir" → CA-187, type the right price → CA-188 "Corregido: ... El anterior queda tachado."
 13. Catalog user: "Revisar dudas" when two products look alike. Expect CA-020 '¿Son el mismo producto? A · "..." B · "..."' with "Sí, unir", "Son distintos", "Saltar", "Más tarde"; "Sí, unir": CA-021 'Unidos como "...". ...'. No doubts: CA-197 "No quedan dudas por revisar."
-14. Catalog user: supplier card → "Ocultar proveedor". Expect CA-012 "Deja de salir en las listas. Su historial (...) se queda. ¿Oculto?" → "Ocultar": CA-195 "Oculto. Lo puedes mostrar de nuevo desde <lista> → Ocultos." "Ocultos" → "Mostrar": CA-196 "Visible de nuevo en ...".
+14. Catalog user: supplier card → "Ocultar proveedor". Expect CA-012 "Deja de salir en las listas. Su historial (...) se queda. ¿Oculto?" → "Ocultar": CA-195 "Oculto. Lo puedes mostrar de nuevo desde <lista> → Ocultos." "Ocultos" → the supplier → its card → "Mostrar": CA-196 "Visible de nuevo en ...".
 15. Edge, Compras-only user: type `/catalogo`. Expect K-002 "No tienes acceso a Catálogo." (the area is checked at the front door, so hide, merge and "Categorías" are out of reach). Only `admin` sees the bank-account edit ("Cuenta bancaria").
 16. Edge, no area: a person without "Catálogo" types `/catalogo`. Expect K-002 "No tienes acceso a Catálogo."
-17. Catalog user: supplier card → "Historial" (CA-553). Expect CA-556 "Historial de <nombre>. Toca un cambio para verlo; el de arriba es el último." Open the hide version: "Restaurar versión" → asks "¿Restauro «<nombre>» como estaba el <fecha>? ..." → "Sí, restaurar": CA-559 "Restauré «<nombre>» como estaba el <fecha>." The restore is a new version, marked "restaurado" (CA-570). The chat shows time, person, action and field count, never values.
-18. Check in Drive/Sheets and /admin: the Catálogo counts (CA-001) went up by one supplier/product; `/admin` → "Ajustes" → "Empresa" → anexos (company's own anexos) and "Horarios" → "Hora revisión SUNAT" exist; "Mensajes" → "Por área" → "Catálogo" lists `CA-` texts. Hide the test supplier, customer and category afterwards (turn-on [§6](turn-on.md#6-sales-ventas), "Ocultar cliente").
-19. Optional, owner: the first load (`invoicebot catalog-load --drive <folder id> --dry-run`) is a [server] step, not chat; after it the admin gets CA-030 "Terminé de leer tu Drive (...)" with "Revisar dudas", "Ver resumen", "Más tarde" (R-C24).
+17. Catalog user: supplier card → "Historial" (CA-553). Expect CA-556 "Historial de <nombre>. Toca un cambio para verlo; el de arriba es el último." Open the hide version: "Restaurar versión" → asks "¿Restauro «<nombre>» como estaba el <fecha>? ..." → "Sí, restaurar": CA-559 "Restauré «<nombre>» como estaba el <fecha>." The restore is a new version, marked "restaurado" (CA-570). Restoring the hide version hides the supplier again (show it from "Ocultos"). The chat shows time, person, action and field count, never values.
+18. Check in the chat and /admin (the catalog writes nothing to Drive or Sheets): the Catálogo counts (CA-001) include the new suppliers and products that are not hidden; `/admin` → "Ajustes" → "Empresa" → anexos (company's own anexos) and "Horarios" → "Hora revisión SUNAT" exist; "Mensajes" → "Por área" → "Catálogo" lists `CA-` texts. Hide the test supplier, customer and category afterwards (turn-on [§6](turn-on.md#6-sales-ventas), "Ocultar cliente").
+19. **[manual]** Optional, owner: the first load (`invoicebot catalog-load --drive <folder id> --dry-run`) is a [server] step, not chat; after it the admin gets CA-030 "Terminé de leer tu Drive (...)" with "Revisar dudas", "Ver resumen", "Más tarde" (R-C24).
 
 ## Gastos (`/gastos`, area `gastos`; R-G1..R-G23, spec mvp4a; texts `GA-`)
 
