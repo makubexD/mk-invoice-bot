@@ -409,6 +409,40 @@ async def test_aprobar_after_rechazar_drops_the_question_before_the_category_is_
     assert world.released == []
 
 
+async def test_a_category_that_cannot_be_saved_still_drops_the_question(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-U13, R-U14: the approval fails on storage: a line typed afterwards rejects nothing."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    [first] = await world.chat.press(f"rc_ok_{claim_id}")
+    await world.chat.press(f"rc_no_{claim_id}")
+    world.folders.fail("put_file", times=3)
+    failed = await world.chat.press(first.buttons[0].id)
+    assert [sent.rule_id for sent in failed] == ["RC-031"]
+
+    await world.chat.send("Cajas")
+
+    assert await world.rows("SELECT state FROM receipts_claims") == [("pending",)]
+    assert world.released == []
+
+
+async def test_aprobar_on_another_claim_keeps_the_rejection_question(db_pool: Pool, tmp_path: Path) -> None:
+    """R-U14: approving one card leaves the question about another, whose reason still rejects it."""
+    world = _World(db_pool, tmp_path)
+    first = await world.claim(1)
+    second = await world.claim(2)
+    await world.chat.press(f"rc_no_{first}")
+    await world.chat.press(f"rc_ok_{second}")
+
+    await world.chat.send("Duplicado")
+
+    assert await world.rows("SELECT id, state FROM receipts_claims ORDER BY id") == [
+        (first, "rejected"),
+        (second, "pending"),
+    ]
+
+
 async def test_more_categories_after_rechazar_drops_the_question(db_pool: Pool, tmp_path: Path) -> None:
     """R-U13, R-U14: Rechazar, then "Más categorías" on the earlier list: a typed line rejects nothing."""
     world = _World(db_pool, tmp_path)
