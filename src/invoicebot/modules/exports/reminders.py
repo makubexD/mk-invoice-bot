@@ -83,7 +83,8 @@ async def _one_unsent(task: TaskContext, summary_at: time) -> bool:
         now = (await store.db_now(conn)).astimezone(ZoneInfo(task.timezone))
         sale = await sales_api.sale(conn, operation.quote_id)
         if sale is not None and sale.state != "cancelled":
-            to = dict.fromkeys((await _load_owner(task, conn, operation), task.owner))
+            load_owner = await _load_owner(task, conn, operation)
+            to = dict.fromkeys((load_owner, *sorted(await task.holders(conn, "admin"))))
             buttons = (button("open", task.texts["EM-178"], operation.id),)
             for person in to:
                 await task.notify(conn, person, "EM-054", record=operation.number, buttons=buttons)
@@ -93,7 +94,7 @@ async def _one_unsent(task: TaskContext, summary_at: time) -> bool:
 
 
 async def _one_unapproved(task: TaskContext, settings: ExportsSettings) -> bool:
-    """Handle one due BL reminder, the admin's; False when none is left (EM-059)."""
+    """Handle one due BL reminder, every admin's; False when none is left (EM-059)."""
     async with task.transaction() as conn:
         if (operation_id := await records.due_reminder(conn, "bl")) is None:
             return False
@@ -110,7 +111,8 @@ async def _one_unapproved(task: TaskContext, settings: ExportsSettings) -> bool:
                 button("blsee", task.texts["EM-177"], operation.id),
                 button("blapproved", task.texts["EM-170"], bl.draft_arg(operation.id, draft)),
             )
-            await task.notify(conn, task.owner, "EM-059", record=operation.number, buttons=buttons)
+            for person in sorted(await task.holders(conn, "admin")):
+                await task.notify(conn, person, "EM-059", record=operation.number, buttons=buttons)
         due = next_due(now, now.date(), window, _BL_EVERY)
         await records.move_reminder(conn, operation_id, "bl", due)
     return True
