@@ -553,7 +553,7 @@ async def test_a_failed_attempt_logs_its_number_and_what_happens_next(
         async with db_pool.connection() as conn:
             await fail(conn, last, "boom", on_dead=_ignore_dead)
 
-    assert f"attempt 1 of {MAX_ATTEMPTS}, retry in" in retried
+    assert f"attempt 1 of {MAX_ATTEMPTS}, retry in {backoff_minutes(1)} min" in retried
     assert f"attempt {MAX_ATTEMPTS} of {MAX_ATTEMPTS}, parked" in caplog.text
     assert "boom" not in retried + caplog.text
 

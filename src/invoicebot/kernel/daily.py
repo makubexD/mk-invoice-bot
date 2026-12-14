@@ -228,7 +228,11 @@ async def repeat(
             failures += 1
             what = "timed out" if deadline.expired() else f"failed: {type(err).__name__}"
             logger.error(
-                "periodic task %s %s (%d in a row)", name, what, failures, extra={"where": error_where(err)}
+                "periodic task %s %s (%d in a row)",
+                name,
+                what,
+                failures,
+                extra={"where": error_where(err.__cause__ or err)},
             )
         except Exception as err:  # the job runner's boundary: one failure must not end the loop
             failures += 1

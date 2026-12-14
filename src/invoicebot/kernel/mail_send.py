@@ -355,8 +355,9 @@ class MailSender:
         async with task.transaction() as conn:
             given_up = await (await conn.execute(_GIVE_UP_SQL, (row.send_id,))).fetchone()
             if given_up is not None:
-                logger.error(
-                    "mail send %s given up after %d attempts (%s)", row.send_id, row.attempts, row.module
-                )
                 send = MailSend(row.send_id, row.record, row.sent_by)
                 await self._handlers[row.module].failed(task, conn, send)
+        if given_up is not None:  # after the commit: a failing handler rolls the give-up back
+            logger.error(
+                "mail send %s given up after %d attempts (%s)", row.send_id, row.attempts, row.module
+            )

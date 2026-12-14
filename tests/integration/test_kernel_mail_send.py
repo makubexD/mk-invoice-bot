@@ -230,10 +230,7 @@ async def test_a_send_that_leaves_and_one_given_up_are_logged(
             await rig.sweep()
 
     assert "left (sales)" in left
-    assert (
-        f"given up after {MAX_ATTEMPTS + 1} attempts (sales)" in caplog.text
-        or "given up after" in caplog.text
-    )
+    assert f"given up after {MAX_ATTEMPTS} attempts (sales)" in caplog.text
 
 
 async def test_an_unexpected_error_is_retried_later(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
