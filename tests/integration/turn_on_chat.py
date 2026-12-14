@@ -27,7 +27,7 @@ from invoicebot import app
 from invoicebot.channels.base import Attachment, InboundMessage, OutboundMessage, SenderRole
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, Google
-from invoicebot.erp_seams import SeamInputs
+from invoicebot.erp_seams import LateSeams, SeamInputs
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.module_control import SunatFacts
 from invoicebot.kernel.storage import FileFacts
@@ -119,7 +119,17 @@ class Bot:
 
         facts = SunatFacts(real=False, paid=False, starts=True, low_credits=20)
         control = _Control(
-            FastAPI(), self.cfg, settings, sunat, self.http, no_tokens, ("bank_a",), facts, self.sheet_tabs
+            FastAPI(),
+            self.cfg,
+            settings,
+            sunat,
+            self.http,
+            no_tokens,
+            ("bank_a",),
+            facts,
+            LateSeams(),
+            None,
+            self.sheet_tabs,
         )
         bare = ModuleDeps(
             sunat,

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
+import json
 import os
 import urllib.parse
 from collections.abc import AsyncIterator, Callable
@@ -13,7 +15,18 @@ import httpx
 import pyrage
 import pytest
 
-from invoicebot.auth.google_oauth import TOKEN_URL, GoogleTokens, save_refresh_token
+from invoicebot.auth.google_oauth import (
+    TOKEN_URL,
+    GoogleTokens,
+    NoGrant,
+    OAuthClient,
+    OAuthClients,
+    SignIn,
+    SignInError,
+    WrongAccount,
+    exchange_sign_in,
+    save_refresh_token,
+)
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.sinks.google_api import GoogleError, GoogleTransient
 
@@ -70,12 +83,12 @@ async def _make_tokens(
     identity: pyrage.x25519.Identity,
     clock: Clock,
     handler: Handler,
+    web: OAuthClient | None = None,
 ) -> AsyncIterator[GoogleTokens]:
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         yield GoogleTokens(
             http,
-            CLIENT_ID,
-            CLIENT_SECRET,
+            OAuthClients(OAuthClient(CLIENT_ID, CLIENT_SECRET), web),
             ACCOUNT,
             token_path,
             identity,
@@ -423,3 +436,114 @@ async def test_check_raises_auth_required_on_invalid_grant(tmp_path: Path) -> No
     async with _make_tokens(token_path, identity, Clock(), handler) as tokens:
         with pytest.raises(AuthRequired):
             await tokens.check()
+
+
+WEB = OAuthClient("synthetic-web-id", "synthetic-web-secret")
+MAILBOX = "owner@example.com"
+SIGN_IN = SignIn(ACCOUNT, ("openid", "email", "scope-a"), {ACCOUNT: MAILBOX}, "https://bot.example/cb", "ver")
+
+
+async def test_a_chat_token_refreshes_with_the_web_client(tmp_path: Path) -> None:
+    """E-D695: a token the Web client issued is refreshed with that client."""
+    token_path, identity = _account(tmp_path, seeded=False)
+    save_refresh_token(token_path, identity, REFRESH_TOKEN, web=True)
+    calls: list[httpx.Request] = []
+
+    async with _make_tokens(token_path, identity, Clock(), _refresh_handler(calls), web=WEB) as tokens:
+        await tokens.check()
+
+    form = _form(calls[0])
+    assert (form["client_id"], form["client_secret"]) == (WEB.client_id, WEB.client_secret)
+    assert form["refresh_token"] == REFRESH_TOKEN
+
+
+async def test_a_plain_token_keeps_the_desktop_client(tmp_path: Path) -> None:
+    """E-D695: a token saved by ``auth-google``, or before this change, is the Desktop client's."""
+    token_path, identity = _account(tmp_path)
+    calls: list[httpx.Request] = []
+
+    async with _make_tokens(token_path, identity, Clock(), _refresh_handler(calls), web=WEB) as tokens:
+        await tokens.check()
+
+    assert _form(calls[0])["client_id"] == CLIENT_ID
+
+
+async def test_a_chat_token_without_a_web_client_needs_a_sign_in(tmp_path: Path) -> None:
+    """E-D695, R-6.7: it is told as a lost grant, never sent to Google with the wrong client."""
+    token_path, identity = _account(tmp_path, seeded=False)
+    save_refresh_token(token_path, identity, REFRESH_TOKEN, web=True)
+    calls: list[httpx.Request] = []
+
+    async with _make_tokens(token_path, identity, Clock(), _refresh_handler(calls)) as tokens:
+        with pytest.raises(AuthRequired):
+            await tokens.check()
+
+    assert calls == []
+
+
+async def test_a_refresh_tells_the_granted_scopes(tmp_path: Path) -> None:
+    """R-K44: the screen reads what the grant covers from the last refresh."""
+    token_path, identity = _account(tmp_path)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"access_token": ACCESS_TOKEN, "expires_in": 60, "scope": "a b"})
+
+    async with _make_tokens(token_path, identity, Clock(), handle) as tokens:
+        assert tokens.granted_scopes is None
+        await tokens.check()
+        assert tokens.granted_scopes == {"a", "b"}
+
+
+def _grant(email: str = MAILBOX, **changes: object) -> dict[str, object]:
+    claims = base64.urlsafe_b64encode(json.dumps({"email": email, "email_verified": True}).encode())
+    answer: dict[str, object] = {
+        "id_token": f"h.{claims.decode().rstrip('=')}.s",
+        "refresh_token": REFRESH_TOKEN,
+        "access_token": ACCESS_TOKEN,
+        "scope": "openid email scope-a",
+    }
+    return answer | changes
+
+
+async def _exchange(handler: Handler) -> str:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        return await exchange_sign_in(http, WEB, "the-code", SIGN_IN)
+
+
+async def test_a_good_exchange_returns_the_refresh_token() -> None:
+    """R-6.5: the code is swapped with the client, the verifier and the redirect."""
+    calls: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json=_grant())
+
+    assert await _exchange(handle) == REFRESH_TOKEN
+    form = _form(calls[0])
+    assert (form["client_id"], form["code"], form["code_verifier"]) == (WEB.client_id, "the-code", "ver")
+    assert form["redirect_uri"] == "https://bot.example/cb"
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        (_grant("other@example.com"), WrongAccount),
+        (_grant(refresh_token=""), NoGrant),
+        (_grant(scope="openid email"), NoGrant),
+    ],
+)
+async def test_a_bad_grant_is_refused(answer: dict[str, object], error: type[SignInError]) -> None:
+    """R-6.5: another mailbox, no refresh token or a missing scope saves nothing."""
+    with pytest.raises(error) as raised:
+        await _exchange(lambda request: httpx.Response(200, json=answer))
+
+    assert REFRESH_TOKEN not in str(raised.value)
+
+
+async def test_a_refused_code_says_only_the_status() -> None:
+    """R-9.9: the message carries no code and no body."""
+    with pytest.raises(SignInError) as raised:
+        await _exchange(lambda request: httpx.Response(400, json={"error": "the-code is bad"}))
+
+    assert "400" in str(raised.value)
+    assert "the-code" not in str(raised.value)

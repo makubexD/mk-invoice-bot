@@ -17,6 +17,7 @@ from invoicebot.channels.base import (
     ChannelName,
     Document,
     InboundMessage,
+    Link,
     SenderRole,
 )
 from invoicebot.channels.sender_hash import sender_hash
@@ -43,7 +44,7 @@ from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE, RECEIPTS_HELP, RECEIPTS_OFF
-from invoicebot.pipeline.outgoing import Addressee, queue_document, queue_message
+from invoicebot.pipeline.outgoing import Addressee, outbound, queue_document, queue_message, queue_outbound
 
 DEFAULT_CHANNEL: ChannelName = "telegram"
 
@@ -307,6 +308,12 @@ class KernelContext:
         body = self._headed(text_id, record, values)
         buttons = fit_buttons(buttons)
         await queue_message(self.conn, to, fit(body, buttons), rule_id=text_id, buttons=buttons)
+
+    async def reply_link(self, text_id: str, link: Link, **values: object) -> None:
+        """Queue the catalog text with one address button under it (D194)."""
+        to = Addressee(self.channel, self.person)
+        body = fit(self._headed(text_id, None, values), ())
+        await queue_outbound(self.conn, outbound(to, body, rule_id=text_id, links=(link,)))
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus to ``step`` of this module (R-K8)."""

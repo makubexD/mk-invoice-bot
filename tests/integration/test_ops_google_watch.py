@@ -11,9 +11,11 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.auth.google_oauth import GoogleTokens, save_refresh_token
+from invoicebot.auth.google_oauth import GoogleTokens, OAuthClient, OAuthClients, save_refresh_token
+from invoicebot.channels.base import Button
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Profile
+from invoicebot.kernel.module_control import connect_button
 from invoicebot.ops.google_watch import watch_google_tokens
 from invoicebot.store.google_token_state import token_state
 
@@ -67,7 +69,9 @@ def _tokens(
         path = tmp_path / f"{account}.google.age"
         if signed_in:
             save_refresh_token(path, identity, f"refresh-{account}")
-        result[account] = GoogleTokens(http, "client", "secret", account, path, identity, 5.0)
+        result[account] = GoogleTokens(
+            http, OAuthClients(OAuthClient("client", "secret")), account, path, identity, 5.0
+        )
     return result
 
 
@@ -84,9 +88,10 @@ async def _run(
     google: _Google,
     tmp_path: Path,
     accounts: tuple[str, ...],
+    connect: Callable[[str], Button] | None = None,
 ) -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(google)) as http:
-        await watch_google_tokens(pool, _profiles(), _tokens(http, tmp_path, accounts))
+        await watch_google_tokens(pool, _profiles(), _tokens(http, tmp_path, accounts), connect)
 
 
 async def test_a_refused_token_tells_the_admins_once_with_the_command(
@@ -155,7 +160,7 @@ async def test_an_account_never_signed_in_is_left_alone(
     google = _Google()
     async with httpx.AsyncClient(transport=httpx.MockTransport(google)) as http:
         tokens = _tokens(http, tmp_path, ("owner",), signed_in=False)
-        await watch_google_tokens(db_pool, _profiles(), tokens)
+        await watch_google_tokens(db_pool, _profiles(), tokens, None)
 
     assert await _alerts(db_pool) == []
     assert google.requests == []
@@ -194,3 +199,32 @@ async def test_the_check_calls_only_the_token_endpoint(
     await _run(db_pool, google, tmp_path, ("owner",))
 
     assert [str(request.url) for request in google.requests] == ["https://oauth2.googleapis.com/token"]
+
+
+@pytest.mark.parametrize(
+    ("connect", "expected"),
+    [
+        (
+            lambda account: connect_button(account, f"Conectar {account}"),
+            [{"id": "ad_g_connect_owner", "title": "Conectar owner"}],
+        ),
+        (None, []),
+    ],
+)
+async def test_the_refusal_alert_offers_the_sign_in_only_when_the_chat_can_do_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    connect: Callable[[str], Button] | None,
+    expected: list[dict[str, str]],
+) -> None:
+    """R-K42, BR-D28: the alert carries "Conectar" with the account, and no token."""
+    google = _Google()
+    google.answers["owner"] = REVOKED
+
+    await _run(db_pool, google, tmp_path, ("owner",), connect)
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' = 'BR-D28'")
+        [(payload,)] = await cur.fetchall()
+    assert (payload.get("buttons") or []) == expected
+    assert "refresh" not in str(payload)

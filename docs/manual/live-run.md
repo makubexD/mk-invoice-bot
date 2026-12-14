@@ -10,21 +10,32 @@ Order: admin first, then the modules in the order of turn-on.md.
 
 ## Manual steps
 
-The other steps of the walked sections are played by `tests/integration/test_live_run_*.py`. These need a real phone,
-sign-in, Drive or third party:
+Do these by hand. Every other step is run by `tests/integration/test_live_run_*.py` on each CI run, except in "/admin:
+Módulos y Datos, SUNAT" and "Correo sin atender", which have no walk test yet (#317, #315). These need a real phone,
+sign-in, Drive, bank file or third party:
 
 - `/admin` personas, #5 and #7: open the invite link (`t.me` or `wa.me`) on the second phone.
 - `/admin` personas, #9: see the second phone's Telegram Menú change.
+- `/admin` Ajustes, #17: a notice outside the 24-hour window needs a template Meta approved.
+- Recibos, #2: send a real photo or PDF of a receipt.
+- Recibos, #8 and #10: check the real Drive and Sheets after filing and after paying, and send a real transfer proof (#10).
 - Catálogo, #19: the first load reads a real Drive folder (server command).
+- Gastos, precondition: sign in both Google accounts; run on copies of the real book and folders, with a test bot.
+- Gastos, #3: read a real bank's payment proof.
+- Estados de cuenta, #2: the folder link opens `EECC` in Drive.
+- Estados de cuenta, #3 and #4: send a real statement PDF and check the saved file.
+- Estados de cuenta, #9: check the account is back after the edit.
 - Ventas, #6 and #9: look at the real PDF, and edit the real Google file.
 - Ventas, #11 and #23: see the sent mail and the reminder draft in Gmail.
 - Ventas, #13: a real customer mailbox replies (the address must be verified by Gmail).
 - Compras, #6 and #10: looking at the real inbox, "Enviados" and Drive (the folders and files are asserted on fakes).
 - Embarques, #1: accept the quotation by replying to its real mail.
-- Embarques, #2 to #5: use your own second account as the forwarder.
+- Embarques, precondition (forwarder in #2 to #5): use your own second account as the forwarder.
 - Embarques, #8: "Enviar" mails the real loading contact.
 - Embarques, #10: issue the guide in SOL.
 - Embarques, #13: look at the real Drive, packing list Sheet and mail thread.
+- Captura, #1: send a real invoice photo on the real channel.
+- Captura, #11: check the real Drive and Sheets after delivery.
 
 ## /admin: personas, permisos, invitaciones, solicitudes
 
@@ -74,23 +85,23 @@ Roles: owner changes; other admin only looks (R-A35). Precondition: module's sec
 
 Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensajes; only the owner changes "Pagar plantillas" (AD-154, AD-156). A cover never gets `admin`. Precondition: none (admin always on); modules whose texts you want must be on.
 
-1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", "Cuentas", "WhatsApp", plus "Ventas", "Compras", "Gastos", "Embarques" for modules that are on.
+1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", plus "Cuentas" (bank on) and "Ventas", "Compras", "Gastos", "Embarques" for modules that are on, then "WhatsApp", "Google", "Historial" and "Volver".
 2. Admin: "Horarios". Expect AD-065 "Horarios. Toca uno para verlo o cambiarlo." with each row's current value. Pick "Hora revisión SUNAT" (turn-on [§2](turn-on.md#2-catalog-catálogo)).
 3. Admin: expect AD-066 "<ajuste> (original):\n<valor>" with "Cambiar" and "Volver". Press "Cambiar": AD-082 "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00."
 4. Edge, admin: type `25:00`. Expect a refusal saying what is expected (R-A17), nothing saved.
 5. Admin: type `07:30`. Expect the preview AD-076 "... quedará así:" with "Guardar" and "Cancelar"; "Guardar": AD-084 "Listo: cambié ... Si hoy ya se cumplió, vale desde mañana."
 6. Admin: reopen the card, press "Original". Expect AD-078 "¿Vuelvo al original de ...?", "Sí, volver": AD-085 "... vuelve al original. ..."
-7. Admin: "Ajustes" → "Archivos" → a folder setting (needs `expenses`/`bank` Datos). Paste a Drive link: AD-067 asks it; AD-072 "No puedo abrirlo..." if the bot account has no access.
+7. Admin: "Ajustes" → "Archivos" → a folder setting (needs `expenses`/`bank` Datos). Paste a Drive link: AD-067 asks it; AD-072 "No puedo abrirlo..." if the bot account has no access; a folder it can open shows the preview AD-076, "Guardar" saves it.
 8. Edge, other admin (not owner): "Ajustes" → "WhatsApp" → "Pago de WhatsApp" → "Pagar plantillas". Expect AD-154 "Solo el dueño puede activar «Pago de WhatsApp»." Leave it at "No pagar" (turn-on: paid templates stay off).
-9. Admin: `/admin` → "Avisos". Expect AD-030 "¿Qué aviso cambio?" with one row per notice type, route as description; pick one: AD-031 "<tipo>: <ruta>. ¿Cómo lo quieres?" with "Al momento", "En el resumen", "Silencio". Pick one: AD-032 "Listo: <tipo>, <ruta>."
+9. Admin: `/admin` → "Avisos". Expect AD-030 "¿Qué aviso cambio?" with one row per notice type, route as description; pick one: AD-031 "<tipo>: <ruta>. ¿Cómo lo quieres?" with "Al momento", "En el resumen", "Silencio", "Volver". Pick one: AD-032 "Listo: <tipo>, <ruta>."
 10. Admin: `/admin` → "Mensajes". Expect AD-039 "Escribe una palabra del mensaje o su código. Ejemplo: enlace, o AD-012." with "Cambiados", "Por área", "Volver".
 11. Admin: type `AD-012`. Expect "Así se ve:" (AD-041) then the card AD-047 "AD-012 · Admin / Texto (original): ..." with "Cambiar" and "Volver". A search word with no hit: AD-042 "No encontré nada con «...». Prueba otra palabra."
 12. Admin: "Cambiar". Expect AD-048 "Escribe el texto nuevo. Deja {name} y {link} tal cual." Type the text without `{link}`: AD-056 "Falta {link}. Escríbelo otra vez con {name} y {link}." Nothing saved.
 13. Admin: type a valid text keeping both `{name}` and `{link}`. Expect AD-050 "Así quedará:" with "Guardar", "Cambiar", "Cancelar". "Guardar": AD-051 "Listo: AD-012 cambiado. Se usa desde ahora."
-14. Check: "Mensajes" → "Cambiados" lists AD-012 (AD-044 "Mensajes cambiados: 1."); the card says "cambiado el dd/mm por <nombre>" (AD-502). Making a new invite uses the new text, with no restart.
+14. Check: "Mensajes" → "Cambiados" lists AD-012 (AD-044 "Mensajes cambiados: 1."); the card says "cambiado el dd/mm por <nombre>" (AD-502). Making a new Telegram invite uses the new text, with no restart (a WhatsApp invite by number sends AD-016, not AD-012).
 15. Admin: open AD-012 → "Original". Expect AD-052 "¿Vuelvo al texto original?" → "Sí, volver": AD-053 "Listo: AD-012 vuelve al original." "Cambiados" now empty: AD-043 "No hay mensajes cambiados."
 16. Admin: "Mensajes" → "Por área" (AD-045 "¿De qué área?"): pick "Recibos" or "Catálogo" to see their `RC-`/`CA-` texts (AD-046).
-17. WhatsApp notices, optional: owner `/admin` → "Ajustes" → "WhatsApp"; leave "No pagar" unless Meta approved a template (turn-on "Optional: WhatsApp notices outside the 24-hour window"). Outside 24 h a notice waits until the person writes next.
+17. WhatsApp notices, optional: owner `/admin` → "Ajustes" → "WhatsApp"; leave "No pagar" unless Meta approved a template (turn-on "Optional: WhatsApp notices outside the 24-hour window"). **[manual]** Outside 24 h a notice waits until the person writes next.
 
 ## Recibos (receipts)
 
@@ -229,14 +240,14 @@ Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin a
 1. Admin who is not the owner: type `/resultados`. Expect RS-009 "Solo el dueño ve los resultados." (R-W2).
 2. Owner, before any quotation is accepted: `/resultados` answers RS-011 "Todavía no hay cotizaciones aceptadas."
 3. Owner: type `/resultados`. Expect the newest container's RS-001 card titled `Resultados · <number> · <customer>`: "Venta ... / − Mercadería sin IGV ... / − Gastos del embarque (n) ... / = Resultado: ... margen". Buttons "Ver costos", "Otros embarques", "Mes".
-4. Check "(proforma)" (RS-502) beside the sale while export invoices are not yet read, and "(pedido)" (RS-503) beside goods without a supplier invoice; the title ends "provisional" (RS-514) with "Falta: factura de exportación, factura del proveedor, compra, gastos." (RS-509/510-513; R-W14). Nothing is guessed.
+4. Check "(proforma)" (RS-502) beside the sale while export invoices are not yet read, and "(pedido)" (RS-503) beside goods without a supplier invoice; the title ends "provisional" (RS-514) with "Falta: ..." naming what is missing, for example "factura de exportación, compra, gastos" or, with a purchase, "factura de exportación, factura del proveedor, gastos" (RS-509/510-513; R-W14). Nothing is guessed.
 5. Edge: a container whose quotation has no rate: the card is replaced by RS-003 "La cotización no tiene tipo de cambio. Escríbelo (soles por 1 USD):". Type `abc` or `0`: RS-012 "Escribe un número mayor que 0 y menor que 100, con hasta 4 decimales". Type `3.50`: the RS-001 card returns with "(T.C. 3.50)" (RS-504), and the rate is kept for that container (R-W13).
 6. Press "Ver costos": RS-004 "Mercadería / Gastos" with lines `<supplier> · factura <doc> · <net> + IGV <igv>` (RS-515), `· pedido ·` (RS-516) or `sin pedido confirmado` (RS-517); gastos marked "sin factura" (RS-518). Buttons "Añadir gasto", "Quitar gasto", "Volver".
 7. Press "Añadir gasto": RS-005 "Gastos recientes sin embarque:" - pick one (not a Compras supplier payment, R-W8). The RS-001 numbers change by that amount. Check the same gasto in /admin or the Gastos sheet is unchanged (only its container link).
 8. Press "Quitar gasto": RS-013 "¿Qué gasto quito de este embarque?"; pick it. With none: RS-015 "Este embarque no tiene gastos."; with none to add: RS-014 "No hay gastos sin embarque." Edge: pressing an old button for a gasto that moved: RS-018 "Ese gasto ya cambió. No hice nada."
 9. Press "Volver", then "Otros embarques": RS-010 list, newest first, each with result, margin and "cobrado n %" (RS-521) (R-W16); "Más" pages (RS-106).
 10. Press "Mes": RS-020 "Embarques cargados: ... Ventas: ... Resultado de embarques: ... − Gastos sin embarque: ... = Queda en el mes: ... IGV por recuperar de estos embarques: ..." then "Hoy, de todos los meses: Por cobrar / Por pagar / Gastos sin factura" (R-W17, R-W18). Compare "Por cobrar" with the Ventas "Por cobrar" list. A container with no rate or a dollar gasto with no container is named and left out (RS-527/RS-528).
-11. Press "Gastos sin embarque" on the month card: RS-021 list with "Total"; "Mes anterior" moves a month back; "Embarques" returns to the list.
+11. Press "Gastos sin embarque" on the month card: RS-021 list with "Total"; "Volver" returns to the month. On the month card, "Mes anterior" moves a month back and "Embarques" returns to the list.
 12. Cross-check in Gastos: register a gasto in a container category as a person with Gastos only: it asks which container by number only, with "De ninguno", and shows no amounts (R-W6; texts `GA-` in expenses).
 
 ## Compras (purchases): supplier quotation, mail, order

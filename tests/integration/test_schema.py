@@ -84,6 +84,7 @@ EXPECTED_TABLES = {
     "fetch_attempts",
     "files",
     "gaps",
+    "google_signin",
     "invoice_gaps",
     "invoices",
     "jobs",
