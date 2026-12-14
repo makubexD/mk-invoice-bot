@@ -1736,3 +1736,35 @@ async def test_edit_after_confirm_asks_about_the_new_bad_date(
 
     async with db_pool.connection() as conn:
         assert (await _invoice(conn, invoice_id))[:2] == ("CONFIRMING", "BR-E03")
+
+
+async def test_typed_owner_dni_routes_to_the_dni_flow(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R10: a typed owner DNI gets document type 1, so it matches the personal_dni rule."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    invoice_id = await _routing_invoice(db_pool, profile_id, _reading(await _today(db_pool), tipo=BOLETA))
+    await _run(db_pool, cfg, invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "FETCHING_DOCS")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _text_message(profile_id, f"cliente={DNI_BUYER}"),
+            max_queued_per_sender=5,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+    dni_rule = CompiledRule(
+        id="BR-R10",
+        flow="personal_dni",
+        when={"num_doc_adq": frozenset({DNI_BUYER}), "tipo_doc_adq": frozenset({"1"})},
+    )
+    directory = StoreDirectory(stores={}, portals={})
+    handler = make_route_handler(db_pool, cfg, directory, (*RULES, dni_rule))
+    await handler(_job(await _latest_job_id(db_pool, invoice_id), invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert await _invoice(conn, invoice_id) == ("VALIDATING", "BR-R10", "personal_dni")

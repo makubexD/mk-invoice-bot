@@ -22,8 +22,20 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
-from invoicebot.extract.validate import RULE_BAD_DATE, RULE_BAD_RUC, check_serie
+from invoicebot.extract.fields import (
+    DNI_DOCUMENT_TYPE,
+    FULL_CONFIDENCE,
+    RUC_DOCUMENT_TYPE,
+    Field,
+    Reading,
+)
+from invoicebot.extract.validate import (
+    DNI_LENGTH,
+    RULE_BAD_DATE,
+    RULE_BAD_RUC,
+    buyer_number_fits,
+    check_serie,
+)
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.fetch_key import correct_key
 from invoicebot.pipeline.key_data import awaiting_key
@@ -401,7 +413,21 @@ def _edited_reading(reading: Reading | None, edits: Mapping[str, str]) -> Readin
     """
     base = Reading(fields={}, document_url=None) if reading is None else reading
     user_fields = {name: Field(value, "user", FULL_CONFIDENCE) for name, value in edits.items()}
+    if "num_doc_adq" in edits:
+        user_fields["tipo_doc_adq"] = _buyer_type(base, edits["num_doc_adq"])
     return replace(base, fields={**base.fields, **user_fields})
+
+
+def _buyer_type(reading: Reading, num_doc: str) -> Field:
+    """Return the document type of the typed buyer number (BR-R03, BR-R10).
+
+    The read type stays when the number is the one read and fits it; else eight digits are a
+    DNI and eleven a RUC, the only lengths an edit accepts.
+    """
+    kind = reading.value("tipo_doc_adq")
+    if kind is None or num_doc != reading.value("num_doc_adq") or not buyer_number_fits(kind, num_doc):
+        kind = DNI_DOCUMENT_TYPE if len(num_doc) == DNI_LENGTH else RUC_DOCUMENT_TYPE
+    return Field(kind, "user", FULL_CONFIDENCE)
 
 
 def error_text(error: EditError) -> str:
