@@ -30,7 +30,7 @@ WITH words AS (
 ),
 hits AS (
     SELECT CASE s.kind WHEN 'supplier' THEN 1 WHEN 'vendor' THEN 2 ELSE 3 END AS rank, s.kind, s.id,
-           s.short_name AS title, coalesce(s.legal_name, '') AS detail
+           s.short_name AS title, coalesce(s.legal_name, '') AS detail, s.sunat_estado, s.sunat_condicion
     FROM catalog_parties s
     WHERE s.hidden_at IS NULL AND NOT EXISTS (
         SELECT 1 FROM words w WHERE NOT (
@@ -40,7 +40,7 @@ hits AS (
         )
     )
     UNION ALL
-    SELECT 4, 'product', p.id, p.name, c.name
+    SELECT 4, 'product', p.id, p.name, c.name, NULL, NULL
     FROM catalog_products p
     JOIN catalog_categories c ON c.id = p.category_id
     WHERE p.hidden_at IS NULL AND p.merged_into IS NULL AND NOT EXISTS (
@@ -56,14 +56,14 @@ hits AS (
     SELECT 5, 'category', c.id, c.name, (
         SELECT count(*) FROM catalog_products p
         WHERE p.category_id = c.id AND p.hidden_at IS NULL AND p.merged_into IS NULL
-    )::text
+    )::text, NULL, NULL
     FROM catalog_categories c
     JOIN catalog_groups g ON g.id = c.group_id
     WHERE c.hidden_at IS NULL AND g.hidden_at IS NULL AND g.purpose = 'catalog' AND NOT EXISTS (
         SELECT 1 FROM words w WHERE NOT (translate(catalog_fold(c.name), 'ãõ,', 'ao.') LIKE w.pattern)
     )
 )
-SELECT kind, id, title, detail FROM hits
+SELECT kind, id, title, detail, sunat_estado, sunat_condicion FROM hits
 WHERE kind = ANY(%(kinds)s::text[])
 ORDER BY rank, catalog_fold(title), id
 OFFSET %(offset)s LIMIT %(limit)s
@@ -75,13 +75,15 @@ class Hit:
     """One found record.
 
     ``detail`` is a party's legal name ('' without one), a product's category or a category's
-    number of products.
+    number of products. ``sunat_estado`` and ``sunat_condicion`` are a party's, None otherwise.
     """
 
     kind: HitKind
     id: int
     title: str
     detail: str
+    sunat_estado: str | None = None
+    sunat_condicion: str | None = None
 
 
 async def search(
