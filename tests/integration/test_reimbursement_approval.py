@@ -391,3 +391,32 @@ async def test_a_cancel_command_drops_the_open_rejection_question(db_pool: Pool,
     await world.chat.send("hola")
 
     assert await world.rows("SELECT state FROM receipts_claims") == [("pending",)]
+
+
+async def test_aprobar_after_rechazar_drops_the_question_before_the_category_is_picked(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-U13, R-U14: Rechazar, then Aprobar: a line typed at the category list rejects nothing."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    await world.chat.press(f"rc_no_{claim_id}")
+    offered = await world.chat.press(f"rc_ok_{claim_id}")
+    assert [sent.rule_id for sent in offered] == ["RC-015"]
+
+    await world.chat.send("Cajas")
+
+    assert await world.rows("SELECT state FROM receipts_claims") == [("pending",)]
+    assert world.released == []
+
+
+async def test_more_categories_after_rechazar_drops_the_question(db_pool: Pool, tmp_path: Path) -> None:
+    """R-U13, R-U14: Rechazar, then "Más categorías" on the earlier list: a typed line rejects nothing."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    [first] = await world.chat.press(f"rc_ok_{claim_id}")
+    await world.chat.press(f"rc_no_{claim_id}")
+    await world.chat.press(first.buttons[-1].id)
+
+    await world.chat.send("Cajas")
+
+    assert await world.rows("SELECT state FROM receipts_claims") == [("pending",)]

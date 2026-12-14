@@ -70,10 +70,14 @@ async def _approved_before(ctx: ModuleContext, claim: claims.Claim) -> bool:
 
 
 async def _ask_category(ctx: ModuleContext, claim_id: int, start: int) -> bool:
-    """Offer the categories from ``start``; False when a later page has none left (a stale button)."""
+    """Offer the categories from ``start``; False when a later page has none left (a stale button).
+
+    Unless it returns False, it also ends this claim's open rejection question.
+    """
     found = await _categories(ctx)
     if start > 0 and start >= len(found):
         return False
+    await _close_question(ctx, claim_id)  # a change of mind: a typed line must not reject it
     if not found:
         await ctx.reply(t.NO_CATEGORIES)  # a question with no buttons would be a dead end
         return True
