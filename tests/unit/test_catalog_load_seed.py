@@ -10,7 +10,8 @@ from typing import Any
 import pytest
 
 from invoicebot.catalog_load import seed as seed_module
-from invoicebot.catalog_load.seed import SeedError, doubts_text, read_seed
+from invoicebot.catalog_load.seed import DOUBT_MESSAGES_MAX, SeedError, doubts_messages, read_seed
+from invoicebot.channels.base import TEXT_MAX_CHARS
 
 SUPPLIER: dict[str, Any] = {"key": "s1", "name": "Proveedor Demo", "ruc": "20000000001", "kind": "goods"}
 PRODUCT: dict[str, Any] = {
@@ -100,8 +101,66 @@ def test_doubts_become_one_numbered_message(tmp_path: Path) -> None:
         )
     )
 
-    assert doubts_text(seed) == "Dudas de la carga:\n1. ¿Es el mismo aceite? (sí; no)\n2. Otra"
-    assert doubts_text(read_seed(_write(tmp_path, {}))) is None
+    assert doubts_messages(seed) == ("Dudas de la carga:\n1. ¿Es el mismo aceite? (sí; no)\n2. Otra",)
+    assert doubts_messages(read_seed(_write(tmp_path, {}))) == ()
+
+
+def _doubts(tmp_path: Path, doubts: list[dict[str, Any]]) -> tuple[str, ...]:
+    return doubts_messages(read_seed(_write(tmp_path, {"doubts": doubts})))
+
+
+def _units(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+@pytest.mark.parametrize("filler", ["x", "😀"])
+def test_many_and_long_doubts_are_split_without_losing_any(tmp_path: Path, filler: str) -> None:
+    """R-C28: doubts past one message, even one longer than a message, are sent whole in several."""
+    long = {"text": "Larga", "options": [filler * 400] * 14}
+    messages = _doubts(tmp_path, [long, *({"text": f"Duda {n}"} for n in range(2, 41))])
+
+    assert 1 < len(messages) <= DOUBT_MESSAGES_MAX
+    assert all(_units(message) <= TEXT_MAX_CHARS for message in messages)
+    whole = "".join(messages)
+    assert whole.count(filler) == 400 * 14
+    assert all(f"{n}. Duda {n}" in whole for n in range(2, 41))
+
+
+def test_doubts_that_do_not_fit_are_counted_in_the_last_message(tmp_path: Path) -> None:
+    """R-C28: past the most messages sent, the last one says how many stayed in the file."""
+    messages = _doubts(tmp_path, [{"text": f"Duda {n} " + "x" * 450} for n in range(1, 101)])
+
+    sent = sum(message.count("Duda ") for message in messages)
+    assert len(messages) == DOUBT_MESSAGES_MAX
+    assert messages[-1].endswith(f"\ny {100 - sent} más en el archivo")
+    assert all(_units(message) <= TEXT_MAX_CHARS for message in messages)
+
+
+def test_duplicates_and_unknown_references_are_listed_with_the_schema_errors(tmp_path: Path) -> None:
+    """R-C28: one run reports the schema problems together with the duplicate keys and references."""
+    seed = {
+        "version": 1,
+        "suppliers": [SUPPLIER, {**SUPPLIER, "kind": "other"}],
+        "products": [{**PRODUCT, "supplier_key": "missing", "currency": "EUR"}],
+    }
+
+    with pytest.raises(SeedError) as raised:
+        read_seed(_write(tmp_path, seed))
+
+    assert "suppliers.1.kind: literal_error" in raised.value.errors
+    assert "products.0.currency: literal_error" in raised.value.errors
+    assert "suppliers.0.key: duplicate" in raised.value.errors
+    assert "suppliers.1.key: duplicate" in raised.value.errors
+    assert "products.0.supplier_key: unknown" in raised.value.errors
+
+
+@pytest.mark.parametrize("suppliers", ["no list", [1, None, {"key": 7, "ruc": ["x"]}]])
+def test_a_file_of_the_wrong_shape_is_refused_without_crashing(tmp_path: Path, suppliers: object) -> None:
+    """R-C28: the cross checks read the raw file, so any shape ends in the list of problems."""
+    seed = {"version": 1, "suppliers": suppliers, "products": [PRODUCT, "x"]}
+
+    with pytest.raises(SeedError):
+        read_seed(_write(tmp_path, seed))
 
 
 def test_unknown_key_with_control_characters_is_cleaned_in_the_error(tmp_path: Path) -> None:

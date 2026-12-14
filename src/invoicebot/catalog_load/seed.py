@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import textwrap
 from collections import Counter
 from collections.abc import AsyncGenerator, Callable
 from datetime import date
@@ -19,6 +20,7 @@ from typing import Annotated, Final, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from invoicebot.catalog_load.command import LoadRun, run_load
+from invoicebot.channels.base import TEXT_MAX_CHARS
 from invoicebot.config.models import Config
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.untrusted import replace_unsafe_chars
@@ -30,8 +32,12 @@ SEED_MAX_BYTES: Final = 5 * 1024 * 1024
 SEED_SOURCE: Final = "seed"
 #: The seed's unit words and the UBL code the load already maps each to.
 UNIT_CODES: Final = {"unidad": "NIU", "caja": "BX", "paquete": "PK", "kg": "KGM", "l": "LTR"}
-#: How many of the seed's doubts the owner's message lists; a message holds a limited text.
-DOUBTS_SHOWN: Final = 15
+#: The most messages the doubts take: the channel holds only so many for a closed window.
+DOUBT_MESSAGES_MAX: Final = 5
+#: Room a doubts message keeps for the line that says how many were left.
+_DOUBT_MESSAGE_CHARS: Final = TEXT_MAX_CHARS - 100
+#: A longer doubt is split; each of these characters is at most two of the channel's units.
+_DOUBT_PIECE_CHARS: Final = _DOUBT_MESSAGE_CHARS // 2
 
 type Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
@@ -105,22 +111,39 @@ def _problem_places(error: ValidationError) -> list[str]:
     ]
 
 
-def _cross_problems(seed: Seed) -> list[str]:
+def _records(raw: object, name: str) -> list[tuple[int, dict[str, object]]]:
+    """Return the objects listed under ``name``, with their place, from a file that may break the schema."""
+    listed = raw.get(name) if isinstance(raw, dict) else None
+    if not isinstance(listed, list):
+        return []
+    return [(index, item) for index, item in enumerate(listed) if isinstance(item, dict)]
+
+
+def _word(record: dict[str, object], name: str) -> str | None:
+    """Return the text of ``name`` as the schema would read it, or None when it is not a usable text."""
+    value = record.get(name)
+    return (value.strip() or None) if isinstance(value, str) else None
+
+
+def _cross_problems(raw: object) -> list[str]:
+    """List the duplicates and unknown references, reading the raw file so schema errors do not hide them."""
     problems: list[str] = []
-    keys = [supplier.key for supplier in seed.suppliers]
-    key_count = Counter(keys)
-    ruc_count = Counter(supplier.ruc for supplier in seed.suppliers if supplier.ruc)
-    for index, supplier in enumerate(seed.suppliers):
-        if key_count[supplier.key] > 1:
+    suppliers = _records(raw, "suppliers")
+    key_count = Counter(_word(supplier, "key") for _, supplier in suppliers)
+    ruc_count = Counter(_word(supplier, "ruc") for _, supplier in suppliers)
+    for index, supplier in suppliers:
+        key, ruc = _word(supplier, "key"), _word(supplier, "ruc")
+        if key is not None and key_count[key] > 1:
             problems.append(f"suppliers.{index}.key: duplicate")
-        if supplier.ruc and ruc_count[supplier.ruc] > 1:
+        if ruc is not None and ruc_count[ruc] > 1:
             problems.append(f"suppliers.{index}.ruc: duplicate")
-    known = set(keys)
-    problems.extend(
-        f"products.{index}.supplier_key: unknown"
-        for index, p in enumerate(seed.products)
-        if p.supplier_key not in known
-    )
+    # Without a list of suppliers every reference would look unknown.
+    if isinstance(raw, dict) and isinstance(raw.get("suppliers", []), list):
+        problems.extend(
+            f"products.{index}.supplier_key: unknown"
+            for index, product in _records(raw, "products")
+            if (key := _word(product, "supplier_key")) is not None and key not in key_count
+        )
     return problems
 
 
@@ -142,8 +165,8 @@ def read_seed(path: Path) -> Seed:
     try:
         seed = Seed.model_validate(raw)
     except ValidationError as err:
-        raise SeedError(_problem_places(err)) from err
-    problems = _cross_problems(seed)
+        raise SeedError(_problem_places(err) + _cross_problems(raw)) from err
+    problems = _cross_problems(raw)
     if problems:
         raise SeedError(problems)
     return seed
@@ -196,17 +219,47 @@ async def seed_files(seed: Seed) -> AsyncGenerator[LoadFile, None]:
         )
 
 
-def doubts_text(seed: Seed) -> str | None:
-    """Return the seed's doubts as one message for the owner, or None when it has none."""
+def _units(text: str) -> int:
+    """Return the length the channel counts: UTF-16 units."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _appended(messages: list[str], pieces: list[str]) -> list[str]:
+    """Return ``messages`` with ``pieces`` added as lines, opening a new message when one is full."""
+    result = list(messages)
+    for piece in pieces:
+        joined = f"{result[-1]}\n{piece}"
+        if _units(joined) <= _DOUBT_MESSAGE_CHARS:
+            result[-1] = joined
+        else:
+            result.append(piece)
+    return result
+
+
+def doubts_messages(seed: Seed) -> tuple[str, ...]:
+    """Return the messages that give the owner the seed's doubts; the last says how many did not fit."""
     if not seed.doubts:
-        return None
-    lines = ["Dudas de la carga:"]
-    for number, doubt in enumerate(seed.doubts[:DOUBTS_SHOWN], start=1):
+        return ()
+    messages = ["Dudas de la carga:"]
+    for number, doubt in enumerate(seed.doubts, start=1):
         options = "; ".join(doubt.options)
-        lines.append(f"{number}. {doubt.text}" + (f" ({options})" if options else ""))
-    if len(seed.doubts) > DOUBTS_SHOWN:
-        lines.append(f"y {len(seed.doubts) - DOUBTS_SHOWN} más en el archivo")
-    return "\n".join(lines)
+        line = f"{number}. {doubt.text}" + (f" ({options})" if options else "")
+        added = _appended(messages, textwrap.wrap(line, _DOUBT_PIECE_CHARS))
+        if len(added) > DOUBT_MESSAGES_MAX:
+            messages[-1] += f"\ny {len(seed.doubts) - number + 1} más en el archivo"
+            break
+        messages = added
+    return tuple(messages)
+
+
+def _category_places(seed: Seed) -> dict[str, tuple[str, ...]]:
+    """Return each category the seed names with the places that name it, to report one without its name."""
+    places: dict[str, tuple[str, ...]] = {}
+    for index, supplier in enumerate(seed.suppliers):
+        if supplier.category:
+            place = f"suppliers.{index}.category"
+            places[supplier.category] = (*places.get(supplier.category, ()), place)
+    return places
 
 
 async def run_import(
@@ -231,12 +284,17 @@ async def run_import(
     except OSError as err:
         show(f"catalog-import: the file could not be read ({type(err).__name__})")
         return 1
-    categories = frozenset(s.category for s in seed.suppliers if s.category)
-    run = LoadRun("", dry_run, actor=cfg.owner.profile, note=doubts_text(seed), extra_categories=categories)
+    run = LoadRun(
+        "",
+        dry_run,
+        actor=cfg.owner.profile,
+        notes=doubts_messages(seed),
+        category_places=_category_places(seed),
+    )
     show(f"dudas del archivo: {len(seed.doubts)}")
     return await run_load(
         settings, cfg, catalog, run, files=lambda _s, _c, _k, _r: seed_files(seed), show=show
     )
 
 
-__all__ = ["Seed", "SeedError", "doubts_text", "read_seed", "run_import", "seed_files"]
+__all__ = ["Seed", "SeedError", "doubts_messages", "read_seed", "run_import", "seed_files"]

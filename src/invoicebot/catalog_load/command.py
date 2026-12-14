@@ -8,8 +8,8 @@ the load account's read-only token. A run prints its counts and every skipped fi
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncGenerator, Callable
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Callable, Mapping
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -62,10 +62,11 @@ class LoadRun:
     dry_run: bool
     #: Who the load records as the author of what it creates.
     actor: str = LOAD_ACTOR
-    #: Text queued to the owner after the report of a real run, such as a seed's doubts.
-    note: str | None = None
-    #: Categories the load adds before anything else, so a hidden one stops it before it writes.
-    extra_categories: frozenset[str] = frozenset()
+    #: Messages queued to the owner after the report of a real run, such as a seed's doubts.
+    notes: tuple[str, ...] = ()
+    #: Categories the load adds before anything else, so a hidden one stops it before it writes. Each
+    #: comes with the places of the file that name it: a hidden one is reported by those, never by name.
+    category_places: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 async def google_files(
@@ -140,6 +141,14 @@ def report_lines(report: LoadReport, *, dry_run: bool) -> list[str]:
     return lines
 
 
+def _refusal_lines(error: LoadError, category_places: Mapping[str, tuple[str, ...]]) -> list[str]:
+    """Return what the terminal shows for a refused load; a file's own category is named by place."""
+    places = category_places.get(error.category or "")
+    if places is None:
+        return [str(error)]
+    return [f"{place}: hidden" for place in places] + ["muéstrala otra vez en Categorías antes de cargar"]
+
+
 async def run_load(
     settings: Settings,
     cfg: Config,
@@ -164,7 +173,12 @@ async def run_load(
             lookups = sunat_lookups(await stored_settings(conn))
         port = build_port(cfg, store, pool, lookups=lookups)
         context = LoadContext(
-            catalog, load_dictionary(catalog.dictionary), run.actor, now, cfg.owner.ruc, run.extra_categories
+            catalog,
+            load_dictionary(catalog.dictionary),
+            run.actor,
+            now,
+            cfg.owner.ruc,
+            frozenset(run.category_places),
         )
         try:
             async with (
@@ -173,7 +187,8 @@ async def run_load(
             ):
                 report = await first_load(conn, port, stream, context, dry_run=run.dry_run)
         except LoadError as err:
-            show(str(err))
+            for line in _refusal_lines(err, run.category_places):
+                show(line)
             return 1
         except (AuthRequired, GoogleError, httpx.HTTPError, ValueError) as err:
             show(_UNREADABLE.format(kind=type(err).__name__))
@@ -181,14 +196,14 @@ async def run_load(
         for line in report_lines(report, dry_run=run.dry_run):
             show(line)
         if not run.dry_run:
-            await _queue_report(pool, cfg, report, run.note)
+            await _queue_report(pool, cfg, report, run.notes)
         return 0
     finally:
         await pool.close()
 
 
-async def _queue_report(pool: Pool, cfg: Config, report: LoadReport, note: str | None) -> None:
-    """Queue the load report (CA-030), then the note if any, to the owner, in a transaction of its own."""
+async def _queue_report(pool: Pool, cfg: Config, report: LoadReport, notes: tuple[str, ...]) -> None:
+    """Queue the load report (CA-030), then the notes, to the owner, in a transaction of its own."""
     owner = cfg.owner.profile
     async with pool.connection() as conn, conn.transaction():
         text, buttons = report_message(report, await stored_texts(conn))
@@ -197,5 +212,5 @@ async def _queue_report(pool: Pool, cfg: Config, report: LoadReport, note: str |
         to = Addressee(recipient_channel_for(cfg, senders)(owner), owner)
         buttons = fit_buttons(buttons)
         await queue_message(conn, to, fit(text, buttons), rule_id=REPORT_RULE_ID, buttons=buttons)
-        if note is not None:
+        for note in notes:
             await queue_message(conn, to, fit(note, ()), rule_id=REPORT_RULE_ID)
