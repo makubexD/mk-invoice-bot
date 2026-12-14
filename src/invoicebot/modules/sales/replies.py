@@ -5,6 +5,7 @@ The bot never guesses what the mail means and writes nothing back to the custome
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Final
@@ -23,7 +24,7 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drive, records, reply_files
 from invoicebot.modules.sales.audit import By, audit_change
 from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen
-from invoicebot.modules.sales.screens_card import visible_quote
+from invoicebot.modules.sales.screens_card import owing, visible_quote
 
 _SNIPPET_MAX: Final = 300
 _THREAD_URL: Final = "https://mail.google.com/mail/?authuser={account}#all/{thread}"
@@ -118,13 +119,14 @@ async def arrived(
     event_id = 0 if row is None else row[0]
     name = "" if customer is None else customer.short_name
     until = await lapsed(conn, quote, task.now().astimezone(ZoneInfo(task.timezone)).date())
-    shown = "".join("\n" + task.texts["VE-523"].format(name=file["name"]) for file in files)
+    shown = _named(task.texts, files)
     values: dict[str, object] = {"customer": name, "snippet": mail.snippet[:_SNIPPET_MAX]}
     if until is None:
         values["files"] = shown
     else:
         values["valid_until"] = f"{until:%d/%m/%Y}"
-    buttons = _choices(task, quote, event_id, until is not None)
+    paying = task.as_module("expenses") is not None and await owing(conn, quote)
+    buttons = _choices(task.texts, quote, event_id, until is not None, paying=paying)
     text_id = "VE-044" if until is None else "VE-045"
     if not trusted:
         # R-Q24: nobody is offered an acceptance on a sender not authenticated or not on the card.
@@ -142,20 +144,51 @@ async def arrived(
     await notices.send_notice(task.settings, "reply", (quote.created_by, *admins), tell)
 
 
-def _choices(task: TaskContext, quote: records.Quote, event_id: int, late: bool) -> tuple[Button, ...]:
-    """A cancelled quotation gets no buttons; a draft, nothing to accept."""
+def _choices(
+    texts: Mapping[str, str], quote: records.Quote, event_id: int, late: bool, *, paying: bool
+) -> tuple[Button, ...]:
+    """A cancelled quotation gets no buttons; a draft, nothing to accept.
+
+    ``paying`` says whether "Aceptó y pagó" could register a payment (E-D310).
+    """
     if quote.state == "cancelled":
         return ()
-    other = button("rother", task.texts["VE-146"], event_id)
+    other = button("rother", texts["VE-146"], event_id)
     if late:
-        return (button("rver", task.texts["VE-147"], event_id), other)
+        return (button("rver", texts["VE-147"], event_id), other)
     if quote.state == "draft":
         return (other,)
-    return (
-        button("rpay", task.texts["VE-144"], event_id),
-        button("racc", task.texts["VE-145"], event_id),
-        other,
+    accepted = button("racc", texts["VE-145"], event_id)
+    if not paying:
+        return (accepted, other)
+    return (button("rpay", texts["VE-144"], event_id), accepted, other)
+
+
+async def offer_without_payment(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> None:
+    """VE-044 again for an old "Aceptó y pagó" while Gastos is off: the rest still answers (E-D310)."""
+    await ctx.reply(
+        "VE-044",
+        record=quote.number,
+        buttons=_choices(ctx.texts, quote, reply.id, False, paying=False),
+        files=_named(ctx.texts, reply.attachments),
+        **await _said(ctx, quote, reply),
     )
+
+
+def _named(texts: Mapping[str, str], files: list[reply_files.File]) -> str:
+    """VE-523 per file, each on a new line."""
+    return "".join("\n" + texts["VE-523"].format(name=file["name"]) for file in files)
+
+
+async def _said(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> dict[str, str]:
+    """Who replied and what, for a notice sent again."""
+    customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
+    cursor = await ctx.conn.execute("SELECT snippet FROM sales_events WHERE id = %s", (reply.id,))
+    row = await cursor.fetchone()
+    return {
+        "customer": "" if customer is None else customer.short_name,
+        "snippet": ("" if row is None else row[0] or "")[:_SNIPPET_MAX],
+    }
 
 
 async def open_reply(
@@ -205,9 +238,6 @@ async def already(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> Non
 
 async def _send_lapsed(ctx: ModuleContext, quote: records.Quote, reply: Reply, until: date) -> None:
     """A reply that lapsed since its notice takes the VE-045 path."""
-    customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
-    cursor = await ctx.conn.execute("SELECT snippet FROM sales_events WHERE id = %s", (reply.id,))
-    row = await cursor.fetchone()
     await ctx.reply(
         "VE-045",
         record=quote.number,
@@ -215,9 +245,8 @@ async def _send_lapsed(ctx: ModuleContext, quote: records.Quote, reply: Reply, u
             button("rver", ctx.texts["VE-147"], reply.id),
             button("rother", ctx.texts["VE-146"], reply.id),
         ),
-        customer="" if customer is None else customer.short_name,
-        snippet=("" if row is None else row[0] or "")[:_SNIPPET_MAX],
         valid_until=f"{until:%d/%m/%Y}",
+        **await _said(ctx, quote, reply),
     )
 
 

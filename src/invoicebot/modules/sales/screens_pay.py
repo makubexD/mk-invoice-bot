@@ -132,6 +132,9 @@ async def _paid_reply(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg
     reply, quote = found
     if quote.state == "draft" or not await replies.still_open(ctx, quote, reply):
         return
+    if not ctx.module_on("expenses"):
+        await replies.offer_without_payment(ctx, quote, reply)
+        return
     if not await payable(ctx, quote):
         await SCREENS["open"](ctx, seams, msg, str(quote.id))
         return
