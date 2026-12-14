@@ -46,21 +46,30 @@ stays as the fallback and is not touched.
 - uvicorn's access line carries the callback's query string, so the log redaction drops it.
 - `docs/runbook.md` is now `docs/manual/`; the capture alert text (BR-D28) stays, the button title is `AD-808`.
 
-## Handoff 2026-12-14 (steps 1 and 2 done, steps 3 to 7 left)
+## Handoff 2026-12-14 (steps 1 to 4 done, steps 5 to 7 left)
 
-- Branch `erp/chat-signin-build-1214`, all pushed. No deploy (the watcher's assignment overrides the brief).
-- Ids: R-K42 (requests), R-K44 (granted scopes, cited in one test), E-D696 (table), E-D695 (`web:` token). Main ends at
-  R-K41 and E-D693: Step 7 writes these in `specs/erp/mvp0/spec.md`. AD-800 to AD-808 are unused. Migration is 0056.
-- Built: `store/google_signin.py` (`create`/`redeem`/`purge`, purged by housekeeping), `auth/google_oauth.py`
-  (`exchange_sign_in`, `SignIn`, `OAuthClient(s)`, `SignInError`/`WrongAccount`/`NoGrant`,
-  `save_refresh_token(web=True)`, `GoogleTokens.granted_scopes`), `google_scopes.erp_google_scopes`,
-  `pipeline.resume.resume_waiting(conn, provider, account)` (only when the scopes hold `DRIVE_FILE_SCOPE`).
-- Step 3: pass `web=` into every `OAuthClients(...)` (`app.py`, `cli.py`, `expenses_load.py`,
-  `catalog_load/command.py`); require the web secret only when `web_client_id` is set.
-- Step 4: redact `/google/callback?...` in `logging.py` next to `BOT_TOKEN_RE` (uvicorn's access line).
-- Step 5: the screen reaches Google through `ModuleControl`, as `admin/sunat_screen.py` does.
-- Step 6: the test file is `tests/integration/test_ops_google_watch.py`; check the alert's button press reaches the
-  admin handler and its permission check.
+- Branch `erp/chat-signin-build-1214`, main merged in, all pushed. Coordinator: pinned top priority, inline, no
+  mk-exec; own tests only plus ruff, mypy, lint-imports; PR, review (Opus) and py-security-auditor, merge on
+  pr-ready 0; no deploy, no live config; tell the owner when merged.
+- Ids: R-K42, R-K44, E-D695, E-D696 (main took E-D694). Already in `specs/erp/mvp0/spec.md`, with the texts
+  AD-800 to AD-814, which are all in the admin catalog. Migration 0056.
+- Built in step 4: `ops/google_signin.py` (`finish`, `ChatSignIn`, `Say`, `CONNECT_PREFIX`, `connect_button`),
+  `kernel/google_say.py` (`sign_in_say`), `api/google_callback.py`, `app._google_callbacks`, log redaction.
+- Step 5: AD-800 list (`{accounts}` lines of AD-810/811/812), AD-801 with the AD-809 URL link, AD-813 the Ajustes
+  row, AD-814 feature off. The button id is `ad_g_connect_<account>`. Add `login_hint` to `consent_url`. Reach
+  Google through `ModuleControl`, as `admin/sunat_screen.py` does.
+- Step 6: the test file is `tests/integration/test_ops_google_watch.py`; check the alert's button press reaches
+  the admin handler and its permission check.
+- Step 7: left are `deploy/tunnel.sh` (`FUNNEL_PATHS`) and `docs/manual/accounts.md`; the spec is written.
+
+### Other open items of this session (not part of this plan)
+
+- PR #304 (spec check of /admin, branch `erp/spec-check-admin-1214`): reviewed (Opus, final commit), labelled, CI
+  green, but main moved and it conflicts. Merge origin/main into it (no force push), wait for CI, `pr-ready 304`.
+- Brief `backlog/claimed/1214-1154-...-spec-check-mvp0.md`, after this plan, on `erp/spec-check-mvp0-1214`. Checked
+  already by agents, to verify and write up: R-K36 to R-K40 (E-D680 to E-D687) are not built; their proposed ids
+  AD-700 to AD-713 are already taken by Historial; R-K32's daily cap counts only rows still waiting, so each
+  approval frees a slot (`kernel/join_requests.py`); E-D011 does not say a malformed code becomes a join request.
 
 ## Step 1: table and store functions `[inline: schema and one-time-use logic, security relevant]`
 
