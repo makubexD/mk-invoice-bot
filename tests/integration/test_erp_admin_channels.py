@@ -209,6 +209,13 @@ class _Chats:
             cur = await conn.execute("SELECT profile_id, area, covers_profile_id FROM k_grants")
             return [(r[0], r[1], r[2]) for r in await cur.fetchall()]
 
+    async def audit_detail(self, action: str) -> object:
+        """Return the detail of the one ``k_audit`` row with ``action``."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT detail FROM k_audit WHERE action = %s", (action,))
+            [row] = await cur.fetchall()
+        return row[0]
+
     async def audit_count(self) -> int:
         """Return the number of ``k_audit`` rows."""
         async with self.pool.connection() as conn:
@@ -378,6 +385,7 @@ async def test_give_then_take_ventas(chats: _Chats) -> None:
 
     assert taken.rule_id == "AD-006"
     assert await chats.grants() == []
+    assert await chats.audit_detail("revoke") == {"before": "ventas", "via": chats.channel}
 
 
 async def test_permisos_gives_and_takes_catalogo_and_audits_it(chats: _Chats) -> None:

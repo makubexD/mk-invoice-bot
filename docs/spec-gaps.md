@@ -61,6 +61,22 @@ the part plans, which were not checked), against `src/`, `migrations/` and `test
 Fixed in the same change: typing a vendor's name on the catalog home failed (R-C4), and restoring a supplier's or
 vendor's version wrote back the legal name and address SUNAT had since filled (R-C27, E-D690).
 
+## specs/erp/admin (checked 2026-12-14)
+
+Covered: requirements `R-A1` to `R-A40`, the text ids of §4 (246, all equal to their in-code defaults) and the
+decisions of §5 (`E-D164`, `E-D166`, `E-D210` and `E-D524` only lightly), against `src/`, `migrations/` and `tests/`.
+A7 and A9 (§6, §7) are deferred by the spec.
+
+| Where | Gap |
+| ----- | --- |
+| E-D528 | With SUNAT lookups off, a flow that lists `sunat_sol` and has SOL secrets still signs in to SUNAT: `app.py` does not read the switch there. Owner: does "nothing is asked of SUNAT" cover it? |
+| R-A29, E-D520 | `scripts/check_erp_config.py` reads `erp.yaml` alone, not what /admin stored: a folder or account set in "Datos" shows as missing, and a module switched in /admin is judged on the file. |
+
+Fixed in the same change: "Por área" paged nothing, so WhatsApp refused the list with more than nine areas (R-A10);
+Historial showed a removed permission or ended cover as added, and no value for a list change (R-A40); the export
+start times took up to 23:59 while `AD-082` and R-A25 say 23:50. R-A40 now says Historial's pages fit one message, as built. Window ends may still be later, and Historial rows written before this change
+keep their old form.
+
 ## specs/erp/mvp3 (checked 2026-12-14)
 
 Covered: requirements `R-E1` to `R-E48`, the settings and tables of sections 3 and 4, the `EM-` texts of section 5 and
