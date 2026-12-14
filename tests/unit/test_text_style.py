@@ -202,6 +202,7 @@ _DATA_TITLES = frozenset(
     {
         "modules.admin.join: "
         "(one.name or one.contact or ctx.texts[join_requests.NO_CONTACT])[:TITLE_MAX_CHARS]",
+        "kernel.module_control: label",
         "kernel.screens: title",
         "kernel.summary: item.title",
         "modules.admin.handler: AREA_TITLES[area]",

@@ -1,0 +1,32 @@
+"""How one Google account's stored grant stands, for the Ajustes screen (R-K44)."""
+
+import logging
+from collections.abc import Sequence
+
+from invoicebot.auth.google_oauth import GoogleTokens
+from invoicebot.auth.msal_cache import AuthRequired
+from invoicebot.auth.providers import DRIVE_FILE_SCOPE, DRIVE_READ_SCOPE, DRIVE_SCOPE, IDENTITY_SCOPES
+from invoicebot.kernel.module_control import GoogleState
+from invoicebot.sinks.google_api import GoogleError, GoogleTransient
+
+logger = logging.getLogger(__name__)
+
+
+async def account_state(tokens: GoogleTokens, needed: Sequence[str]) -> GoogleState:
+    """Ask Google whether ``tokens``' grant works and covers the ``needed`` scopes (R-K44)."""
+    if not tokens.is_signed_in():
+        return GoogleState.SIGNED_OUT
+    try:
+        await tokens.check()
+    except AuthRequired:
+        return GoogleState.SIGNED_OUT
+    except (GoogleTransient, GoogleError) as err:
+        logger.warning("Google permission check was inconclusive (%s)", type(err).__name__)
+        return GoogleState.UNKNOWN
+    granted = tokens.granted_scopes
+    if granted is None:  # Google listed none, so there is nothing to compare
+        return GoogleState.OK
+    missing = set(needed) - set(IDENTITY_SCOPES) - granted
+    if DRIVE_SCOPE in granted:  # the whole Drive covers its narrower scopes
+        missing -= {DRIVE_FILE_SCOPE, DRIVE_READ_SCOPE}
+    return GoogleState.MISSING if missing else GoogleState.OK

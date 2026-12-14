@@ -17,7 +17,6 @@ import yaml
 from invoicebot import app as app_module
 from invoicebot.app import (
     GITHUB_APP_PRIVATE_KEY,
-    GOOGLE_CLIENT_SECRET,
     LAPTOP_ADAPTER,
     LAPTOP_AGENT_KEY,
     DailyRuns,
@@ -46,7 +45,7 @@ from invoicebot.app import (
     _validation_secrets,
     _with_erp_tasks,
 )
-from invoicebot.auth.google_oauth import GOOGLE_OAUTH_ADAPTER, google_secrets
+from invoicebot.auth.google_oauth import GOOGLE_CLIENT_SECRET, GOOGLE_OAUTH_ADAPTER, google_secrets
 from invoicebot.channels.whatsapp.client import WHATSAPP_ADAPTER, WHATSAPP_SECRETS
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, ConsoleChannel, StoreDirectory, SunatSolSite

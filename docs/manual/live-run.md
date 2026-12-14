@@ -10,22 +10,32 @@ Order: admin first, then the modules in the order of turn-on.md.
 
 ## Manual steps
 
-The other steps of the walked sections are played by `tests/integration/test_live_run_*.py`. These need a real phone,
-sign-in, Drive or third party:
+Do these by hand. Every other step is run by `tests/integration/test_live_run_*.py` on each CI run, except in "/admin:
+Módulos y Datos, SUNAT" and "Correo sin atender", which have no walk test yet (#317, #315). These need a real phone,
+sign-in, Drive, bank file or third party:
 
 - `/admin` personas, #5 and #7: open the invite link (`t.me` or `wa.me`) on the second phone.
 - `/admin` personas, #9: see the second phone's Telegram Menú change.
 - `/admin` Ajustes, #17: a notice outside the 24-hour window needs a template Meta approved.
+- Recibos, #2: send a real photo or PDF of a receipt.
+- Recibos, #8 and #10: check the real Drive and Sheets after filing and after paying, and send a real transfer proof (#10).
 - Catálogo, #19: the first load reads a real Drive folder (server command).
+- Gastos, precondition: sign in both Google accounts; run on copies of the real book and folders, with a test bot.
+- Gastos, #3: read a real bank's payment proof.
+- Estados de cuenta, #2: the folder link opens `EECC` in Drive.
+- Estados de cuenta, #3 and #4: send a real statement PDF and check the saved file.
+- Estados de cuenta, #9: check the account is back after the edit.
 - Ventas, #6 and #9: look at the real PDF, and edit the real Google file.
 - Ventas, #11 and #23: see the sent mail and the reminder draft in Gmail.
 - Ventas, #13: a real customer mailbox replies (the address must be verified by Gmail).
 - Compras, #6 and #10: looking at the real inbox, "Enviados" and Drive (the folders and files are asserted on fakes).
 - Embarques, #1: accept the quotation by replying to its real mail.
-- Embarques, #2 to #5: use your own second account as the forwarder.
+- Embarques, precondition (forwarder in #2 to #5): use your own second account as the forwarder.
 - Embarques, #8: "Enviar" mails the real loading contact.
 - Embarques, #10: issue the guide in SOL.
 - Embarques, #13: look at the real Drive, packing list Sheet and mail thread.
+- Captura, #1: send a real invoice photo on the real channel.
+- Captura, #11: check the real Drive and Sheets after delivery.
 
 ## /admin: personas, permisos, invitaciones, solicitudes
 
@@ -75,7 +85,7 @@ Roles: owner changes; other admin only looks (R-A35). Precondition: module's sec
 
 Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensajes; only the owner changes "Pagar plantillas" (AD-154, AD-156). A cover never gets `admin`. Precondition: none (admin always on); modules whose texts you want must be on.
 
-1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", plus "Cuentas" (bank on) and "Ventas", "Compras", "Gastos", "Embarques" for modules that are on, then "WhatsApp", "Historial" and "Volver".
+1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", plus "Cuentas" (bank on) and "Ventas", "Compras", "Gastos", "Embarques" for modules that are on, then "WhatsApp", "Google", "Historial" and "Volver".
 2. Admin: "Horarios". Expect AD-065 "Horarios. Toca uno para verlo o cambiarlo." with each row's current value. Pick "Hora revisión SUNAT" (turn-on [§2](turn-on.md#2-catalog-catálogo)).
 3. Admin: expect AD-066 "<ajuste> (original):\n<valor>" with "Cambiar" and "Volver". Press "Cambiar": AD-082 "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00."
 4. Edge, admin: type `25:00`. Expect a refusal saying what is expected (R-A17), nothing saved.

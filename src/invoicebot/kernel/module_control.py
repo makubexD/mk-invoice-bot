@@ -7,10 +7,12 @@ the modules are built and how the process restarts, so it implements this.
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Protocol
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import Button
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import ModuleProblem
 from invoicebot.kernel.setting_store import StoredSetting
@@ -36,6 +38,37 @@ class SunatFacts:
     starts: bool
     #: ``sunat.perunio_low_credits``: at this many credits or fewer the admin is told (R-S13).
     low_credits: int
+
+
+#: The admin's button that asks for a new link to one account; the account name follows.
+CONNECT_PREFIX = "ad_g_connect_"
+#: The label of that button.
+CONNECT_LABEL = "AD-808"
+
+
+def connect_button(account: str, label: str) -> Button:
+    """The "Conectar" button of ``account``, with ``label`` already filled in."""
+    return Button(id=f"{CONNECT_PREFIX}{account}", title=label)
+
+
+class GoogleState(Enum):
+    """Whether an account's stored Google grant works and covers what the bot needs (R-K44)."""
+
+    OK = "ok"
+    MISSING = "missing"
+    #: Never signed in, or Google refused the token.
+    SIGNED_OUT = "signed_out"
+    #: Google could not be asked just now.
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class GoogleAccount:
+    """One account of ``google.accounts`` and how its sign-in stands."""
+
+    name: str
+    mailbox: str
+    state: GoogleState
 
 
 def cannot_start(name: str, off_after: Mapping[str, ModuleProblem]) -> ModuleProblem | None:
@@ -74,6 +107,20 @@ class ModuleControl(Protocol):
 
     def accounts(self) -> Sequence[str]:
         """The Google accounts a setting may name."""
+        ...
+
+    async def google_states(self, stored: Sequence[StoredSetting]) -> Sequence[GoogleAccount] | None:
+        """How each account stands, asking Google; None when the chat sign-in is off (R-K44)."""
+        ...
+
+    async def google_link(
+        self, conn: AsyncConnection[Any], account: str, channel: str, recipient: str
+    ) -> tuple[str, str] | None:
+        """Ask for a sign-in of ``account`` and return its mailbox and one-use consent address.
+
+        The request is stored on ``conn`` for the person ``recipient``. None when the chat
+        sign-in is off or ``account`` is not configured (R-K42).
+        """
         ...
 
     def sunat_facts(self) -> SunatFacts:
