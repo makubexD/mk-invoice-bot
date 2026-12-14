@@ -600,7 +600,7 @@ refused. It is off until you turn it on.
 - **Check a receipt before you approve it:** the card warns about data typed by hand or not confirmed by SUNAT, and
   approval is not blocked.
 - **Follow them** with `/reembolsos`.
-- **What the person can do.** `/estado`, `/pendientes`, `/cancelar` and `/reprocesar`, on their own receipts only.
+- **What the person can do.** `/guia_recibos` (their how-to card), then `/estado`, `/cancelar`, `/reprocesar` and `/pendientes`, on their own receipts only. That is the order of their Menú, after `/reembolsos`.
 
 ### Quotations: the proforma template (R-Q30, P5, E-D270)
 
