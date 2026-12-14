@@ -727,6 +727,8 @@ BUTTON_FIX = "✏️ Corregir"
 #: A summary or picker button that asks one field alone (BR-E09, D215); ``{field}`` is its FIELD_DESC.
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 BUTTON_ASK = "✏️ {field}"
+#: Shorter words where the field's FIELD_DESC would be cut in a button.
+BUTTON_ASK_NAME = {"tipo": "tipo", "num_doc_adq": "cliente"}
 BUTTON_VOID = "✖️ Anular"
 #: The [Ver #{id}] button that answers like ``/estado {id}`` (D188).
 BUTTON_STATUS = "Ver #{id}"

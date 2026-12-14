@@ -219,7 +219,7 @@ async def test_admin_gets_yesterday_s_deliveries_as_the_last_line(db_pool: Pool)
 
     [owner] = await _sent(db_pool, OWNER)
     [worker] = await _sent(db_pool, WORKER)
-    assert owner["text"].endswith("\nFacturas: 2 guardadas ayer.")
+    assert owner["text"].endswith("\nFacturas guardadas ayer: 2.")
     assert "Facturas" not in worker["text"]
     assert [button["id"] for button in owner["buttons"]] == [f"{PENDING_PRESS}:gastos,admin"]
     assert [button["id"] for button in worker["buttons"]] == [f"{PENDING_PRESS}:gastos"]

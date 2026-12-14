@@ -36,7 +36,7 @@ EXPORTS = Catalog(
         "EM-018": "Aviso de carga para {contact} ({supplier}):\n{text}",
         "EM-019": "Unidad asignada:\n{unit}",
         "EM-020": "Pégame los datos de la unidad, uno por línea (Contenedor: …, Placa: …).",
-        "EM-021": "Falta: {field}.",
+        "EM-021": "Falta: {field}. Escribe el dato:",
         "EM-022": "Precintos (aduana y línea):",
         "EM-023": "¿Cuántos pallets?",
         "EM-024": "Datos de la guía\n{guide}\nEmítela en SOL y envíame el PDF.",

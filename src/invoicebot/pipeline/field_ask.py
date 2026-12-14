@@ -9,7 +9,7 @@ from invoicebot.channels.buttons import button_id
 from invoicebot.config.checks import BUTTON_TITLE_MAX
 from invoicebot.extract.fields import REQUIRED, Reading
 from invoicebot.pipeline.summary import shown_value
-from invoicebot.rules.messages_es import BUTTON_ASK, FIELD_DESC, FIELD_PICK, MESSAGES
+from invoicebot.rules.messages_es import BUTTON_ASK, BUTTON_ASK_NAME, FIELD_DESC, FIELD_PICK, MESSAGES
 
 ASKABLE_FIELDS: tuple[str, ...] = (*REQUIRED, "num_doc_adq")
 ASK_ACTION = "ask"
@@ -32,7 +32,7 @@ def field_buttons(invoice_id: int, names: Sequence[str]) -> list[Button]:
     return [
         Button(
             id=button_id(invoice_id, ASK_ACTION, ASKABLE_FIELDS.index(name), ASK_MENU),
-            title=BUTTON_ASK.format(field=FIELD_DESC[name])[:BUTTON_TITLE_MAX],
+            title=BUTTON_ASK.format(field=BUTTON_ASK_NAME.get(name, FIELD_DESC[name]))[:BUTTON_TITLE_MAX],
         )
         for name in names
         if name in ASKABLE_FIELDS

@@ -101,7 +101,8 @@ SALES = Catalog(
         "VE-063": "Es más de lo que debe {number} ({owed}).",
         "VE-064": "{customer} también debe {other} ({other_owed}). ¿Cuánto es para {number}?",
         "VE-065": (
-            "{customer}: {split}. Suma {sum} ✓. Evidencia en los {n} 2_Pagos; una fila en Gastos "
+            "{customer}: {split}. Suma {sum} ✓. Evidencia en la carpeta 2_Pagos de "
+            "cada una ({n}); una fila en Gastos "
             "con los {n} números."
         ),
         "VE-066": "La suma da {sum}, no {amount}. Escribe de nuevo cuánto es para {number}.",
@@ -280,7 +281,7 @@ SALES = Catalog(
         "VE-403": "{numbers} venció sin respuesta.",
         "VE-404": "{numbers} vencieron sin respuesta.",
         "VE-405": "Por cobrar: {items}.",
-        "VE-406": "Ayer: {sent} enviadas, {accepted} aceptadas, {paid} pagos.",
+        "VE-406": "Ayer: enviadas {sent}, aceptadas {accepted}, pagos {paid}.",
         "VE-407": "1 borrador.",
         "VE-408": "{n} borradores.",
         "VE-501": "Borrador",
