@@ -170,6 +170,7 @@ from invoicebot.store.invoices import (
     set_state,
 )
 from invoicebot.store.mail_jobs import add_mail_job, waiting_job_age_hours
+from invoicebot.store.payments import CLAIMED_TOTAL_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -648,6 +649,12 @@ async def _prepare_values(context: DeliverContext, invoice: _Invoice) -> _Values
     )
 
 
+def _filed_total(values: Mapping[str, object]) -> str | None:
+    """Return the total the claim carries, as text for the flow data, or None (R-7.12)."""
+    total = values["total"]
+    return None if total is None else str(total)
+
+
 async def _prepare(context: DeliverContext, invoice: _Invoice, sinks: _Sinks, prepared: _Values) -> _Delivery:
     """File the folder, upload the Excel and build the mail (R-7.1, R-7.2, R-7.4, R-7.6)."""
 
@@ -702,6 +709,7 @@ async def _prepare(context: DeliverContext, invoice: _Invoice, sinks: _Sinks, pr
             {
                 MAIL_TO_KEY: list(mail.to),
                 MAIL_INVOICE_KEY: [prepared.values["serie"], prepared.values["numero"]],
+                CLAIMED_TOTAL_KEY: _filed_total(prepared.values),
             },
         )
     return _Delivery(
