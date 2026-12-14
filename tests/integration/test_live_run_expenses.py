@@ -242,7 +242,7 @@ async def _mail_invoice(company: _Company, chat: CatalogChat) -> str:
 
     assert sorted(_rules(sent)) == ["GA-018", "GA-020"]
     reminder = next(m for m in sent if m.rule_id == "GA-018")
-    assert reminder.text.startswith("Gastos\nFaltan documentos en 1 gastos:")
+    assert reminder.text.startswith("Gastos\nGastos con documentos pendientes: 1\n")
     assert [b.title for b in reminder.buttons] == ["Ver pendientes"]
     question = next(m for m in sent if m.rule_id == "GA-020")
     assert "Del correo (revisa quién lo envió):\nF001-5: someone@example.com «Su factura»" in question.text
@@ -404,7 +404,7 @@ async def test_an_amount_the_proof_does_not_give_is_asked(
     category = await chat.send("S/ 50")
     done = await _pick_category(chat, category)
 
-    assert asked.texts_with("GA-004") == ["Gastos\nNo pude leer el monto en la constancia. Escríbelo."]
+    assert asked.texts_with("GA-004") == ["Gastos\nNo pude leer el monto en la constancia. Escribe el dato."]
     assert _rules(category) == ["GA-003"]
     assert _rules(done) == ["GA-008"]
     assert Decimal("50") in company.sheet.grid[_BOOK][7][3:7]

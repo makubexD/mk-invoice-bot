@@ -65,7 +65,7 @@ PURCHASES = Catalog(
         "CP-040": 'Pido a {supplier}: "{text}", en su hilo, firmado por ti.',
         "CP-041": "¿A quién pido cambios?",
         "CP-042": (
-            "{supplier} envió {reference}: {n} productos, {net}. Antes: {prev_reference}, {prev_net}."
+            "{supplier} envió {reference} (productos: {n}, {net}). Antes: {prev_reference}, {prev_net}."
         ),
         "CP-043": "Compra en versión {version} ({reference}). El costo de la venta pasa a {net}.",
         "CP-044": "Compra en versión {version} ({reference}).",
@@ -275,7 +275,7 @@ PURCHASES = Catalog(
         ),
         "CP-205": "Buenos días, adjunto el pago de {amount}.",
         "CP-206": "Hola {contact}, {text}",
-        "CP-207": "Hola {contact}, por favor cambiar el pedido: {changes} en vez de {ordered}.",
+        "CP-207": "Hola {contact}, por favor, cambien el pedido: {changes} en vez de {ordered}.",
         "CP-208": "Hola {contact}, ¿pueden cotizarnos {asked}, como lo pedimos?",
         "CP-209": "Hola {contact}, quedamos atentos a su cotización.",
         "CP-210": "Hola {contact}, quedamos atentos a la factura del pedido {number}.",
@@ -295,7 +295,7 @@ PURCHASES = Catalog(
         "CP-401": "{supplier} no respondió la solicitud de {number}.",
         "CP-402": "Debes {items}.",
         "CP-403": "Facturas pendientes: {folders}.",
-        "CP-404": "{n} solicitudes en borrador ({people}).",
+        "CP-404": "Solicitudes en borrador: {n} ({people}).",
         "CP-405": "Ayer: {sent} solicitudes enviadas, {paid} pagos a proveedores.",
         "CP-501": "Borrador",
         "CP-502": "Enviada",
