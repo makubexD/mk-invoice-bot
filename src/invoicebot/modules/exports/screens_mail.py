@@ -17,7 +17,6 @@ from invoicebot.modules.exports import (
     gate,
     mail_files,
     mail_in,
-    mail_text,
     records,
     rights,
     screens_unit,
@@ -31,7 +30,9 @@ from invoicebot.modules.exports.screens_files import fileable, show_files, take
 from invoicebot.modules.exports.screens_gate import refused, tell_confirmed
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_issue import waits
+from invoicebot.modules.exports.screens_packing import seals_taken
 from invoicebot.modules.exports.screens_place import workable
+from invoicebot.modules.exports.screens_send import offer_confirmation
 
 
 @screen("mlink")
@@ -87,6 +88,8 @@ async def _date(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     if (operation := await workable(ctx, operation_id)) is None:
         return
     await records.update_operation(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+    if (saved := await records.get_operation(ctx.conn, operation.id)) is not None:
+        await offer_confirmation(ctx, saved)
     await offer_notice(ctx, seams, operation.id)
 
 
@@ -100,7 +103,7 @@ async def _said(seams: Seams, message_id: str) -> dict[str, unit.Value]:
         return {}
     if mail is None or mail.sender not in seams.settings.current.forwarders:
         return {}
-    return mail_text.unit_facts(mail_in.news(mail))
+    return mail_in.unit_facts(mail)
 
 
 @screen("munit")
@@ -111,6 +114,8 @@ async def _unit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     if (operation := await workable(ctx, operation_id)) is None or await waits(
         ctx, operation, screens_unit.GUIDE
     ):
+        return
+    if not await seals_taken(ctx, seams, operation, read):
         return
     if not read or await screens_unit.note(ctx, operation, read) is None:
         await screens_unit.ask(ctx, operation)

@@ -11,6 +11,7 @@ from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen, step
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_issue import waits
+from invoicebot.modules.exports.screens_packing import seals_taken
 from invoicebot.modules.exports.screens_place import workable
 
 #: The kind whose attempt blocks a change of the unit's data (R-E46).
@@ -46,14 +47,17 @@ async def _driver_dni(
     return {"driver_dni": None} if other else {}
 
 
-async def _keep(ctx: ModuleContext, noted: records.Unit, read: Mapping[str, unit.Value]) -> None:
+async def _keep(
+    ctx: ModuleContext, operation: records.Operation, noted: records.Unit, read: Mapping[str, unit.Value]
+) -> None:
     """Remember what the block typed, under the RUC, plate or licence the unit now has."""
+    by = By(ctx.person, ctx.now)
     if noted.driver_licence is not None and isinstance(dni := read.get("driver_dni"), str):
-        await records.remember(ctx.conn, "driver", noted.driver_licence, dni)
+        await records.remember(ctx.conn, by, operation, "driver", noted.driver_licence, dni)
     for extra, (kind, column) in _KEPT.items():
         key = getattr(noted, column)
         if key is not None and isinstance(value := read.get(extra), str):
-            await records.remember(ctx.conn, kind, key, value)
+            await records.remember(ctx.conn, by, operation, kind, key, value)
 
 
 async def facts(ctx: ModuleContext, noted: records.Unit | None) -> dict[str, object]:
@@ -81,7 +85,7 @@ async def note(
     if changes:
         await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, changes)
     if (noted := await records.get_unit(ctx.conn, operation.id)) is not None:
-        await _keep(ctx, noted, read)
+        await _keep(ctx, operation, noted, read)
     return noted
 
 
@@ -98,7 +102,7 @@ async def _unit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
 
 
 @step("unit")
-async def _block(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, text: str) -> None:
+async def _block(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     """Save what the block holds, over what was noted, and show it (EM-019)."""
     state = ctx.focus.state if ctx.focus is not None else {}
     if (operation := await workable(ctx, str(state.get("operation", "")))) is None:
@@ -112,6 +116,8 @@ async def _block(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, text: s
         read.pop("tare_kg", None)
     if not read:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-020"])
+        return
+    if not await seals_taken(ctx, seams, operation, read):
         return
     if (noted := await note(ctx, operation, read)) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-020"])

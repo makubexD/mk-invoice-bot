@@ -19,7 +19,7 @@ from invoicebot.modules.exports.screens_card import (
     waiting_version,
 )
 from invoicebot.modules.exports.screens_home import home
-from invoicebot.modules.exports.screens_invoice import INVOICING, recheck_invoice
+from invoicebot.modules.exports.screens_invoice import INVOICING, agreed_proforma, recheck_invoice
 from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_packing import new_lines
 from invoicebot.modules.exports.screens_send import send_button
@@ -148,6 +148,7 @@ async def _adopt(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
         return
     operation, sale = found
     by = sales_api.By(ctx.person, ctx.now)
+    old_total = (await agreed_proforma(ctx, operation)).total
     if not version.isdecimal() or not await sales_api.adopt(ctx.conn, by, sale.id, int(version)):
         await card(ctx, seams, operation.id)
         return
@@ -162,9 +163,15 @@ async def _adopt(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
     values = {"version": version, "text": text}
     await ctx.reply("EM-032", record=operation.number, buttons=buttons, **values)
     # What was made for the old version is not done any more; nothing was sent, or versions were closed.
-    changes = {**documents.LIST_UNDONE, "invoice_ok_at": None, "invoice_ok_by": None}
+    # The check of a filed invoice compares the total only (E-D469): at the same one an accepted one stands.
+    accepted = (await documents.get(ctx.conn, operation.id)).invoice_ok_at is not None
+    stands = accepted and (await agreed_proforma(ctx, operation)).total == old_total
+    changes: dict[str, object] = dict(documents.LIST_UNDONE)
+    if not stands:
+        changes |= {"invoice_ok_at": None, "invoice_ok_by": None}
     await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
-    await recheck_invoice(ctx, operation)
+    if not stands:
+        await recheck_invoice(ctx, operation)
     await new_lines(ctx, seams, operation)
 
 

@@ -186,7 +186,9 @@ async def _filed(ctx: ModuleContext, _seams: Seams, operation: records.Operation
     proforma = await agreed_proforma(ctx, operation)
     result = invoice.check(upload.read, proforma.wanted())
     doc = invoice.number_read(upload.read)
-    await records.set_read(ctx.conn, upload.file.id, doc, invoice.total_read(upload.read))
+    await records.set_read(
+        ctx.conn, By(ctx.person, ctx.now), upload.file.id, doc, invoice.total_read(upload.read)
+    )
     corrects = any(f.kind == _NOTE for f in await _issued(ctx, operation))
     if corrects and "✗" not in (result.tax_id, result.currency):
         await _settle(ctx, operation)  # after a note, only the sum says whether it is right
@@ -366,7 +368,7 @@ async def _noted_credit(
 ) -> None:
     """A credit note: the invoice no longer stands until the sum says so."""
     doc, total = invoice.number_read(upload.read), invoice.total_read(upload.read)
-    await records.set_read(ctx.conn, upload.file.id, doc, total)
+    await records.set_read(ctx.conn, By(ctx.person, ctx.now), upload.file.id, doc, total)
     await _unaccept(ctx, operation)
     await _settle(ctx, operation)
 
@@ -403,7 +405,9 @@ async def _typed(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: 
         await ctx.reply("EM-066", record=operation.number, hint=hint)
         return
     unconfirmed = not rights.allowed(ctx.areas, "accept")  # a typed number changes the sum too
-    await records.set_read(ctx.conn, int(state["file"]), doc, total, unconfirmed=unconfirmed)
+    await records.set_read(
+        ctx.conn, By(ctx.person, ctx.now), int(state["file"]), doc, total, unconfirmed=unconfirmed
+    )
     await _settle(ctx, operation)
 
 
@@ -416,5 +420,5 @@ async def _typed_doc(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, te
     if checks.DOC_NUMBER.fullmatch(doc := text.upper()) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-065"])
         return
-    await records.set_read(ctx.conn, int(state["file"]), doc, None)
+    await records.set_read(ctx.conn, By(ctx.person, ctx.now), int(state["file"]), doc, None)
     await _accepted(ctx, operation, doc)

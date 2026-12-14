@@ -122,8 +122,9 @@ async def test_add_file_lists_the_operations_files_oldest_first(conn: Conn) -> N
 
 async def test_remember_keeps_the_last_value(conn: Conn) -> None:
     """R-E14: a corrected value replaces the remembered one."""
-    await records.remember(conn, "driver", "00000000", "Q00000000")
-    await records.remember(conn, "driver", "00000000", "Q11111111")
+    operation = await _operation(conn)
+    await records.remember(conn, _ANA, operation, "driver", "00000000", "Q00000000")
+    await records.remember(conn, _ANA, operation, "driver", "00000000", "Q11111111")
 
     assert await records.remembered(conn, "driver", "00000000") == "Q11111111"
     assert await records.remembered(conn, "vehicle", "00000000") is None
@@ -147,3 +148,24 @@ async def test_rights_leave_the_admins_actions_to_the_admin(
 ) -> None:
     """R-E2: ``embarques`` works on operations but confirms and cancels none."""
     assert rights.allowed(frozenset(areas), action) is expected
+
+
+async def test_what_a_document_states_is_audited(conn: Conn) -> None:
+    """R-E1: the number and total read from a file write an audit row."""
+    operation = await _operation(conn)
+    added = await records.add_file(conn, _ANA, operation, records.NewFile("invoice", "f1", "f.pdf"))
+
+    await records.set_read(conn, _ANA, added.id, "F001-1", Decimal("10.50"))
+    await records.set_read(conn, _ANA, added.id, None, None)  # nothing to keep
+
+    assert await _audited(conn, operation.number) == ["confirm", "file", "file read"]
+
+
+async def test_a_remembered_value_is_audited_when_it_changes(conn: Conn) -> None:
+    """R-E1: a new or other remembered value writes an audit row; the same one again does not."""
+    operation = await _operation(conn)
+
+    for value in ("Q00000000", "Q00000000", "Q11111111"):
+        await records.remember(conn, _ANA, operation, "driver", "00000000", value)
+
+    assert await _audited(conn, operation.number) == ["confirm", "remember", "remember"]

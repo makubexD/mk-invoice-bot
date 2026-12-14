@@ -22,7 +22,8 @@ from integration.exports_chat import (
 )
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from invoicebot.kernel import store
-from invoicebot.modules.exports import records
+from invoicebot.modules.exports import documents, records
+from invoicebot.modules.exports.audit import By
 from invoicebot.modules.sales import api as sales_api
 from invoicebot.modules.sales import records as sales_records
 from invoicebot.store.db import Pool
@@ -252,3 +253,42 @@ async def test_a_version_on_its_way_is_neither_adopted_nor_discarded(
     _one(replies, "EM-039")
     sale = await _sale(db_pool, quote_id)
     assert (sale.agreed_version, sale.current_version) == (1, 2)
+
+
+async def _invoiced(pool: Pool, operation_id: int, quote_id: int, *, accepted: bool) -> None:
+    """An invoice filed for version 1's total, accepted by its check or not."""
+    async with pool.connection() as conn, conn.transaction():
+        lines = await sales_api.sale_lines(conn, quote_id, 1)
+        total = sum(
+            (sales_api.line_amount(line.quantity, line.price or Decimal(0)) for line in lines), Decimal(0)
+        )
+        operation = await records.get_operation(conn, operation_id)
+        assert operation is not None
+        by = By("ana", await store.db_now(conn))
+        new = records.NewFile("invoice", "inv", "f.pdf", doc="F001-1", total=total)
+        await records.add_file(conn, by, operation, new)
+        if accepted:
+            facts: dict[str, object] = {"invoice_ok_at": by.at, "invoice_ok_by": by.actor}
+            await documents.save(conn, by, operation, facts)
+
+
+@pytest.mark.parametrize(
+    ("accepted", "other_total", "stands"),
+    [(True, False, True), (True, True, False), (False, False, False)],
+    ids=["same total", "other total", "had failed"],
+)
+async def test_an_adopted_version_keeps_an_accepted_invoice_only_at_the_same_total(
+    db_pool: Pool, tmp_path: Path, accepted: bool, other_total: bool, stands: bool
+) -> None:
+    """R-E20, E-D469: the check after a new version compares the total only."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _invoiced(db_pool, operation_id, quote_id, accepted=accepted)
+    await _draft(db_pool, quote_id, *([_line("Agua Ejemplo", 7, 999)] if other_total else []))
+
+    replies = await chat.press(f"emb_adopt_{operation_id}_2")
+
+    async with db_pool.connection() as conn:
+        noted = await documents.get(conn, operation_id)
+    assert (noted.invoice_ok_at is not None) is stands
+    assert any(reply.rule_id == "EM-052" for reply in replies) is other_total
