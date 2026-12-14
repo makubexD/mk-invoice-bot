@@ -1019,7 +1019,7 @@ async def test_press_after_the_link_row_is_deleted_answers_decided(
 async def test_press_from_a_non_admin_changes_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D226, BR-S06: only an admin's press counts; another sender's press answers nothing."""
+    """D226, BR-S06: only the owner's press counts; another sender's press answers nothing."""
     async with db_pool.connection() as conn:
         assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
         await _insert_gap(conn)
@@ -1538,3 +1538,20 @@ async def test_press_reject_rejects_a_worked_entry_so_the_fetch_finds_no_portal(
 
     assert state == learned_portals.REJECTED
     assert await PoolLearnedPortals(db_pool).portal_for(str(ISSUER_RUC)) is None
+
+
+async def test_press_by_an_admin_who_is_not_the_owner_changes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-10.2: a second admin's [Aprobar] leaves the link proposed and answers nothing."""
+    async with db_pool.connection() as conn:
+        await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+
+        await handle_press(conn, _press("segundo", approved=True), _setup())
+
+        link = await taught_links.get(conn, ISSUER_RUC)
+        rows = await _outbox(conn, "segundo")
+
+    assert link is not None
+    assert link.state == "proposed"
+    assert rows == []

@@ -277,20 +277,25 @@ async def newest_rule(conn: AsyncConnection[Any], invoice_id: int, rule_ids: Col
     return str(row[0])
 
 
-async def newest_invoice_id(conn: AsyncConnection[Any], recipient: str, rule_id: str) -> int | None:
-    """Return the invoice of the newest row to ``recipient`` with ``rule_id``, or None. Does not commit."""
+async def newest_of(
+    conn: AsyncConnection[Any], recipient: str, rule_ids: Collection[str]
+) -> tuple[str, int | None] | None:
+    """Return ``(rule_id, invoice_id)`` of the newest row to ``recipient`` among ``rule_ids``, or None.
+
+    Does not commit.
+    """
     cur = await conn.execute(
         """
-        SELECT invoice_id
+        SELECT payload_json->>'rule_id', invoice_id
         FROM outbox
-        WHERE "to" = %s AND payload_json->>'rule_id' = %s
+        WHERE "to" = %s AND payload_json->>'rule_id' = ANY(%s)
         ORDER BY id DESC
         LIMIT 1
         """,
-        (recipient, rule_id),
+        (recipient, list(rule_ids)),
     )
     row = await cur.fetchone()
-    return None if row is None or row[0] is None else int(row[0])
+    return None if row is None else (str(row[0]), None if row[1] is None else int(row[1]))
 
 
 async def newest_id(

@@ -41,6 +41,7 @@ from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_REPROCESS, STAT
 from invoicebot.pipeline.route import NATURAL_KEY_FIELDS, RULE_DUPLICATE, natural_key
 from invoicebot.pipeline.steps import DOWNLOAD_STEP, EXTRACT_STEP, FETCH_KEY_STEP
 from invoicebot.pipeline.summary import issuer_desc
+from invoicebot.pipeline.teach import RULE_DONT_KNOW, RULE_SENDER_REJECTED
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import Job, enqueue, is_superseded
 from invoicebot.queue.worker import Handler
@@ -79,7 +80,7 @@ from invoicebot.store.invoices import (
     save_reading,
     set_state,
 )
-from invoicebot.store.messages import link_message_to_invoice
+from invoicebot.store.messages import link_message_to_invoice, list_open_invoices
 from invoicebot.sunat.key_text import KeyText
 from invoicebot.sunat.port import (
     DocFile,
@@ -116,6 +117,8 @@ _KEY_ACTIONS: Final = frozenset({KEY_ACTION_FIX, KEY_ACTION_PDF, KEY_ACTION_RETR
 SECONDS_PER_MINUTE: Final = 60
 #: BR-S09: the sender's PDF was taken and is being read.
 RULE_PDF_TAKEN: Final = "BR-S09"
+#: The rules whose text asks the sender for a PDF; only BR-F13 names a key invoice (R-S12).
+_PDF_ASKS: Final = (RULE_DOCS_NEEDED, RULE_DONT_KNOW, RULE_SENDER_REJECTED)
 #: The attachment kind of the PDF a sender sends in place of the fetch.
 _PDF_ATTACHMENT: Final = "pdf"
 #: BR-K06: the sender is asked for the corrected key.
@@ -722,14 +725,15 @@ async def take_key_upload(conn: AsyncConnection[Any], msg: InboundMessage, invoi
 async def asked_key_pdf(conn: AsyncConnection[Any], profile_id: str) -> int | None:
     """Return the key invoice whose PDF the bot asked the sender for last, if it still waits (R-S12).
 
-    It takes an unquoted upload when several invoices are open. A newer BR-F13 about another
-    invoice ends the claim.
+    It takes an unquoted upload when several invoices are open. A newer message that asks for a
+    PDF about anything else ends the claim.
     """
-    invoice_id = await outbox.newest_invoice_id(conn, profile_id, RULE_DOCS_NEEDED)
-    if invoice_id is None:
+    asked = await outbox.newest_of(conn, profile_id, _PDF_ASKS)
+    if asked is None or asked[0] != RULE_DOCS_NEEDED or asked[1] is None:
         return None
-    head = await load_invoice_head(conn, invoice_id)
-    if head is None or not await _waits_for_file(conn, invoice_id, head.state):
+    invoice_id = asked[1]
+    open_ids = {open_id for open_id, _, _ in await list_open_invoices(conn, profile_id)}
+    if invoice_id not in open_ids or await awaiting_key(conn, invoice_id) is None:
         return None
     return invoice_id
 

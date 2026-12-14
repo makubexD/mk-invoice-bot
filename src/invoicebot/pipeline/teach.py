@@ -3,7 +3,7 @@
 :func:`teach` validates the sender's link with the request guard, stores it as
 ``proposed`` and asks the owner to approve or reject it. An approved link is
 never replaced, an invalid one repeats BR-F02, and a newer, different link
-replaces the one that waits and asks the admins again, while the same link again
+replaces the one that waits and asks the owner again, while the same link again
 only thanks the sender. :func:`handle_press` applies the owner's [Aprobar] or
 [Rechazar] decision and puts an approved link on the gap's issue (D118); a press
 on a replaced proposal answers BR-S06_stale (D192).
@@ -28,7 +28,6 @@ from invoicebot.pipeline.failed import RULE_DEAD
 from invoicebot.pipeline.outgoing import (
     RULE_STALE_BUTTON,
     Addressee,
-    queue_admin_alert,
     queue_message,
 )
 from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_REPROCESS
@@ -96,7 +95,7 @@ _PRESS_PATTERN = (
 
 @dataclass(frozen=True)
 class TeachSetup:
-    """What teaching a link needs from the runtime: admin profiles, the resolver and the ops repo.
+    """What teaching a link needs from the runtime: the profiles, the owner, the resolver and the ops repo.
 
     ``github_repo`` is the issue tracker an approved link is commented onto; None means
     GitHub is disabled, so the link only reaches a pending ``create_issue`` row.
@@ -145,13 +144,24 @@ async def teach(
     await queue_message(conn, ctx.sender, MESSAGES[RULE_TEACH], rule_id=RULE_TEACH)
     if proposed is not None:
         await _start_probe(conn, ruc_emisor, proposed)
-        await queue_admin_alert(
+        await _ask_owner(
             conn,
-            {key: value for key, value in ctx.profiles.items() if key == ctx.owner_profile},
-            RULE_TEACH,
+            ctx,
             _owner_text(ctx, razon_social, ruc_emisor, url),
-            buttons=_decision_buttons(ruc_emisor, proposed),
+            _decision_buttons(ruc_emisor, proposed),
         )
+
+
+async def _ask_owner(
+    conn: AsyncConnection[Any], ctx: TeachContext, text: str, buttons: tuple[Button, Button]
+) -> None:
+    """Queue the decision question to the owner alone, admin flag or not (R-10.2)."""
+    owner = ctx.profiles.get(ctx.owner_profile)
+    if owner is None or owner.preferred_channel is None:
+        logger.warning("portal link question skipped: the owner has no preferred_channel")
+        return
+    addressee = Addressee(owner.preferred_channel, ctx.owner_profile)
+    await queue_message(conn, addressee, text, rule_id=RULE_TEACH, buttons=buttons)
 
 
 async def _start_probe(conn: AsyncConnection[Any], ruc_emisor: int, version: int) -> None:

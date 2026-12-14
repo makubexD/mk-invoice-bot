@@ -985,11 +985,13 @@ async def test_the_pdf_button_asks_for_the_pdf_and_keeps_the_state(
         assert await _state(conn, invoice_id) == "MANUAL_REQUIRED"
 
 
-async def _owner_sends_a_pdf(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+async def _owner_sends_a_pdf(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], external_id: str = "owner-pdf"
+) -> None:
     """Run intake for a PDF from the key's sender."""
     msg = InboundMessage(
         channel="whatsapp",
-        external_id="owner-pdf",
+        external_id=external_id,
         profile_id=PROFILE,
         sender_role="owner",
         attachments=[Attachment(kind="pdf", media_ref="ref-owner", mime="application/pdf", size=10)],
@@ -1006,7 +1008,8 @@ async def _owner_sends_a_pdf(pool: AsyncConnectionPool[AsyncConnection[Any]]) ->
 
 
 @pytest.mark.parametrize(
-    ("after_press", "taken"), [("nothing", True), ("another_ask", False), ("cancelled", False)]
+    ("after_press", "taken"),
+    [("nothing", True), ("another_ask", False), ("dont_know", False), ("cancelled", False)],
 )
 async def test_an_unquoted_pdf_after_the_pdf_button_goes_to_that_invoice(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, after_press: str, taken: bool
@@ -1021,6 +1024,9 @@ async def test_an_unquoted_pdf_after_the_pdf_button_goes_to_that_invoice(
         if after_press == "another_ask":
             addressee = Addressee("whatsapp", PROFILE)
             await queue_message(conn, addressee, "PDF", invoice_id=others[0], rule_id="BR-F13")
+        if after_press == "dont_know":
+            addressee = Addressee("whatsapp", PROFILE)
+            await queue_message(conn, addressee, "PDF", invoice_id=others[0], rule_id="BR-F02_dont_know")
         if after_press == "cancelled":
             await conn.execute("UPDATE invoices SET state = %s WHERE id = %s", (CANCELLED, invoice_id))
 
@@ -1028,10 +1034,25 @@ async def test_an_unquoted_pdf_after_the_pdf_button_goes_to_that_invoice(
 
     async with db_pool.connection() as conn:
         assert (await _replies(conn))[-1][0] == ("BR-S09" if taken else "BR-D14")
-        assert (
-            await _state(conn, invoice_id)
-            == {"nothing": "RECEIVED", "another_ask": "MANUAL_REQUIRED", "cancelled": CANCELLED}[after_press]
-        )
+        states = {"nothing": "RECEIVED", "cancelled": CANCELLED}
+        assert await _state(conn, invoice_id) == states.get(after_press, "MANUAL_REQUIRED")
+
+
+async def test_a_second_unquoted_pdf_is_not_given_to_the_invoice_that_took_one(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12: once the pressed invoice has its PDF, the next one asks which invoice (BR-D14)."""
+    invoice_id = await _park(db_pool, tmp_path, SunatNotDownloadable("guia"))
+    async with db_pool.connection() as conn:
+        others = [await create_invoice(conn, PROFILE, "whatsapp") for _ in range(2)]
+        await conn.execute("UPDATE invoices SET state = 'MANUAL_REQUIRED' WHERE id = ANY(%s)", (others,))
+    await _inbound(db_pool, "p1", button=f"k{invoice_id}:pdf")
+
+    await _owner_sends_a_pdf(db_pool, "first-pdf")
+    await _owner_sends_a_pdf(db_pool, "second-pdf")
+
+    async with db_pool.connection() as conn:
+        assert [rule for rule, _ in await _replies(conn)][-2:] == ["BR-S09", "BR-D14"]
 
 
 async def _retrying(pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path) -> tuple[int, Job]:
