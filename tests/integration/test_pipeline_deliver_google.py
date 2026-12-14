@@ -781,7 +781,7 @@ async def test_done_message_names_the_amounts_the_xml_changed(
 
     async with db_pool.connection() as conn:
         outbox = await _outbox(conn, profile_id)
-    assert outbox[0][0].endswith("\n⚠️ Usé los montos del XML: total 51.61 (antes 15.61).")
+    assert outbox[0][0].endswith("\n⚠️ Usé los montos del XML: total 51.61 (leí 15.61).")
 
 
 async def test_invoice_outside_delivering_is_untouched(

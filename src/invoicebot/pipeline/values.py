@@ -10,8 +10,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date
 
-from invoicebot.extract.fields import AMOUNT_FIELDS, Reading
-from invoicebot.rules.messages_es import FIELD_DESC, TIPO_DESC, XML_AMOUNT_DIFF, XML_AMOUNTS_LINE
+from invoicebot.extract.fields import Reading
+from invoicebot.rules.messages_es import (
+    FIELD_DESC,
+    TIPO_DESC,
+    XML_AMOUNT_DIFF,
+    XML_AMOUNT_MISSING,
+    XML_AMOUNTS_LINE,
+)
+
+#: The amounts :func:`invoice_values` files, taken from the XML when there is one.
+_FILED_AMOUNTS = ("total", "base", "igv", "service_charge")
 
 #: The SUNAT ``estadoCp`` codes and the words the templates show for them (R-4.2).
 ESTADO_SUNAT_DESC: Mapping[int, str] = {
@@ -53,20 +62,21 @@ def invoice_values(
 
 
 def xml_amounts_line(reading: Reading, xml_reading: Reading | None) -> str:
-    """Return the line naming each amount the XML files differently from what was read (R-2.7).
+    """Return the line naming each filed amount the XML changes from what was read (R-2.7).
 
     It starts with a newline, to follow a completion message, and is "" when no amount
-    differs. An amount only one of the two holds is not a difference.
+    changes. An amount the XML lacks is filed empty, so losing one that was read and is
+    not zero counts; one only the XML holds does not.
     """
     if xml_reading is None:
         return ""
-    diffs = [
-        XML_AMOUNT_DIFF.format(name=desc, xml=xml_reading.amount(name), read=reading.amount(name))
-        for name, desc in FIELD_DESC.items()
-        if name in AMOUNT_FIELDS
-        and None not in (reading.amount(name), xml_reading.amount(name))
-        and reading.amount(name) != xml_reading.amount(name)
-    ]
+    diffs = []
+    for name in _FILED_AMOUNTS:
+        read, filed = reading.amount(name), xml_reading.amount(name)
+        if read is None or read == filed or (filed is None and not read):
+            continue
+        template = XML_AMOUNT_MISSING if filed is None else XML_AMOUNT_DIFF
+        diffs.append(template.format(name=FIELD_DESC[name], xml=filed, read=read))
     return "\n" + XML_AMOUNTS_LINE.format(diffs=", ".join(diffs)) if diffs else ""
 
 

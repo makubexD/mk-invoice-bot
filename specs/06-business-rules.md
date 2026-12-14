@@ -172,7 +172,7 @@ BR-F14's and BR-F15's other texts (D192): `Reviso la dirección impresa en el ti
 | BR-D28 | The daily Google token check (R-6.7) found an account's token refused (`invalid_grant`, revoked or expired), and the admins were not told since the last good check                                                                                                     | The admins get one message (once per break; a good check re-arms it); the account's "Datos" line says it needs re-authorizing (R-A38)                                                                                                                                                                                                                                                     | `🔑 Google ya no acepta la cuenta {account}: la autorización se revocó o venció. Reautorízala en el servidor, siguiendo docs/manual/accounts.md, sección 1.`                                                                           |
 
 - BR-D14's `{invoices}` is one `#{id} {serie}-{numero}` item per stuck invoice, newest first, joined by `, `; at most 10 items, then `, …` when there are more (D140).
-- R-2.7: BR-D10, BR-D13 and BR-D16 to BR-D18 end with `⚠️ Usé los montos del XML: {diffs}.` when an amount read differs from the XML's, which is the one filed. Each difference is `{name} {xml} (antes {read})`, joined by `, `.
+- R-2.7: BR-D07, BR-D10, BR-D13 and BR-D16 to BR-D18 end with `⚠️ Usé los montos del XML: {diffs}.` when an amount read differs from the XML's, which is the one filed. Each difference is `{name} {xml} (leí {read})`, or `sin {name} (leí {read})` when the XML has none, joined by `, `. Only the filed amounts count: total, base, IGV and service charge.
 
 ### Payments (P)
 
