@@ -723,6 +723,25 @@ async def test_daily_digest_logs_how_many_alerts_it_queued_and_no_subject(
     assert "2010000000" not in str([record.__dict__ for record in caplog.records])
 
 
+@pytest.mark.parametrize("padron_name", [None, "ACME S.A.C."])
+async def test_the_issue_carries_only_the_padron_business_name(
+    padron_name: str | None, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-11.12: the sighting's read name never reaches GitHub; only the padrón's does."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM padron WHERE ruc = %s", (ISSUER_RUC_INT,))
+        if padron_name is not None:
+            await conn.execute(
+                "INSERT INTO padron (ruc, razon_social, estado, condicion) VALUES (%s, %s, %s, %s)",
+                (ISSUER_RUC_INT, padron_name, "ACTIVO", "HABIDO"),
+            )
+        await raise_gap(conn, _teach_context(False), _portal_sighting())
+        payload = await _create_issue_payload(conn)
+        await conn.execute("DELETE FROM padron WHERE ruc = %s", (ISSUER_RUC_INT,))
+
+    assert payload["fields"]["razon_social"] == padron_name
+
+
 async def test_writes_today_counts_a_close_as_two_writes(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

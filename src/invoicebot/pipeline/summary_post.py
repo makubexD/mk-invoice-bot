@@ -28,6 +28,8 @@ from invoicebot.store.invoices import load_flow, load_invoice_head, load_reading
 
 #: The flow-data key that holds the saved inputs and the ``posted`` mark (D206).
 SUMMARY_KEY = "summary"
+#: The inputs kept aside while the sender is asked about the comprobante (BR-V02, BR-V06).
+HELD_KEY = "summary_held"
 
 
 def moving_line(buttons: Sequence[Button]) -> str:
@@ -44,9 +46,23 @@ async def save_summary_inputs(
     )
 
 
-async def discard_summary_inputs(conn: AsyncConnection[Any], invoice_id: int) -> None:
-    """Drop saved inputs a new validation made stale, so no summary carries them; does not commit (D206)."""
-    await merge_flow_data(conn, invoice_id, {SUMMARY_KEY: None})
+async def hold_summary_inputs(
+    conn: AsyncConnection[Any], invoice_id: int, *, rule_id: str, extra_lines: Sequence[str]
+) -> None:
+    """Keep the inputs aside until the sender accepts the comprobante; does not commit (BR-V02, BR-V06).
+
+    No saved inputs remain meanwhile, so nothing posts a summary, not even a fetch still
+    running from before an edit, and no earlier validation's line survives (D206).
+    """
+    held = {"rule_id": rule_id, "extra_lines": list(extra_lines)}
+    await merge_flow_data(conn, invoice_id, {SUMMARY_KEY: None, HELD_KEY: held})
+
+
+async def release_summary_inputs(conn: AsyncConnection[Any], invoice_id: int) -> None:
+    """Save the held inputs once the sender accepted the comprobante; does not commit (BR-V02)."""
+    held = (await load_flow_data(conn, invoice_id)).get(HELD_KEY)
+    if isinstance(held, dict):
+        await save_summary_inputs(conn, invoice_id, rule_id=held["rule_id"], extra_lines=held["extra_lines"])
 
 
 async def post_summary(

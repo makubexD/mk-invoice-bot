@@ -27,7 +27,7 @@ from invoicebot.net.taught_url import without_session
 from invoicebot.pipeline.outgoing import queue_admin_alert
 from invoicebot.queue import outbox
 from invoicebot.rules.messages_es import GAP_DIGEST_LINE, KIND_DESC, MESSAGES
-from invoicebot.store import portal_probes, taught_links
+from invoicebot.store import padron, portal_probes, taught_links
 from invoicebot.store.db import Pool
 from invoicebot.store.gaps import (
     GapRow,
@@ -273,6 +273,7 @@ async def _queue_issue(
     fields = sighting.fields
     if fields.hint_url is None and gap.hint_url is not None:
         fields = replace(fields, hint_url=gap.hint_url)
+    fields = replace(fields, razon_social=await _padron_name(conn, fields.ruc_emisor))
     probe = await _done_probe(conn, sighting)
     held = sighting.kind == "PORTAL_MISSING" and ctx.gaps_cfg.teach_via_chat and probe is None
     repo = ctx.gaps_cfg.github.repo
@@ -305,6 +306,12 @@ async def _queue_issue(
                     "report": probe.report,
                 },
             )
+
+
+async def _padron_name(conn: AsyncConnection[Any], ruc_emisor: int | None) -> str | None:
+    """Return the padrón's business name, the only one an issue may carry (R-11.12)."""
+    row = None if ruc_emisor is None else await padron.lookup(conn, str(ruc_emisor))
+    return None if row is None else row.razon_social
 
 
 async def _done_probe(conn: AsyncConnection[Any], sighting: GapSighting) -> portal_probes.PortalProbe | None:

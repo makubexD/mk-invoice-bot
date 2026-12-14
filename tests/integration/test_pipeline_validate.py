@@ -13,12 +13,14 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, ValidezApi
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.questions import INVALID_OK_ACTION
-from invoicebot.pipeline.summary_post import SUMMARY_KEY, save_summary_inputs
+from invoicebot.pipeline.summary_post import SUMMARY_KEY, post_summary, save_summary_inputs
 from invoicebot.pipeline.validate import VALIDATE_STEP, make_validate_handler
 from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import MESSAGES
@@ -583,3 +585,34 @@ async def test_br_v02_ask_discards_inputs_an_earlier_validation_saved(
 
     async with db_pool.connection() as conn:
         assert (await load_flow_data(conn, invoice_id))[SUMMARY_KEY] is None
+
+
+async def test_yes_on_an_annulled_comprobante_still_gets_its_summary(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-V02: after [Sí] the summary is posted, with BR-V03's line and without the question."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    invoice_id = await _validating_invoice(db_pool, profile_id, _reading(await _today(db_pool)))
+    await _run(db_pool, cfg, invoice_id, secrets=_secrets(), transport=_sunat_handler(2, estado_ruc="10"))
+    async with db_pool.connection() as conn, conn.transaction():
+        assert not await post_summary(conn, cfg, invoice_id)
+    press = InboundMessage(
+        channel="whatsapp",
+        external_id=uuid4().hex,
+        profile_id=profile_id,
+        sender_role="owner",
+        button_id=button_id(invoice_id, INVALID_OK_ACTION),
+        received_at=datetime.now(UTC),
+    )
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, press, max_queued_per_sender=5, media_max_bytes=1_000_000, timezone="America/Lima"
+        )
+    async with db_pool.connection() as conn, conn.transaction():
+        assert await post_summary(conn, cfg, invoice_id)
+        text = (await _outbox(conn, profile_id))[-1][0]
+
+    assert "El emisor figura BAJA DEFINITIVA/HABIDO en SUNAT." in text
+    assert "ANULADO" not in text

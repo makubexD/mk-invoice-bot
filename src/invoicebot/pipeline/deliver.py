@@ -100,6 +100,7 @@ from invoicebot.pipeline.pending_auth import (
 from invoicebot.pipeline.questions import DOCS_ACTION, retry_button
 from invoicebot.pipeline.review import (
     DIGEST_KEY,
+    REVIEW_ASKED_KEY,
     REVIEWED_KEY,
     RULE_REVIEW,
     mail_digest,
@@ -388,7 +389,8 @@ async def _deliver(
     review (D194).
     """
     delivery = await _prepare(context, invoice, sinks, prepared)
-    held = _held(sinks.mailer, invoice.reading, context.cfg.extraction, invoice.today)
+    asked = invoice.flow_data.get(REVIEW_ASKED_KEY) is True
+    held = _held(sinks.mailer, invoice.reading, context.cfg.extraction, invoice.today, asked=asked)
     reviewed = held is not None
     if held is not None and not _was_reviewed(invoice.flow_data, delivery.mail):
         await _review(context, delivery, prepared, held)
@@ -401,18 +403,19 @@ async def _deliver(
         await remove_review_files(context.data_dir, delivery.invoice_id)
     if reviewed:
         async with context.pool.connection() as conn, conn.transaction():
-            await merge_flow_data(conn, delivery.invoice_id, {REVIEWED_KEY: False})
+            await merge_flow_data(conn, delivery.invoice_id, {REVIEWED_KEY: False, REVIEW_ASKED_KEY: False})
     return delivery, mode_name
 
 
 def _held(
-    mailer: MailerSink, reading: Reading, extraction: Extraction, today: date
+    mailer: MailerSink, reading: Reading, extraction: Extraction, today: date, *, asked: bool
 ) -> tuple[tuple[str, str | None], ...] | None:
     """Return the doubtful fields of a mail held for review with their shown values, or None (D203, D215).
 
     ``review`` always holds, with no names; ``auto`` never does. ``if_doubtful`` holds
     when the summary's review set (D203) is not empty or a required field is missing,
-    and names those fields, each with the value the summary shows for it (D215).
+    and names those fields, each with the value the summary shows for it (D215). ``asked``
+    (a ``/revisar`` run) holds an ``if_doubtful`` mail even with no field to name.
     """
     if mailer.send == "auto":
         return None
@@ -420,7 +423,8 @@ def _held(
         return ()
     names = review_fields(reading, extraction, today)
     names += tuple(name for name in reading.missing_required() if name not in names)
-    return tuple((name, shown_value(reading, name)) for name in names) or None
+    held = tuple((name, shown_value(reading, name)) for name in names)
+    return held if held or asked else None
 
 
 def _was_reviewed(flow_data: Mapping[str, Any], mail: OutgoingMail) -> bool:
