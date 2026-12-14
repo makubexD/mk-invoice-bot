@@ -97,11 +97,18 @@ def test_doubts_become_one_numbered_message(tmp_path: Path) -> None:
     seed = read_seed(
         _write(
             tmp_path,
-            {"doubts": [{"text": "¿Es el mismo aceite?", "options": ["sí", "no"]}, {"text": "Otra"}]},
+            {
+                "doubts": [
+                    {"text": "¿Es el mismo aceite?", "options": ["sí", "no"]},
+                    {"text": "Otra:\nen dos líneas"},
+                ]
+            },
         )
     )
 
-    assert doubts_messages(seed) == ("Dudas de la carga:\n1. ¿Es el mismo aceite? (sí; no)\n2. Otra",)
+    assert doubts_messages(seed) == (
+        "Dudas de la carga:\n1. ¿Es el mismo aceite? (sí; no)\n2. Otra:\nen dos líneas",
+    )
     assert doubts_messages(read_seed(_write(tmp_path, {}))) == ()
 
 

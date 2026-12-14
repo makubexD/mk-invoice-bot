@@ -244,7 +244,9 @@ def doubts_messages(seed: Seed) -> tuple[str, ...]:
     for number, doubt in enumerate(seed.doubts, start=1):
         options = "; ".join(doubt.options)
         line = f"{number}. {doubt.text}" + (f" ({options})" if options else "")
-        added = _appended(messages, textwrap.wrap(line, _DOUBT_PIECE_CHARS))
+        added = _appended(
+            messages, textwrap.wrap(line, _DOUBT_PIECE_CHARS, expand_tabs=False, replace_whitespace=False)
+        )
         if len(added) > DOUBT_MESSAGES_MAX:
             messages[-1] += f"\ny {len(seed.doubts) - number + 1} más en el archivo"
             break

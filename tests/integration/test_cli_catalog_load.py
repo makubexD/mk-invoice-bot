@@ -251,7 +251,9 @@ async def test_import_sends_every_doubt_and_names_a_hidden_category_by_place(
     path = tmp_path / "seed.json"
     supplier = {"key": "s1", "name": "Proveedor Demo", "kind": "goods", "category": "Categoria Demo"}
     doubts = [{"text": f"Duda {number} " + "x" * 400} for number in range(1, 26)]
-    path.write_text(json.dumps({"version": 1, "suppliers": [supplier], "doubts": doubts}), encoding="utf-8")
+    other = {**supplier, "key": "s2", "name": "Proveedor Dos", "category": "categoria demo"}
+    seed = {"version": 1, "suppliers": [supplier, other], "doubts": doubts}
+    path.write_text(json.dumps(seed), encoding="utf-8")
     shown: list[str] = []
     args = ["catalog-import", "--file", str(path)]
 
@@ -267,5 +269,5 @@ async def test_import_sends_every_doubt_and_names_a_hidden_category_by_place(
 
     shown.clear()
     assert await asyncio.to_thread(main, args, settings=settings, show=shown.append) == 1
-    assert "suppliers.0.category: hidden" in shown
-    assert not any("Categoria Demo" in line for line in shown)
+    assert {"suppliers.0.category: hidden", "suppliers.1.category: hidden"} <= set(shown)
+    assert not any("categoria demo" in line.casefold() for line in shown)
