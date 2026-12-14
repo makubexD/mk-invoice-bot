@@ -42,6 +42,41 @@ No product gap beyond the spec's own "Known gaps".
 Fixed in the same change: "Ignorar remitente" left on the list a mail whose filing never ended, including the mail the admin ignored from
 (R-I9, E-D649). A test now checks R-I4 for arrival and ignoring (keeping and ignoring a mail sends, drafts and changes nothing).
 
+## specs/erp/mvp2a (checked 2026-12-14)
+
+Covered: requirements `R-C1` to `R-C24` and `R-C27` to `R-C29`, the tables of section 3, the decisions of section 5 and
+the 165 `CA-` texts of section 4 (all equal to the code's, compared by script; the code holds further `CA-` texts from
+the part plans, which were not checked), against `src/`, `migrations/` and `tests/`, by reading the code. `R-C9` to
+`R-C12`, `R-C22` and part of the decisions were only sampled.
+
+| Id     | Gap                                                                                                                                                                                                                                                                                                                                      |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-C29  | Not built: no `mail_senders` setting, no match on suppliers' `quote_email`, mail is not closed by default and there is no "remitente no conocido" count. The load reads what `mail_query` returns that passes DMARC or DKIM (`catalog_load/mailbox.py`), so only a `from:` query limits senders. E-D692 still waits for the owner's yes. |
+| E-D692 | The same id names another decision in `specs/erp/mvp2b/spec.md`. One needs a new id.                                                                                                                                                                                                                                                     |
+| R-C23  | A bug left open: a Drive or Gmail listing error ends the whole load; what was already saved stays and no report is queued (`catalog_load/command.py`). Left because the bulk now comes from `catalog-import` and the loader is kept as it is (E-D691).                                                                                   |
+| R-C6   | A RUC that belongs to a vendor answers CA-006 and then shows the home: the catalog has no vendor card, the home search leaves vendors out, and nothing turns a vendor into a supplier. Owner call.                                                                                                                                       |
+| R-C7   | Search results show no "⚠ {condición}"; the lists and cards do.                                                                                                                                                                                                                                                                          |
+| R-C28  | Only 15 of the seed's doubts are sent, and a long message is cut further (`seed.py`); a hidden category's name is printed to the terminal; duplicate and reference errors show only after the schema errors are fixed.                                                                                                                   |
+
+Fixed in the same change: typing a vendor's name on the catalog home failed (R-C4), and restoring a supplier's or
+vendor's version wrote back the legal name and address SUNAT had since filled (R-C27, E-D690).
+
+## specs/erp/admin (checked 2026-12-14)
+
+Covered: requirements `R-A1` to `R-A40`, the text ids of §4 (246, all equal to their in-code defaults) and the
+decisions of §5 (`E-D164`, `E-D166`, `E-D210` and `E-D524` only lightly), against `src/`, `migrations/` and `tests/`.
+A7 and A9 (§6, §7) are deferred by the spec.
+
+| Where         | Gap                                                                                                                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E-D528        | With SUNAT lookups off, a flow that lists `sunat_sol` and has SOL secrets still signs in to SUNAT: `app.py` does not read the switch there. Owner: does "nothing is asked of SUNAT" cover it? |
+| R-A29, E-D520 | `scripts/check_erp_config.py` reads `erp.yaml` alone, not what /admin stored: a folder or account set in "Datos" shows as missing, and a module switched in /admin is judged on the file.     |
+
+Fixed in the same change: "Por área" paged nothing, so WhatsApp refused the list with more than nine areas (R-A10);
+Historial showed a removed permission or ended cover as added, and no value for a list change (R-A40); the export
+start times took up to 23:59 while `AD-082` and R-A25 say 23:50. R-A40 now says Historial's pages fit one message, as built. Window ends may still be later, and Historial rows written before this change
+keep their old form.
+
 ## specs/erp/mvp3 (checked 2026-12-14)
 
 Covered: requirements `R-E1` to `R-E48`, the settings and tables of sections 3 and 4, the `EM-` texts of section 5 and
@@ -120,3 +155,18 @@ tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug foun
 
 Fixed in the same change: tests that cited `R-K9` (reserved), and two store tests that cited `R-K2`, for other behavior
 now cite `R-K12`, `R-K6` and spec section 3.
+
+## specs/erp/mvp4a (checked 2026-12-14)
+
+Covered: requirements `R-G1` to `R-G34` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
+by reading the code; decisions only where a finding touched them. `R-G35` to `R-G40` were not checked.
+
+| Where         | Gap                                                                                                                                                                                                                                                                           |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller.                                                                                                                                                            |
+| R-G5, E-D046  | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)?                                                                                                                |
+| R-A27, E-D037 | A bank account off in `erp.yaml` and turned on with "Activar" gets no statement password, also after a restart: `erp_seams.with_bank` builds the unlocker once, from the file. Owner: read every account's password (changes E-D037), or rebuild it from the stored settings? |
+| R-G33         | The spec accepts any single calendar month; `bank/intake.py` also refuses a month that has not ended, with BA-007, whose text does not say so.                                                                                                                                |
+
+Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
+an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).

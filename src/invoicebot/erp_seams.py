@@ -62,6 +62,10 @@ class LateSeams:
         self.media.fill(media)
         self._tokens = tokens
 
+    def source(self, account: str) -> TokenSource | None:
+        """The real source of ``account``, None before :meth:`fill` or for an unknown one."""
+        return self._tokens.get(account)
+
     async def token(self, account: str) -> str:
         """Return ``account``'s access token.
 

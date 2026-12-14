@@ -46,13 +46,37 @@ The bot asks for this with BR-D01: a revoked or expired token parks the invoice 
 4. Shortcut: this recipe does not resume live invoices parked in `PENDING_AUTH`, because the host cannot reach the
    live database. Check with `/estado`, and resend any that are still waiting.
 
+### Connect Google from the chat (R-K42)
+
+`/admin` → Ajustes → Google lists each account as connected, missing a permission, or expired. "Conectar <cuenta>"
+sends a link that works once, for 10 minutes; open it, sign in with the account's own mailbox and accept every
+permission. The daily check's alert has the same button. The bot then resumes the parked invoices.
+
+Set it up once:
+
+1. In Google Cloud Console, create a second OAuth client of type **Web application** with the redirect address
+   `https://<host>.<tailnet>.ts.net/google/callback`.
+2. Publish the consent screen ("In production"). In "Testing", Google ends every refresh token after 7 days.
+3. Put the client's secret in the age store as `google_web_client_secret` (section 5).
+4. In the live `config.yaml`, set `google.web_client_id` and `google.signin_redirect_url`, both or neither.
+5. The redirect needs a fixed address, so the bot must be on Tailscale Funnel: `deploy/tunnel.sh up funnel`. A
+   Cloudflare quick tunnel changes its address at each start and cannot be used. Switching changes the bot's public
+   address, so check the webhooks afterwards ([channels](channels.md)).
+6. Restart the bot. Without step 4 the screen says the sign-in is not set up.
+
+The chat link does not ask for the catalog first load's read permissions: for an account that needs them, use the
+server recipe with `--catalog-load`.
+
+A token made this way works only with the Web client. After a rollback to a release without the chat sign-in, run
+`auth-google` for each account connected from the chat. The server recipe above still works and uses the Desktop client.
+
 ### The daily Google token check (R-6.7, BR-D28)
 
 Once a day, at the digest time, the bot refreshes the token of every Google account in the config. It calls only
 Google's token endpoint: no Drive or Gmail request, nothing billed.
 
 - **A refusal** (`invalid_grant`, revoked or expired) sends the admins one chat message with
-  the account; follow the **Google** recipe above (an account consented with `--catalog-load` must be re-authorized with it, or its read scopes are dropped; steps for the catalog and bank accounts are in their own sections). It does not repeat while the account stays broken;
+  the account, and a "Conectar" button when the chat sign-in is set up; press it, or follow the **Google** recipe above (an account consented with `--catalog-load` must be re-authorized with it, or its read scopes are dropped; steps for the catalog and bank accounts are in their own sections). It does not repeat while the account stays broken;
   after you re-authorize, the next daily check that succeeds clears the mark (up to a day later) and arms the message
   again. There is no command to run the check sooner.
 - **An account with no token file** was never signed in: it is not checked and nothing is said.

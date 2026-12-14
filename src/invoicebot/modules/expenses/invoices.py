@@ -248,12 +248,28 @@ def next_page(env: ExpensesEnv, expense_id: int, offset: int, *, person: str) ->
 
 async def decline(conn: Conn, expense: Expense, *, person: str, now: datetime) -> None:
     """Record that none of the offered invoices is the expense's; their numbers are not offered again."""
-    await audit_change(conn, now, person, _DECLINED, expense.number, {})
+    await conn.execute(_LOCK_SQL, (expense.id,))  # a filing under way finishes first
+    cur = await conn.execute(
+        "SELECT detail->>'doc' FROM k_audit WHERE module = 'expenses' AND action = %s AND subject = %s",
+        (_OFFERED, f"expense:{expense.number}"),
+    )
+    docs = sorted({row[0] for row in await cur.fetchall()})  # the numbers a person was shown
+    await audit_change(conn, now, person, _DECLINED, expense.number, {"docs": docs})
 
 
 async def _certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
-    """Whether nobody needs to look: not mailed, paid in full, and no other expense waiting (E-D093)."""
+    """Whether nobody needs to look: not mailed, paid in full, no other expense waiting, not declined.
+
+    E-D093, E-D088: what a person said is not the expense's invoice is never filed without them.
+    """
     if candidate.mailed or candidate.total is None or candidate.currency is None:
+        return False
+    declined = await conn.execute(
+        "SELECT 1 FROM k_audit a JOIN expenses_expenses e ON a.subject = 'expense:' || e.number "
+        "WHERE e.id = %s AND a.module = 'expenses' AND a.action = %s AND a.detail->'docs' ? %s",
+        (expense_id, _DECLINED, candidate.doc),
+    )
+    if await declined.fetchone() is not None:
         return False
     if await changes.paid(conn, expense_id) != {candidate.currency: candidate.total}:
         return False

@@ -77,6 +77,38 @@ async def test_restoring_a_version_puts_the_fields_back_and_is_itself_a_version(
     assert audit == [({"version": original.id},)]
 
 
+async def test_a_restore_leaves_what_sunat_said_about_a_supplier(db_pool: Pool) -> None:
+    """R-C27, E-D690: a supplier's name and address come from SUNAT, so a restore keeps today's."""
+    async with db_pool.connection() as conn:
+        supplier = await _supplier(conn)
+        sunat = {"legal_name": "ESTE S.A.C.", "address": "AV. UNO 1", "verification": "verified"}
+        await parties.update_party(conn, supplier, sunat, actor="bot", now=T2)
+        [_, unverified] = await history.latest(conn, "supplier", supplier)
+
+        await restore.restore_version(conn, unverified, actor=ACTOR, now=T3, with_bank=True)
+
+        party = await parties.get_party(conn, supplier)
+
+    assert party is not None
+    assert (party.legal_name, party.address, party.verification) == ("ESTE S.A.C.", "AV. UNO 1", "verified")
+
+
+async def test_a_restore_puts_back_what_was_typed_about_a_customer(db_pool: Pool) -> None:
+    """R-C27: a customer's legal name and address are typed, so a restore writes them."""
+    async with db_pool.connection() as conn:
+        new = parties.NewCustomer("Cliente Ejemplo", "Chile", None, "Calle Uno 1", "USD")
+        customer = (await parties.add_customer(conn, new, actor=ACTOR, now=T1)).id
+        await parties.update_party(conn, customer, {"address": "Calle Dos 2"}, actor=ACTOR, now=T2)
+        [_, original] = await history.latest(conn, "customer", customer)
+
+        await restore.restore_version(conn, original, actor=ACTOR, now=T3, with_bank=True)
+
+        party = await parties.get_party(conn, customer)
+
+    assert party is not None
+    assert party.address == "Calle Uno 1"
+
+
 async def test_a_removed_contact_and_a_hidden_supplier_come_back(db_pool: Pool) -> None:
     """R-C27: removal is hiding, so a restore shows the contact and the supplier again."""
     async with db_pool.connection() as conn:

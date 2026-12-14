@@ -25,7 +25,7 @@ from invoicebot.kernel.text_check import (
 from invoicebot.kernel.text_store import StoredText, delete_text, lock_texts, save_text, stored_texts
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.admin import history, texts_es
-from invoicebot.modules.admin.limits import TITLE_MAX_CHARS
+from invoicebot.modules.admin.limits import LIST_ROWS, TITLE_MAX_CHARS
 from invoicebot.modules.admin.message_search import search
 from invoicebot.modules.admin.origin import origin
 from invoicebot.modules.admin.settings_step import MARK, is_open, marked
@@ -106,7 +106,11 @@ async def press(ctx: ModuleContext, button: str) -> None:
         await _show_list(ctx, {"list": "area", "prefix": button.removeprefix(_AREA)})
     elif button == _MORE and ctx.focus is not None and "list" in ctx.focus.state:
         state = ctx.focus.state
-        await _show_list(ctx, {**state, "page": state.get("page", 0) + 1})
+        page = state.get("page", 0) + 1
+        if state["list"] == "areas":
+            await _show_areas(ctx, page)
+        else:
+            await _show_list(ctx, {**state, "page": page})
     else:
         await home(ctx)
 
@@ -127,10 +131,19 @@ async def typed(ctx: ModuleContext, text: str) -> None:
     await _show_list(ctx, {"list": "search", "query": query})
 
 
-async def _show_areas(ctx: ModuleContext) -> None:
-    """List the catalogs of the enabled modules by area name (AD-045)."""
-    await ctx.set_focus(_VIEW_STEP, {})
+async def _show_areas(ctx: ModuleContext, page: int = 0) -> None:
+    """List the catalogs of the enabled modules by area name (AD-045).
+
+    Catalogs that do not fit one list with "Volver" are shown in pages, as the texts are (R-A10).
+    """
     rows = [Button(id=f"{_AREA}{c.prefix}", title=c.title) for c in ctx.texts.catalogs]
+    state: dict[str, object] = {}
+    if len(rows) + 1 > LIST_ROWS:
+        page = page if page * _PAGE_ROWS < len(rows) else 0
+        state = {"list": "areas", "page": page}
+        more = [_button(ctx, _MORE, "AD-109")] if len(rows) > (page + 1) * _PAGE_ROWS else []
+        rows = [*rows[page * _PAGE_ROWS : (page + 1) * _PAGE_ROWS], *more]
+    await ctx.set_focus(_VIEW_STEP, state)
     await ctx.reply("AD-045", buttons=(*rows, _back(ctx)))
 
 

@@ -92,11 +92,12 @@ def _short(value: Any) -> str:  # JSON
 
 def _change(detail: dict[str, Any]) -> str:
     """The old and the new value of a row: ``before → after``, ``—`` for a side the row does not have."""
-    new_keys = [key for key in ("after", "on", "area", "areas", "covered", "field") if key in detail]
-    if "before" not in detail and not new_keys:
+    new_keys = [key for key in ("after", "added", "on", "area", "areas", "covered", "field") if key in detail]
+    old = detail.get("before", detail.get("removed"))
+    if "before" not in detail and "removed" not in detail and not new_keys:
         return ""
     after = detail[new_keys[0]] if new_keys else None
-    return f"{_short(detail.get('before'))} → {_short(after)}"
+    return f"{_short(old)} → {_short(after)}"
 
 
 def line(ctx: ModuleContext, row: tuple[Any, ...], names: dict[str, str]) -> str:

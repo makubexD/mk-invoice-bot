@@ -3,15 +3,27 @@
 from __future__ import annotations
 
 import re
+from datetime import time
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.config import LATEST_TIME, ErpConfig
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.modules.catalog import api as catalog_api
 
 _TimeOfDay = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+
+
+def _not_late(value: str) -> str:
+    """``value``, unless it is later than a task can be looked for (admin spec R-A25)."""
+    if time.fromisoformat(value) > LATEST_TIME:
+        raise ValueError(f"a start time is at most {LATEST_TIME:%H:%M}")
+    return value
+
+
+#: A time something starts at: up to 23:50, as ``AD-082`` says; a window's end may be later.
+_StartTime = Annotated[_TimeOfDay, AfterValidator(_not_late)]
 _Word = Annotated[str, Field(min_length=1, max_length=60)]
 #: The longest list of forwarder addresses, as typed in /admin.
 FORWARDERS_MAX_CHARS = 300
@@ -45,15 +57,15 @@ class ExportsSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    load_hour: _TimeOfDay = "19:00"
+    load_hour: _StartTime = "19:00"
     guide_gross_kg: int = Field(24000, ge=1, le=100000)
-    guide_from: _TimeOfDay = "07:00"
+    guide_from: _StartTime = "07:00"
     guide_until: _TimeOfDay = "23:00"
     payment_terms: _Word = "Contado"
     incoterm: _Word = "FOB"
     loading_port: _Word = "CALLAO"
-    documents_at: _TimeOfDay = "18:00"
-    bl_from: _TimeOfDay = "08:00"
+    documents_at: _StartTime = "18:00"
+    bl_from: _StartTime = "08:00"
     bl_until: _TimeOfDay = "20:00"
     collected_visible_to: CollectedVisibleTo = "admin"
     #: The forwarder's addresses, comma separated: one text in /admin, a list or text in the host file.
