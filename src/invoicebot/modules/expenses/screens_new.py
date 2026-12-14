@@ -93,9 +93,14 @@ async def _find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
 
 
 async def _offer_new(ctx: ModuleContext, draft: Draft) -> None:
+    await _ask_ruc(ctx, draft, "GA-006", text=draft["payee"])
+
+
+async def _ask_ruc(ctx: ModuleContext, draft: Draft, rule: str, **values: str | None) -> None:
+    """Wait for a RUC, saying ``rule``, with "Sin RUC" to go on without one."""
     await ctx.set_focus(_RUC_STEP, draft)
     without = choice("sinruc", "si", draft["ask"], ctx.texts[PIECES["no_ruc"]])
-    await ctx.reply("GA-006", buttons=(without,), text=draft["payee"])
+    await ctx.reply(rule, buttons=(without,), **values)
 
 
 async def _reoffer_new(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
@@ -164,14 +169,20 @@ async def _typed_name(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, te
 
 
 async def _add_vendor(ctx: ModuleContext, seams: Seams, draft: Draft, request: catalog.VendorRequest) -> None:
-    """Take the vendor the catalog adds or already has; a refused RUC asks again (E-D046)."""
+    """Take the vendor the catalog adds or already has; a refused RUC says why and asks again (R-G5)."""
     result = await catalog.create_vendor(
         ctx.conn, ctx.areas, seams.sunat, request, actor=ctx.person, now=ctx.now
     )
     if isinstance(result, catalog.VendorCreated | catalog.VendorExisting):
         await _take_party(ctx, seams, draft, result.party.id, result.party.short_name)
         return
-    await _offer_new(ctx, {key: value for key, value in draft.items() if key != "ruc"})
+    draft = {key: value for key, value in draft.items() if key != "ruc"}
+    if isinstance(result, catalog.VendorNotFound):
+        await _ask_ruc(ctx, draft, "GA-049", ruc=request.ruc)
+        return
+    reason = ctx.texts[PIECES[f"ruc_{result.reason.kind}"]]
+    why = reason.format(length=result.reason.length, needed=catalog.RUC_LENGTH)
+    await _ask_ruc(ctx, draft, "GA-048", reason=why)
 
 
 async def _take_party(ctx: ModuleContext, seams: Seams, draft: Draft, party_id: int, short_name: str) -> None:

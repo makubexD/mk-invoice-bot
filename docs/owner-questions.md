@@ -23,7 +23,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 11    | Ventas          | Prices in a new version of a lapsed quotation    | Old prices, you check      |
 | 12    | Ventas, Compras | Names and sentences in mails and notices         | Follow the spec            |
 | 13    | Embarques       | Who gets the reminders; DNI in the history       | Decided: all, remove       |
-| 14    | Gastos          | Say why a RUC was refused                        | Yes                        |
+| 14    | Gastos          | Say why a RUC was refused                        | Decided: yes               |
 | 15    | Catálogo        | Five small card and category fixes               | Do them                    |
 | 16    | Catálogo        | Allowed senders for the mail load                | Leave unbuilt              |
 | **C** |                 | **Later or on hold**                             |                            |
@@ -231,7 +231,7 @@ Bot:  SUNAT no tiene el RUC 20XXXXXXXXX. Revísalo y envíamelo de nuevo.
 ```
 
 - **Options:** yes / no. **Recommended:** yes, you can tell a typing mistake from a fault.
-- **Blocks:** this fix. **Source:** spec-gaps row R-G5, E-D046.
+- **Decided 2026-12-14** (coordinator; the owner may overrule): yes, built as GA-048 and GA-049.
 
 ### 15. Catálogo: five small fixes
 
