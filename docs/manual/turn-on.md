@@ -37,18 +37,18 @@ The switch itself is no longer one of them: the host can run `invoicebot module 
 module from the server"), which stores the same switch as the chat, audited as `module_switched` with `via: cli`. What
 remains is data the bot cannot invent. This is a summary, not the list: each module's own section below has every item.
 
-| Module | Waits for the owner | Why the bot cannot do it |
-| ------ | ------------------- | ------------------------ |
-| SUNAT lookups | nothing | a setting; `sunat.port: mk_sunat` and a restart |
-| `catalog` | the Google account and the Drive folder of the first load, and the senders whose mail may be read, set as `from:` terms in `mail_query` | the load reads real files and mail; until R-C29's sender list is built, that query is what limits whose prices are believed |
-| `bank` | the statements folder, the accounts' last four digits and each PDF password (a `bank_…` secret) | a password is a secret only the bank's customer holds |
-| `expenses` | the invoices folder, the book and its tab, the accountants' copy, both Google sign-ins | consent to a Google account is given by its owner, in a browser |
-| `receipts` | who may send receipts | a permission, given in "Permisos" |
-| `sales` | the proforma Google Sheet and the Drive folder | the letterhead and bank details are the company's own |
-| `results` | nothing | |
-| `exports` | the letterhead lines, the seller block and the three images | company identity, not guessable (a neutral placeholder shows until then) |
-| `purchases` | each supplier's quotation e-mail in the catalog | an address the supplier gave |
-| `inbox` | nothing | |
+| Module        | Waits for the owner                                                                                                                     | Why the bot cannot do it                                                                                                    |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| SUNAT lookups | nothing                                                                                                                                 | a setting; `sunat.port: mk_sunat` and a restart                                                                             |
+| `catalog`     | the Google account and the Drive folder of the first load, and the senders whose mail may be read, set as `from:` terms in `mail_query` | the load reads real files and mail; until R-C29's sender list is built, that query is what limits whose prices are believed |
+| `bank`        | the statements folder, the accounts' last four digits and each PDF password (a `bank_…` secret)                                         | a password is a secret only the bank's customer holds                                                                       |
+| `expenses`    | the invoices folder, the book and its tab, the accountants' copy, both Google sign-ins                                                  | consent to a Google account is given by its owner, in a browser                                                             |
+| `receipts`    | who may send receipts                                                                                                                   | a permission, given in "Permisos"                                                                                           |
+| `sales`       | the proforma Google Sheet and the Drive folder                                                                                          | the letterhead and bank details are the company's own                                                                       |
+| `results`     | nothing                                                                                                                                 |                                                                                                                             |
+| `exports`     | the letterhead lines, the seller block and the three images                                                                             | company identity, not guessable (a neutral placeholder shows until then)                                                    |
+| `purchases`   | each supplier's quotation e-mail in the catalog                                                                                         | an address the supplier gave                                                                                                |
+| `inbox`       | nothing                                                                                                                                 |                                                                                                                             |
 
 The discovery data of the earlier Drive and Gmail inspection (a catalog draft, a seed file, senders, mailbox choices)
 lives outside this repository; this repository has no copy to use as defaults, and real RUCs, addresses and files stay
@@ -72,8 +72,9 @@ settings above.
 
 A wrong or missing value turns off **that module alone**. Only a bad `enabled` list, an unknown top-level key, a bad
 `focus_timeout_minutes` or `join_requests` value, or an unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with
-`uv run python scripts/check_erp_config.py <erp.yaml>` (**[server]**; it reads the file and, if there is one, the `config.yaml` beside it (its Google accounts), not what was chosen in the
-chat).
+`uv run python scripts/check_erp_config.py <erp.yaml>` (**[server]**; it reads the file and, if there is one, the `config.yaml` beside it (its Google accounts). What was chosen in the
+chat counts only where `DATABASE_URL` is set, as in the container: `podman exec "$APP" python scripts/check_erp_config.py
+/app/runtime-config/erp.yaml`; without it the check says so).
 
 What is chosen in "Módulos" or "Ajustes" wins over `erp.yaml`.
 
