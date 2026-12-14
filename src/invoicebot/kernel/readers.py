@@ -43,6 +43,9 @@ _AREAS_BY_BUTTON: Final = {
 }
 #: Cover and address notices go to people without ``admin``; AD-006 answers taking away one's own.
 _ANYONE: Final = frozenset({"AD-006", "AD-026", "AD-027", "AD-029", "AD-033", "AD-034"})
+#: The outcome of a claim the person sent (approved, rejected, repaid): theirs while they are still with the
+#: bot, whatever area they hold now (receipts spec, E-D503).
+_OWN_OUTCOMES: Final = frozenset({"RC-019", "RC-020", "RC-023", "RC-025"})
 #: Module texts that Ajustes answers a refused value with, to someone who may hold only ``admin``.
 ADMIN_ANSWERS: Final = frozenset(
     {"CA-370", "CP-532", "EM-036", "EM-541", "GA-540", "GA-541", "GA-542", "GA-544", "GA-548"}
@@ -56,6 +59,8 @@ class Reader:
 
     role: SenderRole
     areas: frozenset[str]
+    #: False once the person was removed from the bot (R-K19).
+    active: bool
     areas_by_prefix: Mapping[str, str]
     areas_by_button: Mapping[str, str]
     #: The texts a module names for a guest area, by text id (R-E5).
@@ -67,6 +72,8 @@ class Reader:
             return may_still_read(button_ids, self.role, self.areas)
         if rule_id in _ANYONE or self.guest_texts.get(rule_id) in self.areas:
             return True
+        if rule_id in _OWN_OUTCOMES and not button_ids:  # a button would open the area again
+            return self.active
         if rule_id in ADMIN_ANSWERS:
             return "admin" in self.areas or self._holds(rule_id, self.areas_by_prefix)
         if rule_id == texts_es.PENDING_LIST:
@@ -84,7 +91,8 @@ async def reader(
 
     ``modules`` are the enabled ones, so a module with no line above is checked too. Does not commit.
     """
-    if await store.person_left(conn, profile_id):
+    active = not await store.person_left(conn, profile_id)
+    if not active:
         areas: frozenset[str] = frozenset()
     else:
         granted = await store.granted_areas(conn, profile_id, await store.db_now(conn))
@@ -94,6 +102,7 @@ async def reader(
     return Reader(
         role,
         areas,
+        active,
         {**_AREAS_BY_PREFIX, **{m.catalog.prefix: m.area for m in business}},
         {**_AREAS_BY_BUTTON, **{m.button_prefix: m.area for m in business}},
         {text_id: m.guest.area for m in modules if m.guest for text_id in m.guest.text_ids},

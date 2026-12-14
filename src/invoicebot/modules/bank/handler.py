@@ -48,7 +48,7 @@ class BankHandler:
         # E-D670: a last month only in Drive has no totals; its PDF is still taken, so the step stays open.
         unrecorded = await coverage.unrecorded(ctx.conn, settings, last)
         status = status_message(ctx.texts, gaps, last, settings, unrecorded)
-        if unrecorded:
+        if gaps or unrecorded:
             await ctx.set_focus(ids.WAITING, {})
         else:
             await intake.close_own_focus(ctx)

@@ -24,9 +24,8 @@ Covered: all 16 requirements `R-S1` to `R-S16`, the 12 texts of section 5 (`BR-K
 `E-D061`, `E-D075`, `E-D077`, `E-D110`, `E-D111` and `E-D660`, against `src/`, `migrations/` and `tests/`. The spec
 has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs/manual/sunat.md`) are in place.
 
-| Id     | Gap                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E-D660 | "A typed correction included, answers BR-K07 and changes nothing": a corrected key typed as a whole key does (`pipeline/intake.py`). A correction typed as an edit (`serie=E002` on a waiting key invoice, `pipeline/edits.py` `_edit_key`) never checks for downloads: it rewrites the key, queues `fetch_key` and ends with BR-K05 "downloads off". Needs an owner call: does an edit count as a typed correction? |
+No gap open. A field edit on a waiting key invoice now counts as a typed correction and answers BR-K07 without
+downloads (E-D660).
 
 Fixed in the same change: `fetch_key`'s warning for a paid PDF delivered despite an error now names a block's kind
 (R-S2), and a test proves that a corrected key typed without downloads answers BR-K07 and leaves the invoice as it
@@ -42,3 +41,62 @@ No product gap beyond the spec's own "Known gaps".
 
 Fixed in the same change: "Ignorar remitente" left on the list a mail whose filing never ended, including the mail the admin ignored from
 (R-I9, E-D649). A test now checks R-I4 for arrival and ignoring (keeping and ignoring a mail sends, drafts and changes nothing).
+
+## specs/erp/mvp3 (checked 2026-12-14)
+
+Covered: requirements `R-E1` to `R-E48`, the settings and tables of sections 3 and 4, the `EM-` texts of section 5 and
+decisions `E-D400` to `E-D610`, against `src/invoicebot/modules/exports/`, `migrations/` and `tests/`, by reading the
+code. E6d's real issuer is not built (it waits for an issuing `mk-sunat-api`), so it is not listed below.
+
+| Id             | Gap                                                                                                                                                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-E9           | Saved files are named `<number>_<kind>`; the `_<document>` part is never added (`kernel/sale_folder.py`): the number is read only after the save. Needs a rename after reading, or the spec drops it.                |
+| R-E10          | "Archivos" lists only the newest 6 files (`screens_files.py`, marked `shortcut:`); older ones cannot be reached from the chat.                                                                                       |
+| R-E16          | A digits-only or short seal is never `✗` (`checks.py`, marked `shortcut:`): a guide with a wrong numeric seal reads `?` and the step closes.                                                                         |
+| R-E26, R-E28   | EM-059 and EM-054 go to the owner only (`reminders.py`), not to every configured admin as R-E4 asks for the confirmation. Owner call.                                                                                |
+| R-E32          | EM-147 ("Ya lo envié" on EM-207, EM-202 and EM-032) is in neither the catalog nor the code; other mails use EM-137, EM-143 or EM-170. Add the button, or drop the id from the spec.                                  |
+| R-E34          | Attachments past the fifth of one mail are dropped with no notice (`mail_files.py`).                                                                                                                                 |
+| R-E41, R-E45   | An attempt marked unclear (duplicate) and then given up with "La haré en SOL" ends with EM-094 but keeps blocking "Emitir" for that kind for good, with no EM-555. It errs on the safe side; the spec should say so. |
+| EM-160, EM-076 | EM-160 "Confirmar y unir" is not used (EM-071's buttons are quotation numbers); EM-076 carries a `{link}` line the spec table lacks (R-E35 asks for the link). Spec drift only.                                      |
+| E-D610         | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                                               |
+| R-E1           | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them.                   |
+| R-E28, §3      | No test runs the BL reminder outside `exports.bl_from`..`bl_until`, and no chat test sets a non-default `load_hour`, `guide_gross_kg`, `incoterm`, `loading_port`, `documents_at` or `payment_terms`.                |
+
+Fixed in the same change: new seals undo the BL approval and remake the list from every path (E-D470); a new version
+keeps an accepted invoice only when its total is the same (E-D469); unit facts are read from an HTML table (R-E34); a
+loading date confirmed from a mail offers the confirmation (R-E32); what a document states and what is remembered are
+audited (R-E1); an issue that R-E41 no longer offers is not sent (R-E43).
+
+## specs/erp/receipts (checked 2026-12-14)
+
+Covered: the requirements `R-U1` to `R-U20` (`R-U5` withdrawn), the decisions `E-D240` to `E-D242` and `E-D490` to
+`E-D503`, `K-018`, `K-019` and the `RC-` texts (compared character for character), against
+`src/invoicebot/modules/receipts/`, `wiring/receipts.py`, the kernel's receipt paths, `migrations/versions/0036` and
+`0050` and the receipts tests. No product gap beyond the spec's own "Known limits".
+`E-D499` holds because a claim records no document date; no test pins it.
+
+Fixed after the check (`E-D503`): a sender who lost `recibos` after sending a claim was never told the outcome, because
+the outbox dropped every `RC-` text for them. The four outcome texts now reach anyone still with the bot.
+
+## specs/erp/mvp2b (checked 2026-12-14)
+
+Covered: the requirements `R-Q1` to `R-Q79`, the decisions `E-D130` to `E-D694` of section 6, the scope, settings and data
+sections, and the 532 texts of section 5 (compared character for character with the catalogs: all equal), against
+`src/`, `migrations/` and `tests/`.
+
+| Id     | Gap                                                                                                                                                                                                                                                                                                          |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| R-Q15  | The spec asks for SUNAT's USD selling rate for a day. `sunat/mk_adapter.py` `exchange_rate` always raises `SunatUnavailable` (marked `shortcut:`, the library reads none yet), so no price is suggested in production, a USD supplier price gives no cost, and CP-038 marks no "la menor" across currencies. |
+| R-Q37  | "Nueva versión" of a lapsed quotation "with today's prices": `modules/sales/versions.py` copies the old version's prices, costs, margins and rate; VE-050 asks to check them. Needs an owner call.                                                                                                           |
+| R-Q31  | A line added by hand in the file is matched only against the version's earlier line texts (`modules/sales/proforma.py`), not the catalog, so a known product typed there has no product and no cost until settled through "Editar".                                                                          |
+| R-Q23  | "Es este" writes the folder and file but no Gmail draft (`screens_new.py` calls `drive.write_file`); the draft appears with the next write, and "Enviar" makes one anyway (E-D358 ties it to the first write).                                                                                               |
+| R-Q4   | `merma` goes to "the admin"; `kernel/notices.py` skips the person who acted, so an admin who registers a merma gets no CP-088. The spec excludes the actor only for other notice types.                                                                                                                      |
+| R-Q48  | The row description omits VE-521 for a sent quotation that has any payment (`screens_card.py`).                                                                                                                                                                                                              |
+| R-Q57  | CP-020 offers "Escribir precios" on an open request only; after an order it is left out (`purchases/mail_events.py`), though E-D385 takes later prices there. Spec and code need to agree.                                                                                                                   |
+| R-Q19  | The "Enviar" press, customer replies, mail requests and bounces are tested on Telegram only, not on both channels.                                                                                                                                                                                           |
+| R-Q33  | No test asserts the sale mail's body (VE-202, VE-203) or the signature with the sender's name (VE-204).                                                                                                                                                                                                      |
+
+Fixed in the same change: the request card offers "Confirmar pedido" (R-Q74), so a request whose rival never answered
+can be ordered; the quotation card offers "Enviar" and "Ver hilo" (R-Q48); "Otra cosa", a lapsed reply's "Nueva
+versión" and "No es una solicitud" write an audit row (R-Q20); and tests were added for E-D272 (VE-093), E-D278,
+E-D355, E-D363, E-D370 and E-D382.

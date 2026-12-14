@@ -167,7 +167,7 @@ async def test_a_credit_note_and_new_invoice_go_together(reply: Reply) -> None:
         for kind, doc in (("credit_note", "E001-1"), ("invoice", "E001-2")):
             new = records.NewFile(kind, stored, f"{doc}.pdf")
             filed = await records.add_file(conn, by, reply.operation, new)
-            await records.set_read(conn, filed.id, doc, None)
+            await records.set_read(conn, by, filed.id, doc, None)
 
     draft = await _send(reply, "correction")
 

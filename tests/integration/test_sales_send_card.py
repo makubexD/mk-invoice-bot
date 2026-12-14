@@ -203,6 +203,38 @@ async def test_another_language_is_a_new_copy(db_pool: Pool, tmp_path: Path) -> 
     language, second = await _row(db_pool, "SELECT language, file_id FROM sales_versions")
     assert language == "en"
     assert second != first
+    names = [args[2] for call, args in folders.calls if call == "copy_file"]
+    assert names[-1].endswith("_en")  # E-D278: a copy of its own
+
+
+async def test_an_unreadable_hand_edit_is_told(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D272, R-Q31: a file that cannot be read answers VE-093 to a chat edit."""
+    sheet = FakeSheet()
+    chat, card = await _card(db_pool, tmp_path, CHANNELS[0], sheet)
+    (file_id,) = await _row(db_pool, "SELECT file_id FROM sales_versions")
+    sheet.named[file_id, proforma.TERMS] = [["Escrito a mano"], ["y otra fila"]]
+    await _edit(chat, card, "Condiciones de pago")
+
+    replies = await chat.send("Pago al contado")
+
+    assert [reply.rule_id for reply in replies] == ["VE-093"]
+
+
+async def test_the_card_leads_back_to_sending_and_the_thread(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q48: VE-051's "Enviar" shows the send card; "Ver hilo" answers once a thread exists."""
+    chat, _ = await _card(db_pool, tmp_path, CHANNELS[0], FakeSheet())
+    (quote_id,) = await _row(db_pool, "SELECT id FROM sales_quotes")
+
+    shown = await chat.press(f"ven_open_{quote_id}")
+    assert "Ver hilo" not in [b.title for b in shown[-1].buttons]
+    replies = await chat.press(_button(shown, "Enviar"))
+    assert replies[-1].rule_id == "VE-032"
+
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET thread_id = 'thread-1' WHERE id = %s", (quote_id,))
+    shown = await chat.press(f"ven_open_{quote_id}")
+    replies = await chat.press(_button(shown, "Ver hilo"))
+    assert replies[-1].rule_id == "VE-016"
 
 
 async def test_one_template_offers_no_language(db_pool: Pool, tmp_path: Path) -> None:
