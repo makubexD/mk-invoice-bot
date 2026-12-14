@@ -12,9 +12,10 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.channels.base import ChannelName
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.states import BATCHED, DONE
-from invoicebot.store.flow_b import open_batch, set_batch_state
+from invoicebot.store.flow_b import merge_flow_data, open_batch, set_batch_state
 from invoicebot.store.invoices import create_invoice, save_reading, set_flow, set_state
 from invoicebot.store.payments import (
+    CLAIMED_TOTAL_KEY,
     AlreadyPaid,
     add_proposal,
     candidates,
@@ -116,6 +117,21 @@ async def test_candidates_cap_the_claimed_amount(
         found = await candidates(conn, profile_id, flow_id, Decimal("120.00"))
 
     assert [(candidate.invoice_id, candidate.claimed_cents) for candidate in found] == [(invoice_id, 12000)]
+
+
+async def test_candidates_claim_the_total_the_delivery_filed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-7.12: when the XML's total differed from the photo's, the filed one is what is paid."""
+    profile_id = _unique("profile")
+    flow_id = _unique("flow")
+    async with db_pool.connection() as conn:
+        invoice_id = await _invoice(conn, profile_id, flow_id, total="45.00")
+        await merge_flow_data(conn, invoice_id, {CLAIMED_TOTAL_KEY: "44.00"})
+
+        found = await candidates(conn, profile_id, flow_id, None)
+
+    assert [candidate.claimed_cents for candidate in found] == [4400]
 
 
 async def test_record_payment_rejects_an_already_paid_invoice_and_rolls_back(

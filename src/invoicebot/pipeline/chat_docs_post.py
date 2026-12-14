@@ -12,7 +12,7 @@ import asyncio
 from pathlib import Path
 
 from invoicebot.pipeline.chat_docs import kept_documents
-from invoicebot.pipeline.deliver import FOLDER_URL_KEY
+from invoicebot.pipeline.done import FOLDER_URL_KEY
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_document, queue_outbound, safe_links
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler

@@ -36,7 +36,11 @@ from invoicebot.config.models import Config, Flow, MediaLimits
 from invoicebot.extract.fields import Reading
 from invoicebot.extract.ubl import XmlRejected, matches_invoice, parse_invoice_xml
 from invoicebot.fetchers.base import is_pdf
-from invoicebot.pipeline.handlers import TMP_DIRECTORY
+from invoicebot.pipeline.handlers import (
+    RULE_MEDIA_REJECTED,
+    TMP_DIRECTORY,
+    media_rejected_text,
+)
 from invoicebot.pipeline.intake import UPLOAD_KINDS
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import DELIVER_STEP
@@ -197,6 +201,9 @@ async def _collect(
         )
         if downloaded is None:
             continue
+        if isinstance(downloaded, _Rejection):
+            replies.append(downloaded)
+            continue
         rejection = await _rejection(downloaded, upload, inputs)
         if rejection is not None:
             _discard(downloaded)
@@ -222,8 +229,10 @@ async def _download(
     out_dir: Path,
     limits: MediaLimits,
     invoice_id: int,
-) -> DownloadedMedia | None:
-    """Download one upload, logging and skipping a rejected or ill-formed media ref (R-1.11).
+) -> DownloadedMedia | _Rejection | None:
+    """Download one upload; a file the media checks refuse is answered with BR-E07 (R-1.11).
+
+    An ill-formed or unusable media ref is logged and skipped.
 
     A channel with no registered source raises ``LookupError``; the queue retries the job
     and parks it after ``MAX_ATTEMPTS`` (BR-S03).
@@ -233,7 +242,10 @@ async def _download(
         raise LookupError(f"no media source for channel {channel!r}")
     try:
         return await source.download(upload.media_ref, upload.kind, out_dir, limits)
-    except (MediaRejected, ValueError) as rejected:
+    except MediaRejected as rejected:
+        text = media_rejected_text(rejected.reason, limits)
+        return _Rejection(upload.media_ref, RULE_MEDIA_REJECTED, text)
+    except ValueError as rejected:
         logger.warning(
             "upload skipped",
             extra={"invoice_id": invoice_id, "reason": str(rejected)},

@@ -721,3 +721,19 @@ async def test_daily_digest_logs_how_many_alerts_it_queued_and_no_subject(
     counts = [(record.__dict__["digests"], record.__dict__["overdue"]) for record in caplog.records]
     assert counts == [(1, 1), (0, 0)]
     assert "2010000000" not in str([record.__dict__ for record in caplog.records])
+
+
+async def test_writes_today_counts_a_close_as_two_writes(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.10: a close_issue row patches the issue and comments on it, so it spends two."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            """
+            INSERT INTO outbox (channel, "to", payload_json, state, sent_at)
+            VALUES ('github', 'owner/repo', '{"op": "close_issue"}'::jsonb, 'sent', now()),
+                   ('github', 'owner/repo', '{"op": "comment"}'::jsonb, 'sent', now())
+            """
+        )
+
+    assert await writes_today(db_pool, "America/Lima") == 3

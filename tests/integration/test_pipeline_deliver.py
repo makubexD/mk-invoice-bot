@@ -1034,6 +1034,7 @@ async def test_done_text_names_the_xml_serie_numero_when_the_photo_lacks_them(
         flow_data = await load_flow_data(conn, invoice_id)
         outbox = await _outbox(conn, profile_id)
     assert flow_data["mail_invoice"] == ["F001", "15160"]
+    assert flow_data["claimed_total"]  # R-7.12: /pagado matches the total the claim carried
     assert outbox[0][0].startswith("✅ F001-15160 archivada en ")
 
 

@@ -29,6 +29,7 @@ from invoicebot.store.flow_b import (
     stored_overrides,
 )
 from invoicebot.store.invoices import find_override_target, get_state_rule, set_state
+from invoicebot.store.mail_jobs import RESENDING_KEY, has_mail_job
 from invoicebot.text import has_unsafe_char
 
 #: The longest value an override accepts (R-12.8's untrusted-text cap).
@@ -79,7 +80,9 @@ async def apply_overrides(
 
     The target is the quoted message's invoice of the same profile, else the profile's
     most recent invoice not ``CANCELLED``/``FAILED`` whose batch is not ``sent``. A target
-    that is already ``DONE`` or whose batch is ``sent`` gets BR-S02 and changes nothing.
+    that is already ``DONE``, whose batch is ``sent`` or that was handed to the laptop, whatever
+    its receipt said, gets BR-S02 and changes nothing: a second job could send HR the claim
+    twice (R-7.7, BR-D11).
     Otherwise the overrides merge into the invoice's flow data; a ``BATCHED`` invoice
     with a ``prepared`` batch moves back to ``DELIVERING`` with a ``deliver`` job, and the
     sender gets a one-line confirmation. Returns the invoice id, or None with no target.
@@ -92,10 +95,12 @@ async def apply_overrides(
         raise RuntimeError(f"invoice {invoice_id} does not exist")
     state, _ = current
     batch_state = await get_batch_state(conn, invoice_id)
-    if state == DONE or batch_state == SENT_BATCH_STATE:
+    flow_data = await load_flow_data(conn, invoice_id)
+    handed_off = flow_data.get(RESENDING_KEY) is True or await has_mail_job(conn, invoice_id)
+    if state == DONE or batch_state == SENT_BATCH_STATE or handed_off:
         await send_stale(conn, msg, invoice_id)
         return invoice_id
-    merged = {**stored_overrides(await load_flow_data(conn, invoice_id)), **overrides}
+    merged = {**stored_overrides(flow_data), **overrides}
     await merge_flow_data(conn, invoice_id, {"overrides": merged})
     if state == BATCHED and batch_state == PREPARED_BATCH_STATE:
         await set_state(conn, invoice_id, DELIVERING)

@@ -67,6 +67,10 @@ class AlreadyPaid(Exception):
         super().__init__(f"invoices already paid: {list(self.invoice_ids)}")
 
 
+#: The flow-data key of the total the delivery filed: the XML's when there is one (R-7.4).
+CLAIMED_TOTAL_KEY = "claimed_total"
+
+
 def claimed_cents(total: Decimal, cap: Decimal | None) -> int:
     """Return ``min(total, cap)`` in whole cents, half up; ``None`` means no cap (R-7.13)."""
     capped = total if cap is None else min(total, cap)
@@ -81,13 +85,15 @@ async def candidates(
 ) -> list[Candidate]:
     """Return the profile's sent, unpaid invoices of the last 180 days, oldest date first (R-7.12, D107).
 
-    Each invoice's claimed amount is its stored total capped by ``cap`` (R-7.13). An
-    invoice with no usable total cannot match an amount, so it is skipped. Does not commit.
+    Each invoice's claimed amount is the total its delivery filed, else its read total,
+    capped by ``cap`` (R-7.13). An invoice with no usable total cannot match an amount, so
+    it is skipped. Does not commit.
     """
     # A row without a read date falls back to its creation day.
     cur = await conn.execute(
         """
-        SELECT i.id, COALESCE(i.fecha, i.created_at::date) AS fecha, i.fields_json
+        SELECT i.id, COALESCE(i.fecha, i.created_at::date) AS fecha, i.fields_json,
+               i.flow_data_json->>%s
         FROM invoices AS i
         JOIN batches AS b ON b.id = i.batch_id
         WHERE i.profile_id = %s
@@ -99,11 +105,12 @@ async def candidates(
         ORDER BY fecha, i.id
         LIMIT %s
         """,
-        (profile_id, flow_id, DONE, CANDIDATE_WINDOW_DAYS, CANDIDATE_LIMIT),
+        (CLAIMED_TOTAL_KEY, profile_id, flow_id, DONE, CANDIDATE_WINDOW_DAYS, CANDIDATE_LIMIT),
     )
     found: list[Candidate] = []
-    for invoice_id, fecha, fields_json in await cur.fetchall():
-        total = None if fields_json is None else reading_from_json(fields_json).amount("total")
+    for invoice_id, fecha, fields_json, filed in await cur.fetchall():
+        read = None if fields_json is None else reading_from_json(fields_json).amount("total")
+        total = read if filed is None else Decimal(filed)
         # An invoice without a stored total claims no amount, so no set can ever need it.
         if total is None:
             continue

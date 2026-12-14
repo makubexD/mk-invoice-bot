@@ -241,6 +241,26 @@ async def _outbox(conn: AsyncConnection[Any], profile_id: str) -> list[tuple[str
     return [(str(text), rule_id, buttons) for text, rule_id, buttons in rows]
 
 
+async def test_a_receipt_links_the_filed_folder(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-7.18, BR-D10: the message for a laptop receipt carries the folder's link."""
+    profile_id = f"laptop-{uuid4().hex}"
+    job_id = uuid4().hex
+    invoice_id = await _prepared_invoice(db_pool, profile_id, job_id)
+    url = "https://example.com/folder"
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {"folder_url": url})
+
+    await poll_receipts(db_pool, _drive(f"{job_id}.json", _sent_receipt(job_id)), ROOT, KEY, LAPTOP_FLOWS)
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            """SELECT payload_json->'links'->0->>'url' FROM outbox WHERE "to" = %s""", (profile_id,)
+        )
+        assert await cur.fetchall() == [(url,)]
+
+
 async def _receipt_row(conn: AsyncConnection[Any], job_id: str) -> tuple[Any, Any]:
     cur = await conn.execute(
         "SELECT receipt_at, receipt_error FROM mail_jobs WHERE job_id = %s",

@@ -70,7 +70,13 @@ from invoicebot.pipeline.actions import (
     send_not_confirmed,
 )
 from invoicebot.pipeline.chat_docs import keep_documents
-from invoicebot.pipeline.done import MAIL_INVOICE_KEY, MAIL_TO_KEY, RULE_DONE, done_text
+from invoicebot.pipeline.done import (
+    FOLDER_URL_KEY,
+    MAIL_INVOICE_KEY,
+    MAIL_TO_KEY,
+    RULE_DONE,
+    done_text,
+)
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, raise_gap
 from invoicebot.pipeline.outgoing import (
     Addressee,
@@ -163,7 +169,8 @@ from invoicebot.store.invoices import (
     photo_paths,
     set_state,
 )
-from invoicebot.store.mail_jobs import add_mail_job, waiting_job_age_hours
+from invoicebot.store.mail_jobs import RESENDING_KEY, add_mail_job, waiting_job_age_hours
+from invoicebot.store.payments import CLAIMED_TOTAL_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -193,11 +200,6 @@ AUTH_PROVIDER_SLUGS: dict[str, str] = {
 DRY_RUN_MODE = "dry_run"
 #: The laptop mode's name, the one a flow lists as ``laptop_outlook`` (R-7.14).
 LAPTOP_OUTLOOK_MODE = "laptop_outlook"
-#: The flow-data key a laptop resend sets before its upload. ``False`` clears it, because
-#: :func:`merge_flow_data` merges and cannot delete a key (D89).
-RESENDING_KEY = "resending"
-#: The flow-data key of the invoice folder's browser link, saved so a retry reuses it (D194).
-FOLDER_URL_KEY = "folder_url"
 #: The invoice states a resend job acts on: delivered, not still in flight (R-7.8, R-7.14).
 RESEND_STATES = frozenset({DONE, BATCHED})
 
@@ -644,6 +646,12 @@ async def _prepare_values(context: DeliverContext, invoice: _Invoice) -> _Values
     )
 
 
+def _filed_total(values: Mapping[str, object]) -> str | None:
+    """Return the total the claim carries, as text for the flow data, or None (R-7.12)."""
+    total = values["total"]
+    return None if total is None else str(total)
+
+
 async def _prepare(context: DeliverContext, invoice: _Invoice, sinks: _Sinks, prepared: _Values) -> _Delivery:
     """File the folder, upload the Excel and build the mail (R-7.1, R-7.2, R-7.4, R-7.6)."""
 
@@ -698,6 +706,7 @@ async def _prepare(context: DeliverContext, invoice: _Invoice, sinks: _Sinks, pr
             {
                 MAIL_TO_KEY: list(mail.to),
                 MAIL_INVOICE_KEY: [prepared.values["serie"], prepared.values["numero"]],
+                CLAIMED_TOTAL_KEY: _filed_total(prepared.values),
             },
         )
     return _Delivery(

@@ -117,7 +117,8 @@ async def _transport(client: _Client, row: OutboxRow) -> str | None:
     op = row.payload.get("op")
     if op not in ("create_issue", "comment", "probe_report", "close_issue"):
         raise PermanentSendError(f"unknown github op: {op!r}")
-    if await client.hooks.writes_today() >= client.budget:
+    writes = 2 if op == "close_issue" else 1  # a close also comments (R-11.10)
+    if await client.hooks.writes_today() + writes > client.budget:
         raise SendLater(BUDGET_DELAY, "budget")
     if op == "create_issue":
         fingerprint = _payload_text(row.payload, "fingerprint")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -289,15 +290,19 @@ def test_unknown_sender_is_skipped_and_only_hashed(index: ProfileIndex) -> None:
 
 
 def test_media_with_invalid_file_id_is_dropped(index: ProfileIndex) -> None:
-    """D181: a file_id outside [A-Za-z0-9_-] drops the whole update."""
+    """D181, R-1.2: a file_id outside [A-Za-z0-9_-] drops the update, to be logged by digest."""
     photo = [{"file_id": "bad/id", "file_size": 1024}]
 
-    assert _parse(_update(_message(photo=photo)), index) == EMPTY
+    parsed = _parse(_update(_message(photo=photo)), index)
+
+    assert parsed == replace(EMPTY, unreadable=[sender_hash(HASH_KEY, str(OWNER_USER_ID))])
 
 
 def test_string_date_is_dropped(index: ProfileIndex) -> None:
-    """R-1.8: a message whose date is not an integer is dropped."""
-    assert _parse(_update(_message(date="1700000000", text="hola")), index) == EMPTY
+    """R-1.8, R-1.2: a message whose date is not an integer is dropped, to be logged."""
+    parsed = _parse(_update(_message(date="1700000000", text="hola")), index)
+
+    assert parsed == replace(EMPTY, unreadable=[""])
 
 
 def test_malformed_update_shape_is_empty(index: ProfileIndex) -> None:
@@ -382,10 +387,10 @@ def test_text_at_the_cap_is_kept(index: ProfileIndex) -> None:
 
 
 def test_text_over_the_cap_is_dropped(index: ProfileIndex) -> None:
-    """R-1.9, D220: a text message of 4097 characters gives an empty ParsedUpdate."""
+    """R-1.9, D220, R-1.2: a text of 4097 characters gives no message, only the entry to log."""
     parsed = _parse(_update(_message(text="a" * (INBOUND_TEXT_MAX_CHARS + 1))), index)
 
-    assert parsed == EMPTY
+    assert parsed == replace(EMPTY, unreadable=[sender_hash(HASH_KEY, str(OWNER_USER_ID))])
 
 
 def test_photo_caption_over_the_cap_is_dropped(index: ProfileIndex) -> None:
