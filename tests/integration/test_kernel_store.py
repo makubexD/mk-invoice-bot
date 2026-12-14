@@ -67,7 +67,7 @@ async def _count(conn: AsyncConnection[Any], query: str) -> int:
 async def test_sync_config_people_deactivates_missing_and_reactivates(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-K2: config people sync to the mapping; a dropped one turns inactive and can return."""
+    """mvp0 spec section 3: config people sync to the mapping; a dropped one turns inactive and can return."""
     async with db_pool.connection() as conn:
         await sync_config_people(conn, TWO_PEOPLE, NOW)
         assert [p.display_name for p in await list_people(conn)] == ["Ana", "Beto"]
@@ -83,7 +83,7 @@ async def test_sync_config_people_deactivates_missing_and_reactivates(
 async def test_sync_config_people_leaves_db_people_alone(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-K2: a person added through the database is not deactivated by a config sync."""
+    """mvp0 spec section 3: a person added through the database is not deactivated by a config sync."""
     async with db_pool.connection() as conn:
         await conn.execute(
             "INSERT INTO k_people (profile_id, display_name, source) VALUES ('d', 'Dora', 'db')"

@@ -134,18 +134,37 @@ can be ordered; the quotation card offers "Enviar" and "Ver hilo" (R-Q48); "Otra
 versión" and "No es una solicitud" write an audit row (R-Q20); and tests were added for E-D272 (VE-093), E-D278,
 E-D355, E-D363, E-D370 and E-D382.
 
+## specs/erp/mvp0 (checked 2026-12-14)
+
+Covered: all 40 requirements (`R-K1` to `R-K41`, `R-K9` being reserved), the 33 decisions `E-D001` to `E-D014`,
+`E-D214`, `E-D215`, `E-D221` to `E-D225`, `E-D440` to `E-D443` and `E-D680` to `E-D687`, and the 81 texts in the
+tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug found. `R-K36` to `R-K40` are not built.
+
+| Id    | Gap                                                                                                                                                                                                          |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| R-K36 | No "Vincular Telegram": the person card offers only the WhatsApp link and a link code has no channel (`E-D683`, `E-D684`, `E-D687`). The design is a draft for the owner, `docs/mockups-people-channels.md`. |
+| R-K37 | No "Desvincular Telegram".                                                                                                                                                                                   |
+| R-K38 | Contact cards are not read on either channel (`E-D680` to `E-D682`): a card sent at the number question still answers `AD-014`.                                                                              |
+| R-K39 | The person card has no "Canales:" line, and the new `AD-004` and `AD-013` wording is not applied.                                                                                                            |
+| R-K40 | The `AD-016` reply has no "Vincular Telegram" button (`E-D685`).                                                                                                                                             |
+| R-K36 | The proposed texts `AD-700` to `AD-713` are taken by the Historial texts (`R-A40`): they need other ids before this is built.                                                                                |
+| R-K32 | "At most 20 new in 24 hours" counts the requests still stored, and an approval deletes its request, so approved ones leave the count. Only an admin's approval can raise it.                                 |
+| R-K3  | `catalog_load`, `erp_seams`, `expenses_load` and `module_switch` import modules. They are composition code, but the spec names only `app` and `cli`, and the import contract does not list them.             |
+
+Fixed in the same change: tests that cited `R-K9` (reserved), and two store tests that cited `R-K2`, for other behavior
+now cite `R-K12`, `R-K6` and spec section 3.
+
 ## specs/erp/mvp4a (checked 2026-12-14)
 
 Covered: requirements `R-G1` to `R-G34` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
 by reading the code; decisions only where a finding touched them. `R-G35` to `R-G40` were not checked.
 
-| Where | Gap |
-| ----- | --- |
-| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller. |
-| R-G5, E-D046 | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)? |
+| Where         | Gap                                                                                                                                                                                                                                                                           |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller.                                                                                                                                                            |
+| R-G5, E-D046  | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)?                                                                                                                |
 | R-A27, E-D037 | A bank account off in `erp.yaml` and turned on with "Activar" gets no statement password, also after a restart: `erp_seams.with_bank` builds the unlocker once, from the file. Owner: read every account's password (changes E-D037), or rebuild it from the stored settings? |
-| R-G33 | The spec accepts any single calendar month; `bank/intake.py` also refuses a month that has not ended, with BA-007, whose text does not say so. |
+| R-G33         | The spec accepts any single calendar month; `bank/intake.py` also refuses a month that has not ended, with BA-007, whose text does not say so.                                                                                                                                |
 
 Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
 an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).
-
