@@ -113,7 +113,7 @@ async def write(task: TaskContext, seams: Seams, msg: InboundMessage, quote: rec
         logger.warning("the proforma was not written", extra={"error_type": type(err).__name__})
         return "failed"
     if edit is None:
-        await _keep_draft(task, seams, quote.id, customer, by)
+        await keep_draft(task, seams, quote.id, customer, by)
         return "written"
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
@@ -122,7 +122,7 @@ async def write(task: TaskContext, seams: Seams, msg: InboundMessage, quote: rec
     return "edited"
 
 
-async def _keep_draft(
+async def keep_draft(
     task: TaskContext, seams: Seams, quote_id: int, customer: catalog_api.Party, by: By
 ) -> None:
     """Give the version its Gmail draft when it has none (E-D136).

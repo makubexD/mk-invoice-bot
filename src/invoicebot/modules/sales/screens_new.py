@@ -15,6 +15,7 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drive, records
 from invoicebot.modules.sales.audit import By
+from invoicebot.modules.sales.drafts import keep_draft
 from invoicebot.modules.sales.screens import Seams, button, files_of, screen, step
 from invoicebot.modules.sales.settings import DEFAULT_LANGUAGE
 
@@ -139,7 +140,7 @@ async def _pick(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
 
 
 async def create_draft(task: TaskContext, seams: Seams, msg: InboundMessage, customer_id: int) -> None:
-    """Create the draft with its number and file, then ask for the lines (R-Q22, R-Q23)."""
+    """Create the draft with its number, file and Gmail draft, then ask for the lines (R-Q22, R-Q23)."""
     quote = await new_quote(task, seams, msg, customer_id, None)
     if quote is None:
         return
@@ -170,7 +171,7 @@ async def new_quote(
     source: records.Quote | None,
     origin: Origin | None = None,
 ) -> records.Quote | None:
-    """The new draft, empty or with ``source``'s content, and its file; None when none was made.
+    """The new draft, empty or copied from ``source``, with file and Gmail draft; None when none was made.
 
     Runs after the message's commit. Without the operations folder's names there is no record and no
     number (VE-092). A Drive failure after that keeps the record: the next write makes what is missing.
@@ -210,4 +211,6 @@ async def new_quote(
         await drive.write_file(files_of(task, seams), quote.id, by, names_in_file)
     except StorageUnavailable as err:
         logger.warning("the proforma was not written", extra={"error_type": type(err).__name__})
+    else:
+        await keep_draft(task, seams, quote.id, customer, by)
     return quote
