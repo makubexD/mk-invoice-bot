@@ -374,6 +374,27 @@ async def test_a_refused_ruc_says_why_and_is_asked_again(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_ruc_refused_after_the_short_name_keeps_the_name(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G5, E-D064: a RUC kept while GA-028 asks the name is refused; the next one takes that name."""
+    proof = PROOF_TEXT.replace("GRIFO SUR", "GRIFO (SUR)")
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=proof))
+
+    await _send_proof(chat)
+    asked = await chat.send("20000000002")
+    refused = await chat.send("Taxi Lima")
+    done = await chat.send(RUC)
+
+    assert [r.rule_id for r in asked] == ["GA-028"]
+    assert [r.rule_id for r in refused] == ["GA-048"]
+    assert [r.rule_id for r in done] == ["GA-003"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT short_name FROM catalog_parties WHERE ruc = %s", (RUC,))
+        assert await cur.fetchall() == [("Taxi Lima",)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_new_payee_without_ruc_gets_its_short_name(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
