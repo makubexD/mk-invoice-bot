@@ -1710,3 +1710,29 @@ async def test_same_hash_as_an_xml_file_is_not_a_duplicate(
     async with db_pool.connection() as conn:
         row = await _invoice(conn, second)
     assert row[0] != "CANCELLED"
+
+
+async def test_edit_after_confirm_asks_about_the_new_bad_date(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-E03, D126: an edit drops the earlier [Confirmar], so a new bad date is asked about."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    invoice_id = await _routing_invoice(db_pool, profile_id, reading, answers={"confirmed": True})
+    await _run(db_pool, cfg, invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "FETCHING_DOCS")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _text_message(profile_id, "fecha=01/01/2030"),
+            max_queued_per_sender=5,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+    await _run(db_pool, cfg, invoice_id, job=_job(await _latest_job_id(db_pool, invoice_id), invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice(conn, invoice_id))[:2] == ("CONFIRMING", "BR-E03")
