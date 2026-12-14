@@ -76,6 +76,7 @@ def _chat(
     *,
     boxes: Sequence[tuple[int, str]] = BOXES,
     results_on: bool = True,
+    sender: str = OWNER,
 ) -> CatalogChat:
     async def listed(conn: AsyncConnection[Any]) -> Sequence[tuple[int, str]]:
         return boxes
@@ -97,7 +98,7 @@ def _chat(
         media=FakeMedia(),
         data_dir=tmp_path,
     )
-    chat = CatalogChat(pool, tmp_path, channel, factories=factories, deps=deps, sender=OWNER)
+    chat = CatalogChat(pool, tmp_path, channel, factories=factories, deps=deps, sender=sender)
     account = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA S/"}
     chat.erp_modules = {"expenses": SETTINGS, "bank": {"accounts": [account]}, "sales": {}}
     return chat

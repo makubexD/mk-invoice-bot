@@ -227,7 +227,7 @@ Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin a
 8. Press "Quitar gasto": RS-013 "¿Qué gasto quito de este embarque?"; pick it. With none: RS-015 "Este embarque no tiene gastos."; with none to add: RS-014 "No hay gastos sin embarque." Edge: pressing an old button for a gasto that moved: RS-018 "Ese gasto ya cambió. No hice nada."
 9. Press "Volver", then "Otros embarques": RS-010 list, newest first, each with result, margin and "cobrado n %" (RS-521) (R-W16); "Más" pages (RS-106).
 10. Press "Mes": RS-020 "Embarques cargados: ... Ventas: ... Resultado de embarques: ... − Gastos sin embarque: ... = Queda en el mes: ... IGV por recuperar de estos embarques: ..." then "Hoy, de todos los meses: Por cobrar / Por pagar / Gastos sin factura" (R-W17, R-W18). Compare "Por cobrar" with the Ventas "Por cobrar" list. A container with no rate or a dollar gasto with no container is named and left out (RS-527/RS-528).
-11. Press "Gastos sin embarque" on the month card: RS-021 list with "Total"; "Mes anterior" moves a month back; "Embarques" returns to the list.
+11. Press "Gastos sin embarque" on the month card: RS-021 list with "Total"; "Volver" returns to the month. On the month card, "Mes anterior" moves a month back and "Embarques" returns to the list.
 12. Cross-check in Gastos: register a gasto in a container category as a person with Gastos only: it asks which container by number only, with "De ninguno", and shows no amounts (R-W6; texts `GA-` in expenses).
 
 ## Compras (purchases): supplier quotation, mail, order
