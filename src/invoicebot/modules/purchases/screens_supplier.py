@@ -62,7 +62,7 @@ async def _first(ctx: ModuleContext, state: dict[str, Any]) -> None:
     party, when = found
     offered = await suggest.sellers(ctx.conn, ctx.areas, lines)
     rows = (
-        button("sup", party.short_name, party.id),
+        button("sup", _marked(party), party.id),
         button("supadd", ctx.texts["CP-110"], party.id),
         button("supother", ctx.texts["CP-111"]),
     )
@@ -80,7 +80,7 @@ async def _sellers_list(ctx: ModuleContext, state: dict[str, Any], offset: int) 
     """CP-003: every seller of these products, and "Otro proveedor"."""
     lines = read_lines(state["lines"])
     offered = await suggest.sellers(ctx.conn, ctx.areas, lines)
-    rows = [button("sup", s.party.short_name, s.party.id) for s in offered.values()]
+    rows = [button("sup", _marked(s.party), s.party.id) for s in offered.values()]
     await ctx.reply(
         "CP-003",
         buttons=paged(ctx, rows, offset, [button("supother", ctx.texts["CP-111"])]),
@@ -104,7 +104,7 @@ async def _others(ctx: ModuleContext, state: dict[str, Any], offset: int) -> Non
         described = await _price_of(
             ctx, party_id, [line for line in kept if line.product_id in seller.products]
         )
-        rows.append(button("sup", seller.party.short_name, party_id, described))
+        rows.append(button("sup", _marked(seller.party), party_id, described))
     fixed = [button("supother", ctx.texts["CP-111"])]
     if len(chosen) > 1:
         fixed.append(button("supdone", ctx.texts["CP-149"]))
@@ -126,10 +126,22 @@ async def _search_list(ctx: ModuleContext, state: dict[str, Any], offset: int) -
         await ctx.reply("CP-005", record=state["number"])
         return
     more = len(hits) == ROWS
-    rows = [button("sup", hit.title, hit.id, hit.detail or None) for hit in hits[: ROWS - more]]
+    rows = [
+        button(
+            "sup",
+            catalog_api.marked_name(hit.title, hit.sunat_estado, hit.sunat_condicion),
+            hit.id,
+            hit.detail or None,
+        )
+        for hit in hits[: ROWS - more]
+    ]
     if more:
         rows.append(button("supmore", ctx.texts["CP-163"], offset + ROWS - 1))
     await ctx.reply("CP-005", buttons=tuple(rows), record=state["number"])
+
+
+def _marked(party: catalog_api.Party) -> str:
+    return catalog_api.marked_name(party.short_name, party.sunat_estado, party.sunat_condicion)
 
 
 @step(SEARCH)

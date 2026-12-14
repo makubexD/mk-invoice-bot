@@ -317,3 +317,22 @@ async def test_another_products_supplier_row_asks_no_price(
     replies = await chat.press(found.buttons[0].id)
 
     assert "CA-184" not in [sent.rule_id for sent in replies]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_supplier_picker_marks_a_flagged_supplier(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded, history: None
+) -> None:
+    """R-C7: the offered suppliers and the search of the price picker carry the mark."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE catalog_parties SET sunat_estado = 'ACTIVO', sunat_condicion = 'NO HABIDO' WHERE id = %s",
+            (seeded.panificadora,),
+        )
+    await chat.press(f"cat_prices_{seeded.product}")
+    [offered] = await chat.press(f"cat_pricenew_{seeded.product}")
+    await chat.press("cat_pricesearch")
+    [found] = await chat.send("panificadora")
+
+    assert [b.title for b in offered.buttons if b.title.startswith("⚠ Panificadora")]
+    assert found.buttons[0].title.startswith("⚠ Panificadora")

@@ -299,3 +299,19 @@ async def test_a_sale_quantity_too_big_for_the_request_is_capped(db_pool: Pool, 
     _, replies = await _ask(db_pool, chat, [(soda, records.QUANTITY_MAX)])
 
     assert plain(records.QUANTITY_MAX) in replies[-1].text
+
+
+async def test_a_flagged_supplier_is_marked_when_offered(db_pool: Pool, tmp_path: Path) -> None:
+    """R-C7: the supplier a request offers carries the mark."""
+    (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    await _price(db_pool, soda, alfa, date(2027, 1, 14))
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE catalog_parties SET sunat_estado = 'ACTIVO', sunat_condicion = 'NO HABIDO' WHERE id = %s",
+            (alfa,),
+        )
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+
+    _, replies = await _ask(db_pool, chat, [(soda, Decimal(10))])
+
+    assert _titles(replies)[0] == "⚠ Bebidas Alfa"

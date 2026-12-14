@@ -32,6 +32,7 @@ from invoicebot.modules.catalog.suppliers import (
     Unknown,
     flagged,
     lookup_supplier,
+    party_mark,
     verification_for,
 )
 from invoicebot.modules.catalog.view import back, button, clip, hide_row, show
@@ -463,9 +464,7 @@ async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
 
 
 def _mark(party: parties.Party) -> str | None:
-    if party.sunat_estado is None or party.sunat_condicion is None:
-        return None
-    return flagged(party.sunat_estado, party.sunat_condicion)
+    return party_mark(party.sunat_estado, party.sunat_condicion)
 
 
 def _identity(party: parties.Party) -> str:
