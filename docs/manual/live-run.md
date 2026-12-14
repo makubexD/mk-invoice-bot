@@ -14,6 +14,7 @@ The other steps of the walked sections are played by `tests/integration/test_liv
 
 - `/admin` personas, #5 and #7: open the invite link (`t.me` or `wa.me`) on the second phone.
 - `/admin` personas, #9: see the second phone's Telegram Menú change.
+- `/admin` Ajustes, #17: a notice outside the 24-hour window needs a template Meta approved.
 - Catálogo, #19: the first load reads a real Drive folder (server command).
 - Compras, #6 and #10: looking at the real inbox, "Enviados" and Drive (the folders and files are asserted on fakes).
 
@@ -65,7 +66,7 @@ Roles: owner changes; other admin only looks (R-A35). Precondition: module's sec
 
 Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensajes; only the owner changes "Pagar plantillas" (AD-154, AD-156). A cover never gets `admin`. Precondition: none (admin always on); modules whose texts you want must be on.
 
-1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", "Cuentas", "WhatsApp", plus "Ventas", "Compras", "Gastos", "Embarques" for modules that are on.
+1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", "WhatsApp", plus "Cuentas" (bank on) and "Ventas", "Compras", "Gastos", "Embarques" for modules that are on, then "Historial" and "Volver".
 2. Admin: "Horarios". Expect AD-065 "Horarios. Toca uno para verlo o cambiarlo." with each row's current value. Pick "Hora revisión SUNAT" (turn-on [§2](turn-on.md#2-catalog-catálogo)).
 3. Admin: expect AD-066 "<ajuste> (original):\n<valor>" with "Cambiar" and "Volver". Press "Cambiar": AD-082 "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00."
 4. Edge, admin: type `25:00`. Expect a refusal saying what is expected (R-A17), nothing saved.
@@ -78,7 +79,7 @@ Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensaje
 11. Admin: type `AD-012`. Expect "Así se ve:" (AD-041) then the card AD-047 "AD-012 · Admin / Texto (original): ..." with "Cambiar" and "Volver". A search word with no hit: AD-042 "No encontré nada con «...». Prueba otra palabra."
 12. Admin: "Cambiar". Expect AD-048 "Escribe el texto nuevo. Deja {name} y {link} tal cual." Type the text without `{link}`: AD-056 "Falta {link}. Escríbelo otra vez con {name} y {link}." Nothing saved.
 13. Admin: type a valid text keeping both `{name}` and `{link}`. Expect AD-050 "Así quedará:" with "Guardar", "Cambiar", "Cancelar". "Guardar": AD-051 "Listo: AD-012 cambiado. Se usa desde ahora."
-14. Check: "Mensajes" → "Cambiados" lists AD-012 (AD-044 "Mensajes cambiados: 1."); the card says "cambiado el dd/mm por <nombre>" (AD-502). Making a new invite uses the new text, with no restart.
+14. Check: "Mensajes" → "Cambiados" lists AD-012 (AD-044 "Mensajes cambiados: 1."); the card says "cambiado el dd/mm por <nombre>" (AD-502). Making a new Telegram invite uses the new text, with no restart (a WhatsApp invite by number sends AD-016, not AD-012).
 15. Admin: open AD-012 → "Original". Expect AD-052 "¿Vuelvo al texto original?" → "Sí, volver": AD-053 "Listo: AD-012 vuelve al original." "Cambiados" now empty: AD-043 "No hay mensajes cambiados."
 16. Admin: "Mensajes" → "Por área" (AD-045 "¿De qué área?"): pick "Recibos" or "Catálogo" to see their `RC-`/`CA-` texts (AD-046).
 17. WhatsApp notices, optional: owner `/admin` → "Ajustes" → "WhatsApp"; leave "No pagar" unless Meta approved a template (turn-on "Optional: WhatsApp notices outside the 24-hour window"). Outside 24 h a notice waits until the person writes next.
