@@ -143,8 +143,8 @@ now cite `R-K12`, `R-K6` and spec section 3.
 
 ## specs/erp/mvp4a (checked 2026-12-14)
 
-Covered: requirements `R-G1` to `R-G34` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
-by reading the code; decisions only where a finding touched them. `R-G35` to `R-G40` were not checked.
+Covered: requirements `R-G1` to `R-G40` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
+by reading the code; decisions only where a finding touched them. `R-G39` (the switch) is left unbuilt by `E-D266`.
 
 | Where         | Gap                                                                                                                                                            |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
