@@ -16,6 +16,7 @@ sign-in, Drive, bank file or third party:
 - `/admin` personas, #5 and #7: open the invite link (`t.me` or `wa.me`) on the second phone.
 - `/admin` personas, #9: see the second phone's Telegram Menú change.
 - `/admin` Módulos, #6: see `/reembolsos` in a Recibos user's Telegram Menú.
+- `/admin` Módulos, #10: "Original" on a field that a restart applies (AD-647).
 - `/admin` Ajustes, #17: a notice outside the 24-hour window needs a template Meta approved.
 - Recibos, #2: send a real photo or PDF of a receipt.
 - Recibos, #8 and #10: check the real Drive and Sheets after filing and after paying, and send a real transfer proof (#10).
@@ -86,7 +87,7 @@ Roles: owner changes; other admin only looks (R-A35). Precondition: module's sec
 
 Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensajes; only the owner changes "Pagar plantillas" (AD-154, AD-156). A cover never gets `admin`. Precondition: none (admin always on); modules whose texts you want must be on.
 
-1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", plus "Cuentas" (bank on) and "Ventas", "Compras", "Gastos", "Embarques" for modules that are on, then "WhatsApp", "Google", "Historial" (owner only) and "Volver". With many modules on, the list ends with "Más", and "WhatsApp", "Google" and "Historial" are on the second list.
+1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", plus "Cuentas" (bank on) and "Ventas", "Compras", "Gastos", "Embarques" for modules that are on, then "WhatsApp", "Google", "Historial" (owner only) and "Volver". When that is over ten rows, the first list shows eight and then "Más"; the rest, ending with "Google" and "Historial", are on the second list.
 2. Admin: "Horarios". Expect AD-065 "Horarios. Toca uno para verlo o cambiarlo." with each row's current value. Pick "Hora revisión SUNAT" (turn-on [§2](turn-on.md#2-catalog-catálogo)).
 3. Admin: expect AD-066 "<ajuste> (original):\n<valor>" with "Cambiar" and "Volver". Press "Cambiar": AD-082 "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00."
 4. Edge, admin: type `25:00`. Expect a refusal saying what is expected (R-A17), nothing saved.
@@ -323,7 +324,6 @@ Spec and code disagree here; the script follows the code. Fix the spec (or the c
 - R-C3 omits the catalog's "Historial" (CA-553, R-C27); "Revisar dudas" is CA-368 on the home and CA-363 on the first-load summary.
 - R-G3 says E4c adds "Libro de bancos" to /gastos; the menu has four entries (GA-101 to GA-104).
 - R-G4 says nothing is saved before a confirmation; the Gastos flow has no "Confirmar": the category press saves (GA-008, or GA-025 with no payment).
-
 - E-D360: a bounce always reads VE-513 ("el servidor del cliente lo rechazó"); VE-512 is unused.
 - R-E2 gives container confirmation to the admin; R-E5 lets the forwarder (area Contenedor) confirm (EM-003).
 - R-E6 shows only branches with a loading service plus "Va al puerto"; turn-on.md only says "pick the loading place".

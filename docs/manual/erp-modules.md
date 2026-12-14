@@ -248,7 +248,8 @@ included.
 
 - **Contacts and branches.** On a supplier's **Contactos** or **Sedes**, **Editar o quitar** picks one. Editing
   asks its questions again and keeps the same row; a branch keeps its anexo when SUNAT's list can't be read.
-  Removing asks first and only hides the row; the supplier's **Historial** → **Restaurar versión** brings it back (R-C27). The
+  Removing asks first and only hides the row; the supplier's **Historial** → **Restaurar versión** brings it back (R-C27): pick the
+  version just before the removal, because later changes to the supplier are undone too. The
   new audit rows name the changed fields, never a contact's email or phone.
 - **Ocultas.** Hiding a category asks first and says how many products and suppliers use it; they keep it. The
   name stays taken in its group. **Categorías → Ocultas** lists the hidden ones; tapping one shows it again.
