@@ -23,7 +23,10 @@ _CURRENCY_WORDS = {
 }
 #: A number that is not part of a word, with or without thousands commas.
 _NUMBER = r"(?<![A-Z0-9.,])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?![A-Z0-9])"
-_TOTAL = re.compile(rf"IMPORTE\s+TOTAL[^0-9\n]{{0,20}}({_NUMBER})")
+#: A total, where the other notation (``3.000,50``, ``3000,50``, ``3.000``) is asked, never read as another
+#: amount. A line's quantity is not held to this: it is only compared, and ``12.500`` kg is written so.
+_TOTAL_NUMBER = rf"(?![1-9][0-9]{{0,2}}\.[0-9]{{3}}(?![0-9])){_NUMBER}(?![.,][0-9])"
+_TOTAL = re.compile(rf"IMPORTE\s+TOTAL[^0-9\n]{{0,20}}({_TOTAL_NUMBER})")
 _DOC = re.compile(r"(?<![A-Z0-9])(E001|F[A-Z0-9]{3}) ?- ?(?:N[°º] ?)?([0-9]{1,8})(?![0-9])")
 #: What ``exports_files.total`` holds; a larger number read from a text is no total.
 _TOTAL_LIMIT = Decimal(10**10)
@@ -174,7 +177,7 @@ def total_read(read: FileText) -> Decimal | None:
 
 def typed_total(text: str) -> Decimal | None:
     """A total a person typed, as ``3,000.00``; None when it is not one."""
-    if re.fullmatch(_NUMBER, text.strip()) is None:
+    if re.fullmatch(_TOTAL_NUMBER, text.strip()) is None:
         return None
     cents = _in_cents(_number(text.strip()))
     return cents if cents is not None and cents > 0 else None

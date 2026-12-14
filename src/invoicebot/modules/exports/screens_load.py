@@ -50,10 +50,13 @@ _EDITS = {
 
 
 def load_day(text: str, today: date) -> date | None:
-    """The day ``dd/mm`` means, or None; one over six months past is next year's."""
+    """The day ``dd/mm`` means, or None.
+
+    A day up to six months past keeps its year, even across New Year; an older one is next year's.
+    """
     if (found := _DAY.fullmatch(text)) is None:
         return None
-    for year in (today.year, today.year + 1):
+    for year in (today.year - 1, today.year, today.year + 1):
         try:
             day = date(year, int(found[2]), int(found[1]))
         except ValueError:
