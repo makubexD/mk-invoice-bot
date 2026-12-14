@@ -940,6 +940,30 @@ async def test_buyer_edit_drops_the_flow_and_buyer_answers(
     assert row == ({"comercio": "Local Uno"},)
 
 
+async def test_date_edit_drops_the_confirmed_answer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D126, BR-E03: a changed value is asked about again, so [Confirmar] is forgotten."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(
+        db_pool,
+        profile_id,
+        "CONFIRMING",
+        _reading(await _today(db_pool)),
+        rule_id="BR-R03",
+        answers={"flow": WORK_FLOW, "confirmed": True},
+    )
+    msg = _message(profile_id, external_id=_external_id(), text="fecha=05/01/2030")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        stored = (await _flow_data(conn, invoice_id)).get("answers")
+
+    assert stored == {"flow": WORK_FLOW}
+
+
 async def test_same_total_confirms_without_routing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
