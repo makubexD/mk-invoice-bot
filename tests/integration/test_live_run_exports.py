@@ -9,7 +9,6 @@ mail to the loading contact (step 8), SOL (step 10), real Drive (step 13) and th
 
 from __future__ import annotations
 
-import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -311,17 +310,20 @@ async def _filed_in_drive(folders: FakeFolders) -> None:
     ]
     inside = {item.name: item.id for item in await folders.children(operation.id)}
     assert {"3_Carga", "4_Documentos", "5_Correos"} <= set(inside)
-    documents = ("packing_list.pdf", "packing_list_datos", "Factura.xml", "BL_borrador.pdf", "DAM.pdf")
-    for subfolder, kinds in (("3_Carga", ("Ticket.pdf", "Guía.pdf")), ("4_Documentos", documents)):
+    # A document whose number was read ends in it (R-E9).
+    expected = {
+        "3_Carga": ("Ticket.pdf", "Guía_EG07-00000012.pdf"),
+        "4_Documentos": (
+            "packing_list.pdf",
+            "packing_list_datos",
+            "Factura_E001-12.xml",
+            "BL_borrador.pdf",
+            "DAM.pdf",
+        ),
+    }
+    for subfolder, kinds in expected.items():
         names = {item.name for item in await folders.children(inside[subfolder])}
-        # A document whose number was read ends in it (R-E9).
-        for kind in kinds:
-            stem, _, extension = f"COT-2027-001_{kind}".partition(".")
-            suffix = re.escape(f".{extension}") if extension else ""
-            assert any(re.fullmatch(f"{re.escape(stem)}(_[^.]+)?{suffix}", n) for n in names), (
-                subfolder,
-                kind,
-            )
+        assert {f"COT-2027-001_{kind}" for kind in kinds} <= names, subfolder
 
 
 async def _only_contenedor_shown(chat: CatalogChat, pool: Pool, tmp_path: Path) -> None:
