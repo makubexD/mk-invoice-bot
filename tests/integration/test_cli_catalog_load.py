@@ -1,6 +1,7 @@
 """Integration tests for ``invoicebot catalog-load`` (R-C23, R-C24, E-D069)."""
 
 import asyncio
+import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -239,3 +240,34 @@ async def test_the_load_follows_the_owner_s_sunat_switch(
 
     assert code == 0
     assert asked == [False]
+
+
+@pytest.mark.usefixtures("clean")
+async def test_import_sends_every_doubt_and_names_a_hidden_category_by_place(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-C28: all the doubts reach the owner, and the terminal never prints a hidden category's name."""
+    settings = _settings(db_pool, tmp_path, LOAD)
+    path = tmp_path / "seed.json"
+    supplier = {"key": "s1", "name": "Proveedor Demo", "kind": "goods", "category": "Categoria Demo"}
+    doubts = [{"text": f"Duda {number} " + "x" * 400} for number in range(1, 26)]
+    other = {**supplier, "key": "s2", "name": "Proveedor Dos", "category": "categoria demo"}
+    seed = {"version": 1, "suppliers": [supplier, other], "doubts": doubts}
+    path.write_text(json.dumps(seed), encoding="utf-8")
+    shown: list[str] = []
+    args = ["catalog-import", "--file", str(path)]
+
+    assert await asyncio.to_thread(main, args, settings=settings, show=shown.append) == 0
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = %s ORDER BY id",
+            (REPORT_RULE_ID,),
+        )
+        sent = "\n".join(row[0] for row in await cur.fetchall())
+        await conn.execute("UPDATE catalog_categories SET hidden_at = now() WHERE name = 'Categoria Demo'")
+    assert all(f"Duda {number} " in sent for number in range(1, 26))
+
+    shown.clear()
+    assert await asyncio.to_thread(main, args, settings=settings, show=shown.append) == 1
+    assert {"suppliers.0.category: hidden", "suppliers.1.category: hidden"} <= set(shown)
+    assert not any("categoria demo" in line.casefold() for line in shown)
