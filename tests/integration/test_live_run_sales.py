@@ -57,6 +57,7 @@ class Walk:
         self.watches: list[MailWatch] = []
         self.chat: CatalogChat
         self.last = Replies()
+        self.internal = ""
 
     async def set_up(self, *, emails: tuple[str, ...] = (BUYER,), expenses: bool = True) -> None:
         category = await add_category(self.pool)
@@ -198,6 +199,7 @@ async def _priced(walk: Walk, price: str = "inca kola a 1.50") -> None:
     await walk.tap("Escribir precios")
     await walk.say(price)
     assert "VE-029" in walk.rules(), (walk.rules(), walk.text())
+    walk.internal = walk.text()
     await walk.tap("Usar estas")
     assert walk.rules()[-2:] == ["VE-031", "VE-032"]
 
@@ -264,8 +266,11 @@ async def _quote_and_send_steps(walk: Walk) -> int:
 
     await walk.tap("Ver PDF")  # 6
     assert walk.rules() == ["VE-043"]
-    cells = str(list(walk.sheet.named.values()))
-    assert "1.5" in cells and "1.00" not in cells and "argen" not in cells, cells  # R-Q26
+    for figure in ("Costo S/ 375.00", "Margen 50 %", "T.C. 3.75"):  # R-Q26: chat only
+        assert figure in walk.internal, walk.internal
+    cells = {v for rows in walk.sheet.named.values() for row in rows for v in row}
+    assert Decimal("1.5000") in cells, cells
+    assert not cells & {Decimal("375"), Decimal("50"), Decimal("3.75")}, cells
 
     quote = await walk.quote()
     await walk.press("edit", quote)  # 7
@@ -444,27 +449,29 @@ async def test_an_unverified_reply_only_offers_something_else(walk: Walk) -> Non
 async def test_wrong_turns_in_a_payment_change_nothing(walk: Walk) -> None:
     """live-run #15, #19 edges (R-Q40, R-Q44): text for an amount, a Word file, a stranger."""
     await walk.set_up()
+    admin = await walk.as_staff()  # Daniel quotes; the admin registers the payment
     quote = await _sent(walk)
-    await walk.press("pay", quote)
-    await walk.say("hola")
-    assert walk.rules() == ["VE-054"], (walk.rules(), walk.text())
-    await walk.say("100")
-    await walk.tap("Banco A Dólares")
-    walk.last = await walk.chat.send_file(
-        "pago.docx",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        b"PK\x03\x04 synthetic",
-    )
-    assert walk.rules() == ["VE-078"], (walk.rules(), walk.text())
-    assert await walk.sql(_BOOK) == []
-    await walk.file("voucher.jpg")
-    await walk.tap("Confirmar")
-    ((payment,),) = await walk.sql("SELECT max(receipt_id) FROM sales_shares")
 
-    await walk.as_staff()  # Daniel has Ventas, but neither registered it nor is an admin
-    refused = await walk.chat.press(f"ven_fix_{payment}_{quote}")
-    assert "VE-075" not in [s.rule_id for s in refused], refused
+    async def admin_does(replies: Any) -> list[str | None]:
+        return [s.rule_id for s in await replies if s.rule_id not in _NOTICES]
+
+    assert await admin_does(admin.press(f"ven_pay_{quote}")) == ["VE-054"]
+    assert await admin_does(admin.send("hola")) == ["VE-054"]
+    assert await admin_does(admin.send("100")) == ["VE-055"]
+    account = [b.id for s in await admin.send("hola") for b in s.buttons if b.title == "Banco A Dólares"]
+    assert await admin_does(admin.press(account[0])) == ["VE-057"]
+    word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    assert await admin_does(admin.send_file("pago.docx", word, b"PK\x03\x04 synthetic")) == ["VE-078"]
+    assert await walk.sql(_BOOK) == []
+    assert await admin_does(admin.send_file("voucher.jpg", "image/jpeg", PHOTO)) == ["VE-059"]
+    confirm = [b.id for s in await admin.send("hola") for b in s.buttons if b.title == "Confirmar"]
+    assert await admin_does(admin.press(confirm[0])) == ["VE-061"]
+
+    ((receipt,),) = await walk.sql("SELECT max(receipt_id) FROM sales_shares")
+    walk.last = await walk.chat.press(f"ven_fix_{receipt}_{quote}")  # not his payment to correct
+    assert walk.rules() == ["VE-051"], (walk.rules(), walk.text())
     assert await walk.sql(_BOOK) == [("BANCOAD", _CONCEPT, Decimal("100.00"))]
+    assert await admin_does(admin.press(f"ven_fix_{receipt}_{quote}")) == ["VE-075"]  # control
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -544,7 +551,8 @@ async def test_cancel_a_paid_quotation_and_the_owed_list(walk: Walk, choice: str
     assert walk.rules() == ["VE-074"], (walk.rules(), walk.text())
     assert len(walk.mail.drafts) == drafts + 1
     reminder = list(walk.mail.drafts.values())[-1][0]
-    assert "COT-2026-001" in reminder.body and "150.00" in reminder.body, reminder.body  # VE-205
+    assert "COT-2026-001" in reminder.body, reminder.body  # VE-205
+    assert "150.00" in reminder.body, reminder.body
     assert len(walk.mail.sent) == 1
 
     await _pay(walk, quote, "150", "voucher.jpg")
