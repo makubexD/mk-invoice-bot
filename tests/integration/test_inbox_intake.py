@@ -10,6 +10,7 @@ from integration.inbox_chat import (
     Pool,
     _empty_inbox,  # noqa: F401  autouse
     arrive,
+    buttons,
     chat_for,
     said,
     watching,
@@ -36,6 +37,30 @@ async def test_a_new_mail_is_listed(db_pool: Pool, tmp_path: Path) -> None:
 
     assert "facturas@servicios.example" in said(replies)
     assert "Factura F002-318" in said(replies)
+
+
+async def test_keeping_and_ignoring_a_mail_acts_on_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I4: no mail is sent or drafted, and no message goes out about one that arrives."""
+    mail = FakeMail()
+    chat = chat_for(db_pool, tmp_path, "telegram", mail)
+    await watching(chat)
+    arrived = mail.add("t1", subject="Factura F002-318", sender="facturas@servicios.example")
+    async with db_pool.connection() as conn:
+        before = await (await conn.execute("SELECT count(*) FROM outbox")).fetchone()
+
+    await arrive(chat)
+    async with db_pool.connection() as conn:
+        after = await (await conn.execute("SELECT count(*) FROM outbox")).fetchone()
+    listed = buttons(await chat.send("/correo"))
+    card = buttons(await chat.press(listed["1"]))
+    confirm = buttons(await chat.press(card["Ignorar remitente"]))
+    done = await chat.press(confirm["Confirmar"])
+
+    assert "No hay correo sin atender." in said(done)
+
+    assert after == before
+    assert (mail.sent, mail.drafts) == ([], {})
+    assert mail.messages == {arrived.id: arrived}
 
 
 async def test_what_is_kept_of_a_mail_is_plain() -> None:

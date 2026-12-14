@@ -131,6 +131,30 @@ async def test_failures_are_counted_in_a_row_and_a_recovery_is_logged(
     assert "secret detail" not in caplog.text
 
 
+async def test_a_failed_run_logs_where_it_failed_not_its_text(
+    waits: list[float], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-9.12: the failure line carries the place (file:line) of the error, never its text."""
+
+    async def run(context: TaskContext) -> None:
+        raise RuntimeError("secret detail +51999888777")
+
+    async def sleep(seconds: float) -> None:
+        if waits:
+            raise asyncio.CancelledError
+        waits.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    [loop] = _loops(_module(PeriodicTask("sync", _EVERY, run)))
+
+    with caplog.at_level("ERROR", logger="invoicebot.kernel.daily"), pytest.raises(asyncio.CancelledError):
+        await loop()
+
+    [record] = caplog.records
+    assert record.where.startswith("test_kernel_periodic.py:")  # type: ignore[attr-defined]  # extra field
+    assert "+51999888777" not in caplog.text
+
+
 async def test_a_run_over_its_limit_is_stopped_and_logged(
     waits: list[float], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

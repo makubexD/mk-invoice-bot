@@ -786,7 +786,9 @@ async def test_a_reload_task_that_raises_is_logged(caplog: pytest.LogCaptureFixt
     with caplog.at_level(logging.ERROR, logger="invoicebot.app"):
         _log_reload_failure(task)
 
-    assert [record.getMessage() for record in caplog.records] == ["config reload failed"]
+    [message] = [record.getMessage() for record in caplog.records]
+    assert message.startswith("config reload failed: OSError at ")
+    assert "gone" not in caplog.text
 
 
 async def test_single_microsoft_account_builds_flow_b_without_the_bot_mailbox(tmp_path: Path) -> None:

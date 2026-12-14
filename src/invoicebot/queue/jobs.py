@@ -272,6 +272,7 @@ async def fail(conn: AsyncConnection[Any], job: Job, error: str, *, on_dead: OnD
     """
     new_attempts = job.attempts + 1
     dead = new_attempts >= MAX_ATTEMPTS
+    backoff = backoff_minutes(new_attempts)
     # One transaction, so a parked job and its failed invoice change together.
     async with conn.transaction():
         if dead:
@@ -302,17 +303,27 @@ async def fail(conn: AsyncConnection[Any], job: Job, error: str, *, on_dead: OnD
                     "job_id": job.id,
                     "lease_until": job.lease_until,
                     "error": error,
-                    "backoff": backoff_minutes(new_attempts),
+                    "backoff": backoff,
                 },
             )
         row = await cur.fetchone()
         if row is None:
             return False
+        invoice_id = int(row[0])
         if dead:
-            invoice_id = int(row[0])
             await _fail_invoice(conn, invoice_id, error)
             await on_dead(conn, invoice_id, job.step, error)
-        return True
+    # After the commit, so the line says what was kept: a failing ``on_dead`` rolls the park back.
+    logger.warning(
+        "job %d (%s) failed, attempt %d of %d, %s",
+        job.id,
+        job.step,
+        new_attempts,
+        MAX_ATTEMPTS,
+        "parked" if dead else f"retry in {backoff} min",
+        extra={"invoice_id": invoice_id},
+    )
+    return True
 
 
 async def is_dead(conn: AsyncConnection[Any], job_id: int) -> bool:

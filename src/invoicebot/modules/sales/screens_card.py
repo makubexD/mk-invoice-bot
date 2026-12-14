@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+from psycopg import AsyncConnection
+
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
@@ -93,18 +97,23 @@ async def payable(ctx: ModuleContext, quote: records.Quote, *, fixing: int | Non
     It needs the expenses module, whose book takes the row, and a price on every line. ``fixing``
     is a receipt being corrected (R-Q44): it does not count, and the payment state does not matter.
     """
-    if not ctx.module_on("expenses") or quote.state == "cancelled":
+    return ctx.module_on("expenses") and await owing(ctx.conn, quote, fixing=fixing)
+
+
+async def owing(conn: AsyncConnection[Any], quote: records.Quote, *, fixing: int | None = None) -> bool:
+    """Whether there is something a payment would cover, apart from where it would be booked."""
+    if quote.state == "cancelled":
         return False
     if fixing is None and quote.pay_state not in ("pending", "partial"):
         return False
-    sale = await records.sale(ctx.conn, quote.id)
+    sale = await records.sale(conn, quote.id)
     if sale is None:
         return False
     # A held quotation's draft never hides the payment of what was agreed (R-E20).
-    lines = await records.sale_lines(ctx.conn, quote.id, sale.agreed_version or sale.current_version)
+    lines = await records.sale_lines(conn, quote.id, sale.agreed_version or sale.current_version)
     if not lines or any(line.price is None for line in lines):
         return False
-    return await payments.owed(ctx.conn, quote, without=fixing) > 0
+    return await payments.owed(conn, quote, without=fixing) > 0
 
 
 @screen("open")
