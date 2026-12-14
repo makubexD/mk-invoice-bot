@@ -9,7 +9,7 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.sale_folder import MAX_BYTES, XML_EXTENSIONS
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import drive, records, rights
+from invoicebot.modules.exports import checks, drive, invoice, records, rights
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_home import home
@@ -147,10 +147,10 @@ async def take(
     if await waits(ctx, operation, (kind,)):  # R-E46: the mail's "Usar" and a step opened before the tap
         return
     follow = None if operation.state == "closed" else FILED.get(kind)
-    file_id, name = await _save(ctx, seams, operation, kind, media)
     read = FileText("")
     if follow is not None and kind not in _UNREAD:
         read = await _read(seams, media)
+    file_id, name = await _save(ctx, seams, operation, kind, media, _number(kind, read))
     new = records.NewFile(kind, file_id, name, source_message_id=source)
     added = await records.add_file(ctx.conn, By(ctx.person, ctx.now), operation, new)
     await ctx.close_focus()
@@ -174,8 +174,20 @@ async def _read(seams: Seams, media: MediaFile) -> FileText:
         return FileText("")
 
 
+def _number(kind: str, read: FileText) -> str | None:
+    """The document number ``read`` states, for the kinds whose file name carries it (R-E9)."""
+    if kind == "invoice":
+        return invoice.number_read(read)
+    return checks.guide_number(read.text) if kind == "guide" else None
+
+
 async def _save(
-    ctx: ModuleContext, seams: Seams, operation: records.Operation, kind: str, media: MediaFile
+    ctx: ModuleContext,
+    seams: Seams,
+    operation: records.Operation,
+    kind: str,
+    media: MediaFile,
+    document: str | None,
 ) -> tuple[str, str]:
     """Put the file in Drive; its type is the one that was read, not the one announced.
 
@@ -196,5 +208,6 @@ async def _save(
         word=ctx.texts[KINDS[kind]],
         ext=ext,
         mime=media.mime,
+        document=document,
     )
     return await drive.save(seams.folders, seams.operations_folder_id, filing, media.data)

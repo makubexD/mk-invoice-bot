@@ -84,6 +84,7 @@ async def test_an_accepted_invoice_is_filed_and_its_step_done(db_pool: Pool, tmp
     async with db_pool.connection() as conn:
         done = await (await conn.execute("SELECT invoice_ok_at FROM exports_documents")).fetchone()
     assert (file.doc, file.total is not None) == ("F001-1", True)
+    assert all(name.rsplit(".", 1)[0].endswith("_Factura_F001-1") for name in _names(folders))
     assert len(_names(folders)) == 3
     assert {name.rsplit(".", 1)[1] for name in _names(folders)} == {"xml", "zip", "pdf"}
     assert done is not None

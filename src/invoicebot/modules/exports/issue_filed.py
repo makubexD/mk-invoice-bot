@@ -84,7 +84,13 @@ async def file_one(task: TaskContext, seams: Seams) -> bool:
                 if data is None:
                     continue
                 filing = drive.Filing(
-                    sale, "" if customer is None else customer.short_name, issue.kind, word, ext, mime
+                    sale,
+                    "" if customer is None else customer.short_name,
+                    issue.kind,
+                    word,
+                    ext,
+                    mime,
+                    doc_of(issue),
                 )
                 saved[ext] = await drive.save(seams.folders, seams.operations_folder_id, filing, bytes(data))
         except StorageUnavailable as err:
