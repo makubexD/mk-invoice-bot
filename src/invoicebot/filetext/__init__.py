@@ -51,12 +51,13 @@ class HelperReader:
     async def read(self, file: MediaFile) -> FileText:
         """Return the text of ``file``, or an empty one when it cannot be read."""
         try:
-            if file.mime.endswith("/xml") or PurePath(file.name).suffix.lower() == ".xml":
-                return await asyncio.to_thread(_from_xml, file.data)
+            # The mime decides first: a sender may name a PDF or a photo anything (D227).
             if file.mime == "application/pdf":
                 return await self._from_helper("pdf", file.data, self.media.max_bytes.pdf)
             if file.mime.startswith("image/"):
                 return await self._from_helper("photo", file.data, self.media.max_bytes.image)
+            if file.mime.endswith("/xml") or PurePath(file.name).suffix.lower() == ".xml":
+                return await asyncio.to_thread(_from_xml, file.data)
         except (XmlRejected, OSError, TimeoutError, RuntimeError, ValueError, KeyError, TypeError) as err:
             logger.warning("file reading failed: %s", type(err).__name__)
         return FileText("")

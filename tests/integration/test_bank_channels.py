@@ -58,6 +58,7 @@ SETTINGS = {
     "accounts": [
         {
             "code": "BA-PEN",
+            "password_secret": "bank_ba_pen",
             "name": "Banco A",
             "currency": "PEN",
             "last4": "1234",
@@ -69,6 +70,7 @@ SETTINGS = {
         },
         {
             "code": "BB-USD",
+            "password_secret": "bank_bb_usd",
             "name": "Banco B",
             "currency": "USD",
             "last4": "5678",
@@ -101,7 +103,7 @@ class _Owner:
             company_ruc=COMPANY_RUC,
             folders=self.folders,
             media=FakeMedia(),
-            pdf_unlocker=HelperUnlocker(passwords=(PASSWORD,)),
+            pdf_unlocker=HelperUnlocker(read_password=lambda _name: PASSWORD),
         )
         factories = {"catalog": AVAILABLE["catalog"], "bank": api.build}
         self.chat = CatalogChat(pool, tmp_path, channel, factories=factories, deps=deps, sender=OWNER)

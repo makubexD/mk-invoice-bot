@@ -92,7 +92,7 @@ class _Unlockers:
 
     def __call__(self, section: Mapping[str, Any]) -> HelperUnlocker:
         self.sections.append(section)
-        return HelperUnlocker(passwords=())
+        return HelperUnlocker(read_password=lambda _name: None)
 
 
 async def test_bank_alone_gets_drive_and_the_unlocker(

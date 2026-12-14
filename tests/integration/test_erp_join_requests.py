@@ -325,6 +325,26 @@ async def test_over_the_daily_limit_a_stranger_is_ignored(bot: _Bot) -> None:
     assert len(bot.answers()) == 1
 
 
+@pytest.mark.parametrize("erp_yaml", ["enabled: [admin]\njoin_requests: {max_per_day: 1}\n"], indirect=True)
+async def test_an_approved_request_stays_in_the_daily_limit_for_24_hours(bot: _Bot) -> None:
+    """R-K32: approving does not make room; a day later it does, and the time is erased."""
+    await bot.telegram()
+    await _let_in(bot)
+    assert await bot.rows("SELECT 1 FROM k_join_requests") == []
+
+    await bot.telegram(STRANGER + 1)
+
+    assert await bot.rows("SELECT 1 FROM k_join_requests") == []
+    assert len(await bot.rows("SELECT 1 FROM k_join_approved")) == 1
+
+    async with bot.pool.connection() as conn:
+        await conn.execute("UPDATE k_join_approved SET created_at = now() - interval '25 hours'")
+    await bot.telegram(STRANGER + 1)
+
+    assert len(await bot.rows("SELECT 1 FROM k_join_requests")) == 1
+    assert await bot.rows("SELECT 1 FROM k_join_approved") == []
+
+
 @pytest.mark.parametrize("erp_yaml", ["enabled: [catalog]\n"], indirect=True)
 async def test_without_the_admin_module_a_stranger_is_ignored(bot: _Bot) -> None:
     """R-K30: nobody could decide, so nothing is answered or stored."""

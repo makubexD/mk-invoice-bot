@@ -21,6 +21,7 @@ from integration.purchases_chat import clean_purchases  # noqa: F401  autouse on
 from integration.test_exports_guide import _one
 from integration.test_exports_invoice_chat import _PDF, _XML, _noted, _ready, _upload
 from invoicebot.kernel.files import FileText
+from invoicebot.modules.exports import records
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -53,6 +54,9 @@ async def test_a_note_and_a_new_invoice_that_add_up_are_accepted(db_pool: Pool, 
 
     asked = _one(await _correct(chat, operation_id), "EM-051")
     assert (await _noted(db_pool, operation_id)).invoice_ok_at is None
+    async with db_pool.connection() as conn:
+        filed = [f.name for f in await records.files_of(conn, operation_id) if f.kind == "credit_note"]
+    assert [name.endswith("_E001-3.pdf") for name in filed] == [True], filed
     _one(await chat.press(asked.buttons[0].id), "EM-017")
     files[_XML] = replace(matching, doc="E001-13")
     said = _one(await chat.send_file("f.xml", "application/xml", _XML), "EM-052")

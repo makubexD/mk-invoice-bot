@@ -211,7 +211,8 @@ def with_bank(
 
     ``unlocker`` gets the validated ``modules.bank`` section and is not called otherwise, so no
     password is read while ``bank`` is off. A caller whose helper will open PDFs needs
-    ``inputs.helper_prefix``, the sandbox: the helper opens a sent PDF with every password (E-D127).
+    ``inputs.helper_prefix``, the sandbox: the helper opens a sent PDF with the passwords of the
+    accounts on (E-D127, E-D302).
     The Menú listing passes ``runs_helper=False``.
     """
     try:
@@ -287,7 +288,7 @@ def dry_deps(
     No password is loaded and no token read: for the Menú listing and the config check.
     """
     seams = SeamInputs(cfg, config_dir, http, _NoSignIn, (), erp)
-    unlocker = HelperUnlocker(passwords=(), slot=HEAVY)
+    unlocker = HelperUnlocker(read_password=lambda _name: None, slot=HEAVY)
     bare = replace(bare, receipt_release=release_receipt)
     deps = with_bank(with_expenses(bare, seams), seams, lambda _section: unlocker, runs_helper=False)
     return with_company_mail(with_sales(deps, seams), seams)

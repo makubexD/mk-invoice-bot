@@ -24,6 +24,7 @@ from invoicebot.channels.base import (
     InboundMessage,
     JoinAsk,
     Link,
+    clean_file_name,
     clean_name,
     split_lines,
 )
@@ -337,11 +338,18 @@ def _document_content(document: object, text: str) -> _Content | None:
     if file_id is None or mime is None or not _is_file_id(file_id):
         return None
     kind = document_kind(mime)
-    if kind is None and mime == _OCTET_STREAM_MIME and _is_xml_name(_str_field(document, "file_name")):
+    file_name = _str_field(document, "file_name")
+    if kind is None and mime == _OCTET_STREAM_MIME and _is_xml_name(file_name):
         kind, mime = "xml", _XML_MIME
     if kind is None:
         return _Content(text=text)
-    attachment = Attachment(kind=kind, media_ref=file_id, mime=mime, size=_file_size(document))
+    attachment = Attachment(
+        kind=kind,
+        media_ref=file_id,
+        mime=mime,
+        size=_file_size(document),
+        name=clean_file_name(file_name),
+    )
     return _Content(text=text, attachments=[attachment])
 
 

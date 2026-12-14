@@ -68,7 +68,7 @@ async def test_changed_folder_is_used_by_the_filing_and_the_reminder(db_pool: Po
         company_ruc=COMPANY_RUC,
         folders=folders,
         media=FakeMedia(),
-        pdf_unlocker=HelperUnlocker(passwords=(), slot=HEAVY),
+        pdf_unlocker=HelperUnlocker(read_password=lambda _name: None, slot=HEAVY),
     )
     built: list[Module] = []
 

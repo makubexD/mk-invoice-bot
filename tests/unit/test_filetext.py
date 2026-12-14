@@ -136,3 +136,13 @@ async def test_a_credit_note_xml_is_never_read_as_an_invoice() -> None:
     read = await _reader().read(MediaFile(note, "application/xml", "nota.xml"))
 
     assert read == FileText("", kind="nota_credito", credit_note=CreditNote("FC01-7", None, None, "PEN"))
+
+
+async def test_a_pdf_named_xml_is_still_read_as_a_pdf() -> None:
+    """D227: the sender's file name never turns a PDF into an XML."""
+    lines = range_lines("1234", "SOLES", date(2026, 11, 1), date(2026, 11, 30))
+    pdf = _pdf(statement_pdf(lines))
+
+    named = MediaFile(pdf.data, pdf.mime, "factura.xml")
+
+    assert await _reader().read(named) == await _reader().read(pdf) != FileText("")

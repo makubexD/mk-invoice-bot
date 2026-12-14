@@ -226,4 +226,4 @@ async def test_flate_bomb_is_ended_by_the_limits_not_by_the_timeout() -> None:
     pdf = _flate_bomb()
     assert len(pdf) < 200_000
     with pytest.raises(RuntimeError, match="exited with code"):
-        await HelperUnlocker(passwords=()).unlock(pdf)
+        await HelperUnlocker(read_password=lambda _name: None).unlock(pdf, ())

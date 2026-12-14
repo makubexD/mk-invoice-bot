@@ -5,6 +5,7 @@ Shared by ``exports``, for a sale with a shipment, and ``sales``, for one withou
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from invoicebot.kernel import numbers
@@ -14,11 +15,16 @@ LOADING, DOCUMENTS, MAIL = "3_Carga", "4_Documentos", "5_Correos"
 #: The largest file a sale's folder takes by hand or by mail.
 MAX_BYTES = 10 * 1024 * 1024
 XML_EXTENSIONS = {"application/xml": "xml", "text/xml": "xml"}
+#: A document number fit for a file name; it is read from the file, so anything else is left out.
+_DOCUMENT = re.compile(r"[A-Z0-9-]{1,20}")
 
 
 @dataclass(frozen=True, slots=True)
 class Filing:
-    """One file to save: the sale it joins and what it is. Nothing of it comes from the sender."""
+    """One file to save: the sale it joins and what it is.
+
+    Only ``document`` comes from the file itself, and ``save`` checks it before it names anything.
+    """
 
     number: str
     folder_id: str | None
@@ -27,6 +33,7 @@ class Filing:
     word: str
     ext: str
     mime: str
+    document: str | None = None
 
 
 async def subfolders(
@@ -40,7 +47,8 @@ async def subfolders(
 async def save(folders: Folders, root_id: str, filing: Filing, data: bytes) -> tuple[str, str]:
     """Save ``data`` under the sale's folder and return its file id and name.
 
-    The name is ``<number>_<word>.<ext>``; a taken one gets ``_2``, ``_3``, so nothing is overwritten.
+    The name is ``<number>_<word>[_<document>].<ext>`` (R-E9); a taken one gets ``_2``, ``_3``, so
+    nothing is overwritten.
 
     Raises:
         StorageUnavailable: Drive cannot be used now.
@@ -49,6 +57,8 @@ async def save(folders: Folders, root_id: str, filing: Filing, data: bytes) -> t
     folder_id = made[filing.subfolder]
     taken = {item.name for item in await folders.children(folder_id)}
     stem = f"{filing.number}_{filing.word.replace(' ', '_')}"
+    if filing.document is not None and _DOCUMENT.fullmatch(filing.document):
+        stem = f"{stem}_{filing.document}"
     name, place = f"{stem}.{filing.ext}", 1
     while name in taken:
         place += 1

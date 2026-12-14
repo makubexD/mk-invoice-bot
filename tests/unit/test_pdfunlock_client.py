@@ -18,6 +18,7 @@ from invoicebot.pdfunlock import unlock as unlock_module
 from invoicebot.pdfunlock.unlock import HelperUnlocker, build_unlocker
 from invoicebot.secrets import SecretStore
 
+NAMES = ("bank_a",)
 PASSWORD = "s3cret-pass"  # noqa: S105 - synthetic test password
 PDF = b"%PDF-original"
 
@@ -52,7 +53,7 @@ def _use(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any]) -> FakeHelper:
 async def test_plain_answer_returns_the_input_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
     """E-D037: ``plain`` keeps the original bytes and was_locked is False."""
     _use(monkeypatch, {"state": "plain", "text": "hola"})
-    result = await HelperUnlocker(passwords=(PASSWORD,)).unlock(PDF)
+    result = await HelperUnlocker(read_password=_known).unlock(PDF, NAMES)
     assert (result.text, result.data, result.was_locked) == ("hola", PDF, False)
 
 
@@ -60,7 +61,7 @@ async def test_plain_answer_with_a_copy_returns_the_decoded_copy(monkeypatch: py
     """R-G33: ``plain`` with ``pdf`` returns the copy, not the encrypted input; no password was needed."""
     copy = b"%PDF-copy"
     _use(monkeypatch, {"state": "plain", "text": "hola", "pdf": base64.b64encode(copy).decode("ascii")})
-    result = await HelperUnlocker(passwords=()).unlock(PDF)
+    result = await HelperUnlocker(read_password=_known).unlock(PDF, ())
     assert (result.data, result.was_locked) == (copy, False)
 
 
@@ -68,7 +69,7 @@ async def test_unlocked_answer_returns_the_decoded_copy(monkeypatch: pytest.Monk
     """E-D037: ``unlocked`` returns the decoded copy and was_locked is True."""
     copy = b"%PDF-copy"
     _use(monkeypatch, {"state": "unlocked", "text": "hola", "pdf": base64.b64encode(copy).decode("ascii")})
-    result = await HelperUnlocker(passwords=(PASSWORD,)).unlock(PDF)
+    result = await HelperUnlocker(read_password=_known).unlock(PDF, NAMES)
     assert (result.data, result.was_locked) == (copy, True)
 
 
@@ -76,14 +77,14 @@ async def test_locked_answer_raises_pdf_locked(monkeypatch: pytest.MonkeyPatch) 
     """E-D037: ``locked`` raises PdfLocked."""
     _use(monkeypatch, {"state": "locked"})
     with pytest.raises(PdfLocked):
-        await HelperUnlocker(passwords=(PASSWORD,)).unlock(PDF)
+        await HelperUnlocker(read_password=_known).unlock(PDF, NAMES)
 
 
 async def test_unreadable_answer_raises_pdf_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
     """E-D037: ``unreadable`` raises PdfUnreadable."""
     _use(monkeypatch, {"state": "unreadable"})
     with pytest.raises(PdfUnreadable):
-        await HelperUnlocker(passwords=()).unlock(PDF)
+        await HelperUnlocker(read_password=_known).unlock(PDF, ())
 
 
 @pytest.mark.parametrize("answer", [{"state": "weird"}, {"nostate": 1}, {"state": "unlocked", "text": "x"}])
@@ -93,7 +94,7 @@ async def test_unexpected_answer_raises_runtime_error(
     """E-D037: an answer outside the documented states is a RuntimeError, so the job retries."""
     _use(monkeypatch, answer)
     with pytest.raises(RuntimeError):
-        await HelperUnlocker(passwords=()).unlock(PDF)
+        await HelperUnlocker(read_password=_known).unlock(PDF, ())
 
 
 @pytest.mark.parametrize(
@@ -112,10 +113,14 @@ async def test_answer_of_the_wrong_types_is_a_runtime_error_without_the_answer(
     """R-9.1: the helper reads an untrusted PDF, so its answer is checked; no error carries the text."""
     _use(monkeypatch, answer)
     with pytest.raises(RuntimeError) as raised:
-        await HelperUnlocker(passwords=()).unlock(PDF)
+        await HelperUnlocker(read_password=_known).unlock(PDF, ())
     assert raised.value.__cause__ is None
     assert raised.value.__context__ is None or raised.value.__suppress_context__
     assert "private text" not in str(raised.value)
+
+
+def _known(_name: str) -> str:
+    return PASSWORD
 
 
 def _build(store: SecretStore, section: Mapping[str, Any]) -> HelperUnlocker:
@@ -125,7 +130,7 @@ def _build(store: SecretStore, section: Mapping[str, Any]) -> HelperUnlocker:
 async def test_output_cap_holds_the_largest_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     """R-9.1: the largest copy plus the longest text, every character escaped, is not cut off."""
     fake = _use(monkeypatch, {"state": "plain", "text": ""})
-    await HelperUnlocker(passwords=(), max_bytes=1000).unlock(PDF)
+    await HelperUnlocker(read_password=_known, max_bytes=1000).unlock(PDF, ())
     longest = {
         "state": "unlocked",
         "text": "\U0001f600" * MAX_TEXT_CHARS,  # outside the BMP: 12 bytes once escaped
@@ -137,7 +142,7 @@ async def test_output_cap_holds_the_largest_answer(monkeypatch: pytest.MonkeyPat
 async def test_helper_prefix_comes_first_in_argv(monkeypatch: pytest.MonkeyPatch) -> None:
     """D147: the sandbox prefix wraps the helper's own argv."""
     fake = _use(monkeypatch, {"state": "plain", "text": ""})
-    await HelperUnlocker(passwords=(), helper_prefix=("sandbox", "--")).unlock(PDF)
+    await HelperUnlocker(read_password=_known, helper_prefix=("sandbox", "--")).unlock(PDF, ())
     assert list(fake.argv[:3]) == ["sandbox", "--", sys.executable]
 
 
@@ -152,8 +157,8 @@ async def test_concurrent_unlocks_run_the_helper_one_after_the_other(monkeypatch
         return b'{"state": "plain", "text": ""}'
 
     monkeypatch.setattr(unlock_module, "run_helper", slow_helper)
-    unlocker = HelperUnlocker(passwords=())
-    await asyncio.gather(unlocker.unlock(PDF), unlocker.unlock(PDF))
+    unlocker = HelperUnlocker(read_password=_known)
+    await asyncio.gather(unlocker.unlock(PDF, NAMES), unlocker.unlock(PDF, NAMES))
     assert events == ["start", "end", "start", "end"]
 
 
@@ -162,7 +167,7 @@ async def test_slot_held_elsewhere_keeps_the_helper_from_starting(monkeypatch: p
     fake = _use(monkeypatch, {"state": "plain", "text": ""})
     slot = asyncio.Semaphore(1)
     await slot.acquire()
-    task = asyncio.create_task(HelperUnlocker(passwords=(), slot=slot).unlock(PDF))
+    task = asyncio.create_task(HelperUnlocker(read_password=_known, slot=slot).unlock(PDF, ()))
     await asyncio.sleep(0.01)
     assert not fake.argv
     slot.release()
@@ -173,7 +178,7 @@ async def test_slot_held_elsewhere_keeps_the_helper_from_starting(monkeypatch: p
 async def test_passwords_travel_on_stdin_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """E-D037: the passwords are in stdin and in no argv item; the argv is this interpreter plus the caps."""
     fake = _use(monkeypatch, {"state": "plain", "text": ""})
-    await HelperUnlocker(passwords=(PASSWORD,), max_bytes=123, max_pages=4).unlock(PDF)
+    await HelperUnlocker(read_password=_known, max_bytes=123, max_pages=4).unlock(PDF, NAMES)
     assert json.loads(fake.stdin)["passwords"] == [PASSWORD]
     assert all(PASSWORD not in item for item in fake.argv)
     assert list(fake.argv) == [sys.executable, "-P", "-m", "invoicebot.pdfunlock", "123", "4"]
@@ -182,8 +187,8 @@ async def test_passwords_travel_on_stdin_only(monkeypatch: pytest.MonkeyPatch) -
 async def test_repr_holds_no_password_and_no_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
     """E-D037: ``repr`` of the unlocker and of its result shows neither passwords nor bytes."""
     _use(monkeypatch, {"state": "plain", "text": "private text"})
-    unlocker = HelperUnlocker(passwords=(PASSWORD,))
-    result = await unlocker.unlock(PDF)
+    unlocker = HelperUnlocker(read_password=_known)
+    result = await unlocker.unlock(PDF, NAMES)
     for text in (repr(unlocker), repr(result)):
         assert PASSWORD not in text
         assert "PDF-original" not in text
@@ -200,23 +205,30 @@ def _section(**second: Any) -> dict[str, Any]:
     }
 
 
-def test_build_unlocker_reads_stored_secrets_and_logs_a_missing_one(caplog: pytest.LogCaptureFixture) -> None:
+async def test_build_unlocker_reads_the_named_secrets_and_logs_a_missing_one(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """E-D037: a stored secret is read; a missing one is skipped and logged by name only."""
-    store = SecretStore({"bank_ba_pen": PASSWORD})
+    fake = _use(monkeypatch, {"state": "plain", "text": ""})
+    unlocker = _build(SecretStore({"bank_ba_pen": PASSWORD}), _section())
     with caplog.at_level(logging.ERROR):
-        unlocker = _build(store, _section())
-    assert unlocker.passwords == (PASSWORD,)
+        await unlocker.unlock(PDF, ("bank_ba_pen", "bank_bb_usd"))
+    assert json.loads(fake.stdin)["passwords"] == [PASSWORD]
     assert [(r.getMessage(), r.__dict__["secret"]) for r in caplog.records] == [
         ("bank password secret missing", "bank_bb_usd")
     ]
     assert PASSWORD not in caplog.text
 
 
-def test_build_unlocker_skips_an_inactive_account() -> None:
-    """E-D037: an inactive account's secret is not read."""
+async def test_build_unlocker_reads_only_the_names_of_each_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """E-D302: an account off at start is read once a call names it, and no other one is."""
+    fake = _use(monkeypatch, {"state": "plain", "text": ""})
     store = SecretStore({"bank_ba_pen": PASSWORD, "bank_bb_usd": "other"})
-    assert _build(store, _section(active=False)).passwords == (PASSWORD,)
-    assert _build(store, _section()).passwords == (PASSWORD, "other")
+    unlocker = _build(store, _section(active=False))
+    await unlocker.unlock(PDF, ("bank_ba_pen",))
+    assert json.loads(fake.stdin)["passwords"] == [PASSWORD]
+    await unlocker.unlock(PDF, ("bank_ba_pen", "bank_bb_usd"))
+    assert json.loads(fake.stdin)["passwords"] == [PASSWORD, "other"]
 
 
 async def test_a_pdf_over_the_limit_is_unreadable_without_starting_the_helper(
@@ -225,7 +237,7 @@ async def test_a_pdf_over_the_limit_is_unreadable_without_starting_the_helper(
     """E-D037: data larger than ``max_bytes`` fails before any process starts."""
     fake = _use(monkeypatch, {"state": "plain", "text": ""})
     with pytest.raises(PdfUnreadable):
-        await HelperUnlocker(passwords=(), max_bytes=3).unlock(PDF)
+        await HelperUnlocker(read_password=_known, max_bytes=3).unlock(PDF, ())
     assert not fake.argv
 
 

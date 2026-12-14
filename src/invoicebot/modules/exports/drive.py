@@ -16,7 +16,7 @@ MAIL_KIND = "mail"
 
 @dataclass(frozen=True, slots=True)
 class Filing:
-    """One file to save: the operation it joins and what it is. Nothing of it comes from the sender."""
+    """One file to save: the operation it joins and what it is; only ``document`` is read from it."""
 
     sale: sales_api.Sale
     customer: str
@@ -24,6 +24,7 @@ class Filing:
     word: str
     ext: str
     mime: str
+    document: str | None = None
 
 
 def _subfolder(kind: str) -> str:
@@ -52,5 +53,6 @@ async def save(folders: Folders, root_id: str, filing: Filing, data: bytes) -> t
         word=filing.word,
         ext=filing.ext,
         mime=filing.mime,
+        document=filing.document,
     )
     return await sale_folder.save(folders, root_id, placed, data)
