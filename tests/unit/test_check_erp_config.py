@@ -11,6 +11,12 @@ import pytest
 SCRIPT = Path(__file__).parents[2] / "scripts" / "check_erp_config.py"
 
 
+@pytest.fixture(autouse=True)
+def _no_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests judge the file alone, whatever the shell exports."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+
 def _script() -> ModuleType:
     spec = importlib.util.spec_from_file_location("check_erp_config", SCRIPT)
     assert spec is not None
@@ -54,3 +60,21 @@ def test_check_pasted_link_names_the_key(tmp_path: Path, capsys: pytest.CaptureF
 
     assert code == 1
     assert any("operations_folder_id" in line for line in lines)
+
+
+def test_check_unreadable_database_fails_without_naming_it(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """R-A29, E-D520 a database that cannot be read is a problem, and its address stays private."""
+    path = tmp_path / "erp.yaml"
+    path.write_text("enabled: [admin]\n", encoding="utf-8")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://someone@127.0.0.1:1/nothing")
+
+    assert _script().main([str(path)]) == 1
+    said = capsys.readouterr()
+    assert said.out == "database: what /admin stored could not be read (OperationalError)\n"
+    assert "127.0.0.1" not in said.err + caplog.text
+    assert "someone" not in said.err + caplog.text

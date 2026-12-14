@@ -35,17 +35,26 @@ KINDS = {
 _EXTENSIONS = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}
 #: An invoice may also be its XML (R-E24).
 _INVOICE_EXTENSIONS = _EXTENSIONS | XML_EXTENSIONS
-# shortcut: the newest files only, so the message stays under P1's 1024 characters.
+#: Files of one "Archivos" message, so it stays under P1's 1024 characters.
 _LISTED = 6
 #: Filed without being compared, so never read (E-D410).
 _UNREAD = ("dam",)
 
 
-async def show_files(ctx: ModuleContext, operation: records.Operation) -> None:
-    """The filed documents with their links, "Subir" and "Volver"."""
-    filed = (await records.files_of(ctx.conn, operation.id))[-_LISTED:]
+async def show_files(ctx: ModuleContext, operation: records.Operation, newer: int = 0) -> None:
+    """The filed documents with their links, "Subir", "Más" when older ones follow, and "Volver".
+
+    ``newer`` is how many of the newest files earlier messages showed.
+    """
+    every = await records.files_of(ctx.conn, operation.id)
+    older = max(len(every) - newer, 0)
+    filed = every[max(older - _LISTED, 0) : older]
+    more: tuple[Button, ...] = ()
+    if older > _LISTED:
+        more = (button("files", ctx.texts["EM-109"], f"{operation.id}_{newer + _LISTED}"),)
     buttons: tuple[Button, ...] = (
         button("upload", ctx.texts["EM-118"], operation.id),
+        *more,
         button("open", ctx.texts["EM-117"], operation.id),
     )
     if not filed:
@@ -57,13 +66,14 @@ async def show_files(ctx: ModuleContext, operation: records.Operation) -> None:
 
 @screen("files")
 async def _files(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    operation_id, _, newer = arg.partition("_")
     operation = None
-    if arg.isdecimal() and rights.allowed(ctx.areas, "work"):
-        operation = await records.get_operation(ctx.conn, int(arg))
+    if operation_id.isdecimal() and rights.allowed(ctx.areas, "work"):
+        operation = await records.get_operation(ctx.conn, int(operation_id))
     if operation is None or operation.state == "cancelled":
         await home(ctx)
         return
-    await show_files(ctx, operation)
+    await show_files(ctx, operation, int(newer) if newer.isdecimal() else 0)
 
 
 async def fileable(ctx: ModuleContext, arg: str) -> records.Operation | None:

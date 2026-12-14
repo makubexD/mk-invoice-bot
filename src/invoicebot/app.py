@@ -564,6 +564,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             store=store,
             rules=runtime.rules,
             sunat_port=sunat_port,
+            lookups=sunat_lookups(choices),
             google_tokens=google_tokens,
             graph_http=graph_http,
             guarded_http=guarded_http,
@@ -623,6 +624,8 @@ class _Started:
     store: SecretStore
     rules: tuple[CompiledRule, ...]
     sunat_port: RecordingPort
+    #: /admin's SUNAT switch; None when ``config.yaml`` decides.
+    lookups: bool | None
     google_tokens: dict[str, GoogleTokens]
     graph_http: httpx.AsyncClient
     guarded_http: httpx.AsyncClient
@@ -655,7 +658,13 @@ def _job_handlers(started: _Started) -> dict[str, Handler]:
                 started.guarded_http,
                 _InboxDeps(started.steps.http, started.graph_http, started.google_tokens),
                 _FetcherDeps(
-                    _sol_fetcher(started.cfg, started.steps.directory, started.store, started.steps.prefixes),
+                    _sol_fetcher(
+                        started.cfg,
+                        started.steps.directory,
+                        started.store,
+                        started.steps.prefixes,
+                        started.lookups,
+                    ),
                     started.steps.prefixes,
                     PoolLearnedPortals(started.steps.pool),
                     started.sunat_port,
@@ -1425,6 +1434,8 @@ def _secret_problem(
 
 def _sol_secrets_unusable(cfg: Config, directory: StoreDirectory, store: SecretStore) -> bool:
     """Return whether an active SOL site lacks its keys or names another taxpayer (R-9.10)."""
+    # shortcut: /admin's SUNAT switch is not read here, so with lookups off a reload still asks
+    # for the SOL keys that startup would not need. It refuses the reload, never signs in.
     if _sol_site(cfg, directory) is None:
         return False
     secrets = _sol_secrets(store)
@@ -1902,14 +1913,17 @@ def _sol_fetcher(
     directory: StoreDirectory,
     store: SecretStore,
     prefixes: HelperPrefixes,
+    lookups: bool | None,
 ) -> SunatSolFetcher | None:
     """Build the SOL fetcher once the site is active, or None until then (S10.1, R-5.2).
+
+    ``lookups`` is /admin's SUNAT switch: off, nothing signs in to SUNAT (E-D528).
 
     A missing secret or a ``sol_ruc`` that is not the owner's RUC stops startup, naming
     only the keys, so the helper never signs in as the wrong taxpayer (R-9.10).
     """
     site = _sol_site(cfg, directory)
-    if site is None:
+    if site is None or lookups is False:
         return None
     secrets = _sol_secrets(store)
     if secrets.enabled and not hmac.compare_digest(secrets.get("sol_ruc").encode(), cfg.owner.ruc.encode()):
