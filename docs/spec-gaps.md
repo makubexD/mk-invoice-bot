@@ -137,7 +137,6 @@ tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug foun
 | R-K39 | The person card has no "Canales:" line, and the new `AD-004` and `AD-013` wording is not applied.                                                                                                            |
 | R-K40 | The `AD-016` reply has no "Vincular Telegram" button (`E-D685`).                                                                                                                                             |
 | R-K36 | The proposed texts `AD-700` to `AD-713` are taken by the Historial texts (`R-A40`): they need other ids before this is built.                                                                                |
-| R-K32 | "At most 20 new in 24 hours" counts the requests still stored, and an approval deletes its request, so approved ones leave the count. Only an admin's approval can raise it.                                 |
 | R-K3  | `catalog_load`, `erp_seams`, `expenses_load` and `module_switch` import modules. They are composition code, but the spec names only `app` and `cli`, and the import contract does not list them.             |
 
 Fixed in the same change: tests that cited `R-K9` (reserved), and two store tests that cited `R-K2`, for other behavior

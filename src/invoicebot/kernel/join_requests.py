@@ -37,10 +37,12 @@ _CHANNEL_NAMES: dict[ChannelName, str] = {"telegram": "Telegram", "whatsapp": "W
 #: Serializes the check and the insert, so the limits and one request per sender hold.
 _LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext('k_join_requests'))"
 _PURGE_SQL = "DELETE FROM k_join_requests WHERE rejected_at IS NULL AND expires_at <= now()"
+_PURGE_APPROVED_SQL = "DELETE FROM k_join_approved WHERE created_at <= now() - interval '24 hours'"
 _KNOWN_SQL = "SELECT 1 FROM k_join_requests WHERE sender_keys && %s::text[]"
 _COUNTS_SQL = """
     SELECT count(*) FILTER (WHERE rejected_at IS NULL),
         count(*) FILTER (WHERE created_at > now() - interval '24 hours')
+            + (SELECT count(*) FROM k_join_approved WHERE created_at > now() - interval '24 hours')
     FROM k_join_requests
 """
 _ADD_SQL = """
@@ -57,7 +59,11 @@ _WAITING_SQL = f"""
     WHERE rejected_at IS NULL AND expires_at > now()
     ORDER BY created_at, id
 """  # noqa: S608  # nosec B608  # constants
-_DELETE_SQL = "DELETE FROM k_join_requests WHERE id = %s"
+#: An approval erases the request but keeps when it was made, for the daily limit (R-K32).
+_APPROVED_SQL = """
+    WITH gone AS (DELETE FROM k_join_requests WHERE id = %s RETURNING created_at)
+    INSERT INTO k_join_approved (created_at) SELECT created_at FROM gone
+"""
 _FORGET_SQL = "DELETE FROM k_join_requests WHERE sender_keys && %s::text[]"
 #: A held notice names the sender, so it goes with its request. Its first button carries the id.
 _DROP_NOTICES_SQL = """
@@ -132,8 +138,12 @@ async def request(
 
 
 async def purge_expired(conn: AsyncConnection[Any]) -> None:
-    """Erase every waiting request past its expiry, name and address with it (E-D225). Does not commit."""
+    """Erase every waiting request past its expiry, name and address with it (E-D225).
+
+    Also drops the approval times that no longer count (R-K32). Does not commit.
+    """
     await conn.execute(_PURGE_SQL)
+    await conn.execute(_PURGE_APPROVED_SQL)
     await _drop_notices(conn)
 
 
@@ -178,7 +188,7 @@ async def admit(
     person's window opens at the time they wrote, so the welcome can be sent free. Does not
     commit (R-K33).
     """
-    await conn.execute(_DELETE_SQL, (asked.id,))
+    await conn.execute(_APPROVED_SQL, (asked.id,))
     await _drop_notices(conn)
     if await _address_taken(conn, asked, taken):
         return None
