@@ -64,6 +64,9 @@ Set it up once:
    address, so check the webhooks afterwards ([channels](channels.md)).
 6. Restart the bot. Without step 4 the screen says the sign-in is not set up.
 
+The chat link does not ask for the catalog first load's read permissions: for an account that needs them, use the
+server recipe with `--catalog-load`.
+
 A token made this way works only with the Web client. The server recipe above still works and uses the Desktop client.
 
 ### The daily Google token check (R-6.7, BR-D28)

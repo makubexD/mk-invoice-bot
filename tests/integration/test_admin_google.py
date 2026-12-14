@@ -120,6 +120,18 @@ async def test_google_connect_press_sends_the_address_as_a_link(chat: Chat, cont
 
 
 @_ASYNC
+async def test_google_connect_press_from_the_alert_sends_the_link_without_the_menu(
+    chat: Chat, control: _Control
+) -> None:
+    """R-K42, BR-D28: the alert's button works with no /admin first."""
+    [answer] = await chat.send(button_id="ad_g_connect_owner")
+
+    assert answer.rule_id == "AD-801"
+    assert [link.url for link in answer.links] == [_URL]
+    assert control.asked == [("owner", chat.channel, OWNER)]
+
+
+@_ASYNC
 async def test_google_connect_press_for_a_gone_account_lists_them_again(chat: Chat) -> None:
     """R-K42: an old button of an account that is no longer configured changes nothing."""
     [answer] = await chat.send(button_id="ad_g_connect_gone")
