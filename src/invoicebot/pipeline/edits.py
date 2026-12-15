@@ -245,7 +245,8 @@ async def apply_edits(
     error's text and changes nothing. A ``PENDING_USER`` invoice is unparked first, so the
     edit applies to the state it was waiting in (D94). A state outside ``EDITABLE`` gets
     ``EDIT_LATE``. From ``EXTRACT_FAILED`` a reading still missing a required field gets
-    BR-E01 and stays; any other accepted edit stores its fields with source ``user``,
+    BR-E01 and one with a bad issuer RUC gets BR-E02, and both stay; any other accepted
+    edit stores its fields with source ``user``,
     drops the stored answers that depended on an edited field (so routing asks only those
     again, R-3.5) and moves to ``ROUTING`` with a ``route`` job, all in the caller's
     transaction. An [Editar] pin on the invoice is cleared once its fields are stored (D90).
@@ -320,6 +321,8 @@ async def apply_fields(
     if state == EXTRACT_FAILED and (problem := _still_failed(invoice_id, reading)):
         # The pin stays: the reply asks for more fields of this same invoice (D90).
         rule_id, text = problem
+        # /pendientes repeats the stored rule's question, so it must be the one asked now.
+        await set_state(conn, invoice_id, EXTRACT_FAILED, rule_id=rule_id, expected=state)
         await _reply(conn, msg, invoice_id, text, rule_id=rule_id, buttons=unreadable_buttons(invoice_id))
         return invoice_id
     await clear_editing(conn, invoice_id)

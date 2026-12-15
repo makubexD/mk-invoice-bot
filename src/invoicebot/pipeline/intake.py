@@ -42,7 +42,7 @@ from invoicebot.pipeline.fetch_key import (
     start_key_fetch,
     take_key_upload,
 )
-from invoicebot.pipeline.handlers import MEGABYTE, RULE_MEDIA_REJECTED
+from invoicebot.pipeline.handlers import MEGABYTE, RULE_MEDIA_REJECTED, refusal_text
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.overrides import apply_overrides, edit_target, parse_overrides
 from invoicebot.pipeline.payments import PAYMENT_BUTTON_PREFIX, handle_payment_press
@@ -191,7 +191,9 @@ async def handle_inbound(
     answered with BR-S01 and ``back_pressure`` (BR-S01). A pdf or xml with an open
     invoice is ``stored`` as an upload for it (R-1.5); an xml with no open invoice is
     refused with BR-E10, naming the photo and PDF size caps from
-    ``media_max_bytes``, and creates nothing (D58, D121, D232). A text-only message may also
+    ``media_max_bytes``, and creates nothing (D58, D121, D232). A document of an unsupported
+    type gets BR-E07, and a photo quoting an unreadable invoice cancels it (spec 03 §4).
+    A text-only message may also
     run a command (R-10.1), answer a BR-F15 or BR-F02 portal question (R-11.4, D191),
     apply its edits (D97) and store its overrides (D70). ``timezone`` is the owner's zone for the dates
     a command prints (S11.4), and ``roles`` carries the admins, the payment flow and
@@ -337,6 +339,7 @@ async def _close_replaced(conn: AsyncConnection[Any], msg: InboundMessage) -> No
             return
     elif current != EXTRACT_FAILED:
         return
+    # shortcut: spec 06 has no replaced-photo rule, so this records BR-E01, the usual failure.
     await set_state(conn, quoted, CANCELLED, rule_id=RULE_UNREADABLE, expected=current)
 
 
@@ -372,12 +375,11 @@ async def _refuse_lone_xml(
 async def _refuse_unsupported(
     conn: AsyncConnection[Any], msg: InboundMessage, media_max_bytes: MediaMaxBytes
 ) -> IntakeResult:
-    """Answer BR-E07 for a document of a type the bot does not keep and create nothing."""
-    text = MESSAGES[RULE_MEDIA_REJECTED].format(
-        reason_desc=REJECTION_DESC["unsupported_type"],
-        image_mb=media_max_bytes.image // MEGABYTE,
-        pdf_mb=media_max_bytes.pdf // MEGABYTE,
-    )
+    """Answer BR-E07 for a document of a type the bot does not keep and create nothing.
+
+    The file is not processed, so its caption's commands, edits and overrides are not either.
+    """
+    text = refusal_text(REJECTION_DESC["unsupported_type"], media_max_bytes)
     await _add_outbox(conn, msg, RULE_MEDIA_REJECTED, text)
     return IntakeResult(status="stored", invoice_id=None)
 

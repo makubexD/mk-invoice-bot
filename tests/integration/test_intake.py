@@ -2850,7 +2850,7 @@ async def test_edit_of_another_field_rechecks_a_bad_issuer_ruc(
     bad_ruc = OWNER_RUC[:-1] + str((int(OWNER_RUC[-1]) + 1) % 10)
     today = await _today(db_pool)
     invoice_id = await _invoice_in(
-        db_pool, profile_id, "EXTRACT_FAILED", _reading(today, issuer=bad_ruc), rule_id="BR-E02"
+        db_pool, profile_id, "EXTRACT_FAILED", _reading(today, issuer=bad_ruc), rule_id="BR-E01"
     )
     msg = _message(profile_id, external_id=_external_id(), text=f"fecha={today:%d/%m/%Y}")
 

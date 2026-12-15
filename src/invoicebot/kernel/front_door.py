@@ -170,6 +170,9 @@ def decide(
     """
     if msg.button_id is not None:
         return _button_decision(msg, registry, focus, timeout)
+    if msg.refused_file:
+        # BR-E07 is capture's answer; no module sees the caption of a file it cannot get.
+        return Pass()
     if msg.attachments:
         # R-K6, R-G26: a file is capture's, even when its caption starts with a module command, unless a
         # live focus of a module with file steps takes it.
@@ -177,11 +180,9 @@ def decide(
     claim = _typed_answer(msg, registry, focus, timeout) or _command_claim(msg, registry)
     if claim is not None:
         return claim
-    if command_word(msg.text) in bot_commands:
-        return Pass() if focus is None else PassAndCloseFocus()
-    if focus is None:
-        return Pass()
-    return _focus_decision(msg, registry, focus, timeout)
+    if focus is not None and command_word(msg.text) not in bot_commands:
+        return _focus_decision(msg, registry, focus, timeout)
+    return Pass() if focus is None else PassAndCloseFocus()
 
 
 @dataclass(frozen=True)
