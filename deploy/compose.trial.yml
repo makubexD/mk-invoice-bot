@@ -1,0 +1,19 @@
+# Trial stack (turn-on): a second bot beside the live one, with its own Compose project, port,
+# database, volumes and config. Layer it on docker-compose.yml only, never on compose.live.yml.
+# How to run it: docs/manual/turn-on.md, "Trial stack".
+name: invoicebot-trial
+services:
+  app:
+    image: localhost/invoicebot-trial:dev
+    # Started by hand, so a reboot never brings the trial back.
+    restart: "no"
+    volumes:
+      # Required: without it the base file would mount the checkout's config/.
+      - ${TRIAL_ROOT:?}/config:/app/runtime-config:ro
+    ports: !override
+      - "127.0.0.1:8081:8080"
+  postgres:
+    restart: "no"
+    # For the server Google sign-in, which runs on the host; 5432 is the dev database's.
+    ports: !override
+      - "127.0.0.1:5433:5432"

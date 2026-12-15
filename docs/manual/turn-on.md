@@ -423,6 +423,84 @@ can read it.
 Leave `notices.whatsapp_template` unset: each template message is paid. If ever wanted, it needs a template approved by
 Meta (**[server]**) and "Ajustes" → "WhatsApp" → "Pagar plantillas" (owner only).
 
+## Trial stack: a second bot on the Drive "ERP trial" copies
+
+A second instance on the same machine, for rehearsing a turn-on. It has its own Compose project (`invoicebot-trial`),
+ports (8081, and 5433 for its database, both loopback only), database, volumes, config folder, secrets and test bot. Nothing of the live bot is mounted or published.
+
+**What you still have to give:**
+
+1. A **test bot** from BotFather (`/newbot`), and its token, typed by you in step 1 below. Never the real bot's: the
+   trial would take over its webhook.
+2. Your Telegram numeric id (step 4 shows it after you press Start in the test bot).
+3. The ids of the Drive **ERP trial** folders and spreadsheets (the part of each link after `/folders/` or `/d/`). They
+   go only into the trial's `erp.yaml`, never into the repository.
+4. The Google OAuth client id and secret (the id goes in `config.yaml` under `google`, the secret in the store), and
+   a sign-in for the trial (step 5).
+
+**Set it up** (from the repository checkout):
+
+```sh
+export TRIAL_ROOT="$HOME/.local/share/invoicebot-trial"
+C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/compose.trial.yml"
+```
+
+1. `uv run python scripts/trial_secrets.py` asks for the test bot's token with hidden input and stores it, mode 600,
+   encrypted with a new age identity. It also makes the webhook secret and the sender hash key. It never shows them.
+2. The first time only, copy the example config, then edit the copy:
+
+   ```sh
+   cp -r config/. "$TRIAL_ROOT/config/"
+   mv "$TRIAL_ROOT/config/example.yaml" "$TRIAL_ROOT/config/config.yaml"
+   mv "$TRIAL_ROOT/config/erp.example.yaml" "$TRIAL_ROOT/config/erp.yaml"
+   ```
+
+   In `config.yaml`:
+   - Keep `env: development` and `mail.send_enabled: false`, so no mail leaves.
+   - Delete the `whatsapp_cloud` channel, set `enabled: true` on `telegram`, set `preferred_channel: telegram`, and put
+     your id in your profile's `telegram_user_id`.
+   - Do not add `microsoft_*` or `sunat_*` secrets to the trial store: without them it cannot reach OneDrive (backups
+     included), Outlook or SOL.
+
+   In `erp.yaml`, turn on the module under test and use only the trial copies' ids.
+
+3. The example also needs `google_client_secret` and `github_app_private_key` to start. Add them to the master store,
+   then publish it to the containers (Enter keeps the token). A made-up text such as `ensayo` is enough for GitHub:
+
+   ```sh
+   uv run python scripts/secrets_edit.py "$TRIAL_ROOT/secrets.age" --identity "$TRIAL_ROOT/age-identity.txt"
+   uv run python scripts/trial_secrets.py
+   ```
+
+4. Start it, then check it:
+
+   ```sh
+   $C build app
+   $C run --rm app alembic upgrade head
+   $C up -d
+   curl -s http://127.0.0.1:8081/health                 # {"status":"ok","db":"ok"}
+   $C exec app invoicebot telegram ids                  # after you press Start in the test bot
+   ```
+
+5. Google sign-in, on the host, into the trial store; then publish it and restart:
+
+   ```sh
+   DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5433/invoicebot CONFIG_PATH="$TRIAL_ROOT/config/config.yaml" SECRETS_PATH="$TRIAL_ROOT/secrets.age" \
+       AGE_IDENTITY_PATH="$TRIAL_ROOT/age-identity.txt" uv run invoicebot auth-google --account owner
+   uv run python scripts/trial_secrets.py
+   $C restart app
+   ```
+
+6. Give Telegram a public address with a second quick tunnel. Keep the `--metrics` port: the live tunnel's scripts read
+   the default one, and could point the real bot at the trial.
+
+   ```sh
+   cloudflared tunnel --url http://127.0.0.1:8081 --metrics 127.0.0.1:20299      # leave it open
+   $C exec app invoicebot telegram webhook --url https://<the printed host>/webhook/telegram
+   ```
+
+**Stop it:** `$C down` keeps its data; `$C down -v` deletes the trial database and files only.
+
 ## Google sign-in from the chat
 
 `/admin` → "Ajustes" → "Google" connects an account, also after a token expires. It needs a one-time server setup
