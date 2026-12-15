@@ -22,7 +22,7 @@ from integration.purchases_chat import clean_purchases  # noqa: F401  autouse on
 from integration.task_context import task_context
 from integration.test_exports_mail_send import Reply
 from invoicebot.channels.base import OutboundMessage
-from invoicebot.kernel.mail import MailDraft
+from invoicebot.kernel.mail import MailDraft, ReadMail
 from invoicebot.kernel.registry import MailSend
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.exports import documents, letters, mail_out, records
@@ -370,3 +370,26 @@ async def test_a_booking_number_only_in_the_quoted_text_does_not_link(reply: Rep
     await reply.rig.arrives("t8", "Nuevo", body=body)
 
     assert "t8" not in await reply.rig.threads()
+
+
+async def test_the_thread_is_read_without_holding_the_operation(
+    reply: Reply, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-E32: a slow mailbox holds no lock on the operation."""
+    mail, pool = reply.rig.mail, reply.rig.pool
+    read = mail.thread_headers
+    reads: list[str] = []
+
+    async def unlocked(thread_id: str) -> tuple[ReadMail, ...]:
+        async with pool.connection() as other:
+            await other.execute(
+                "SELECT 1 FROM exports_operations WHERE id = %s FOR UPDATE NOWAIT", (reply.operation.id,)
+            )
+        reads.append(thread_id)
+        return await read(thread_id)
+
+    monkeypatch.setattr(mail, "thread_headers", unlocked)
+
+    await _send(reply, "documents")
+
+    assert len(reads) == 2
