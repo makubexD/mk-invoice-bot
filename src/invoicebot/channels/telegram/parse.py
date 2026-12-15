@@ -163,6 +163,10 @@ def _parse_message(
     text = "" if content is None else _command_text(replace_unsafe_chars(content.text))
     if content is None or len(text) > INBOUND_TEXT_MAX_CHARS:
         return _unreadable(sender_hash(sender_hash_key, str(sender_id)))
+    # A known sender can open a link code meant for someone else (AD-755); the code is never stored.
+    invite = _invite_start(message, index, f"{chat_id}:{message_id}", sender_id, received_at)
+    if invite is not None:
+        text = "/start"
     return ParsedUpdate(
         messages=[
             InboundMessage(
@@ -182,6 +186,7 @@ def _parse_message(
         unknown_senders=[],
         callback_query_ids=[],
         settled=[],
+        invite_starts=[] if invite is None else [invite],
     )
 
 

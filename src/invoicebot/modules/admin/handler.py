@@ -12,7 +12,6 @@ E-D013). "Dar" and "Quitar" act on own grants only, and a cover can be ended ear
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -21,13 +20,11 @@ from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from psycopg.errors import UniqueViolation
-
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
 from invoicebot.kernel.module_control import ModuleControl
-from invoicebot.kernel.people import new_invite_code, normalize_whatsapp
+from invoicebot.kernel.people import new_invite_code
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     AREAS,
@@ -40,10 +37,12 @@ from invoicebot.kernel.registry import (
 from invoicebot.modules.admin import (
     google_screen,
     history,
+    invite_number,
     join,
     messages,
     module_screens,
     notices,
+    person_channels,
     person_email,
     remove,
     settings_change,
@@ -51,7 +50,7 @@ from invoicebot.modules.admin import (
     sunat_screen,
 )
 from invoicebot.modules.admin import texts_es as texts
-from invoicebot.modules.admin.limits import LIST_ROWS, PAGE_ROWS, TITLE_MAX_CHARS
+from invoicebot.modules.admin.limits import INVITE_TTL, LIST_ROWS, PAGE_ROWS, TITLE_MAX_CHARS, tag_of
 from invoicebot.modules.admin.settings_step import MARK, is_open, marked
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
@@ -92,6 +91,8 @@ END_PAIR_PREFIX = f"{PREFIX}endc_"
 EMAIL_PREFIX = f"{PREFIX}mail_"
 LINK_PREFIX = f"{PREFIX}wlink_"
 UNLINK_PREFIX = f"{PREFIX}wunlink_"
+TELEGRAM_LINK_PREFIX = f"{PREFIX}tlink_"
+TELEGRAM_UNLINK_PREFIX = f"{PREFIX}tunlink_"
 
 MENU_STEP = "menu"
 PERMISSIONS_STEP = "permissions"
@@ -99,14 +100,11 @@ PERSON_STEP = "person"
 INVITE_NAME_STEP = "inv_name"
 INVITE_AREAS_STEP = "inv_areas"
 INVITE_CHANNEL_STEP = "inv_channel"
-INVITE_NUMBER_STEP = "inv_number"
 COVERED_STEP = "cov_whose"
 HOLDER_STEP = "cov_holder"
 DATE_STEP = "cov_date"
 CONFIRM_STEP = "cov_confirm"
 
-#: How long an invite or link code works (E-D012, E-D215).
-INVITE_TTL = timedelta(hours=24)
 #: The length a typed name may have once trimmed.
 NAME_MAX_CHARS = 40
 #: The furthest a cover may end: about six months (AD-022).
@@ -119,7 +117,6 @@ SHOWN_DATE = "%d/%m"
 #: Characters of "Personas" lines: text with buttons is at most 1024 (R-K16), and this
 #: leaves room for the heading, the label and the "y N más" line.
 PEOPLE_LINES_MAX_CHARS = 900
-TAG_CHARS = 10
 
 #: Each fixed screen's buttons, as ``(button id, text id)``.
 _MENU_BUTTONS = (
@@ -235,6 +232,8 @@ class AdminHandler:
             (EMAIL_PREFIX, self._ask_email),
             (LINK_PREFIX, self._link_whatsapp),
             (UNLINK_PREFIX, self._unlink_whatsapp),
+            (TELEGRAM_LINK_PREFIX, self._link_telegram),
+            (TELEGRAM_UNLINK_PREFIX, self._unlink_telegram),
             (remove.ASK_PREFIX, self._ask_removal),
             (remove.YES_PREFIX, self._remove),
             (join_requests.APPROVE_PREFIX, _approve),
@@ -250,6 +249,9 @@ class AdminHandler:
             return
         if button.startswith(settings_change.PREFIX):
             await settings_change.press(ctx, button, msg)
+            return
+        if button.startswith(invite_number.PREFIX):
+            await invite_number.press(ctx, button, self._number_step())
             return
         if (section := _section(ctx, msg, self._control)) is not None:
             await section(ctx, button)
@@ -286,8 +288,8 @@ class AdminHandler:
             step = None  # a screen that asks for nothing: "admin" is the command (R-A23)
         if step == INVITE_NAME_STEP:
             await _take_name(ctx, text)
-        elif step == INVITE_NUMBER_STEP:
-            await _take_number(ctx, text, menu=self._menu)
+        elif step in invite_number.STEPS:
+            await invite_number.answer(ctx, msg, self._number_step())
         elif step == DATE_STEP:
             await _take_date(ctx, text, menu=self._menu)
         elif step == person_email.STEP:
@@ -300,6 +302,30 @@ class AdminHandler:
             await module_screens.typed(ctx, text, msg, self._control)
         else:
             await self._menu(ctx)
+
+    def _number_step(self) -> invite_number.NumberStep:
+        return invite_number.NumberStep(self._roles, self._bot_username, self._menu, TELEGRAM_LINK_PREFIX)
+
+    async def _link_telegram(self, ctx: ModuleContext, tag: str) -> None:
+        """Send the admin a one-use link that adds the person's Telegram (AD-752, R-K36, E-D684)."""
+        person = await _person_by_tag(ctx, tag)
+        if (
+            person is None
+            or self._bot_username is None
+            or not self._roles.may_link(ctx.person, person.profile_id)
+            or not await person_channels.link(ctx, person, self._bot_username)
+        ):
+            await self._pick(ctx, tag)
+
+    async def _unlink_telegram(self, ctx: ModuleContext, tag: str) -> None:
+        """Forget the person's code-linked Telegram (AD-754, R-K37)."""
+        person = await _person_by_tag(ctx, tag)
+        if (
+            person is None
+            or not self._roles.may_link(ctx.person, person.profile_id)
+            or not await person_channels.unlink(ctx, person)
+        ):
+            await self._pick(ctx, tag)
 
     async def _areas_done(self, ctx: ModuleContext) -> None:
         """Ask the channel once at least one area is chosen (AD-010, AD-011)."""
@@ -462,6 +488,16 @@ class AdminHandler:
                 (UNLINK_PREFIX, texts.UNLINK_WHATSAPP) if linked else (LINK_PREFIX, texts.LINK_WHATSAPP)
             )
             rows.append(Button(id=f"{prefix}{tag}", title=ctx.texts[title]))
+        if self._roles.may_link(ctx.person, person.profile_id):
+            telegram = await person_channels.button(
+                ctx,
+                person.profile_id,
+                link_id=f"{TELEGRAM_LINK_PREFIX}{tag}",
+                unlink_id=f"{TELEGRAM_UNLINK_PREFIX}{tag}",
+                can_link=self._bot_username is not None,
+            )
+            if telegram is not None:
+                rows.append(telegram)
         covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
         if covers:
             rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
@@ -474,7 +510,8 @@ class AdminHandler:
             areas = areas[first:] if later else areas[:first]
             areas.append(Button(id=turn, title=ctx.texts[texts.MORE]))
         names = await _names(ctx) if covers else {}
-        lines = "".join(
+        # In the ``covers`` slot, so a text the owner edited before this line existed still shows it.
+        lines = await person_channels.line(ctx, person.profile_id) + "".join(
             "\n"
             + ctx.texts[texts.COVER_LINE].format(
                 name=names.get(c.covered, c.covered), date=_shown(c.ends_at, ctx.timezone)
@@ -590,11 +627,6 @@ class AdminHandler:
             await self._menu(ctx)
             return
         await _end_cover(ctx, holder, cover.covered)
-
-
-def tag_of(profile_id: str) -> str:
-    """The short hash a button carries to name a person without their profile id."""
-    return hashlib.sha256(profile_id.encode()).hexdigest()[:TAG_CHARS]
 
 
 def cover_date(text: str, today: date) -> date | None:
@@ -848,7 +880,7 @@ async def _ask_number(ctx: ModuleContext, *, menu: _Screen) -> None:
     if state is None:
         await menu(ctx)
         return
-    await ctx.set_focus(INVITE_NUMBER_STEP, state)
+    await ctx.set_focus(invite_number.NUMBER_STEP, state)
     no_number = Button(id=NO_NUMBER_BUTTON, title=ctx.texts[texts.NO_NUMBER])
     await ctx.reply("AD-013", buttons=(no_number,), name=state["name"])
 
@@ -874,44 +906,12 @@ async def _give_code(ctx: ModuleContext, name: str, code: str, number: str | Non
 
 async def _invite_by_code(ctx: ModuleContext, *, number: str | None, menu: _Screen) -> None:
     """Invite a person whose number the admin cannot use: answer the code they send (AD-095, R-K26)."""
-    state = _step_state(ctx, INVITE_NUMBER_STEP)
+    state = _step_state(ctx, invite_number.NUMBER_STEP)
     if state is None:
         await menu(ctx)
         return
     code = await _store_invite(ctx, state, "whatsapp")
     await _give_code(ctx, state["name"], code, number)
-
-
-async def _take_number(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
-    """Add the person with a free, valid number at once (AD-016, E-D010); else say why (AD-014, AD-015)."""
-    state = _step_state(ctx, INVITE_NUMBER_STEP)
-    if state is None:
-        await menu(ctx)
-        return
-    number = normalize_whatsapp(text)
-    if number is None:
-        await ctx.reply("AD-014")
-        return
-    if ctx.address_taken("whatsapp", number) or await store.whatsapp_taken(ctx.conn, number):
-        await ctx.reply("AD-015")
-        return
-    try:
-        # A savepoint: another admin can add the number after the check above (AD-015).
-        async with ctx.conn.transaction():
-            person = await store.add_db_person(ctx.conn, state["name"], whatsapp=number, now=ctx.now)
-            for area in state["areas"]:
-                await store.grant(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
-    except UniqueViolation as err:
-        if err.diag.constraint_name != store.WHATSAPP_UNIQUE:
-            raise
-        await ctx.reply("AD-015")
-        return
-    ctx.person_added(person)
-    await history.record(
-        ctx, "person_added", person.profile_id, {"areas": state["areas"], "channel": "whatsapp"}
-    )
-    await ctx.close_focus()
-    await ctx.reply("AD-016", name=person.display_name, number=number)
 
 
 async def _exit(ctx: ModuleContext) -> None:

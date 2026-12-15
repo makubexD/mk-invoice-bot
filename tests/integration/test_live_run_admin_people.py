@@ -144,7 +144,7 @@ async def test_the_owner_invites_a_person_who_joins_by_link(bot: _Bot) -> None:
 
 
 async def test_no_area_and_a_bad_number_save_nothing(bot: _Bot) -> None:
-    """R-K19, live-run #4 to #6 (edge): AD-010 with no area; AD-013, then AD-014 for a number with no 51."""
+    """R-K19, live-run #4 to #6 (edge): AD-010 with no area; AD-013, then AD-764 for a number with no 51 (E-D700)."""
     areas = await _invite_to_areas(bot, "Ana")
     again = await _tap(bot, areas, "Listo")
     assert "AD-010" in [r["rule_id"] for r in again]
@@ -152,9 +152,9 @@ async def test_no_area_and_a_bad_number_save_nothing(bot: _Bot) -> None:
     channel = _one(await _tap(bot, chosen, "Listo"), "AD-011")
     _one(await _tap(bot, channel, "WhatsApp"), "AD-013")
 
-    refused = await _say(bot, "912345678")
+    asked = await _say(bot, "912345678")
 
-    assert "AD-014" in [r["rule_id"] for r in refused]
+    assert "AD-764" in [r["rule_id"] for r in asked]
     assert await bot.rows(_ADDED) == []
 
 

@@ -280,6 +280,13 @@ class KernelContext:
         self.services.db_senders.add(person)
         self.added_people.append(person)
 
+    def address_dropped(self, person: store.DbPerson) -> None:
+        """Replace ``person`` in the sender check now.
+
+        Before the commit on purpose: a failed one only leaves the address unheard until a restart.
+        """
+        self.services.db_senders.add(person)
+
     def person_removed(self, profile_id: str) -> None:
         """Remember a removed person, to forget them once the message commits (R-K34)."""
         self.removed_ids.append(profile_id)

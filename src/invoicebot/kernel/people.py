@@ -85,6 +85,15 @@ def normalize_whatsapp(text: str) -> str | None:
     return cleaned if WHATSAPP_NUMBER.fullmatch(cleaned) else None
 
 
+def assumed_peru_number(text: str) -> str | None:
+    """Return ``51`` and a number written as a Peruvian mobile without it, else None (E-D700).
+
+    The caller must have it confirmed before it gives anyone access.
+    """
+    cleaned = text.translate({ord(c): None for c in _WHATSAPP_NOISE})
+    return f"51{cleaned}" if _PE_MOBILE_WITHOUT_CODE.fullmatch(cleaned) else None
+
+
 def new_invite_code() -> str:
     """Return a fresh random invite code (E-D012)."""
     return "".join(secrets.choice(INVITE_ALPHABET) for _ in range(INVITE_CODE_LENGTH))

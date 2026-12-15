@@ -448,11 +448,11 @@ def test_unknown_sender_other_text_is_an_unknown_sender(invite_index: ProfileInd
 
 
 def test_known_sender_invite_start_is_a_normal_message(invite_index: ProfileIndex) -> None:
-    """E-D011: a known sender's ``/start inv-<code>`` is an ordinary message."""
+    """E-D011, E-D700: a known sender's ``/start inv-<code>`` is a message without the code, and a start."""
     parsed = _parse(_update(_message(text=INVITE_TEXT)), invite_index)
 
-    assert _only(parsed).text == INVITE_TEXT
-    assert parsed.invite_starts == []
+    assert _only(parsed).text == "/start"
+    assert [start.code for start in parsed.invite_starts] == [INVITE_TEXT.removeprefix("/start inv-")]
 
 
 def test_unknown_sender_press_is_reported_as_stale_and_asks_nothing(index: ProfileIndex) -> None:

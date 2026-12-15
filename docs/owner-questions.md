@@ -38,24 +38,9 @@ Answer with the number and the letter, for example "1C, 2 yes".
 
 ### 1. People on both channels
 
-Approve [the mock-ups](mockups-people-channels.md) and answer four points?
-
-| Point                                | Options                                  | Recommended and why                              |
-| ------------------------------------ | ---------------------------------------- | ------------------------------------------------ |
-| a. Contact card with 2 or 3 numbers  | show a choice / ask to type              | Show the choice: no typing mistakes              |
-| b. Contact card with no country code | refuse / read it as Peruvian             | Refuse: a guess could let in a stranger          |
-| c. "Vincular Telegram" after adding  | on the confirmation / only in "Permisos" | On the confirmation: one tap                     |
-| d. "Desvincular Telegram"            | only if WhatsApp stays / always          | Only if it stays: nobody is left with no channel |
-
-```text
-Bot:  ¿Cuál es el WhatsApp de PERSONA DE EJEMPLO? Comparte su contacto o escribe el número con código de país.
-Tú:   [contacto]
-Bot:  Listo: PERSONA DE EJEMPLO ya puede escribir al bot desde 51XXXXXXXXX.
-      [Vincular Telegram]
-```
-
-- **Blocks:** R-K36 to R-K40 (nothing built). The drafted texts are AD-750 to AD-763.
-- **Source:** [mockups-people-channels.md](mockups-people-channels.md) section 7; [spec-gaps.md](spec-gaps.md) rows R-K36 to R-K40.
+**Decided 2026-12-14 and built** (E-D700): a card with several numbers shows a choice; a number without a country
+code is proposed as `+51` only for a 9-digit mobile, and confirmed before any access; "Vincular Telegram" is on the
+confirmation; "Desvincular Telegram" only while a WhatsApp stays.
 
 ### 2. Gastos: marking a missing document
 
