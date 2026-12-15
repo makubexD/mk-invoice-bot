@@ -223,3 +223,17 @@ async def test_a_503_maps_to_google_transient() -> None:
 
     assert raised.value.status == 503
     assert "2026-11_F001-123.pdf" not in str(raised.value)
+
+
+async def test_a_quote_in_the_parent_id_cannot_widen_the_lookup() -> None:
+    """Input audit 4: the parent id is escaped in the query like the name is."""
+    queries: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        queries.append(_lookup_query(request))
+        return httpx.Response(200, json={"files": [{"id": FOLDER_ID, "webViewLink": LINK}]})
+
+    async with _make_drive(handler) as drive:
+        await drive.ensure_folder("x' or 'a' in parents or '", "2026")
+
+    assert "x\\' or \\'a\\' in parents" in queries[0]
