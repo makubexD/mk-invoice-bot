@@ -140,6 +140,22 @@ async def test_unit_data_is_noted_only_on_correcto(rig: Rig) -> None:
     assert again.rule_id == "EM-011"
 
 
+async def test_a_free_text_fact_from_a_mail_shows_no_link(rig: Rig) -> None:
+    """EM-019: a carrier name in a stranger's mail is shown without its link."""
+    await rig.operation("COT-2027-001", "ABC123456")
+
+    await rig.arrives(
+        "t1",
+        "ABC123456",
+        html_text="Contenedor: ABCU1234567\nPlaca: ABC-123\nTransportista: Ver https://x.example/a www.x.example",
+    )
+
+    [offer] = await sent(rig.pool, "EM-019")
+    assert "Transportista: Ver" in offer.text
+    assert "https" not in offer.text
+    assert "x.example" not in offer.text
+
+
 async def test_a_mail_s_correcto_does_not_confirm_data_noted_since(rig: Rig) -> None:
     """R-E13, R-E34: data noted after the offer is shown before anything is confirmed."""
     operation = await rig.operation("COT-2027-001", "ABC123456")

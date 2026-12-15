@@ -8,8 +8,9 @@ from typing import Any
 
 import pytest
 
+from invoicebot.kernel import shown
 from invoicebot.kernel.mail import ReadMail
-from invoicebot.modules.inbox import module, records, screens, screens_link, shown, texts_es
+from invoicebot.modules.inbox import module, records, screens, screens_link, texts_es
 from invoicebot.modules.inbox.intake import entry_of
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)

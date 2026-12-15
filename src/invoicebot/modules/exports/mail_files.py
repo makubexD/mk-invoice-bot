@@ -18,6 +18,7 @@ from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable, k
 from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.sale_folder import MAX_BYTES
+from invoicebot.kernel.shown import file_name
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import drive, ids, mail_in, mail_text, records, rights
@@ -162,7 +163,7 @@ async def _keep(
             await _ask_payment(task, conn, operation, mail, file_url(file_id))
         else:
             kind = None if words is None else mail_text.document_kind(words)
-            await _announce(task, conn, operation, added, file.name[:_NAME_SHOWN], kind)
+            await _announce(task, conn, operation, added, file_name(file.name, _NAME_SHOWN), kind)
 
 
 async def _words(seams: Seams, media: MediaFile) -> str | None:

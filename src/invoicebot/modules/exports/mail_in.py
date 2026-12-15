@@ -22,6 +22,7 @@ from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.kernel.report_format import shown_date
+from invoicebot.kernel.shown import line as unlinked
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import ids, mail_out, mail_text, records, unit
 from invoicebot.modules.exports.audit import By
@@ -45,6 +46,7 @@ _ROWS_MAX = 9
 #: The unanswered questions about one unverified sender: anyone can write a forwarder's address.
 _UNVERIFIED_MAX = 3
 _SUBJECT_MAX = 60
+_FACT_MAX = 120
 #: The offers one unverified forwarder mail may raise (question 40); the day's limit is a setting.
 _UNVERIFIED_OFFERS_PER_MAIL = 2
 #: A loading day and hour as a button carries them.
@@ -155,7 +157,9 @@ async def _unit_offer(
     noted = await records.get_unit(conn, operation.id)
     if all(name in unit.EXTRAS or getattr(noted, name, None) == value for name, value in read.items()):
         return None
-    shown = "\n".join(unit.line(name, read[name]) for name in unit.names() if name in read)
+    shown = "\n".join(
+        unlinked(unit.line(name, read[name]), _FACT_MAX) for name in unit.names() if name in read
+    )
     buttons = (
         button("munit", task.texts["EM-123"], f"{operation.id}_{mail.id}_{unit_mark(noted)}"),
         button("unit", task.texts["EM-124"], operation.id),
@@ -295,7 +299,7 @@ async def _ask(
     thread may be (E-D485).
     """
     booking = _booking_in(_written(mail))
-    shown = booking or mail.subject[:_SUBJECT_MAX]
+    shown = booking or unlinked(mail.subject, _SUBJECT_MAX)
     values: dict[str, Any] = {"booking": shown}
     rows: list[Button]
     if waiting:

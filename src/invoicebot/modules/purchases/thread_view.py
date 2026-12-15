@@ -6,7 +6,7 @@ import asyncio
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.kernel import store
+from invoicebot.kernel import shown, store
 from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
@@ -72,7 +72,5 @@ async def _last(mailbox: CompanyMail, thread_id: str) -> list[ReadMail]:
 def _entry(mail: ReadMail, zone: ZoneInfo) -> str:
     """Date, who and the start of the text; the last two are the writer's, so both are cut."""
     sender = " ".join(mail.sender.split())[:_SENDER_CHARS]
-    text = " ".join((mail.body or mail.snippet).split())
-    if len(text) > _TEXT_CHARS:
-        text = f"{text[:_TEXT_CHARS]}…"
+    text = shown.line(mail.body or mail.snippet, _TEXT_CHARS + 1)  # the cut adds the "…"
     return f"{mail.received.astimezone(zone):%d/%m} {sender}\n{text}"

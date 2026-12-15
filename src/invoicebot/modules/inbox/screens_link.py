@@ -10,11 +10,12 @@ import logging
 from dataclasses import dataclass
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel import shown
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.inbox import ids, records, screens, shown, texts_es
+from invoicebot.modules.inbox import ids, records, screens, texts_es
 
 logger = logging.getLogger(__name__)
 

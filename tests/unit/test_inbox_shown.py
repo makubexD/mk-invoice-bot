@@ -2,7 +2,7 @@
 
 import pytest
 
-from invoicebot.modules.inbox.shown import address, file_name, line
+from invoicebot.kernel.shown import address, file_name, line
 
 
 @pytest.mark.parametrize(
