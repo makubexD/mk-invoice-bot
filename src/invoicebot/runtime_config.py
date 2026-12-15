@@ -30,6 +30,8 @@ REASON_VALIDATION = "validation"
 REASON_PARSING_RULES = "parsing_rules"
 #: A routing rule cannot be compiled (R-3.1).
 REASON_ROUTING = "routing"
+#: The check itself raised an unexpected error; the old config stays.
+REASON_CHECK_CRASHED = "check_crashed"
 
 
 class ConfigRejected(Exception):
