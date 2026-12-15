@@ -68,7 +68,7 @@ terminal instead of the phone. It is a dev tool: nothing in `src/` imports it.
    ```
 
 3. **Use.** `send PHOTO` sends a photo, `text TEXT` a message, `press LABEL` taps the inline button with that exact
-   text on the newest bot message that has one (exit 2 when there is none). Each prints the bot's new and edited
+   text on the newest bot message that has a button with it (exit 2 when there is none). Each prints the bot's new and edited
    messages, buttons as `[label]` lines, until `--wait` seconds (60) pass or `--idle` seconds (10) pass with nothing
    new. Example: `uv run python scripts/e2e_telegram.py text /ayuda`.
 4. **The session is the account.** The stored session grants full access to the owner's Telegram account. Revoke it
@@ -161,7 +161,7 @@ decides which heavy jobs a pull request needs; a skipped job counts as passing.
 
 | Job                        | Runs on a pull request when it changes                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Docs, fixtures and secrets | always: fixture RUCs, doc links, spec parity tests, Gitleaks, the workflow guard                                    |
+| Docs, fixtures and secrets | always: fixture RUCs, doc links, spec parity tests, Gitleaks, the workflow guard, dependency audit, Bandit         |
 | Lint, type-check and test  | anything but Markdown, `docs/` and `specs/`                                                                         |
 | Schema compatibility       | `migrations/`, `alembic.ini`, `pyproject.toml`, `uv.lock`                                                           |
 | Pester (laptop agent)      | `tests/laptop/`, `scripts/laptop_agent.ps1`                                                                         |

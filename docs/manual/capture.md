@@ -98,7 +98,7 @@ The bot opens one issue per gap in the ops repo and sends a daily digest. `/gaps
    - `TEMPLATE_INVALID`: [section 3](#3-install-or-replace-the-excel-template-d86-r-710).
    - `PARSER_MISS` and `UNROUTED_BUYER`: these never resume on their own. Fix the parsing rules or the routing
      rules, then handle the parked invoices by hand.
-3. A fix you don't want to make: send `/gap ignorar <id>` in chat. The bot stops reporting that gap.
+3. A fix you don't want to make: send `/gap ignorar <fingerprint>` in chat (the fingerprint is the code `/gaps` shows on each line). The bot stops reporting that gap.
 
 
 ## 12. Switch a flow's mail between review, if_doubtful and auto (D194, D203)

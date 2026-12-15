@@ -87,7 +87,7 @@ Roles: owner changes; other admin only looks (R-A35). Precondition: module's sec
 
 Roles: any person with `admin` (owner and other admins) edit Ajustes and Mensajes; only the owner changes "Pagar plantillas" (AD-154, AD-156). A cover never gets `admin`. Precondition: none (admin always on); modules whose texts you want must be on.
 
-1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", plus "Cuentas" (bank on) and "Ventas", "Compras", "Gastos", "Embarques" for modules that are on, then "WhatsApp", "Google", "Historial" (owner only) and "Volver". When that is over ten rows, the first list shows eight and then "Más"; the rest, ending with "Google" and "Historial", are on the second list.
+1. Admin: `/admin` → "Ajustes". Expect AD-064 "¿Qué ajustes quieres ver?" with groups "Archivos", "Horarios", "Empresa", plus "Cuentas" (bank on) and "Ventas", "Compras", "Gastos", "Embarques" (and "Diseño del packing") for modules that are on, then "WhatsApp", "Google", "Captura", "Historial" (owner only) and "Volver". When that is over ten rows, the first list shows eight and then "Más"; the rest, ending with "Google", "Captura" and "Historial", are on the second list.
 2. Admin: "Horarios". Expect AD-065 "Horarios. Toca uno para verlo o cambiarlo." with each row's current value. Pick "Hora revisión SUNAT" (turn-on [§2](turn-on.md#2-catalog-catálogo)).
 3. Admin: expect AD-066 "<ajuste> (original):\n<valor>" with "Cambiar" and "Volver". Press "Cambiar": AD-082 "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00."
 4. Edge, admin: type `25:00`. Expect a refusal saying what is expected (R-A17), nothing saved.
