@@ -127,7 +127,7 @@ from invoicebot.kernel.module_health import build_modules
 from invoicebot.kernel.module_setup import effective_erp_config, sunat_lookups
 from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.readers import SendCheck
-from invoicebot.kernel.registry import ModuleProblem
+from invoicebot.kernel.registry import ModuleProblem, TaskDegraded
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.storage import FileFacts, SignInNeeded
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
@@ -1959,7 +1959,7 @@ async def _run_backup(settings: Settings, cfg: Config, pool: Pool, drive: Drive)
 
 
 async def _run_padron_refresh(pool: Pool, http: httpx.AsyncClient, cfg: Config, data_dir: Path) -> None:
-    """Refresh the padrón on its configured weekday, logging a failed download (S12.4)."""
+    """Refresh the padrón on its configured weekday; a failed download is logged and fails the run (S12.4)."""
     today = await _owner_today(pool, cfg.owner.timezone)
     if today.weekday() != cfg.sunat.padron.weekday:
         return
@@ -1967,6 +1967,7 @@ async def _run_padron_refresh(pool: Pool, http: httpx.AsyncClient, cfg: Config, 
         await refresh_padron(pool, http, cfg.sunat.padron, data_dir)
     except PadronRefreshError as error:
         logger.warning("padron refresh failed", extra={"reason": error.reason})
+        raise TaskDegraded("padron refresh failed") from error
 
 
 async def _alert_backup_failure(pool: Pool, cfg: Config, reason: BackupReason) -> None:

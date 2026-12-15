@@ -5,8 +5,8 @@ as a whole; the unzip and COPY by ``padron.import_timeout_s``, the swap after it
 The ZIP is deleted whatever the outcome, so a failed refresh leaves neither a
 partial file nor a stale one. A non-200 answer, an oversized body, a download or
 import that runs past its deadline and a padrón that shrank by half raise
-:class:`PadronRefreshError` whose ``reason`` says which; the daily loop logs it
-and the owner retries by hand.
+:class:`PadronRefreshError` whose ``reason`` says which; the daily task logs it
+and fails, so BR-O06 tells the admins, and the owner retries by hand.
 """
 
 from __future__ import annotations

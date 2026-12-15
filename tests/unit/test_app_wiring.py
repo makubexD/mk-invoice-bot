@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from datetime import time
+from datetime import date, time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
@@ -53,8 +54,10 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import BackupTarget, Config, ConsoleChannel, StoreDirectory, SunatSolSite
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.fetchers.sunat_sol import SECRETS, SunatSolFetcher
+from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.wiring import ErpWiring
 from invoicebot.ops.daily import DailyTask
+from invoicebot.ops.padron_refresh import PadronRefreshError
 from invoicebot.pipeline.steps import DELIVER_STEP, PORTAL_CHECK_STEP, PORTAL_PROBE_STEP, SUNAT_RECHECK_STEP
 from invoicebot.pipeline.sunat_recheck import skip_recheck
 from invoicebot.pipeline.validate import VALIDATE_STEP
@@ -925,3 +928,23 @@ def test_folder_flows_are_the_flows_with_a_onedrive_folder() -> None:
     assert expected
     assert expected != set(cfg.flows)
     assert _folder_flows(cfg) == expected
+
+
+async def test_padron_refresh_failure_fails_the_daily_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed padrón download fails the run, so BR-O06 tells the admins."""
+
+    async def today(_pool: object, _tz: str) -> date:
+        return date(2026, 12, 14)
+
+    async def refresh(*_args: object) -> None:
+        raise PadronRefreshError("status")
+
+    monkeypatch.setattr(app_module, "_owner_today", today)
+    monkeypatch.setattr(app_module, "refresh_padron", refresh)
+    cfg = SimpleNamespace(
+        owner=SimpleNamespace(timezone="UTC"),
+        sunat=SimpleNamespace(padron=SimpleNamespace(weekday=date(2026, 12, 14).weekday())),
+    )
+    with pytest.raises(TaskDegraded, match="padron refresh failed") as raised:
+        await app_module._run_padron_refresh(cast(Any, None), cast(Any, None), cast(Any, cfg), Path())
+    assert isinstance(raised.value.__cause__, PadronRefreshError)
