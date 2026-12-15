@@ -1977,7 +1977,11 @@ async def clean_teach_tables(
 
 def _portal_context(*, teach: bool = True) -> CommandContext:
     """Return a context with the example profiles, teaching wired when asked."""
-    setup = TeachSetup(profiles=load_config(EXAMPLE).profiles, resolver=FakeResolver()) if teach else None
+    setup = (
+        TeachSetup(profiles=load_config(EXAMPLE).profiles, owner_profile="yo", resolver=FakeResolver())
+        if teach
+        else None
+    )
     return CommandContext(admins=frozenset(), timezone=TIMEZONE, reprocess_min_interval_s=0, teach=setup)
 
 
@@ -2050,7 +2054,7 @@ async def test_portal_message_through_intake_stores_a_proposed_link(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
     """R-11.4: /portal through handle_inbound stores a proposed taught_links row."""
-    setup = TeachSetup(profiles=load_config(EXAMPLE).profiles, resolver=FakeResolver())
+    setup = TeachSetup(profiles=load_config(EXAMPLE).profiles, owner_profile="yo", resolver=FakeResolver())
     roles = IntakeRoles(reprocess_min_interval_s=0, teach=setup)
     msg = _portal_message(f"/portal {ISSUER_RUC_TEXT} {GOOD_URL}")
 

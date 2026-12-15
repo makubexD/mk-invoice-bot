@@ -24,6 +24,7 @@ def teach_setup(cfg: Config) -> TeachSetup | None:
         return None
     return TeachSetup(
         profiles=cfg.profiles,
+        owner_profile=cfg.owner.profile,
         resolver=SystemResolver(),
         github_repo=cfg.gaps.github.repo if cfg.gaps.github.enabled else None,
     )

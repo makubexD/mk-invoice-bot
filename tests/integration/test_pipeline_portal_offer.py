@@ -111,7 +111,9 @@ def _setup(resolver: Resolver | None = None) -> TeachSetup:
         OTHER_PROFILE: owner.model_copy(update={"name": "Segundo", "whatsapp": "51977777777"}),
         SENDER: cfg.profiles[SENDER],
     }
-    return TeachSetup(profiles=profiles, resolver=FakeResolver() if resolver is None else resolver)
+    return TeachSetup(
+        profiles=profiles, owner_profile="yo", resolver=FakeResolver() if resolver is None else resolver
+    )
 
 
 def _reading(
