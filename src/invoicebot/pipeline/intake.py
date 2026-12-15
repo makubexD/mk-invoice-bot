@@ -383,7 +383,7 @@ async def _store_with_overrides(
         keyed = await _answer_key_text(conn, msg, roles, max_queued_per_sender, timezone)
         if keyed is not None:
             return keyed
-        if not overrides and await answer_hidden_late(conn, msg.profile_id, msg):
+        if await answer_hidden_late(conn, msg.profile_id, msg):
             return IntakeResult(status="stored", invoice_id=None)
     invoice_id = None
     if edits.fields or edits.errors:

@@ -45,7 +45,7 @@ from invoicebot.rules.messages_es import (
     state_desc,
 )
 from invoicebot.store import captchas, portal_candidates, taught_links
-from invoicebot.store.fetch_attempts import record_attempt
+from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import (
     FileRecord,
@@ -748,6 +748,7 @@ async def test_edit_of_the_invoice_waiting_on_a_captcha(
     )
     async with db_pool.connection() as conn, conn.transaction():
         await captchas.put(conn, invoice_id, "portal", {}, "x.png", 300)
+        await record_attempt(conn, invoice_id, "portal_registry", "portal", FetchReason.CAPTCHA_ASKED, 0)
         await queue_message(
             conn, Addressee("whatsapp", profile_id), "captcha", invoice_id=invoice_id, rule_id="BR-F18"
         )
@@ -756,6 +757,9 @@ async def test_edit_of_the_invoice_waiting_on_a_captcha(
 
     async with db_pool.connection() as conn:
         assert (await _state_rule(conn, invoice_id))[0] == state
+        # A changed value closes the ask: its row is gone and its try no longer counts.
+        assert (await captchas.get(conn, invoice_id) is None) == (state == "ROUTING")
+        assert (await list_attempts(conn, invoice_id) == []) == (state == "ROUTING")
     if state == "WAITING_CAPTCHA":
         await _inbound(db_pool, profile_id, "AB12")
         async with db_pool.connection() as conn:

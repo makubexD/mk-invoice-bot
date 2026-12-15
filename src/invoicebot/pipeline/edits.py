@@ -60,7 +60,15 @@ from invoicebot.rules.messages_es import (
     fields_desc,
     state_desc,
 )
-from invoicebot.states import EDITABLE, EXTRACT_FAILED, MANUAL_REQUIRED, PENDING_USER, ROUTING
+from invoicebot.states import (
+    EDITABLE,
+    EXTRACT_FAILED,
+    MANUAL_REQUIRED,
+    PENDING_USER,
+    ROUTING,
+    WAITING_CAPTCHA,
+)
+from invoicebot.store import captchas
 from invoicebot.store.flow_b import load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     clear_editing,
@@ -69,6 +77,7 @@ from invoicebot.store.invoices import (
     load_reading,
     save_reading,
     set_state,
+    start_fetch_round,
     unpark,
 )
 from invoicebot.sunat.key_text import KeyText
@@ -319,6 +328,11 @@ async def apply_fields(
         )
         return invoice_id
     await clear_editing(conn, invoice_id)
+    if state == WAITING_CAPTCHA:
+        # The ask was for the old values: drop it, so its try does not count and its answer lands nowhere.
+        # shortcut: its image stays until housekeeping removes the invoice's folder (no data dir here).
+        await captchas.delete(conn, invoice_id)
+        await start_fetch_round(conn, invoice_id)
     await set_state(conn, invoice_id, ROUTING, expected=state)
     await enqueue(conn, invoice_id, ROUTE_STEP)
     return invoice_id

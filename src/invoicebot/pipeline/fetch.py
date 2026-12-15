@@ -175,6 +175,8 @@ class _Ran:
     result: FetchResult
     delay: timedelta | None
     duration_ms: int
+    #: The refused answer used the last captcha try, so BR-F23 goes with the attempt.
+    tries_ran_out: bool
 
 
 @dataclass(frozen=True)
@@ -367,13 +369,17 @@ async def _run(
     if not result.ok and result.challenge is None:
         # R-9.2: a failed fetch, a helper killed on timeout included, leaves nothing.
         shutil.rmtree(out_dir, ignore_errors=True)
+    tries_ran_out = result.reason is FetchReason.CAPTCHA_WRONG and not _asks_left(inputs, call.fetcher)
+    if tries_ran_out:
+        # D209(4): the refused last try reads as unsolvable, so BR-F07 says captcha, not "not found".
+        result = replace(result, reason=FetchReason.CAPTCHA_UNSOLVABLE)
     schedule = schedule_for(call.fetcher)
     delay = (
         technical_retry_delay(call.fetcher, inputs.attempts, schedule, no_retry=inputs.no_retry)
         if result.reason in TECHNICAL_REASONS
         else retry_delay(call.fetcher, inputs.attempts, schedule)
     )
-    await _commit_run(inputs, reading, call, _Ran(result, delay, duration_ms), out_dir)
+    await _commit_run(inputs, reading, call, _Ran(result, delay, duration_ms, tries_ran_out), out_dir)
     return _Outcome(fetcher=call.fetcher, portal_key=result.portal_key, reason=result.reason.value)
 
 
@@ -410,10 +416,8 @@ async def _record_run(
     """Write the attempt and its consequences in the caller's transaction (S7.1, R-5.7, D209)."""
     invoice_id = inputs.job.invoice_id
     result = ran.result
-    if result.reason is FetchReason.CAPTCHA_WRONG and not _asks_left(inputs, call.fetcher):
-        # D209(4): the refused last try reads as unsolvable, so BR-F07 says captcha, not "not found".
+    if ran.tries_ran_out:
         await _notify(conn, inputs, RULE_TRIES_RAN_OUT, MESSAGES[RULE_TRIES_RAN_OUT])
-        result = replace(result, reason=FetchReason.CAPTCHA_UNSOLVABLE)
     await record_attempt(
         conn, invoice_id, call.fetcher, result.portal_key, result.reason.value, ran.duration_ms
     )

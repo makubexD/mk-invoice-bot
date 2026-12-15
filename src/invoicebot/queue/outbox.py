@@ -361,12 +361,13 @@ async def last_question(
 
 
 async def last_question_among(
-    conn: AsyncConnection[Any], recipient: str, rule_ids: Collection[str]
+    conn: AsyncConnection[Any], recipient: str, rule_ids: Collection[str], *, max_age: timedelta | None = None
 ) -> tuple[str, int] | None:
     """Return the newest ``(rule_id, invoice_id)`` among ``rule_ids`` sent to ``recipient``.
 
     Like ``last_question``, but it looks only at rows whose rule id is in ``rule_ids``, so a
-    later row of another rule does not hide the answer. No such row gives None. Does not commit.
+    later row of another rule does not hide the answer. With ``max_age`` an older row is not
+    seen, on the database clock. No such row gives None. Does not commit.
     """
     cur = await conn.execute(
         """
@@ -375,10 +376,11 @@ async def last_question_among(
         WHERE "to" = %(recipient)s
           AND payload_json->>'rule_id' = ANY(%(rule_ids)s)
           AND invoice_id IS NOT NULL
+          AND (%(max_age)s::interval IS NULL OR created_at > now() - %(max_age)s::interval)
         ORDER BY id DESC
         LIMIT 1
         """,
-        {"recipient": recipient, "rule_ids": list(rule_ids)},
+        {"recipient": recipient, "rule_ids": list(rule_ids), "max_age": max_age},
     )
     row = await cur.fetchone()
     if row is None or row[0] is None or row[1] is None:

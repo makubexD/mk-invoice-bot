@@ -258,3 +258,17 @@ async def test_a_pinned_field_takes_the_text_before_the_captcha(
 
     assert not await _answer(db_pool, _text("F002"))
     assert (await _facts(db_pool, invoice_id))[:2] == ("WAITING_CAPTCHA", None)
+
+
+async def test_a_text_long_after_the_timeout_is_not_a_late_answer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F19: a "gracias" an hour after BR-F05, behind a newer question, is left alone."""
+    invoice_id = await _timed_out(db_pool)
+    await _newer(db_pool, invoice_id, "BR-F07")
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "UPDATE outbox SET created_at = now() - interval '1 hour' WHERE invoice_id = %s", (invoice_id,)
+        )
+
+    assert not await _hidden_late(db_pool, _text("gracias"))

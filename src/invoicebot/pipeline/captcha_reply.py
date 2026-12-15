@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -21,7 +22,7 @@ from invoicebot.pipeline.teach import NOT_QUESTIONS
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
-from invoicebot.states import FETCHING_DOCS, TERMINAL, WAITING_CAPTCHA
+from invoicebot.states import EDITABLE, FETCHING_DOCS, TERMINAL, WAITING_CAPTCHA
 from invoicebot.store import captchas
 from invoicebot.store.fetch_attempts import list_attempts
 from invoicebot.store.invoices import editing_field, load_invoice_head, lock_invoice, set_state
@@ -33,6 +34,8 @@ RULE_BAD_SHAPE = "BR-F20_shape"
 #: The newest question that still waits on an answer; a BR-F20_shape nudge keeps the ask open.
 _ASKED_RULES = (RULE_ASK, RULE_ASK_AGAIN, RULE_BAD_SHAPE)
 _FIELD_RULES = frozenset({RULE_FIELD_ASK, RULE_FIELD_CONFIRMED})
+#: How long after BR-F05 a text can still be taken for that captcha's answer behind a newer question.
+_LATE_ANSWER_WINDOW = timedelta(minutes=10)
 
 
 async def answer(conn: AsyncConnection[Any], profile_id: str, msg: InboundMessage) -> bool:
@@ -63,12 +66,12 @@ async def answer(conn: AsyncConnection[Any], profile_id: str, msg: InboundMessag
 async def answer_hidden_late(conn: AsyncConnection[Any], profile_id: str, msg: InboundMessage) -> bool:
     """Answer BR-F19 for a late captcha answer a newer question hides; True when it did (BR-F19).
 
-    For a text nothing else claimed: the sender's newest captcha notice is still the timeout's
-    BR-F05, so it is answered once, and not after its invoice is finished. The caller owns the
-    transaction.
+    For a text nothing else claimed: the sender's newest captcha notice is still a recent BR-F05
+    (a later "gracias" is not an answer), so it is answered once, and not after its invoice is
+    finished. The caller owns the transaction.
     """
     rules = (RULE_ASK, RULE_ASK_AGAIN, RULE_TIMED_OUT, RULE_EXPIRED)
-    notice = await outbox.last_question_among(conn, profile_id, rules)
+    notice = await outbox.last_question_among(conn, profile_id, rules, max_age=_LATE_ANSWER_WINDOW)
     if notice is None or notice[0] != RULE_TIMED_OUT or not msg.text:
         return False
     invoice_id = notice[1]
@@ -88,7 +91,8 @@ async def _newest_question(conn: AsyncConnection[Any], profile_id: str) -> tuple
     question = await outbox.last_question(conn, profile_id, NOT_QUESTIONS)
     if question is None or question[0] not in _FIELD_RULES:
         return question
-    if await editing_field(conn, question[1]) is not None:
+    head = await load_invoice_head(conn, question[1])
+    if head is not None and head.state in EDITABLE and await editing_field(conn, question[1]) is not None:
         return question
     return await outbox.last_question(conn, profile_id, NOT_QUESTIONS | _FIELD_RULES)
 
