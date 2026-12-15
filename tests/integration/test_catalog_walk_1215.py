@@ -322,9 +322,7 @@ async def test_a_second_unir_press_merges_once(chat: CatalogChat, db_pool: Pool)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_a_merge_confirmation_survives_the_command_but_not_a_changed_pair(
-    chat: CatalogChat, db_pool: Pool
-) -> None:
+async def test_an_old_unir_after_the_command_merges_nothing(chat: CatalogChat, db_pool: Pool) -> None:
     """R-C16: after the command, an old "Unir" asks nothing and merges nothing."""
     kept = await _seed_product(db_pool)
     other = await _seed_product(db_pool, "Kola Ejemplo 2.25", "kola ejemplo b")
@@ -348,13 +346,13 @@ async def test_a_restore_confirmed_twice_restores_once(chat: CatalogChat, db_poo
     await chat.press(f"cat_suphide_yes_{supplier}")
 
     history = await chat.press(f"cat_history_supplier_{supplier}")
-    newest = await chat.press(history[0].buttons[0].id)
-    asked = await chat.press(_button(newest, "Restaurar versión"))
+    older = await chat.press(history[0].buttons[1].id)
+    asked = await chat.press(_button(older, "Restaurar versión"))
     done = await chat.press(_button(asked, "Sí, restaurar"))
     versions = await _count(db_pool, "SELECT count(*) FROM catalog_versions")
     async with db_pool.connection() as conn:
         # Another person hides it again before the second press arrives.
-        await parties.hide_party(conn, supplier, True, actor=OWNER, now=NOW)
+        await parties.hide_party(conn, supplier, True, actor=SENDER, now=NOW)
     versions += 1
     again = await chat.press(_button(asked, "Sí, restaurar"))
 
