@@ -193,3 +193,23 @@ def test_the_eecc_folders_legacy_names_read_as_their_account_and_month(
 
     assert found == {name: (code, 2026, month) for name, month in names.items()}
     assert parse_file_name(next(iter(names)).replace("2026", "x"), [account]) is None
+
+
+def test_a_legacy_name_is_never_read_as_its_sibling_account() -> None:
+    """R-G33, E-D047: the dólares and soles patterns of one bank each read only their own account's names."""
+    dollars = _account(
+        code="IBK-USD",
+        currency="USD",
+        last4="1111",
+        legacy_pattern=r"(?P<year>\d{4})_EC_IBK_1111_(?P<month>\d{2})_\d{6}_DOL\.pdf",
+    )
+    soles = _account(
+        code="IBK-PEN",
+        currency="PEN",
+        last4="2222",
+        legacy_pattern=r"(?P<year>\d{4})_EC_IBK_2222_(?P<month>\d{2})_\d{6}_SOL\.pdf",
+    )
+
+    assert parse_file_name("2026_EC_IBK_1111_04_042026_DOL.pdf", [soles, dollars]) == ("IBK-USD", 2026, 4)
+    assert parse_file_name("2026_EC_IBK_2222_04_042026_SOL.pdf", [dollars, soles]) == ("IBK-PEN", 2026, 4)
+    assert parse_file_name("2026_EC_IBK_1111_04_042026_DOL.pdf", [soles]) is None
