@@ -21,8 +21,8 @@ HEADER_SEARCH_ROWS: Final = 10
 _SERIAL_EPOCH: Final = date(1899, 12, 30)
 _DECIMAL_PLACES: Final = (1, 2)
 _MINUS_SIGNS: Final = ("-", "\u2212")
-_SERIAL = re.compile(r"\d{1,7}(?:\.0+)?")
-_DAY_FIRST = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
+_SERIAL = re.compile(r"\d{1,7}(?:\.\d+)?")
+_DAY_FIRST = re.compile(r"(\d{1,2})([/.-])(\d{1,2})\2(\d{4})")
 _ISO = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 _CURRENCIES: Final = {
     "S/": "PEN",
@@ -140,10 +140,10 @@ def _amount(text: str) -> Decimal | None:
 
 
 def _date(text: str) -> date | None:
-    """Read ``dd/mm/yyyy``, ``yyyy-mm-dd`` or an Excel serial number; anything else is None."""
+    """Read ``dd/mm/yyyy`` (``-``, ``.``), ``yyyy-mm-dd`` or an Excel serial; anything else is None."""
     try:
         if match := _DAY_FIRST.fullmatch(text):
-            day, month, year = match.groups()
+            day, _, month, year = match.groups()
             return date(int(year), int(month), int(day))
         if match := _ISO.fullmatch(text):
             year, month, day = match.groups()

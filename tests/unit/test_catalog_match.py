@@ -83,7 +83,7 @@ def test_description_without_brand_item_words_matches_nothing() -> None:
 
 
 def test_description_without_brand_item_words_matches_its_own_exact_key() -> None:
-    """R-C14: a size-only name is not fuzzy-matched, but the same key again is the same product, not a new one."""
+    """R-C14: a size-only name is never fuzzy-matched, but its own exact key is the same product."""
     assert _match("1 kg", (_candidate(9, "1 KG"),)) == Match("exact", 9, 1.0, ())
     assert _match("1 kg", (_candidate(9, "2 KG"),)) == Match("new", None, 0.0, ())
 

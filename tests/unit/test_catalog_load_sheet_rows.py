@@ -87,13 +87,17 @@ def test_each_amount_format_reads(text: str, expected: Decimal | None) -> None:
         ("2026-01-05", date(2026, 1, 5)),
         ("45292", date(2024, 1, 1)),
         ("45292.0", date(2024, 1, 1)),
+        ("45292.75", date(2024, 1, 1)),
+        ("15-01-2026", date(2026, 1, 15)),
+        ("15.01.2026", date(2026, 1, 15)),
+        ("31-02-2026", None),
         ("31/02/2026", None),
         ("pronto", None),
         ("", None),
     ],
 )
 def test_each_date_format_reads(text: str, expected: date | None) -> None:
-    """R-C23: dd/mm/yyyy, yyyy-mm-dd and an Excel serial; anything else is None."""
+    """R-C23: dd/mm/yyyy (also - or .), yyyy-mm-dd, an Excel serial (fractional too); else None."""
     [row] = _rows([HEADER, _line(Fecha=text)])
 
     assert row.priced_on == expected
