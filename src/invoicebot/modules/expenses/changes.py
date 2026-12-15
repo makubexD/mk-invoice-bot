@@ -110,7 +110,8 @@ async def _oldest_expected(conn: Conn, expense_id: int, kind: str, label: str | 
     """Return the id of the oldest expected, unfiled document of the kind (and label, for ``other``)."""
     cur = await conn.execute(
         "SELECT id FROM expenses_documents WHERE expense_id = %s AND kind = %s AND expected "
-        "AND file_id IS NULL AND (kind <> 'other' OR label IS NOT DISTINCT FROM %s) ORDER BY id LIMIT 1",
+        "AND file_id IS NULL AND (kind <> 'other' OR lower(label) IS NOT DISTINCT FROM lower(%s::text)) "
+        "ORDER BY id LIMIT 1",
         (expense_id, kind, label),
     )
     row = await cur.fetchone()

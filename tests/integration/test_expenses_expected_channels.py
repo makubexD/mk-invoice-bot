@@ -6,8 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from integration.catalog_chat import CHANNELS, Channel, Replies, clean_catalog_chat  # noqa: F401
+from integration.catalog_chat import (  # noqa: F401
+    CHANNELS,
+    DB_CHATTER,
+    Channel,
+    Replies,
+    clean_catalog_chat,
+)
 from integration.test_expenses_attach_channels import (  # noqa: F401  _no_expenses is autouse once imported
+    OPENED,
     PDF,
     PENDING_FOLDER,
     CatalogChat,
@@ -72,7 +79,7 @@ async def test_a_missing_guia_is_recorded_once_and_stays_pending(
     assert await _missing(db_pool, expense) == ("guía",)
 
 
-@pytest.mark.parametrize("name", ["  ", "guia", "FACTURA", "Cotización", "..."])
+@pytest.mark.parametrize("name", ["  ", "guia", "FACTURA", "Cotización", "...", "Volver", "otro documento"])
 async def test_a_name_that_is_empty_or_our_own_word_is_asked_again(
     db_pool: Pool, tmp_path: Path, name: str
 ) -> None:
@@ -136,11 +143,61 @@ async def test_ya_no_falta_drops_the_chosen_document(db_pool: Pool, tmp_path: Pa
     asked = await chat.press(f"gas_unexpect_{expense.id}")
     old = chat.button_for(f"gas_undo_{waiting.id}")
     card = await chat.press(old)
-    await _name_it(chat, expense, "Certificado")
-    await chat.press(old)
+    again = await _name_it(chat, expense, "Certificado")
+    repeated = await _name_it(chat, expense, "certificado")
+    await chat.press(f"gas_unexpect_{expense.id}")
+    stale = await chat.press(old)
 
     assert _rules(asked) == ["GA-054"]
     assert _titles(asked) == ["Certificado", "Volver"]
     assert _rules(card) == ["GA-009"]
     assert "Ya no falta" not in _titles(card)
+    assert _rules(again) == ["GA-051", "GA-009"]
+    assert _rules(repeated) == ["GA-053", "GA-009"]
+    assert _rules(stale) == ["GA-054"]
     assert await _missing(db_pool, expense) == ("factura", "Certificado")
+
+
+@pytest.mark.parametrize("button_id", ["gas_expect_{}", "gas_unexpect_{}"])
+async def test_another_persons_expense_takes_no_missing_document(
+    db_pool: Pool, tmp_path: Path, button_id: str
+) -> None:
+    """R-G23: a ``gastos`` person who may not see the expense gets "not found" and nothing is written."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
+
+    replies = await chat.press(button_id.format(expense.id))
+
+    assert _rules(replies) == ["GA-017"]
+    assert await _missing(db_pool, expense) == ("factura",)
+
+
+async def test_a_file_at_the_name_question_is_not_taken_as_a_name(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G26: the file question answers, and no document is recorded from it."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"gas_expect_{expense.id}")
+    await chat.choose("gas_what_other")
+
+    replies = await chat.send_file("scan.pdf", "application/pdf", PDF)
+
+    assert not {"GA-051", "GA-052"} & set(_rules(replies))
+    assert await _missing(db_pool, expense) == ("factura",)
+
+
+async def test_a_named_row_dropped_meanwhile_asks_the_kind_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-C22: GA-010's row of a document no longer expected files nothing and lists again."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await _name_it(chat, expense, "Certificado")
+    await chat.press(f"gas_attach_{expense.id}")
+    async with db_pool.connection() as conn:
+        (waiting,) = changes.waiting(await expenses.documents(conn, expense.id))
+    row = chat.button_for(f"gas_kind_doc{waiting.id}")
+    async with db_pool.connection() as conn:
+        await changes.drop_expected(conn, expense.id, waiting.id, actor="ana", now=OPENED)
+
+    replies = await chat.press(row)
+
+    assert _rules(replies) == ["GA-010"]
+    assert "Certificado" not in _titles(replies)

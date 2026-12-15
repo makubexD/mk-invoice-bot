@@ -117,6 +117,18 @@ async def test_expect_document_refuses_a_second_open_one(
     assert len(await changes.missing(conn, expense.id)) == 2  # the invoice and the one document
 
 
+async def test_a_name_differing_only_in_capitals_clears_the_expectation(conn: Conn) -> None:
+    """R-G13: a file named ``certificado`` fills the expected "Certificado"."""
+    expense = await _open(conn, paid=False)
+    await changes.expect_document(conn, expense.id, "other", "Certificado", actor="ana", now=NOW)
+
+    await changes.file_document(
+        conn, NewDocument(expense.id, "other", False, "certificado", "c-1", "c.pdf"), actor="ana", now=NOW
+    )
+
+    assert await changes.missing(conn, expense.id) == ("factura",)
+
+
 async def test_drop_expected_removes_only_an_unfiled_document_of_the_expense(conn: Conn) -> None:
     """R-G13: "Ya no falta" drops the row, never a filed one, and only on its own expense."""
     expense = await _open(conn, paid=False)

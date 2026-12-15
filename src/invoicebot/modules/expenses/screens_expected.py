@@ -12,15 +12,18 @@ from invoicebot.modules.expenses.records import Document
 from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_card import row_id, show_card
-from invoicebot.modules.expenses.screens_proof import draft_of, new_token, pressed, stale
+from invoicebot.modules.expenses.screens_proof import REASK, draft_of, new_token, pressed, stale
 from invoicebot.modules.expenses.texts_es import PIECES
 
 _KIND_STEP: Final = "exp_que"
 _NAME_STEP: Final = "exp_nombre"
 _UNDO_STEP: Final = "exp_quitar"
 _ROWS: Final = 9  # a WhatsApp list holds 10, and one is "Volver"
-#: Our own words for documents: a name may not be one of them.
-_OUR_WORDS: Final = ("doc_invoice", "doc_guia", "doc_quote")
+#: Our own words for documents and the titles listed beside a name: a name may not be one of them.
+_OUR_WORDS: Final = (
+    *("doc_invoice", "doc_guia", "doc_quote"),
+    *("invoice", "guia", "quote", "payment_proof", "other_document", "back"),
+)
 
 type State = dict[str, Any]
 
@@ -135,3 +138,20 @@ async def _picked_undo(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
         return
     await changes.drop_expected(ctx.conn, expense.id, document_id, actor=ctx.person, now=ctx.now)
     await show_card(ctx, expense.id, expense.number)
+
+
+async def _reask_kind(ctx: ModuleContext, _seams: Seams, state: State) -> None:
+    await _ask_kind(ctx, state)
+
+
+async def _reask_name(ctx: ModuleContext, _seams: Seams, state: State) -> None:
+    await _ask_name(ctx, state)
+
+
+async def _reask_undo(ctx: ModuleContext, _seams: Seams, state: State) -> None:
+    await _ask_undo(ctx, state)
+
+
+REASK[_KIND_STEP] = _reask_kind
+REASK[_NAME_STEP] = _reask_name
+REASK[_UNDO_STEP] = _reask_undo
