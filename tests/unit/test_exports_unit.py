@@ -163,3 +163,19 @@ def test_a_seal_is_kept_in_capitals() -> None:
 def test_a_tare_from_the_floor_up_is_taken(line: str, kg: str) -> None:
     """R-E13: an empty container weighs at least TARE_MIN_KG."""
     assert unit.parse(line) == {"tare_kg": Decimal(kg)}
+
+
+@pytest.mark.parametrize("plate", ["123456", "123-456", "123 456"])
+def test_an_all_digit_plate_is_left_out(plate: str) -> None:
+    """R-E13: the guide check wants a letter in the first three, so entry leaves it out."""
+    assert unit.parse(f"Placa: {plate}") == {"plate_tractor": None}
+    assert unit.parse(f"Carreta: {plate}") == {"plate_trailer": None}
+
+
+@pytest.mark.parametrize(
+    ("typed", "saved"),
+    [("1A2345", "1A2-345"), ("12A-345", "12A-345"), ("a12 345", "A12-345")],
+)
+def test_a_plate_with_a_letter_in_the_first_three_is_kept(typed: str, saved: str) -> None:
+    """R-E13: a letter anywhere in the first three keeps the plate."""
+    assert unit.parse(f"Placa: {typed}") == {"plate_tractor": saved}

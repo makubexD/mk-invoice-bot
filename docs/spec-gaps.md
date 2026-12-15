@@ -89,7 +89,7 @@ audited (R-E1); an issue that R-E41 no longer offers is not sent (R-E43).
 Re-checked 2026-12-15 after the edge-review fixes (R-E1 to R-E51, the `EM-` texts, three read-only passes): no code
 contradicts the spec. The spec text that lagged the code was edited the same day, except:
 
-- R-E13: an all-digit plate ("123456") is accepted at entry, while the guide check wants a letter in the first three.
+- R-E13: fixed 2026-12-15: entry now leaves out an all-digit plate, as the guide check wants a letter in the first three.
 
 ## specs/erp/receipts (checked 2026-12-14)
 
