@@ -6,12 +6,13 @@ Every method writes in the kernel's transaction and never commits.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.kernel import notices, store
+from invoicebot.kernel import notice_holds, notices, store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import MailSend, TaskContext
@@ -26,6 +27,8 @@ from invoicebot.modules.purchases.screens import (
 )
 
 _AREAS = frozenset({ids.AREA})
+#: The record of a request in ``k_notice_holds`` starts with this (question 42).
+_HOLD_PREFIX = f"{ids.AREA}:"
 #: A reply's attachment names kept, and the length of each.
 _NAMES_KEPT = 10
 _NAME_CHARS = 100
@@ -249,7 +252,8 @@ class PurchasesMail:
                 )
 
         recipients = (about.request.created_by, *self._admins())
-        await notices.send_notice(task.settings, "reply", recipients, tell)
+        record = f"{_HOLD_PREFIX}{about.request.id}"
+        await notices.send_reply_notice(conn, task.settings, record, recipients, tell)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Back to "Borrador" and CP-085 to who sent and who created (R-Q76, E-D371).
@@ -291,3 +295,34 @@ class PurchasesMail:
                 reason=task.texts["CP-519" if send.address_unknown else "CP-520"],
                 buttons=buttons,
             )
+
+
+async def tell_held(roles: Roles, task: TaskContext) -> None:
+    """Send one notice per request whose reply notices waited past the window, with how many (question 42)."""
+    admins = notices.admins(roles.owner_profile, roles.admin_profiles)
+    gap = notices.notice_settings(task.settings).reply_gap_minutes
+    async with task.transaction() as conn:
+        for held in await notice_holds.due(conn, _HOLD_PREFIX, gap):
+            if (about := await _about(task, conn, held.record.removeprefix(_HOLD_PREFIX))) is None:
+                continue
+            await notices.send_notice(
+                task.settings,
+                "reply",
+                (about.request.created_by, *admins),
+                partial(_tell_count, task, conn, about, held.count),
+            )
+
+
+async def _tell_count(
+    task: TaskContext, conn: AsyncConnection[Any], about: _About, count: int, profile_id: str
+) -> None:
+    """Queue CP-541 for one person: how many replies came since the last notice."""
+    await task.notify(
+        conn,
+        profile_id,
+        "CP-541",
+        record=about.heading,
+        supplier=about.name,
+        n=count,
+        buttons=(button("thread", task.texts["CP-158"], about.request.id),),
+    )

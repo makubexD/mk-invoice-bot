@@ -336,6 +336,7 @@ PURCHASES = Catalog(
         "CP-538": "⚠ Ojo: remitente desconocido o sin verificar",
         "CP-539": "de otra persona",
         "CP-540": "y {n} más",
+        "CP-541": "Desde el último aviso hay mensajes nuevos de {supplier}: {n}.",
     },
     title="Compras",
     kinds={

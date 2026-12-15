@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     mail_tick,
     purchases_chat,
 )
+from integration.task_context import task_context
 from integration.test_purchases_send import asking, state_of
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.store.db import Pool
@@ -299,3 +301,78 @@ async def test_a_reply_is_read_only_by_who_may_see_its_request(db_pool: Pool, tm
 
     for button_id in (read, f"com_wait_{request}", f"com_ignore_{request}"):
         assert [s.rule_id for s in await other.press(button_id)][-1] == "CP-001"
+
+
+async def _tell_held(pool: Pool, chat: CatalogChat) -> None:
+    """Run the module's 5-minute task that sends the held reply notices once."""
+    door = chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
+    assert door is not None
+    compras = door.registry.by_name("purchases")
+    assert compras is not None
+    [task] = [each for each in compras.periodic if each.key == "held_replies"]
+    await task.run(task_context(pool, compras, datetime.now(UTC)))
+
+
+async def _told(pool: Pool, *text_ids: str) -> list[OutboundMessage]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM outbox ORDER BY id")
+        queued = [OutboundMessage.model_validate(row[0]) for row in await cur.fetchall()]
+    return [message for message in queued if message.rule_id in text_ids]
+
+
+async def _window_passed(pool: Pool) -> None:
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE k_notice_holds SET last_sent_at = now() - interval '2 hours'")
+
+
+async def test_a_second_reply_in_the_window_is_not_told_again(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D720: the first reply is told at once; the next one of the same request waits."""
+    chat, mail, _request = await _sent_request(db_pool, tmp_path)
+
+    first = await _answered(db_pool, chat, mail, snippet="Primero")
+    second = await _answered(db_pool, chat, mail, snippet="Segundo")
+
+    assert [message.rule_id for message in first] == ["CP-020", "CP-020"]
+    assert second == first
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM purchases_events WHERE kind = 'reply'")
+        row = await cur.fetchone()
+    assert row is not None
+    assert row[0] == 2  # both are stored; only the notice waited
+
+
+async def test_the_held_replies_come_as_one_notice_when_the_window_passes(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D720: CP-541 says how many came, once per person, and starts a new window."""
+    chat, mail, _request = await _sent_request(db_pool, tmp_path)
+    await _answered(db_pool, chat, mail, snippet="Primero")
+    await _answered(db_pool, chat, mail, snippet="Segundo")
+    await _answered(db_pool, chat, mail, snippet="Tercero")
+
+    await _tell_held(db_pool, chat)
+    assert await _told(db_pool, "CP-541") == []  # the window has not passed
+    await _window_passed(db_pool)
+    await _tell_held(db_pool, chat)
+    await _tell_held(db_pool, chat)
+
+    summary = await _told(db_pool, "CP-541")
+    assert len(summary) == 2  # the creator and the admin, once
+    assert all(": 2." in message.text for message in summary)
+    assert all(message.buttons for message in summary)
+
+
+async def test_a_reply_after_the_window_does_not_hide_the_held_ones(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D720: a reply that comes while some wait is counted with them, not told alone."""
+    chat, mail, _request = await _sent_request(db_pool, tmp_path)
+    await _answered(db_pool, chat, mail, snippet="Primero")
+    await _answered(db_pool, chat, mail, snippet="Segundo")
+    await _window_passed(db_pool)
+
+    after = await _answered(db_pool, chat, mail, snippet="Tercero")
+    await _tell_held(db_pool, chat)
+
+    assert [message.rule_id for message in after] == ["CP-020", "CP-020"]  # still only the first one's
+    summary = await _told(db_pool, "CP-541")
+    assert len(summary) == 2
+    assert all("hay mensajes nuevos" in message.text and ": 2." in message.text for message in summary)

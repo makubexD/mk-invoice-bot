@@ -619,3 +619,37 @@ async def test_a_reply_to_a_draft_offers_only_otra_cosa(sent: Sent) -> None:
 
     assert notice.rule_id == "VE-044"
     assert _titles(notice) == ["Otra cosa"]
+
+
+async def _second_reply(desk: Desk, watch: MailWatch) -> list[OutboundMessage]:
+    ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
+    desk.mail.add(thread, sender=_BUYER, snippet="Una más", verified=True)
+    return await _told(desk, watch)
+
+
+async def _tell_held(desk: Desk) -> list[OutboundMessage]:
+    door = desk.chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
+    assert door is not None
+    module = door.registry.by_name("sales")
+    assert module is not None
+    task = next(task for task in module.periodic if task.key == "held_replies")
+    ((last,),) = await desk.sql("SELECT coalesce(max(id), 0) FROM outbox")
+    await task.run(task_context(desk.pool, module, datetime.now(UTC)))
+    rows = await desk.sql("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", last)
+    return [OutboundMessage.model_validate(row[0]) for row in rows]
+
+
+async def test_replies_after_the_first_wait_for_one_notice_of_the_window(sent: Sent) -> None:
+    """E-D720: the first reply is told at once, the next ones are counted and told as VE-538 later."""
+    desk, watch = sent
+    await _replied(desk, watch)
+
+    assert await _second_reply(desk, watch) == []
+    assert await _second_reply(desk, watch) == []
+    assert await _tell_held(desk) == []  # the window has not passed
+    await desk.sql("UPDATE k_notice_holds SET last_sent_at = now() - interval '2 hours'")
+    summary = await _tell_held(desk)
+
+    assert {message.rule_id for message in summary} == {"VE-538"}
+    assert all(": 2." in message.text for message in summary)
+    assert await _tell_held(desk) == []  # a new window began
