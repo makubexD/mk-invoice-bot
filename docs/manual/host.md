@@ -236,7 +236,7 @@ plain words. Task failure lines hold only the error class and place (`where`). A
   five checks is logged as `given up after`; the alert comes earlier, from the third held check.
   The count is of runs, not of time: a task that runs every few seconds alerts within a minute. A cause that no retry
   fixes (a deleted staged file, a refused folder or mail) alerts again every `realert_hours` until someone fixes it.
-- **The padrón** refresh logs its own download and import failures (`padron refresh failed`) as a warning and then fails the daily run, so BR-O06 tells the admins the same day; a file over 9 days old alerts as well (BR-O10).
+- **The padrón** refresh logs its own download and import failures (`padron refresh failed`) as a warning and then fails the daily run (`daily task failed`, task `padron`), so BR-O06 tells the admins the same day; a file over 9 days old alerts as well (BR-O10).
 
 - **A backup that failed** logs `backup stage failed` (the stage, the error class and where) or, when `pg_dump`
   itself failed, `backup dump failed` with its exit code and a `cause` of `auth`, `unreachable`, `missing`, `version`,

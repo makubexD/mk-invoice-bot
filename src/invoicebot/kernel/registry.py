@@ -528,7 +528,8 @@ class TaskDegraded(Exception):
     """A run left work undone for a lasting reason (Drive refused, a mailbox needs signing in).
 
     A task raises it at the end of the run, after the rest of its work, so ``repeat`` counts the run as
-    a failure and the third one in a row tells the admins (BR-O08). The text never holds personal data.
+    a failure and the third one in a row tells the admins (BR-O08).
+    A daily task may raise it too: its first failure sends BR-O06. The text never holds personal data.
     """
 
 

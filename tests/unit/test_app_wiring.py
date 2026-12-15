@@ -945,5 +945,6 @@ async def test_padron_refresh_failure_fails_the_daily_run(monkeypatch: pytest.Mo
         owner=SimpleNamespace(timezone="UTC"),
         sunat=SimpleNamespace(padron=SimpleNamespace(weekday=date(2026, 12, 14).weekday())),
     )
-    with pytest.raises(TaskDegraded):
+    with pytest.raises(TaskDegraded, match="padron refresh failed") as raised:
         await app_module._run_padron_refresh(cast(Any, None), cast(Any, None), cast(Any, cfg), Path())
+    assert isinstance(raised.value.__cause__, PadronRefreshError)
