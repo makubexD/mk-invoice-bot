@@ -228,35 +228,6 @@ async def test_pass_leaves_the_connection_idle(db_pool: AsyncConnectionPool[Asyn
         assert conn.info.transaction_status == TransactionStatus.IDLE
 
 
-@pytest.mark.parametrize("is_db_person", [False, True])
-async def test_a_refused_file_under_a_focus_is_captures_unless_a_database_person(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], is_db_person: bool
-) -> None:
-    """BR-E07 capture refuses the file; a database person's still reaches their open screen."""
-    handler = RecordingHandler()
-    module = _module("admin", "admin", "ad_", handler)
-    door = _db_door(module) if is_db_person else _front_door(module)
-    refused = _msg("").model_copy(update={"refused_file": True})
-    async with db_pool.connection() as conn:
-        async with conn.transaction():
-            await conn.execute(
-                "INSERT INTO k_focus (profile_id, module, step, state, last_activity_at)"
-                " VALUES (%s, 'admin', 's', '{}', %s)",
-                (PERSON, NOW),
-            )
-            if is_db_person:
-                await conn.execute(
-                    "INSERT INTO k_grants (profile_id, area, granted_by) VALUES (%s, 'admin', 'owner')",
-                    (PERSON,),
-                )
-        claimed = await door(conn, refused)
-
-        assert claimed is is_db_person
-        assert await _count(conn, "SELECT count(*) FROM k_focus WHERE profile_id = %s") == 1
-
-    assert handler.calls == ([""] if is_db_person else [])
-
-
 async def test_focus_on_a_lost_area_answers_k002_and_ends(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

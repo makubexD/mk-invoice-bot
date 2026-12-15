@@ -209,10 +209,6 @@ class FrontDoor:
     async def __call__(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
         """Run ``msg`` through a module and return True, or return False with the connection idle."""
         await release(conn, msg, self.held_limits, self.registry.modules)
-        # BR-E07: capture refuses the file and a module screen stays open. A database person is never
-        # capture's, so theirs routes as any message does.
-        if msg.refused_file and not self._is_db_person(msg.profile_id):
-            return False
         async with conn.transaction():
             focus = await store.get_focus(conn, msg.profile_id)
         decision = decide(msg, self.registry, focus, self.focus_timeout, self.registry.bot_commands)
@@ -288,21 +284,19 @@ class FrontDoor:
                 },
             )
 
-    def _is_db_person(self, profile_id: str) -> bool:
-        # By id shape too: an undone add can drop a person from memory with a message in flight.
-        return (
-            self.services.db_senders.is_db(profile_id)
-            or DB_PERSON_ID_PATTERN.fullmatch(profile_id) is not None
-        )
-
     async def _capture_or_db_person(
         self, conn: AsyncConnection[Any], msg: InboundMessage, *, close_focus: bool
     ) -> bool:
         """Answer a database person here (True); for anyone else end a stale focus and return False."""
+        # By id shape too: an undone add can drop a person from memory with a message in flight.
+        is_db_person = (
+            self.services.db_senders.is_db(msg.profile_id)
+            or DB_PERSON_ID_PATTERN.fullmatch(msg.profile_id) is not None
+        )
         if close_focus:
             async with conn.transaction():
                 await store.close_focus(conn, msg.profile_id)
-        if not self._is_db_person(msg.profile_id):
+        if not is_db_person:
             return False
         async with conn.transaction():
             taken = await self._take_receipt(conn, msg)
