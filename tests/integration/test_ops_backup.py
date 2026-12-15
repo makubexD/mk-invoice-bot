@@ -157,6 +157,32 @@ async def test_backup_config_over_cap_raises_too_large(job: BackupJob, drive: Fa
     assert drive.uploads == {}
 
 
+@pytest.mark.parametrize(
+    ("stderr", "cause"),
+    [
+        (
+            "pg_dump: error: connection to server failed: FATAL: password authentication failed for user",
+            "auth",
+        ),
+        ("pg_dump: error: connection refused", "unreachable"),
+        ("pg_dump: error: could not connect to server", "unreachable"),
+        ('pg_dump: error: FATAL: role "bot" does not exist', "auth"),
+        ('pg_dump: error: database "shop" does not exist', "missing"),
+        ("something nobody foresaw", "other"),
+    ],
+)
+async def test_backup_dump_failure_logs_a_short_cause_never_the_text(
+    job: BackupJob, drive: FakeDrive, caplog: pytest.LogCaptureFixture, stderr: str, cause: str
+) -> None:
+    """R-9.16: a failed pg_dump logs its exit code and a word from a short list, not what it printed."""
+    failing = replace(job, cmd=("sh", "-c", f"echo '{stderr} secret-host' >&2; exit 3", "pg_dump"))
+    with caplog.at_level(logging.WARNING, logger="invoicebot.ops.backup"), pytest.raises(BackupError):
+        await run_backup(failing, drive, TODAY)
+    [record] = [r for r in caplog.records if r.getMessage() == "backup dump failed"]
+    assert (record.__dict__["exit_code"], record.__dict__["cause"]) == (3, cause)
+    assert "secret-host" not in caplog.text
+
+
 async def test_backup_upload_failure_raises_upload(job: BackupJob, caplog: pytest.LogCaptureFixture) -> None:
     """R-9.11, R-9.16: a Drive that refuses the upload fails the backup as upload, logged by class."""
     with pytest.raises(BackupError) as raised:

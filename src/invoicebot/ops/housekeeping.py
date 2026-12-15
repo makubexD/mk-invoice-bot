@@ -29,6 +29,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import SAMPLES_DIRECTORY
 from invoicebot.fetchers.perunio import PAID_DIRECTORY
+from invoicebot.logging import error_where
 from invoicebot.pipeline.captcha import CAPTCHA_DIRECTORY
 from invoicebot.pipeline.chat_docs import DOCS_DIRECTORY
 from invoicebot.pipeline.chat_docs_post import RULE_SENT
@@ -89,26 +90,33 @@ async def housekeep(
 _SAMPLE_SECONDS = 2 * 24 * 3600
 
 
+def _why(err: OSError) -> dict[str, str]:
+    """The class and place of the first error, never its text: it holds a path."""
+    return {"error_type": type(err).__name__, "where": error_where(err)}
+
+
 def _remove_old_samples(root: Path) -> int:
     """Delete the samples "Ver PDF" wrote more than two days ago (R-E49) and return how many."""
     if not root.is_dir() or root.is_symlink():
         return 0
     limit = time.time() - _SAMPLE_SECONDS
     removed = failed = 0
+    first: OSError | None = None
     try:
         entries = list(root.iterdir())
-    except OSError:
-        logger.warning("folders not removed", extra={"root": "samples", "dirs": 1})
+    except OSError as err:
+        logger.warning("folders not removed", extra={"root": "samples", "dirs": 1, **_why(err)})
         return 0
     for path in entries:
         try:
             if path.lstat().st_mtime < limit:
                 path.unlink(missing_ok=True)
                 removed += 1
-        except OSError:
+        except OSError as err:
             failed += 1
-    if failed:
-        logger.warning("folders not removed", extra={"root": "samples", "dirs": failed})
+            first = first or err
+    if first is not None:
+        logger.warning("folders not removed", extra={"root": "samples", "dirs": failed, **_why(first)})
     return removed
 
 
@@ -149,6 +157,7 @@ async def _remove_stale(
     # just-ended invoice can write after this check and lose its folder.
     paid = await asyncio.to_thread(_with_paid_files, folders) if tmp_flows is not None else []
     removed = failed = 0
+    first: OSError | None = None
     async with pool.connection() as conn, conn.transaction():
         states = await _invoice_states(conn, list(folders))
         unknown = [invoice_id for invoice_id in folders if invoice_id not in states]
@@ -168,12 +177,13 @@ async def _remove_stale(
                     await asyncio.to_thread(_remove_all_but, folder, keep)
                 else:
                     await asyncio.to_thread(shutil.rmtree, folder)
-            except OSError:
+            except OSError as err:
                 failed += 1
+                first = first or err
             else:
                 removed += not keep
-    if failed:
-        logger.warning("folders not removed", extra={"root": kind, "dirs": failed})
+    if first is not None:
+        logger.warning("folders not removed", extra={"root": kind, "dirs": failed, **_why(first)})
     return removed
 
 
