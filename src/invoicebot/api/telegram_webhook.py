@@ -23,7 +23,7 @@ import asyncio
 import hmac
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import psycopg
@@ -58,8 +58,8 @@ class TelegramWebhookDeps:
     intake_deps: IntakeDeps
     index: ProfileIndex
     owner_profile: str
-    webhook_secret: str
-    sender_hash_key: str
+    webhook_secret: str = field(repr=False)
+    sender_hash_key: str = field(repr=False)
     client: TelegramClient
     on_invite_start: InviteHandler | None = None
     on_join: JoinHandler | None = None
