@@ -51,7 +51,9 @@ def _fit(picture: Image.Image) -> bytes:
         picture.save(out, format="PNG")
         if out.tell() <= IMAGE_MAX_BYTES:
             return out.getvalue()
-        side = max(picture.size) * 3 // 4
+        # PNG size follows the pixel count: aim at the limit with a margin, at least a step smaller.
+        scale = min(0.75, 0.9 * (IMAGE_MAX_BYTES / out.tell()) ** 0.5)
+        side = max(1, int(max(picture.size) * scale))
         picture.thumbnail((side, side))
 
 
