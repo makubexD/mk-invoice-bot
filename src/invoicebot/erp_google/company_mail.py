@@ -16,9 +16,7 @@ import unicodedata
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
-from email import message_from_bytes
 from email.message import EmailMessage, Message
-from email.policy import Policy, default
 from email.utils import getaddresses
 from html import unescape
 from typing import Any
@@ -39,6 +37,7 @@ from invoicebot.kernel.mail import (
 )
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.mime import TooManyParts, bounded_message
 from invoicebot.sinks.base import TokenSource
 from invoicebot.sinks.google_api import GoogleError, auth_headers, raise_google_error
 
@@ -73,8 +72,6 @@ _ERROR_MAX_BYTES = 64 * 1024
 _MAX_PAGES = 5
 #: More for the catch-up after an outage: what it leaves out is never read.
 _CATCH_UP_PAGES = 50
-#: MIME parts read from one message. The parsing cost grows with them, not with the bytes.
-_MAX_PARTS = 200
 _PAGE_SIZE = "100"
 _MAX_NAMES = 20
 _MAX_REFERENCES = 20
@@ -252,17 +249,11 @@ def _sender(values: list[str]) -> str:
 
 
 def _bounded_parse(raw: bytes) -> Message:
-    """Parse the message, giving up at the first part past :data:`_MAX_PARTS`."""
-    parts = 0
-
-    def new_part(policy: Policy) -> EmailMessage:
-        nonlocal parts
-        parts += 1
-        if parts > _MAX_PARTS:
-            raise _TooLarge()
-        return EmailMessage(policy=policy)
-
-    return message_from_bytes(raw, policy=default.clone(message_factory=new_part))
+    """Parse the message; too many parts is the same refusal as too many bytes."""
+    try:
+        return bounded_message(raw)
+    except TooManyParts as err:
+        raise _TooLarge() from err
 
 
 def _failures(message: Message) -> list[Message]:

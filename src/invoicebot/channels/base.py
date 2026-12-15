@@ -9,6 +9,7 @@ outbound message may also carry https links and one document (D194).
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -280,6 +281,10 @@ class MediaSource(Protocol):
 JOIN_NAME_MAX_CHARS = 40
 
 
+#: An ``@``, a ``://``, or a dot, slash or colon between two characters: what a name needs to read as a link.
+_LINK_MARKS = re.compile(r"@|://|(?<=\S)[./:\u3002](?=\S)")
+
+
 @dataclass(frozen=True)
 class JoinAsk:
     """An unknown sender who wrote to the bot: who they are, never what they wrote (R-K31).
@@ -302,5 +307,10 @@ def split_lines(raw: str) -> tuple[str, ...]:
 
 
 def clean_name(raw: str) -> str:
-    """One safe line of a sender's chosen name, cut to what is kept (E-D225)."""
-    return " ".join(replace_unsafe_chars(raw).split())[:JOIN_NAME_MAX_CHARS]
+    """One safe line of a sender's chosen name, cut to what is kept (E-D225).
+
+    A chat app turns a domain or an ``@username`` into a link, so those are broken up.
+    """
+    # NFKC first: full-width marks become the ASCII ones, and a letter and its accent become one.
+    plain = _LINK_MARKS.sub(" ", unicodedata.normalize("NFKC", replace_unsafe_chars(raw)))
+    return " ".join(plain.split())[:JOIN_NAME_MAX_CHARS]
