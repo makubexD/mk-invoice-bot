@@ -523,8 +523,7 @@ def _adapter_problem(portal: Portal, *, field_prefix: str) -> Problem | None:
         code=_ADAPTER_UNUSED_CODE,
         path=path,
         message=(
-            f"portal '{portal.key}' names a python: adapter, which is not built yet: "
-            "it runs as a generic form"
+            f"portal '{portal.key}' names a python: adapter, which is not built yet: the fetcher ignores it"
         ),
         blocking=False,
     )

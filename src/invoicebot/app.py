@@ -469,9 +469,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         return
     assert_no_plain_secrets(os.environ)
     runtime = _load_runtime(settings)
-    cfg = await _config_of(pool, runtime)
     store = _load_secrets(settings)
     configure_logging(store.values())
+    cfg = await _config_of(pool, runtime)
     async with (
         httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as http,
         httpx.AsyncClient(
@@ -1139,9 +1139,8 @@ async def _tell_config_warnings(pool: Pool, cfg: Config, warnings: tuple[Problem
     unused = [problem for problem in warnings if problem.code in UNUSED_OPTION_CODES]
     if not unused:
         return
-    for problem in unused:
-        logger.warning("config option has no effect: %s at %s", problem.code, problem.path)
     paths = ", ".join(sorted(problem.path for problem in unused))
+    logger.warning("config options with no effect: %s", paths)
     every = timedelta(hours=cfg.ops.self_alerts.realert_hours)
     try:
         async with pool.connection() as conn, conn.transaction():

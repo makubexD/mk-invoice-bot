@@ -47,7 +47,7 @@ class RuntimeConfig:
     cfg: Config
     directory: StoreDirectory
     rules: tuple[CompiledRule, ...]
-    #: Checks that do not stop a start: options accepted and doing nothing, for the log and the admins.
+    #: Non-blocking check problems; the caller picks what to tell.
     warnings: tuple[Problem, ...] = ()
 
 

@@ -530,7 +530,7 @@ ADMIN_CATALOG = Catalog(
         "AD-815": "{google} ({mailbox}): no pude comprobarlo ahora",
         "AD-816": (
             "En tu configuración hay opciones que todavía no hacen nada: {options}. "
-            "Todo lo demás funciona; puedes quitarlas."
+            "El bot las ignora y sigue funcionando."
         ),
     },
     title=AREA_TITLES["admin"],

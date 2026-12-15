@@ -298,6 +298,8 @@ def test_accepted_portal_adapters(adapter: str) -> None:
 
     problems = run_checks(cfg, _directory(_portal(adapter=adapter)), changed_portals=frozenset({"nubefact"}))
 
+    expected = [] if adapter == "generic_form" else ["PORTAL_ADAPTER_UNUSED"]
+    assert _codes(problems) == expected
     assert not any(problem.blocking for problem in problems)
 
 

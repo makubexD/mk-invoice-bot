@@ -234,7 +234,7 @@ name cut to 20 characters.
 | AD-813 | Google |
 | AD-814 | El ingreso a Google desde el chat no está configurado en el servidor. |
 | AD-815 | {google} ({mailbox}): no pude comprobarlo ahora |
-| AD-816 | En tu configuración hay opciones que todavía no hacen nada: {options}. Todo lo demás funciona; puedes quitarlas. |
+| AD-816 | En tu configuración hay opciones que todavía no hacen nada: {options}. El bot las ignora y sigue funcionando. |
 
 ## 5. Decisions
 
