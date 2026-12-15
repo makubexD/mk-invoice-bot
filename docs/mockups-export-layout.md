@@ -23,7 +23,7 @@ offers the values and "Original" goes back to the default.
 
 ```text
 Tú:   /admin → Ajustes → Diseño del packing
-Bot:  Diseño del packing. ¿Qué ajuste quieres ver?
+Bot:  Diseño del packing. Toca uno para verlo o cambiarlo.
       • Logo del packing: imagen guardada
       • Cabecera del packing: imagen guardada
       • Firma del packing: imagen guardada
@@ -32,11 +32,12 @@ Bot:  Diseño del packing. ¿Qué ajuste quieres ver?
       • Tamaño del logo: Normal
       • Posición del logo: Izquierda
       • Tamaño de la firma: Normal
-      • Posición de la firma: En su sitio
+      • Posición de la firma: En su lugar
       [Volver]
 
 Tú:   Tipo de letra
-Bot:  Tipo de letra: Mixta
+Bot:  Tipo de letra (original):
+      Mixta
       [Cambiar]  [Ver PDF]  [Volver]
 
 Tú:   [Cambiar] → [Tipo Times]
@@ -70,7 +71,7 @@ Text ids are given when it is built.
 | Posición del logo | Izquierda, Derecha                           | Izquierda |
 
 - There is no size above 100 %: the line under the letterhead leaves no room, and moving it moves the whole page.
-- A smaller logo keeps its bottom and its outer edge.
+- A smaller logo's box keeps its bottom and its outer edge.
 - With Derecha the logo mirrors to the right margin and the letterhead lines start at the left margin. Header art
   drawn around a logo on the left may then clash; check the sample.
 
@@ -79,7 +80,7 @@ Text ids are given when it is built.
 | Setting              | Values                                         | Default     |
 | -------------------- | ---------------------------------------------- | ----------- |
 | Tamaño de la firma   | Chica (80 %), Normal (100 %), Grande (110 %)   | Normal      |
-| Posición de la firma | En su sitio, Izquierda, Derecha, Arriba, Abajo | En su sitio |
+| Posición de la firma | En su lugar, Izquierda, Derecha, Arriba, Abajo | En su lugar |
 
 - A position is one step of 3.5 mm from today's place, not a sum: Arriba after Izquierda leaves it only higher.
 - The size grows and shrinks around the middle of its bottom edge.
