@@ -39,13 +39,15 @@ from invoicebot.modules.purchases import (
     screens_invoice,
     screens_pay,
 )
-from invoicebot.modules.purchases.mail_events import PurchasesMail
+from invoicebot.modules.purchases.mail_events import PurchasesMail, tell_held
 from invoicebot.modules.purchases.settings import PurchasesSettings, missing_keys, purchases_section
 from invoicebot.modules.purchases.summary import PurchasesSummary
 from invoicebot.modules.purchases.texts_es import PURCHASES as CATALOG
 
 NAME = ids.NAME
 _FILES_EVERY = timedelta(minutes=10)
+#: How often held reply notices are looked at (question 42).
+_HELD_EVERY = timedelta(minutes=5)
 
 
 def _live(erp: ErpConfig) -> LiveSection[PurchasesSettings]:
@@ -118,7 +120,10 @@ def build(
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,
-        periodic=(PeriodicTask("quote_files", _FILES_EVERY, partial(quote_files.save_waiting, seams)),),
+        periodic=(
+            PeriodicTask("quote_files", _FILES_EVERY, partial(quote_files.save_waiting, seams)),
+            PeriodicTask("held_replies", _HELD_EVERY, partial(tell_held, roles)),
+        ),
         summary=PurchasesSummary(settings),
         mail=PurchasesMail(roles),
     )

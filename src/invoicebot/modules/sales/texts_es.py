@@ -322,6 +322,7 @@ SALES = Catalog(
         "VE-535": "La validez va de 1 a 90 días.",
         "VE-536": "El margen va de 0 a 1000 %.",
         "VE-537": "y {n} más",
+        "VE-538": "Desde el último aviso hay respuestas nuevas de {customer}: {n}.",
     },
     title="Ventas",
     kinds={

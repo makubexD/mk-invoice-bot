@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
+from functools import partial
 from typing import Any, Final
 from urllib.parse import quote as url_quote
 from zoneinfo import ZoneInfo
@@ -17,11 +18,12 @@ from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.kernel import notices
+from invoicebot.kernel import notice_holds, notices
+from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, drive, records, reply_files
+from invoicebot.modules.sales import drafts, drive, ids, records, reply_files
 from invoicebot.modules.sales.audit import By, audit_change
 from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen
 from invoicebot.modules.sales.screens_card import owing, visible_quote
@@ -143,7 +145,11 @@ async def arrived(
         if trusted and mail.oversized:
             await task.notify(conn, profile_id, "VE-189", record=quote.number)
 
-    await notices.send_notice(task.settings, "reply", (quote.created_by, *admins), tell)
+    recipients = (quote.created_by, *admins)
+    if trusted:
+        await notices.send_reply_notice(conn, task.settings, f"{ids.AREA}:{quote.id}", recipients, tell)
+    else:  # a warning about an unverified sender is never held back (E-D720)
+        await notices.send_notice(task.settings, "reply", recipients, tell)
 
 
 def _choices(
@@ -324,3 +330,37 @@ async def _proof(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: s
     row = await cursor.fetchone()
     if row is not None and row[0] is not None:
         await ctx.reply("VE-079", record=quote.number, link=drive.pdf_link(row[0]))
+
+
+async def tell_held(roles: Roles, task: TaskContext) -> None:
+    """Send one notice per quotation whose reply notices waited past the window (question 42)."""
+    admins = notices.admins(roles.owner_profile, roles.admin_profiles)
+    gap = notices.notice_settings(task.settings).reply_gap_minutes
+    async with task.transaction() as conn:
+        for held in await notice_holds.due(conn, f"{ids.AREA}:", gap):
+            quote = await records.get_quote(conn, int(held.record.partition(":")[2]))
+            if quote is None:
+                continue
+            customer = await catalog_api.get_customer(conn, frozenset({"admin"}), quote.customer_id)
+            name = "" if customer is None else customer.short_name
+            await notices.send_notice(
+                task.settings,
+                "reply",
+                (quote.created_by, *admins),
+                partial(_tell_count, task, conn, quote, name, held.count),
+            )
+
+
+async def _tell_count(
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    quote: records.Quote,
+    name: str,
+    count: int,
+    profile_id: str,
+) -> None:
+    """Queue VE-538 for one person: how many replies came since the last notice."""
+    thread = button("rthread", task.texts["VE-150"], quote.id)
+    await task.notify(
+        conn, profile_id, "VE-538", record=quote.number, buttons=(thread,), customer=name, n=count
+    )

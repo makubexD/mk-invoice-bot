@@ -23,6 +23,7 @@ ROUTE_NOW = "K-109"
 ROUTE_SUMMARY = "K-110"
 ROUTE_OFF = "K-111"
 SUMMARY_AT_LABEL = "K-516"
+REPLY_GAP_LABEL = "K-521"
 IGV_LABEL = "K-517"
 IGV_REFUSED = "K-518"
 #: Question 38: an ERP mail held as a Gmail draft, because sends are off or the address is not listed.
@@ -196,6 +197,7 @@ KERNEL = Catalog(
         ROUTE_OFF: "Silencio",
         **_ROUTE_WORDS,
         SUMMARY_AT_LABEL: "Hora del resumen",
+        REPLY_GAP_LABEL: "Minutos entre avisos",
         IGV_LABEL: "IGV",
         IGV_REFUSED: "El IGV va de 0 a 99 %.",
         SEND_OFF: "Los envíos de correo están apagados: no salió nada. Quedó como borrador en Gmail.",
@@ -218,7 +220,16 @@ KERNEL = Catalog(
         **dict.fromkeys(("K-024", "K-025", "K-026", "K-030", "K-031", "K-032"), MENU_DESCRIPTION),
         **dict.fromkeys(("K-021", "K-022", "K-023", "K-027", "K-028", "K-029"), GUIDE),
         **dict.fromkeys(
-            (*_NOTICE_LABELS, ROUTE_NOW, ROUTE_SUMMARY, ROUTE_OFF, SUMMARY_AT_LABEL, IGV_LABEL), LABEL
+            (
+                *_NOTICE_LABELS,
+                ROUTE_NOW,
+                ROUTE_SUMMARY,
+                ROUTE_OFF,
+                SUMMARY_AT_LABEL,
+                REPLY_GAP_LABEL,
+                IGV_LABEL,
+            ),
+            LABEL,
         ),
         BUTTON_PENDING: LABEL,
         **dict.fromkeys((*_ROUTE_WORDS, *WEEKDAYS), VALUE_WORD),

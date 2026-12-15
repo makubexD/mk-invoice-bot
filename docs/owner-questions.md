@@ -47,11 +47,11 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 37    | Captura         | What BR-F07 says after a captcha timeout           | Decided: A, built            |
 | 39    | Embarques       | A forged customer mail adds a payment file         | Warn, and ask first          |
 | 40    | Embarques       | An unverified forwarder in a linked thread         | Read, but cap the offers     |
-| 41    | Compras         | A buyer refused the expense still sees Pagar       | Hide the button              |
-| 42    | Compras, Ventas | Reply notices have no rate limit                   | Cap per hour                 |
+| 41    | Compras         | A buyer refused the expense still sees Pagar       | Decided: B, built            |
+| 42    | Compras, Ventas | Reply notices have no rate limit                   | Decided: B, built            |
 | 43    | Catálogo        | Seed fields accepted but not stored                | Store them                   |
-| 44    | Compras         | Credit-note arithmetic (E-D295)                    | Keep it                      |
-| 45    | Compras         | Warehouse mail names no supplier (E-D384)          | Keep it                      |
+| 44    | Compras         | Credit-note arithmetic (E-D295)                    | Decided: A, kept             |
+| 45    | Compras         | Warehouse mail names no supplier (E-D384)          | Decided: A, kept             |
 | 46    | Embarques       | A number asked after a passing check does not wait | Make it wait                 |
 | 47    | Embarques       | "Known address" means verified or sent (#192)      | Sent only                    |
 | 48    | Captura         | Choose what each flow downloads (PDF, XML, both)   | Build as drawn               |
@@ -568,7 +568,7 @@ When the buyer may not change the request's expense, filing an invoice says so (
 "Pagar" and the next tap says no again (E-D301; `screens_card.py`).
 
 - **A.** Keep it. **B.** Hide "Pagar" for who may not change the expense.
-- **Recommended:** B: a button that always refuses is noise.
+- **Decided (2026-12-15): B, built** (E-D721).
 - **Source:** E-D301.
 
 ### 42. Compras, Ventas: reply notices have no rate limit
@@ -577,7 +577,7 @@ Each supplier or customer reply sends a notice to the creator and the admins. A 
 fifty notices (`purchases/mail_events.py`, `sales/replies.py`).
 
 - **A.** Keep it. **B.** At most one notice per request per hour, the rest wait for the next. **C.** One daily summary.
-- **Recommended:** B.
+- **Decided (2026-12-15): B, built** (E-D720): the window is the /admin setting "Minutos entre avisos".
 - **Source:** `purchases/mail_events.py`, `sales/replies.py`.
 
 ### 43. Catálogo: seed fields that are accepted and not stored
@@ -596,7 +596,7 @@ back, and brings that balance to zero at most; the excess stays on the note. It 
 you.
 
 - **A.** Keep it. **B.** An excess is refunded to the next request of the supplier. **C.** An excess is an error.
-- **Recommended:** A.
+- **Decided (2026-12-15): A, kept** (E-D722).
 - **Source:** E-D295, R-Q64.
 
 ### 45. Compras: the warehouse mail names no supplier
@@ -604,7 +604,7 @@ you.
 E-D384: the difference mail says "pedido <number>" and not whom the goods were bought from.
 
 - **A.** Keep it. **B.** Name the supplier.
-- **Recommended:** A: the warehouse needs the order, and the price talk stays with you.
+- **Decided (2026-12-15): A, kept** (E-D722).
 - **Source:** E-D384.
 
 ### 46. Embarques: a number asked after a passing check does not wait

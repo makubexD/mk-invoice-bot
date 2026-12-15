@@ -7,6 +7,7 @@ import pytest
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.notices import (
     TYPES,
+    NoticeSettings,
     admins,
     notice_section,
     notice_settings,
@@ -95,3 +96,11 @@ async def test_summary_and_off_queue_nothing(route: str) -> None:
 def test_the_admin_is_the_owner_and_the_config_admins() -> None:
     """R-Q4: each once."""
     assert admins("owner", frozenset({"owner", "boss"})) == ("owner", "boss")
+
+
+def test_the_reply_window_is_an_hour_and_stays_between_a_minute_and_a_day() -> None:
+    """E-D720: ``notices.reply_gap_minutes`` defaults to 60 and refuses 0 and more than 1440."""
+    assert NoticeSettings.model_validate({}).reply_gap_minutes == 60
+    for bad in (0, 1441):
+        with pytest.raises(ValueError, match="reply_gap_minutes"):
+            NoticeSettings.model_validate({"reply_gap_minutes": bad})

@@ -11,15 +11,17 @@ from datetime import time
 from functools import partial
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from psycopg import AsyncConnection
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from invoicebot.kernel import texts_es
+from invoicebot.kernel import notice_holds, texts_es
 from invoicebot.kernel.config import TimeOfDay
 from invoicebot.kernel.live_settings import (
     SCHEDULES,
     ChoiceKind,
     LiveSection,
     LiveSettings,
+    NumberKind,
     Setting,
     TimeKind,
 )
@@ -38,6 +40,7 @@ ROUTE_WORDS = {NOW: "K-508", SUMMARY: "K-509", OFF: "K-510"}
 ROUTES_GROUP = "notices"
 _SECTION = "notices"
 SUMMARY_AT = f"{_SECTION}.summary_at"
+REPLY_GAP = f"{_SECTION}.reply_gap_minutes"
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,8 @@ class NoticeSettings(BaseModel):
     model_config = ConfigDict(extra="allow", frozen=True)
 
     summary_at: TimeOfDay = time(8, 0)
+    #: Minutes between the reply notices of one request; the ones between wait for a summary (question 42).
+    reply_gap_minutes: int = Field(60, ge=1, le=1440)
 
     @model_validator(mode="before")
     @classmethod
@@ -103,7 +108,8 @@ def notice_section() -> LiveSection[NoticeSettings]:
         for notice in TYPES
     )
     hour = Setting(SUMMARY_AT, SCHEDULES, texts_es.SUMMARY_AT_LABEL, TimeKind())
-    return LiveSection({}, NoticeSettings.model_validate, (hour, *routes))
+    gap = Setting(REPLY_GAP, SCHEDULES, texts_es.REPLY_GAP_LABEL, NumberKind())
+    return LiveSection({}, NoticeSettings.model_validate, (hour, gap, *routes))
 
 
 def notice_settings(settings: LiveSettings) -> NoticeSettings:
@@ -141,3 +147,20 @@ async def send_notice(
 def admins(owner: str, admin_profiles: frozenset[str]) -> tuple[str, ...]:
     """Return "the admin" of R-Q4: the owner and every ``admin: true`` profile, each once."""
     return tuple(dict.fromkeys((owner, *sorted(admin_profiles))))
+
+
+async def send_reply_notice(
+    conn: AsyncConnection[Any],
+    settings: LiveSettings,
+    record: str,
+    recipients: Iterable[str],
+    queue: Callable[[str], Awaitable[None]],
+) -> None:
+    """Send a ``reply`` notice about ``record`` now, or count it for the summary of its window (question 42).
+
+    The first notice of a record goes at once; the ones that follow within ``reply_gap_minutes`` wait.
+    """
+    if route_of(settings, "reply") != NOW:
+        return
+    if await notice_holds.admit(conn, record, notice_settings(settings).reply_gap_minutes):
+        await send_notice(settings, "reply", recipients, queue)

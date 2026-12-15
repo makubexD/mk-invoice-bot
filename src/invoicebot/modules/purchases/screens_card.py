@@ -99,7 +99,12 @@ async def _show(ctx: ModuleContext, request: records.Request) -> None:
     back = purchase_money.returnable(paid, refunded)
     invoiced = await records.invoice_of(ctx.conn, request.id) is not None
     priced = version is not None and bool(version.total_net)
-    fits = _Fits(owed, back, invoiced, request.state in OPEN_STATES and priced)
+    may_write = (
+        request.expense_id is None
+        or not may_pay(ctx)
+        or await expenses_api.may_change(ctx.conn, ctx.areas, ctx.person, request.expense_id)
+    )
+    fits = _Fits(owed, back, invoiced, request.state in OPEN_STATES and priced, may_write)
     buttons = _rows(ctx, request, fits, await _mail_rows(ctx, request))
     await ctx.reply(text, buttons=buttons, record=f"{number} · {supplier}", **values)
 
@@ -122,6 +127,8 @@ class _Fits:
     back: Decimal
     invoiced: bool
     orderable: bool
+    #: The request's expense, if any, is one this person may change (E-D301).
+    may_write: bool
 
 
 def _rows(
@@ -136,7 +143,8 @@ def _rows(
     if fits.orderable:
         rows.append(button("toorder", ctx.texts["CP-128"], request.id))
     visible_pay = may_pay(ctx)
-    if fits.owed and visible_pay:
+    # E-D301 (question 41): a buyer who may not change the expense is not offered a payment that would refuse.
+    if fits.owed and visible_pay and fits.may_write:
         rows.append(button("pay", ctx.texts["CP-130"], request.id))
     if fits.back and visible_pay:
         rows.append(button("refund", ctx.texts["CP-135"], request.id))

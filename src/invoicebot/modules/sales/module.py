@@ -39,6 +39,7 @@ from invoicebot.modules.sales import (
     ids,
     lapse,
     mail_events,
+    replies,
     reply_files,
     screens,
     screens_attach,
@@ -53,6 +54,8 @@ NAME = ids.NAME
 _EVIDENCE_EVERY = timedelta(minutes=10)
 #: VE-044 says its files are in Drive: they are filed soon after it.
 _REPLY_FILES_EVERY = timedelta(minutes=1)
+#: How often held reply notices are looked at (question 42).
+_HELD_EVERY = timedelta(minutes=5)
 
 
 def _no_record(_focus: Focus) -> str | None:
@@ -137,6 +140,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         periodic=(
             PeriodicTask("evidence", _EVIDENCE_EVERY, partial(_file_evidence, seams)),
             PeriodicTask("reply_files", _REPLY_FILES_EVERY, partial(_file_replies, seams)),
+            PeriodicTask("held_replies", _HELD_EVERY, partial(replies.tell_held, roles)),
         ),
         files=FileSteps(frozenset({screens_pay.PROOF, screens_attach.ATTACH}), _no_record, screens_pay.PROOF),
     )
