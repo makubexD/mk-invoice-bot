@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
 from invoicebot.kernel.files import FileText, MediaFile
-from invoicebot.modules.expenses import candidates, mail_filing, mail_origin, names, reading
+from invoicebot.modules.expenses import candidates, mail_filing, mail_origin, names, reading, screens_register
 from invoicebot.modules.expenses.screens import chosen
 
 TODAY = date(2026, 12, 15)
@@ -207,9 +208,6 @@ def test_number_query_refuses_zero_and_impossible_parts() -> None:
 
 async def test_a_register_button_with_a_huge_id_asks_for_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     """R-G13: a 19-digit id in a register button never reaches the database."""
-    from types import SimpleNamespace
-
-    from invoicebot.modules.expenses import screens_register
 
     async def boom(*args: object, **kwargs: object) -> None:
         raise AssertionError("the database was asked")
