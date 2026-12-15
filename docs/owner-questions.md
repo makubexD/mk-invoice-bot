@@ -42,6 +42,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 33    | Ventas          | Money in favour when the mail bounces             | Keep it                      |
 | 34    | Ventas          | Only some addresses bounce                        | Keep it                      |
 | 35    | Embarques       | Typed invoice total waiting for the admin         | Resultados shows proforma    |
+| 36    | Ventas          | "Corregir correo" keeps the old address           | Remove the bounced one       |
 | **C** |                 | **Later or on hold**                              |                              |
 | 17    | Impuestos       | Tax trail, five points                            | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)          | Decided: stay public         |
@@ -338,7 +339,7 @@ waiting. A developer adding the portal to the bot's own list helps only new invo
 When the RUC is not in the store list, the captcha question names the portal by its internal key.
 
 ```
-Bot:  🔐 El portal de learned-20000000002 pide un captcha. Escríbeme las letras de la imagen (tienes 5 min).
+Bot:  🔐 El portal de learned-20000000002 pide un captcha. Escríbeme las letras de la imagen (tienes 2 min).
 ```
 
 - **A.** The razón social from the padrón, else "RUC 20000000002". **B.** Always "RUC 20000000002".
@@ -347,7 +348,7 @@ Bot:  🔐 El portal de learned-20000000002 pide un captcha. Escríbeme las letr
 
 ### 26. Captura: the SUNAT line on your own company's invoice
 
-The sales flow no longer downloads from SUNAT SOL, so its "could not get the PDF" message says this even when the
+Your company's invoice flow no longer downloads from SUNAT SOL, so its "could not get the PDF" message says this even when the
 invoice is your company's own.
 
 ```
@@ -392,7 +393,7 @@ The limit counts the bot's pending tasks, retries due hours later included, and 
 Bot:  Estoy procesando 20 comprobantes tuyos. Envíame este de nuevo cuando te avise que terminé.
 ```
 
-(Ten invoices with two retries each can show 20 while nothing is running.)
+(Ten invoices with two pending tasks each can show 20 while nothing is running.)
 
 - **A.** Count each invoice once, and only if it has work due now. **B.** Keep it.
 - **Recommended:** A.
@@ -456,8 +457,8 @@ A number or total typed by someone else does not close the step until the admin 
 already counts the typed total meanwhile.
 
 ```
-Bot:  Con lo escrito a mano, facturas menos notas dan US$ 10,000.00, como la proforma.
-      F001-123: US$ 10,000.00
+Bot:  Con lo escrito a mano, facturas menos notas dan USD 10,000.00, como la proforma.
+      Factura F001-123: USD 10,000.00
       Falta que el administrador lo confirme.
 ```
 
@@ -465,6 +466,20 @@ Bot:  Con lo escrito a mano, facturas menos notas dan US$ 10,000.00, como la pro
   the wait, and Resultados counts the typed total at once (today). **C.** No wait at all.
 - **Recommended:** A.
 - **Source:** [turn-on.md](manual/turn-on.md), "Decide" under `exports`; E-D472.
+
+### 36. Ventas: "Corregir correo" keeps the old address
+
+It adds the new address to the customer. The one that bounced stays, so the next send goes to both. You can remove it
+on the customer card.
+
+```
+Bot:  Escribe el correo correcto de Fresh Foods.
+You:  compras@ejemplo.com
+```
+
+- **A.** Remove the bounced address when you give the new one. **B.** Keep both: you remove the old one yourself.
+- **Recommended:** A, only when one address was on the card.
+- **Source:** [turn-on.md](manual/turn-on.md), "Decide before turning on", 2.
 
 ## C. Later or on hold
 

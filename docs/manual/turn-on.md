@@ -247,8 +247,8 @@ one with "Enviar" to an address that does not exist and see that the bounce is r
 Gmail itself is not seen). If the first "Enviar" answers "No pude preparar o enviar el correo ahora" and the quotation stays Borrador, look in the
 server log: `SignInNeeded` means the company mailbox is not signed in (step 3 of "Every time a module is turned on").
 Afterwards "Anular" the test quotations ("Anular" again to confirm a draft, "Solo anular" for one already sent) and
-hide the test customer ("Ocultar cliente" in Catálogo, then "Ocultar"; an address cannot be removed): otherwise later
-mail from it counts as that customer's.
+hide the test customer ("Ocultar cliente" in Catálogo, then "Ocultar") or remove the test address from its card:
+otherwise later mail from it counts as that customer's.
 
 A rehearsal on fakes (`tests/integration/test_turn_on_sales_purchases.py`) turns `sales` on from the chat as above and
 walks this check: the quotation and its proforma, the mail, the customer's reply, a part payment into the Gastos book,
@@ -269,7 +269,7 @@ sign-in, the real proforma sheet and Gmail itself.
 **Decide before turning on:**
 
 1. Money in favour applied to a send stays applied if that mail bounces. Keep it?
-2. "Corregir correo" adds the new address. Should it replace the old one? (The chat cannot remove an address.)
+2. "Corregir correo" adds the new address. Should it replace the old one? (Today the old one stays until you remove it on the customer card.)
 3. Confirm what happens when only some recipients bounce (VE-108).
 
 ## 7. `results` (Resultados)
