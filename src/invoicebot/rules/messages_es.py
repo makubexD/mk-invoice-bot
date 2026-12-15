@@ -565,13 +565,14 @@ FIELD_DESC: dict[str, str] = {
     "num_doc_adq": "documento del cliente",
 }
 
+#: SUNAT's buyer document type for a RUC (catálogo 06).
+RUC_DOC = "6"
 #: ``{buyer_desc}`` per SUNAT buyer document type (catálogo 06: 6 = RUC, 1 = DNI).
 BUYER_DESC: dict[str, str] = {
-    "6": "del RUC {num}",
+    RUC_DOC: "del RUC {num}",
     "1": "del DNI {num}",
 }
 _OTHER_BUYER_DESC = "del documento {num}"
-_RUC_DOC = "6"
 _NO_BUYER_DESC = "de ningún cliente (boleta sin datos)"
 #: A factura always names its buyer, so one without a buyer is a buyer OCR could not read (D213).
 _FACTURA_TIPO = "01"
@@ -614,7 +615,7 @@ def buyer_desc(tipo: str, tipo_doc: str, num_doc: str, name: str | None = None) 
         return _UNREAD_BUYER_DESC if tipo == _FACTURA_TIPO else _NO_BUYER_DESC
     template = BUYER_DESC.get(tipo_doc, _OTHER_BUYER_DESC)
     described = template.format(num=num_doc)
-    if tipo_doc == _RUC_DOC and name and name.strip():
+    if tipo_doc == RUC_DOC and name and name.strip():
         return f"{described} ({name.strip()})"
     return described
 

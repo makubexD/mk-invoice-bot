@@ -70,6 +70,7 @@ from invoicebot.rules.messages_es import (
     DEFAULT_BUYER_DOC_LABEL,
     KIND_SUBJECT,
     MESSAGES,
+    RUC_DOC,
     SUMMARY_DATE_FORMAT,
     buyer_desc,
     tipo_phrase,
@@ -612,7 +613,6 @@ def _refusal(rule_id: str, reading: Reading, flow: Flow | None, buyer_name: str 
 #: from a URL host not in ``qr_url_hosts`` (D217).
 #: Digits in a RUC; any other buyer number is a DNI (R-11.12).
 _RUC_LENGTH = 11
-_RUC_DOC = "6"
 _INFERRING_SOURCES = frozenset({"ocr", "pdf", "qr"})
 
 
@@ -624,7 +624,7 @@ async def _buyer_name(conn: AsyncConnection[Any], reading: Reading | None, thres
     if reading is None:
         return None
     ruc = reading.value("num_doc_adq")
-    if not ruc or reading.value("tipo_doc_adq") != _RUC_DOC or _doubtful_buyer(reading, threshold):
+    if not ruc or reading.value("tipo_doc_adq") != RUC_DOC or _doubtful_buyer(reading, threshold):
         return None
     return (await padron.names(conn, [ruc])).get(ruc) or None
 
