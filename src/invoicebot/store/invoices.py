@@ -643,14 +643,17 @@ async def list_recent_in(
 
 
 async def count_active_jobs(conn: AsyncConnection[Any], profile_id: str) -> int:
-    """Count the profile's jobs that are not parked at infinity (BR-S01)."""
+    """Count the profile's invoices with a job due now, each once (BR-S01).
+
+    A job parked at infinity or waiting for a later retry is not work to do now.
+    """
     cur = await conn.execute(
         """
-        SELECT count(*)
+        SELECT count(DISTINCT j.invoice_id)
         FROM jobs AS j
         JOIN invoices AS i ON i.id = j.invoice_id
         WHERE i.profile_id = %s
-          AND j.run_after <> 'infinity'::timestamptz
+          AND j.run_after <= now()
         """,
         (profile_id,),
     )

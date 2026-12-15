@@ -252,10 +252,7 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-D15": "El archivo que enviaste no es un PDF válido; no lo guardé.",
     "BR-D16": "✅ Guardado {serie}-{numero} de {razon_social}, S/ {total}.",
-    "BR-D17": (
-        "⚠️ Guardado {serie}-{numero} de {razon_social}, S/ {total}, pero aún sin PDF; "
-        "lo agrego cuando llegue."
-    ),
+    "BR-D17": ("⚠️ Guardado {serie}-{numero} de {razon_social}, S/ {total}, pero sin PDF."),
     "BR-D18": "✅ Registrado {serie}-{numero} de {razon_social}, S/ {total}.",
     "BR-D19": (
         "📧 Revisa el correo de {serie}-{numero} antes de enviarlo.\n"

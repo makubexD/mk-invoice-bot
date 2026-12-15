@@ -309,6 +309,25 @@ async def test_count_active_jobs_ignores_parked_jobs(
         await conn.execute("DELETE FROM jobs WHERE invoice_id = ANY(%s)", ([first, second, other],))
 
 
+async def test_count_active_jobs_counts_each_invoice_once_and_only_when_due(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-S01: an invoice with two jobs counts once; a job waiting for a later retry does not."""
+    async with db_pool.connection() as conn:
+        busy = await create_invoice(conn, "yo", CHANNEL)
+        waiting = await create_invoice(conn, "yo", CHANNEL)
+        await enqueue(conn, busy, "download_media")
+        await enqueue(conn, busy, "ocr")
+        later = await enqueue(conn, waiting, "download_media")
+
+        assert await count_active_jobs(conn, "yo") == 2
+
+        await conn.execute("UPDATE jobs SET run_after = now() + interval '1 hour' WHERE id = %s", (later,))
+        assert await count_active_jobs(conn, "yo") == 1
+
+        await conn.execute("DELETE FROM jobs WHERE invoice_id = ANY(%s)", ([busy, waiting],))
+
+
 async def test_resume_pending_auth_resumes_only_the_sign_ins_account(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

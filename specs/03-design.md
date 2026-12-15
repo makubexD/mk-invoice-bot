@@ -404,7 +404,6 @@ microsoft: { client_id: "00000000-0000-0000-0000-000000000000", timeout_s: 30 } 
 - **Commands (R-10.1):** a command acts only on the sender profile's own invoices unless the sender is an admin; an unknown or foreign id gets the same answer (BR-S07).
 - **CI (R-9.17):** gitleaks, pip-audit and bandit; no `pull_request_target`; no self-hosted runners; fork PR runs need approval; `yaml.safe_load` everywhere. While the repo is public, CI rejects images with EXIF data and any valid RUC not on the synthetic allowlist. A store file's own RUC is the one exception (D47).
 - **OAuth (R-6.5, R-7.9):** Google: capture's sinks use `drive.file` (+ `spreadsheets` only for an existing sheet); the ERP uses the whole `drive` (E-D049), `gmail.readonly` and `gmail.compose`, and the catalog's first load `drive.readonly`. The OAuth app is in production status; `auth-google` uses a loopback redirect with PKCE (the chat sign-in returns through `GET /google/callback`), and the refresh token is age-encrypted in `tokens/<account>.google.age` (D128). Microsoft: minimal Graph scopes; device code first, auth-code + PKCE loopback when the tenant blocks device code.
-- The scraper honors per-domain rate limits (≥ 10 s between requests to the same portal), uses a realistic UA, and makes no parallel requests.
 
 ## 10. Repository layout (planned)
 

@@ -134,13 +134,11 @@ host was run. Checked by name only: the table and column list. Sampled only: the
 behavior, OCR crop details and regexes, per-adapter secret scoping, the gap and GitHub flows, the golden set and memory
 profile, and the laptop agent's checks. Stale statements were corrected in the design.
 
-| Id     | Gap                                                                                                                                                                                                                                                 |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| §8     | BR-S01 counts every job not parked, retries due hours later included, so a person with 10 invoices each holding two scheduled retries is told "Estoy procesando 20 comprobantes" while the worker is idle. Owner call: what to count. (question 29) |
-| §4     | A better photo closes the invoice that failed to read only when it quotes it (question 21).                                                                                                                                                         |
-| §9     | No 10 s spacing between requests to one portal and no User-Agent setting; queued fetches run back to back. Owner call: build it or drop the sentence. (question 30)                                                                                 |
-| R-7.9  | Microsoft sign-in has the device code only, not the auth-code + PKCE fallback; the work tenant is out of scope (D91). Owner call: amend the requirement. (question 31)                                                                              |
-| R-10.2 | A learned portal is used before the owner approves it (D219, R-11.13); R-10.2 still says only after approval. Decided by D219 (owner); R-10.2 is not amended yet.                                                                                   |
+| Id     | Gap                                                                                                                                                                    |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §4     | A better photo closes the invoice that failed to read only when it quotes it (question 21).                                                                            |
+| R-7.9  | Microsoft sign-in has the device code only, not the auth-code + PKCE fallback; the work tenant is out of scope (D91). Owner call: amend the requirement. (question 31) |
+| R-10.2 | A learned portal is used before the owner approves it (D219, R-11.13); R-10.2 still says only after approval. Decided by D219 (owner); R-10.2 is not amended yet.      |
 
 ## Observability (checked 2026-12-14)
 
@@ -183,8 +181,6 @@ post-MVP (D57).
 | BR-E07          | Closed: audio, video and stickers are refused with BR-E07 (an open ERP screen answers it itself; a database person without one gets their usual answer); WhatsApp reactions and system events are dropped.                                                                                        |
 | BR-R03, BR-R07  | The text shows the RUC without the razón social. Mock-up first.                                                                                                                                                                                                                                   |
 | BR-D03          | A folder or Excel failure before the mail exists ends in BR-S03 with no batch. Owner: does "prepared" cover filing? (question 27)                                                                                                                                                                 |
-| BR-D17          | The text promises "lo agrego cuando llegue"; nothing adds a PDF after `DONE` (R-5.9 is a MAY). Owner: build it or change the text. (question 28)                                                                                                                                                  |
-| BR-S01          | The cap counts jobs, not comprobantes (progress notes and 24 h rechecks count), so `{n}` overstates and a burst of about 7 can hit a cap of 20. Owner. (question 29)                                                                                                                              |
 | BR-D04, BR-S05  | Only the message exists: `/enviar` and the write tools are post-MVP.                                                                                                                                                                                                                              |
 
 Fixed in the same change: GitHub gets an issuer name only from the padrón (R-11.12); an edit after [Confirmar] asks
