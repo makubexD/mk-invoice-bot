@@ -471,3 +471,17 @@ async def test_an_unreadable_mailbox_leaves_the_search_incomplete(
 
     assert results == [False]
     assert re.search(r"mailbox could not be read \(StorageUnavailable at \w+\.py:\d+[^)]*\)", caplog.text)
+
+
+async def test_expenses_left_by_an_unavailable_store_are_logged_once_with_a_count(
+    search: _Search, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G20, BR-O06: two expenses left for the next run make one log line with the count and the place."""
+    await search.expense()
+    await search.expense()
+    monkeypatch.setattr(invoices, "_search", AsyncMock(side_effect=StorageUnavailable("down")))
+
+    await search.world.run(search.world.chat(), lambda task: invoices.run(search.env, task))
+
+    [line] = [r.getMessage() for r in caplog.records if "left for the next run" in r.getMessage()]
+    assert re.search(r"2 invoice\(s\) left for the next run \(StorageUnavailable at \w+\.py:\d+", line)

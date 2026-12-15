@@ -94,6 +94,7 @@ async def run(env: ExpensesEnv, task: TaskContext) -> bool:
     complete = True
     left = 0
     left_where = ""
+    left_type = ""
     by_ruc: dict[str, list[_Waiting]] = {}
     for expense in await _waiting(task):
         by_ruc.setdefault(expense.ruc, []).append(expense)
@@ -107,11 +108,13 @@ async def run(env: ExpensesEnv, task: TaskContext) -> bool:
                 except StorageUnavailable as err:
                     left += 1
                     left_where = left_where or error_where(err)
+                    left_type = left_type or type(err).__name__
                     complete = False
     if left:
         logger.warning(
-            "expenses invoices: %d invoice(s) left for the next run (StorageUnavailable at %s)",
+            "expenses invoices: %d invoice(s) left for the next run (%s at %s)",
             left,
+            left_type,
             left_where,
         )
     return complete

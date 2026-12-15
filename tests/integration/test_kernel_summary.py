@@ -299,7 +299,7 @@ async def test_modules_are_brought_up_to_date_before_the_summary(
 
     assert len(seen) == 1
     assert len(await _sent(db_pool, OWNER)) == 1
-    assert re.search(r"failed: RuntimeError at \w+\.py:\d+", caplog.text)
+    assert re.search(r"before the summary, .* failed: RuntimeError at \w+\.py:\d+", caplog.text)
 
 
 async def test_a_summary_is_read_under_the_area_the_module_names(db_pool: Pool) -> None:
