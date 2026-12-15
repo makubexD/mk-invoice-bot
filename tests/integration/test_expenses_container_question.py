@@ -217,7 +217,8 @@ async def test_a_person_with_only_gastos_answers_the_question(db_pool: Pool, tmp
     await chat.ready()
     done = await _register(db_pool, chat, "Transporte")
 
-    assert [b.title for b in next(r for r in done if r.rule_id == "GA-041").buttons][-1] == "De ninguno"
+    [question] = [r for r in done if r.rule_id == "GA-041"]
+    assert [b.title for b in question.buttons] == ["COT-2026-014", "COT-2026-013", "De ninguno"]
     answered = await chat.press(_press_of(done, "COT-2026-013"))
 
     assert "COT-2026-013" in answered.texts_with("GA-042")[0]
@@ -225,7 +226,7 @@ async def test_a_person_with_only_gastos_answers_the_question(db_pool: Pool, tmp
 
 
 async def test_the_question_offers_the_eight_newest_containers(db_pool: Pool, tmp_path: Path) -> None:
-    """R-W6: the 8 newest containers (the cap of the code) and "De ninguno", no more."""
+    """The code offers the first 8 containers it is given and "De ninguno" (the cap is not in the spec)."""
     many = [(n, f"COT-2026-{n:03d}") for n in range(20, 0, -1)]
     chat = _chat(db_pool, tmp_path, "telegram", boxes=many)
 

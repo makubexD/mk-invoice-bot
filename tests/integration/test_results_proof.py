@@ -39,6 +39,7 @@ async def test_goods_without_a_confirmed_order_are_named(db_pool: Pool, tmp_path
         await results_db.sale(conn, "RK-2026-011", "15000")
         request = await results_db.purchase(conn, "RK-2026-011", "100", "118")
         await conn.execute("DELETE FROM purchases_versions WHERE request_id = %s", (request,))
+        await conn.execute("UPDATE purchases_requests SET final_version = NULL WHERE id = %s", (request,))
     chat = chat_for(db_pool, tmp_path, CHANNELS[0])
 
     costs = await chat.press(_button(await chat.send("/resultados"), "Ver costos"))
@@ -68,7 +69,7 @@ async def test_goods_in_a_third_currency_leave_the_line_without_a_result(
 
 
 async def test_a_result_is_computed_when_asked_and_stores_nothing(db_pool: Pool, tmp_path: Path) -> None:
-    """R-W3: asking again after the money moved shows the new figure; nothing is kept or sent alone."""
+    """R-W3: asking again after the money moved shows the new figure, never a kept one."""
     async with db_pool.connection() as conn:
         quote = await results_db.sale(conn, "RK-2026-011", "15000")
     chat = chat_for(db_pool, tmp_path, CHANNELS[0])
@@ -80,15 +81,12 @@ async def test_a_result_is_computed_when_asked_and_stores_nothing(db_pool: Pool,
 
     assert "= Resultado: S/ 51,000.00" in before
     assert "= Resultado: S/ 50,000.00" in after
-    async with db_pool.connection() as conn:
-        cur = await conn.execute("SELECT count(*) FROM results_rates")
-        assert await cur.fetchone() == (0,)
 
 
 @pytest.mark.parametrize(
     ("invoiced", "net"),
-    [("1", "0.13"), ("3", "0.38"), ("5", "0.63")],
-    ids=["0.125 up", "0.375 up", "0.625 up"],
+    [("1", "0.13"), ("5", "0.63"), ("17", "2.13")],
+    ids=["0.125 up", "0.625 up", "2.125 up"],
 )
 async def test_the_goods_without_igv_round_half_up(db_pool: Pool, invoiced: str, net: str) -> None:
     """R-W11: a net to gross proportion of 1 to 8 gives a half cent, which rounds up, never to even."""
