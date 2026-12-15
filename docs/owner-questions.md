@@ -981,3 +981,18 @@ and the cost of the sale (`purchases.api.costs`) keeps one price per product, so
 
 - **Blocks:** a small brief in `purchases/suggest.py` (A) with a test; no new text is needed for A.
 - **Source:** brief 1215-1623; left over from #520.
+
+### 68. Embarques: the driver's DNI and the MTC number are not checked
+
+"Datos de unidad" checks container, RUC, DAM and plates (R-E13) and leaves a value that fails out. The driver's DNI
+and the carrier's MTC registration are kept as any short text (`unit._plain`), so `12ab`, `1234` or a nine-digit
+number is saved and printed on the guide, and the DNI is remembered by licence (R-E14). The spec lists no format for
+either. A Peruvian DNI is 8 digits; the MTC number has no single known shape. Nothing is changed.
+
+| Options                                                                                                          | Recommended and why                                                         |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| A. DNI must be 8 digits, as RUC is checked (a failing value is left out); MTC stays free text / B. Check neither | A: the DNI shape is fixed, the MTC shape is not, and a wrong DNI is printed |
+
+- **Blocks:** a small brief in `exports/unit.py` (a `_dni` reader beside `_ruc`) with a test; no new text, a failing
+  value is left out and shown as missing as for RUC.
+- **Source:** brief 1215-1811; left over from #521.
