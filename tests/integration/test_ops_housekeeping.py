@@ -430,36 +430,51 @@ async def test_housekeep_keeps_a_docs_folder_while_its_documents_wait_to_send(
         await _cleanup_mail(db_pool, invoice_id)
 
 
-async def test_housekeep_keeps_what_a_resend_reads_for_a_done_folder_invoice(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+@pytest.mark.parametrize(
+    ("state", "flow", "key", "kept"),
+    [
+        (DONE, "folder-flow", True, True),
+        (DONE, "drive-flow", True, False),
+        (CANCELLED, "folder-flow", True, False),
+        (DONE, "folder-flow", False, False),
+    ],
+    ids=["folder-flow", "other-flow", "cancelled", "key-released"],
+)
+async def test_housekeep_keeps_only_what_a_resend_reads(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    state: str,
+    flow: str,
+    key: bool,
+    kept: bool,
 ) -> None:
-    """R-7.8, R-9.7: a DONE folder-flow invoice keeps its PDF and XML; another flow's folder goes."""
+    """R-7.8, R-9.7: only a resendable invoice keeps its PDF and XML; the rest of its folder goes."""
+    folder_files: list[Path] = []
     async with db_pool.connection() as conn, conn.transaction():
-        flow_b = await _insert_invoice(conn, DONE)
-        flow_a = await _insert_invoice(conn, DONE)
-        files: dict[int, list[Path]] = {}
-        for invoice_id, flow in ((flow_b, "folder-flow"), (flow_a, "drive-flow")):
-            await conn.execute("UPDATE invoices SET flow_id = %s WHERE id = %s", (flow, invoice_id))
-            folder = tmp_path / "tmp" / str(invoice_id)
-            (folder / "run").mkdir(parents=True)
-            (folder / "photo.jpg").write_bytes(b"photo")
-            (folder / "run" / "other.bin").write_bytes(b"scratch")
-            files[invoice_id] = [folder / "run" / "f.pdf", folder / "f.xml"]
-            for kind, path in zip(("pdf", "xml"), files[invoice_id], strict=True):
-                path.write_bytes(kind.encode())
-                await conn.execute(
-                    "INSERT INTO files (invoice_id, kind, local_path, sha256, size) "
-                    "VALUES (%s, %s, %s, 'x', 3)",
-                    (invoice_id, kind, str(path)),
-                )
+        invoice_id = await _insert_invoice(conn, state)
+        await conn.execute(
+            "UPDATE invoices SET flow_id = %s, natural_key = %s WHERE id = %s",
+            (flow, f"key-{uuid4().hex}" if key else None, invoice_id),
+        )
+        folder = tmp_path / "tmp" / str(invoice_id)
+        (folder / "run").mkdir(parents=True)
+        (folder / "photo.jpg").write_bytes(b"photo")
+        (folder / "run" / "other.bin").write_bytes(b"scratch")
+        for kind, path in (("pdf", folder / "run" / "f.pdf"), ("xml", folder / "f.xml")):
+            path.write_bytes(kind.encode())
+            folder_files.append(path)
+            await conn.execute(
+                "INSERT INTO files (invoice_id, kind, local_path, sha256, size) VALUES (%s, %s, %s, 'x', 3)",
+                (invoice_id, kind, str(path)),
+            )
     try:
         await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
-        kept = tmp_path / "tmp" / str(flow_b)
-        assert sorted(p for p in kept.rglob("*") if p.is_file()) == sorted(files[flow_b])
-        assert not (tmp_path / "tmp" / str(flow_a)).exists()
+        left = sorted(p for p in folder.rglob("*") if p.is_file())
+        assert left == (sorted(folder_files) if kept else [])
+        assert folder.exists() is kept
     finally:
-        await _delete_invoices(db_pool, [flow_b, flow_a])
+        await _delete_invoices(db_pool, [invoice_id])
 
 
 @pytest.mark.parametrize(

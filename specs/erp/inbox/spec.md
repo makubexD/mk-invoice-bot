@@ -22,6 +22,7 @@ module ships off. Every name, number and address here and in the tests is invent
   ignored addresses are listed under `/correo`, where one can be removed.
 - **R-I10** "Vincular" files the mail's files into an expense the admin picks. A file is downloaded only after that
   tap; one that is not a type expenses files, or is over its size limit, is left out and the reply says so.
+  A mail whose files were not filed goes back on the list, unless its address was ignored meanwhile (BZ-038).
 - **R-I11** Nothing is linked by guess. A mail in a thread, or from an address, linked before offers that expense
   as its first button.
 - **R-I12** The first file is filed as the invoice only when the admin says so and the number, total and currency
@@ -46,6 +47,7 @@ module ships off. Every name, number and address here and in the tests is invent
 | BZ-035 | No pude guardarlo ahora. El correo sigue en la lista: inténtalo en un rato.                 |
 | BZ-036 | Ese correo no tiene archivos que pueda guardar.                                             |
 | BZ-037 | Guardé {files} en {number}.                                                                 |
+| BZ-038 | No pude guardarlo ahora. Ese remitente está ignorado: el correo ya no está en la lista.     |
 | BZ-040 | ¿Dejo de mostrar los correos de {sender}?                                                   |
 | BZ-041 | Remitentes ignorados                                                                        |
 | BZ-042 | Ese correo ya no está en la lista.                                                          |
@@ -88,7 +90,7 @@ module ships off. Every name, number and address here and in the tests is invent
 - Mails still on file after 30 days are kept in the database; they are only not shown.
 - A filing that lost its hold (E-D649) ends with no message.
 - An address ignored from an unverified mail looks like any other in the ignored list.
-- A mail held while its address is ignored comes back on the list if the filing fails.
+- A filing cut off by a restart is listed again after ten minutes, even if its address was ignored meanwhile.
 - Any file named XML that starts with `<` is filed as XML.
 
 ## Not in E7

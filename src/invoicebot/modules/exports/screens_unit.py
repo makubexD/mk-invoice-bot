@@ -8,7 +8,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import records, unit
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import Seams, button, screen, step
+from invoicebot.modules.exports.screens import Seams, button, mark, screen, step
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_packing import seals_taken
@@ -94,6 +94,16 @@ async def _shown(ctx: ModuleContext, noted: records.Unit) -> str:
     return "\n".join(unit.line(name, value) for name, value in (await facts(ctx, noted)).items())
 
 
+async def _ask_right(ctx: ModuleContext, operation: records.Operation, noted: records.Unit) -> None:
+    """EM-019: the unit as noted, with a "Correcto" for exactly that."""
+    shown = await _shown(ctx, noted)
+    buttons = (
+        button("unitok", ctx.texts["EM-123"], f"{operation.id}_{mark(shown)}"),
+        button("unit", ctx.texts["EM-124"], operation.id),
+    )
+    await ctx.reply("EM-019", record=operation.number, buttons=buttons, unit=shown)
+
+
 @screen("unit")
 async def _unit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """The card's "Datos de unidad" and EM-019's "Corregir"; not while a guide attempt waits (R-E46)."""
@@ -124,17 +134,21 @@ async def _block(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
         return
     await records.unconfirm_unit(ctx.conn, operation.id)
     await ctx.close_focus()
-    buttons = (
-        button("unitok", ctx.texts["EM-123"], operation.id),
-        button("unit", ctx.texts["EM-124"], operation.id),
-    )
-    await ctx.reply("EM-019", record=operation.number, buttons=buttons, unit=await _shown(ctx, noted))
+    await _ask_right(ctx, operation, noted)
 
 
 @screen("unitok")
 async def _confirm(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """ "Correcto": the unit step is done."""
-    if (operation := await workable(ctx, arg)) is None or await waits(ctx, operation, GUIDE):
+    """ "Correcto": the unit step is done, if the unit is still what the message showed."""
+    operation_id, _, shown = arg.partition("_")
+    if (operation := await workable(ctx, operation_id)) is None or await waits(ctx, operation, GUIDE):
+        return
+    noted = await records.get_unit(ctx.conn, operation.id)
+    if noted is None:
+        await card(ctx, seams, operation.id)
+        return
+    if mark(await _shown(ctx, noted)) != shown:  # someone noted other data since
+        await _ask_right(ctx, operation, noted)
         return
     await records.confirm_unit(ctx.conn, By(ctx.person, ctx.now), operation)
     await card(ctx, seams, operation.id)

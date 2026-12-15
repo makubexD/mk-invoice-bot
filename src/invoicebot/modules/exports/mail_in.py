@@ -24,7 +24,7 @@ from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import ids, mail_out, mail_text, records, unit
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import button
+from invoicebot.modules.exports.screens import button, mark
 from invoicebot.modules.exports.screens_load import load_day
 from invoicebot.modules.exports.settings import ExportsSettings
 from invoicebot.modules.sales import api as sales_api
@@ -128,6 +128,11 @@ async def _loading_offer(
     return "EM-073", buttons, {"old": was, "new": now}
 
 
+def unit_mark(noted: records.Unit | None) -> str:
+    """Of the unit as noted, so a mail's "Correcto" confirms nothing noted after its offer."""
+    return mark(repr([getattr(noted, name, None) for name in unit.names() if name not in unit.EXTRAS]))
+
+
 async def _unit_offer(
     task: TaskContext,
     conn: AsyncConnection[Any],
@@ -141,7 +146,7 @@ async def _unit_offer(
         return None
     shown = "\n".join(unit.line(name, read[name]) for name in unit.names() if name in read)
     buttons = (
-        button("munit", task.texts["EM-123"], f"{operation.id}_{mail.id}"),
+        button("munit", task.texts["EM-123"], f"{operation.id}_{mail.id}_{unit_mark(noted)}"),
         button("unit", task.texts["EM-124"], operation.id),
     )
     return "EM-019", buttons, {"unit": shown}

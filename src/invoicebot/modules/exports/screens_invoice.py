@@ -417,10 +417,16 @@ async def _typed(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: 
 
 
 @step("invoice_doc")
-async def _typed_doc(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
+async def _typed_doc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     state = ctx.focus.state if ctx.focus is not None else {}
     if (operation := await workable(ctx, str(state.get("operation", "")))) is None:
         await ctx.close_focus()
+        return
+    filed = await _issued(ctx, operation)
+    noted = await documents.get(ctx.conn, operation.id)
+    if not filed or str(filed[-1].id) != str(state["file"]) or noted.invoice_ok_at is None:
+        await ctx.close_focus()  # that invoice was replaced since the question
+        await card(ctx, seams, operation.id)
         return
     if checks.DOC_NUMBER.fullmatch(doc := text.upper()) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-065"])

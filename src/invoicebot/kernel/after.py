@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import timedelta
 
 from invoicebot.kernel.context import KernelServices
 from invoicebot.kernel.daily import DailySettings, KernelTaskContext
@@ -16,10 +17,14 @@ from invoicebot.kernel.registry import Module, TaskContext
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.logging import error_where
 from invoicebot.store.db import Pool
+from invoicebot.store.ops_state import claim
 
 logger = logging.getLogger(__name__)
 
 type AfterJob = Callable[[TaskContext], Awaitable[None]]
+
+_JOB_FAILED = "K-033"
+_JOB_FAILED_EVERY = timedelta(days=1)
 
 
 class AfterCommit:
@@ -57,8 +62,11 @@ class AfterCommit:
         while running := [task for task in self._running if not task.done()]:
             await asyncio.gather(*running)
 
-    async def _run(self, module: Module, context: TaskContext, jobs: tuple[AfterJob, ...]) -> None:
-        """Run each job; log the module and the error type only, since an error can echo row values."""
+    async def _run(self, module: Module, context: KernelTaskContext, jobs: tuple[AfterJob, ...]) -> None:
+        """Run each job; a failed one is logged and told to the admins (K-033).
+
+        The log carries the module and the error type only, since an error can echo row values.
+        """
         for job in jobs:
             try:
                 await job(context)
@@ -73,3 +81,24 @@ class AfterCommit:
                         "where": error_where(exc),
                     },
                 )
+                await self._tell_admins(module, context)
+
+    async def _tell_admins(self, module: Module, context: KernelTaskContext) -> None:
+        """Queue K-033 to the owner and the admins, at most once a day per module (E-D505).
+
+        The sender already got their reply. One outage fails many jobs, so the window stops a
+        flood that would push an admin's held notices out.
+        """
+        try:
+            async with context.transaction() as conn:
+                if not await claim(conn, f"{_JOB_FAILED}:{module.name}", _JOB_FAILED_EVERY):
+                    return
+                for admin in sorted({context.owner, *await context.holders(conn, "admin")}):
+                    await context.notify(conn, admin, _JOB_FAILED, module=module.title)
+        # D5: the same boundary as the job's; a failed alert must not stop the next job.
+        except Exception as exc:
+            logger.error(
+                "ERP module %s after-commit alert failed",
+                module.name,
+                extra={"erp_module": module.name, "error_type": type(exc).__name__},
+            )

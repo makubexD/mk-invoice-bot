@@ -199,6 +199,8 @@ RULE_INBOX = "BR-D13"
 RULE_SEND_FAILED_ADMIN = "BR-D03_admin"
 #: BR-D02: the rule that reports an Excel template that cannot be filled (R-7.10).
 RULE_TEMPLATE_INVALID = "BR-D02"
+#: BR-D29: the same failure met by a resend (R-7.8).
+RULE_RESEND_TEMPLATE = "BR-D29"
 #: The gap kind of a flow's Excel template that cannot be filled (BR-D02, spec 06 §3).
 TEMPLATE_INVALID = "TEMPLATE_INVALID"
 #: The provider's slug in BR-D01's admin text, which names ``scripts/auth_<slug>.py``.
@@ -413,7 +415,7 @@ def _resend_handler(
             await _resend_needs_auth(context, invoice, required.account)
             return
         except TemplateInvalid:
-            await _resend_template_gap(context, invoice, sinks.excel.kind)
+            await _resend_template_gap(context, invoice, sinks.excel.kind, prepared)
             return
         logger.info(
             "step done",
@@ -1236,9 +1238,17 @@ async def _resend_needs_auth(context: DeliverContext, invoice: _Invoice, account
         )
 
 
-async def _resend_template_gap(context: DeliverContext, invoice: _Invoice, sink_name: str) -> None:
-    """Raise the template gap for a resend, whose filed invoice keeps its state (BR-D02, R-11.2)."""
+async def _resend_template_gap(
+    context: DeliverContext, invoice: _Invoice, sink_name: str, prepared: _Values
+) -> None:
+    """Tell the sender and raise the gap; the filed invoice keeps its state (BR-D29, R-11.2)."""
+    text = MESSAGES[RULE_RESEND_TEMPLATE].format(
+        serie=prepared.values["serie"], numero=prepared.values["numero"]
+    )
     async with context.pool.connection() as conn, conn.transaction():
+        # Not tied to the invoice: it must not become its newest message, or BR-D11's buttons go stale.
+        sender = Addressee(invoice.head.origin_channel, invoice.head.profile_id)
+        await queue_message(conn, sender, text, rule_id=RULE_RESEND_TEMPLATE)
         await _raise_template_gap(context, conn, invoice, sink_name)
 
 

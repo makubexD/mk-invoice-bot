@@ -168,6 +168,7 @@ KERNEL = Catalog(
         "K-030": "Guía de Recibos",
         "K-031": "Guía de Gastos",
         "K-032": "Guía de Ventas",
+        "K-033": "⚙️ No terminé un trabajo pendiente de {module}. Mira el registro del bot.",
         RECEIPTS_HELP: "Envíame la foto o el PDF de tu comprobante a nombre de la empresa.",
         RECEIPTS_OFF: "Los recibos todavía no están listos. Avísale a quien te invitó.",
         BUTTON_ATTACH_HERE: "Adjuntar aquí",
@@ -226,5 +227,6 @@ KERNEL = Catalog(
         "lines": ("las líneas del resumen", "Gastos: 2 gastos sin documento."),
         "parts": ("lo pendiente del área", "2 gastos sin documento."),
         "n": ("la cantidad", "3"),
+        "module": ("el módulo del trabajo", "Gastos"),
     },
 )

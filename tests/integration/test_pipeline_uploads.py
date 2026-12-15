@@ -809,10 +809,11 @@ async def test_second_attach_job_does_not_repeat_an_xml_rejection(
     assert counts[media_ref] == 1
 
 
-async def test_media_info_404_is_skipped_and_a_valid_pdf_is_stored(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+@pytest.mark.parametrize("failure", [MediaUnusable("synthetic 404"), ValueError("synthetic bad ref")])
+async def test_media_info_404_is_answered_and_a_valid_pdf_is_stored(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, failure: Exception
 ) -> None:
-    """R-1.5: one broken media ref does not stop the run storing a valid PDF beside it."""
+    """R-1.5, BR-E11: a broken media ref is answered and the valid PDF beside it is still stored."""
     profile_id = f"uploads-{uuid4().hex}"
     invoice_id = await _invoice(db_pool, profile_id)
     broken_ref = f"ref-{uuid4().hex}"
@@ -835,7 +836,7 @@ async def test_media_info_404_is_skipped_and_a_valid_pdf_is_stored(
         tmp_path,
         invoice_id,
         {pdf_ref: (MIME["pdf"], PDF_BYTES)},
-        options=_RunOptions(failures={broken_ref: MediaUnusable("synthetic 404")}),
+        options=_RunOptions(failures={broken_ref: failure}),
     )
 
     async with db_pool.connection() as conn:
@@ -844,7 +845,10 @@ async def test_media_info_404_is_skipped_and_a_valid_pdf_is_stored(
         outbox = await _outbox(conn, profile_id)
     assert state == "MANUAL_REQUIRED"
     assert [(kind, ref) for kind, _path, ref in files] == [("pdf", pdf_ref)]
-    assert outbox == [(f"Recibí el PDF. Aún falta el XML para completar {SERIE}-{NUMERO}.", "BR-D09")]
+    assert outbox == [
+        ("No pude descargar tu archivo. Envíamelo otra vez.", "BR-E11"),
+        (f"Recibí el PDF. Aún falta el XML para completar {SERIE}-{NUMERO}.", "BR-D09"),
+    ]
 
 
 async def test_media_info_503_fails_the_job_so_the_queue_retries(

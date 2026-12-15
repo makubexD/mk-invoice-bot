@@ -118,6 +118,31 @@ async def test_unit_data_is_noted_only_on_correcto(rig: Rig) -> None:
     noted = await _unit(rig, operation)
     assert noted is not None
     assert (noted.container, noted.plate_tractor) == ("ABCU1234567", "ABC-123")
+    [again] = await rig.chat.press(offer.buttons[0].id)  # a second tap asks nothing
+    assert again.rule_id == "EM-011"
+
+
+async def test_a_mail_s_correcto_does_not_confirm_data_noted_since(rig: Rig) -> None:
+    """R-E13, R-E34: data noted after the offer is shown before anything is confirmed."""
+    operation = await rig.operation("COT-2027-001", "ABC123456")
+    await rig.arrives("t1", "ABC123456", html_text="Contenedor: ABCU1234567\nPlaca: ABC-123")
+    [offer] = await sent(rig.pool, "EM-019")
+    await rig.chat.press(f"emb_unit_{operation.id}")
+    await rig.chat.send("Chofer: Juan Prueba")
+
+    [again] = await rig.chat.press(offer.buttons[0].id)
+
+    assert again.rule_id == "EM-019"
+    assert "ABCU1234567" in again.text
+    assert "Juan Prueba" in again.text
+    noted = await _unit(rig, operation)
+    assert noted is not None
+    assert (noted.container, noted.confirmed_at) == (None, None)
+    await rig.chat.press(again.buttons[0].id)
+    noted = await _unit(rig, operation)
+    assert noted is not None
+    assert noted.container == "ABCU1234567"
+    assert noted.confirmed_at is not None
 
 
 async def test_an_inspection_is_announced_and_only_the_forwarder_is_read(rig: Rig) -> None:

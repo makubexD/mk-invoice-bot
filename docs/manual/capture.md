@@ -51,7 +51,6 @@ does for the tipo (`config/portals/apisunat.yaml`). An invoice without a buyer, 
 that portal's fetch as a technical failure. An XML download that comes as a zip needs no setting: the helper opens
 it, takes its one `.xml` entry within the XML size limit and the zip limits, and rejects anything else.
 
-
 ## 3. Install or replace the Excel template (D86, R-7.10)
 
 Use this for a gap issue of kind `TEMPLATE_INVALID`, or when the reimbursement form changes. The template is the
@@ -75,7 +74,6 @@ owner's own file: it never goes in git (D86).
    each invoice it parked goes back to delivery (D157). A template whose hash does not match parks them again with
    BR-D02.
 
-
 ## 4. Set a portal to `broken`
 
 Use this when a portal's site changed and every fetch fails.
@@ -85,7 +83,6 @@ Use this when a portal's site changed and every fetch fails.
 2. Don't commit the change to the repo: a PR that sets a portal to `broken` fails CI on purpose (R-11.6).
 3. To fix it, update the portal's file in a PR, set it back to `active`, copy it to `$LIVE_ROOT/config/portals/`
    and **reload**. A `PORTAL_BROKEN` gap is fixed only when the portal is `active` and its entry changed (D157).
-
 
 ## 6. Handle a gap issue
 
@@ -99,7 +96,6 @@ The bot opens one issue per gap in the ops repo and sends a daily digest. `/gaps
    - `PARSER_MISS` and `UNROUTED_BUYER`: these never resume on their own. Fix the parsing rules or the routing
      rules, then handle the parked invoices by hand.
 3. A fix you don't want to make: send `/gap ignorar <id>` in chat. The bot stops reporting that gap.
-
 
 ## 12. Switch a flow's mail between review, if_doubtful and auto (D194, D203)
 
@@ -120,7 +116,6 @@ held mail has no reminder and no timeout; `/estado` shows it. With `auto`, the m
    (R-A31); run `invoicebot telegram commands` ([§11](channels.md#11-telegram-bot-d179-d186)) only for a menu that still looks wrong.
 3. **Going back to `auto`** does not send a mail that is waiting: tap [Enviar] on it first, or it keeps waiting.
 
-
 ## 13. Forget an invoice (D196)
 
 For an emergency, or to send the same invoice again from a clean slate. It runs on the host, never from the chat.
@@ -136,7 +131,8 @@ podman exec "$APP" invoicebot invoice forget <id> --drive --purge --yes # delete
 ```
 
 - **No flag** releases the invoice's natural key (BR-E04), so the same invoice is accepted again. The row, its
-  history and its folder stay.
+  history and its drive folder stay. It can no longer be resent, so the next daily housekeeping removes its host PDF
+  and XML.
 - **`--drive`** deletes the invoice's OneDrive folder (`flow_data.folder_path`, `_Sent` included) through the bot's
   own Graph access. Flow A (Sheets) is not covered: delete its row and folder by hand.
 - **`--purge`** removes its host files (`tmp/<id>/`, `mail/<id>/`, `mail/<id>.eml`, `docs/<id>/`, `captchas/<id>/`, its photos) and
@@ -147,7 +143,6 @@ podman exec "$APP" invoicebot invoice forget <id> --drive --purge --yes # delete
 - With `--drive --purge`, the month's next filing reuses the freed sequence number (D88); with `--drive` alone it
   does not, since the invoice still holds its number.
 - A mail that was sent stays sent: nothing recalls it.
-
 
 ## 14. Choose the documents a flow keeps for the chat (D206)
 
@@ -162,7 +157,6 @@ those files was kept at completion. The press posts each kept file as a document
 3. **How long they stay.** Housekeeping removes a finished invoice's folder once its last update (`updated_at`) is
    `ops.retention_days.chat_documents` days old (default 30). A press after that answers BR-D25 with the folder link.
    `invoice forget --purge` ([§13](#13-forget-an-invoice-d196)) removes the folder at once.
-
 
 ## 15. When a mail bounces (D207)
 
