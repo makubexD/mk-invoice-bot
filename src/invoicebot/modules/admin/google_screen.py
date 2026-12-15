@@ -5,9 +5,11 @@ comes back on the public callback, never through the chat.
 """
 
 from invoicebot.channels.base import Link
+from invoicebot.kernel.google_state import SCOPE_WORDS
 from invoicebot.kernel.module_control import (
     CONNECT_LABEL,
     CONNECT_PREFIX,
+    GoogleAccount,
     GoogleState,
     ModuleControl,
     connect_button,
@@ -40,15 +42,23 @@ async def _list(ctx: ModuleContext, control: ModuleControl | None) -> None:
     if states is None:
         await ctx.reply("AD-814", buttons=(screens.back(ctx),))
         return
-    lines = "\n".join(
-        "• " + ctx.texts[_LINES[one.state]].format(google=one.name, mailbox=one.mailbox) for one in states
-    )
+    lines = "\n".join("• " + _line(ctx, one) for one in states)
     connect = tuple(
         connect_button(one.name, ctx.texts[CONNECT_LABEL].format(google=one.name))
         for one in states
         if one.state in (GoogleState.MISSING, GoogleState.SIGNED_OUT)
     )
     await ctx.reply("AD-800", buttons=(*connect, screens.back(ctx)), accounts=lines)
+
+
+def _line(ctx: ModuleContext, one: GoogleAccount) -> str:
+    """One account's line; a missing grant names what it lacks (a scope with no word shows its tail)."""
+    words = (
+        ctx.texts[SCOPE_WORDS[scope]] if scope in SCOPE_WORDS else scope.rsplit("/", 1)[-1]
+        for scope in one.missing
+    )
+    missing = ", ".join(dict.fromkeys(words))
+    return ctx.texts[_LINES[one.state]].format(google=one.name, mailbox=one.mailbox, missing=missing)
 
 
 async def _send_link(ctx: ModuleContext, account: str, control: ModuleControl) -> None:

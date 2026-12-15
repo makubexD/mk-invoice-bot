@@ -230,7 +230,11 @@ name cut to 20 characters.
 | AD-808 | Conectar {google}                                                                                             |
 | AD-809 | Abrir Google                                                                                                  |
 | AD-810 | {google} ({mailbox}): conectada, permisos al día                                                              |
-| AD-811 | {google} ({mailbox}): falta un permiso                                                                        |
+| AD-811 | {google} ({mailbox}): falta permiso para {missing}                                                            |
+| AD-817 | Drive                                                                                                         |
+| AD-818 | hojas de cálculo                                                                                              |
+| AD-819 | leer el correo                                                                                                |
+| AD-820 | redactar correos                                                                                              |
 | AD-812 | {google} ({mailbox}): sin conectar o vencida                                                                  |
 | AD-813 | Google                                                                                                        |
 | AD-814 | El ingreso a Google desde el chat no está configurado en el servidor.                                         |

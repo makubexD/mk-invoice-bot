@@ -781,13 +781,14 @@ class _AppModuleControl:
         async def one(name: str, mailbox: str) -> GoogleAccount:
             source = self.late.source(name)
             state = GoogleState.SIGNED_OUT
+            missing: tuple[str, ...] = ()
             if isinstance(source, GoogleTokens):
                 try:
                     async with asyncio.timeout(GOOGLE_STATE_TIMEOUT_S):
-                        state = await account_state(source, scopes(name))
+                        state, missing = await account_state(source, scopes(name))
                 except TimeoutError:
                     state = GoogleState.UNKNOWN
-            return GoogleAccount(name, mailbox, state)
+            return GoogleAccount(name, mailbox, state, missing)
 
         return await asyncio.gather(*(one(n, m) for n, m in sorted(google.accounts.items())))
 
