@@ -16,6 +16,7 @@ from invoicebot.kernel.drive_links import folder_url
 from invoicebot.kernel.files import MediaFile, MediaUnavailable
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.shown import file_name
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import (
@@ -68,6 +69,8 @@ _NO_NOTE = "-"
 #: In place of what belongs to another person's request (R-Q77).
 _HIDDEN = "—"
 _NOTE_CHARS = 200
+#: Characters of a supplier's file name shown in a chat (the name is a stranger's).
+_NAME_SHOWN = 80
 #: SUNAT's type of a factura.
 _FACTURA = "01"
 _PDF_START = b"%PDF-"
@@ -261,7 +264,7 @@ async def _from_mail(
         elif data.startswith(_PDF_START):
             found = invoice.Found(typed[0], typed[1], request.currency, data, "application/pdf", "pdf")
         else:
-            await ctx.reply("CP-199", record=record, file=name)
+            await ctx.reply("CP-199", record=record, file=file_name(name, _NAME_SHOWN))
             return
         env, person = seams.expenses_env(ctx), ctx.person
         said, _ = await _filed(ctx, seams, env, request, found, "CP-198")

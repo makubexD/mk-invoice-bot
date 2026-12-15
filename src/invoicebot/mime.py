@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from email import message_from_bytes
 from email.message import EmailMessage, Message
+from email.parser import BytesParser
 from email.policy import EmailPolicy, Policy
 from typing import Final
 
@@ -21,8 +21,10 @@ class TooManyParts(ValueError):
     """A message has more than :data:`MAX_MIME_PARTS` parts, or headers too long to parse in a fair time."""
 
 
-def bounded_message(raw: bytes) -> Message:
+def bounded_message(raw: bytes, *, headers_only: bool = False) -> Message:
     """Parse the message, giving up at the first part past :data:`MAX_MIME_PARTS` or a header past the cap.
+
+    ``headers_only`` leaves the body unparsed (the top-level headers are all that is read).
 
     Raises:
         TooManyParts: the message has more parts than that, or its Content-* headers are too long.
@@ -49,4 +51,5 @@ def bounded_message(raw: bytes) -> Message:
             raise TooManyParts("too many MIME parts")
         return EmailMessage(policy=policy)
 
-    return message_from_bytes(raw, policy=BoundedPolicy().clone(message_factory=new_part))
+    parser = BytesParser(policy=BoundedPolicy().clone(message_factory=new_part))
+    return parser.parsebytes(raw, headersonly=headers_only)

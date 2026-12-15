@@ -15,6 +15,7 @@ from invoicebot.kernel import typed_lines
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.shown import file_name
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import mail_records, quote_files, records, versions
 from invoicebot.modules.purchases.order import after_prices
@@ -41,6 +42,8 @@ _OTHER = "price_other"
 _OTHER_WORD = "otro"
 _VALID = "price_valid"
 _DATE = "price_date"
+#: Characters of a supplier's file name kept as a quotation reference (a stranger's text).
+_REFERENCE_SHOWN = 60
 
 
 @screen("price")
@@ -280,7 +283,11 @@ def _offer(lines: list[records.Line], state: dict[str, Any]) -> records.Offer:
     if (file := state.get("file")) is None:
         return offer
     message_id, place, name = file
-    return with_values(offer, reference=name[: -len(".pdf")] or name, source=(message_id, place))
+    return with_values(
+        offer,
+        reference=file_name(name.removesuffix(".pdf") or name, _REFERENCE_SHOWN),
+        source=(message_id, place),
+    )
 
 
 async def _ask_igv(ctx: ModuleContext, request: records.Request) -> None:

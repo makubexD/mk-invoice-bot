@@ -640,3 +640,19 @@ async def test_a_thread_pdf_that_is_none_or_is_gone_says_cp_199(
 
     assert await _said(db_pool, "CP-199") == 1
     assert await _rows(db_pool, _STORED) == [(None, None)]
+
+
+async def test_a_supplier_file_name_with_a_domain_is_not_shown_as_a_link(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q67, input audit: CP-199 names the file with no clickable domain."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    button = await _mailed(world, chat, "pague-en-bcp-pagos.com.pdf", b"not a pdf")
+
+    await chat.press(button)
+    await chat.send("F001-123")
+    refused = await chat.send("23.60")
+
+    assert refused[-1].rule_id == "CP-199"
+    assert "bcp-pagos.com" not in refused[-1].text

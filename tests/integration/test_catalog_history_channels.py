@@ -132,3 +132,16 @@ async def test_a_yes_of_an_earlier_question_asks_again_and_restores_nothing(
     assert answer.rule_id == "CA-558"
     assert party is not None
     assert party.short_name == "Bebidas SAC"
+
+
+async def test_a_payees_history_is_not_listed_to_one_who_may_not_see_payees(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C18, R-C27: a forged "Historial" id of a payee opens the home, not its name and changes."""
+    async with db_pool.connection() as conn:
+        payee = await parties.add_vendor(conn, parties.NewVendor("Grifo Ejemplo"), actor=OWNER, now=NOW)
+
+    [answer] = await chat.press(f"cat_history_vendor_{payee.id}")
+
+    assert answer.rule_id != "CA-556"
+    assert "Grifo Ejemplo" not in answer.text
