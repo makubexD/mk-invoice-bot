@@ -39,7 +39,7 @@ The bot asks for this with BR-D01: a revoked or expired token parks the invoice 
    ```sh
    podman cp /tmp/gauth/tokens/. "$APP":/data/tokens/
    podman exec -u 0 "$APP" sh -c 'chown bot /data/tokens/*.google.age && chmod 600 /data/tokens/*.google.age'
-   podman restart -t 90 "$APP"
+   podman restart -t 100 "$APP"
    rm -rf /tmp/gauth
    ```
 

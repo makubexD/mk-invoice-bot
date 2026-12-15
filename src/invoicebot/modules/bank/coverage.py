@@ -72,8 +72,8 @@ async def missing(
     """Per active account, the months from its first to ``last`` that nothing shows as filed.
 
     Each year folder is listed once and never created; an account with nothing missing is left out. With
-    ``drive_counts`` off only ``bank_statements`` counts, so a month whose file is in Drive but whose totals
-    were never recorded is listed too (R-G31, E-D670); Drive is not read then.
+    A month counts as filed when its file is in Drive (R-G31, E-D670); ``unrecorded`` lists the months whose
+    totals were never recorded, and it does not read Drive.
 
     Raises:
         StorageUnavailable: Drive failed in a way a retry may fix.

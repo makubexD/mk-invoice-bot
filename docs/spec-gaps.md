@@ -153,6 +153,12 @@ an invoice declined with "Ninguno" was filed by itself later, once it was the on
 Also fixed: an account switched on in /admin gets its statement password (R-A27, E-D302). R-G33 now says the month
 must have ended, as the code does; the BA-007 text stays.
 
+Re-checked 2026-12-15: decisions `E-D027` to `E-D094`, `E-D120` to `E-D127`, `E-D190`, `E-D191`, `E-D200`, `E-D260` to
+`E-D266`, `E-D302`, `E-D498`, `E-D670`, `E-D671` and `E-D699` against `src/` and `tests/`. No bug. Fixed in the same change:
+the manuals said `podman restart -t 90`, under the 100 s shutdown (E-D124); a stale docstring in `bank/coverage.py`
+(E-D670); `E-D043` and `E-D063` trailed the code. Open, low: `E-D085` (lock order) has no test; `E-D040` (new file in the
+book's folder) is owner setup, not enforced.
+
 ## specs/03-design.md (checked 2026-12-14)
 
 Covered: sections 1 to 16 against `src/`, `migrations/`, `deploy/` and `.github/`; no test or deploy script of the live
