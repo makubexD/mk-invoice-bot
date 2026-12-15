@@ -135,8 +135,11 @@ async def _seen(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     await listing(ctx)
 
 
-async def _ask_ignore(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
-    if (entry := await open_entry(ctx, arg)) is None or not entry.sender:
+async def _ask_ignore(ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
+    if (entry := await open_entry(ctx, arg)) is None:
+        return
+    if not entry.sender:  # nothing to ignore: show the card, which offers no such button
+        await card(ctx, msg, arg)
         return
     buttons = [
         button("ignok", ctx.texts[texts_es.CONFIRM], entry.id),
@@ -145,8 +148,11 @@ async def _ask_ignore(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> Non
     await reply(ctx, "BZ-040", buttons, sender=sender_of(ctx, entry))
 
 
-async def _ignore(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
-    if (entry := await open_entry(ctx, arg)) is None or not entry.sender:
+async def _ignore(ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
+    if (entry := await open_entry(ctx, arg)) is None:
+        return
+    if not entry.sender:  # nothing to ignore: show the card, which offers no such button
+        await card(ctx, msg, arg)
         return
     await records.ignore(ctx.conn, entry.sender, ctx.person, verified=entry.verified)
     await ctx.audit("inbox_ignore", str(entry.id), {})
