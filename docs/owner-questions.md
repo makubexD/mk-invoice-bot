@@ -544,7 +544,7 @@ are saved and read, and the number of offers it can raise has no limit (`mail_in
 - **A.** Keep it. **B.** Read it, but at most a few offers per mail and per day. **C.** Read it only when verified.
 - **Recommended:** B: a forged forwarder cannot fill the chat, and a real one is not blocked by a mail provider that
   does not verify.
-- **Source:** R-E34.
+- **Source:** `exports/mail_in.py`.
 
 ### 41. Compras: a buyer refused the expense still sees "Pagar"
 
@@ -562,7 +562,7 @@ fifty notices (`purchases/mail_events.py`, `sales/replies.py`).
 
 - **A.** Keep it. **B.** At most one notice per request per hour, the rest wait for the next. **C.** One daily summary.
 - **Recommended:** B.
-- **Source:** R-Q3, R-V3.
+- **Source:** `purchases/mail_events.py`, `sales/replies.py`.
 
 ### 43. Catálogo: seed fields that are accepted and not stored
 
@@ -571,7 +571,7 @@ The first-load seed accepts a supplier's `trade_names` and `notes`, and a produc
 
 - **A.** Store them: add the fields. **B.** Refuse them in the seed, so nobody believes they were kept. **C.** Keep it.
 - **Recommended:** B now: the catalog has no place for them; A when a screen needs one.
-- **Source:** R-C23.
+- **Source:** `catalog_load/seed.py`.
 
 ### 44. Compras: the credit-note arithmetic
 
