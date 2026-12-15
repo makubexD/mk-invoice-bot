@@ -27,6 +27,7 @@ PyPI advisory requires them; each needs its own change.
 Other minor updates with no advisory: cyclonedx-python-lib, filelock 4.6.1, grimp, idna, librt,
 platformdirs, pytest-xdist, stevedore. `pyee` 14 to 16 is major and follows the Playwright pin.
 
-Rechecked 2026-12-15: `pip-audit` on the exported lock finds nothing; `urllib3` 2.8.0 to 2.8.1 (patch) applied. `opencv-python-headless` 5.0 to 5.1 applied
-(2026-12-15): QR decode and OCR preprocessing gave the same result on all 6 sample photos before and after. The
-other open minors above are unchanged, and `requires-python` and the image's Python (3.12.16) are the same.
+Rechecked 2026-12-15: `pip-audit` on the exported lock finds nothing; `urllib3` 2.8.0 to 2.8.1 (patch) and
+`opencv-python-headless` 5.0 to 5.1 applied (QR decode and OCR preprocessing compared by hash on the 6 sample photos:
+same result before and after). The other open minors above are unchanged, and `requires-python` and the image's
+Python (3.12.16) are the same.
