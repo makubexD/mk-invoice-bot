@@ -501,6 +501,21 @@ async def test_a_report_says_whether_the_address_exists(
     assert read.address_unknown is unknown
 
 
+async def test_one_address_refused_for_another_reason_is_not_an_unknown_address(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-Q46: VE-512 needs every failed address to be one that does not exist."""
+    other = "\nFinal-Recipient: rfc822; full@example.com\nAction: failed\nStatus: 5.2.2\n\n--b--\n"
+    text = report("mailer-daemon@googlemail.com", "failed", status="5.1.1")
+    gmail.answers["GET messages/m1"] = raw(text.replace("\n--b--\n", other), ["INBOX"])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert len(read.failed_to) == 2
+    assert read.address_unknown is False
+
+
 @pytest.mark.parametrize("charset", ["punycode", "idna", "no-such"])
 async def test_a_text_in_an_unusual_charset_is_read_as_utf8(
     gmail: FakeGmail, mail: GmailCompanyMail, charset: str
