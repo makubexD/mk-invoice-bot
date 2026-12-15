@@ -75,7 +75,7 @@ async def test_a_pdf_is_offered_to_the_creator_and_the_admin(db_pool: Pool, tmp_
     told = await _answered(db_pool, chat, mail, "cotizacion.PDF")
 
     assert [message.rule_id for message in told] == ["CP-019", "CP-019"]
-    assert told[0].text.endswith("cotizacion.PDF")
+    assert told[0].text.endswith("cotizacion․PDF")
     price, ignore = _ids(told[0])
     assert (price.startswith(f"com_price_{request}_"), ignore) == (True, f"com_ignore_{request}")
     assert price.endswith("_0")
@@ -90,10 +90,10 @@ async def test_two_pdfs_get_one_message_each(db_pool: Pool, tmp_path: Path) -> N
     told = await _answered(db_pool, chat, mail, "a.pdf", "b.pdf")
 
     assert sorted(message.text.rsplit("\n", 1)[-1] for message in told) == [
-        "a.pdf",
-        "a.pdf",
-        "b.pdf",
-        "b.pdf",
+        "a․pdf",
+        "a․pdf",
+        "b․pdf",
+        "b․pdf",
     ]
 
 
@@ -261,7 +261,7 @@ async def test_only_the_suppliers_address_speaks_for_it(
     assert [bool(message.buttons) for message in told] == [suppliers, suppliers]
     assert await _events(db_pool) == ([("reply", ["a.pdf"])] if suppliers else [])
     if not suppliers:
-        assert (sender or "una dirección que no pude leer") in told[0].text
+        assert (sender or "una dirección que no pude leer").replace(".", "․") in told[0].text
         assert "respondió" not in told[0].text
 
 
@@ -376,3 +376,30 @@ async def test_a_reply_after_the_window_does_not_hide_the_held_ones(db_pool: Poo
     summary = await _told(db_pool, "CP-541")
     assert len(summary) == 2
     assert all("hay mensajes nuevos" in message.text and ": 2." in message.text for message in summary)
+
+
+async def test_a_reply_text_and_file_name_show_no_link(db_pool: Pool, tmp_path: Path) -> None:
+    """CP-019, CP-020: what the supplier's mail says reaches chat with no link."""
+    chat, mail, _ = await _sent_request(db_pool, tmp_path)
+
+    (text, _) = await _answered(db_pool, chat, mail, snippet="Mire https://x.example/a o www.x.example")
+    told = await _answered(db_pool, chat, mail, "www.x.example.pdf")
+
+    assert text.rule_id == "CP-020"
+    assert "Mire" in text.text
+    for message in (text, told[-1]):
+        assert "https" not in message.text
+        assert "www.x.example" not in message.text
+
+
+async def test_ver_correo_shows_no_link_either(db_pool: Pool, tmp_path: Path) -> None:
+    """CP-114: the stored snippet is shown again by "Ver correo", still with no link."""
+    chat, mail, _ = await _sent_request(db_pool, tmp_path)
+    (text, _) = await _answered(db_pool, chat, mail, snippet="Mire https://x.example/a o www.x.example")
+
+    (shown,) = await chat.press(_ids(text)[2])
+
+    assert shown.rule_id == "CP-010"
+    assert "Mire" in shown.text
+    assert "https" not in shown.text
+    assert "x.example" not in shown.text

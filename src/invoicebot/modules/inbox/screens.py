@@ -7,9 +7,10 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import shown
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.inbox import ids, records, shown, texts_es
+from invoicebot.modules.inbox import ids, records, texts_es
 
 type Screen = Callable[[ModuleContext, InboundMessage, str], Awaitable[None]]
 

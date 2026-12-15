@@ -221,3 +221,15 @@ async def test_unverified_senders_raise_a_bounded_number_of_questions(rig: Rig) 
     assert len(await sent(rig.pool, "EM-070")) == 5
     await rig.arrives("t6", "Booking 10006", sender=OTHER_FORWARDER, verified=False)
     assert len(await sent(rig.pool, "EM-070")) == 6  # another sender has its own three
+
+
+async def test_a_strangers_subject_in_the_question_shows_no_link(rig: Rig) -> None:
+    """EM-070: the subject is a stranger's text; a chat would turn its links into taps."""
+    await rig.operation("COT-2027-001")
+
+    await rig.arrives("t1", "Mira https://x.example/a o www.x.example ya", verified=False)
+
+    [question] = await sent(rig.pool, "EM-070")
+    assert "x.example" not in question.text
+    assert "https" not in question.text
+    assert "www" not in question.text

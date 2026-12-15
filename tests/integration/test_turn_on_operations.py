@@ -264,7 +264,7 @@ async def test_inbox_lists_an_unmatched_mail_and_files_it_into_an_expense(bot: B
 
     assert before == {"Correo de la empresa": "falta"}
     assert after == {"Correo de la empresa": "puesto"}
-    assert _VENDOR in listed.text
+    assert _VENDOR.replace(".", "․") in listed.text
     assert "factura archivada" in filed.text
     assert [reply.rule_id for reply in refused] == ["K-002"]
 

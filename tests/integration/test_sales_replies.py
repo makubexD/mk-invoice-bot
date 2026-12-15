@@ -654,3 +654,30 @@ async def test_replies_after_the_first_wait_for_one_notice_of_the_window(sent: S
     assert all(": 2." in message.text for message in summary)
     assert all(_titles(message) == ["Ver hilo"] for message in summary)
     assert await _tell_held(desk) == []  # a new window began
+
+
+async def test_a_reply_snippet_shows_no_link(sent: Sent) -> None:
+    """VE-044, VE-527: the customer's words reach chat without a link."""
+    desk, watch = sent
+    ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
+    desk.mail.add(thread, sender=_BUYER, snippet="Ver https://x.example/a o www.x.example", verified=True)
+
+    (notice,) = await _told(desk, watch)
+
+    assert notice.rule_id == "VE-044"
+    assert "Ver" in (notice.text or "")
+    assert "https" not in (notice.text or "")
+    assert "x.example" not in (notice.text or "")
+
+
+async def test_an_unverified_reply_snippet_shows_no_link(sent: Sent) -> None:
+    """VE-527: the same for a sender the mailbox could not verify."""
+    desk, watch = sent
+    ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
+    desk.mail.add(thread, sender=_BUYER, snippet="Ver https://x.example/a o www.x.example")
+
+    (notice,) = await _told(desk, watch)
+
+    assert notice.rule_id == "VE-527"
+    assert "x.example" not in (notice.text or "")
+    assert "https" not in (notice.text or "")

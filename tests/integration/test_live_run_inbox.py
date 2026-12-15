@@ -215,7 +215,7 @@ async def _arrive_and_pick(company: _Company, chat: CatalogChat) -> Replies:
     listed = await chat.send("/correo")
     assert _rules(listed) == ["BZ-010"]
     assert "Correo sin atender (1):" in said(listed)
-    line = rf'1\. {re.escape(VENDOR)} · "Factura de julio" · \d\d/\d\d \d\d:\d\d'
+    line = rf'1\. {re.escape(VENDOR.replace(".", "․"))} · "Factura de julio" · \d\d/\d\d \d\d:\d\d'
     assert re.search(line, said(listed))
     assert "Antes de encender" not in said(listed)
     assert _titles(listed) == ["1", "Ignorados"]
@@ -277,7 +277,7 @@ async def _ignore_and_take_back(company: _Company, chat: CatalogChat) -> None:
     assert _rules(emptied) == ["BZ-011"]
     ignored = await chat.press(buttons(emptied)["Ignorados"])
     assert _rules(ignored) == ["BZ-041"]
-    assert f"1. {BANK_NOTICE}" in said(ignored)
+    assert f"1. {BANK_NOTICE.replace('.', '․')}" in said(ignored)
     removed = await chat.press(buttons(ignored)["1"])
     assert _rules(removed) == ["BZ-044"]
     assert _rules(await chat.press(buttons(ignored)["1"])) == ["BZ-043"]

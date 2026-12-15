@@ -6,10 +6,11 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel import shown
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.registry import MailSend, TaskContext
-from invoicebot.modules.inbox import records, shown
+from invoicebot.modules.inbox import records
 
 _SUBJECT_MAX = 80
 _SNIPPET_MAX = 160
