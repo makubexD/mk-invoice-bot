@@ -601,7 +601,7 @@ async def _salud(
     _arg: str,
     context: CommandContext,
 ) -> None:
-    """Name the background tasks that keep restarting, which the public ``/health`` does not (BR-O06)."""
+    """Name the background tasks that keep restarting, which the public ``/health`` does not (R-9.14)."""
     names = [] if context.looping is None else context.looping()
     text = SALUD_LOOPING.format(tasks=", ".join(names)) if names else SALUD_OK
     await _reply(conn, msg, None, text)

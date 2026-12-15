@@ -189,7 +189,9 @@ plain words. Task failure lines hold only the error class and place (`where`). A
 - **A background task keeps dying.** Grep `background task`: `died` or `returned`. The supervisor restarts it every few
   seconds and logs each time, with the error class and place. When `selfcheck`, `daily` or `outbox` ends three
   times within an hour, `/health` answers 503 `{"status": "degraded", "db": "ok"}` (it does not name the task) and the
-  uptime monitor alerts; an admin types `/salud` in the chat to read which tasks: no chat alert is sent for this, since the outbox may be the task that is failing. The record
+  uptime monitor alerts. No chat alert is sent for this, since the outbox may be the task that is failing. An admin
+  types `/salud` in the chat to read which tasks; if the outbox is the one looping, that reply never arrives, so a 503
+  with no `/salud` answer means the outbox (check the journal). The record
   is in memory (a restart of the app clears it) and an hour without an end clears it. Module tasks are logged as
   `erp-<module>_<task key>` (the mail watcher as `erp-mail_watch`, the summary as `erp-periodic-N`).
 - **A daily job stopped without failing.** The self-check sends BR-O09 when a daily key's last run is over 26 hours

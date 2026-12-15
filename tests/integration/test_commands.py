@@ -65,7 +65,6 @@ from invoicebot.rules.messages_es import (
     HELP_PORTAL,
     HELP_RESET,
     HELP_REVISAR,
-    HELP_SALUD,
     KIND_DESC,
     MESSAGES,
     PENDING_BATCH_LINE,
@@ -2518,7 +2517,7 @@ async def test_reiniciar_borrar_while_a_reset_runs_answers_busy(
 async def test_admin_salud_names_the_looping_tasks(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-O06: /salud tells an admin which background tasks keep restarting, which /health no longer says."""
+    """R-9.14: /salud tells an admin which background tasks keep restarting, which /health no longer says."""
     profile_id = _profile()
     async with db_pool.connection() as conn, conn.transaction():
         replies = await _run_as(
@@ -2532,7 +2531,7 @@ async def test_admin_salud_names_the_looping_tasks(
 async def test_admin_salud_with_nothing_looping_says_so(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], looping: Callable[[], list[str]] | None
 ) -> None:
-    """BR-O06: with no task restarting (or no supervision yet) /salud answers SALUD_OK."""
+    """R-9.14: with no task restarting (or no supervision yet) /salud answers SALUD_OK."""
     profile_id = _profile()
     async with db_pool.connection() as conn, conn.transaction():
         replies = await _run_as(conn, profile_id, "/salud", is_admin=True, looping=looping)
@@ -2541,10 +2540,13 @@ async def test_admin_salud_with_nothing_looping_says_so(
 
 
 async def test_salud_is_for_admins_only(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
-    """R-10.1: a sender who is not an admin gets the plain help, which does not list /salud."""
+    """R-10.1: a sender who is not an admin gets the plain help, as for an unknown command."""
     profile_id = _profile()
-    async with db_pool.connection() as conn, conn.transaction():
-        replies = await _run_as(conn, profile_id, "/salud", is_admin=False, looping=lambda: ["daily"])
 
-    assert HELP_SALUD not in replies[0][0]
-    assert "daily" not in replies[0][0]
+    def never() -> list[str]:
+        raise AssertionError("looping must not be read for a non-admin")
+
+    async with db_pool.connection() as conn, conn.transaction():
+        replies = await _run_as(conn, profile_id, "/salud", is_admin=False, looping=never)
+
+    assert replies == [(help_text(False), None)]
