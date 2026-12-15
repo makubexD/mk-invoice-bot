@@ -41,7 +41,7 @@ async def _buy(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
 
 @step(LINES)
 async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    quote = await drafts.draft(ctx, int(str(ctx.focus.state["quote"]))) if ctx.focus else None
+    quote = await drafts.focused(ctx, seams, msg)
     if quote is None:
         return
     typed = typed_lines.parse("\n".join(msg.text_lines) or text)
@@ -74,7 +74,7 @@ async def matched(
 @screen("prod")
 async def _chosen(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     quote_and_line, _, product_id = arg.rpartition("_")
-    target = await _target(ctx, seams, quote_and_line)
+    target = await _target(ctx, seams, msg, quote_and_line)
     if target is None or not product_id.isdecimal():
         return
     quote, kept, index = target
@@ -87,15 +87,15 @@ async def _chosen(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
 
 @screen("drop")
 async def _drop(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (target := await _target(ctx, seams, arg)) is None:
+    if (target := await _target(ctx, seams, msg, arg)) is None:
         return
     quote, kept, index = target
     await save(ctx, seams, msg, quote, [*kept[:index], *kept[index + 1 :]])
 
 
 @screen("near")
-async def _near(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    if (target := await _target(ctx, seams, arg)) is None:
+async def _near(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    if (target := await _target(ctx, seams, msg, arg)) is None:
         return
     quote, kept, index = target
     found = await catalog_api.similar_products(ctx.conn, ctx.areas, kept[index].text)
@@ -103,8 +103,8 @@ async def _near(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 
 
 @screen("make")
-async def _make(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    if (target := await _target(ctx, seams, arg)) is None:
+async def _make(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    if (target := await _target(ctx, seams, msg, arg)) is None:
         return
     quote, kept, index = target
     await ctx.set_focus(NAME, {"quote": quote.id, "line": drafts.token(kept[index])})
@@ -138,7 +138,7 @@ async def _create(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     focus = ctx.focus
     if focus is None or focus.step != CATEGORY or not arg.isdecimal():
         return
-    target = await _target(ctx, seams, f"{focus.state['quote']}_{focus.state['line']}")
+    target = await _target(ctx, seams, msg, f"{focus.state['quote']}_{focus.state['line']}")
     if target is None:
         return
     quote, kept, index = target
@@ -168,7 +168,7 @@ async def _categories(ctx: ModuleContext, offset: int) -> None:
 
 
 async def _target(
-    ctx: ModuleContext, seams: Seams, arg: str
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
 ) -> tuple[records.Quote, list[records.Line], int] | None:
     """The draft, its lines and the line ``<quote>_<token>`` names.
 
@@ -178,7 +178,7 @@ async def _target(
     quote_id, _, token = arg.partition("_")
     if not (quote_id.isdecimal() and token.isdecimal()):
         return None
-    quote = await drafts.draft(ctx, int(quote_id))
+    quote = await drafts.draft_or_card(ctx, seams, msg, quote_id)
     if quote is None:
         return None
     kept = await drafts.lines_of(ctx, quote)

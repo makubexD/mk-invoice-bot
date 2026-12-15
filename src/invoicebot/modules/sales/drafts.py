@@ -17,7 +17,7 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.sales import drive, mail_draft, mail_records, proforma, records, rights
 from invoicebot.modules.sales.audit import By
-from invoicebot.modules.sales.screens import Seams, files_of
+from invoicebot.modules.sales.screens import SCREENS, Seams, files_of
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,37 @@ async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
         await ctx.reply("VE-015", number=quote.number)
         return None
     return quote
+
+
+async def draft_or_card(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
+) -> records.Quote | None:
+    """``draft`` for a button's argument; a press on a quotation no longer a draft shows its card (R-Q38)."""
+    if not arg.isdecimal():
+        return None
+    quote = await draft(ctx, int(arg))
+    if quote is None and await _left_draft(ctx, int(arg)):
+        await SCREENS["open"](ctx, seams, msg, arg)
+    return quote
+
+
+async def focused(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> records.Quote | None:
+    """The draft the open focus names; one that left draft shows its card, which ends the focus."""
+    if ctx.focus is None:
+        return None
+    return await draft_or_card(ctx, seams, msg, str(ctx.focus.state.get("quote")))
+
+
+async def _left_draft(ctx: ModuleContext, quote_id: int) -> bool:
+    """Whether this person sees a quotation that ``draft`` turned away only for not being a draft."""
+    quote = await records.get_quote(ctx.conn, quote_id)
+    if quote is None:
+        return False
+    visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
+    if not rights.allowed(visible, quote.created_by) or await records.editable(ctx.conn, quote_id):
+        return False
+    sale = await records.sale(ctx.conn, quote_id)
+    return sale is None or not sale.versions_closed or quote.state != "accepted"
 
 
 async def refused_closed(ctx: ModuleContext, quote: records.Quote) -> bool:

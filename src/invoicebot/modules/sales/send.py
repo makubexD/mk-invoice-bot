@@ -61,7 +61,7 @@ class _Claim:
 @screen("send")
 async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """Claim the send and leave it to run after the commit; a second press sends nothing."""
-    if not arg.isdecimal() or (quote := await drafts.draft(ctx, int(arg))) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     await ctx.close_focus()
     if await screens_send.blocked(ctx, quote):
@@ -79,9 +79,9 @@ async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
 
 
 @screen("readdr")
-async def _ask_address(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _ask_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Corregir correo" (R-Q46)."""
-    if not arg.isdecimal() or (quote := await drafts.draft(ctx, int(arg))) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
     if customer is None:
@@ -93,8 +93,7 @@ async def _ask_address(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, 
 @step(_ADDRESS)
 async def _typed_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     """Replace the customer's only address if it bounced, else add to the others; show the send card."""
-    quote_id = None if ctx.focus is None else ctx.focus.state.get("quote")
-    if not isinstance(quote_id, int) or (quote := await drafts.draft(ctx, quote_id)) is None:
+    if (quote := await drafts.focused(ctx, seams, msg)) is None:
         return
     if not is_mail_address(text):
         customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)

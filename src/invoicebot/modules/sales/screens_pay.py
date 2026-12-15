@@ -32,6 +32,8 @@ from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import SCREENS, STEPS, Seams, button, files_of, screen, step
 from invoicebot.modules.sales.screens_card import payable, visible_quote
 
+#: Every step of the payment flow, here and in ``split``, starts with this; another flow's does not.
+_STEP_PREFIX: Final = "pay_"
 AMOUNT: Final = "pay_amount"
 ACCOUNT: Final = "pay_account"
 ACCOUNT_AMOUNT: Final = "pay_account_amount"
@@ -104,7 +106,7 @@ async def open_draft(
     ctx: ModuleContext, seams: Seams, msg: InboundMessage
 ) -> tuple[Draft, records.Quote] | None:
     """The open payment and its quotation; else say where it stands and return None."""
-    if ctx.focus is None or "quote" not in ctx.focus.state:
+    if ctx.focus is None or not ctx.focus.step.startswith(_STEP_PREFIX) or "quote" not in ctx.focus.state:
         await SCREENS["home"](ctx, seams, msg, "")
         return None
     draft = dict(ctx.focus.state)
