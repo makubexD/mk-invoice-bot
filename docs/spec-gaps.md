@@ -84,15 +84,9 @@ loading date confirmed from a mail offers the confirmation (R-E32); what a docum
 audited (R-E1); an issue that R-E41 no longer offers is not sent (R-E43).
 
 Re-checked 2026-12-15 after the edge-review fixes (R-E1 to R-E51, the `EM-` texts, three read-only passes): no code
-contradicts the spec. Spec text that lags the code, for the next spec edit:
+contradicts the spec. The spec text that lagged the code was edited the same day, except:
 
-- Section 3 lacks `exports.packing_accent`, `exports.packing_link` and `exports.unverified_offers_per_day` (20).
-- R-E35: an unverified sender gets "Es del cliente" (EM-610) before "Registrar pago"; EM-610 to EM-614 are not in section 5.
-- R-E41: a guide for a "Va al puerto" load is not offered and the task refuses it (EM-094, reason "data").
-- R-E43: every refusal at send time shows EM-550 ("SUNAT no aceptaria esos datos"), even when nothing reached SUNAT.
 - R-E13: an all-digit plate ("123456") is accepted at entry, while the guide check wants a letter in the first three.
-- R-E31: the EM-070 list also holds operations with no booking, and appears when a verified sender names two or more.
-- R-E48 has no tag in `src/` (redaction shows only in the log calls).
 
 ## specs/erp/receipts (checked 2026-12-14)
 
@@ -121,14 +115,9 @@ E-D355, E-D363, E-D370 and E-D382.
 
 Re-checked 2026-12-15 (R-Q1 to R-Q79, three read-only passes per half). Fixed in the same change: the usual account
 for paying a supplier is the first active PEN account when `purchases.default_account` is unset or off (§3, R-Q64),
-and a single number typed after VE-020 is the T.C., not the margin (R-Q27). Spec text that lags the code:
+and a single number typed after VE-020 is the T.C., not the margin (R-Q27). The spec text that lagged the code was edited the same day (R-Q3, R-Q18, R-Q31, R-Q50, R-Q57, R-Q58, R-Q68, R-Q78). Not fixed:
 
-- R-Q3, R-Q6, R-Q57: a `reply` notice is windowed (`notices.reply_gap_minutes`, E-D720); a held count follows (CP-541).
-- R-Q18: the catalog api also has `correct_customer_email` (R-Q46), `set_net_weight`, `create_vendor`, `cost_prices`.
-- R-Q31: "Enviar" already takes the file's lines into the record, so "Cancelar" at VE-040 cannot leave it unchanged.
-- R-Q50 and R-Q78: `sales.api` and `purchases.api` are used by exports, results and expenses; R-Q50 has no test tag.
-- R-Q58: the supplier PDF name is cut at 60 characters (`numbers.folder_name`).
-- R-Q68: totals are compared even when every line matches (E-D298).
+- R-Q50 has no test tag.
 - Low, not fixed: "Es la factura" on a thread file that is neither .pdf nor .xml answers CP-178 instead of CP-199; "Registrar merma"
   says nothing when the difference no longer holds; a button pressed after the quotation went back to draft is silent.
 
