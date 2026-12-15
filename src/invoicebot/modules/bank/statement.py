@@ -27,7 +27,11 @@ _RANGE = re.compile(
 )
 _YEAR = re.compile(r"\b(\d{4})\b")
 _WORD = re.compile(r"[a-z]+")
-_AMOUNT = re.compile(r"\d[\d,]{0,17}\.\d{2}")  # bounded: a long digit run must not go quadratic
+#: A figure with its sign marks (``-250.00``, ``(250.00)``, ``250.00-``); bounded, so a long run stays linear.
+_MINUS = frozenset({"-", "−"})
+_FIGURE = re.compile(r"([-−(]?)(\d[\d.,]{0,19})([)−-]?)(%?)")
+#: The only way a statement writes an amount: comma thousands, point decimals (R-G33).
+_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}")
 _AMOUNT_LIMIT = Decimal(10**12)  # what bank_statements' numeric(14,2) columns hold
 _PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/|\bPEN\b")
 _USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
@@ -160,13 +164,27 @@ def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
     return None
 
 
-def _read_total(lines: Sequence[str], labels: tuple[str, ...]) -> Decimal | None:
-    for line in lines:
-        if fold(line).startswith(labels):
-            amounts = _AMOUNT.findall(line)
-            amount = Decimal(amounts[-1].replace(",", "")) if amounts else None
-            return amount if amount is not None and amount < _AMOUNT_LIMIT else None
-    return None
+def _read_amount(line: str, *, signed: bool) -> Decimal | None:
+    """The line's last figure with a decimal part, a percentage apart; None when not written ``1,234.50``.
+
+    A balance may be negative (``signed``); a total of movements is read as its size.
+    """
+    figures = [f for f in _FIGURE.findall(line) if ("." in f[1] or "," in f[1]) and not f[3]]
+    if not figures:
+        return None
+    before, digits, after, _ = figures[-1]
+    digits = digits.rstrip(".,")
+    if not _AMOUNT.fullmatch(digits):
+        return None
+    amount = Decimal(digits.replace(",", ""))
+    if amount >= _AMOUNT_LIMIT:
+        return None
+    negative = (before, after) == ("(", ")") or before in _MINUS or after in _MINUS
+    return -amount if signed and negative else amount
+
+
+def _read_total(lines: Sequence[str], labels: tuple[str, ...], *, signed: bool = False) -> Decimal | None:
+    return next((_read_amount(line, signed=signed) for line in lines if fold(line).startswith(labels)), None)
 
 
 def match(text: str, accounts: Sequence[BankAccount]) -> Result:
@@ -195,5 +213,5 @@ def match(text: str, accounts: Sequence[BankAccount]) -> Result:
         month,
         _read_total(lines, _IN_LABELS),
         _read_total(lines, _OUT_LABELS),
-        _read_total(lines, _CLOSING_LABELS),
+        _read_total(lines, _CLOSING_LABELS, signed=True),
     )

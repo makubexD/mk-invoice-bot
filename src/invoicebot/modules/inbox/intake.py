@@ -19,7 +19,9 @@ _FILES_SHOWN = 5
 
 def entry_of(mail: ReadMail) -> records.NewEntry:
     """What is kept of ``mail``; a sender that is not one plain address is kept as none."""
-    names = [shown.file_name(name, _FILE_MAX) for name in mail.attachment_names[:_FILES_SHOWN]]
+    # PDFs first, so the invoice question (R-I12) still sees the mail's PDF when it has many attachments.
+    ordered = sorted(mail.attachment_names, key=lambda name: not name.lower().endswith(".pdf"))
+    names = [shown.file_name(name, _FILE_MAX) for name in ordered[:_FILES_SHOWN]]
     return records.NewEntry(
         message_id=mail.id,
         thread_id=mail.thread_id,

@@ -47,7 +47,7 @@ def _pdf_name(entry: records.Entry) -> str | None:
 
 
 def _plain(names: tuple[str, ...]) -> str:
-    return ", ".join(shown.line(name, _NAME_MAX) for name in names)
+    return ", ".join(shown.line(name, _NAME_MAX, strip_links=False) for name in names)
 
 
 async def _filable(ctx: ModuleContext, msg: InboundMessage, arg: str) -> records.Entry | None:

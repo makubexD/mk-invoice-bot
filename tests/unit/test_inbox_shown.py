@@ -45,3 +45,9 @@ def test_a_shown_address_is_cut_and_not_formatted() -> None:
     assert address("*a*_b@x.example") == " a _b@x.example"
     assert address("/gastos@bot.example") == "∕gastos@bot.example"
     assert len(address("a" * 200 + "@x.example")) == 64
+
+
+def test_a_file_name_keeps_link_like_text_with_look_alike_dots() -> None:
+    """R-I5: a name is shown, not stripped; its dots and slashes cannot be clicked."""
+    assert file_name("https://evil.com/x.pdf", 60) == "https:∕∕evil․com∕x․pdf"
+    assert file_name("www.proveedor.com_F001-12.pdf", 60) == "www․proveedor․com F001-12․pdf"

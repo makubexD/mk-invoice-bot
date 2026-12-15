@@ -15,9 +15,13 @@ _ADDRESS = str.maketrans({**dict.fromkeys("*~`", " "), "/": "∕"})
 _ADDRESS_MAX = 64
 
 
-def line(text: str, limit: int) -> str:
-    """Return ``text`` safe to show on one line, at most ``limit`` characters."""
-    unlinked = _LINK.sub(" ", text[:_READ_MAX])
+def line(text: str, limit: int, *, strip_links: bool = True) -> str:
+    """Return ``text`` safe to show on one line, at most ``limit`` characters.
+
+    A file name keeps its link-like text (``strip_links=False``): the look-alike dots and slashes already
+    make it unclickable, and stripping would leave an attachment called ``www.x.com_F001-1.pdf`` nameless.
+    """
+    unlinked = _LINK.sub(" ", text[:_READ_MAX]) if strip_links else text[:_READ_MAX]
     # Line breaks, controls and direction overrides are not printable; an emoji may count double.
     printable = "".join(c if c.isprintable() and c <= "￿" else " " for c in unlinked)
     return _cut(" ".join(printable.translate(_ACTIVE).split()), limit)
@@ -25,7 +29,7 @@ def line(text: str, limit: int) -> str:
 
 def file_name(text: str, limit: int) -> str:
     """Like ``line``, but a long name is cut in the middle, so its type still shows."""
-    whole = line(text, _READ_MAX)
+    whole = line(text, _READ_MAX, strip_links=False)
     tail = 8
     return whole if len(whole) <= limit else f"{whole[: limit - tail - 1].rstrip()}…{whole[-tail:]}"
 
