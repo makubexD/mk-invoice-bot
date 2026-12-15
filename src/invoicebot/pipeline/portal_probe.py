@@ -39,6 +39,7 @@ from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound, safe_links
 from invoicebot.pipeline.portal_link import with_values_line
 from invoicebot.pipeline.probe_files import PdfReader, pdf_matches
+from invoicebot.pipeline.probe_report import add_probe_report
 from invoicebot.pipeline.resume import retry_documents
 from invoicebot.pipeline.steps import DELIVER_STEP, PORTAL_PROBE_STEP
 from invoicebot.queue import outbox
@@ -229,6 +230,9 @@ async def _conclude(
     or a second run of the same job writes nothing.
     """
     invoice_id = job.invoice_id
+    # Link before invoice, as teach() locks them, and before any outbox row: an [Aprobar] in
+    # flight is then either seen here or finds the finished probe (D219).
+    await taught_links.hold(conn, target.probe.ruc_emisor)
     await lock_invoice(conn, invoice_id)
     current = await portal_probes.get_for_invoice(conn, invoice_id)
     if current is None or (current.ruc_emisor, current.link_version) != (
@@ -247,8 +251,6 @@ async def _conclude(
         await _retry_later(conn, job, current)
         return False
     ruc = current.ruc_emisor
-    # Before any outbox row: [Aprobar] must either be seen here or find the finished probe (D219).
-    await taught_links.hold(conn, ruc)
     stored_report = report.model_copy(update={"files": ()}).model_dump(mode="json")
     if not await portal_probes.finish(conn, ruc, current.link_version, report.outcome.value, stored_report):
         return False
@@ -364,12 +366,7 @@ async def _queue_report(
     """
     if not cfg.gaps.github.enabled or await get_gap(conn, gap_fingerprint) is None:
         return False
-    await outbox.add(
-        conn,
-        "github",
-        cfg.gaps.github.repo,
-        {"op": "probe_report", "fingerprint": gap_fingerprint, "url": url, "report": report},
-    )
+    await add_probe_report(conn, cfg.gaps.github.repo, gap_fingerprint, url, report)
     return True
 
 

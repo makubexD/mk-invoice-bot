@@ -428,6 +428,22 @@ async def test_approval_in_flight_when_the_probe_ends_still_posts_the_report(
         assert await _github_ops(conn) == ["create_issue", "probe_report"]
 
 
+async def test_probe_end_locks_the_link_before_the_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: while a new link is being taught, the probe's end waits without holding the invoice."""
+    invoice_id = await _world(db_pool, approved=False)
+    handler = _handler(db_pool, FakeProber(), tmp_path)
+    async with db_pool.connection() as conn:
+        async with conn.transaction():
+            await taught_links.propose(conn, ISSUER_RUC, f"{LINK_URL}/nuevo", SENDER)
+            ending = asyncio.create_task(handler(_job(invoice_id)))
+            done, _ = await asyncio.wait({ending}, timeout=1)
+            assert not done
+            await conn.execute("SELECT id FROM invoices WHERE id = %s FOR KEY SHARE NOWAIT", (invoice_id,))
+        await ending
+
+
 async def test_without_an_issue_the_answer_keeps_the_draft(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

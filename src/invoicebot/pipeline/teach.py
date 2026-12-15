@@ -21,16 +21,16 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.config.models import Profile
-from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome
 from invoicebot.gaps.kinds import portal_gap_fingerprint
 from invoicebot.net.guard import Resolver
-from invoicebot.net.taught_url import check_taught_url, without_session
+from invoicebot.net.taught_url import check_taught_url
 from invoicebot.pipeline.failed import RULE_DEAD
 from invoicebot.pipeline.outgoing import (
     RULE_STALE_BUTTON,
     Addressee,
     queue_message,
 )
+from invoicebot.pipeline.probe_report import add_probe_report
 from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_REPROCESS
 from invoicebot.pipeline.steps import PORTAL_PROBE_STEP
 from invoicebot.queue import outbox
@@ -389,28 +389,16 @@ async def _approve_learned_entry(conn: AsyncConnection[Any], link: TaughtLink) -
 async def _post_probe_report(conn: AsyncConnection[Any], setup: TeachSetup, link: TaughtLink) -> None:
     """Queue the report a finished probe of this version held back until approval (§3, D193).
 
-    A probe still running queues its own. A ``technical`` end has nothing to report. Without
-    a gap yet, the report waits for the issue the gap opens later. The transport finds the
-    issue by fingerprint, waiting while it is still being created.
+    A probe still running queues its own. Without a gap yet, the report waits for the issue
+    the gap opens later.
     """
     probe = await portal_probes.get(conn, link.ruc_emisor)
-    if (
-        probe is None
-        or probe.link_version != link.version
-        or probe.report is None
-        or probe.outcome == ProbeOutcome.TECHNICAL.value
-    ):
+    if probe is None or probe.link_version != link.version or probe.report is None:
         return
     issue_key = portal_gap_fingerprint(link.ruc_emisor)
     if setup.github_repo is None or await get_gap(conn, issue_key) is None:
         return
-    payload = {
-        "op": "probe_report",
-        "fingerprint": issue_key,
-        "url": without_session(link.url),
-        "report": probe.report,
-    }
-    await outbox.add(conn, "github", setup.github_repo, payload)
+    await add_probe_report(conn, setup.github_repo, issue_key, link.url, probe.report)
 
 
 def _owner_text(
