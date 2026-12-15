@@ -90,8 +90,9 @@ async def test_supervise_restarts_a_failing_or_returning_task_and_notes_each_end
     assert "boom" not in caplog.text
 
 
-def test_health_is_503_naming_the_looping_task() -> None:
-    """R-9.14: a healthy database does not hide a critical task that keeps restarting."""
+def test_health_is_503_without_naming_the_looping_task() -> None:
+    """R-9.14: a healthy database does not hide a critical task that keeps restarting; the public body keeps
+    its name to itself (the owner reads it with /salud)."""
 
     async def ping() -> bool:
         return True
@@ -106,7 +107,8 @@ def test_health_is_503_naming_the_looping_task() -> None:
     response = client.get("/health")
 
     assert response.status_code == 503
-    assert response.json() == {"status": "degraded", "db": "ok", "restarting": ["daily"]}
+    assert response.json() == {"status": "degraded", "db": "ok"}
+    assert "daily" not in response.text
 
 
 @pytest.mark.parametrize(

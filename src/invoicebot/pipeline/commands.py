@@ -61,6 +61,7 @@ from invoicebot.rules.messages_es import (
     HELP_REPROCESAR,
     HELP_RESET,
     HELP_REVISAR,
+    HELP_SALUD,
     KIND_DESC,
     MESSAGES,
     PENDING_BATCH_LINE,
@@ -79,6 +80,8 @@ from invoicebot.rules.messages_es import (
     RESET_STARTED,
     RESET_UNAVAILABLE,
     REVIEW_STARTED,
+    SALUD_LOOPING,
+    SALUD_OK,
     fields_desc,
     state_desc,
 )
@@ -185,6 +188,7 @@ class CommandContext:
     teach: TeachSetup | None = None
     review_flows: frozenset[str] = frozenset()
     reset: Resetter | None = None
+    looping: Callable[[], list[str]] | None = None
 
 
 #: A command applied in the caller's transaction: its connection, sender, argument and context.
@@ -591,6 +595,18 @@ async def _gaps(
     await _reply(conn, msg, None, "\n".join(lines))
 
 
+async def _salud(
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    _arg: str,
+    context: CommandContext,
+) -> None:
+    """Name the background tasks that keep restarting, which the public ``/health`` does not (BR-O06)."""
+    names = [] if context.looping is None else context.looping()
+    text = SALUD_LOOPING.format(tasks=", ".join(names)) if names else SALUD_OK
+    await _reply(conn, msg, None, text)
+
+
 def _gap_line(row: GapRow) -> str:
     """Return the line ``/gaps`` lists for one gap, with its issue link when it has one (S8.9)."""
     issue = "" if row.issue_url is None else GAPS_ISSUE.format(issue_url=row.issue_url)
@@ -705,4 +721,5 @@ COMMANDS: Mapping[str, Command] = {
     "gaps": Command(_gaps, HELP_GAPS, admin_only=True),
     "gap": Command(_gap, HELP_GAP, admin_only=True),
     "reiniciar": Command(_reset, HELP_RESET, admin_only=True),
+    "salud": Command(_salud, HELP_SALUD, admin_only=True),
 }

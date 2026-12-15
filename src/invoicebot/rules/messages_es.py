@@ -818,6 +818,9 @@ HELP_PAGADO = "/pagado dd/mm monto, o /pagado dd/mm #12 #14: registra un reembol
 HELP_PORTAL = "/portal 20100000001 https://…: propone el portal de descarga de ese RUC"
 #: ``/gaps``'s own line in the command list, shown to admins only (S8.9, D139).
 HELP_GAPS = "/gaps: brechas de configuración abiertas"
+HELP_SALUD = "/salud: tareas de fondo que se reinician sin parar"
+SALUD_OK = "Ninguna tarea de fondo se reinicia sin parar."
+SALUD_LOOPING = "Se reinician sin parar: {tasks}. Revisa el diario del servidor."
 #: ``/gap``'s own line in the command list, shown to admins only (S8.9, D139).
 HELP_GAP = "/gap ignorar <id>: deja de avisar de esa brecha"
 #: ``/reiniciar``'s own line in the command list, shown to admins only (D229, R-10.1).

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
@@ -318,8 +318,10 @@ def test_intake_deps_put_the_reset_in_the_command_roles() -> None:
     """D229: the intake the app builds carries the reset /reiniciar runs, and the rest of its roles stay."""
     cfg = load_config(EXAMPLE)
     reset = _FakeResetter()
-    deps = _intake_deps(cast(Pool, object()), cfg, reset, None, key_downloads=True)
+    looping: Callable[[], list[str]] = list
+    deps = _intake_deps(cast(Pool, object()), cfg, reset, None, key_downloads=True, looping=looping)
     assert deps.intake.roles.reset is reset
+    assert deps.intake.roles.looping is looping
     assert deps.intake.roles.admins == intake_settings(cfg).roles.admins
 
 
