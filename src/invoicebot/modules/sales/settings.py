@@ -6,12 +6,13 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Annotated, Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from invoicebot.kernel.config import ErpConfig, GoogleId
 from invoicebot.kernel.numbers import DEFAULT_PREFIX, Prefix
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import api as expenses_api
+from invoicebot.modules.sales.proforma import DEFAULT_NAME
 
 #: The language of the template every quotation can use (R-Q30).
 DEFAULT_LANGUAGE = "es"
@@ -27,6 +28,8 @@ class SalesSettings(BaseModel):
 
     proforma_templates: dict[Language, GoogleId]
     proforma_tab: str = Field(min_length=1, max_length=100)
+    #: The file name of a version, ``{number}`` and ``{version}`` filled in (the PDF adds ``.pdf``).
+    proforma_name: str = Field(DEFAULT_NAME, min_length=1, max_length=100)
     number_prefix: Prefix = DEFAULT_PREFIX
     validity_days: int = Field(2, ge=1, le=VALIDITY_MAX)
     margin_pct: Decimal = Field(Decimal(10), ge=0, le=1000)
@@ -35,6 +38,17 @@ class SalesSettings(BaseModel):
     #: Expenses' own: the book a payment is written in and how it names cash (R-Q17, R-Q41).
     book: expenses_api.BookSettings | None = None
     cash_sheet_code: str = "Efectivo"
+
+    @field_validator("proforma_name")
+    @classmethod
+    def _name_pattern(cls, pattern: str) -> str:
+        try:
+            pattern.format(number="", version=0)
+        except (KeyError, IndexError, ValueError) as err:
+            raise ValueError("proforma_name only takes {number} and {version}") from err
+        if "{number}" not in pattern or "{version}" not in pattern:
+            raise ValueError("proforma_name needs {number} and {version}")
+        return pattern
 
     @model_validator(mode="after")
     def _spanish_template(self) -> Self:

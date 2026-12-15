@@ -58,9 +58,9 @@ async def _proforma(reply: Reply, version: int = 1) -> None:
     stored = (await _documents_file(reply)).file_id  # any PDF the fake Drive holds
     async with reply.rig.pool.connection() as conn:
         await conn.execute(
-            "UPDATE sales_versions SET version = %s, pdf_file_id = %s, pdf_name = 'p.pdf',"
+            "UPDATE sales_versions SET version = %s, pdf_file_id = %s, pdf_name = %s,"
             " pdf_stale = false WHERE quote_id = %s",
-            (version, stored, quote_id),
+            (version, stored, f"{reply.operation.number}_proforma_v{version}.pdf", quote_id),
         )
         await conn.execute(
             "UPDATE sales_quotes SET agreed_version = %s, current_version = %s WHERE id = %s",

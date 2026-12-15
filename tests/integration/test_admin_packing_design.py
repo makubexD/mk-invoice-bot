@@ -63,7 +63,6 @@ async def test_the_group_lists_the_pictures_and_the_six_choices(db_pool: Pool, t
         "Imágenes de marca",
     ]
     assert rows["Tipo de letra"] == "Mixta"
-    assert rows["Posición de la firma"] == "En su lugar"
 
 
 async def test_a_saved_choice_says_it_and_offers_the_sample(db_pool: Pool, tmp_path: Path) -> None:

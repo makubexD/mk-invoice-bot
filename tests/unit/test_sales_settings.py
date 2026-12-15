@@ -128,3 +128,13 @@ def test_sales_brings_the_igv_setting() -> None:
     assert igv_pct(settings) == Decimal(18)
     with pytest.raises(ValidationError):
         settings.candidate((), IGV_KEY, "100")
+
+
+def test_the_proforma_name_defaults_to_today_and_takes_only_number_and_version() -> None:
+    """R-Q30: the file name pattern keeps today's name, and a bad pattern fails at load."""
+    assert SalesSettings.model_validate({**SECTION}).proforma_name == "{number}_proforma_v{version}"
+    ok = SalesSettings.model_validate({**SECTION, "proforma_name": "{number}-v{version}"})
+    assert ok.proforma_name == "{number}-v{version}"
+    for bad in ("{number}", "{version}_x", "{number}_{other}_{version}", "{number}{version}{"):
+        with pytest.raises(ValidationError):
+            SalesSettings.model_validate({**SECTION, "proforma_name": bad})
