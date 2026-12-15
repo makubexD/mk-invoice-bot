@@ -101,11 +101,20 @@ async def _check_items(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, 
 
 
 async def _waiting_expense(ctx: ModuleContext, found: re.Match[str] | None) -> Expense | None:
-    """Return the expense of a well-formed answer the person may act on and that still lacks its invoice."""
+    """Return the expense of a well-formed answer the person may act on and that still lacks its invoice.
+
+    A press on one whose invoice was filed meanwhile shows its card, which takes the focus,
+    instead of staying silent.
+    """
     if found is None:
         return None
     expense = await allowed_expense(ctx, int(found[1]), "change")
-    return expense if expense is not None and expense.invoice_state == "missing" else None
+    if expense is None:
+        return None
+    if expense.invoice_state != "missing":
+        await show_card(ctx, expense.id, expense.number)
+        return None
+    return expense
 
 
 @screen("inv")

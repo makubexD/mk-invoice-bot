@@ -103,7 +103,7 @@ def _rules(sent: list[OutboundMessage]) -> list[str | None]:
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_pick_files_once(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-G20: the chosen number is filed with no focus; a second press does nothing."""
+    """R-G20: the chosen number is filed with no focus; a second press files nothing and shows the card."""
     asked = await _asked(db_pool, tmp_path, channel)
     asked.mail.deliver(total="1000.00")
     asked.mail.deliver(doc="F001-6")
@@ -112,7 +112,8 @@ async def test_a_pick_files_once(db_pool: Pool, tmp_path: Path, channel: Channel
 
     assert _rules(list(sent)) == ["GA-019"]
     assert (await asked.get()).invoice_doc == "F001-5"
-    assert list(await asked.chat.press(asked.button("F001-6"))) == []
+    stale = list(await asked.chat.press(asked.button("F001-6")))
+    assert [r.rule_id for r in stale] == ["GA-009"]
     assert (await asked.get()).invoice_doc == "F001-5"
 
 
@@ -281,3 +282,23 @@ async def test_a_total_typed_for_an_invoice_filed_meanwhile_is_answered(
 
     assert sent
     assert "F001-5" in sent[0].text
+
+
+@pytest.mark.parametrize(
+    "button", ["gas_inv_{id}_F001-5", "gas_invt_{id}_F001-5", "gas_invmore_{id}_0", "gas_invnone_{id}"]
+)
+async def test_a_press_on_an_expense_filed_meanwhile_shows_its_card(
+    db_pool: Pool, tmp_path: Path, button: str
+) -> None:
+    """R-G20: a GA-020 button that is stale because the invoice was filed is answered, not silent."""
+    asked = await _asked(db_pool, tmp_path, "telegram")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_expenses SET invoice_state = 'not_applicable' WHERE id = %s",
+            (asked.expense.id,),
+        )
+
+    sent = list(await asked.chat.press(button.format(id=asked.expense.id)))
+
+    assert [r.rule_id for r in sent] == ["GA-009"]
+    assert asked.expense.number in sent[0].text
