@@ -77,7 +77,7 @@ RECEIPTS = Catalog(
         ADMIN_LIST: "Comprobantes por aprobar y por reembolsar:",
         SUMMARY_TO_REPAY: "Por reembolsar: {n}",
         SUMMARY_TO_APPROVE: "Comprobantes por aprobar: {n}",
-        NOT_SAVED: "No se pudo guardar en la carpeta. Inténtalo en un momento.",
+        NOT_SAVED: "No pude guardarlo en la carpeta. Inténtalo en un momento.",
         TO_REPAY: (
             "{persona}: {documento} de {proveedor}, {total}. Para: {motivo}\n"
             "Paga desde el gasto, con el comprobante de la transferencia."
