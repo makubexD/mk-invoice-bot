@@ -32,13 +32,14 @@ def _text(replies: Replies, rule_id: str) -> str:
     return text
 
 
-async def _links(pool: Pool) -> list[str]:
+async def _links(pool: Pool) -> list[tuple[str, str]]:
+    """Each linked gasto number with the container it is linked to."""
     async with pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT e.number FROM expenses_containers b JOIN expenses_expenses e ON e.id = b.expense_id "
-            "ORDER BY e.number"
+            "SELECT e.number, b.container_number FROM expenses_containers b "
+            "JOIN expenses_expenses e ON e.id = b.expense_id ORDER BY e.number"
         )
-        return [row[0] for row in await cur.fetchall()]
+        return [(row[0], row[1]) for row in await cur.fetchall()]
 
 
 async def _quote_id(pool: Pool, number: str = _RF) -> int:
@@ -89,7 +90,10 @@ async def test_a_container_with_every_kind_of_figure_adds_up(db_pool: Pool, tmp_
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_the_whole_walk_with_its_wrong_turns(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-W7, R-W16, R-W17: costs, add and drop with paging, a repeated button, back and the month."""
+    """R-W7, R-W16, R-W17: costs, add and drop with paging, a repeated button, back and the month.
+
+    One walk on purpose: each step starts where the last one stopped.
+    """
     await rs001(db_pool)
     async with db_pool.connection() as conn:
         for nn in range(20, 28):
@@ -109,16 +113,21 @@ async def test_the_whole_walk_with_its_wrong_turns(db_pool: Pool, tmp_path: Path
     pressed = _button(second, "1")
     assert "G-2026-12-21" in _text(await chat.press(pressed), "RS-004")
     assert (await chat.press(pressed)).texts_with("RS-018")
-    assert await _links(db_pool) == ["G-2026-12-04", "G-2026-12-05", "G-2026-12-09", "G-2026-12-21"]
+    assert await _links(db_pool) == [
+        (n, _RF) for n in ("G-2026-12-04", "G-2026-12-05", "G-2026-12-09", "G-2026-12-21")
+    ]
 
     back = await chat.press(_button(second, "Volver"))
     assert "G-2026-12-21" in _text(back, "RS-004")
-    dropped = await chat.press(_button(await chat.press(f"res_drop_{quote}"), "1"))
+    to_drop = _button(await chat.press(_button(back, "Quitar gasto")), "1")
+    dropped = await chat.press(to_drop)
     assert "G-2026-12-04" not in _text(dropped, "RS-004")
-    assert (await chat.press(f"res_unlink_{quote}_{0}")).texts_with("RS-018")
+    assert (await chat.press(to_drop)).texts_with("RS-018")
+    assert await _links(db_pool) == [(n, _RF) for n in ("G-2026-12-05", "G-2026-12-09", "G-2026-12-21")]
 
     after = await chat.press(f"res_card_{quote}")
     assert "Gastos del embarque (3)" in _text(after, "RS-001")
+    chat.at(results_db.NOW)
     month = await chat.press(_button(after, "Mes"))
     before = await chat.press(_button(month, "Mes anterior"))
     assert "noviembre 2026" in _text(before, "RS-020")
@@ -153,7 +162,10 @@ async def test_a_press_after_the_data_changed_does_nothing_and_says_so(db_pool: 
         assert replies.texts_with("RS-018")
         assert replies.texts_with("RS-004")
 
-    assert await _links(db_pool) == ["G-2026-12-04", "G-2026-12-05", "G-2026-12-09", "G-2026-12-20"]
+    assert await _links(db_pool) == [
+        *[(n, _RF) for n in ("G-2026-12-04", "G-2026-12-05", "G-2026-12-09")],
+        ("G-2026-12-20", "RK-2026-014"),
+    ]
 
 
 @pytest.mark.parametrize("button", ["res_link_{q}_{e}", "res_unlink_{q}_{e}", "res_add_{q}", "res_costs_{q}"])
