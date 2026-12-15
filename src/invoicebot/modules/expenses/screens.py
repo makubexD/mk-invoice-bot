@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,6 +42,8 @@ class Seams:
     mail: MailSearch | None = None
     #: The containers a gasto may belong to, as (id, number), newest first (R-W6).
     containers: Callable[[AsyncConnection[Any]], Awaitable[Sequence[tuple[int, str]]]] | None = None
+    #: The ids of the gastos Compras opened, which belong to no container (R-W8).
+    goods: Callable[[AsyncConnection[Any]], Awaitable[Collection[int]]] | None = None
     #: Capture's door for an invoice found in the mail (R-W19).
     registrar: InvoiceRegistrar | None = None
 

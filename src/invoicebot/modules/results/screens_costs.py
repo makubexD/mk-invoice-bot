@@ -8,6 +8,7 @@ from decimal import Decimal
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.store import By
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import api as purchases_api
 from invoicebot.modules.results import amounts, gather, screens, texts_es
@@ -158,7 +159,7 @@ async def _link(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str
     if done:
         await expenses_api.containers.release(ctx.conn, expense_id, dropped, actor=ctx.person, now=ctx.now)
         done = await expenses_api.containers.link(
-            ctx.conn, expense_id, sold.quote_id, sold.number, actor=ctx.person, now=ctx.now
+            ctx.conn, expense_id, sold.quote_id, sold.number, By(ctx.person, ctx.now)
         )
     if not done:
         await ctx.reply("RS-018")

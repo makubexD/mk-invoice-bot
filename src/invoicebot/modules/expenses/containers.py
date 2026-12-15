@@ -14,6 +14,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel.store import By
 from invoicebot.modules.expenses.audit import audit_change
 
 Conn = AsyncConnection[Any]
@@ -60,20 +61,27 @@ class Spent:
 
 
 async def link(
-    conn: Conn, expense_id: int, container_id: int, number: str, *, actor: str, now: datetime
+    conn: Conn,
+    expense_id: int,
+    container_id: int,
+    number: str,
+    by: By,
+    *,
+    skip: Collection[int] = (),
 ) -> bool:
-    """Put the gasto in the container; False when it is cancelled or already has one."""
+    """Put the gasto in the container; False when it is cancelled, in ``skip`` (Compras' goods) or has one."""
     cur = await conn.execute(
         "INSERT INTO expenses_containers (expense_id, container_id, container_number, linked_by) "
-        "SELECT id, %s, %s, %s FROM expenses_expenses WHERE id = %s AND cancelled_at IS NULL "
+        "SELECT id, %s, %s, %s FROM expenses_expenses "
+        "WHERE id = %s AND cancelled_at IS NULL AND id <> ALL(%s) "
         "ON CONFLICT (expense_id) DO NOTHING "
         "RETURNING (SELECT number FROM expenses_expenses WHERE id = expense_id)",
-        (container_id, number, actor, expense_id),
+        (container_id, number, by.actor, expense_id, list(skip)),
     )
     row = await cur.fetchone()
     if row is None:
         return False
-    await audit_change(conn, now, actor, _LINKED, row[0], {"container": number})
+    await audit_change(conn, by.at, by.actor, _LINKED, row[0], {"container": number})
     return True
 
 
