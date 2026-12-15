@@ -545,7 +545,10 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
 ```
 
 1. `uv run python scripts/trial_secrets.py` asks for the test bot's token with hidden input and stores it, mode 600,
-   encrypted with a new age identity. It also makes the webhook secret, the sender hash key and the database password (a mode 600 file in `$TRIAL_ROOT/db`, never a literal in the Compose files). It never shows them. A trial database made before this has the old password: `$C down -v` once, then start it again.
+   encrypted with a new age identity. It also makes the webhook secret, the sender hash key and the database password (a mode 600 file in
+   `$TRIAL_ROOT/db`, never a literal in the Compose files). It never shows them.
+   A trial database made before this has the old password: `$C down -v` once (this also removes the trial's files and
+   Google tokens), then start it again.
 2. The first time only, copy the example config, then edit the copy:
 
    ```sh

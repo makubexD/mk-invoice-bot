@@ -17,7 +17,7 @@ TOKEN = "123456789:AAsynthetic-token_for-tests-only-000000"  # noqa: S105 - made
 
 
 class _Tagged(yaml.SafeLoader):
-    """Read Compose's ``!override`` as the plain value under them."""
+    """Read Compose's ``!override`` as the plain value and ``!reset`` as None."""
 
 
 def _plain(loader: yaml.SafeLoader, node: yaml.Node) -> Any:
@@ -54,7 +54,10 @@ def test_the_trial_stack_shares_nothing_with_the_live_one() -> None:
     assert "ports: !override" in text
     assert postgres["ports"] == ["127.0.0.1:5433:5432"]
     assert "ports: !reset" not in text
-    assert app["volumes"][0] == "${TRIAL_ROOT:?}/config:/app/runtime-config:ro"
+    assert app["volumes"] == [
+        "${TRIAL_ROOT:?}/config:/app/runtime-config:ro",
+        "${TRIAL_ROOT:?}/db/pgpass:/run/invoicebot/pgpass:ro",
+    ]
     assert app["restart"] == postgres["restart"] == "no"
     assert app["image"] == "localhost/invoicebot-trial:dev"
 
@@ -73,11 +76,18 @@ def test_the_trial_database_password_is_a_mounted_file_never_a_literal() -> None
     assert "${TRIAL_ROOT:?}/db/pgpass:/run/invoicebot/pgpass:ro" in app["volumes"]
 
 
+#: The ``podman unshare chown`` calls of the last ``_run``.
+CHOWNS: list[list[str]] = []
+
+
 def _run(monkeypatch: pytest.MonkeyPatch, script: ModuleType, root: Path, typed: str) -> int:
     monkeypatch.setenv("TRIAL_ROOT", str(root))
     monkeypatch.setattr(script.getpass, "getpass", lambda _prompt: typed)
-    monkeypatch.setattr(script.subprocess, "run", lambda *_args, **_kwargs: None)
-    return int(script.main())
+    calls: list[list[str]] = []
+    monkeypatch.setattr(script.subprocess, "run", lambda args, **_kwargs: calls.append(args))
+    code = int(script.main())
+    CHOWNS[:] = [call for call in calls if "chown" in call]
+    return code
 
 
 def _stored(script: ModuleType, root: Path, folder: Path) -> dict[str, str]:
@@ -135,6 +145,23 @@ def test_the_database_password_is_made_once_private_and_not_printed(
 
     assert _run(monkeypatch, script, root, "") == 0
     assert (folder / "postgres-password").read_text(encoding="utf-8").strip() == password
+    assert ["podman", "unshare", "chown", "10001:10001", str(folder / "pgpass")] in CHOWNS
+
+
+def test_a_missing_pgpass_is_written_again_from_the_stored_password(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """R-9.9: a run that stopped between the two files is repaired, and pgpass is handed over again."""
+    script, root = _script(monkeypatch), tmp_path / "trial"
+    assert _run(monkeypatch, script, root, TOKEN) == 0
+    folder = root / "db"
+    password = (folder / "postgres-password").read_text(encoding="utf-8").strip()
+    (folder / "pgpass").unlink()
+
+    assert _run(monkeypatch, script, root, "") == 0
+    assert (folder / "pgpass").read_text(encoding="utf-8") == f"*:*:*:invoicebot:{password}\n"
+    assert stat.S_IMODE((folder / "pgpass").stat().st_mode) == 0o600
+    assert ["podman", "unshare", "chown", "10001:10001", str(folder / "pgpass")] in CHOWNS
 
 
 @pytest.mark.parametrize("typed", ["", "not-a-token-secretvalue"])

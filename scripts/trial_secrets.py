@@ -90,9 +90,10 @@ def ensure_db_password(root: Path) -> None:
     folder.chmod(0o700)
     password_path, pgpass_path = folder / DB_PASSWORD_FILE, folder / DB_PGPASS_FILE
     if not password_path.exists():
-        password = secrets.token_hex(32)
-        pgpass_path.unlink(missing_ok=True)
-        _write_private(password_path, f"{password}\n".encode())
+        _write_private(password_path, f"{secrets.token_hex(32)}\n".encode())
+    if not pgpass_path.exists():
+        # Also the way back when an earlier run stopped between the two files.
+        password = password_path.read_text(encoding="utf-8").strip()
         _write_private(pgpass_path, f"*:*:*:{DB_USER}:{password}\n".encode())
     subprocess.run(["podman", "unshare", "chown", CONTAINER_OWNER, str(pgpass_path)], check=True)  # noqa: S603, S607 - fixed program, path built here
 
