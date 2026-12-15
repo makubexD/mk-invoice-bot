@@ -21,6 +21,7 @@ from invoicebot.fetchers.base import FetchedFile, FetchInvoice
 from invoicebot.fetchers.browser.probe_protocol import ProbedField, ProbeOutcome, ProbeReport
 from invoicebot.fetchers.portal_probe import Probe
 from invoicebot.gaps.kinds import GAP_KINDS, fingerprint
+from invoicebot.pipeline import portal_probe
 from invoicebot.pipeline.fetch import FETCH_STEP
 from invoicebot.pipeline.portal_probe import (
     PROBE_RETRY_DELAYS,
@@ -580,6 +581,22 @@ async def test_prober_exception_logs_no_error_text(
         await _handler(db_pool, prober, tmp_path)(_job(invoice_id))
     assert "RuntimeError" in caplog.text
     assert "+51999888777" not in caplog.text
+
+
+async def test_a_probe_out_of_time_ends_as_technical(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D193, BR-O07: the probe ends itself short of the job's lease, so it never fails the invoice."""
+    invoice_id = await _world(db_pool)
+    monkeypatch.setattr(portal_probe, "JOB_LEASE_S", portal_probe.JOB_LEASE_MARGIN_S)
+
+    await _handler(db_pool, FakeProber(), tmp_path)(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == MANUAL_REQUIRED
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+    assert probe is not None
+    assert (probe.state, probe.outcome) == ("done", "technical")
 
 
 async def test_link_no_longer_approved_ends_the_probe_without_opening_it(
