@@ -24,7 +24,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 12    | Ventas, Compras | Names and sentences in mails and notices          | Decided: yes               |
 | 13    | Embarques       | Who gets the reminders; DNI in the history        | Decided: all, remove       |
 | 14    | Gastos          | Say why a RUC was refused                         | Decided: yes               |
-| 15    | Catálogo        | Five small card and category fixes                | Do them                    |
+| 15    | Catálogo        | Five small card and category fixes                | Decided: yes               |
 | 16    | Catálogo        | Allowed senders for the mail load                 | Leave unbuilt              |
 | 19    | All modules     | Alert when a job fails after the reply was sent   | Add the alert              |
 | **C** |                 | **Later or on hold**                              |                            |
