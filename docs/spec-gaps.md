@@ -24,8 +24,8 @@ Covered: all 16 requirements `R-S1` to `R-S16`, the 12 texts of section 5 (`BR-K
 `E-D061`, `E-D075`, `E-D077`, `E-D110`, `E-D111` and `E-D660`, against `src/`, `migrations/` and `tests/`. The spec
 has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs/manual/sunat.md`) are in place.
 
-| Id    | Gap                                                                                                                                                                                                                                                                        |
-| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Id  | Gap |
+| --- | --- |
 
 Fixed in the same change: with downloads switched off, or no Perunio key, a skip flag left by an earlier block no longer answers "Perunio: parado" instead of BR-K05's downloads-off line (E-D660).
 
@@ -174,10 +174,7 @@ every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and rese
 | BR-O07         | A job has no timeout of its own; a hung one shows only as overdue jobs.      |
 | Google sign-in | Days of inconclusive token checks alert nobody.                              |
 | Microsoft      | No daily token check, unlike Google's.                                       |
-| After commit   | A lost after-commit job alerts nobody.                                       |
-| Modules        | A module that failed to start is shown in /admin but not sent to the admins. |
-| Webhook watch  | Its script sends no notice from its `EXIT` trap when it dies.                |
-| Laptop sweep   | A receipt that fails on every sweep is a log line only.                      |
+| After commit   | A lost after-commit job alerts nobody: no rule words it (owner question 19). |
 
 ## Copy review (2026-12-14): spec and code disagree
 
