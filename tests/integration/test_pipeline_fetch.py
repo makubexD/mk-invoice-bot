@@ -36,7 +36,7 @@ from invoicebot.fetchers.browser.protocol import CaptchaForm
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
-from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, Schedule, make_fetch_handler
+from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, FetchOptions, Schedule, make_fetch_handler
 from invoicebot.pipeline.manual_message import portal_for
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import (
@@ -337,7 +337,7 @@ def _handler(
         directory,
         {FLOW: {"portal_registry": fetcher}},
         data_dir,
-        schedules={PORTAL_FETCHER: _portal_schedule(directory)},
+        FetchOptions(schedules={PORTAL_FETCHER: _portal_schedule(directory)}),
     )
 
 
@@ -763,7 +763,7 @@ async def test_not_found_yet_with_an_empty_retry_schedule_schedules_at_once_and_
         directory,
         {FLOW: {"portal_registry": fetcher}},
         tmp_path,
-        schedules={PORTAL_FETCHER: _portal_schedule(directory)},
+        FetchOptions(schedules={PORTAL_FETCHER: _portal_schedule(directory)}),
     )
 
     await handler(_job(invoice_id))
@@ -791,7 +791,7 @@ async def test_fetcher_without_a_schedule_entry_retries_on_the_default_schedule(
         _directory(),
         {FLOW: {"made_up_fetcher": fetcher}},
         tmp_path,
-        schedules={},
+        FetchOptions(schedules={}),
     )
 
     await handler(_job(invoice_id))
@@ -820,7 +820,7 @@ async def test_schedule_entry_for_a_made_up_fetcher_sets_its_retry_delay(
         _directory(),
         {FLOW: {"made_up_fetcher": fetcher}},
         tmp_path,
-        schedules={"made_up_fetcher": lambda _flow, _invoice: (timedelta(minutes=MINUTES_42),)},
+        FetchOptions(schedules={"made_up_fetcher": lambda _flow, _invoice: (timedelta(minutes=MINUTES_42),)}),
     )
 
     await handler(_job(invoice_id))
@@ -1035,6 +1035,35 @@ async def test_sunat_line_is_left_out_on_the_owners_own_invoice(
     assert (MESSAGES["BR-F01"] in text) is has_line
 
 
+async def test_the_resolved_flow_decides_which_kinds_the_manual_message_names(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F07, Q48: the flow the resolver gives (Solo el PDF) names only the PDF, in both lines."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    await _seed_attempts(db_pool, invoice_id, "not_found_yet", 3)
+    directory = _directory()
+
+    async def pdf_only(_conn: Any, _name: str, flow: Any) -> Any:
+        return flow.model_copy(update={"required_docs": ["pdf"]})
+
+    handler = make_fetch_handler(
+        db_pool,
+        _config(),
+        directory,
+        {FLOW: {"portal_registry": FakeFetcher(FetchReason.NOT_FOUND_YET)}},
+        tmp_path,
+        FetchOptions(schedules={PORTAL_FETCHER: _portal_schedule(directory)}, flow_resolver=pdf_only),
+    )
+    await handler(_job(invoice_id, 1))
+
+    async with db_pool.connection() as conn:
+        text = (await _outbox(conn, profile_id))[0][0]
+    assert text.startswith(f"❗ No pude obtener el PDF de {SERIE}-{NUMERO}.")
+    assert "Puedes enviarme el PDF aquí" in text
+    assert "XML" not in text
+
+
 async def test_not_found_yet_past_the_last_retry_ends_manual_required(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
@@ -1056,7 +1085,7 @@ async def test_not_found_yet_past_the_last_retry_ends_manual_required(
     assert len(outbox) == 1
     text, rule_id = outbox[0]
     assert rule_id == "BR-F07"
-    assert text.startswith(f"❗ No pude obtener el XML/PDF de {SERIE}-{NUMERO}.")
+    assert text.startswith(f"❗ No pude obtener el PDF y el XML de {SERIE}-{NUMERO}.")
     assert "• Portal del comercio: no encontré el comprobante" in text
     assert "Puedes enviarme el PDF y el XML aquí" in text
 
@@ -1251,7 +1280,7 @@ async def test_flow_with_nothing_to_fetch_but_a_required_document_ends_manual_re
     assert len(outbox) == 1
     text, rule_id = outbox[0]
     assert rule_id == "BR-F07"
-    assert text.startswith(f"❗ No pude obtener el XML/PDF de {SERIE}-{NUMERO}.")
+    assert text.startswith(f"❗ No pude obtener el PDF de {SERIE}-{NUMERO}.")
 
 
 async def test_superseded_nothing_to_fetch_job_changes_nothing(
@@ -1315,7 +1344,7 @@ async def test_inbox_second_not_found_yet_retries_in_1h(
         _directory(),
         {FLOW: {"email_inbox": fetcher}},
         tmp_path,
-        schedules={EMAIL_INBOX_FETCHER: _inbox_schedule},
+        FetchOptions(schedules={EMAIL_INBOX_FETCHER: _inbox_schedule}),
     )
     await handler(_job(invoice_id))
     async with db_pool.connection() as conn:
@@ -1351,7 +1380,9 @@ async def test_first_wait_sends_each_fetchers_text_once(
         directory,
         {FLOW: {"portal_registry": portal, "email_inbox": inbox}},
         tmp_path,
-        schedules={EMAIL_INBOX_FETCHER: _inbox_schedule, PORTAL_FETCHER: _portal_schedule(directory)},
+        FetchOptions(
+            schedules={EMAIL_INBOX_FETCHER: _inbox_schedule, PORTAL_FETCHER: _portal_schedule(directory)}
+        ),
     )
 
     await handler(_job(invoice_id))
@@ -1385,7 +1416,9 @@ async def _run_portal_then_inbox(
         directory,
         {FLOW: {"portal_registry": portal, "email_inbox": inbox}},
         tmp_path,
-        schedules={EMAIL_INBOX_FETCHER: _inbox_schedule, PORTAL_FETCHER: _portal_schedule(directory)},
+        FetchOptions(
+            schedules={EMAIL_INBOX_FETCHER: _inbox_schedule, PORTAL_FETCHER: _portal_schedule(directory)}
+        ),
     )
 
     await handler(_job(invoice_id))
@@ -1555,7 +1588,7 @@ async def test_inbox_second_wait_sends_no_new_message(
         _directory(),
         {FLOW: {"email_inbox": inbox}},
         tmp_path,
-        schedules={EMAIL_INBOX_FETCHER: _inbox_schedule},
+        FetchOptions(schedules={EMAIL_INBOX_FETCHER: _inbox_schedule}),
     )
 
     await handler(_job(invoice_id))
@@ -1757,7 +1790,7 @@ async def test_captcha_portal_exhaustion_carries_the_open_portal_link(
         directory,
         {FLOW: {"portal_registry": FakeFetcher(FetchReason.CAPTCHA_UNSOLVABLE)}},
         tmp_path,
-        schedules={PORTAL_FETCHER: _portal_schedule(directory)},
+        FetchOptions(schedules={PORTAL_FETCHER: _portal_schedule(directory)}),
     )
 
     await handler(_job(invoice_id))

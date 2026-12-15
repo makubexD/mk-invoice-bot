@@ -18,7 +18,7 @@ import shutil
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -67,6 +67,7 @@ from invoicebot.github.issue_text import IssueFields
 from invoicebot.pipeline.captcha import AskContext, AskedInvoice, CaptchaResumer, ask, drop_image
 from invoicebot.pipeline.deliver import AUTH_PROVIDER_SLUGS, RULE_AUTH_ADMIN
 from invoicebot.pipeline.docs_help import asked_portal
+from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, raise_gap
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER as PORTAL_FETCHER
@@ -189,24 +190,33 @@ class _Outcome:
     reason: str | None
 
 
+@dataclass(frozen=True)
+class FetchOptions:
+    """Beyond its pool and config, the fetch handler takes retry schedules and the flow resolver."""
+
+    schedules: Mapping[str, Schedule] = field(default_factory=dict)
+    flow_resolver: FlowResolver = as_configured
+
+
 def make_fetch_handler(
     pool: Pool,
     cfg: Config,
     directory: StoreDirectory,
     registries: Mapping[str, Mapping[str, Fetcher]],
     data_dir: Path,
-    *,
-    schedules: Mapping[str, Schedule] | None = None,
+    options: FetchOptions | None = None,
 ) -> Handler:
     """Build the handler that fetches documents for an invoice in ``FETCHING_DOCS`` (S7.1).
 
     Each flow has its own registry and fetcher order; both, with the recorded attempts,
-    feed the chain decision (D65, D98). ``schedules`` holds the retry schedule of each
+    feed the chain decision (D65, D98). ``options.schedules`` holds the retry schedule of each
     fetcher that has its own; a fetcher without an entry uses ``DEFAULT_RETRY_SCHEDULE``.
+    ``options.flow_resolver`` gives the flow as the owner chose its documents (Q48).
     A missing reading, an unrouted invoice or an unknown flow raises, so the queue retries
     the job.
     """
-    retry_schedules = schedules or {}
+    retry_schedules = (options or FetchOptions()).schedules
+    flow_resolver = (options or FetchOptions()).flow_resolver
 
     async def handle(job: Job) -> None:
         started = time.perf_counter()
@@ -222,11 +232,16 @@ def make_fetch_handler(
             rows = await list_attempts(conn, job.invoice_id)
             pending = await captchas.get(conn, job.invoice_id)
             broken = reading is not None and await _portal_is_broken(conn, reading, directory)
+            configured = None if flow_name is None else cfg.flows.get(flow_name)
+            flow = (
+                None
+                if configured is None or flow_name is None
+                else await flow_resolver(conn, flow_name, configured)
+            )
         if reading is None:
             raise RuntimeError(f"invoice {job.invoice_id} has no reading")
         if flow_name is None:
             raise RuntimeError(f"invoice {job.invoice_id} was not routed")
-        flow = cfg.flows.get(flow_name)
         if flow is None:
             raise RuntimeError(f"invoice {job.invoice_id} has unknown flow {flow_name!r}")
         registry = registries.get(flow_name, {})

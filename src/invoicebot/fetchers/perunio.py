@@ -20,7 +20,7 @@ import os
 import re
 import stat
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Final
 
@@ -65,9 +65,17 @@ _KIND_ORDER: tuple[FileKind, ...] = ("pdf", "xml", "cdr")
 class PerunioFetcher:
     """The ``perunio`` fetcher: one port call per fetch (R-S5)."""
 
-    def __init__(self, port: SunatPort, kinds: frozenset[str], max_bytes: MediaMaxBytes) -> None:
+    def __init__(
+        self,
+        port: SunatPort,
+        kinds: frozenset[str],
+        max_bytes: MediaMaxBytes,
+        kinds_now: Callable[[], Awaitable[frozenset[str]]] | None = None,
+    ) -> None:
+        """Ask for ``kinds``, or for what ``kinds_now`` answers at each fetch, so a saved choice counts."""
         self._port = port
         self._kinds = kinds
+        self._kinds_now = kinds_now
         self._max_bytes = max_bytes
 
     async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
@@ -84,8 +92,9 @@ class PerunioFetcher:
             return _failure(FetchReason.NOT_FOUND)
         kept_dir = paid_dir(out_dir.parent, key)
         where = _where(out_dir)
-        files = list(await asyncio.to_thread(load_paid, kept_dir, self._kinds, where))
-        missing = self._kinds - {file.kind for file in files}
+        kinds = self._kinds if self._kinds_now is None else await self._kinds_now()
+        files = list(await asyncio.to_thread(load_paid, kept_dir, kinds, where))
+        missing = kinds - {file.kind for file in files}
         if missing:
             try:
                 fetched = await self._port.fetch_document(key, frozenset(missing))

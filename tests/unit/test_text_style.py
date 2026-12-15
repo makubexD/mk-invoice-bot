@@ -179,6 +179,7 @@ _RUN_TIME_IDS = frozenset(
         "modules.admin.messages: ctx.texts[label_id]",
         "modules.admin.module_fields: ctx.texts[field.label]",
         "modules.admin.module_screens: ctx.texts[label]",
+        "modules.admin.capture_screen: ctx.texts[_CHOICE_TEXTS[wanted]]",
         "modules.admin.notices: ctx.texts[ROUTE_LABELS[route]]",
         "modules.admin.notices: ctx.texts[notice.label]",
         "modules.admin.settings_screens: ctx.texts[label]",
@@ -207,6 +208,7 @@ _DATA_TITLES = frozenset(
         "modules.admin.join: "
         "(one.name or one.contact or ctx.texts[join_requests.NO_CONTACT])[:TITLE_MAX_CHARS]",
         "kernel.module_control: label",
+        "modules.admin.capture_screen: flow.label[:BUTTONS_LABEL_MAX_CHARS]",
         "kernel.screens: title",
         "kernel.summary: item.title",
         "modules.admin.handler: AREA_TITLES[area]",

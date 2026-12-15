@@ -201,7 +201,7 @@ MESSAGES: dict[str, str] = {
     "BR-F28_none": "🔄 Vuelvo a usar Perunio; la próxima búsqueda lo prueba.",
     "BR-F29": "• Portal {portal}: pedía un captcha y no recibí la respuesta a tiempo",
     "BR-F07": (
-        "❗ No pude obtener el XML/PDF de {serie}-{numero}. Intenté:\n"
+        "❗ No pude obtener {manual_docs_desc} de {serie}-{numero}. Intenté:\n"
         "{fetcher_lines}\n"
         "Puedes enviarme {manual_docs_desc} aquí y lo completo. {gap_line}"
     ),

@@ -106,6 +106,7 @@ from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
 from invoicebot.google_scopes import erp_google_scopes
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.capture_docs import CaptureFlow, capture_flows, effective_flow
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import fit_buttons
 from invoicebot.kernel.daily import repeat
@@ -181,7 +182,7 @@ from invoicebot.pipeline.extract import (
     run_extract_helper,
 )
 from invoicebot.pipeline.failed import notify_dead
-from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, Schedule, make_fetch_handler
+from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, FetchOptions, Schedule, make_fetch_handler
 from invoicebot.pipeline.fetch_key import KeyFetchSetup, KeyRetry, make_fetch_key_handler
 from invoicebot.pipeline.fetch_progress import make_fetch_progress_handler
 from invoicebot.pipeline.folder_status import make_folder_status_handler
@@ -677,10 +678,11 @@ def _job_handlers(started: _Started) -> dict[str, Handler]:
                     started.steps.prefixes,
                     PoolLearnedPortals(started.steps.pool),
                     started.sunat_port,
+                    started.steps.pool,
                 ),
             ),
             started.steps.settings.data_dir,
-            schedules=_fetch_schedules(started.steps.directory),
+            FetchOptions(schedules=_fetch_schedules(started.steps.directory), flow_resolver=effective_flow),
         ),
         FETCH_PROGRESS_STEP: make_fetch_progress_handler(started.steps.pool),
         BOUNCE_CHECK_STEP: make_bounce_check_handler(
@@ -805,6 +807,10 @@ class _AppModuleControl:
     def sunat_facts(self) -> SunatFacts:
         """What ``config.yaml`` and the secrets said at this start."""
         return self.server_sunat
+
+    def capture_flows(self) -> Sequence[CaptureFlow]:
+        """The flows that fetch documents, with what each one requires and its sinks expect (Q48)."""
+        return capture_flows(self.cfg)
 
     async def perunio_credits(self, conn: AsyncConnection[Any]) -> int | None:
         """The credits the last Perunio download left (R-S7)."""
@@ -1170,7 +1176,9 @@ def _media_handlers(
     """Return the media handlers, built once over one shared source map (R-1.4, D165)."""
     return {
         DOWNLOAD_STEP: make_download_handler(pool, sources, settings.data_dir, cfg.limits.media),
-        ATTACH_STEP: make_attach_handler(pool, cfg, sources, settings.data_dir, cfg.limits.media),
+        ATTACH_STEP: make_attach_handler(
+            pool, cfg, sources, settings.data_dir, cfg.limits.media, effective_flow
+        ),
     }
 
 
@@ -1214,7 +1222,14 @@ def _probe_deps(pool: Pool, cfg: Config, settings: Settings, prefixes: HelperPre
         helper_command=browser_command(prefixes, DEFAULT_PROBE_COMMAND),
     )
     pdf_reader = _extract_pdf_reader(cfg, settings.parsing_rules_path, prefixes.image)
-    return ProbeDeps(pool=pool, cfg=cfg, prober=prober, pdf_reader=pdf_reader, data_dir=settings.data_dir)
+    return ProbeDeps(
+        pool=pool,
+        cfg=cfg,
+        prober=prober,
+        pdf_reader=pdf_reader,
+        data_dir=settings.data_dir,
+        flow_resolver=effective_flow,
+    )
 
 
 def _extract_pdf_reader(cfg: Config, rules_path: Path, helper_prefix: Sequence[str]) -> PdfReader:
@@ -2018,6 +2033,7 @@ class _FetcherDeps:
     prefixes: HelperPrefixes
     learned: LearnedPortals
     port: SunatPort
+    pool: Pool
 
 
 def _sol_fetcher(
@@ -2089,10 +2105,19 @@ def _fetcher_builders(
         QR_URL_FETCHER: lambda _name, _flow: qr_url,
         EMAIL_INBOX_FETCHER: lambda name, flow: _email_inbox_fetcher(name, flow, settings, cfg, inbox),
         SUNAT_SOL: lambda _name, _flow: shared.sol,
-        PERUNIO_FETCHER: lambda _name, flow: PerunioFetcher(
-            shared.port, _kinds(flow), cfg.limits.media.max_bytes
+        PERUNIO_FETCHER: lambda name, flow: PerunioFetcher(
+            shared.port,
+            _kinds(flow),
+            cfg.limits.media.max_bytes,
+            kinds_now=partial(_kinds_now, shared.pool, name, flow),
         ),
     }
+
+
+async def _kinds_now(pool: Pool, name: str, flow: Flow) -> frozenset[str]:
+    """Return the kinds the perunio fetcher asks for now: the owner's saved choice over the file (Q48)."""
+    async with pool.connection() as conn:
+        return _kinds(await effective_flow(conn, name, flow))
 
 
 def _kinds(flow: Flow) -> frozenset[str]:

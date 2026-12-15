@@ -897,7 +897,9 @@ def test_perunio_is_in_a_flows_registry_only_when_the_flow_lists_it(
         _sol_directory("todo"),
         cast(httpx.AsyncClient, object()),
         _InboxDeps(cast(httpx.AsyncClient, object()), cast(httpx.AsyncClient, object()), {}),
-        _FetcherDeps(None, HelperPrefixes((), ()), cast(Any, object()), FakeSunat({}, {})),
+        _FetcherDeps(
+            None, HelperPrefixes((), ()), cast(Any, object()), FakeSunat({}, {}), cast(Any, object())
+        ),
     )
 
     assert isinstance(registries[name].get("perunio"), PerunioFetcher) is listed

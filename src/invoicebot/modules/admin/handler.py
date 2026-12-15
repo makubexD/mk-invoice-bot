@@ -35,6 +35,7 @@ from invoicebot.kernel.registry import (
     command_word,
 )
 from invoicebot.modules.admin import (
+    capture_screen,
     google_screen,
     history,
     invite_number,
@@ -156,6 +157,10 @@ _COVERED_LIST = _PeopleList(COVERED_STEP, "AD-019", COVERED_PREFIX, COVERED_MORE
 _HOLDER_LIST = _PeopleList(HOLDER_STEP, "AD-020", HOLDER_PREFIX, HOLDER_MORE_BUTTON)
 
 
+#: The screen sets that read the running app, by the prefix of their buttons.
+_NEEDS_CONTROL = ((capture_screen.PREFIX, capture_screen.press), (sunat_screen.PREFIX, sunat_screen.press))
+
+
 def _section(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl | None) -> _Picked | None:
     """The screen set with its own buttons that the pressed one belongs to, if any."""
     button = msg.button_id or ""
@@ -163,8 +168,10 @@ def _section(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl | N
         return messages.press
     if button.startswith(module_screens.PREFIX):
         return partial(module_screens.press, msg=msg, control=control)
-    if control is not None and button.startswith(sunat_screen.PREFIX):
-        return partial(sunat_screen.press, control=control)
+    if control is not None:
+        for prefix, press in _NEEDS_CONTROL:
+            if button.startswith(prefix):
+                return partial(press, control=control)
     if button.startswith(google_screen.PREFIX):
         return partial(google_screen.press, control=control)
     if button.startswith(notices.PREFIX) and notices.available(ctx):

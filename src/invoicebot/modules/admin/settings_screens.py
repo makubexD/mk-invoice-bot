@@ -63,6 +63,8 @@ CARD = f"{PREFIX}card_"
 _TO_MENU = "ad_back"
 #: The "Google" row of Ajustes; its screen is ``google_screen`` (R-K44).
 GOOGLE_HOME = "ad_g_home"
+#: The "Captura" row of Ajustes; its screen is ``capture_screen`` (Q48).
+CAPTURE_HOME = "ad_c_home"
 
 #: A screen that asks for nothing: a command word is the command.
 VIEW_STEP = "set_view"
@@ -273,6 +275,7 @@ async def home(ctx: ModuleContext, *, later: bool = False) -> None:
         if group in present
     ]
     rows.append(Button(id=GOOGLE_HOME, title=ctx.texts["AD-813"]))
+    rows.append(Button(id=CAPTURE_HOME, title=ctx.texts[texts.CAPTURE]))
     log = history.button(ctx)
     rows += [log] if log else []
     leave = back(ctx, HOME if later else _TO_MENU)

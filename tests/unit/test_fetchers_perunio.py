@@ -127,6 +127,20 @@ async def test_fetch_pdf_and_xml_writes_two_files(out_dir: Path) -> None:
     assert _names(out_dir) == [f"{KEY}.pdf", f"{KEY}.xml"]
 
 
+async def test_fetch_asks_for_the_kinds_the_source_gives_at_each_fetch(out_dir: Path) -> None:
+    """Q48: a saved choice applies at once: the kinds are read at the fetch, not at construction."""
+    wanted = frozenset({"pdf"})
+
+    async def now() -> frozenset[str]:
+        return wanted
+
+    fetcher = PerunioFetcher(_fake(), frozenset({"pdf", "xml"}), MAX_BYTES, kinds_now=now)
+
+    first = await fetcher.fetch(_invoice(), out_dir)
+
+    assert [file.kind for file in first.files] == ["pdf"]
+
+
 async def test_fetch_cdr_is_not_written(out_dir: Path) -> None:
     """R-S5: the CDR is not an invoice file, so only the pdf is written and returned."""
     fake = FakeSunat({}, {KEY: {"pdf": PDF, "cdr": b"<ApplicationResponse/>"}})
