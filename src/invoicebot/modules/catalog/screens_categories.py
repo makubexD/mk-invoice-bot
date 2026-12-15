@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from typing import Any, Final
 
@@ -10,6 +11,7 @@ from psycopg.errors import UniqueViolation
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, texts_es
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
+from invoicebot.modules.catalog.format import row_title
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.view import back, button, clip, show
 
@@ -188,7 +190,8 @@ async def _typed_new_name(ctx: CatalogContext, _msg: InboundMessage, text: str) 
 async def _name_taken(ctx: CatalogContext, name: str, group: str) -> None:
     """Say the group already has the name; the focus stays, so another can be typed or chosen."""
     hidden = await parties.hidden_categories(ctx.conn)
-    taken_by_hidden = any((c.name, c.group_name) == (name, group) for c in hidden)
+    wanted = (name.casefold(), group)
+    taken_by_hidden = any((c.name.casefold(), c.group_name) == wanted for c in hidden)
     note = f" {ctx.texts[texts_es.PIECES['name_hidden']]}" if taken_by_hidden else ""
     rows = [back(ctx, ids.button_id(_SCREEN))]
     await _show(ctx, "CA-193", rows, name=clip(name), group=clip(group), note=note)
@@ -217,8 +220,13 @@ async def _ask_which(ctx: CatalogContext, draft: dict[str, Any], *, page: int) -
     await ctx.set_focus("cat_pick", focus_state(_SCREEN, page=page, draft=draft))
     shown = available[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]
     # The token refuses an earlier picker's row; the action says which list a row is of.
+    repeated = Counter(category.name.casefold() for category in available)
     rows = [
-        button(choice_id("catpick", f"{draft['action']}{category.id}", draft), category.name)
+        _pick_row(
+            choice_id("catpick", f"{draft['action']}{category.id}", draft),
+            category,
+            repeated[category.name.casefold()] > 1,
+        )
         for category in shown
     ]
     if len(available) > _CATEGORY_ROWS:
@@ -226,6 +234,15 @@ async def _ask_which(ctx: CatalogContext, draft: dict[str, Any], *, page: int) -
         rows.append(button(choice_id("catpick", f"page{page + 1}", draft), ctx.texts[texts_es.MORE]))
     rows.append(back(ctx, ids.button_id(_SCREEN)))
     await _show(ctx, "CA-194", rows)
+
+
+def _pick_row(button_id: str, category: parties.Category, twin: bool) -> Button:
+    """Return a picker row, naming the group when another category has the same name."""
+    if not twin:
+        return button(button_id, category.name)
+    title = texts_es.FORMATS["detail_separator"].join((category.name, category.group_name))
+    # The description keeps the group in sight when a long name cuts the title.
+    return button(button_id, title).model_copy(update={"description": row_title(category.group_name)})
 
 
 @screen("catpick", "categories")

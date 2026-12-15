@@ -22,6 +22,7 @@ from invoicebot.store.invoices import (
     set_state,
     start_fetch_round,
 )
+from invoicebot.store.resends import release_resends
 
 
 async def retry_documents(conn: AsyncConnection[Any], invoice_id: int, state: str) -> bool:
@@ -69,11 +70,16 @@ async def resume_delivery(conn: AsyncConnection[Any], invoice_id: int) -> None:
 
 
 async def resume_waiting(conn: AsyncConnection[Any], provider: str, account: str) -> int:
-    """Move the account's invoices parked for sign-in to ``DELIVERING`` with a deliver job each (BR-D01).
+    """Queue the account's work that waited for sign-in: parked deliveries and resends (BR-D01).
 
-    Return how many. The caller owns the transaction, so no invoice is left ``DELIVERING`` without its job.
+    A parked invoice moves to ``DELIVERING`` with a deliver job; a filed invoice's waiting resend
+    is queued again. Return how many. The caller owns the transaction, so no invoice is left
+    without its job.
     """
     invoice_ids = await resume_pending_auth(conn, provider, account)
     for invoice_id in invoice_ids:
         await enqueue(conn, invoice_id, DELIVER_STEP)
-    return len(invoice_ids)
+    resends = await release_resends(conn, provider, account)
+    for invoice_id, step in resends:
+        await enqueue(conn, invoice_id, step)
+    return len(invoice_ids) + len(resends)

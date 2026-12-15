@@ -23,7 +23,8 @@ a ``review`` batch, BR-D19 and the attachments as documents, nothing sent (D194)
 an invoice that was already delivered, rebuild its delivery with the saved folder and
 sequence (D88) and leave its state and batch alone. ``resend_laptop`` writes a new laptop
 job, guarded by a ``resending`` marker so a crash never writes a second one; ``resend_eml``
-rewrites the draft and answers BR-D07 (R-7.8, R-7.14, D109).
+rewrites the draft and answers BR-D07 (R-7.8, R-7.14, D109). A resend that needs a sign-in
+is held and queued again after it (BR-D01).
 """
 
 from __future__ import annotations
@@ -93,6 +94,7 @@ from invoicebot.pipeline.pending_auth import (
     GOOGLE,
     MICROSOFT,
     park_for_auth,
+    park_resend,
 )
 from invoicebot.pipeline.pending_auth import (
     RULE_AUTH as RULE_AUTH,
@@ -149,7 +151,7 @@ from invoicebot.sinks.folders import comercio_for
 from invoicebot.sinks.mailer import Completion, MailMode, build_mail
 from invoicebot.sinks.onedrive import GraphError
 from invoicebot.sinks.onedrive_folder import file_folder
-from invoicebot.states import BATCHED, CONFIRMING, DELIVERING, DONE, MANUAL_REQUIRED, StateMoved
+from invoicebot.states import BATCHED, CONFIRMING, DELIVERING, DONE, MANUAL_REQUIRED
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
 from invoicebot.store.flow_b import (
@@ -406,14 +408,12 @@ def _resend_handler(
             return
         prepared = await _prepare_values(context, invoice)
         try:
-            delivery = await _handled(
-                context, invoice, _resend(context, invoice, sinks, prepared, run), sinks.excel.kind
-            )
-        except StateMoved:
-            # D95: a resend runs on a DONE or BATCHED invoice, so a sign-in failure's park
-            # (guarded on DELIVERING) is refused and rolled back; the invoice keeps its state.
+            delivery = await _resend(context, invoice, sinks, prepared, run)
+        except AuthRequired as required:
+            await _resend_needs_auth(context, invoice, required.account)
             return
-        if delivery is None:
+        except TemplateInvalid:
+            await _resend_template_gap(context, invoice, sinks.excel.kind)
             return
         logger.info(
             "step done",
@@ -599,7 +599,7 @@ async def _handled[T](
 
     A sign-in failure leaves the invoice ``PENDING_AUTH`` with BR-D01 and a bad Excel
     template leaves it ``MANUAL_REQUIRED`` with BR-D02. Those handlers act only on a
-    ``DELIVERING`` invoice, so a resend merely stops (R-7.9, R-7.10).
+    ``DELIVERING`` invoice; a resend has its own (R-7.9, R-7.10).
     """
     try:
         return await work
@@ -1220,6 +1220,39 @@ async def _pending_auth(context: DeliverContext, invoice: _Invoice, account: str
         )
 
 
+async def _resend_needs_auth(context: DeliverContext, invoice: _Invoice, account: str) -> None:
+    """Alert sender and admins and keep the resend for after the sign-in (BR-D01).
+
+    The invoice is filed, so it is not parked: its state stays (D95).
+    """
+    async with context.pool.connection() as conn, conn.transaction():
+        await park_resend(
+            conn,
+            invoice.head,
+            invoice.job.invoice_id,
+            invoice.job.step,
+            account,
+            context.cfg.profiles,
+        )
+
+
+async def _resend_template_gap(context: DeliverContext, invoice: _Invoice, sink_name: str) -> None:
+    """Raise the template gap for a resend, whose filed invoice keeps its state (BR-D02, R-11.2)."""
+    async with context.pool.connection() as conn, conn.transaction():
+        await _raise_template_gap(context, conn, invoice, sink_name)
+
+
+async def _raise_template_gap(
+    context: DeliverContext, conn: AsyncConnection[Any], invoice: _Invoice, sink_name: str
+) -> None:
+    """Raise the TEMPLATE_INVALID gap in the caller's transaction (R-11.2)."""
+    await raise_gap(
+        conn,
+        GapContext(profiles=context.cfg.profiles, gaps_cfg=context.cfg.gaps),
+        _template_sighting(invoice, sink_name),
+    )
+
+
 async def _template_invalid(context: DeliverContext, invoice: _Invoice, sink_name: str) -> None:
     """Move the invoice to ``MANUAL_REQUIRED`` with BR-D02 and raise the template gap (R-7.10, R-11.2)."""
     async with context.pool.connection() as conn, conn.transaction():
@@ -1232,11 +1265,7 @@ async def _template_invalid(context: DeliverContext, invoice: _Invoice, sink_nam
             invoice.job.invoice_id,
             _Reply(RULE_TEMPLATE_INVALID, MESSAGES[RULE_TEMPLATE_INVALID], []),
         )
-        await raise_gap(
-            conn,
-            GapContext(profiles=context.cfg.profiles, gaps_cfg=context.cfg.gaps),
-            _template_sighting(invoice, sink_name),
-        )
+        await _raise_template_gap(context, conn, invoice, sink_name)
 
 
 def _template_sighting(invoice: _Invoice, sink_name: str) -> GapSighting:

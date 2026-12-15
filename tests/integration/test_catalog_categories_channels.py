@@ -434,3 +434,45 @@ async def test_the_category_picker_pages_and_refuses_an_earlier_more(
     assert paged.rule_id == "CA-194"
     assert paged.buttons != second.buttons
     assert [b.title for b in first.buttons][-2] == "Más"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("name", ["bebidas", "BEBIDAS"])
+async def test_a_name_differing_only_in_case_is_taken(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int], name: str
+) -> None:
+    """R-C11: "unique within the group" ignores case, when adding and when renaming."""
+    added = await _new_category(chat, seeded[FOOD], name)
+    await _pick(chat, "rename", seeded["Panetones y dulces"])
+    renamed = await chat.send(name)
+
+    assert _rules(added) == ["CA-193"]
+    assert _rules(renamed) == ["CA-193"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_renaming_only_the_case_of_a_name_is_allowed(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11: a category is not taken by its own name."""
+    await _pick(chat, "rename", seeded["Bebidas"])
+
+    await chat.send("BEBIDAS")
+
+    assert await _category_id(db_pool, "BEBIDAS") == seeded["Bebidas"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_picker_names_the_group_of_two_equal_names(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11: only the rows whose name is in two groups say the group."""
+    async with db_pool.connection() as conn:
+        await parties.add_category(conn, seeded[PACKING], "Bebidas", actor=OWNER, now=NOW)
+
+    [which] = await chat.press("cat_catact_rename")
+
+    titles = [b.title for b in which.buttons]
+    assert any(t.startswith("Bebidas · ") for t in titles)
+    assert "Bebidas" not in titles
+    assert "Panetones y dulces" in titles

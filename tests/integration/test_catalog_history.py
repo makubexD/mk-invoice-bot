@@ -288,3 +288,35 @@ async def test_the_snapshot_knows_only_its_kinds(db_pool: Pool) -> None:
     assert as_supplier[0]["short_name"] == "Distribuidora Este"
     assert as_vendor == (None,)
     assert as_doubt == (None,)
+
+
+async def test_a_vendor_version_cannot_overwrite_the_supplier_it_became(db_pool: Pool) -> None:
+    """R-C27, R-C8: restoring a Gastos version after "Hacer proveedor" keeps the categories."""
+    async with db_pool.connection() as conn:
+        group = (await parties.groups(conn))[0]
+        category = (await parties.add_category(conn, group.id, "Bebidas", actor=ACTOR, now=T1)).id
+        new = parties.NewVendor(short_name="Gasto Ejemplo", ruc="20000000001")
+        vendor = (await parties.add_vendor(conn, new, actor=ACTOR, now=T1)).id
+        [born] = await history.latest(conn, "vendor", vendor)
+        await parties.make_supplier(conn, vendor, [category], actor=ACTOR, now=T2)
+
+        with pytest.raises(LookupError):
+            await restore.restore_version(conn, born, actor=ACTOR, now=T3, with_bank=True)
+
+        assert [c.id for c in await parties.party_categories(conn, vendor)] == [category]
+
+
+async def test_restoring_or_moving_a_category_cannot_repeat_a_name(db_pool: Pool) -> None:
+    """R-C11: neither a restore nor a move gives a group one name twice, in any case."""
+    async with db_pool.connection() as conn:
+        first, second = (await parties.groups(conn))[:2]
+        old = (await parties.add_category(conn, first.id, "Bebidas", actor=ACTOR, now=T1)).id
+        [born] = await history.latest(conn, "category", old)
+        await parties.rename_category(conn, old, "Jugos", actor=ACTOR, now=T2)
+        await parties.add_category(conn, first.id, "BEBIDAS", actor=ACTOR, now=T2)
+        other = (await parties.add_category(conn, second.id, "bebidas", actor=ACTOR, now=T2)).id
+
+        with pytest.raises(UniqueViolation):
+            await restore.restore_version(conn, born, actor=ACTOR, now=T3, with_bank=True)
+        with pytest.raises(UniqueViolation):
+            await parties.move_category(conn, other, first.id, actor=ACTOR, now=T3)

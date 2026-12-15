@@ -1504,9 +1504,48 @@ async def test_press_approve_approves_a_worked_entry_and_puts_its_yaml_on_the_is
 
     assert state == learned_portals.APPROVED
     assert [row["op"] for row in rows] == ["comment", "probe_report"]
-    assert rows[1]["issue_url"] == ISSUE_URL
     assert rows[1]["url"] == GOOD_URL
     assert rows[1]["report"] == report
+
+
+async def test_press_approve_posts_the_report_held_until_then(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: [Aprobar] posts a finished probe's report, even before the issue exists."""
+    report = ProbeReport(outcome=ProbeOutcome.NOT_FOUND).model_dump(mode="json")
+    async with db_pool.connection() as conn:
+        assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
+        await _insert_gap(conn)
+        await portal_probes.start(conn, ISSUER_RUC, 1, None)
+        await portal_probes.finish(conn, ISSUER_RUC, 1, ProbeOutcome.NOT_FOUND.value, report)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup(github_repo=GITHUB_REPO))
+        rows = await _github_rows(conn)
+
+    assert [row["op"] for row in rows] == ["probe_report"]
+    assert rows[0]["url"] == GOOD_URL
+    assert rows[0]["report"] == report
+
+
+@pytest.mark.parametrize(
+    ("gap", "repo"),
+    [(False, GITHUB_REPO), (True, None)],
+    ids=["no gap yet", "github off"],
+)
+async def test_press_approve_leaves_the_report_waiting(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], gap: bool, repo: str | None
+) -> None:
+    """D193: with no gap or with GitHub off, [Aprobar] queues no report; it stays with the probe."""
+    report = ProbeReport(outcome=ProbeOutcome.NOT_FOUND).model_dump(mode="json")
+    async with db_pool.connection() as conn:
+        assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
+        if gap:
+            await _insert_gap(conn)
+        await portal_probes.start(conn, ISSUER_RUC, 1, None)
+        await portal_probes.finish(conn, ISSUER_RUC, 1, ProbeOutcome.NOT_FOUND.value, report)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup(github_repo=repo))
+        rows = await _github_rows(conn)
+
+    assert rows == []
 
 
 async def test_press_approve_leaves_a_row_at_an_older_version(

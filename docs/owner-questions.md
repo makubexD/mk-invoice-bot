@@ -6,30 +6,31 @@ Answer with the number and the letter, for example "1C, 2 yes".
 
 ## Summary
 
-| #     | Area            | Decide                                           | Recommended                |
-| ----- | --------------- | ------------------------------------------------ | -------------------------- |
-| **A** |                 | **Blocking: a build waits for you**              |                            |
-| 1     | People          | Add Telegram to a WhatsApp person, contact cards | Approve the mock-ups       |
-| 2     | Gastos          | "A document is missing" screens                  | Build as drawn             |
-| 3     | Embarques       | "Resultado" button on the card                   | Once sailed                |
-| 4     | Recibos         | Answer to a plain "hola"                         | Once a day                 |
-| **B** |                 | **A fix or a spec correction waits for you**     |                            |
-| 5     | Captura         | Reply when a file cannot be downloaded           | New short text             |
-| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open       | Decided: A                 |
-| 7     | Captura         | Old-date warning with the official PDF           | Decided: A                 |
-| 8     | Captura         | Who approves a portal link                       | Decided: A                 |
-| 9     | Captura         | Promised in the spec, not in the bot             | a built; drop three        |
-| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub     | See entry                  |
-| 11    | Ventas          | Prices in a new version of a lapsed quotation    | Old prices, you check      |
-| 12    | Ventas, Compras | Names and sentences in mails and notices         | Decided: yes               |
-| 13    | Embarques       | Who gets the reminders; DNI in the history       | Decided: all, remove       |
-| 14    | Gastos          | Say why a RUC was refused                        | Decided: yes               |
-| 15    | Catálogo        | Five small card and category fixes               | Do them                    |
-| 16    | Catálogo        | Allowed senders for the mail load                | Leave unbuilt              |
-| 19    | All modules     | Alert when a job fails after the reply was sent  | Add the alert              |
-| **C** |                 | **Later or on hold**                             |                            |
-| 17    | Impuestos       | Tax trail, five points                           | As in the mock-ups         |
-| 18    | Repo            | Make it private and rename it (O1 to O4)         | Wait for Meta verification |
+| #     | Area            | Decide                                            | Recommended                |
+| ----- | --------------- | ------------------------------------------------- | -------------------------- |
+| **A** |                 | **Blocking: a build waits for you**               |                            |
+| 1     | People          | Add Telegram to a WhatsApp person, contact cards  | Approve the mock-ups       |
+| 2     | Gastos          | "A document is missing" screens                   | Build as drawn             |
+| 3     | Embarques       | "Resultado" button on the card                    | Once sailed                |
+| 4     | Recibos         | Answer to a plain "hola"                          | Once a day                 |
+| **B** |                 | **A fix or a spec correction waits for you**      |                            |
+| 5     | Captura         | Reply when a file cannot be downloaded            | New short text             |
+| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                 |
+| 7     | Captura         | Old-date warning with the official PDF            | Decided: A                 |
+| 8     | Captura         | Who approves a portal link                        | Decided: A                 |
+| 9     | Captura         | Promised in the spec, not in the bot              | a built; drop three        |
+| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub      | See entry                  |
+| 11    | Ventas          | Prices in a new version of a lapsed quotation     | Old prices, you check      |
+| 12    | Ventas, Compras | Names and sentences in mails and notices          | Decided: yes               |
+| 13    | Embarques       | Who gets the reminders; DNI in the history        | Decided: all, remove       |
+| 14    | Gastos          | Say why a RUC was refused                         | Decided: yes               |
+| 15    | Catálogo        | Five small card and category fixes                | Decided: yes               |
+| 16    | Catálogo        | Allowed senders for the mail load                 | Leave unbuilt              |
+| 19    | All modules     | Alert when a job fails after the reply was sent   | Add the alert              |
+| **C** |                 | **Later or on hold**                              |                            |
+| 17    | Impuestos       | Tax trail, five points                            | As in the mock-ups         |
+| 18    | Repo            | Make it private and rename it (O1 to O4)          | Wait for Meta verification |
+| 20    | Captura         | Sender text when a resend meets a broken template | New short text             |
 
 ## A. Blocking: a build waits for you
 
@@ -241,6 +242,8 @@ Bot:  SUNAT no tiene el RUC 20XXXXXXXXX. Revísalo y envíamelo de nuevo.
 
 ### 15. Catálogo: five small fixes
 
+- **Decided (coordinator, 2026-12-14, the owner may overrule):** all five as recommended. Built (E-D698).
+
 | Question                                                | Options                    | Recommended and why        | Row   |
 | ------------------------------------------------------- | -------------------------- | -------------------------- | ----- |
 | a. A RUC saved by Gastos cannot become a supplier       | add a button / leave       | Add: today there is no way | R-C6  |
@@ -318,3 +321,17 @@ before the switch.
 
 - **Blocks:** the last step of E9 (the switch).
 - **Source:** [plan-erp-closing.md](plan-erp-closing.md), "Owner items".
+
+### 20. Captura: a resend that meets a broken Excel template
+
+You press a resend button and the Excel template of the flow is wrong. The bot raises the template gap, but tells
+you nothing: the existing text promises an automatic retry, and a resend is not retried.
+
+> Borrador: No pude reenviar {serie}-{numero}: la plantilla de Excel está mal configurada. Vuelve a intentar cuando
+> la corrijan.
+
+| Options                            | Recommended and why               |
+| ---------------------------------- | --------------------------------- |
+| A. New short text / B. Stay silent | A: a pressed button should answer |
+
+- **Source:** spec-gaps row BR-D02 (resend).

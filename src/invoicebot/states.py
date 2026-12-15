@@ -52,6 +52,8 @@ ALL_STATES: Final[frozenset[str]] = frozenset(
 TERMINAL: Final[frozenset[str]] = frozenset({DONE, CANCELLED, FAILED})
 #: Terminal states a dead job leaves as they are: the invoice is filed or voided (BR-S03, D190).
 SETTLED: Final[frozenset[str]] = frozenset({DONE, CANCELLED})
+#: States a dead job leaves as they are: a BATCHED invoice is filed too, though its mail waits (BR-S03).
+FILED_OR_VOIDED: Final[frozenset[str]] = SETTLED | {BATCHED}
 
 #: The states where the bot waits for the user's next message (D94).
 WAITING_FOR_USER: Final[frozenset[str]] = frozenset({CONFIRMING, EXTRACT_FAILED, CONFIRM_INVALID})

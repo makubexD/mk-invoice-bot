@@ -23,11 +23,11 @@ from psycopg import AsyncConnection
 from invoicebot.config.models import Gaps, Profile
 from invoicebot.gaps.kinds import GAP_KINDS, fingerprint
 from invoicebot.github.issue_text import IssueFields
-from invoicebot.net.taught_url import without_session
 from invoicebot.pipeline.outgoing import queue_admin_alert
+from invoicebot.pipeline.probe_report import add_probe_report
 from invoicebot.queue import outbox
 from invoicebot.rules.messages_es import GAP_DIGEST_LINE, KIND_DESC, MESSAGES
-from invoicebot.store import padron, portal_probes, taught_links
+from invoicebot.store import padron, portal_probes
 from invoicebot.store.db import Pool
 from invoicebot.store.gaps import (
     GapRow,
@@ -292,20 +292,8 @@ async def _queue_issue(
     if held:
         await outbox.hold(conn, issue_id, PORTAL_ISSUE_HOLD)
     if probe is not None and probe.report is not None:
-        # Only the link the probe opened, still approved at its version, goes in the issue (R-11.4).
-        url = await taught_links.approved_url(conn, probe.ruc_emisor, probe.link_version)
-        if url is not None:
-            await outbox.add(
-                conn,
-                "github",
-                repo,
-                {
-                    "op": "probe_report",
-                    "fingerprint": gap_fingerprint,
-                    "url": without_session(url),
-                    "report": probe.report,
-                },
-            )
+        # Only an approved link's report goes in the issue (R-11.4).
+        await add_probe_report(conn, repo, probe.ruc_emisor, probe.link_version, probe.report)
 
 
 async def _padron_name(conn: AsyncConnection[Any], ruc_emisor: int | None) -> str | None:
