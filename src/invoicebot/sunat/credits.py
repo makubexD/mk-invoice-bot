@@ -155,7 +155,7 @@ class RecordingPort:
     async def _record_success(self, remaining: int | None, fetched_at: datetime) -> None:
         """Record the credits and lift the skip flag, in start order (R-S7, R-S13).
 
-        Never loses a download that is already paid for: any ``Exception`` is logged by type only,
+        Never loses a download that is already paid for: any ``Exception`` is logged by type and place only,
         since raising would retry the job and spend another credit for the same document. Only the
         cancellation passes.
         """
