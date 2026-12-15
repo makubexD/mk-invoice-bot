@@ -157,6 +157,7 @@ def test_compare_one_very_long_row_of_weights_is_read_at_once() -> None:
         ("12.5", "12.5"),
         ("1.5", "1.5"),
         ("0.500", "0.500"),
+        ("2.500", "2500"),
     ],
 )
 def test_number_reads_spanish_and_english_thousands(printed: str, value: str) -> None:
