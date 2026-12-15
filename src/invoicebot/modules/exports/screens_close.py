@@ -24,10 +24,18 @@ _VESSEL_MAX = 60
 _SAILING_LINES = 3
 
 
+async def _sailed(ctx: ModuleContext, operation: records.Operation) -> bool:
+    """Whether the vessel has sailed: a seal changes at the port, so it cannot change after that."""
+    return (await documents.get(ctx.conn, operation.id)).sailed_on is not None
+
+
 @screen("seal")
 async def _seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Cambió precinto": which one."""
     if (operation := await workable(ctx, arg)) is None:
+        return
+    if await _sailed(ctx, operation):
+        await card(ctx, seams, operation.id)
         return
     noted = await records.get_unit(ctx.conn, operation.id)
     rows = tuple(
@@ -43,9 +51,12 @@ async def _seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 
 
 @screen("sealof")
-async def _seal_of(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _seal_of(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     operation_arg, _, column = arg.partition("_")
     if column not in SEALS or (operation := await workable(ctx, operation_arg)) is None:
+        return
+    if await _sailed(ctx, operation):
+        await card(ctx, seams, operation.id)
         return
     if await waits(ctx, operation, GUIDE):
         return
@@ -64,6 +75,10 @@ async def _new_seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text
         return
     if await waits(ctx, operation, GUIDE):
         await ctx.close_focus()
+        return
+    if await _sailed(ctx, operation):
+        await ctx.close_focus()
+        await card(ctx, seams, operation.id)
         return
     noted = await records.get_unit(ctx.conn, operation.id)
     new = str(unit.read(column, text.strip()) or "")
@@ -86,7 +101,7 @@ async def _sail(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     """ "Zarpó"."""
     if (operation := await workable(ctx, arg)) is None:
         return
-    if (await documents.get(ctx.conn, operation.id)).sailed_on is not None:
+    if await _sailed(ctx, operation):
         await card(ctx, seams, operation.id)
         return
     await ctx.set_focus("sailing", {"operation": operation.id})
@@ -105,10 +120,14 @@ def _sailing(text: str, today: date) -> dict[str, object] | None:
 
 
 @step("sailing")
-async def _sailed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+async def _sailing_taken(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     state = ctx.focus.state if ctx.focus is not None else {}
     if (operation := await workable(ctx, str(state.get("operation", "")))) is None:
         await ctx.close_focus()
+        return
+    if await _sailed(ctx, operation):
+        await ctx.close_focus()
+        await card(ctx, seams, operation.id)
         return
     changes = _sailing("\n".join(msg.text_lines) or text, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
     if changes is None:
