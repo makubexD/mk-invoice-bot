@@ -94,7 +94,7 @@ async def test_new_customer_says_what_it_lacks(chat: CatalogChat, db_pool: Pool)
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_the_emails_screen_lists_them_and_offers_to_add(chat: CatalogChat, db_pool: Pool) -> None:
-    """R-C22, R-C10: "Correos" lists the customer's emails with "Agregar correo" and "Volver"."""
+    """R-C22, R-C10: "Correos" lists the emails with "Agregar correo", "Quitar" and "Volver"."""
     await _add_spanish(chat)
     customer = await _only_customer(db_pool)
     await chat.press(f"cat_cusaddemail_{customer.id}")
@@ -104,7 +104,7 @@ async def test_the_emails_screen_lists_them_and_offers_to_add(chat: CatalogChat,
 
     assert listed.rule_id == "CA-158"
     assert "compras@hosteleria-ejemplo.example" in listed.text
-    assert [b.title for b in listed.buttons] == ["Agregar correo", "Volver"]
+    assert [b.title for b in listed.buttons] == ["Agregar correo", "Quitar", "Volver"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -307,3 +307,23 @@ async def test_a_new_customer_or_one_without_a_tax_number_shows_no_current_line(
 
     assert _rules(adding) == ["CA-153"]
     assert _rules(editing) == ["CA-153"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_quitar_removes_the_picked_email_only(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C10: "Quitar" on "Correos" takes off the picked address and keeps the others."""
+    await _add_spanish(chat)
+    customer = await _only_customer(db_pool)
+    for address in ("compras@example.com", "mal@example.com"):
+        await chat.press(f"cat_cusaddemail_{customer.id}")
+        await chat.send(address)
+    [listed] = await chat.press(f"cat_cusemails_{customer.id}")
+
+    [picker] = await chat.press(f"cat_cusdelpick_{customer.id}")
+    replies = await chat.press(picker.buttons[1].id)
+
+    assert "Quitar" in [b.title for b in listed.buttons]
+    assert picker.rule_id == "CA-576"
+    assert replies[0].rule_id == "CA-577"
+    assert "mal@example.com" in replies[0].text
+    assert (await _only_customer(db_pool)).emails == ("compras@example.com",)

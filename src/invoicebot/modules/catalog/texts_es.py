@@ -143,6 +143,8 @@ EMAILS = "CA-337"
 REPRESENTATIVE = "CA-338"
 HIDE_CUSTOMER = "CA-339"
 ADD_EMAIL = "CA-340"
+MAKE_SUPPLIER = "CA-573"
+NO_ROLE = "CA-574"
 #: The countries offered before "Otro" (R-C10).
 COUNTRIES = ("España", "Estados Unidos")
 #: The currencies a customer is offered, in this order (CA-155).
@@ -594,6 +596,12 @@ CATALOG = Catalog(
         "CA-569": "separado",
         "CA-570": "restaurado",
         "CA-571": "inicial",
+        "CA-572": "Ese RUC ya es {short_name} (gastos).",
+        "CA-573": "Hacer proveedor",
+        "CA-574": "Sin cargo",
+        "CA-575": "Contacto {name} guardado.",
+        "CA-576": "¿Qué correo quito?",
+        "CA-577": "Quité {email}.",
     },
     title=AREA_TITLES["catalogo"],
     kinds={
@@ -639,6 +647,8 @@ CATALOG = Catalog(
         "CA-338": LABEL,
         "CA-339": LABEL,
         "CA-340": LABEL,
+        "CA-573": LABEL,
+        "CA-574": LABEL,
         "CA-341": LABEL,
         "CA-342": LABEL,
         "CA-343": LABEL,
@@ -742,6 +752,7 @@ CATALOG = Catalog(
         "export_unit": ("la unidad de exportación", "caja"),
         "factor": ("cuántas unidades entran", "6"),
         "flag": ("el aviso del proveedor, si hay", "⚠ "),
+        "email": ("el correo", "compras@example.com"),
         "group": ("el grupo", "Productos"),
         "history": ("lo que tiene guardado", "3 precios"),
         "how_many": ("lo que se pregunta contar", "Cuántas botellas"),
