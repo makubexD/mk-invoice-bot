@@ -106,7 +106,7 @@ count the K-007 welcome (a receipt user with another module's commands) as that 
 was answered again; the spec now says K-007 counts. Spec brought up to the code: R-U11 (links removed from vendor and
 reason, #478), R-U13 and R-U14 (any approval press ends the rejection question). Unproved and left: the K-005 variant
 and a reason typed after the focus timeout under E-D504; E-D241, E-D490, E-D492, E-D497 have no test that cites them
-(the behaviour is covered). Not traced: the card's person name and the series and number are not link-stripped.
+(the behaviour is covered). Known and accepted: a K-007 welcome (or a K-005 answer to `/ayuda`) sent before a person was granted `recibos` still counts as that day's help, and `queued_today` counts a row whatever its delivery state or channel; the E-D504 test inserts a K-007 row by hand, not through a real welcome. Not traced: the card's person name and the series and number are not link-stripped.
 
 ## specs/erp/mvp2b (checked 2026-12-15)
 
