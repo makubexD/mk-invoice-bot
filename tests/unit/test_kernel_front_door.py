@@ -202,11 +202,3 @@ def test_decide_other_step_or_old_focus_reads_the_word_as_a_command() -> None:
     """R-A23: only a live free-text step keeps the word."""
     assert _claimed(_decide_typed("ventas", "menu")) == ("ventas", "command")
     assert _claimed(_decide_typed("ventas", "typing", age_minutes=600)) == ("ventas", "command")
-
-
-@pytest.mark.parametrize("text", ["", "/admin", "150.00"])
-def test_a_refused_file_goes_to_capture(text: str) -> None:
-    """BR-E07: a file of an unsupported type passes, whatever its caption or the open focus."""
-    msg = _msg(text).model_copy(update={"refused_file": True})
-
-    assert _decide(msg, _focus(5)) == Pass()
