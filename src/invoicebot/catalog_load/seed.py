@@ -55,16 +55,18 @@ class _Strict(BaseModel):
 
 
 class SeedSupplier(_Strict):
-    """A supplier of the seed; ``key`` ties its products to it."""
+    """A supplier of the seed; ``key`` ties its products to it.
+
+    The catalog has no place for a supplier's trade names or notes, nor a product's pack, so the seed
+    refuses them (an unknown key, named by place) and nobody believes they were kept (E-D691).
+    """
 
     key: Text
     name: Text
     ruc: Annotated[str, StringConstraints(pattern=r"^\d{11}$")] | None = None
     kind: Literal["goods", "service", "expense"]
-    trade_names: tuple[Text, ...] = ()
     emails: tuple[Text, ...] = ()
     category: Text | None = None
-    notes: Text | None = None
 
     @model_validator(mode="after")
     def _emails_are_addresses(self) -> SeedSupplier:
@@ -80,7 +82,6 @@ class SeedProduct(_Strict):
     description: Text
     canonical: Text | None = None
     unit: Literal["unidad", "caja", "paquete", "kg", "l"]
-    pack: Text | None = None
     cost: Decimal | None = Field(default=None, gt=0)
     currency: Literal["PEN", "USD"]
     includes_igv: bool = False

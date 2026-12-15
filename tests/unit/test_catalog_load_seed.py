@@ -76,6 +76,28 @@ def test_bad_seed_is_refused(tmp_path: Path, seed: dict[str, Any], problem: str)
     assert any(problem in error for error in raised.value.errors)
 
 
+@pytest.mark.parametrize(
+    ("seed", "place"),
+    [
+        ({"suppliers": [{**SUPPLIER, "trade_names": ["Demo"]}]}, "suppliers.0.trade_names: extra_forbidden"),
+        ({"suppliers": [{**SUPPLIER, "notes": "algo"}]}, "suppliers.0.notes: extra_forbidden"),
+        (
+            {"suppliers": [SUPPLIER], "products": [{**PRODUCT, "pack": "x24"}]},
+            "products.0.pack: extra_forbidden",
+        ),
+    ],
+    ids=["trade_names", "notes", "pack"],
+)
+def test_a_field_the_catalog_does_not_store_is_refused_by_name(
+    tmp_path: Path, seed: dict[str, Any], place: str
+) -> None:
+    """R-C28, E-D691: a field that would not be kept is refused, never taken silently."""
+    with pytest.raises(SeedError) as raised:
+        read_seed(_write(tmp_path, seed))
+
+    assert raised.value.errors == [place]
+
+
 def test_text_that_is_not_json_is_refused(tmp_path: Path) -> None:
     """R-C28: a file that is not JSON gives one error that holds none of its text."""
     with pytest.raises(SeedError) as raised:
