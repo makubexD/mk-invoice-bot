@@ -114,6 +114,26 @@ async def test_a_short_invoice_before_any_payment_offers_the_merma_once(
     assert await _rows(db_pool, "SELECT count(*) FROM expenses_payments") == [(0,)]
 
 
+async def test_a_merma_note_after_the_difference_is_settled_shows_the_card(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q68: nothing left to register writes no row and still answers, with the card (CP-093)."""
+    chat = _world(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+    replies = await _attach(chat, request, _SHORT)
+    await chat.press(_press(replies, "Registrar merma"))
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE purchases_requests SET invoice_total = 23.60,"
+            " invoice_lines = jsonb_set(invoice_lines, '{lines,0,quantity}', '\"10\"')"
+        )
+
+    answered = await chat.send("-")
+
+    assert answered[-1].rule_id == "CP-093"
+    assert await _rows(db_pool, _MERMA) == []
+
+
 async def test_another_issuers_xml_is_refused_and_a_second_invoice_is_not_filed(
     db_pool: Pool, tmp_path: Path
 ) -> None:

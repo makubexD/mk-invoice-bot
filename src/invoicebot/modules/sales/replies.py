@@ -278,7 +278,10 @@ async def _accepted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
     if (found := await open_reply(ctx, seams, msg, arg, accepting=True)) is None:
         return
     reply, quote = found
-    if quote.state == "draft" or not await still_open(ctx, quote, reply):
+    if quote.state == "draft":
+        await SCREENS["open"](ctx, seams, msg, str(quote.id))  # a new version was started since the notice
+        return
+    if not await still_open(ctx, quote, reply):
         return
     await accept(ctx.conn, By(ctx.person, ctx.now), quote, reply, "accepted")
     buttons = (button("rthread", ctx.texts["VE-150"], quote.id), button("exit", ctx.texts["VE-149"]))

@@ -9,7 +9,7 @@ from __future__ import annotations
 import secrets
 from datetime import date
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from invoicebot.channels.base import (
     BUTTONS_LABEL_MAX_CHARS,
@@ -131,7 +131,10 @@ async def _paid_reply(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg
     if (found := await replies.open_reply(ctx, seams, msg, arg, accepting=True)) is None:
         return
     reply, quote = found
-    if quote.state == "draft" or not await replies.still_open(ctx, quote, reply):
+    if quote.state == "draft":
+        await SCREENS["open"](ctx, seams, msg, str(quote.id))  # a new version was started since the notice
+        return
+    if not await replies.still_open(ctx, quote, reply):
         return
     if not await payable(ctx, quote):
         await replies.offer_without_payment(ctx, quote, reply)
@@ -486,8 +489,8 @@ async def register(
             await SCREENS["open"](ctx, seams, msg, str(quote.id))
             return
     # The reply is locked before any quotation, as answering it does (R-Q39).
-    reply = await replies.get_reply(ctx.conn, draft["event"]) if "event" in draft else None
-    if reply is not None and not await _still_to_answer(ctx, quote, reply, draft, old):
+    reply, go_on = await _reply_to_answer(ctx, seams, msg, quote, draft, old)
+    if not go_on:
         return
     amount = Decimal(draft["amount"])
     shares = await _locked_shares(ctx, quote, draft, amount, old)
@@ -527,27 +530,53 @@ async def register(
     await _answer_after_commit(ctx, seams, receipt_id, new)
 
 
+async def _reply_to_answer(
+    ctx: ModuleContext,
+    seams: Seams,
+    msg: InboundMessage,
+    quote: records.Quote,
+    draft: Draft,
+    old: payments.Receipt | None,
+) -> tuple[replies.Reply | None, bool]:
+    """The reply the payment answers, if any, and whether to go on; else it said why."""
+    if "event" not in draft:
+        return None, True
+    reply = await replies.get_reply(ctx.conn, draft["event"])
+    if reply is None:
+        return None, True
+    verdict = await _still_to_answer(ctx, quote, reply, draft, old)
+    if verdict == "draft":
+        await SCREENS["open"](ctx, seams, msg, str(quote.id))
+    return reply, verdict == "open"
+
+
 async def _still_to_answer(
     ctx: ModuleContext,
     quote: records.Quote,
     reply: replies.Reply,
     draft: Draft,
     old: payments.Receipt | None,
-) -> bool:
-    """Whether the reply may still be answered with this payment; else say why and drop it."""
+) -> Literal["open", "draft", "stop"]:
+    """Whether the reply may still be answered with this payment: "open"; else say why and drop it.
+
+    "draft" is left to the caller, which shows the card; "stop" has been told already.
+    """
     if reply.answered_by is not None:
         await ctx.close_focus()
         await replies.already(ctx, quote, reply)
-        return False
+        return "stop"
     # Every quotation in id order, as a split payment without a reply locks them.
     shared = {quote.id, *map(int, draft.get("split", [])), *(() if old is None else old.shares)}
     for quote_id in sorted(shared):
         await records.get_quote(ctx.conn, quote_id, lock=True)
     found = await records.get_quote(ctx.conn, quote.id, lock=True)
+    if found is not None and found.state == "draft":  # a new version was started since the notice
+        await ctx.close_focus()
+        return "draft"
     if found is None or not await replies.still_open(ctx, found, reply):
         await ctx.close_focus()
-        return False
-    return True
+        return "stop"
+    return "open"
 
 
 async def _locked_shares(

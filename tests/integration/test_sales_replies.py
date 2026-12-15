@@ -623,6 +623,47 @@ async def test_a_reply_to_a_draft_offers_only_otra_cosa(sent: Sent) -> None:
     assert _titles(notice) == ["Otra cosa"]
 
 
+async def test_an_acceptance_press_after_a_new_version_was_started_is_answered(sent: Sent) -> None:
+    """R-Q38: the quotation went back to draft; the press shows the card, and answers nothing."""
+    desk, watch = sent
+    notice = await _replied(desk, watch)
+    await desk.press("newver")
+
+    replies = await desk.chat.press(_button(notice, "Aceptó, sin pago"))
+
+    assert [r.rule_id for r in replies] == ["VE-051"]
+    assert await _quote(desk) == ("draft", False, "pending")
+    assert await _answers(desk) == [(None, None)]
+
+
+async def test_a_paid_press_after_a_new_version_was_started_is_answered(sent: Sent) -> None:
+    """R-Q40: the same for "Aceptó y pagó"; nothing is asked."""
+    desk, watch = sent
+    notice = await _replied(desk, watch, _PDF)
+    await desk.press("newver")
+
+    replies = await desk.chat.press(_button(notice, "Aceptó y pagó"))
+
+    assert [r.rule_id for r in replies] == ["VE-051"]
+    assert await _answers(desk) == [(None, None)]
+
+
+async def test_a_payment_confirmed_after_a_new_version_was_started_saves_nothing(sent: Sent) -> None:
+    """R-Q40: "Confirmar" on a quotation that turned draft is answered, not recorded as accepted."""
+    desk, watch = sent
+    notice = await _replied(desk, watch, _PDF)
+    await desk.chat.press(_button(notice, "Aceptó y pagó"))
+    replies = await desk.chat.send("20")
+    replies = await desk.chat.press(_button(replies[-1], "Efectivo"))
+    await desk.sql("UPDATE sales_quotes SET state = 'draft'")
+
+    done = await desk.chat.press(_button(replies[-1], "Confirmar"))
+
+    assert [r.rule_id for r in done] == ["VE-051"]
+    assert await desk.sql("SELECT count(*) FROM sales_shares") == [(0,)]
+    assert await _answers(desk) == [(None, None)]
+
+
 async def _second_reply(desk: Desk, watch: MailWatch) -> list[OutboundMessage]:
     ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
     desk.mail.add(thread, sender=_BUYER, snippet="Una más", verified=True)
