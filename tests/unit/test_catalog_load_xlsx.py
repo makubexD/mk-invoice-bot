@@ -177,3 +177,10 @@ def test_malformed_xml_in_a_part_is_a_template_error(rows: str, shared: str | No
     """A part that is not well-formed XML is a TemplateError, so one bad file never stops a load."""
     with pytest.raises(TemplateError, match="cannot be parsed"):
         first_sheet(_book(rows, shared))
+
+
+def test_a_part_with_a_doctype_is_a_template_error() -> None:
+    """Input audit 4: no OOXML part has a DOCTYPE, so entity declarations are refused."""
+    shared = '<!DOCTYPE sst [<!ENTITY x "y">]><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>'
+    with pytest.raises(TemplateError, match="DOCTYPE"):
+        first_sheet(_book('<row r="1"/>', shared))

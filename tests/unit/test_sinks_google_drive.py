@@ -225,15 +225,22 @@ async def test_a_503_maps_to_google_transient() -> None:
     assert "2026-11_F001-123.pdf" not in str(raised.value)
 
 
-async def test_a_quote_in_the_parent_id_cannot_widen_the_lookup() -> None:
-    """Input audit 4: the parent id is escaped in the query like the name is."""
+@pytest.mark.parametrize("method", ["ensure_folder", "put_file", "copy_file"])
+async def test_a_quote_in_the_parent_id_cannot_widen_the_lookup(method: str) -> None:
+    """Input audit 4: the parent id is escaped in every query like the name is."""
     queries: list[str] = []
+    parent = "x' or 'a' in parents or \\'"
 
     def handler(request: httpx.Request) -> httpx.Response:
         queries.append(_lookup_query(request))
         return httpx.Response(200, json={"files": [{"id": FOLDER_ID, "webViewLink": LINK}]})
 
     async with _make_drive(handler) as drive:
-        await drive.ensure_folder("x' or 'a' in parents or '", "2026")
+        if method == "ensure_folder":
+            await drive.ensure_folder(parent, "2026")
+        elif method == "put_file":
+            await drive.put_file(parent, "a.pdf", b"x", "application/pdf")
+        else:
+            await drive.copy_file(FOLDER_ID, parent, "a.pdf")
 
-    assert "x\\' or \\'a\\' in parents" in queries[0]
+    assert "'x\\' or \\'a\\' in parents or \\\\\\'' in parents" in queries[0]
