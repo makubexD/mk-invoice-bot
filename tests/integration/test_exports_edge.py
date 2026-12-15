@@ -179,6 +179,23 @@ async def test_stale_buttons_of_a_cancelled_operation_do_nothing(db_pool: Pool, 
     assert (found.booking, found.container_type, found.load_time, found.load_date) == (None,) * 4
 
 
+async def test_a_stale_usual_answer_does_not_overwrite_a_settled_fact(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E11: "Contenedor HC" or the usual hour pressed after the question moved on changes nothing."""
+    chat, op = await _confirmed(db_pool, tmp_path)
+    await chat.send("abc90000002")
+    await chat.press(f"emb_typed_{op}_type")
+    await chat.send("20' ST")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE exports_operations SET load_time = '07:30'")
+
+    await chat.press(f"emb_hc_{op}")
+    await chat.press(f"emb_usual_{op}")
+
+    found = await _operation(db_pool)
+    assert found.container_type == "20' ST"
+    assert found.load_time == time(7, 30)
+
+
 @pytest.mark.parametrize(
     "button",
     [

@@ -174,16 +174,28 @@ async def _load(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
         await _carry_on(ctx, seams, operation.id)
 
 
+def _is_asking(ctx: ModuleContext, operation: records.Operation, fact: str) -> bool:
+    """Whether this person is at the question of ``fact`` for ``operation``: an older card's answer is not."""
+    focus = ctx.focus
+    return focus is not None and focus.step == fact and focus.state.get("operation") == operation.id
+
+
 @screen("hc")
 async def _hc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     if (operation := await workable(ctx, arg)) is not None:
-        await _save(ctx, seams, operation, "type", ctx.texts["EM-172"])
+        if _is_asking(ctx, operation, "type"):
+            await _save(ctx, seams, operation, "type", ctx.texts["EM-172"])
+        else:
+            await _carry_on(ctx, seams, operation.id)  # an old card: what is still missing, not the value
 
 
 @screen("usual")
 async def _usual(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     if (operation := await workable(ctx, arg)) is not None:
-        await _save(ctx, seams, operation, "hour", load_time(seams.settings.current.load_hour))
+        if _is_asking(ctx, operation, "hour"):
+            await _save(ctx, seams, operation, "hour", load_time(seams.settings.current.load_hour))
+        else:
+            await _carry_on(ctx, seams, operation.id)
 
 
 @screen("typed")
