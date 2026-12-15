@@ -146,6 +146,15 @@ async def upsert_gap(
     return _gap_row(row, raised_now=raised is not None)
 
 
+async def is_linked(conn: AsyncConnection[Any], invoice_id: int, fingerprint: str) -> bool:
+    """Return whether the invoice already counted toward the gap (BR-R06); does not commit."""
+    cur = await conn.execute(
+        "SELECT 1 FROM invoice_gaps WHERE invoice_id = %s AND fingerprint = %s",
+        (invoice_id, fingerprint),
+    )
+    return await cur.fetchone() is not None
+
+
 async def mark_reported(conn: AsyncConnection[Any], fingerprint: str, issue_url: str) -> None:
     """Store the issue URL and move the gap to reported unless it is ignored (D116, D139); does not commit."""
     await conn.execute(
