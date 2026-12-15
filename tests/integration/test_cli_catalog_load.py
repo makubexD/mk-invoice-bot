@@ -53,7 +53,9 @@ SOURCE = {"name": "facturas", "path": "Facturas", "kind": "invoice_xml"}
 CLIENT_SECRET_KEY = "google_client_secret"  # noqa: S105  # the store key's name, not a value
 
 
-def _drive() -> httpx.MockTransport:
+def _drive(
+    *, token_status: int = httpx.codes.OK, listing_status: int = httpx.codes.OK
+) -> httpx.MockTransport:
     """A scripted Google: a folder holding one invoice XML, and ``Cerrada``, which it refuses to list."""
     tree = {
         ROOT_ID: [
@@ -65,8 +67,10 @@ def _drive() -> httpx.MockTransport:
 
     def handler(request: httpx.Request) -> httpx.Response:
         if str(request.url) == TOKEN_URL:
-            return httpx.Response(200, json={"access_token": "a", "expires_in": 3600})
+            return httpx.Response(token_status, json={"access_token": "a", "expires_in": 3600})
         if "q" in request.url.params:
+            if listing_status != httpx.codes.OK:
+                return httpx.Response(listing_status)
             parent = request.url.params["q"].split("'")[1]
             if parent not in tree:
                 return httpx.Response(403)
@@ -226,6 +230,30 @@ async def test_a_source_that_cannot_be_listed_still_queues_the_report(
         rows = await cur.fetchall()
     assert len(rows) == 1
     assert "Archivos que no pude leer: 1" in json.dumps(rows[0][0], ensure_ascii=False)
+
+
+@pytest.mark.usefixtures("clean")
+@pytest.mark.parametrize(
+    ("failure", "kind"),
+    [({"token_status": 503}, "GoogleTransient"), ({"listing_status": 401}, "AuthRequired")],
+)
+async def test_no_access_to_the_account_exits_one_and_queues_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    failure: dict[str, int],
+    kind: str,
+) -> None:
+    """R-9.16: no token, or a refused sign-in, is not a source's listing error."""
+    code, shown = await _run(_settings(db_pool, tmp_path, LOAD), _drive(**failure))
+
+    assert code == 1
+    assert shown == [f"catalog-load: the sources could not be read ({kind})"]
+    assert (
+        await _count(
+            db_pool, "SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = %s", REPORT_RULE_ID
+        )
+        == 0
+    )
 
 
 @pytest.mark.usefixtures("clean", "empty_settings")
