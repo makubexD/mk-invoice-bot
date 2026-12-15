@@ -259,7 +259,7 @@ async def test_accepted_without_payment_and_the_first_answer_wins(sent: Sent) ->
     assert [r.rule_id for r in first] == ["VE-047"]
     assert _titles(first[0]) == ["Ver hilo", "Listo"]
     assert [r.rule_id for r in second] == ["VE-048"]
-    assert "Aceptó, sin pago" in second[0].text
+    assert ": aceptó, sin pago." in second[0].text
     assert await _quote(desk) == ("accepted", True, "pending")
     assert await _answers(desk) == [("accepted", OWNER)]
     (link,) = await desk.chat.press(_button(first[0], "Ver hilo"))
@@ -346,9 +346,13 @@ async def test_accepted_and_paid_takes_the_replys_file_as_evidence(sent: Sent) -
     assert await _quote(desk) == ("accepted", True, "paid")
     assert await _answers(desk) == [("accepted_paid", OWNER)]
     assert [r.rule_id for r in again] == ["VE-048"]
+    assert ": aceptó y pagó S/ 20.00." in again[0].text
     assert _titles(again[0]) == ["Ver comprobante", "Corregir"]
     (proof,) = await desk.chat.press(_button(again[0], "Ver comprobante"))
     assert proof.rule_id == "VE-079"
+    await desk.sql("DELETE FROM sales_shares")
+    (moved,) = await desk.chat.press(_button(notice, "Aceptó, sin pago"))
+    assert ": Aceptó y pagó." in moved.text
 
 
 async def test_several_files_ask_which_is_the_evidence(sent: Sent) -> None:
@@ -379,6 +383,7 @@ async def test_a_reply_answered_meanwhile_saves_no_payment(sent: Sent) -> None:
     done = await desk.chat.press(_button(replies[-1], "Confirmar"))
 
     assert [r.rule_id for r in done] == ["VE-048"]
+    assert ": otra cosa." in done[0].text
     assert await desk.sql("SELECT count(*) FROM sales_shares") == [(0,)]
 
 
@@ -440,6 +445,23 @@ async def test_remind_leaves_a_draft_and_sends_nothing(sent: Sent) -> None:
     draft = list(desk.mail.drafts.values())[-1][0]
     assert draft.to == (_BUYER,)
     assert "saldo de" in draft.body
+
+
+async def test_the_reminder_greets_who_asked_by_mail(sent: Sent) -> None:
+    """R-Q45: VE-205 {contact} is the contact who wrote."""
+    desk, watch = sent
+    await desk.sql(
+        "INSERT INTO sales_mail_requests (message_id, thread_id, customer_id, contact, lines, asked_to,"
+        " quote_id) SELECT 'asked', 'asked-thread', customer_id, 'Ana', '[]', %s, id FROM sales_quotes",
+        OWNER,
+    )
+    notice = await _replied(desk, watch)
+    await desk.chat.press(_button(notice, "Aceptó, sin pago"))
+
+    owing = await desk.chat.press(f"ven_owing_{desk.quote_id}")
+    await desk.chat.press(_button(owing[-1], "Recordar cliente"))
+
+    assert list(desk.mail.drafts.values())[-1][0].body.startswith("Estimado(a) Ana: ")
 
 
 async def test_a_reply_file_named_in_capitals_is_filed(sent: Sent) -> None:

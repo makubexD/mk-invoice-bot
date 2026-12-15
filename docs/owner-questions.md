@@ -21,11 +21,12 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 9     | Captura         | Promised in the spec, not in the bot             | a built; drop three        |
 | 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub     | See entry                  |
 | 11    | Ventas          | Prices in a new version of a lapsed quotation    | Old prices, you check      |
-| 12    | Ventas, Compras | Names and sentences in mails and notices         | Follow the spec            |
+| 12    | Ventas, Compras | Names and sentences in mails and notices         | Decided: yes               |
 | 13    | Embarques       | Who gets the reminders; DNI in the history       | Decided: all, remove       |
 | 14    | Gastos          | Say why a RUC was refused                        | Decided: yes               |
 | 15    | Catálogo        | Five small card and category fixes               | Do them                    |
 | 16    | Catálogo        | Allowed senders for the mail load                | Leave unbuilt              |
+| 19    | All modules     | Alert when a job fails after the reply was sent  | Add the alert              |
 | **C** |                 | **Later or on hold**                             |                            |
 | 17    | Impuestos       | Tax trail, five points                           | As in the mock-ups         |
 | 18    | Repo            | Make it private and rename it (O1 to O4)         | Wait for Meta verification |
@@ -159,12 +160,12 @@ The spec says the owner. The bot lets any admin.
 
 ### 9. Captura: promised in the spec, missing in the bot
 
-| Item                                                                | Options      | Recommended and why                    | Row          |
-| ------------------------------------------------------------------- | ------------ | -------------------------------------- | ------------ |
-| a. Report XML and photo differences also for mailed or uploaded XML | built        | Decided 2026-12-14: build              | R-2.7        |
-| b. Routing by the sender's profile                                  | build / drop | Drop until a rule needs it             | R-3.1        |
-| c. Portal address templates such as `{ruc_emisor}`                  | build / drop | Drop until a portal needs it           | R-5.8        |
-| d. "Forward to me" and e-mail draft options                         | build / drop | Drop: nothing uses them                | R-7.2, R-7.7 |
+| Item                                                                | Options      | Recommended and why          | Row          |
+| ------------------------------------------------------------------- | ------------ | ---------------------------- | ------------ |
+| a. Report XML and photo differences also for mailed or uploaded XML | built        | Decided 2026-12-14: build    | R-2.7        |
+| b. Routing by the sender's profile                                  | build / drop | Drop until a rule needs it   | R-3.1        |
+| c. Portal address templates such as `{ruc_emisor}`                  | build / drop | Drop until a portal needs it | R-5.8        |
+| d. "Forward to me" and e-mail draft options                         | build / drop | Drop: nothing uses them      | R-7.2, R-7.7 |
 
 - **Blocks:** closing these spec rows. **Source:** [spec-gaps.md](spec-gaps.md), the rows named.
 
@@ -195,6 +196,8 @@ Bot:  Copié la v1 como borrador, válida 15 días desde que se envíe. Revisa l
 - **Blocks:** R-Q37. **Source:** spec-gaps row R-Q37.
 
 ### 12. Ventas and Compras: the spec and the bot say different things
+
+- **Decided (owner, 2026-12-14):** yes, the spec version for a, b and c. Built (#350).
 
 | Question                                    | Spec version (recommended)                                    | Why                          |
 | ------------------------------------------- | ------------------------------------------------------------- | ---------------------------- |
@@ -263,6 +266,20 @@ Should the first catalog load read mail only from senders you list (E-D697)?
 - **Recommended:** C. The bulk now comes from the reviewed file (E-D691). If you use the mail loader again, choose A:
   today nothing but the search text limits who is read.
 - **Blocks:** R-C29. **Source:** spec-gaps row R-C29.
+
+### 19. All modules: a job that fails after the reply
+
+After answering you, the bot saves files to Drive and Sheets. If that job fails, or a restart cuts it off, only the
+server log says so. No rule words an alert for it.
+
+- **A.** Alert the admins with a new text. **B.** Keep the log line only.
+
+```
+Bot:  ⚙️ No terminé un trabajo pendiente de {módulo}. Mira el registro del bot.
+```
+
+- **Recommended:** A. You would otherwise believe the file was saved.
+- **Source:** [spec-gaps.md](spec-gaps.md), Observability, "After commit".
 
 ## C. Later or on hold
 

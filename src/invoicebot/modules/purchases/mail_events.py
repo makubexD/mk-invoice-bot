@@ -286,6 +286,6 @@ class PurchasesMail:
                 text_id,
                 record=about.heading,
                 to=to,
-                reason=task.texts["CP-520"],
+                reason=task.texts["CP-519" if send.address_unknown else "CP-520"],
                 buttons=buttons,
             )

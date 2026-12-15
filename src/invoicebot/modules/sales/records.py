@@ -245,6 +245,7 @@ _LIST_OWED_SQL = f"""
     ORDER BY q.id LIMIT %(limit)s OFFSET %(offset)s
 """  # noqa: S608  # nosec B608  # fixed text
 _FAVOR_SQL = "SELECT coalesce(favor_amount, 0) FROM sales_quotes WHERE id = %s"
+_REQUEST_CONTACT_SQL = "SELECT contact FROM sales_mail_requests WHERE quote_id = %s"
 _CANCEL_SQL = """
     UPDATE sales_quotes SET state = 'cancelled', cancelled_at = now(), cancel_note = %s WHERE id = %s
 """
@@ -434,6 +435,16 @@ async def close_versions(conn: AsyncConnection[Any], by: By, quote_id: int) -> N
         return
     await discard(conn, by, quote_id)
     await audit_change(conn, by, "close_versions", row[0], {})
+
+
+async def contact_who_wrote(conn: AsyncConnection[Any], quote_id: int) -> str | None:
+    """The contact whose mail asked for the quotation; None for one made in the chat.
+
+    A sender with no contact on the card was kept as its address (E-D362), which is no name to greet.
+    """
+    cursor = await conn.execute(_REQUEST_CONTACT_SQL, (quote_id,))
+    row = await cursor.fetchone()
+    return None if row is None or "@" in row[0] else str(row[0])
 
 
 async def people_names(conn: AsyncConnection[Any]) -> dict[str, str]:

@@ -120,6 +120,7 @@ class SmtpMailer:
         token = await self._tokens.token_for((SMTP_SEND_SCOPE,))
         message_id = make_msgid(domain=self._sender.rpartition("@")[2])
         data = build_eml(mail, sender=self._sender, html=True, message_id=message_id)
+        # shortcut: a job cut at its lease leaves this thread sending, and the retry sends again.
         await asyncio.to_thread(self._deliver, token, data, [*mail.to, *mail.cc])
         return message_id
 

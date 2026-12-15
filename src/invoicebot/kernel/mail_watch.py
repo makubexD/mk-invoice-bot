@@ -184,7 +184,7 @@ class MailWatch:
         module, send, message_id = found
         # It left, whatever the row still says.
         await self._sender.mark_sent(self._tasks, conn, send_id, SentMail(message_id, mail.thread_id))
-        bounce = replace(send, failed_to=mail.failed_to)
+        bounce = replace(send, failed_to=mail.failed_to, address_unknown=mail.address_unknown)
         await self._handlers[module].bounced(self._tasks[module], conn, bounce)
         return module
 

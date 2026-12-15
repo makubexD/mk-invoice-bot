@@ -18,7 +18,7 @@ import shutil
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -175,6 +175,8 @@ class _Ran:
     result: FetchResult
     delay: timedelta | None
     duration_ms: int
+    #: The refused answer used the last captcha try, so BR-F23 goes with the attempt.
+    tries_ran_out: bool
 
 
 @dataclass(frozen=True)
@@ -367,13 +369,17 @@ async def _run(
     if not result.ok and result.challenge is None:
         # R-9.2: a failed fetch, a helper killed on timeout included, leaves nothing.
         shutil.rmtree(out_dir, ignore_errors=True)
+    tries_ran_out = result.reason is FetchReason.CAPTCHA_WRONG and not _asks_left(inputs, call.fetcher)
+    if tries_ran_out:
+        # D209(4): the refused last try reads as unsolvable, so BR-F07 says captcha, not "not found".
+        result = replace(result, reason=FetchReason.CAPTCHA_UNSOLVABLE)
     schedule = schedule_for(call.fetcher)
     delay = (
         technical_retry_delay(call.fetcher, inputs.attempts, schedule, no_retry=inputs.no_retry)
         if result.reason in TECHNICAL_REASONS
         else retry_delay(call.fetcher, inputs.attempts, schedule)
     )
-    await _commit_run(inputs, reading, call, _Ran(result, delay, duration_ms), out_dir)
+    await _commit_run(inputs, reading, call, _Ran(result, delay, duration_ms, tries_ran_out), out_dir)
     return _Outcome(fetcher=call.fetcher, portal_key=result.portal_key, reason=result.reason.value)
 
 
@@ -410,6 +416,8 @@ async def _record_run(
     """Write the attempt and its consequences in the caller's transaction (S7.1, R-5.7, D209)."""
     invoice_id = inputs.job.invoice_id
     result = ran.result
+    if ran.tries_ran_out:
+        await _notify(conn, inputs, RULE_TRIES_RAN_OUT, MESSAGES[RULE_TRIES_RAN_OUT])
     await record_attempt(
         conn, invoice_id, call.fetcher, result.portal_key, result.reason.value, ran.duration_ms
     )
@@ -503,17 +511,13 @@ async def _record_result(
         await post_summary(conn, inputs.cfg, inputs.job.invoice_id)
         await enqueue(conn, inputs.job.invoice_id, FETCH_STEP, await run_after_delay(conn, delay))
     else:
-        if result.reason is FetchReason.CAPTCHA_WRONG:
-            await _tell_tries_ran_out(conn, inputs, fetcher)
         await enqueue(conn, inputs.job.invoice_id, FETCH_STEP)
 
 
-async def _tell_tries_ran_out(conn: AsyncConnection[Any], inputs: _Inputs, fetcher: str) -> None:
-    """Tell the sender the captcha tries are used up and the chain moves on (BR-F23, D226)."""
+def _asks_left(inputs: _Inputs, fetcher: str) -> bool:
+    """Return whether ``fetcher`` may ask another captcha in this round (BR-F23, D209)."""
     history = [attempt for attempt in inputs.attempts if attempt.fetcher == fetcher]
-    if captcha_tries_left(history, inputs.cfg.retrieval.captcha.ask_user_tries) > 0:
-        return
-    await _notify(conn, inputs, RULE_TRIES_RAN_OUT, MESSAGES[RULE_TRIES_RAN_OUT])
+    return captcha_tries_left(history, inputs.cfg.retrieval.captcha.ask_user_tries) > 0
 
 
 async def _record_ask(conn: AsyncConnection[Any], inputs: _Inputs, fetcher: str, result: FetchResult) -> None:

@@ -3,8 +3,9 @@
 Each account's refresh token is exchanged at Google's token endpoint, which costs nothing and
 touches neither Drive nor Gmail. An account with no token file was never signed in and is left
 alone. A refusal tells the admins once per break; a later good check re-arms the message.
-A check that could not reach Google, or that Google refused for another reason, says nothing
-and stamps nothing: re-authorizing would not mend it.
+A check that could not reach Google, or that Google refused for another reason, asks for no
+new sign-in: re-authorizing would not mend it. Three days of those tell the admins once that the
+check keeps failing (BR-O08).
 """
 
 import logging
@@ -18,12 +19,14 @@ from invoicebot.pipeline.outgoing import queue_admin_alert
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.sinks.google_api import GoogleError, GoogleTransient
 from invoicebot.store.db import Pool
-from invoicebot.store.google_token_state import record_ok, record_refused
+from invoicebot.store.google_token_state import record_inconclusive, record_ok, record_refused
 
 logger = logging.getLogger(__name__)
 
 #: The rule of the admins' message (BR-D28).
 RULE_GRANT_REFUSED = "BR-D28"
+#: The rule of a task that keeps failing (BR-O08).
+RULE_CHECK_STUCK = "BR-O08"
 
 
 async def watch_google_tokens(
@@ -47,6 +50,7 @@ async def watch_google_tokens(
             await _tell_once(pool, profiles, account, connect)
         except (GoogleTransient, GoogleError) as err:
             logger.warning("Google token check of %s was inconclusive (%s)", account, type(err).__name__)
+            await _tell_stuck(pool, profiles, account)
         else:
             async with pool.connection() as conn, conn.transaction():
                 await record_ok(conn, account)
@@ -64,3 +68,11 @@ async def _tell_once(
             text = MESSAGES[RULE_GRANT_REFUSED].format(account=account)
             buttons = () if connect is None else (connect(account),)
             await queue_admin_alert(conn, profiles, RULE_GRANT_REFUSED, text, buttons=buttons)
+
+
+async def _tell_stuck(pool: Pool, profiles: Mapping[str, Profile], account: str) -> None:
+    """Queue BR-O08 once a check has had no answer for days; stamp and queue together."""
+    async with pool.connection() as conn, conn.transaction():
+        if (days := await record_inconclusive(conn, account)) is not None:
+            text = MESSAGES[RULE_CHECK_STUCK].format(task=f"Google ({account})", n=days)
+            await queue_admin_alert(conn, profiles, RULE_CHECK_STUCK, text)

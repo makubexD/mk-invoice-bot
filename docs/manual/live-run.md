@@ -324,7 +324,6 @@ Spec and code disagree here; the script follows the code. Fix the spec (or the c
 - R-C3 omits the catalog's "Historial" (CA-553, R-C27); "Revisar dudas" is CA-368 on the home and CA-363 on the first-load summary.
 - R-G3 says E4c adds "Libro de bancos" to /gastos; the menu has four entries (GA-101 to GA-104).
 - R-G4 says nothing is saved before a confirmation; the Gastos flow has no "Confirmar": the category press saves (GA-008, or GA-025 with no payment).
-- E-D360: a bounce always reads VE-513 ("el servidor del cliente lo rechazó"); VE-512 is unused.
 - R-E2 gives container confirmation to the admin; R-E5 lets the forwarder (area Contenedor) confirm (EM-003).
 - R-E6 shows only branches with a loading service plus "Va al puerto"; turn-on.md only says "pick the loading place".
 - The capture spec (R-10) writes "[Corregir] [Anular]"; the labels are "✏️ Corregir" and "✖️ Anular".

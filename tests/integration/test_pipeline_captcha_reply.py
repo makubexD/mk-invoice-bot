@@ -13,14 +13,14 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.channels.base import InboundMessage
 from invoicebot.fetchers.base import FetchReason
 from invoicebot.fetchers.browser.protocol import CaptchaForm
-from invoicebot.pipeline.captcha_reply import answer
+from invoicebot.pipeline.captcha_reply import answer, answer_hidden_late
 from invoicebot.pipeline.captcha_timeout import RULE_ID as RULE_TIMED_OUT
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import FETCH_STEP
 from invoicebot.store import captchas
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
-from invoicebot.store.invoices import create_invoice, set_state
+from invoicebot.store.invoices import create_invoice, mark_editing, set_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -193,3 +193,82 @@ async def test_late_answer_without_a_timeout_attempt_is_not_handled(
     invoice_id = await _timed_out(db_pool, reason=FetchReason.NOT_FOUND)
     assert not await _answer(db_pool, _text("AB12"))
     assert await _facts(db_pool, invoice_id) == ("FETCHING_DOCS", None, 0, [RULE_TIMED_OUT])
+
+
+async def _newer(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, rule: str, *, pin: str | None = None
+) -> None:
+    """Queue a newer question of ``rule`` for the invoice, optionally pinning a field (D215)."""
+    async with pool.connection() as conn, conn.transaction():
+        if pin is not None:
+            cur = await conn.execute("SELECT profile_id FROM invoices WHERE id = %s", (invoice_id,))
+            row = await cur.fetchone()
+            assert row is not None
+            await mark_editing(conn, str(row[0]), invoice_id, pin)
+        await queue_message(conn, Addressee("whatsapp", SENDER), "later", invoice_id=invoice_id, rule_id=rule)
+
+
+async def _hidden_late(pool: AsyncConnectionPool[AsyncConnection[Any]], msg: InboundMessage) -> bool:
+    async with pool.connection() as conn, conn.transaction():
+        return await answer_hidden_late(conn, SENDER, msg)
+
+
+async def test_late_answer_behind_a_newer_question_gets_br_f19_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F19: a newer question does not silence the late answer; a second text is not handled."""
+    invoice_id = await _timed_out(db_pool)
+    await _newer(db_pool, invoice_id, "BR-F07")
+
+    assert not await _answer(db_pool, _text("AB12"))
+    assert await _hidden_late(db_pool, _text("AB12"))
+    assert not await _hidden_late(db_pool, _text("AB12"))
+    assert (await _facts(db_pool, invoice_id))[3] == [RULE_TIMED_OUT, "BR-F07", "BR-F19"]
+
+
+async def test_late_answer_for_a_finished_invoice_is_not_handled(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F19: a cancelled invoice's captcha is not mentioned again."""
+    invoice_id = await _timed_out(db_pool)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "CANCELLED", rule_id="BR-S03")
+
+    assert not await _hidden_late(db_pool, _text("AB12"))
+
+
+@pytest.mark.parametrize("rule", ["BR-E09", "BR-E09_ok"])
+async def test_a_corregir_message_without_a_pin_does_not_hide_the_captcha(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], rule: str
+) -> None:
+    """D209, D215: [Corregir]'s menu and the unchanged confirmation leave the captcha answerable."""
+    invoice_id = await _waiting(db_pool)
+    await _newer(db_pool, invoice_id, rule)
+
+    assert await _answer(db_pool, _text("AB12"))
+    assert (await _facts(db_pool, invoice_id))[:2] == ("FETCHING_DOCS", "AB12")
+
+
+async def test_a_pinned_field_takes_the_text_before_the_captcha(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: while a field is pinned, the text is that field's value."""
+    invoice_id = await _waiting(db_pool)
+    await _newer(db_pool, invoice_id, "BR-E09", pin="serie")
+
+    assert not await _answer(db_pool, _text("F002"))
+    assert (await _facts(db_pool, invoice_id))[:2] == ("WAITING_CAPTCHA", None)
+
+
+async def test_a_text_long_after_the_timeout_is_not_a_late_answer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F19: a "gracias" an hour after BR-F05, behind a newer question, is left alone."""
+    invoice_id = await _timed_out(db_pool)
+    await _newer(db_pool, invoice_id, "BR-F07")
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "UPDATE outbox SET created_at = now() - interval '1 hour' WHERE invoice_id = %s", (invoice_id,)
+        )
+
+    assert not await _hidden_late(db_pool, _text("gracias"))
