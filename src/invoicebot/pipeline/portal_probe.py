@@ -47,6 +47,7 @@ from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound, safe_links
 from invoicebot.pipeline.portal_link import with_values_line
 from invoicebot.pipeline.probe_files import PdfReader, pdf_matches
+from invoicebot.pipeline.probe_report import add_probe_report
 from invoicebot.pipeline.resume import retry_documents
 from invoicebot.pipeline.steps import DELIVER_STEP, PORTAL_PROBE_STEP
 from invoicebot.queue import outbox
@@ -239,6 +240,9 @@ async def _conclude(
     or a second run of the same job writes nothing.
     """
     invoice_id = job.invoice_id
+    # Link before invoice, as teach() locks them, and before any outbox row: an [Aprobar] in
+    # flight is then either seen here or finds the finished probe (D219).
+    await taught_links.hold(conn, target.probe.ruc_emisor)
     await lock_invoice(conn, invoice_id)
     current = await portal_probes.get_for_invoice(conn, invoice_id)
     if current is None or (current.ruc_emisor, current.link_version) != (
@@ -262,7 +266,7 @@ async def _conclude(
         return False
     issue_key = portal_gap_fingerprint(ruc)
     await outbox.release_issue(conn, issue_key)
-    posted = await _queue_report(conn, deps.cfg, issue_key, target.url, stored_report)
+    posted = await _queue_report(conn, deps.cfg, current, stored_report)
     if (
         report.outcome is ProbeOutcome.CAPTCHA
         and waiting_state is not None
@@ -360,23 +364,17 @@ async def _retry_later(conn: AsyncConnection[Any], job: Job, current: portal_pro
 async def _queue_report(
     conn: AsyncConnection[Any],
     cfg: Config,
-    gap_fingerprint: str,
-    url: str,
+    current: portal_probes.PortalProbe,
     report: dict[str, Any],
 ) -> bool:
-    """Queue the report as an issue comment when GitHub is on and the gap exists, and say so (D193, R-11.12).
+    """Queue the report when GitHub is on, the gap exists and the link is approved, and say so (D193).
 
-    Otherwise the report waits in ``portal_probes`` for the issue the gap opens later.
+    Otherwise the report waits in ``portal_probes`` for [Aprobar] or for the issue the gap opens later.
     """
-    if not cfg.gaps.github.enabled or await get_gap(conn, gap_fingerprint) is None:
+    ruc = current.ruc_emisor
+    if not cfg.gaps.github.enabled or await get_gap(conn, portal_gap_fingerprint(ruc)) is None:
         return False
-    await outbox.add(
-        conn,
-        "github",
-        cfg.gaps.github.repo,
-        {"op": "probe_report", "fingerprint": gap_fingerprint, "url": url, "report": report},
-    )
-    return True
+    return await add_probe_report(conn, cfg.gaps.github.repo, ruc, current.link_version, report)
 
 
 def _covers(flow: Flow, files: tuple[FetchedFile, ...]) -> bool:

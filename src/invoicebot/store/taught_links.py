@@ -60,6 +60,15 @@ async def approved_url(conn: AsyncConnection[Any], ruc_emisor: int, version: int
     return None if row is None else str(row[0])
 
 
+async def hold(conn: AsyncConnection[Any], ruc_emisor: int) -> None:
+    """Lock the issuer's link until the caller's transaction ends (BR-S06); does not commit.
+
+    A decision in flight is waited for, so a later read sees it; one made after this call
+    waits for the caller.
+    """
+    await conn.execute("SELECT 1 FROM taught_links WHERE ruc_emisor = %s FOR SHARE", (ruc_emisor,))
+
+
 async def probe_url(conn: AsyncConnection[Any], ruc_emisor: int, version: int) -> str | None:
     """Return the URL of the link at ``version`` when proposed or approved, else None (D219); no commit."""
     cur = await conn.execute(
