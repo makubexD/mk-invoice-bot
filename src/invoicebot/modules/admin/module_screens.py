@@ -80,6 +80,10 @@ def why_text(catalog: Mapping[str, str], name: str, problem: ModuleProblem) -> t
     if problem.kind == "needs":
         values["needed"] = ", ".join(_title(catalog, other) for other in problem.names)
         return "AD-616", values
+    if problem.kind == "unknown":
+        # A name erp.yaml enables that no module has: it has no card, only the alert at start.
+        values["keys"] = name
+        return "AD-614", values
     text_id = {"missing": "AD-613", "unknown_key": "AD-614", "invalid": "AD-615"}.get(problem.kind)
     if text_id is None:
         return "AD-617", values

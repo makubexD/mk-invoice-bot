@@ -1098,20 +1098,29 @@ async def _erp_for(
 
 
 async def _tell_modules_off(pool: Pool, cfg: Config, deps: ModuleDeps, erp: ErpWiring | None) -> None:
-    """Queue BR-O11 for each module that did not start; with none running, a dry build says why."""
+    """Queue BR-O11 for each module that did not start.
+
+    With none running a dry build says why; it cannot see what only the server would refuse, nor a file
+    wrong as a whole, so those stay in the log. A database error is logged: capture still starts (R-K17).
+    """
     if erp is not None:
         off = erp.front_door.registry.off
     elif deps.control is not None:
         off = deps.control.would_be_off(deps.choices)
     else:
         return
+    if not off:
+        return
     every = timedelta(hours=cfg.ops.self_alerts.realert_hours)
-    async with pool.connection() as conn, conn.transaction():
-        # Once per window for each module, so the restart of a module switch does not repeat it.
-        for name, line in (await off_lines(conn, off)).items():
-            await queue_rate_limited_alert(
-                conn, cfg.profiles, f"{RULE_MODULE_OFF}:{name}", every, RULE_MODULE_OFF, line
-            )
+    try:
+        async with pool.connection() as conn, conn.transaction():
+            # Once per window for each module, so the restart of a module switch does not repeat it.
+            for name, line in (await off_lines(conn, off)).items():
+                await queue_rate_limited_alert(
+                    conn, cfg.profiles, f"{RULE_MODULE_OFF}:{name}", every, RULE_MODULE_OFF, line
+                )
+    except psycopg.Error as err:
+        logger.error("module alert not queued: %s at %s", type(err).__name__, error_where(err))
 
 
 def _load_secrets(settings: Settings) -> SecretStore:

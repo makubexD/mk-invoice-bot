@@ -62,7 +62,7 @@ RULE_STALE = "BR-D12"
 
 
 class ReceiptsFailed(RuntimeError):
-    """A laptop sweep that left at least one receipt unapplied (BR-O08)."""
+    """A laptop sweep where applying at least one receipt raised (BR-O08)."""
 
 
 async def poll_receipts(pool: Pool, drive: Drive, root: str, key: bytes, laptop_flows: frozenset[str]) -> int:

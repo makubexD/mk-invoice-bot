@@ -136,7 +136,7 @@ notify_owner() {
 }
 
 main() {
-    local name base registered rc=0 other
+    local name base info registered rc=0 other
 
     name="$("$TUNNEL" current)"
     if ! base="$("$TUNNEL" url)"; then
@@ -144,7 +144,14 @@ main() {
         base="$("$TUNNEL" up "$name")"
     fi
 
-    registered="$(cli --info | sed -n 's/^url: //p')"
+    info="$(cli --info)" || rc=$?
+    if ((rc != 0)); then
+        log "info failed with exit $rc, nothing touched"
+        # Exit 1 is Telegram unreachable, quiet here as at --check; others are a death.
+        ((rc != 1)) || deliberate=1
+        return "$rc"
+    fi
+    registered="$(sed -n 's/^url: //p' <<<"$info")"
     if [[ "$registered" != "$base$WEBHOOK_PATH" ]]; then
         log "re-pointing webhook to $name"
         point "$base"

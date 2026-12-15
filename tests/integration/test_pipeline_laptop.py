@@ -592,6 +592,19 @@ async def test_check_overdue_runs_after_a_sweep_with_a_failing_receipt(
     assert name in caplog.text
 
 
+async def test_a_sweep_with_no_failing_receipt_does_not_raise(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O08: a sweep that applies every receipt succeeds."""
+    job_id = uuid4().hex
+    await _prepared_invoice(db_pool, f"laptop-{uuid4().hex}", job_id)
+    drive = _drive(f"{job_id}.json", _sent_receipt(job_id))
+
+    await sweep(db_pool, drive, ROOT, KEY, Mail(), LAPTOP_FLOWS)
+
+    assert drive.files == {}
+
+
 async def test_a_stale_job_in_the_outbox_gets_one_br_d12(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

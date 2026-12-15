@@ -76,6 +76,18 @@ async def test_with_no_module_running_a_dry_build_says_why(db_pool: Pool) -> Non
     assert text.endswith("Faltan datos en la configuración del servidor: modules.catalog.load")
 
 
+async def test_a_name_no_module_has_is_told_as_unknown(db_pool: Pool) -> None:
+    """BR-O11: a misspelled name in erp.yaml is named, not blamed on a key or a permission."""
+    cfg = load_config(EXAMPLE_CONFIG)
+    deps = ModuleDeps(_NoPort(), cfg.owner.ruc, control=_Control({"bnak": ModuleProblem("unknown")}))
+
+    await bot._tell_modules_off(db_pool, cfg, deps, None)
+
+    assert set(await _alerts(db_pool)) == {
+        "bnak: con error. La configuración tiene datos que el bot no conoce: bnak"
+    }
+
+
 class _NoPort:
     """A SUNAT port nothing calls."""
 

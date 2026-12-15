@@ -18,10 +18,11 @@ CURRENT="$TMP_ROOT/current"
 URL_RC="$TMP_ROOT/url-rc"
 UP_FAIL="$TMP_ROOT/up-fail"
 NOTIFY_RC="$TMP_ROOT/notify-rc"
+INFO_RC="$TMP_ROOT/info-rc"
 WA_INFO="$TMP_ROOT/wa-info"
 WA_INFO_RC="$TMP_ROOT/wa-info-rc"
 WA_URL_RC="$TMP_ROOT/wa-url-rc"
-export LOG INFO CHECKS CURRENT URL_RC UP_FAIL NOTIFY_RC WA_INFO WA_INFO_RC WA_URL_RC
+export LOG INFO INFO_RC CHECKS CURRENT URL_RC UP_FAIL NOTIFY_RC WA_INFO WA_INFO_RC WA_URL_RC
 mkdir -p "$STUB_DIR"
 
 FAILURES=0
@@ -59,7 +60,10 @@ if [[ "${*:1:5}" != "exec invoicebot-live-app-1 invoicebot telegram webhook" ]];
 fi
 shift 5
 case "$1" in
---info) cat "$INFO" ;;
+--info)
+    cat "$INFO"
+    exit "$(cat "$INFO_RC" 2>/dev/null || echo 0)"
+    ;;
 --url) echo "url $2" >>"$LOG" ;;
 --check)
     echo "check" >>"$LOG"
@@ -99,7 +103,7 @@ chmod +x "$STUB_DIR"/*
 # setup <current> <registered url> <url rc> <check exit codes...>
 setup() {
     : >"$LOG"
-    rm -f "$UP_FAIL" "$NOTIFY_RC"
+    rm -f "$UP_FAIL" "$NOTIFY_RC" "$INFO_RC"
     echo "$1" >"$CURRENT"
     printf 'url: %s\npending: 0\n' "$2" >"$INFO"
     echo "$3" >"$URL_RC"
@@ -316,6 +320,18 @@ rm "$CURRENT"
 run_watch
 expect "case 24: the dead run notifies" 1 "" "" 1
 has_line "case 24: logs the death" "died with exit 1, notifying"
+
+echo "case 25: --info finds Telegram unreachable"
+setup funnel "$FUNNEL_REG" 0 0
+echo 1 >"$INFO_RC"
+run_watch
+expect "case 25: nothing touched, exit 1, no notify" 1 "" "" 0
+
+echo "case 26: --info dies"
+setup funnel "$FUNNEL_REG" 0 0
+echo 2 >"$INFO_RC"
+run_watch
+expect "case 26: the dead run notifies" 2 "" "" 1
 
 echo "case 8: systemd-analyze verify"
 if ! command -v systemd-analyze >/dev/null 2>&1; then
