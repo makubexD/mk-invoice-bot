@@ -153,12 +153,12 @@ from invoicebot.ops.google_signin import (
     consent_link,
     finish,
 )
-from invoicebot.ops.google_watch import watch_google_tokens
 from invoicebot.ops.housekeeping import housekeep
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
 from invoicebot.ops.reset import BackgroundReset
 from invoicebot.ops.selfcheck import Watch, disk_used_pct, selfcheck_forever
 from invoicebot.ops.supervision import Supervision
+from invoicebot.ops.token_watch import watch_tokens
 from invoicebot.pdfunlock.unlock import build_unlocker
 from invoicebot.pipeline.bounce_watch import BounceReader, make_bounce_check_handler
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
@@ -1532,6 +1532,19 @@ def _google_tokens(
     }
 
 
+def _microsoft_tokens(settings: Settings, cfg: Config) -> dict[str, TokenProvider]:
+    """Build the daily check's token provider per Microsoft account a flow uses (R-6.7, R-7.9).
+
+    None without an age identity, which no sign-in can exist without.
+    """
+    if settings.age_identity_path is None:
+        return {}
+    return {
+        account: build_token_provider(settings, cfg, account, scopes_for(cfg, account))
+        for account in microsoft_accounts(cfg)
+    }
+
+
 async def _module_choices(pool: Pool, config_dir: Path) -> tuple[StoredSetting, ...]:
     """Return the stored ERP settings, which hold what the admin chose for the modules (E-D520).
 
@@ -1724,6 +1737,7 @@ class DailyRuns:
     digest: Callable[[], Awaitable[None]]
     github_health: Callable[[], Awaitable[None]] | None
     google_tokens: Callable[[], Awaitable[None]] | None
+    microsoft_tokens: Callable[[], Awaitable[None]] | None
 
 
 def _alert_button(
@@ -1748,6 +1762,7 @@ def _daily_runs(
     alert_button: Callable[[str], Button] | None,
 ) -> DailyRuns:
     """What the daily timetable runs."""
+    microsoft = _microsoft_tokens(started.steps.settings, started.cfg)
     return DailyRuns(
         backup=partial(_run_backup, started.steps.settings, started.cfg, started.steps.pool, drive),
         retention=partial(_run_retention, started.steps.pool, started.cfg),
@@ -1768,13 +1783,26 @@ def _daily_runs(
         github_health=_github_health_run(github_app, started.steps.pool, started.cfg),
         google_tokens=(
             partial(
-                watch_google_tokens,
+                watch_tokens,
                 started.steps.pool,
                 started.cfg.profiles,
                 started.google_tokens,
                 alert_button,
+                provider="google",
             )
             if started.google_tokens
+            else None
+        ),
+        microsoft_tokens=(
+            partial(
+                watch_tokens,
+                started.steps.pool,
+                started.cfg.profiles,
+                microsoft,
+                None,
+                provider="microsoft",
+            )
+            if microsoft
             else None
         ),
     )
@@ -1797,7 +1825,7 @@ def _daily_tasks(cfg: Config, runs: DailyRuns) -> list[DailyTask]:
     Housekeeping runs at the retention time. The padrón refresh runs at its
     configured weekly time, its task checking the weekday when it runs (S12.4).
     The GitHub App health check runs at the digest time only when GitHub is
-    configured; so does the Google token check (R-6.7), only when Google has accounts.
+    configured; so do the Google and Microsoft token checks (R-6.7), each only when it has accounts.
     """
     backup_at = cfg.ops.backup.at
     retention_at = (datetime.combine(date.min, backup_at) + RETENTION_DELAY).time()
@@ -1812,6 +1840,8 @@ def _daily_tasks(cfg: Config, runs: DailyRuns) -> list[DailyTask]:
         tasks.append(DailyTask(key="github_health", at=cfg.gaps.digest_at, run=runs.github_health))
     if runs.google_tokens is not None:
         tasks.append(DailyTask(key="google_tokens", at=cfg.gaps.digest_at, run=runs.google_tokens))
+    if runs.microsoft_tokens is not None:
+        tasks.append(DailyTask(key="microsoft_tokens", at=cfg.gaps.digest_at, run=runs.microsoft_tokens))
     return tasks
 
 

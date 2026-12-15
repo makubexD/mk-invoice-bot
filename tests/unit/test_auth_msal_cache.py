@@ -10,7 +10,13 @@ from typing import Any
 import pyrage
 import pytest
 
-from invoicebot.auth.msal_cache import AuthRequired, PinnedAccount, TokenProvider, WrongMailbox
+from invoicebot.auth.msal_cache import (
+    AuthRequired,
+    CheckInconclusive,
+    PinnedAccount,
+    TokenProvider,
+    WrongMailbox,
+)
 from invoicebot.auth.providers import build_token_provider
 from invoicebot.config.loader import load_config
 from invoicebot.settings import Settings
@@ -456,3 +462,60 @@ async def test_add_scopes_device_code_as_another_mailbox_is_refused_and_leaves_t
         provider.add_scopes_device_code(lambda _message: None, [SMTP_SCOPE])
 
     assert cache_path.read_bytes() == before
+
+
+async def test_check_spends_the_refresh_token_though_the_access_token_is_fresh(tmp_path: Path) -> None:
+    """R-6.7: the daily check refreshes whatever is cached, so a dead grant shows."""
+    fake = FakeHttpClient(ACCOUNT)
+    provider, _, _ = _provider(tmp_path, fake)
+    _login(provider)
+    fake.calls.clear()
+
+    await provider.check()
+
+    assert [post["grant_type"] for post in fake.token_posts()] == ["refresh_token"]
+
+
+async def test_check_of_a_refused_grant_requires_sign_in(tmp_path: Path) -> None:
+    """R-6.7, BR-D28: invalid_grant is a refusal."""
+    fake = FakeHttpClient(ACCOUNT)
+    provider, _, _ = _provider(tmp_path, fake)
+    _login(provider)
+    fake.invalid_grant = True
+
+    with pytest.raises(AuthRequired):
+        await provider.check()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [FakeResponse(503, {"error": "temporarily_unavailable"}), ConnectionError("synthetic")],
+    ids=["server_error", "unreachable"],
+)
+async def test_check_without_a_verdict_is_inconclusive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: FakeResponse | OSError
+) -> None:
+    """R-6.7, BR-O08: an outage asks for no new sign-in."""
+    fake = FakeHttpClient(ACCOUNT)
+    provider, _, _ = _provider(tmp_path, fake)
+    _login(provider)
+
+    def post(url: str, **kwargs: Any) -> FakeResponse:
+        if isinstance(answer, OSError):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(fake, "post", post)
+
+    with pytest.raises(CheckInconclusive):
+        await provider.check()
+
+
+def test_is_signed_in_only_with_a_cache(tmp_path: Path) -> None:
+    """R-6.7: an account never signed in is not checked."""
+    provider, _, _ = _provider(tmp_path, FakeHttpClient(ACCOUNT))
+    before = provider.is_signed_in()
+
+    _login(provider)
+
+    assert (before, provider.is_signed_in()) == (False, True)
