@@ -29,8 +29,13 @@ Covered: all 16 requirements `R-S1` to `R-S16`, the 12 texts of section 5 (`BR-K
 `E-D061`, `E-D075`, `E-D077`, `E-D110`, `E-D111` and `E-D660`, against `src/`, `migrations/` and `tests/`. The spec
 has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs/manual/sunat.md`) are in place.
 
-| Id  | Gap |
-| --- | --- |
+| Id         | Gap                                                                                                                                                         |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-S1, R-S5 | The spec lists four port errors; the code adds `SunatDownloadsOff` (a `SunatNotDownloadable`), answered by BR-K05's downloads-off line (E-D660). Spec lags. |
+| R-S12      | Only `SunatNotFound` is said to give BR-K03; `fetch_key` also sends `SunatInvalid` there (`pipeline/fetch_key.py`). Spec lags.                              |
+| R-S2       | The spec pins `mk-sunat-api` at `v0.2.0`; `pyproject.toml` pins `v0.3.0`. Spec lags.                                                                        |
+
+Re-checked 2026-12-15: no bug found; the three rows are the spec trailing the code, not product gaps.
 
 Fixed in the same change: with downloads switched off, or no Perunio key, a skip flag left by an earlier block no longer answers "Perunio: parado" instead of BR-K05's downloads-off line (E-D660).
 
