@@ -660,6 +660,9 @@ list (R-E50). Mock-up and costs: [mockups-proforma-logo.md](mockups-proforma-log
 - **B.** The bot writes the logo into the copy with an `=IMAGE(link)` cell. Needs a public link.
 - **C.** The bot draws the proforma PDF itself, like the packing list. Large, and the Sheet stops being the proforma.
 - **Recommended:** A. Before relying on it, put the logo in the TRIAL template and check that a copy and its PDF keep it.
+- **Decided (2026-12-15): A.** The logo lives in the proforma Sheet template; the bot draws nothing. The copy-and-PDF check on the
+  TRIAL template is not done yet: it needs a browser session in the owner's Google account (the Sheets API cannot place a
+  picture over cells). If the picture does not survive a copy or the PDF, B comes back to the owner; it is not built unasked.
 - **Source:** PR #418 (R-E50).
 
 ### 50. Ventas: a proforma price of 0
