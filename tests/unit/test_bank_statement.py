@@ -253,6 +253,9 @@ def test_match_takes_no_currency_from_a_movement_far_down() -> None:
         ("(250.00)", Decimal("-250.00")),
         ("250.00-", Decimal("-250.00")),
         ("250.00.", Decimal("250.00")),
+        ("−250.00", Decimal("-250.00")),
+        ("(S/ 250.00)", Decimal("250.00")),
+        ("1,234.50 (2.5%)", Decimal("1234.50")),
     ],
 )
 def test_a_closing_balance_is_read_whole_or_left_unread(figure: str, expected: Decimal | None) -> None:
@@ -261,3 +264,12 @@ def test_a_closing_balance_is_read_whole_or_left_unread(figure: str, expected: D
     result = match(_text([*lines, f"Saldo final {figure}"]), ACCOUNTS)
     assert isinstance(result, Matched)
     assert result.closing == expected
+
+
+@pytest.mark.parametrize("figure", ["-1,234.50", "1,234.50-", "(1,234.50)"])
+def test_a_signed_total_of_movements_is_read_by_its_size(figure: str) -> None:
+    """R-G34: the book's totals are positive, so a bank's signed charges total must not read negative."""
+    lines = range_lines("1234", "SOLES", *NOV, total_out=None)
+    result = match(_text([*lines, f"Total cargos {figure}"]), ACCOUNTS)
+    assert isinstance(result, Matched)
+    assert result.total_out == Decimal("1234.50")
