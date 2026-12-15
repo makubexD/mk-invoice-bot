@@ -3,8 +3,8 @@
 Each source names a folder under the Drive root and says what its files hold: invoice XMLs, or
 spreadsheets read by the source's column map. Files come in path, then name order, so two runs read the
 same order. A file that cannot be read is a ``LoadFile`` with a problem (the error's class name, never its
-text or the file's content) and the walk goes on. A refusal while listing, such as a 401 or 403 on the
-root, is raised: nothing can be read.
+text or the file's content) and the walk goes on. A listing that fails ends its source the same way, and
+the next source is read (R-C23). A 401 is raised: the account needs a sign-in.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Final
 
 import httpx
@@ -41,6 +41,7 @@ _ZIP_MAX_BYTES: Final = 4 * MAX_XML_BYTES
 _XLSX_SUFFIX: Final = ".xlsx"
 _CSV_SUFFIX: Final = ".csv"
 _CSV_ENCODING: Final = "utf-8-sig"
+_LISTING_ERRORS: Final = (GoogleError, TooLarge, httpx.HTTPError)
 _FILE_ERRORS: Final = (GoogleError, TooLarge, ValueError, TemplateError, TooBig, csv.Error, httpx.HTTPError)
 
 
@@ -50,28 +51,37 @@ async def drive_files(
     """Yield a ``LoadFile`` for every file under each source's folder.
 
     A folder named ``PURCHASES_FOLDER`` (anywhere in a path or the tree) is never read; one trailing
-    ``LoadFile`` with a problem says so, however many there were.
+    ``LoadFile`` with a problem says so, however many there were. A source whose listing fails gives one
+    ``LoadFile`` with a problem, after the files already yielded from it.
 
     Raises:
-        GoogleError: Drive refused a listing, e.g. a 403 on the root.
+        AuthRequired: the account's sign-in was refused.
         ValueError: ``root_id`` is not a Drive id.
     """
     skipped: list[str] = []
     for source in sources:
-        names = source.path.split("/")
-        if any(name.strip().casefold() in _SKIP for name in names):
+        if any(name.strip().casefold() in _SKIP for name in source.path.split("/")):
             skipped.append(source.path)
             continue
-        folder_id = await reader.resolve(root_id, names)
-        if folder_id is None:
-            yield LoadFile(source.name, source.path, source.path, (), problem=FOLDER_NOT_FOUND)
-            continue
-        async for entry in reader.walk(
-            folder_id, skip=_SKIP, on_skip=lambda entry: skipped.append(entry.name)
-        ):
-            yield await _read(reader, source, entry)
+        try:
+            async for file in _source_files(reader, root_id, source, lambda e: skipped.append(e.name)):
+                yield file
+        except _LISTING_ERRORS as err:
+            yield LoadFile(source.name, source.path, source.path, (), problem=type(err).__name__)
     if skipped:
         yield LoadFile("drive", "", "carpeta", (), problem=SKIPPED_FOLDER)
+
+
+async def _source_files(
+    reader: DriveReader, root_id: str, source: LoadSource, on_skip: Callable[[DriveEntry], None]
+) -> AsyncIterator[LoadFile]:
+    """Yield the files of one source's folder, or the one problem that it is not there."""
+    folder_id = await reader.resolve(root_id, source.path.split("/"))
+    if folder_id is None:
+        yield LoadFile(source.name, source.path, source.path, (), problem=FOLDER_NOT_FOUND)
+        return
+    async for entry in reader.walk(folder_id, skip=_SKIP, on_skip=on_skip):
+        yield await _read(reader, source, entry)
 
 
 async def _read(reader: DriveReader, source: LoadSource, entry: DriveEntry) -> LoadFile:

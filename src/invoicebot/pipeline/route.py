@@ -80,6 +80,7 @@ from invoicebot.states import CANCELLED, CONFIRMING, ROUTING, VALIDATING
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
 from invoicebot.store.flow_b import load_flow_data, merge_flow_data
+from invoicebot.store.gaps import is_linked
 from invoicebot.store.invoices import (
     Duplicate,
     InvoiceHead,
@@ -493,14 +494,16 @@ async def _raise_unrouted(
     reading: Reading,
     step: _Step,
 ) -> None:
-    """Raise BR-R06's gap when no routing rule matched and the buyer is known (BR-R06)."""
+    """Raise BR-R06's gap when no routing rule matched and the buyer is known (BR-R06).
+
+    An edit routes its invoice again, so an invoice already linked to the gap is not counted twice.
+    """
     if step.unrouted_buyer is None:
         return
-    await raise_gap(
-        conn,
-        GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
-        _unrouted_sighting(invoice_id, reading, step.unrouted_buyer),
-    )
+    sighting = _unrouted_sighting(invoice_id, reading, step.unrouted_buyer)
+    if await is_linked(conn, invoice_id, sighting.fields.fingerprint):
+        return
+    await raise_gap(conn, GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps), sighting)
 
 
 def _unrouted_sighting(invoice_id: int, reading: Reading, num_doc_adq: str) -> GapSighting:
