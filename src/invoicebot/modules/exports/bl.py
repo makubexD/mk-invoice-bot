@@ -15,9 +15,9 @@ from typing import Any
 
 from invoicebot.kernel.amounts import plain
 from invoicebot.modules.exports import checks
-# Numbers as a draft prints them: 1,500.25 (English), 1.500,25 or 1.500 (Spanish dot thousands: a dot and exactly
-# three digits after a 1-3 digit head with no leading zero), and plain 12.5 or 1.5 (dot decimals).
-# exactly three digits after a 1-3 digit head without a leading zero), and plain 12.5 or 1.5 (dot decimals).
+
+# Numbers as a draft prints them: 1,500.25 (English), 1.500,25 or 1.500 (Spanish dot thousands: a dot and
+# exactly three digits after a 1-3 digit head with no leading zero), and plain 12.5 or 1.5 (dot decimals).
 _NUMBER = (
     r"(?<![A-Z0-9.,])(?:[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]+)?"
     r"|[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)(?![0-9])"
