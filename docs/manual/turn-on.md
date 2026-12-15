@@ -434,7 +434,7 @@ ports (8081, and 5433 for its database, both loopback only), database, volumes, 
    trial would take over its webhook.
 2. Your Telegram numeric id (step 4 shows it after you press Start in the test bot).
 3. The ids of the Drive **ERP trial** folders and spreadsheets (the part of each link after `/folders/` or `/d/`). They
-   go only into the trial's `erp.yaml`, never into the repository.
+   go only into the trial's `erp.yaml` and `config.yaml`, never into the repository.
 4. The Google OAuth client id and secret (the id goes in `config.yaml` under `google`, the secret in the store), and
    a sign-in for the trial (step 5).
 
@@ -450,7 +450,7 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
 2. The first time only, copy the example config, then edit the copy:
 
    ```sh
-   cp -r config/. "$TRIAL_ROOT/config/"
+   git archive HEAD config | tar -x --strip-components=1 -C "$TRIAL_ROOT/config"   # tracked files only
    mv "$TRIAL_ROOT/config/example.yaml" "$TRIAL_ROOT/config/config.yaml"
    mv "$TRIAL_ROOT/config/erp.example.yaml" "$TRIAL_ROOT/config/erp.yaml"
    ```
@@ -459,6 +459,9 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
    - Keep `env: development` and `mail.send_enabled: false`, so no mail leaves.
    - Delete the `whatsapp_cloud` channel, set `enabled: true` on `telegram`, set `preferred_channel: telegram`, and put
      your id in your profile's `telegram_user_id`.
+   - Set `google.accounts.owner` to the Gmail address you sign in with, and remove `invoices_a` (or set it too).
+   - Under `flows`, `personal_google`, `sinks`: set `root_folder_id` and `spreadsheet_id` to trial copies, or delete
+     those two sinks.
    - Do not add `microsoft_*` or `sunat_*` secrets to the trial store: without them it cannot reach OneDrive (backups
      included), Outlook or SOL.
 
@@ -482,13 +485,18 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
    $C exec app invoicebot telegram ids                  # after you press Start in the test bot
    ```
 
-5. Google sign-in, on the host, into the trial store; then publish it and restart:
+5. Google sign-in, on the host. The token lands in a new temporary folder; copy it into the trial app:
 
    ```sh
-   DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5433/invoicebot CONFIG_PATH="$TRIAL_ROOT/config/config.yaml" SECRETS_PATH="$TRIAL_ROOT/secrets.age" \
-       AGE_IDENTITY_PATH="$TRIAL_ROOT/age-identity.txt" uv run invoicebot auth-google --account owner
-   uv run python scripts/trial_secrets.py
+   export DATA_DIR="$(mktemp -d)"
+   DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5433/invoicebot CONFIG_PATH="$TRIAL_ROOT/config/config.yaml" \
+       SECRETS_PATH="$TRIAL_ROOT/secrets.age" AGE_IDENTITY_PATH="$TRIAL_ROOT/age-identity.txt" \
+       uv run invoicebot auth-google --account owner
+   APP=invoicebot-trial-app-1
+   podman cp "$DATA_DIR/tokens/." "$APP":/data/tokens/
+   podman exec -u 0 "$APP" sh -c 'chown bot /data/tokens/*.google.age && chmod 600 /data/tokens/*.google.age'
    $C restart app
+   rm -rf "$DATA_DIR"; unset DATA_DIR
    ```
 
 6. Give Telegram a public address with a second quick tunnel. Keep the `--metrics` port: the live tunnel's scripts read

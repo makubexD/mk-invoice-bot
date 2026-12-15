@@ -89,6 +89,8 @@ def main() -> int:
     try:
         root = trial_root(os.environ)
         root.mkdir(parents=True, exist_ok=True)
+        # As the live folder: its ids are no other user's business.
+        root.chmod(0o700)
         with warnings.catch_warnings():
             # Without a terminal getpass would echo the token: fail instead.
             warnings.simplefilter("error", getpass.GetPassWarning)

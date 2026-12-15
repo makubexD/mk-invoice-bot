@@ -1,11 +1,10 @@
-"""Tests for the trial stack: its Compose override and its secrets script (R-9.9, R-9.13)."""
+"""Tests for the trial stack: its Compose override and its secrets script (R-9.9)."""
 
 from __future__ import annotations
 
 import importlib.util
 import stat
 import subprocess
-import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -29,8 +28,8 @@ def _plain(loader: yaml.SafeLoader, node: yaml.Node) -> Any:
 _Tagged.add_constructor("!override", _plain)
 
 
-def _script() -> ModuleType:
-    sys.path.insert(0, str(ROOT / "scripts"))
+def _script(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     spec = importlib.util.spec_from_file_location("trial_secrets", ROOT / "scripts" / "trial_secrets.py")
     assert spec is not None
     assert spec.loader is not None
@@ -40,7 +39,7 @@ def _script() -> ModuleType:
 
 
 def test_the_trial_stack_shares_nothing_with_the_live_one() -> None:
-    """R-9.13: own project, ports and config, loopback only; no start after a reboot."""
+    """R-9.9: own project, ports and config, loopback only; no start after a reboot."""
     text = (ROOT / "deploy" / "compose.trial.yml").read_text(encoding="utf-8")
     compose = yaml.load(text, Loader=_Tagged)  # noqa: S506 - _Tagged is a SafeLoader
     app, postgres = compose["services"]["app"], compose["services"]["postgres"]
@@ -72,9 +71,10 @@ def test_the_token_is_stored_private_and_never_printed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """R-9.9: hidden input ends in mode 600 encrypted files, with the other secrets made."""
-    script, root = _script(), tmp_path / "trial"
+    script, root = _script(monkeypatch), tmp_path / "trial"
     assert _run(monkeypatch, script, root, TOKEN) == 0
 
+    assert stat.S_IMODE(root.stat().st_mode) == 0o700
     for folder in (root, root / "config"):
         for name in ("age-identity.txt", "secrets.age"):
             assert stat.S_IMODE((folder / name).stat().st_mode) == 0o600
@@ -89,7 +89,7 @@ def test_the_token_is_stored_private_and_never_printed(
 
 def test_enter_keeps_the_stored_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """R-9.9: a second run with no token publishes the same secrets again."""
-    script, root = _script(), tmp_path / "trial"
+    script, root = _script(monkeypatch), tmp_path / "trial"
     assert _run(monkeypatch, script, root, TOKEN) == 0
     first = _stored(script, root, root)
 
@@ -102,16 +102,18 @@ def test_a_missing_or_malformed_token_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], typed: str
 ) -> None:
     """R-9.9: nothing is stored, and the typed text is not echoed."""
-    script, root = _script(), tmp_path / "trial"
+    script, root = _script(monkeypatch), tmp_path / "trial"
 
     assert _run(monkeypatch, script, root, typed) == 1
     assert not (root / "secrets.age").exists()
     assert "secretvalue" not in capsys.readouterr().err
 
 
-def test_a_folder_in_the_repository_or_the_live_folder_is_refused(tmp_path: Path) -> None:
+def test_a_folder_in_the_repository_or_the_live_folder_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """R-9.9: the trial secrets never land beside the code or the live bot's."""
-    script, live = _script(), tmp_path / "live"
+    script, live = _script(monkeypatch), tmp_path / "live"
     for root in (script.REPO_DIR / "config", live, live / "config"):
         with pytest.raises(ValueError, match="TRIAL_ROOT"):
             script.trial_root({"TRIAL_ROOT": str(root), "LIVE_ROOT": str(live)})
@@ -121,7 +123,7 @@ def test_a_failed_handover_to_the_container_is_reported(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """R-9.9: a failing chown is an error, not a success."""
-    script = _script()
+    script = _script(monkeypatch)
 
     def fail(*_args: object, **_kwargs: object) -> None:
         raise subprocess.CalledProcessError(1, "podman")
