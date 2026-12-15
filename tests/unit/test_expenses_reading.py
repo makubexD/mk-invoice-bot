@@ -201,3 +201,36 @@ def test_a_proof_date_before_2000_is_not_read(year: str) -> None:
 def test_a_proof_date_after_an_old_one_is_still_read() -> None:
     """R-G11: the old year is skipped, not the whole proof."""
     assert read_proof("Emitido 01/01/1987\nFecha 03/04/2026", TODAY).paid_on == date(2026, 4, 3)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Fecha 03/04/2027 Fecha de operacion 03/04/2026", date(2026, 4, 3)),
+        ("Vence 15/12/2026\nOperacion 20/11/2026", date(2026, 11, 20)),
+        ("Vence 15/12/2026 Pago 20/12/2026", None),
+    ],
+    ids=["future then past", "due date first", "every date in the future"],
+)
+def test_read_proof_skips_a_future_date_for_a_later_past_one(text: str, expected: date | None) -> None:
+    """R-G4: a future date (a due date) is passed over when a past one follows; all future asks the person."""
+    assert read_proof(text, TODAY).paid_on == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "today", "expected"),
+    [
+        ("29/02", date(2028, 3, 1), date(2028, 2, 29)),
+        ("29/02", date(2027, 3, 1), date(2024, 2, 29)),
+        ("29/02", date(2026, 11, 30), date(2024, 2, 29)),
+        ("29/02", date(2025, 1, 10), date(2024, 2, 29)),
+        ("29/02", date(2028, 1, 10), date(2024, 2, 29)),
+        ("31/04", date(2026, 11, 30), None),
+    ],
+    ids=["leap", "after a leap", "two after", "early in a year", "leap, not yet", "no such day"],
+)
+def test_typed_date_without_a_year_finds_the_last_past_day(
+    text: str, today: date, expected: date | None
+) -> None:
+    """R-G4: ``29/02`` falls back to the last past leap year (up to four years back); ``31/04`` is never a day."""
+    assert typed_date(text, today) == expected
