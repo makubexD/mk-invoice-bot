@@ -222,3 +222,13 @@ library), BR-S06_decided, GA-047, RC-031. Left for the owner:
     `docs/mockups-typed-hint.md`: a new text after a refused value, "No entendí «{texto}». Escríbelo como 15.50" for the
     amount and "No entendí «{texto}». Escríbela como dd/mm/aaaa, una fecha que exista y que no sea futura." for the date.
     - Proposed: both texts as above; the focus stays on the same field. Nothing is built until you choose the wording.
+38. **Ventas answers a refused typed value with the same question again, and a dead button with nothing.** Found in
+    the Ventas walk (`tests/integration/test_sales_walk_2.py`). (a) A typed `abc`, `-3` or `0` at VE-028 (price), VE-022
+    (margin), VE-054 (amount received) or VE-060 (date) brings back the same question with no hint of what was wrong
+    (VE-008 does say "No entendí"). Same case as question 37 for Gastos. (b) A "Confirmar" of a payment card left
+    behind by "Anular" and "Volver" opens the Ventas home (VE-001) with no word that the payment was not saved.
+    (c) A button of a cancelled or sent quotation ("Enviar", "Nueva versión", "Usar sugerido") is answered with
+    nothing at all. (d) VE-082 (money received, "Devolución", "Queda a favor", "Otro") has no "Volver", unlike VE-080 and
+    VE-081 (R-Q47). Each needs a text; none is built.
+    - Proposed: (a) reuse the question 37 line, "No entendí «{texto}». Escríbelo como …"; (b) "Ese pago ya no está
+      pendiente. No guardé nada."; (c) leave silent, a second tap is meant to do nothing (R-Q9); (d) add "Volver".

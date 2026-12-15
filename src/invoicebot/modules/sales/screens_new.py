@@ -112,10 +112,14 @@ async def _confirm(ctx: ModuleContext, customer_id: int) -> None:
 
 
 async def confirmed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> bool:
-    """ "Es este": leave the step now, so a second press finds nothing to confirm."""
+    """ "Es este": leave the step now, so a second press finds nothing to confirm.
+
+    A press that comes after the draft was made finds the lines step: it is ignored too, not
+    answered by a new customer search that would read the typed lines as a name.
+    """
     focus = ctx.focus
     if focus is None or focus.step != CONFIRM or str(focus.state.get("customer")) != arg:
-        if focus is None or focus.step != CREATING:
+        if focus is None or focus.step not in (CREATING, LINES):
             await _new(ctx, seams, msg, "")
         return False
     await ctx.set_focus(CREATING, {})
