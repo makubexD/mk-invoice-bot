@@ -77,23 +77,15 @@ def _chat(
     *,
     boxes: Sequence[tuple[int, str]] | None = BOXES,  # None: the real sales containers
     results_on: bool = True,
-    every_gasto_is_goods: bool = False,
+    sender: str = OWNER,
 ) -> CatalogChat:
     async def listed(conn: AsyncConnection[Any]) -> Sequence[tuple[int, str]]:
         return boxes or []
 
-    async def goods(conn: AsyncConnection[Any]) -> list[int]:
-        cur = await conn.execute("SELECT id FROM expenses_expenses")
-        return [row[0] for row in await cur.fetchall()]
-
     factories: dict[str, ModuleFactory] = {
         "admin": AVAILABLE["admin"],
         "catalog": AVAILABLE["catalog"],
-        "expenses": partial(
-            module.build,
-            containers=sales_api.containers if boxes is None else listed,
-            goods=goods if every_gasto_is_goods else None,
-        ),
+        "expenses": partial(module.build, containers=sales_api.containers if boxes is None else listed),
         "sales": _stub("sales", "vx_"),
     }
     if results_on:
@@ -107,7 +99,7 @@ def _chat(
         media=FakeMedia(),
         data_dir=tmp_path,
     )
-    chat = CatalogChat(pool, tmp_path, channel, factories=factories, deps=deps, sender=OWNER)
+    chat = CatalogChat(pool, tmp_path, channel, factories=factories, deps=deps, sender=sender)
     account = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA S/"}
     chat.erp_modules = {"expenses": SETTINGS, "bank": {"accounts": [account]}, "sales": {}}
     return chat
@@ -209,7 +201,16 @@ async def test_nothing_is_asked(
 
 async def test_a_press_for_a_gasto_compras_opened_links_nothing(db_pool: Pool, tmp_path: Path) -> None:
     """R-W8: the question is never shown for goods; a forged press for one is answered, not linked."""
-    chat = _chat(db_pool, tmp_path, "telegram", every_gasto_is_goods=True)
+
+    async def listed(conn: AsyncConnection[Any]) -> Sequence[tuple[int, str]]:
+        return BOXES
+
+    async def goods(conn: AsyncConnection[Any]) -> list[int]:
+        cur = await conn.execute("SELECT id FROM expenses_expenses")
+        return [row[0] for row in await cur.fetchall()]
+
+    chat = _chat(db_pool, tmp_path, "telegram")
+    chat.add_module("expenses", partial(module.build, containers=listed, goods=goods))
     done = await _register(db_pool, chat, "Transporte")
 
     answered = await chat.press(_press_of(done, "COT-2026-013"))
