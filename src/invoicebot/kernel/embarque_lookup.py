@@ -22,7 +22,7 @@ _SHIPPED_SQL = """
 """
 # shortcut: an export file has no currency; its amount is taken as the quotation's (E-D463).
 _ISSUED_SQL = """
-    SELECT id, operation_id, kind, doc, total FROM exports_files
+    SELECT id, operation_id, kind, doc, total, typed_unconfirmed FROM exports_files
     WHERE operation_id = ANY(%s) AND kind IN ('invoice', 'credit_note') ORDER BY id
 """
 _LOADED_SQL = """
@@ -37,7 +37,9 @@ class Shipped:
     """One quotation's embarque.
 
     ``invoiced`` is its export invoices less its credit notes, None until there is a numbered
-    invoice and every document has its amount.
+    invoice and every document has its amount. A number or total typed by someone other than the admin
+    does not count until the admin confirms it (E-D472): meanwhile it is None, and Resultados shows the
+    proforma.
     """
 
     load_date: date | None
@@ -51,11 +53,14 @@ class _File:
     kind: str
     doc: str | None
     total: Decimal | None
+    typed_unconfirmed: bool
 
 
 def _invoiced(filed: list[_File]) -> Decimal | None:
     documents = export_amounts.counted(filed)
-    if not any(f.kind == "invoice" for f in documents) or any(f.total is None for f in documents):
+    if not any(f.kind == "invoice" for f in documents) or any(
+        f.total is None or f.typed_unconfirmed for f in documents
+    ):
         return None
     return export_amounts.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in documents)
 
