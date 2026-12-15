@@ -11,6 +11,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.report_format import shown_date
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drafts, drive, lapse, payments, records, rights, screens_lines
 from invoicebot.modules.sales.screens import Seams, button, screen
@@ -69,7 +70,7 @@ async def _until(ctx: ModuleContext, quote: records.Quote) -> str:
     version = await records.current_version(ctx.conn, quote)
     if version.valid_until is None:
         return ""
-    return ctx.texts["VE-521"].format(date=f"{version.valid_until:%d/%m/%Y}")
+    return ctx.texts["VE-521"].format(date=shown_date(ctx.settings, version.valid_until))
 
 
 async def visible_quote(ctx: ModuleContext, arg: str) -> records.Quote | None:
@@ -144,7 +145,7 @@ async def _lapsed(ctx: ModuleContext, quote: records.Quote) -> None:
             button("newver", ctx.texts["VE-147"], quote.id),
             button("lapsed", ctx.texts["VE-156"], quote.id),
         ),
-        valid_until="" if version.valid_until is None else f"{version.valid_until:%d/%m/%Y}",
+        valid_until="" if version.valid_until is None else shown_date(ctx.settings, version.valid_until),
         customer=await customer_name(ctx, quote),
         total=drafts.money(quote.currency, version.total),
     )

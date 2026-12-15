@@ -55,7 +55,7 @@ async def send_button(ctx: ModuleContext, operation: records.Operation, kind: st
     """ "Enviar" for the mail ``kind``; none without a booking thread or while it is not due."""
     if await records.booking_thread(ctx.conn, operation.id) is None:
         return ()
-    if await letters.letter(ctx.conn, ctx.texts, ctx.areas, operation, kind) is None:
+    if await letters.letter(ctx.conn, ctx.texts, ctx.areas, operation, kind, ctx.settings) is None:
         return ()
     return (button("msend", ctx.texts["EM-145"], f"{operation.id}_{kind}"),)
 
@@ -68,7 +68,7 @@ async def offer_confirmation(ctx: ModuleContext, operation: records.Operation) -
     """The loading confirmation for the forwarder (EM-207), where its booking thread is known."""
     if not (send := await send_button(ctx, operation, "load")):
         return
-    letter = await letters.letter(ctx.conn, ctx.texts, ctx.areas, operation, "load")
+    letter = await letters.letter(ctx.conn, ctx.texts, ctx.areas, operation, "load", ctx.settings)
     if letter is None:
         return
     buttons = (*send, button("open", ctx.texts["EM-117"], operation.id))
@@ -171,7 +171,7 @@ async def _reply_now(ctx: ModuleContext, seams: Seams, arg: str) -> _Ready | Non
     if not await _may_send(ctx, operation, kind):
         await home(ctx)
         return None
-    letter = await letters.letter(ctx.conn, ctx.texts, ctx.areas, operation, kind)
+    letter = await letters.letter(ctx.conn, ctx.texts, ctx.areas, operation, kind, ctx.settings)
     thread_id = await records.booking_thread(ctx.conn, operation.id)
     if letter is None or thread_id is None or seams.mail is None:
         await card(ctx, seams, operation.id)

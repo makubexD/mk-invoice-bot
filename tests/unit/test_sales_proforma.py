@@ -226,3 +226,11 @@ def test_more_lines_than_the_range_holds_are_refused() -> None:
     """R-Q30: VE-091's case."""
     with pytest.raises(proforma.TooManyLines):
         proforma.content_of(RECORD * 16, Decimal(0), TERMS)
+
+
+def test_the_dates_of_the_file_follow_the_date_format() -> None:
+    sheets = _Sheets()
+    content = proforma.content_of(RECORD, Decimal("150.00"), TERMS)
+    asyncio.run(proforma.write(sheets, "file", HEADING, content, "%Y-%m-%d"))
+    assert sheets.named[proforma.DATE] == [["2027-01-14"]]
+    assert sheets.named[proforma.VALID_UNTIL] == [["2027-01-16"]]

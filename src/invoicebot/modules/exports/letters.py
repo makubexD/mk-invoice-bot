@@ -11,6 +11,8 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel.live_settings import LiveSettings
+from invoicebot.kernel.report_format import shown_date
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import documents, packing_file, records
@@ -44,6 +46,7 @@ class _Asked:
     areas: Set[str]
     operation: records.Operation
     noted: documents.Documents
+    settings: LiveSettings
 
 
 def _attached(filed: list[records.File]) -> tuple[Attached, ...]:
@@ -134,7 +137,7 @@ async def _loading(asked: _Asked) -> Letter | None:
     pdf = await _proforma(asked, sale.agreed_version or sale.current_version)
     if pdf is None:
         return None
-    values = {"date": f"{day:%d/%m/%Y}", "time": f"{hour:%H:%M}", "place": branch.address}
+    values = {"date": shown_date(asked.settings, day), "time": f"{hour:%H:%M}", "place": branch.address}
     return Letter(asked.texts["EM-207"].format(**values), (pdf,))
 
 
@@ -171,7 +174,8 @@ async def letter(
     areas: Set[str],
     operation: records.Operation,
     kind: str,
+    settings: LiveSettings,
 ) -> Letter | None:
     """The mail ``kind`` of the operation, or None while it is not due."""
     noted = await documents.get(conn, operation.id)
-    return await _BUILDERS[kind](_Asked(conn, texts, areas, operation, noted))
+    return await _BUILDERS[kind](_Asked(conn, texts, areas, operation, noted, settings))

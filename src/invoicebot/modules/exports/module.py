@@ -216,6 +216,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     )
     return Module(
         name=NAME,
+        reads_date_format=True,
         area=ids.AREA,
         title=AREA_TITLES[ids.AREA],
         commands=(MenuEntry(ids.COMMAND, "EM-194"), guides.entry(guides.EXPORTS)),

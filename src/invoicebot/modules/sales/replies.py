@@ -22,6 +22,7 @@ from invoicebot.kernel import notice_holds, notices
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.report_format import shown_date
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drafts, drive, ids, records, reply_files
 from invoicebot.modules.sales.audit import By, audit_change
@@ -126,7 +127,7 @@ async def arrived(
     if until is None:
         values["files"] = shown
     else:
-        values["valid_until"] = f"{until:%d/%m/%Y}"
+        values["valid_until"] = shown_date(task.settings, until)
     paying = task.as_module("expenses") is not None and await owing(conn, quote)
     buttons = _choices(task.texts, quote, event_id, until is not None, paying=paying)
     text_id = "VE-044" if until is None else "VE-045"
@@ -257,7 +258,7 @@ async def _send_lapsed(ctx: ModuleContext, quote: records.Quote, reply: Reply, u
             button("rver", ctx.texts["VE-147"], reply.id),
             button("rother", ctx.texts["VE-146"], reply.id),
         ),
-        valid_until=f"{until:%d/%m/%Y}",
+        valid_until=shown_date(ctx.settings, until),
         **await _said(ctx, quote, reply),
     )
 

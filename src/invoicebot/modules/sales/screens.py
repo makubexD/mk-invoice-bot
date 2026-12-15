@@ -12,6 +12,7 @@ from invoicebot.kernel.files import Media, SlowSlots
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.report_format import date_format
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.wiring import MailSenderSlot
 from invoicebot.modules.catalog import api as catalog_api
@@ -54,6 +55,7 @@ def files_of(task: TaskContext, seams: Seams) -> drive.Files:
         task.timezone,
         seams.turns,
         seams.matching,
+        date_format(task.settings),
     )
 
 

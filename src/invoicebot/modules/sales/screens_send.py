@@ -10,6 +10,7 @@ from datetime import date
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import typed_lines
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.report_format import shown_date
 from invoicebot.kernel.screens import today
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
@@ -326,7 +327,7 @@ async def _card(ctx: ModuleContext, quote: records.Quote, preview: _Preview) -> 
         customer="" if customer is None else customer.short_name[:_NAME_MAX],
         total=drafts.money(quote.currency, version.total),
         terms=drafts.cut(version.terms, _TERMS_MAX),
-        valid_until=f"{drive.valid_until(version, preview.today):%d/%m/%Y}",
+        valid_until=shown_date(ctx.settings, drive.valid_until(version, preview.today)),
         pdf=preview.link,
     )
 

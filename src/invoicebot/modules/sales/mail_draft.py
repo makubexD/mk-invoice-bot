@@ -14,6 +14,7 @@ from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import CompanyMail, DraftGone, MailDraft, ReadMail, SavedDraft
 from invoicebot.kernel.mail_send import register_thread, sent_by_bot
 from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.report_format import shown_date
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drive, ids, records
 
@@ -46,7 +47,7 @@ async def compose(task: TaskContext, quote_id: int, letter: Letter) -> MailDraft
         number=quote.number,
         version=version.version,
         terms=version.terms,
-        valid_until=f"{drive.valid_until(version, letter.today):%d/%m/%Y}",
+        valid_until=shown_date(task.settings, drive.valid_until(version, letter.today)),
     )
     return MailDraft(
         letter.customer.emails,

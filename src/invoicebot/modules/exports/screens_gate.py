@@ -8,6 +8,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.daily import holders_of
 from invoicebot.kernel.registry import CONTAINER_AREA, ModuleContext
+from invoicebot.kernel.report_format import shown_date
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import gate, records, rights, screens_place
 from invoicebot.modules.exports.audit import By
@@ -66,7 +67,7 @@ async def refused(ctx: ModuleContext, quote_id: int) -> None:
     """
     if (operation := await records.live_operation(ctx.conn, quote_id)) is not None:
         day = operation.confirmed_at.astimezone(ZoneInfo(ctx.timezone))
-        await ctx.reply("EM-004", record=operation.number, date=f"{day:%d/%m/%Y}")
+        await ctx.reply("EM-004", record=operation.number, date=shown_date(ctx.settings, day))
         return
     if not rights.allowed(ctx.areas, "confirm"):
         return

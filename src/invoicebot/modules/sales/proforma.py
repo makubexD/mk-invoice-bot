@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
+from invoicebot.kernel.report_format import DEFAULT_DATE_FORMAT
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.kernel.typed_lines import LINE_ROWS
 from invoicebot.kernel.untrusted import has_unsafe_char
@@ -95,16 +96,22 @@ def content_of(lines: Sequence[Line], total: Decimal, terms: str) -> Content:
     return Content(rows, [[total]], [[terms]])
 
 
-async def write(sheets: SheetValues, file_id: str, heading: Heading, content: Content) -> None:
+async def write(
+    sheets: SheetValues,
+    file_id: str,
+    heading: Heading,
+    content: Content,
+    date_format: str = DEFAULT_DATE_FORMAT,
+) -> None:
     """Fill every range; each value is written raw, never as a formula."""
     ranges: tuple[tuple[str, Grid], ...] = (
         (NUMBER, [[heading.number]]),
-        (DATE, [[f"{heading.today:%d/%m/%Y}"]]),
+        (DATE, [[heading.today.strftime(date_format)]]),
         (CUSTOMER, [[heading.customer]]),
         (LINES, content.lines),
         (TOTAL, content.total),
         (TERMS, content.terms),
-        (VALID_UNTIL, [[f"{heading.valid_until:%d/%m/%Y}"]]),
+        (VALID_UNTIL, [[heading.valid_until.strftime(date_format)]]),
     )
     for name, rows in ranges:
         await sheets.write_named(file_id, name, rows)

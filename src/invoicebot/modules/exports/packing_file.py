@@ -15,6 +15,7 @@ from functools import partial
 from zoneinfo import ZoneInfo
 
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.report_format import shown_date
 from invoicebot.kernel.storage import Cell
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import documents, drive, images, packing_data, packing_pdf, records
@@ -187,7 +188,7 @@ async def _prefill(
         buyer=_block(buyer),
         origin=seams.settings.current.loading_port,
         destination=operation.destination_port or "",
-        date=f"{today:%d/%m/%Y}",
+        date=shown_date(ctx.settings, today),
         remarks="",
         container_type=operation.container_type or "",
         container=(noted and noted.container) or "",

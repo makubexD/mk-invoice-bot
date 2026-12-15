@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -12,12 +13,15 @@ import pytest_asyncio
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
     DB_PERSON,
+    OWNER,
     SENDER,
     Channel,
     clean_catalog_chat,
 )
 from integration.sales_chat import sales_chat
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS
+from invoicebot.kernel.report_format import DATE_FORMAT_KEY
+from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -166,3 +170,17 @@ async def test_a_seller_sees_only_their_own(db_pool: Pool, tmp_path: Path) -> No
     for name in ("open", "seepdf", "resume", "newver", "copy"):
         replies = await chat.press(f"ven_{name}_{theirs}")
         assert not [r for r in replies if (r.rule_id or "").startswith("VE-")]
+
+
+async def test_the_date_format_setting_changes_the_dates_of_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """report.date_format: the card writes the validity date as the owner chose; the default is dd/mm/yyyy."""
+    quote_id = await _quote(db_pool, "COT-2027-0001", "sent")
+    chat = sales_chat(db_pool, tmp_path, CHANNELS[0])
+    await chat.send("/ventas")
+    settings = await chat.live_settings()
+    row = StoredSetting(DATE_FORMAT_KEY, "%Y-%m-%d", OWNER, datetime.now(UTC))
+    settings.put(DATE_FORMAT_KEY, row)
+
+    replies = await chat.press(f"ven_open_{quote_id}")
+
+    assert "vence 2027-03-05" in replies[-1].text

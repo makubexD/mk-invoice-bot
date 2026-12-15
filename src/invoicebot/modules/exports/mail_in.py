@@ -21,6 +21,7 @@ from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import MailSend, TaskContext
+from invoicebot.kernel.report_format import shown_date
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import ids, mail_out, mail_text, records, unit
 from invoicebot.modules.exports.audit import By
@@ -121,12 +122,13 @@ async def _loading_offer(
             button("mdate", words["EM-101"], arg),
             button("edit", words["EM-151"], f"{operation.id}_date"),
         )
-        return "EM-072", buttons, {"date": f"{day:%d/%m/%Y}", "hour": _at(found.hour)}
+        return "EM-072", buttons, {"date": shown_date(task.settings, day), "hour": _at(found.hour)}
     buttons = (
         button("mdate", words["EM-149"], arg),
         button("open", words["EM-150"], operation.id),
     )
-    was, now = f"{old:%d/%m/%Y}{_at(kept)}", f"{day:%d/%m/%Y}{_at(found.hour or kept)}"
+    was = f"{shown_date(task.settings, old)}{_at(kept)}"
+    now = f"{shown_date(task.settings, day)}{_at(found.hour or kept)}"
     return "EM-073", buttons, {"old": was, "new": now}
 
 
