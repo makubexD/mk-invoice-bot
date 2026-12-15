@@ -154,6 +154,7 @@ def test_an_eb_series_is_a_boleta() -> None:
         ("Fecha: 15 dic. 2025", date(2025, 12, 15)),
         ("Fecha: 15 DIC 2025", date(2025, 12, 15)),
         ("Fecha: 15 de diciembre de 2025", date(2025, 12, 15)),
+        ("Fecha: 15 de diciembre del 2025", date(2025, 12, 15)),
         ("Fecha: 3 setiembre 2026", date(2026, 9, 3)),
         ("Fecha: 3 sept. 2026", date(2026, 9, 3)),
         ("Date: 15 Dec 2025", date(2025, 12, 15)),
@@ -176,6 +177,7 @@ def test_read_proof_reads_the_month_in_every_written_form(text: str, expected: d
         ("Para pagar el servicio de agua\nDestinatario: Ana", "Ana"),
         ("Para: Juan Perez", "Juan Perez"),
         ("Para\nJuan Perez", "Juan Perez"),
+        ("Para    Juan Perez", "Juan Perez"),
     ],
 )
 def test_read_proof_para_is_a_payee_label_only_on_its_own(text: str, payee: str | None) -> None:

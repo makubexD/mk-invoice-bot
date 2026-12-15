@@ -37,7 +37,7 @@ _AMOUNT_LABEL: Final = re.compile(r"(?<!sub)(?<!sub )(?<!sub-)\b(?:monto|importe
 # Thousands set apart by a space ("S/ 1 234.50"): the first group alone is never the amount.
 _SPACED_THOUSANDS: Final = re.compile(r"[ \t\u00a0\u202f][0-9]{3}(?![0-9])")
 _DATE: Final = re.compile(
-    r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+(?:de\s+)?([a-z]{3,10})\.?\s+(?:de\s+)?(\d{4})\b"
+    r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+(?:de\s+)?([a-z]{3,10})\.?\s+(?:del?\s+)?(\d{4})\b"
 )
 # Each month by its short and full names, Spanish and English; the text is folded first, so no accents.
 _MONTH_NAMES: Final = (
@@ -55,9 +55,10 @@ _MONTH_NAMES: Final = (
     ("dic", "diciembre", "dec", "december"),
 )
 _MONTHS: Final = {name: number for number, names in enumerate(_MONTH_NAMES, start=1) for name in names}
-# "Para" labels a payee only on its own or before a colon: "Para pagar el recibo" is a sentence.
+# "Para" labels a payee only on its own, before a colon or before a column gap of two spaces:
+# "Para pagar el recibo" is a sentence.
 _PAYEE_LABEL: Final = re.compile(
-    r"^\s*(?:(?:destinatario|beneficiario|enviado a|a nombre de)\b|para(?=\s*:|\s*$))\s*:?\s*(.*)$",
+    r"^\s*(?:(?:destinatario|beneficiario|enviado a|a nombre de)\b|para(?=\s*:|\s*$|\s{2,}\S))\s*:?\s*(.*)$",
     re.IGNORECASE,
 )
 _PAYEE_MAX: Final = 60

@@ -798,7 +798,7 @@ XML must match the invoice, so only the PDF can be forged. See the [mock-up](moc
 
 "Adjuntar" then "Factura" files the number it reads or is typed, even when another expense of the same vendor that is
 not annulled already has it. The mail-filing and invoice-pick paths skip such a number, and Recibos refuses it
-(`invoice_filed`, R-G40), but the specs (R-G13, R-G14) do not say what a manual attach does, so the code is unchanged.
+(`invoice_filed`, R-G40), but the specs (R-G13, R-G16) do not say what a manual attach does, so the code is unchanged.
 
 | Options                                                                                       | Recommended and why                                                     |
 | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
