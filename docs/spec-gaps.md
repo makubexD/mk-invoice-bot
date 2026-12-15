@@ -16,10 +16,6 @@ Covered: all 19 requirements `R-W1` to `R-W19`, decisions `E-D460` to `E-D466` a
 | R-W16 | A provisional container's list line says "provisional" where the spec's "collected share" would go. Matches `docs/mockups-e8-results.md`.                                                                                                                                                                                                                   |
 | R-W17 | The month screen shows the total of gastos with no container; the split by category is on the "Gastos sin embarque" screen.                                                                                                                                                                                                                                 |
 
-Not proved by a test yet: E-D460 (a person with only Gastos answers GA-041; every test runs as owner), RS-505, RS-517
-and RS-524 as rendered text, the R-W6 cap, R-W3 beyond "no jobs", and ROUND_HALF_UP of R-W11 on a non-round
-proportion.
-
 Fixed in the same change: two credit notes still to be numbered counted as one in the sale (`net_of` keyed them
 together), so the sale was too high; each unnumbered file now counts.
 
