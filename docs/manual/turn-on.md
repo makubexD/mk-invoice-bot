@@ -44,7 +44,7 @@ The next three were last checked on 2026-12-08:
 ## What only the owner can do, per module (2026-12-09)
 
 The switch itself is no longer one of them: the host can run `invoicebot module on|off <name>` (manual, ERP modules, "Switching a
-module from the server"), which stores the same switch as the chat with `--yes` (without it, it only says what would happen), audited as `module_switched` with `via: cli`. What
+module from the server"), which stores the same switch as the chat with `--yes` (without it, it only says what would happen) but does not restart the bot: the switch applies at the next start, so restart the app after it. `invoicebot module original <name> --yes` removes the stored choice so `erp.yaml` decides again. Audited as `module_switched` with `via: cli`. What
 remains is data the bot cannot invent. This is a summary, not the list: each module's own section below has every item.
 
 | Module        | Waits for the owner                                                                                                                     | Why the bot cannot do it                                                                                                    |
@@ -132,7 +132,7 @@ Every module can be switched off without losing data; it only stops answering, a
 
 - **[/admin]** "Módulos" → the module → "Apagar" → "Confirmar". It is refused with the reason while another module needs
   it (AD-619: "Gastos" while "Recibos" is on; turn the dependent one off first).
-- **[server]** `invoicebot module off <name> --yes` does the same (manual, [ERP modules](erp-modules.md#switching-a-module-from-the-server)).
+- **[server]** `invoicebot module off <name> --yes` stores the same switch but does not restart the bot; restart it for the change to apply (manual, [ERP modules](erp-modules.md#switching-a-module-from-the-server)).
 - Saved "Datos", rows, files and the Drive and mailbox sign-ins stay. Turn it on later with "Encender".
 - What was done already stays done: sent mail, a payment's book row (an expense with a payment cannot be cancelled),
   files in Drive. So make the first check with something you can undo, as each step says.
@@ -516,7 +516,7 @@ can read it.
 
 ## Optional: WhatsApp notices outside the 24-hour window
 
-Leave `notices.whatsapp_template` unset: each template message is paid. If ever wanted, it needs a template approved by
+Leave `notices.whatsapp_template` (in `erp.yaml`) unset: each template message is paid. If ever wanted, it needs a template approved by
 Meta (**[server]**) and "Ajustes" → "WhatsApp" → "Pagar plantillas" (owner only).
 
 ## Optional and unused: the trial stack

@@ -17,8 +17,8 @@ roadmap's "T2 owner setup" (`docs/plan-telegram.md`) has the reasons for each st
    BotFather's message. Make `telegram_webhook_secret` with
    `uv run python -c "import secrets; print(secrets.token_urlsafe(32))"`. The app refuses a secret shorter than 32
    characters or outside `A-Z a-z 0-9 _ -` (D184). Never paste either value into a chat, the repo or a shell variable.
-4. **Close the bot to groups.** In BotFather: `/setjoingroups` → Disable. Optional: `/setdescription` and
-   `/setcommands`.
+4. **Close the bot to groups.** In BotFather: `/setjoingroups` → Disable. Optional: `/setdescription`. Skip
+   `/setcommands`: the bot publishes its own menu at start (`invoicebot telegram commands` republishes it).
 5. **Every sender presses Start.** Each sender opens `t.me/<username>` and presses **Start**. A bot cannot write
    first: until a sender has pressed Start, a send to them fails for good (403).
 6. **Collect the sender ids** before any webhook is set (Telegram keeps the messages until then). The command reads

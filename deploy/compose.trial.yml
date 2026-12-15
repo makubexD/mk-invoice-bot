@@ -1,6 +1,6 @@
 # Trial stack (turn-on): a second bot beside the live one, with its own Compose project, port,
 # database, volumes and config. Layer it on docker-compose.yml only, never on compose.live.yml.
-# How to run it: docs/manual/turn-on.md, "Trial stack".
+# How to run it: docs/manual/turn-on.md, "Optional and unused: the trial stack".
 name: invoicebot-trial
 services:
   app:

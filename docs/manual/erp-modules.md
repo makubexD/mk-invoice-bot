@@ -162,7 +162,7 @@ who did it and the address (`AD-033`, `AD-034`). Quotation mail copies it (R-Q14
 
 ### Cotizaciones: host settings (mvp2b spec R-Q2)
 
-Three optional keys of `erp.yaml`, shown in `config/erp.example.yaml`. Add them only once the image that knows them
+Optional keys of `erp.yaml`, shown in `config/erp.example.yaml`. Add them only once the image that knows them
 is running: an older image refuses an unknown key and starts with **every** ERP module off. For the same reason,
 remove them before rolling back to such an image.
 
@@ -171,6 +171,8 @@ remove them before rolling back to such an image.
   `mail.poll_minutes` defaults to 5. If it is also the account of Gastos or the statements, that one stored token
   can read and send the company's mail as well as use Drive and Sheets. Add the key only when a module that uses
   mail is turned on.
+- `mail.send_enabled` (default `false`) and `mail.send_only_to`: while `send_enabled` is off, Ventas, Compras and
+  Embarques only save a Gmail draft; see [turn-on.md](turn-on.md).
 - `operations_folder_id`: the Drive folder that holds one folder per quotation and purchase.
 - `notices.whatsapp_template` (`name`, `language`): the template Meta approved for pending notices.
 
@@ -613,12 +615,12 @@ The template is the owner's own Google Sheet, shared with the bot's Google accou
 | Named range    | Size        | Holds                                                     |
 | -------------- | ----------- | --------------------------------------------------------- |
 | `quote_number` | 1 cell      | the number, such as `COT-2027-007`                        |
-| `quote_date`   | 1 cell      | the day it was written, `dd/mm/yyyy`                      |
+| `quote_date`   | 1 cell      | the day it was written, in the date format of /admin → Ajustes → Empresa → Formato de fecha (default `dd/mm/yyyy`)                      |
 | `customer`     | 1 cell      | the customer's name                                       |
 | `lines`        | 30 rows × 5 | quantity, unit, product, price, amount; unused rows empty |
 | `total`        | 1 cell      | the total                                                 |
 | `terms`        | 1 cell      | the payment terms                                         |
-| `valid_until`  | 1 cell      | the last day it is valid, `dd/mm/yyyy`                    |
+| `valid_until`  | 1 cell      | the last day it is valid, in that same date format                    |
 
 `modules.sales.proforma_tab` names the one tab the PDF is made from. Do not put formulas inside these ranges: the bot
 overwrites them. A person may edit `lines`, `total` and `terms` by hand; the bot then takes what the file says.
