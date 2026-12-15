@@ -187,3 +187,8 @@ async def test_unavailable_database_returns_503(
 def test_deeply_nested_body_is_refused_instead_of_raising() -> None:
     """R-1.3: a body nested past the decoder's recursion limit gets 400, not a crash."""
     assert parse_json(b"[" * 100_000) is None
+
+
+def test_a_body_with_an_integer_over_the_digit_limit_is_refused_instead_of_raising() -> None:
+    """R-1.3: a number of 5,000 digits gets 400 (None here), not a 500 Meta would retry."""
+    assert parse_json(b'{"x": ' + b"1" * 5000 + b"}") is None

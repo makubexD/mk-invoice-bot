@@ -128,6 +128,12 @@ def test_parse_receipt_refuses_a_receipt_without_its_type() -> None:
         parse_receipt(data, RECEIPT_KEY)
 
 
+def test_parse_receipt_refuses_a_deeply_nested_receipt_as_not_json() -> None:
+    """R-7.14: nesting past the decoder's recursion limit is a ValueError, not a RecursionError."""
+    with pytest.raises(ValueError, match="not JSON"):
+        parse_receipt(b"[" * 4_000, RECEIPT_KEY)
+
+
 def test_parse_receipt_refuses_another_type() -> None:
     """R-7.14: a job file renamed into the receipt folder, type ``job``, is refused."""
     data = _signed({"type": "job", "job_id": JOB_ID, "sent_at": "2026-11-16T10:30:00+00:00"})
