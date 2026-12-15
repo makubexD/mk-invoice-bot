@@ -36,10 +36,13 @@ _WAITING_SQL = """
     WHERE kind = 'reply' AND EXISTS (
         SELECT 1 FROM jsonb_array_elements(attachments) AS file
         WHERE file->>'file_id' IS NULL AND file->>'given_up' IS NULL
+            AND coalesce((file->>'retry_at')::timestamptz <= now(), true)
     )
     ORDER BY id
 """
 _SET_SQL = "UPDATE sales_events SET attachments = %s WHERE id = %s"
+#: A minute longer after each failure, as Embarques waits: ten tries take about 45 minutes.
+_RETRY_AT_SQL = "SELECT (now() + %s * interval '1 minute')::text"
 
 #: ``part`` is the file's place among the message's files; ``file_id`` is None until it is in Drive.
 type File = dict[str, Any]
@@ -108,7 +111,7 @@ async def _file(
         )
         inside = await files.folders.ensure_folder(folder_id, PAYMENTS_FOLDER)
         kept: list[File] = []
-        for file in attachments:
+        for index, file in enumerate(attachments):
             data = found[file["part"]].data if file["part"] < len(found) else b""
             # One that is not what its name says is dropped.
             if file["file_id"] is None:
@@ -118,6 +121,10 @@ async def _file(
                 name = f"{PurePosixPath(file['name']).stem}.{ext}"
                 file_id, _ = await expenses_api.save_once(files.folders, inside, name, data, ext)
                 file = {**file, "name": name, "file_id": file_id}
+                # Recorded at once: a later file that fails must not report this one as unsaved.
+                attachments[index] = file
+                async with files.transaction() as conn:
+                    await conn.execute(_SET_SQL, (Jsonb(attachments), event_id))
             kept.append(file)
         async with files.transaction() as conn:
             await records.set_folder(conn, quote_id, folder_id)
@@ -136,12 +143,14 @@ async def _tell(
     quote = await records.get_quote(conn, quote_id)
     if quote is None:
         return
+    row = await (await conn.execute(_RETRY_AT_SQL, (tries,))).fetchone()
+    retry_at = None if row is None else row[0]
     marked: list[File] = []
     for file in attachments:
         if file["file_id"] is None:
             if not file.get("told"):
                 await task.notify(conn, quote.created_by, "VE-098", record=quote.number, file=file["name"])
-            file = {**file, "told": True, "tries": tries}
+            file = {**file, "told": True, "tries": tries, "retry_at": retry_at}
         marked.append(file)
     await conn.execute(_SET_SQL, (Jsonb(marked), event_id))
 

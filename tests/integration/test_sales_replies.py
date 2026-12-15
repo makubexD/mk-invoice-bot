@@ -31,6 +31,7 @@ from invoicebot.store.db import Pool
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 _BUYER = "compras@example.com"
+_SELLER = "vendedora"
 _PDF = MediaFile(b"%PDF-1.4 voucher", "application/pdf", "voucher.pdf")
 _ALL = ["Aceptó y pagó", "Aceptó, sin pago", "Otra cosa"]
 
@@ -240,17 +241,29 @@ async def test_a_reply_file_drive_refuses_is_told_once_and_retried(sent: Sent) -
 
     ((before,),) = await desk.sql("SELECT coalesce(max(id), 0) FROM outbox")
     await _file_replies(desk)
+    await _wait_is_over(desk)
     await _file_replies(desk)
     told = await desk.sql("SELECT payload_json->>'rule_id' FROM outbox WHERE id > %s", before)
+    await _wait_is_over(desk)
     await _file_replies(desk)
 
     assert told == [("VE-098",)]
     assert _in_drive(desk) == ["voucher.pdf"]
 
 
+async def _wait_is_over(desk: Desk) -> None:
+    """The wait before the next try has passed."""
+    await desk.sql(
+        "UPDATE sales_events SET attachments = "
+        "(SELECT jsonb_agg(file - 'retry_at') FROM jsonb_array_elements(attachments) AS file) "
+        "WHERE jsonb_array_length(attachments) > 0 RETURNING id"
+    )
+
+
 async def _told_while_filing(desk: Desk, runs: int) -> list[str]:
     ((before,),) = await desk.sql("SELECT coalesce(max(id), 0) FROM outbox")
     for _ in range(runs):
+        await _wait_is_over(desk)
         await _file_replies(desk)
     rows = await desk.sql("SELECT payload_json->>'rule_id' FROM outbox WHERE id > %s ORDER BY id", before)
     return [rule for (rule,) in rows]
@@ -269,15 +282,29 @@ async def test_a_reply_file_that_never_saves_is_given_up_after_ten_tries(sent: S
     assert _in_drive(desk) == []
 
 
+async def test_a_failed_reply_file_is_not_tried_again_at_once(sent: Sent) -> None:
+    """R-Q3: ten tries are not used up by ten runs in ten minutes."""
+    desk, watch = sent
+    await _replied(desk, watch, _PDF)
+    desk.mail.fail["attachments"] = [StorageUnavailable("gmail")]
+
+    await _file_replies(desk)
+    await _file_replies(desk)
+
+    assert _in_drive(desk) == []
+
+
 async def test_a_refused_reply_file_is_given_up_at_once(sent: Sent) -> None:
     """R-Q3: a refusal is not tried again."""
     desk, watch = sent
     await _replied(desk, watch, _PDF)
     desk.mail.fail["attachments"] = [StorageRefused("gmail")]
+    await desk.sql("UPDATE sales_quotes SET created_by = %s RETURNING id", _SELLER)
 
     told = await _told_while_filing(desk, 2)
 
-    assert told == ["VE-190"]
+    # One to who created the quotation and one to the admin.
+    assert told == ["VE-190", "VE-190"]
     assert _in_drive(desk) == []
 
 
