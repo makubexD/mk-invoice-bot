@@ -34,6 +34,7 @@ async def test_job_takes_the_expenses_lock_before_the_book_lock(monkeypatch: pyt
     async def sync_book(*_args: Any) -> None:
         # what the real book steps do: take the book's lock while the expenses lock is held
         assert env.lock.locked(), "the book lock was taken without the expenses lock (E-D085)"
+        assert not BOOK_LOCK.locked(), "the book lock was already held when the job took it (E-D085)"
         async with BOOK_LOCK:
             seen.append((env.lock.locked(), BOOK_LOCK.locked()))
 
