@@ -88,11 +88,13 @@ def match(
     product is a doubt with reason ``first_load``, so people decide whether two loaded names are one
     product (R-C14, E-D051). An exact key is unchanged.
     """
-    if not key.tokens:
+    if not key.key:
         return Match("new", None, 0.0, ())
     exact = [candidate.product_id for candidate in candidates if candidate.key.key == key.key]
     if exact:
         return Match("exact", min(exact), 1.0, ())
+    if not key.tokens:  # a size or pack alone is never scored against other names
+        return Match("new", None, 0.0, ())
     ranked = _rank_products(key, candidates, settings.word_threshold)
     if not first_load:
         for product in ranked:

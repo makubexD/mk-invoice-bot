@@ -82,6 +82,17 @@ def test_description_without_brand_item_words_matches_nothing() -> None:
     assert _match("X 6") == Match("new", None, 0.0, ())
 
 
+def test_description_without_brand_item_words_matches_its_own_exact_key() -> None:
+    """R-C14: a size-only name is not fuzzy-matched, but the same key again is the same product, not a new one."""
+    assert _match("1 kg", (_candidate(9, "1 KG"),)) == Match("exact", 9, 1.0, ())
+    assert _match("1 kg", (_candidate(9, "2 KG"),)) == Match("new", None, 0.0, ())
+
+
+def test_a_name_that_normalises_to_nothing_never_matches() -> None:
+    """R-C14: punctuation only has an empty key; two such names are not one product."""
+    assert _match("!!", (_candidate(9, "!!"),)) == Match("new", None, 0.0, ())
+
+
 def test_empty_catalog_gives_a_new_product() -> None:
     """R-C14: with no candidates the best score is 0.0."""
     assert _match("Arroz Costeño 1 kg", ()) == Match("new", None, 0.0, ())
