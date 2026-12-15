@@ -394,11 +394,16 @@ async def _no_new_invoice(ctx: ModuleContext, _seams: Seams, _msg: InboundMessag
 
 
 @step("correction")
-async def _typed(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
+async def _typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     """The number or total a document did not give (EM-065, EM-067)."""
     state = ctx.focus.state if ctx.focus is not None else {}
     if (operation := await workable(ctx, str(state.get("operation", "")))) is None:
         await ctx.close_focus()
+        return
+    asked = next((f for f in await _issued(ctx, operation) if str(f.id) == str(state.get("file"))), None)
+    if asked is None or (asked.doc if state.get("field") == "doc" else asked.total) is not None:
+        await ctx.close_focus()  # that file was replaced or read since the question
+        await card(ctx, seams, operation.id)
         return
     doc, total = None, None
     if state.get("field") == "doc":

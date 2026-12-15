@@ -149,3 +149,9 @@ def test_a_seal_in_other_non_ascii_digits_is_refused_not_kept() -> None:
 def test_a_seal_typed_with_a_number_mark_is_kept_without_it(typed: str) -> None:
     """R-E13: the mark is not part of the seal, so it compares with a document's."""
     assert unit.parse(f"Precinto aduana: {typed}") == {"seal_customs": "123456"}
+
+
+def test_a_seal_is_kept_in_capitals() -> None:
+    """R-E29: a seal retyped in lowercase is the same seal, not a change."""
+    assert unit.parse("Precinto aduana: ab12345") == {"seal_customs": "AB12345"}
+    assert unit.read_seals("ab12345 xy99887") == {"seal_customs": "AB12345", "seal_line": "XY99887"}

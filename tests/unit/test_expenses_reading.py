@@ -190,3 +190,14 @@ def test_read_proof_a_zero_total_before_the_real_total_does_not_blank_the_amount
     found = read_proof("Total S/ 0.00\nComision S/ 0.00\nTotal S/ 150.00", TODAY)
 
     assert (found.amount, found.currency) == (Decimal("150.00"), "PEN")
+
+
+@pytest.mark.parametrize("year", ["0001", "1987", "1999"])
+def test_a_proof_date_before_2000_is_not_read(year: str) -> None:
+    """R-G11: a misread or unrelated old year is asked for, as a typed one is refused."""
+    assert read_proof(f"Constancia 01/01/{year} Total S/ 10.00", TODAY).paid_on is None
+
+
+def test_a_proof_date_after_an_old_one_is_still_read() -> None:
+    """R-G11: the old year is skipped, not the whole proof."""
+    assert read_proof("Emitido 01/01/1987\nFecha 03/04/2026", TODAY).paid_on == date(2026, 4, 3)
