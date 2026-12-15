@@ -14,6 +14,21 @@ Mark = Literal["✓", "✗", "?"]
 #: A document's number as a person may type it.
 DOC_NUMBER = re.compile(r"[A-Z0-9][A-Z0-9 -]{2,19}")
 
+_SERIE_NUMBER = re.compile(r"([A-Z0-9]{4})(?: ?- ?| )([0-9]{1,8})")
+
+
+def doc_number(text: str) -> str | None:
+    """A typed document number as ``SERIE-NUMBER`` (``f001 - 12`` is ``F001-12``), or None when it is not one.
+
+    One spelling, so the same document typed and read is one document (R-E24, R-E25).
+    """
+    spaced = " ".join(text.upper().split())
+    if DOC_NUMBER.fullmatch(spaced) is None:
+        return None
+    found = _SERIE_NUMBER.fullmatch(spaced)
+    return f"{found[1]}-{found[2]}" if found else spaced
+
+
 _PLATE = r"(?=[0-9]{0,2}[A-Z])[A-Z0-9]{3}-[0-9]{3}"
 #: What another value of the same fact looks like in a document, by unit column.
 _SHAPES = {

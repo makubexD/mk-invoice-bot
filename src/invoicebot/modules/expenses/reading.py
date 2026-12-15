@@ -68,8 +68,11 @@ _TYPED_AMOUNT: Final = re.compile(
     r"(S/\.?|US\$|USD|\$)?\s*([0-9]{1,3}(?:,[0-9]{3}){1,2}|[0-9]{1,8})(\.[0-9]{1,2})?", re.IGNORECASE
 )
 _DAY_MONTH: Final = re.compile(r"[0-9]{1,2}/[0-9]{1,2}")
-# A series holds a digit ("F001"), so "fact - 5" or "BANK-2024" is no document; a number is never all zeros.
-_DOC: Final = re.compile(r"\b([FBE](?=[A-Z0-9]{0,2}[0-9])[A-Z0-9]{3})\s*[-‐‑–—−]\s*(?!0+\b)0*([0-9]{1,8})\b")
+# A guía series (EG01, EV01) is no invoice. A series holds a digit ("F001"), so "fact - 5" or "BANK-2024" is
+# no document; a number is never all zeros.
+_DOC: Final = re.compile(
+    r"\b(?!E[GV])([FBE](?=[A-Z0-9]{0,2}[0-9])[A-Z0-9]{3})\s*[-‐‑–—−]\s*(?!0+\b)0*([0-9]{1,8})\b"
+)
 
 
 @dataclass(frozen=True)

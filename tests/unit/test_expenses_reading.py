@@ -243,3 +243,11 @@ def test_typed_date_without_a_year_finds_the_last_past_day(
 ) -> None:
     """R-G4: ``29/02`` falls back to the last past leap year, up to four years back; ``31/04`` never."""
     assert typed_date(text, today) == expected
+
+
+def test_a_guia_series_is_no_invoice_number() -> None:
+    """R-G13: EG01 and EV01 are guía series; the invoice's own number is the one read."""
+    assert doc_from_text("Guia de remision EG01-000123\nFactura F001-45") == ("factura", "F001-45")
+    assert doc_from_text("Ref: EV01-5  F001-45") == ("factura", "F001-45")
+    assert doc_from_text("Guía EG01-123") is None
+    assert doc_from_name("EG01-5.pdf") is None
