@@ -489,6 +489,8 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
    The live `erp.yaml` keeps `send_enabled` off until you turn ERP mail on for real. The check
    (`scripts/check_erp_config.py`) refuses a `send_only_to` entry that is not a plain address, naming the key and not
    the value.
+   The policy is read when the app starts: after you change either key, `restart app` (a config reload does not
+   change it). Held mails leave their drafts in Gmail; send them by hand only if you mean to.
 
 3. The example also needs `google_client_secret` and `github_app_private_key` to start. Add them to the master store,
    then publish it to the containers (Enter keeps the token). A made-up text such as `ensayo` is enough for GitHub:
