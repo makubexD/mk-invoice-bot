@@ -18,6 +18,8 @@ from invoicebot.modules.exports.screens_load import load_day, load_time
         ("Sin novedad, hay inspección mañana", True),
         ("Sin canal rojo", False),
         ("No hay inspección", False),
+        ("No hubo inspección, aforo físico ni canal rojo", False),
+        ("No se programó inspección, ni aforo físico", False),
     ],
 )
 def test_a_denial_ends_at_the_comma(text: str, found: bool) -> None:

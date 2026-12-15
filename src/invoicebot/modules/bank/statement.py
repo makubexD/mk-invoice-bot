@@ -34,7 +34,7 @@ _FIGURE = re.compile(r"([-−(]?)(\d[\d.,]{0,19})([)−-]?)(%?)")
 #: The only way a statement writes an amount: comma thousands, point decimals (R-G33).
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}")
 #: ``12 345.00``: three digits after one to three more across a space end one amount, not start one.
-_SPLIT_THOUSANDS = re.compile(r"(?<!\d)\d{1,3}[ \u00a0\u202f']$")
+_SPLIT_THOUSANDS = re.compile(r"(?<![\d/.,:-])\d{1,3}[ \u00a0\u202f']$")
 _AMOUNT_LIMIT = Decimal(10**12)  # what bank_statements' numeric(14,2) columns hold
 _PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/|\bPEN\b")
 _USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
@@ -44,8 +44,8 @@ _MOVEMENT_DATE = rf"\d{{2}}[/-]\d{{2}}|\d{{4}}-\d{{2}}-\d{{2}}|\d{{2}} ?(?:{_MON
 _MOVEMENT = re.compile(rf"\s*(?:{_MOVEMENT_DATE})", re.IGNORECASE)
 _FULL_MONTHS = {name: number for number, name in enumerate(MONTHS, start=1)} | {"septiembre": 9}
 
-_IN_LABELS = ("total abonos", "abonos", "total depositos", "depositos", "entradas", "creditos")
-_OUT_LABELS = ("total cargos", "cargos", "total retiros", "retiros", "salidas", "debitos")
+_IN_LABELS = ("total abonos", "total depositos", "abonos", "depositos", "entradas", "creditos")
+_OUT_LABELS = ("total cargos", "total retiros", "cargos", "retiros", "salidas", "debitos")
 _CLOSING_LABELS = ("saldo final", "saldo al cierre")
 
 
@@ -195,7 +195,7 @@ def _read_total(lines: Sequence[str], labels: tuple[str, ...], *, signed: bool =
     for label in labels:
         for line, text in zip(lines, folded, strict=True):
             if text.startswith(label):
-                return _read_amount(line, signed=signed)
+                return _read_amount(line, signed=signed)  # the label's first line decides, as before
     return None
 
 

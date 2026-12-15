@@ -203,3 +203,17 @@ def test_number_query_refuses_zero_and_impossible_parts() -> None:
     assert names.number_query("2026-13-1", TODAY) is None
     assert names.number_query("hola", TODAY) is None
     assert names.number_query("", TODAY) is None
+
+
+async def test_a_register_button_with_a_huge_id_asks_for_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-G13: a 19-digit id in a register button never reaches the database."""
+    from types import SimpleNamespace
+
+    from invoicebot.modules.expenses import screens_register
+
+    async def boom(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the database was asked")
+
+    monkeypatch.setattr(screens_register.api, "get_expense", boom)
+    ctx = SimpleNamespace(module_on=lambda name: True)
+    assert await screens_register._asked_expense(ctx, "9" * 19) is None  # type: ignore[arg-type]  # fake ctx

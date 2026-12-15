@@ -54,9 +54,13 @@ def test_a_closing_balance_split_by_a_space_is_unread_not_its_tail(figure: str) 
         ("Saldo final 30/11/2026 1,234.50", Decimal("1234.50")),
         ("Saldo final 2026 345.00", Decimal("345.00")),
         ("Saldo final 345.00", Decimal("345.00")),
+        ("Saldo final al 30/11 950.00", Decimal("950.00")),
+        ("Saldo final al 30/11/26 950.00", Decimal("950.00")),
+        ("Saldo final 30-11 (950.00)", Decimal("-950.00")),
+        ("Saldo final 12 345.00", None),
     ],
 )
-def test_a_date_or_year_before_the_figure_is_not_a_thousands_part(line: str, expected: Decimal) -> None:
+def test_a_date_or_year_before_the_figure_is_not_a_thousands_part(line: str, expected: Decimal | None) -> None:
     """R-G33: only one to three digits before a three-digit figure read as a split amount."""
     assert _matched(line).closing == expected
 
