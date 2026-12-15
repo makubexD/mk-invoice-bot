@@ -135,7 +135,7 @@ def takes(msg: InboundMessage) -> bool:
 
     A command button carries the command as its id, so it passes the same list as a typed one.
     """
-    if msg.attachments:
+    if msg.attachments or msg.refused_file:
         return True
     command = parse_command(msg.button_id if msg.button_id is not None else msg.text)
     if command is not None:

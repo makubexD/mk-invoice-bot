@@ -274,12 +274,13 @@ def test_unsupported_message_type_is_empty_but_kept(index: ProfileIndex) -> None
 
 
 def test_document_with_unsupported_mime_has_no_attachment(index: ProfileIndex) -> None:
-    """R-1.9: a document with an unknown mime type keeps the message but no attachment."""
+    """BR-E07: a document with an unknown mime type keeps no attachment and is marked refused."""
     document = {"id": "MEDIA4", "mime_type": "application/zip"}
     message = _only(_parse(_payload(_message(message_type="document", document=document)), index))
 
     assert message.attachments == []
     assert message.text == ""
+    assert message.refused_file
 
 
 def test_text_nul_is_replaced_with_a_space(index: ProfileIndex) -> None:

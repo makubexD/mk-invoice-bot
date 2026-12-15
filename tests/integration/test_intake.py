@@ -2758,3 +2758,109 @@ async def test_a_late_captcha_answer_behind_a_newer_question_gets_br_f19(
 
     async with db_pool.connection() as conn:
         assert [rule for _, rule in await _replies(conn, profile_id)] == ["BR-F05", "BR-F07", "BR-F19"]
+
+
+async def _handle(conn: AsyncConnection[Any], msg: InboundMessage) -> IntakeResult:
+    """Run intake on one message with the shared limits."""
+    return await handle_inbound(
+        conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+    )
+
+
+async def test_refused_file_gets_br_e07_and_creates_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-E07: a document of an unsupported type is answered with the refusal and creates no invoice."""
+    profile_id = _profile()
+    msg = _message(profile_id, external_id=_external_id(), text="total=1.00")
+    msg = msg.model_copy(update={"refused_file": True})
+
+    async with db_pool.connection() as conn:
+        result = await _handle(conn, msg)
+        replies = await _replies(conn, profile_id)
+        invoices = (await _counts(conn, profile_id))[1]
+
+    assert result.status == "stored"
+    assert invoices == 0
+    assert [rule_id for _, rule_id in replies] == ["BR-E07"]
+    assert "el tipo de archivo no es compatible" in replies[0][0]
+
+
+@pytest.mark.parametrize("parked", [False, True], ids=["extract_failed", "parked"])
+async def test_photo_quoting_an_unreadable_invoice_closes_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], parked: bool
+) -> None:
+    """BR-E01: a new photo that quotes the failed one replaces it, also after it was parked."""
+    profile_id = _profile()
+    old = await _invoice_in(db_pool, profile_id, "EXTRACT_FAILED", None, rule_id="BR-E01")
+    original = _external_id()
+    async with db_pool.connection() as conn, conn.transaction():
+        await store_inbound(conn, _message(profile_id, external_id=original, attachments=[_photo()]))
+        await link_message_to_invoice(conn, "whatsapp", original, old)
+    if parked:
+        await _park(db_pool, old, "EXTRACT_FAILED", "BR-E01")
+    msg = _message(
+        profile_id, external_id=_external_id(), attachments=[_photo()], reply_to_external_id=original
+    )
+
+    async with db_pool.connection() as conn:
+        result = await _handle(conn, msg)
+        old_state = await _state_rule(conn, old)
+
+    assert result.status == "queued"
+    assert result.invoice_id != old
+    assert old_state == ("CANCELLED", "BR-E01")
+
+
+@pytest.mark.parametrize(
+    ("state", "quotes"),
+    [("EXTRACT_FAILED", False), ("CONFIRMING", True)],
+    ids=["no_quote", "quoted_but_read"],
+)
+async def test_photo_leaves_other_invoices_open(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str, quotes: bool
+) -> None:
+    """BR-E01: only a quoted invoice that failed to read is closed by a new photo."""
+    profile_id = _profile()
+    rule_id = "BR-E01" if state == "EXTRACT_FAILED" else "BR-R03"
+    old = await _invoice_in(db_pool, profile_id, state, None, rule_id=rule_id)
+    original = _external_id()
+    async with db_pool.connection() as conn, conn.transaction():
+        await store_inbound(conn, _message(profile_id, external_id=original, attachments=[_photo()]))
+        await link_message_to_invoice(conn, "whatsapp", original, old)
+    msg = _message(
+        profile_id,
+        external_id=_external_id(),
+        attachments=[_photo()],
+        reply_to_external_id=original if quotes else None,
+    )
+
+    async with db_pool.connection() as conn:
+        await _handle(conn, msg)
+        old_state = await _state_rule(conn, old)
+
+    assert old_state == (state, rule_id)
+
+
+async def test_edit_of_another_field_rechecks_a_bad_issuer_ruc(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-E02: a fecha= edit does not route an invoice whose issuer RUC still fails the check digit."""
+    profile_id = _profile()
+    bad_ruc = OWNER_RUC[:-1] + str((int(OWNER_RUC[-1]) + 1) % 10)
+    today = await _today(db_pool)
+    invoice_id = await _invoice_in(
+        db_pool, profile_id, "EXTRACT_FAILED", _reading(today, issuer=bad_ruc), rule_id="BR-E02"
+    )
+    msg = _message(profile_id, external_id=_external_id(), text=f"fecha={today:%d/%m/%Y}")
+
+    async with db_pool.connection() as conn:
+        await _handle(conn, msg)
+        state = await _state_rule(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+
+    assert state == ("EXTRACT_FAILED", "BR-E02")
+    assert jobs == []
+    assert [rule_id for _, rule_id in replies] == ["BR-E02"]
+    assert bad_ruc in replies[0][0]

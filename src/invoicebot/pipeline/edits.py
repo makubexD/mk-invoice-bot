@@ -35,6 +35,7 @@ from invoicebot.extract.validate import (
     RULE_BAD_DATE,
     RULE_BAD_RUC,
     buyer_number_fits,
+    check_issuer,
     check_serie,
 )
 from invoicebot.pipeline.extract import ROUTE_STEP
@@ -316,16 +317,10 @@ async def apply_fields(
             )
         return invoice_id
     await _drop_stale_answers(conn, invoice_id, fields)
-    if state == EXTRACT_FAILED and reading.missing_required():
-        # The pin stays: BR-E01 asks for more fields of this same invoice (D90).
-        await _reply(
-            conn,
-            msg,
-            invoice_id,
-            unreadable_text(invoice_id, reading),
-            rule_id=RULE_UNREADABLE,
-            buttons=unreadable_buttons(invoice_id),
-        )
+    if state == EXTRACT_FAILED and (problem := _still_failed(invoice_id, reading)):
+        # The pin stays: the reply asks for more fields of this same invoice (D90).
+        rule_id, text = problem
+        await _reply(conn, msg, invoice_id, text, rule_id=rule_id, buttons=unreadable_buttons(invoice_id))
         return invoice_id
     await clear_editing(conn, invoice_id)
     if state == WAITING_CAPTCHA:
@@ -336,6 +331,16 @@ async def apply_fields(
     await set_state(conn, invoice_id, ROUTING, expected=state)
     await enqueue(conn, invoice_id, ROUTE_STEP)
     return invoice_id
+
+
+def _still_failed(invoice_id: int, reading: Reading) -> tuple[str, str] | None:
+    """Return the rule and text a reading still fails with, or None when it can route (BR-E01, BR-E02)."""
+    if reading.missing_required():
+        return RULE_UNREADABLE, unreadable_text(invoice_id, reading)
+    ruc = reading.fields["ruc_emisor"].value
+    if (rule_id := check_issuer(ruc)) is None:
+        return None
+    return rule_id, MESSAGES[rule_id].format(ruc=ruc)
 
 
 async def _edit_key(conn: AsyncConnection[Any], msg: InboundMessage, target: _KeyEdit, edits: Edits) -> None:

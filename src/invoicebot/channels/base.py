@@ -108,6 +108,9 @@ class InboundMessage(BaseModel):
     #: Never stored, so a stored message reads the same in the previous release.
     text_lines: tuple[str, ...] = Field(default=(), exclude=True)
     attachments: list[Attachment] = Field(default_factory=list)
+    #: A document of a type the bot does not keep came with the message (BR-E07).
+    #: Never stored, like ``text_lines``.
+    refused_file: bool = Field(default=False, exclude=True)
     reply_to_external_id: str | None = None
     button_id: str | None = None
     received_at: datetime
