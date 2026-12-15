@@ -58,7 +58,7 @@ _DIGIT = re.compile(r"[0-9]")
 
 
 def _other_label_with_figure(text: str, start: int) -> bool:
-    """True when a later label has a digit after it; the leftmost label settles it, so the scan stays linear."""
+    """True when a later label has a digit after it; the leftmost label settles it (linear)."""
     other = _LABEL_WORD.search(text, start)
     return other is not None and _DIGIT.search(text, other.end()) is not None
 
