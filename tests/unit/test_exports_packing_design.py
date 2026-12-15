@@ -125,14 +125,15 @@ def test_the_signature_grows_around_the_middle_of_its_bottom(size: str, scale: f
 
 @pytest.mark.parametrize("font", ["mixed", "carlito", "arial", "times"])
 @pytest.mark.parametrize("size", ["normal", "large"])
-def test_six_digit_weight_totals_never_touch_their_labels(font: str, size: str) -> None:
-    """R-E49: the totals shrink, and their labels make room."""
+@pytest.mark.parametrize("margin", get_args(Margin))
+def test_six_digit_weight_totals_never_touch_their_labels(font: str, size: str, margin: str) -> None:
+    """R-E49, R-E51: the totals shrink, and their labels make room, in every margin."""
     data = _list(
         lines=(Line(Decimal(10000), "Muestra", Decimal(88), Decimal(888888)),),
         gross_total_kg=Decimal(888888),
     )
     data = replace(data, container_type="", container="", tare_kg=None, pallets=None)
-    pdf = draw(data, Images(), Design(font=font, text_size=size))  # type: ignore[arg-type]
+    pdf = draw(data, Images(), Design(font=font, text_size=size, margin=margin))  # type: ignore[arg-type]
     net_label = _find(pdf, "Total Net Weight (Kg)")[0]
     # The last two times each total is printed: the sums row and the facts beside the labels.
     net = min(_find(pdf, "880,000.00"), key=lambda box: box[1])
@@ -223,3 +224,42 @@ def test_the_margin_is_a_setting_with_three_values_and_an_unknown_one_is_refused
     assert ExportsSettings(packing_margin="wide").design.margin == "wide"
     with pytest.raises(ValueError, match="packing_margin"):
         ExportsSettings(packing_margin="huge")
+
+
+def _rules(pdf: bytes) -> list[_Box]:
+    """The boxes of the first page's drawn rules and frame lines."""
+    page = pypdfium2.PdfDocument(pdf)[0]
+    return [found.get_bounds() for found in page.get_objects(filter=[pypdfium2.raw.FPDF_PAGEOBJ_PATH])]
+
+
+@pytest.mark.parametrize(("margin", "spread"), [("narrow", 1.04), ("wide", 0.94)])
+def test_margins_move_the_rules_and_pictures_but_not_the_art_or_their_size(
+    margin: str, spread: float
+) -> None:
+    """R-E51: rules move by the spread, logo and signature keep their size and follow, the header stays."""
+    images = Images(logo=_png((300, 200)), header=_png((612, 792)), signature=_png((2309, 1331)))
+    usual = draw(_list(), images)
+    changed = draw(_list(), images, Design(margin=margin))  # type: ignore[arg-type]
+    centre = 612 / 2
+    at = lambda x: centre + (x - centre) * spread  # noqa: E731  # the one formula under test
+
+    assert [round(r[0], 1) for r in _rules(changed)] == [round(at(r[0]), 1) for r in _rules(usual)]
+    before, after = _pictures(usual), _pictures(changed)
+    header = next(i for i, box in enumerate(before) if box[2] - box[0] > 600)
+    assert after[header] == pytest.approx(before[header], abs=0.01)
+    for index in (i for i in range(len(before)) if i != header):
+        assert after[index][2] - after[index][0] == pytest.approx(
+            before[index][2] - before[index][0], abs=0.01
+        )
+        middle = (before[index][0] + before[index][2]) / 2
+        assert (after[index][0] + after[index][2]) / 2 == pytest.approx(at(middle), abs=0.01)
+
+
+@pytest.mark.parametrize("margin", ["narrow", "wide"])
+def test_no_character_leaves_the_sheet_in_any_margin(margin: str) -> None:
+    """R-E51: every character box stays inside the letter page."""
+    pdf = draw(_list(), Images(), Design(margin=margin))  # type: ignore[arg-type]
+    text = pypdfium2.PdfDocument(pdf)[0].get_textpage()
+    boxes = [text.get_charbox(i) for i in range(text.count_chars())]
+
+    assert all(box[0] >= 0 and box[2] <= 612 for box in boxes)

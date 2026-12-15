@@ -121,7 +121,7 @@ class Design:
     #: The letterhead's mail line, and the mail lines of the two parties.
     accent: Shade = "teal"
     link: Shade = "blue"
-    #: The side margins: "narrow" spreads the table to the sheet's edges, "wide" pulls it in (R-E51).
+    #: The side margins: "narrow" spreads the page 4 % wider across, "wide" pulls it in 6 % (R-E51).
     margin: Margin = "normal"
 
 
@@ -178,6 +178,10 @@ class _Page:
     def at(self, x: float) -> float:
         """The place of a layout position ``x`` across the page in this design."""
         return _WIDTH / 2 + (x - _WIDTH / 2) * self.spread
+
+    def wrap(self, text: str, role: str, size: float, room: float) -> list[str]:
+        """``text`` split into the lines of ``room`` layout points, in this design's font and size."""
+        return simpleSplit(text, self.font(role), self.size(size), room * self.spread)
 
     def size(self, size: float) -> float:
         """``size`` in this design."""
@@ -288,11 +292,10 @@ def _titles(page: _Page, words: Mapping[str, str], shift: float) -> None:
     top, bottom, pitch = 259.5 + shift, 303.9 + shift, 9.85
     for number, (left, right) in enumerate(pairwise(_COLUMNS)):
         room, size = right - left - 3, _SMALL
-        room_here = room * page.spread
-        parts = simpleSplit(words[f"EM-{308 + number}"], page.font(_TEXT), page.size(size), room_here)
+        parts = page.wrap(words[f"EM-{308 + number}"], _TEXT, size, room)
         while len(parts) * pitch > bottom - top and page.size(size) > _SMALLEST:
             size -= 0.4
-            parts = simpleSplit(words[f"EM-{308 + number}"], page.font(_TEXT), page.size(size), room_here)
+            parts = page.wrap(words[f"EM-{308 + number}"], _TEXT, size, room)
         first = (top + bottom) / 2 - len(parts) * pitch / 2 + pitch
         for index, part in enumerate(parts):
             page.text((left + right) / 2, first + index * pitch, part, _Style(size=size), align=0.5, fit=room)
@@ -362,7 +365,7 @@ def _totals(page: _Page, data: PackingList, shift: float) -> None:
         page.text(511.5, bottom + shift, unit, _VALUE, fit=46)
     gross_width = value_width  # the last row is the gross total
     # The gross total's label takes two rows when it does not fit one.
-    parts = simpleSplit(words["EM-323"], page.font(_TEXT), page.size(_MEDIUM), 95 * page.spread)
+    parts = page.wrap(words["EM-323"], _TEXT, _MEDIUM, 95)
     rows = (558.0,) if len(parts) < 2 else (545.8, 558.0)
     for bottom, part in zip(rows, [parts[:1], parts[1:]], strict=False):
         room = _label_room(page, gross_width) if bottom == 558.0 else _LABEL_ROOM
@@ -389,7 +392,7 @@ def _signature(page: _Page, data: PackingList, images: Images, shift: float) -> 
     page.text(46.2, base, f"{words['EM-325']} {data.date}".strip(), _FOOT, fit=112)
     page.text(166.6, base, words["EM-326"], _FOOT, fit=185)
     page.text(359.6, base, words["EM-327"], _FOOT, fit=195)
-    remarks = simpleSplit(data.remarks, page.font(_TEXT), page.size(_SMALL), 183 * page.spread)
+    remarks = page.wrap(data.remarks, _TEXT, _SMALL, 183)
     for index, part in enumerate(remarks[:7]):
         page.text(166.6, 590 + shift + index * 10, part, fit=185)
 
