@@ -17,10 +17,10 @@ _MONEY: Final = re.compile(
     r"(S/\.?|US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(,\d+)?(?!\d)",
     re.IGNORECASE,
 )
-# A whole word: "subtotal" is not the total.
-_AMOUNT_LABEL: Final = re.compile(r"\b(?:monto|importe|total)\b")
+# A whole word (a currency may follow glued): "subtotal", "sub total" and "sub-total" are not the total.
+_AMOUNT_LABEL: Final = re.compile(r"(?<!sub)(?<!sub )(?<!sub-)\b(?:monto|importe|total)(?=\b|s/|us\$|usd|\$)")
 # Thousands set apart by a space ("S/ 1 234.50"): the first group alone is never the amount.
-_SPACED_THOUSANDS: Final = re.compile(r"[ \u00a0\u202f]\d{3}(?!\d)")
+_SPACED_THOUSANDS: Final = re.compile(r"[ \t\u00a0\u202f][0-9]{3}(?![0-9])")
 _DATE: Final = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+([a-z]{3})\s+(\d{4})\b")
 _MONTHS: Final = {
     "ene": 1,

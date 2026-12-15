@@ -31,6 +31,9 @@ def test_series_number_in_ascii_digits_still_reads_beside_other_digits() -> None
     [
         ("Subtotal S/ 10.00\nIGV S/ 1.80\nTotal S/ 11.80", Decimal("11.80")),
         ("SUBTOTAL: S/ 10.00\nTOTAL: S/ 11.80", Decimal("11.80")),
+        ("SUB TOTAL S/ 10.00\nIGV S/ 1.80\nTOTAL S/ 11.80", Decimal("11.80")),
+        ("Sub-total S/ 10.00\nTotal S/ 11.80", Decimal("11.80")),
+        ("TotalS/ 11.80\nIGV S/ 1.80", Decimal("11.80")),
         ("Monto total S/ 20.00", Decimal("20.00")),
     ],
 )
@@ -55,7 +58,7 @@ def test_thousands_set_apart_by_a_space_are_asked_not_cut(text: str) -> None:
 
 @pytest.mark.parametrize(
     ("text", "amount"),
-    [("S/ 15.00 123", Decimal("15.00")), ("S/ 15\nS/ 1234567", None), ("S/ 15 12", Decimal("15"))],
+    [("S/ 15.00 123", Decimal("15.00")), ("S/ 15 1234", Decimal("15")), ("S/ 15 12", Decimal("15"))],
 )
 def test_a_following_number_that_is_no_thousands_group_is_left_alone(
     text: str, amount: Decimal | None
