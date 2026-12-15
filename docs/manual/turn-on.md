@@ -269,11 +269,9 @@ sign-in, the real proforma sheet and Gmail itself.
 6. Give "Ventas" to each person who sells, from "Permisos".
 7. Do the first check with the throwaway address, then clean up as above.
 
-**Decide before turning on:**
-
-1. Money in favour applied to a send stays applied if that mail bounces. Keep it?
-2. "Corregir correo" adds the new address. Should it replace the old one? (Today the old one stays until you remove it on the customer card.)
-3. Confirm what happens when only some recipients bounce (VE-108).
+**Decided 2026-12-15:** money in favour applied to a send stays applied if that mail bounces. "Corregir correo"
+replaces the address when the customer had only that one, and adds it when there are several. When only some
+recipients bounce, the quotation stays "Enviada" (VE-108).
 
 ## 7. `results` (Resultados)
 

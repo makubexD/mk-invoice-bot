@@ -81,6 +81,22 @@ async def test_add_customer_email_keeps_the_others_without_duplicates(conn: Conn
     assert await _audited(conn, "customer_edited") == before + 2
 
 
+async def test_correct_customer_email_replaces_only_the_sole_address(conn: Conn, category_id: int) -> None:
+    """R-Q46: the only address is replaced; with several, the new one is added and none is removed."""
+    customer = await _party(conn, category_id, "customer")
+    areas = {"ventas"}
+
+    for email in ("a@ejemplo.pe", "B@ejemplo.pe", "c@ejemplo.pe", "c@ejemplo.pe"):
+        await api.correct_customer_email(conn, areas, customer, email, actor="p", now=_NOW)
+        if email == "a@ejemplo.pe":
+            assert (await _stored(conn, customer)).emails == ("a@ejemplo.pe",)
+        if email == "B@ejemplo.pe":
+            assert (await _stored(conn, customer)).emails == ("b@ejemplo.pe",)
+            await api.add_customer_email(conn, areas, customer, "d@ejemplo.pe", actor="p", now=_NOW)
+
+    assert (await _stored(conn, customer)).emails == ("b@ejemplo.pe", "d@ejemplo.pe", "c@ejemplo.pe")
+
+
 @pytest.mark.parametrize("kind", _WRITES)
 async def test_email_writes_refuse_a_bad_address_or_party(conn: Conn, category_id: int, kind: str) -> None:
     """R-Q18: the catalog's address rule, and only the right kind of party."""

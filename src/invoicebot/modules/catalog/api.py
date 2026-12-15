@@ -814,6 +814,28 @@ async def add_customer_email(
     await parties.add_email(conn, party_id, email, actor=actor, now=now)
 
 
+async def correct_customer_email(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    party_id: int,
+    email: str,
+    *,
+    actor: str,
+    now: datetime,
+) -> None:
+    """Give a customer a corrected address: it replaces the only one, else it is added (R-Q46).
+
+    Raises:
+        CatalogDenied: the areas may not edit customers.
+        ValueError: ``email`` is not one address, or ``party_id`` is not a customer.
+    """
+    require(areas, "edit_customer")
+    _require_address(email)
+    if await _party_of_kind(conn, party_id, "customer") is None:
+        raise ValueError(f"party {party_id} is not a customer")
+    await parties.correct_email(conn, party_id, email, actor=actor, now=now)
+
+
 def _require_address(email: str) -> None:
     if not is_mail_address(email):
         raise ValueError("not an email address")

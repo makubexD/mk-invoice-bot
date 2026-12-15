@@ -92,7 +92,7 @@ async def _ask_address(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, 
 
 @step(_ADDRESS)
 async def _typed_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    """Keep the address with the customer's others and show the send card again."""
+    """Replace the customer's only address, or add to its others, and show the send card again."""
     quote_id = None if ctx.focus is None else ctx.focus.state.get("quote")
     if not isinstance(quote_id, int) or (quote := await drafts.draft(ctx, quote_id)) is None:
         return
@@ -100,7 +100,7 @@ async def _typed_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
         customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
         await ctx.reply("VE-087", customer="" if customer is None else customer.short_name)
         return
-    await catalog_api.add_customer_email(
+    await catalog_api.correct_customer_email(
         ctx.conn, ctx.areas, quote.customer_id, text, actor=ctx.person, now=ctx.now
     )
     await ctx.close_focus()

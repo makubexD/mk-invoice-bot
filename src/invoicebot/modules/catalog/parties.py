@@ -355,6 +355,27 @@ async def add_email(
         await update_party(conn, party_id, {"emails": (*emails, email.lower())}, actor=actor, now=now)
 
 
+async def correct_email(
+    conn: AsyncConnection[Any], party_id: int, email: str, *, actor: str, now: datetime
+) -> None:
+    """Add an address; when the party had exactly one other, the new one replaces it (R-Q46).
+
+    The party stays locked until the caller commits.
+
+    Raises:
+        LookupError: there is no such party.
+    """
+    cur = await conn.execute("SELECT emails FROM catalog_parties WHERE id = %s FOR UPDATE", (party_id,))
+    row = await cur.fetchone()
+    if row is None:
+        raise LookupError(f"no party {party_id}")
+    emails, new = tuple(row[0]), email.lower()
+    if new in emails:
+        return
+    kept = () if len(emails) == 1 else emails
+    await update_party(conn, party_id, {"emails": (*kept, new)}, actor=actor, now=now)
+
+
 async def remove_email(
     conn: AsyncConnection[Any], party_id: int, email: str, *, actor: str, now: datetime
 ) -> bool:
