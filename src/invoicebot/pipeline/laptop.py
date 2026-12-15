@@ -97,30 +97,39 @@ async def sweep(
             that always fails must not stop (BR-D11).
     """
     failed = await poll_receipts(pool, drive, root, key, laptop_flows)
-    await check_overdue(pool, drive, root, mail, laptop_flows)
+    alerts_failed = await check_overdue(pool, drive, root, mail, laptop_flows)
     if failed:
         raise ReceiptsFailed(f"{failed} laptop receipts failed")
+    if alerts_failed:
+        raise ReceiptsFailed(f"{alerts_failed} laptop overdue alerts failed")
 
 
-async def check_overdue(
-    pool: Pool, drive: Drive, root: str, mail: Mail, laptop_flows: frozenset[str]
-) -> None:
+async def check_overdue(pool: Pool, drive: Drive, root: str, mail: Mail, laptop_flows: frozenset[str]) -> int:
     """Alert once on stale and overdue laptop jobs (R-7.8, R-7.14, BR-D11, BR-D12).
 
     A job past ``agent_stale_after`` whose file the agent never picked up gets
     BR-D12, and one past ``confirm_timeout`` gets BR-D11. Each alert is claimed
     in its own transaction, so a later sweep sends nothing and one job can get
     both. Nothing is re-sent. ``laptop_flows`` names the flows whose BR-D11
-    offers [Por la laptop] (D109).
+    offers [Por la laptop] (D109). One job whose alert raises is logged by class and place and
+    does not stop the alerts of the jobs after it; returns how many raised.
     """
     async with pool.connection() as conn:
         jobs = await list_open_jobs(conn, mail.agent_stale_after, mail.confirm_timeout)
     pending = set(await drive.list_names(f"{root}/_outbox"))
+    failed = 0
     for job in jobs:
-        if job.is_stale and f"{job.job_id}.json" in pending:
-            await _notify_stale(pool, job)
-        if job.is_overdue:
-            await _notify_overdue(pool, job, laptop_flows)
+        try:
+            if job.is_stale and f"{job.job_id}.json" in pending:
+                await _notify_stale(pool, job)
+            if job.is_overdue:
+                await _notify_overdue(pool, job, laptop_flows)
+        except Exception as err:  # one bad job must not hold the alerts of the others (BR-D11)
+            logger.error(
+                "laptop alert for job %s failed: %s at %s", job.job_id, type(err).__name__, error_where(err)
+            )
+            failed += 1
+    return failed
 
 
 async def _notify_stale(pool: Pool, job: OpenMailJob) -> None:

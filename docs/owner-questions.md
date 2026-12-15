@@ -58,6 +58,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 49    | Ventas          | Company logo on the proforma                       | Keep it in your template     |
 | 52    | All modules     | Cap the replies to one person                      | Waiting                      |
 | 55    | Gastos          | Same invoice number twice for one vendor           | A: refuse, as Recibos does   |
+| 63    | Host            | The webhook watch alerts only on the desktop       | A: also a Telegram message   |
 | **C** |                 | **Later or on hold**                               |                              |
 | 17    | Impuestos       | Tax trail, five points                             | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public         |
@@ -902,9 +903,23 @@ person takes over the profile. Mock-up: [mockups-whatsapp-rebind.md](mockups-wha
 The guide check (`checks.py` `_PLATE`) wants a letter among the first three characters, so a guide for that plate is
 refused at the tap. Nothing is changed.
 
-| Options                                                                                           | Recommended and why                                        |
-| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Options                                                                                                          | Recommended and why                               |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
 | A. Entry requires a letter in the first three characters / B. The guide check accepts all-digit plates / C. Keep | A: the person hears it at entry, not at the guide |
 
 - **Blocks:** a small brief in either place; no copy change besides the entry's existing error text.
 - **Source:** brief 1215-1316 (spec re-check mvp3, R-E43).
+
+### 63. The webhook watch tells no one on a host without a desktop
+
+`deploy/webhook-watch.sh` runs every 5 minutes from a systemd user timer. When it cannot mend the tunnel or the
+Telegram updates it alerts only through `notify-send` (`NOTIFY`), which shows on a logged-in desktop and nowhere
+on a headless host. The timer itself is unwatched: if it stops, or the app container is missing (exit 125), nothing
+says so. Nothing is changed.
+
+| Options                                                                                                                         | Recommended and why                                     |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| A. On failure the script also asks the app to send an admin message / B. Keep the desktop alert only (the host is this desktop) | A: the live host may move to a server without a desktop |
+
+- **Blocks:** a small brief in `deploy/` with a test of the stub; the new copy goes through `docs/copy-questions.md`.
+- **Source:** observability passes 7 and 10, left-over low item; brief 1215-1510.

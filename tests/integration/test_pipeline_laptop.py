@@ -22,6 +22,7 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import Mail
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.pipeline import laptop
 from invoicebot.pipeline.actions import ARRIVED_ACTION, SELF_SEND_ACTION, VIA_LAPTOP_ACTION
 from invoicebot.pipeline.done import MAIL_TO_KEY
 from invoicebot.pipeline.laptop import (
@@ -603,6 +604,38 @@ async def test_a_sweep_with_no_failing_receipt_does_not_raise(
     await sweep(db_pool, drive, ROOT, KEY, Mail(), LAPTOP_FLOWS)
 
     assert drive.files == {}
+
+
+async def test_a_job_whose_alert_raises_does_not_hold_the_alerts_after_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """BR-D12: one job whose alert raises is counted and logged, and the other job still gets its alert."""
+    bad_job, good_job = uuid4().hex, uuid4().hex
+    profile_id = f"laptop-{uuid4().hex}"
+    await _prepared_invoice(db_pool, f"laptop-{uuid4().hex}", bad_job)
+    await _prepared_invoice(db_pool, profile_id, good_job)
+    await _age_job(db_pool, bad_job, 5)
+    await _age_job(db_pool, good_job, 5)
+    drive = FakeDrive({_job_file(bad_job): b"{}", _job_file(good_job): b"{}"})
+    real = laptop._notify_stale
+
+    async def flaky(pool: Any, job: Any) -> None:
+        if job.job_id == bad_job:
+            raise RuntimeError("one bad job")
+        await real(pool, job)
+
+    monkeypatch.setattr(laptop, "_notify_stale", flaky)
+
+    with caplog.at_level(logging.ERROR, logger="invoicebot.pipeline.laptop"):
+        failed = await check_overdue(db_pool, drive, ROOT, Mail(), LAPTOP_FLOWS)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+    assert failed == 1
+    assert outbox == [(MESSAGES["BR-D12"].format(serie=SERIE, numero=NUMERO, hours=5), "BR-D12", [])]
+    assert "RuntimeError" in caplog.text
 
 
 async def test_a_stale_job_in_the_outbox_gets_one_br_d12(

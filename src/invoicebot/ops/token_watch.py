@@ -15,6 +15,7 @@ from typing import Protocol
 from invoicebot.auth.msal_cache import AuthRequired, CheckInconclusive
 from invoicebot.channels.base import Button
 from invoicebot.config.models import Profile
+from invoicebot.logging import error_where
 from invoicebot.pipeline.outgoing import queue_admin_alert
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.sinks.google_api import GoogleError, GoogleTransient
@@ -69,6 +70,10 @@ async def watch_tokens(
             cause = err.cause if isinstance(err, CheckInconclusive) else type(err).__name__
             logger.warning("%s token check of %s was inconclusive (%s)", name, account, cause)
             await _tell_stuck(pool, profiles, provider, account)
+        except Exception as err:  # an unexpected failure of one account must not skip the next (R-6.7)
+            logger.error(
+                "%s token check of %s failed: %s at %s", name, account, type(err).__name__, error_where(err)
+            )
         else:
             async with pool.connection() as conn, conn.transaction():
                 await record_ok(conn, account, provider)
