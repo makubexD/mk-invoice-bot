@@ -746,6 +746,28 @@ async def test_only_small_images_the_body_shows_are_not_files(
     assert list((await mail.read("m1")).attachment_names) == names
 
 
+def _crafted(header: str) -> str:
+    """A mail whose one part carries ``header`` (a crafted value for the parser to chew on)."""
+    return f"From: a@example.com\nContent-Type: multipart/mixed; boundary=x\n\n--x\n{header}\n\nhi\n--x--\n"
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        'Content-Type: text/plain; name="' + " =?utf-8?q?a?=\n" * 2000 + '"',
+        "Content-Disposition: attachment; filename=" + "(" * 6000 + ")" * 6000,
+    ],
+    ids=["a header of encoded words too long to parse", "comments nested past the stack"],
+)
+async def test_a_crafted_mime_header_is_refused_fast(
+    gmail: FakeGmail, mail: GmailCompanyMail, header: str
+) -> None:
+    """R-E34: a header that costs the parser time or stack is an oversized mail, not a stuck one."""
+    gmail.answers["GET messages/m1"] = raw(_crafted(header), ["INBOX"])
+
+    assert await mail.attachments("m1") == ()
+
+
 async def test_signature_images_do_not_fill_the_cap(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
     """R-E34: 25 footer logos before a PDF leave the PDF in the first 20 files."""
     html = "".join(f'<img src="cid:l{n}">' for n in range(25))
