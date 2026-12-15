@@ -113,12 +113,16 @@ def _dam(text: str) -> str | None:
     return f"{found[1]}-{found[2]}-{found[3]}-{found[4]:0>6}" if found else None
 
 
+#: An empty container weighs more than this; below it a figure is tonnes or a typo ("Tara: 38").
+TARE_MIN_KG = 1_000
+
+
 def _kg(text: str) -> Decimal | None:
     found = _KG.fullmatch(text)
     if found is None:
         return None
     weight = Decimal(found[1].replace(",", "") + (found[2] or ""))
-    return weight if 0 < weight < 100_000 else None
+    return weight if TARE_MIN_KG <= weight < 100_000 else None
 
 
 def _seal(text: str) -> str | None:

@@ -74,6 +74,8 @@ def test_unknown_lines_and_empty_values_are_ignored() -> None:
         ("DAM: 40-012345", "dam"),
         ("Tara: mucha", "tare_kg"),
         ("Tara: 0", "tare_kg"),
+        ("Tara: 38", "tare_kg"),
+        ("Tara: 999", "tare_kg"),
         ("Conductor: " + "x" * 61, "driver_name"),
     ],
 )
@@ -155,3 +157,9 @@ def test_a_seal_is_kept_in_capitals() -> None:
     """R-E29: a seal retyped in lowercase is the same seal, not a change."""
     assert unit.parse("Precinto aduana: ab12345") == {"seal_customs": "AB12345"}
     assert unit.read_seals("ab12345 xy99887") == {"seal_customs": "AB12345", "seal_line": "XY99887"}
+
+
+@pytest.mark.parametrize(("line", "kg"), [("Tara: 1000", "1000"), ("Tara: 3,900 kg", "3900")])
+def test_a_tare_from_the_floor_up_is_taken(line: str, kg: str) -> None:
+    """R-E13: an empty container weighs at least TARE_MIN_KG."""
+    assert unit.parse(line) == {"tare_kg": Decimal(kg)}
