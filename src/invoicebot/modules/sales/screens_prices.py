@@ -263,7 +263,7 @@ async def _suggest(
     if quote.currency == _SOLES:
         rate = None
     elif rate is None and quote.currency == "USD":
-        rate = await _rate(seams, asked_on)
+        rate = usd_rates.get(asked_on) or await _rate(seams, asked_on)
     costs = {one: pricing.line_cost(prices, igv, usd_rates) for one, prices in found.items()}
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
@@ -286,7 +286,8 @@ async def _rate(seams: Seams, day: date) -> Decimal | None:
     try:
         return await seams.sunat.exchange_rate(day)
     except SunatPortError as err:
-        logger.warning("no exchange rate", extra={"error_type": type(err).__name__})
+        # A past day is refused by design (R-Q15); the adapter logs a real failure itself.
+        logger.debug("no exchange rate", extra={"error_type": type(err).__name__})
         return None
 
 

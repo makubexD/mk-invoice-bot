@@ -371,3 +371,14 @@ async def test_a_past_day_is_unavailable_without_a_request() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(_fail_if_called)) as client:
         with pytest.raises(SunatUnavailable):
             await _port(client).exchange_rate(_peru_today() - timedelta(days=1))
+
+
+async def test_an_unexpected_failure_reading_the_rate_is_unavailable_not_a_crash() -> None:
+    """R-Q15: a failure outside the library's own errors still means "no rate", so pricing shows VE-020."""
+
+    def broken(_request: httpx.Request) -> httpx.Response:
+        raise RuntimeError("boom")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(broken)) as client:
+        with pytest.raises(SunatUnavailable):
+            await _port(client).exchange_rate(_peru_today())

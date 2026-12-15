@@ -256,7 +256,7 @@ class MkSunatPort:
 
         Raises:
             SunatUnavailable: ``day`` isn't today in Peru, or SUNAT's file can't be read
-                or doesn't list today yet.
+                (within ``lookup_timeout_seconds``, which bounds this fetch too) or doesn't list today yet.
         """
         # shortcut: SUNAT's free file holds today's rate only; a past day needs another source (R-Q26).
         # Asking for one would only fetch the file to be told no.
@@ -266,5 +266,8 @@ class MkSunatPort:
             found = await mk_sunat.exchange_rate(self._lookup_cfg, day, client=self._client)
         except mk_sunat.SunatError as err:
             logger.warning("sunat: no exchange rate: %s", type(err).__name__)
+            raise SunatUnavailable(None) from None
+        except Exception as err:  # a failure outside the library's own errors still means "no rate"
+            logger.error("sunat: unexpected rate failure: %s at %s", type(err).__name__, error_where(err))
             raise SunatUnavailable(None) from None
         return found.venta
