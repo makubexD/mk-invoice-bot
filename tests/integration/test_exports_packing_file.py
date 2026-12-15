@@ -126,6 +126,23 @@ async def test_nuevo_pdf_prints_an_edit_made_in_the_sheet(db_pool: Pool, tmp_pat
     assert await packing.names() == ["COT-2027-001_packing_list.pdf"]
 
 
+async def test_nuevo_pdf_after_the_sheet_went_to_the_bin_makes_a_new_sheet(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E37: a Sheet in the Drive bin is not an error; the list is made again from the weights."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+    async with db_pool.connection() as conn:
+        sheet_id = (await documents.get(conn, packing.id)).packing_sheet_id
+    assert sheet_id is not None
+    packing.folders.facts[sheet_id] = None  # the bin: look finds nothing
+
+    shown = _one(await packing.press("repdf"), "EM-045")
+
+    assert len(packing.made("create_spreadsheet")) == 2
+    assert "https://docs.google.com/spreadsheets/d/" in shown.text
+
+
 async def test_a_bad_cell_keeps_the_old_pdf(db_pool: Pool, tmp_path: Path) -> None:
     """R-E37: EM-083 names the cell and nothing is drawn."""
     packing = _List(db_pool, tmp_path)

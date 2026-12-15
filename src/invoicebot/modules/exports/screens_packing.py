@@ -224,10 +224,18 @@ async def seals_taken(
     return True
 
 
+async def _binned(seams: Seams, sheet_id: str) -> bool:
+    """Whether the Sheet is gone from Drive; a Drive that cannot answer is left to ``_print`` to report."""
+    try:
+        return await seams.folders.look(sheet_id) is None
+    except StorageUnavailable:
+        return False
+
+
 async def _show_list(ctx: ModuleContext, seams: Seams, operation: records.Operation) -> None:
-    """The Sheet as it is now; with none yet, or its lines out of date, made from the weights."""
+    """The Sheet as it is now; with none, one in the bin, or its lines out of date, made from the weights."""
     held = await documents.get(ctx.conn, operation.id)
-    if held.packing_sheet_id is None or held.packing_stale:
+    if held.packing_sheet_id is None or held.packing_stale or await _binned(seams, held.packing_sheet_id):
         await _advance(ctx, seams, operation)
         return
     await _print(ctx, seams, operation, None)
