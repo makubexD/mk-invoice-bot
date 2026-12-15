@@ -24,7 +24,7 @@ BY = api.By(OWNER, datetime(2027, 1, 14, 12, 0, tzinfo=UTC))
     ("state", "cancelled"), [("draft", False), ("sent", False), ("lapsed", False), ("cancelled", True)]
 )
 async def test_only_a_cancelled_sale_is_cancelled(db_pool: Pool, state: str, cancelled: bool) -> None:
-    """E-D354: any other state still takes requests; so does a number with no quotation."""
+    """R-Q50, E-D354: any other state still takes requests; so does a number with no quotation."""
     await add_quote(db_pool, "COT-2027-001", state=state)
 
     async with db_pool.connection() as conn:
@@ -109,7 +109,7 @@ async def test_only_accepted_quotations_are_listed(db_pool: Pool) -> None:
 
 
 async def test_a_sale_says_what_was_collected_and_never_what_it_cost(db_pool: Pool) -> None:
-    """R-E1, R-E7: the collected amount is the shares; no version or line carries cost, margin or rate."""
+    """R-Q50, R-E1, R-E7: the collected amount is the shares; no line carries cost, margin or rate."""
     quote_id = await _accepted(db_pool)
     await _add_version(db_pool, quote_id, "1200")
     await _pay(db_pool, quote_id, "300")
@@ -258,7 +258,7 @@ async def test_who_may_change_a_quotation(db_pool: Pool, person: str, areas: set
 
 
 async def test_the_three_buttons_are_ventas_buttons() -> None:
-    """R-E2: ``exports`` is handed the buttons and never writes a ``ven_`` id."""
+    """R-Q50, R-E2: ``exports`` is handed the buttons and never writes a ``ven_`` id."""
     built = [api.card_button(7, "Ver"), api.new_version_button(7, "Crear v2"), api.payment_button(7, "Pago")]
 
     assert [b.id for b in built] == ["ven_open_7", "ven_newver_7", "ven_pay_7"]
