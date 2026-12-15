@@ -75,7 +75,7 @@ SALES = Catalog(
         "VE-044": '{customer} respondió: "{snippet}"{files}',
         "VE-045": (
             '{customer} respondió: "{snippet}"\n⚠ Venció el {valid_until}. Se responde con una nueva '
-            "versión, con precios de hoy."
+            "versión; revisa sus precios."
         ),
         "VE-046": "Lo dejo en el hilo sin cambiar nada.",
         "VE-047": "Aceptada. No respondo nada; si quieres contestar, hazlo desde Gmail en su hilo.",

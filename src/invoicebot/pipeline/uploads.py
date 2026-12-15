@@ -77,6 +77,8 @@ RULE_XML_INVALID = "BR-F09"
 RULE_XML_MISMATCH = "BR-F06"
 #: BR-D15's reply when an uploaded PDF does not start with a PDF header.
 RULE_PDF_INVALID = "BR-D15"
+#: BR-E11's reply when an upload cannot be downloaded at all.
+RULE_DOWNLOAD_FAILED = "BR-E11"
 #: BR-D09's reply while a required document is still missing.
 RULE_MISSING_DOCS = "BR-D09"
 
@@ -199,8 +201,6 @@ async def _collect(
             limits,
             inputs.job.invoice_id,
         )
-        if downloaded is None:
-            continue
         if isinstance(downloaded, _Rejection):
             replies.append(downloaded)
             continue
@@ -229,10 +229,10 @@ async def _download(
     out_dir: Path,
     limits: MediaLimits,
     invoice_id: int,
-) -> DownloadedMedia | _Rejection | None:
+) -> DownloadedMedia | _Rejection:
     """Download one upload; a file the media checks refuse is answered with BR-E07 (R-1.11).
 
-    An ill-formed or unusable media ref is logged and skipped.
+    An ill-formed or unusable media ref is logged and answered with BR-E11.
 
     A channel with no registered source raises ``LookupError``; the queue retries the job
     and parks it after ``MAX_ATTEMPTS`` (BR-S03).
@@ -250,7 +250,7 @@ async def _download(
             "upload skipped",
             extra={"invoice_id": invoice_id, "reason": str(rejected)},
         )
-        return None
+        return _download_failed(upload)
     except MediaTransient:
         raise  # the queue retries the job; a skip would lose the upload
     except MediaUnusable as unusable:
@@ -258,7 +258,12 @@ async def _download(
             "upload skipped",
             extra={"invoice_id": invoice_id, "type": type(unusable.__cause__ or unusable).__name__},
         )
-        return None
+        return _download_failed(upload)
+
+
+def _download_failed(upload: Attachment) -> _Rejection:
+    """The reply for an upload no retry can download (BR-E11)."""
+    return _Rejection(upload.media_ref, RULE_DOWNLOAD_FAILED, MESSAGES[RULE_DOWNLOAD_FAILED])
 
 
 async def _rejection(media: DownloadedMedia, upload: Attachment, inputs: _Inputs) -> _Rejection | None:
@@ -304,16 +309,22 @@ async def _commit(conn: AsyncConnection[Any], inputs: _Inputs, outcome: _Outcome
     if head is None or head.state != MANUAL_REQUIRED:
         return False
     addressee = Addressee(inputs.head.origin_channel, inputs.head.profile_id)
+    told_download_failed = False
     for rejection in outcome.replies:
         recorded = await record_upload_rejection(
             conn, inputs.job.invoice_id, rejection.media_ref, rejection.rule_id
         )
         if not recorded:
             continue  # an overlapping run already answered this upload (D103)
+        failed = rejection.rule_id == RULE_DOWNLOAD_FAILED
+        if failed and told_download_failed:
+            continue  # BR-E11 names no file, so one covers every failed one
+        told_download_failed = told_download_failed or failed
         await queue_message(
             conn,
             addressee,
-            invoice_id=inputs.job.invoice_id,
+            # BR-E11 is a notice: tied to the invoice it would pose as its newest question.
+            invoice_id=None if failed else inputs.job.invoice_id,
             rule_id=rejection.rule_id,
             text=rejection.text,
         )

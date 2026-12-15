@@ -16,7 +16,7 @@ from invoicebot.kernel.sale_folder import MAX_BYTES
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.exports import documents, ids, letters, mail_out, records, rights
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import Seams, button, screen, step
+from invoicebot.modules.exports.screens import Seams, button, mark, screen, step
 from invoicebot.modules.exports.screens_card import card, may_change_versions
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import workable
@@ -39,6 +39,16 @@ async def _ready(ctx: ModuleContext, seams: Seams, arg: str) -> records.Operatio
         await card(ctx, seams, operation.id)
         return None
     return operation
+
+
+def _to_send(noted: documents.Documents) -> str:
+    """Of the list and the invoice the person was told to send."""
+    return mark(f"{noted.packing_list_at} {noted.invoice_ok_at}")
+
+
+def sent_button(ctx: ModuleContext, operation_id: int, noted: documents.Documents) -> Button:
+    """ "Ya los envié" for the documents as they are now."""
+    return button("sent", ctx.texts["EM-137"], f"{operation_id}_{_to_send(noted)}")
 
 
 async def send_button(ctx: ModuleContext, operation: records.Operation, kind: str) -> tuple[Button, ...]:
@@ -76,7 +86,7 @@ async def _send(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     links = _links(letters.outgoing(filed))
     buttons = (
         *await send_button(ctx, operation, "documents"),
-        button("sent", ctx.texts["EM-137"], operation.id),
+        sent_button(ctx, operation.id, await documents.get(ctx.conn, operation.id)),
         button("open", ctx.texts["EM-117"], operation.id),
     )
     await ctx.reply("EM-053", record=operation.number, buttons=buttons, text=text, files=links)
@@ -85,7 +95,11 @@ async def _send(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 @screen("sent")
 async def _sent(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Ya los envié": marked, and the quotation takes no more versions (R-E20)."""
-    if (operation := await _ready(ctx, seams, arg)) is None:
+    operation_id, _, shown = arg.partition("_")
+    if (operation := await _ready(ctx, seams, operation_id)) is None:
+        return
+    if shown != _to_send(await documents.get(ctx.conn, operation.id)):  # redone since
+        await card(ctx, seams, operation.id)
         return
     if await sales_api.sending(ctx.conn, operation.quote_id):  # locks the quotation till commit
         sale = await sales_api.sale(ctx.conn, operation.quote_id)

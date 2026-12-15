@@ -12,6 +12,8 @@ the chat-documents retention, so the user can still ask for them (D206).
 A ``FAILED`` invoice started from a typed key keeps all its folders, since they hold
 the PDF that was paid for (E-D075). A ``CANCELLED`` invoice's tmp folder with paid files
 keeps only those files for 30 days (E-D077, E-D110).
+A ``DONE`` invoice of a flow with a OneDrive folder keeps its PDF and XML, which a
+resend attaches, while it keeps its natural key (R-7.8, R-9.7).
 Jobs left behind by an invoice that can no longer move are deleted too. The
 daily loop schedules this; the module never runs on its own.
 """
@@ -35,7 +37,7 @@ from invoicebot.pipeline.key_data import KEY_DATA
 from invoicebot.pipeline.review import RULE_REVIEW
 from invoicebot.queue.outbox import has_pending_document
 from invoicebot.sinks.mailer import MAIL_DIRECTORY
-from invoicebot.states import CANCELLED, FAILED, TERMINAL
+from invoicebot.states import CANCELLED, DONE, FAILED, TERMINAL
 from invoicebot.store import google_signin
 from invoicebot.store.db import Pool
 from invoicebot.store.retention import delete_stale_jobs
@@ -43,7 +45,9 @@ from invoicebot.store.retention import delete_stale_jobs
 logger = logging.getLogger(__name__)
 
 
-async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> None:
+async def housekeep(
+    pool: Pool, data_dir: Path, docs_retention_days: int, resend_flows: frozenset[str]
+) -> None:
     """Delete stale jobs and the tmp, captcha, mail and docs folders of finished invoices (R-9.7, D195, D206).
 
     The jobs are deleted in one transaction. A folder is removed only when its
@@ -55,11 +59,13 @@ async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> Non
     invoice also waits until the invoice's last update is ``docs_retention_days`` old by the
     database clock (D206). A cancelled invoice's captcha images go with its folder (D228). Logs one INFO
     line with the counts.
+
+    A ``DONE`` invoice of a flow in ``resend_flows`` also keeps its PDF and XML (R-7.8, R-9.7).
     """
     async with pool.connection() as conn, conn.transaction():
         jobs = await delete_stale_jobs(conn)
         await google_signin.purge(conn)
-    tmp_dirs = await _remove_stale(pool, data_dir / TMP_DIRECTORY, "tmp", keep_paid=True)
+    tmp_dirs = await _remove_stale(pool, data_dir / TMP_DIRECTORY, "tmp", tmp_flows=resend_flows)
     captcha_dirs = await _remove_stale(pool, data_dir / CAPTCHA_DIRECTORY, "captchas")
     mail_dirs = await _remove_stale(pool, data_dir / MAIL_DIRECTORY, "mail", RULE_REVIEW)
     docs_dirs = await _remove_stale(
@@ -106,16 +112,17 @@ async def _remove_stale(
     kind: str,
     pending_rule: str | None = None,
     min_age_days: int | None = None,
-    keep_paid: bool = False,
+    tmp_flows: frozenset[str] | None = None,
 ) -> int:
     """Remove the folders under ``root`` of terminal or unknown invoices (D195, D206), returning the count.
 
     ``kind`` names the root in the warning. A folder whose invoice still has a
     pending document of ``pending_rule`` is kept, checked in the same transaction.
     With ``min_age_days``, a terminal invoice's folder is kept until its last state
-    change is that many days old; a folder with no invoice always goes. With
-    ``keep_paid``, a recently cancelled or failed invoice's folder keeps its paid files and nothing else
-    (E-D110, E-D111).
+    change is that many days old; a folder with no invoice always goes.
+    ``tmp_flows`` (the flows that can resend) is given for ``tmp`` only: there a recently cancelled or
+    failed invoice's folder keeps its paid files and nothing else (E-D110, E-D111), and a
+    ``DONE`` invoice of one of those flows keeps the PDF and XML a resend reads (R-7.8, R-9.7).
 
     Only the terminal invoices' rows are locked, in id order, while their folders
     are removed, so a concurrent retry cannot move one of them into a download
@@ -128,23 +135,31 @@ async def _remove_stale(
         return 0
     # shortcut: the disk is read before the rows are locked, so a purchase still running for a
     # just-ended invoice can write after this check and lose its folder.
-    paid = await asyncio.to_thread(_with_paid_files, folders) if keep_paid else []
+    paid = await asyncio.to_thread(_with_paid_files, folders) if tmp_flows is not None else []
     removed = failed = 0
     async with pool.connection() as conn, conn.transaction():
         states = await _invoice_states(conn, list(folders))
         unknown = [invoice_id for invoice_id in folders if invoice_id not in states]
         terminal = [invoice_id for invoice_id, state in states.items() if state in TERMINAL]
         locked = await _lock_terminal(conn, terminal, min_age_days, paid)
+        resent = await _resend_files(conn, list(locked), tmp_flows or frozenset())
         for invoice_id, paid_only in (dict.fromkeys(unknown, False) | locked).items():
             if pending_rule is not None and await has_pending_document(conn, invoice_id, pending_rule):
                 continue
-            remove = _remove_all_but_paid if paid_only else shutil.rmtree
+            folder = folders[invoice_id]
+            # A path outside the folder keeps nothing here, so the folder itself goes.
+            keep = {path for path in resent.get(invoice_id, set()) if path.is_relative_to(folder)}
+            if paid_only:
+                keep = {folder / PAID_DIRECTORY}
             try:
-                await asyncio.to_thread(remove, folders[invoice_id])
+                if keep:
+                    await asyncio.to_thread(_remove_all_but, folder, keep)
+                else:
+                    await asyncio.to_thread(shutil.rmtree, folder)
             except OSError:
                 failed += 1
             else:
-                removed += not paid_only
+                removed += not keep
     if failed:
         logger.warning("folders not removed", extra={"root": kind, "dirs": failed})
     return removed
@@ -166,21 +181,25 @@ def _with_paid_files(folders: dict[int, Path]) -> list[int]:
     return [invoice_id for invoice_id, folder in folders.items() if (folder / PAID_DIRECTORY).is_dir()]
 
 
-def _remove_all_but_paid(folder: Path) -> None:
-    """Remove every entry of ``folder`` except its paid files (E-D110).
+def _remove_all_but(folder: Path, keep: set[Path]) -> None:
+    """Remove every entry under ``folder`` except ``keep`` and what leads to it (E-D110, R-7.8).
+
+    A link is removed, never followed.
 
     Raises:
         OSError: an entry could not be removed; the others are removed first.
     """
     failure: OSError | None = None
     for entry in folder.iterdir():
-        if entry.name == PAID_DIRECTORY:
+        if entry in keep:
             continue
         try:
-            if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry)
-            else:
+            if not entry.is_dir() or entry.is_symlink():
                 entry.unlink()
+            elif any(path.is_relative_to(entry) for path in keep):
+                _remove_all_but(entry, keep)
+            else:
+                shutil.rmtree(entry)
         except OSError as err:
             failure = err
     if failure is not None:
@@ -196,6 +215,31 @@ async def _invoice_states(conn: AsyncConnection[Any], invoice_ids: list[int]) ->
     """Return the state of each invoice among ``invoice_ids`` that still exists."""
     cur = await conn.execute("SELECT id, state FROM invoices WHERE id = ANY(%s)", (invoice_ids,))
     return {int(row[0]): str(row[1]) for row in await cur.fetchall()}
+
+
+async def _resend_files(
+    conn: AsyncConnection[Any], invoice_ids: list[int], flows: frozenset[str]
+) -> dict[int, set[Path]]:
+    """Return the PDF and XML paths of each ``DONE`` invoice among ``invoice_ids`` routed to ``flows``.
+
+    An invoice whose key was released (``invoice forget``) can no longer be resent, so it has none.
+    """
+    if not invoice_ids or not flows:
+        return {}
+    cur = await conn.execute(
+        """
+        SELECT f.invoice_id, f.local_path
+        FROM files f JOIN invoices i ON i.id = f.invoice_id
+        WHERE i.id = ANY(%s) AND i.state = %s AND i.flow_id = ANY(%s)
+          AND i.natural_key IS NOT NULL
+          AND f.kind IN ('pdf', 'xml') AND f.local_path IS NOT NULL
+        """,
+        (invoice_ids, DONE, list(flows)),
+    )
+    paths: dict[int, set[Path]] = {}
+    for invoice_id, local_path in await cur.fetchall():
+        paths.setdefault(int(invoice_id), set()).add(Path(str(local_path)))
+    return paths
 
 
 async def _lock_terminal(

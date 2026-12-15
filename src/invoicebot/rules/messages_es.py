@@ -90,6 +90,7 @@ MESSAGES: dict[str, str] = {
         "(hasta {pdf_mb} MB) de su comprobante. "
         "Envíame eso; si luego me falta el XML, te lo pediré."
     ),
+    "BR-E11": "No pude descargar tu archivo. Envíamelo otra vez.",
     "BR-E08": (
         "No pude leer este comprobante. Envíame una foto más cerca y con buena luz, "
         "o escribe los datos así:\n"
@@ -213,6 +214,10 @@ MESSAGES: dict[str, str] = {
     "BR-D28": (
         "🔑 {provider} ya no acepta la cuenta {account}: la autorización se revocó o venció. "
         "Reautorízala en el servidor, siguiendo docs/manual/accounts.md, sección 1."
+    ),
+    "BR-D29": (
+        "No pude reenviar {serie}-{numero}: la plantilla de Excel está mal configurada. "
+        "Vuelve a intentar cuando la corrijan."
     ),
     "BR-D02": (
         "No pude llenar la plantilla de Excel (configuración incompleta). "

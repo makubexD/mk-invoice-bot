@@ -7,17 +7,20 @@ The steps to try by hand once a module is on are listed at the top of [live-run]
 - **[server]**: only possible on the server. Whoever looks after the server does it.
 - **[/admin]**: done in the chat, by the owner or an admin. Changes in "Módulos" and "Datos" are the owner's alone.
 
-## Where things stand (2026-12-08)
+## Where things stand (2026-12-14)
 
-- On: capture and `admin`.
-- Off: `receipts`, `catalog`, `bank`, `expenses`, `sales`, `results`, `exports`, `purchases`, `inbox`.
+- On: capture, `admin` and `catalog`. `catalog` was turned on on 2026-12-14; its first load has not run (step 2); deploy the R-C23 fix, merged
+  after that day's last deploy, before running it.
+- Off: `receipts`, `bank`, `expenses`, `sales`, `results`, `exports`, `purchases`, `inbox`.
+- The live image was deployed from `main` on 2026-12-14. Deploy again before using anything merged since.
+
+The next three were last checked on 2026-12-08:
+
 - Set: the bot's Telegram name and WhatsApp number (so invites work).
 - Unset: every `modules.*` section a module needs, `mail`, `operations_folder_id`, `notices.whatsapp_template`. Each
   step also names the secrets and `google.accounts` entries it needs.
 - SUNAT lookups use the fake port (`sunat.port` is not set, and the owner has not stored a choice under "SUNAT" in
-  `/admin`) and the SUNAT validity check is off
-  (`sunat.validez_api.enabled: false`).
-- The live image is behind `main` (no "Módulos" screen yet). Deploy before the first step.
+  `/admin`) and the SUNAT validity check is off (`sunat.validez_api.enabled: false`).
 
 | Order | What               | Why here                                                    |
 | ----- | ------------------ | ----------------------------------------------------------- |

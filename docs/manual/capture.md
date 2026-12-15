@@ -136,7 +136,8 @@ podman exec "$APP" invoicebot invoice forget <id> --drive --purge --yes # delete
 ```
 
 - **No flag** releases the invoice's natural key (BR-E04), so the same invoice is accepted again. The row, its
-  history and its folder stay.
+  history and its drive folder stay. It can no longer be resent, so the next daily housekeeping removes its host PDF
+  and XML.
 - **`--drive`** deletes the invoice's OneDrive folder (`flow_data.folder_path`, `_Sent` included) through the bot's
   own Graph access. Flow A (Sheets) is not covered: delete its row and folder by hand.
 - **`--purge`** removes its host files (`tmp/<id>/`, `mail/<id>/`, `mail/<id>.eml`, `docs/<id>/`, `captchas/<id>/`, its photos) and
