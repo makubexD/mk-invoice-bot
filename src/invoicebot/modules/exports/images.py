@@ -41,7 +41,7 @@ def check_png(data: bytes) -> bytes | str:
         out = BytesIO()
         Image.frombytes("RGBA", picture.size, picture.tobytes()).save(out, format="PNG")
         if out.tell() > IMAGE_MAX_BYTES:
-            return TOO_BIG  # the lossless PNG of a small noisy JPEG can be tens of MB, kept three times per draw
+            return TOO_BIG  # a small noisy JPEG becomes a PNG of tens of MB
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):  # what Pillow raises
         return NOT_A_PICTURE
     return out.getvalue()
