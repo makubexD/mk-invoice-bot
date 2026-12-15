@@ -331,6 +331,12 @@ class KernelContext:
         buttons = fit_buttons(buttons)
         await queue_message(self.conn, to, fit(body, buttons), rule_id=text_id, buttons=buttons)
 
+    async def reply_file(self, text_id: str, document: Document) -> None:
+        """Queue ``document`` to the chat the message came from, captioned with the headed text."""
+        to = Addressee(self.channel, self.person)
+        caption = self._headed(text_id, None, {})[:INTERACTIVE_BODY_MAX_CHARS]
+        await queue_document(self.conn, to, document, caption=caption, rule_id=text_id)
+
     async def reply_link(self, text_id: str, link: Link, **values: object) -> None:
         """Queue the catalog text with one address button under it (D194)."""
         to = Addressee(self.channel, self.person)

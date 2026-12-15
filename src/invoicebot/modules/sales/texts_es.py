@@ -161,6 +161,8 @@ SALES = Catalog(
         ),
         "VE-097": "{number} tiene compras abiertas ({n}). Pide a quien compra que las revise.",
         "VE-098": "Aún no pude guardar {file} de la respuesta en Drive; lo vuelvo a intentar.",
+        "VE-189": "El correo es muy grande y no leí sus archivos. Míralo en Gmail.",
+        "VE-190": ("No pude guardar {file} de la respuesta en Drive y ya no lo intento. Ábrelo en Gmail."),
         "VE-099": "{number} tiene además otras compras abiertas ({n}). Pide a quien compra que las revise.",
         "VE-178": "El packing list ya se envió: la proforma no cambia.",
         "VE-179": "❗ No se pudo entregar a {to}: {reason}. La cotización sigue Aceptada.",

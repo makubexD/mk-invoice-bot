@@ -226,7 +226,9 @@ class PurchasesMail:
             held = f"{request.id}_{event_id}_{place}" if mail.verified else None
             said.append(("CP-019", {"file": name}, _file_buttons(task, request, name, held)))
         if not said:
-            said = [("CP-020", {"snippet": snippet}, _text_buttons(task, request, event_id))]
+            # A mail over the size cap names no files, so it cannot be said to carry no quotation.
+            text_id = "CP-217" if mail.oversized else "CP-020"
+            said = [(text_id, {"snippet": snippet}, _text_buttons(task, request, event_id))]
         await self._tell_reply(task, conn, about, said)
 
     async def _tell_reply(

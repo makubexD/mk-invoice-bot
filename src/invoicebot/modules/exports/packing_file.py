@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import textwrap
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from invoicebot.kernel.registry import ModuleContext
@@ -36,6 +37,11 @@ class Made:
     data: packing_data.PackingList
     sheet_id: str
     pdf_id: str
+
+
+def printed(texts: Mapping[str, str], text_id: str) -> str:
+    """The text as the page prints it: "-" prints nothing."""
+    return "" if texts[text_id] == "-" else texts[text_id]
 
 
 def description(text: str) -> str:
@@ -88,7 +94,8 @@ async def make(
         await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, {"packing_stale": False})
     data = packing_data.from_rows(rows)
     pictures = await images.pictures(ctx.conn)
-    pdf = await asyncio.to_thread(packing_pdf.draw, data, pictures)
+    design = seams.settings.current.design
+    pdf = await asyncio.to_thread(packing_pdf.draw, data, pictures, design)
     pdf_id = await _save_pdf(ctx, seams, operation, folder_id, pdf)
     drawn = {"packing_printed_at": ctx.now}
     await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, drawn)
@@ -166,8 +173,7 @@ async def _prefill(
     if total is None:
         raise RuntimeError("lines weighed without a ticket")
 
-    def text(text_id: str) -> str:
-        return "" if ctx.texts[text_id] == "-" else ctx.texts[text_id]
+    text = partial(printed, ctx.texts)
 
     buyer: tuple[str | None, ...] = ()
     if customer is not None:

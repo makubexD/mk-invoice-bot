@@ -11,6 +11,15 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 from invoicebot.kernel.config import LATEST_TIME, ErpConfig
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.exports.packing_pdf import (
+    Design,
+    FontChoice,
+    LogoSide,
+    LogoSize,
+    SignaturePlace,
+    SignatureSize,
+    TextSize,
+)
 
 _TimeOfDay = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 
@@ -68,6 +77,13 @@ class ExportsSettings(BaseModel):
     bl_from: _StartTime = "08:00"
     bl_until: _TimeOfDay = "20:00"
     collected_visible_to: CollectedVisibleTo = "admin"
+    #: The look of the packing list (R-E49); each default is the page without a choice.
+    packing_font: FontChoice = "mixed"
+    packing_text_size: TextSize = "normal"
+    packing_logo_size: LogoSize = "normal"
+    packing_logo_side: LogoSide = "left"
+    packing_signature_size: SignatureSize = "normal"
+    packing_signature_place: SignaturePlace = "same"
     #: The forwarder's addresses, comma separated: one text in /admin, a list or text in the host file.
     forwarder_emails: str = Field("", max_length=FORWARDERS_MAX_CHARS)
     company_anexos: tuple[catalog_api.CompanyAnexo, ...] = ()
@@ -109,6 +125,18 @@ class ExportsSettings(BaseModel):
         if not all(is_mail_address(address) for address in found):
             raise ValueError("forwarder_emails holds something that is not a mail address")
         return ", ".join(found)
+
+    @property
+    def design(self) -> Design:
+        """How the packing list is drawn (R-E49)."""
+        return Design(
+            self.packing_font,
+            self.packing_text_size,
+            self.packing_logo_size,
+            self.packing_logo_side,
+            self.packing_signature_size,
+            self.packing_signature_place,
+        )
 
     @property
     def forwarders(self) -> frozenset[str]:

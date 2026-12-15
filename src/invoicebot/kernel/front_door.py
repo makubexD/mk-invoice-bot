@@ -224,6 +224,7 @@ class FrontDoor:
                 ctx = await self._open(conn, msg, decision)
                 if ctx is not None:
                     await self._run(ctx, msg, decision)
+                    markers = await self._mark_after_commit(conn, ctx)
         except BaseException:
             # Nothing committed: people added in memory must not outlive their rolled-back rows.
             if ctx is not None:
@@ -234,7 +235,7 @@ class FrontDoor:
             await self._refresh_menus(ctx)
             # After the refresh, which still needs their Telegram id.
             _forget_removed(ctx)
-            self._start_after_commit(ctx)
+            self._start_after_commit(ctx, markers)
         return True
 
     async def _own_press(
@@ -248,7 +249,14 @@ class FrontDoor:
                 await answer_pending(conn, msg, self.registry, self.texts, self.services)
         return True
 
-    def _start_after_commit(self, ctx: KernelContext) -> None:
+    async def _mark_after_commit(self, conn: AsyncConnection[Any], ctx: KernelContext) -> dict[str, str]:
+        """Return a stored marker per module with after-commit jobs, by module name."""
+        if self.after is None:
+            return {}
+        owners = {owner.name: owner for owner, _ in ctx.after_jobs}
+        return {name: await self.after.mark(conn, owner) for name, owner in owners.items()}
+
+    def _start_after_commit(self, ctx: KernelContext, markers: dict[str, str]) -> None:
         """Start the handler's after-commit jobs, or log and drop them when nothing can run them (D5)."""
         if not ctx.after_jobs:
             return
@@ -261,7 +269,11 @@ class FrontDoor:
             return
         # A hand-over (E-D283) can leave jobs of two modules; each runs as its own.
         for module in {owner.name: owner for owner, _ in ctx.after_jobs}.values():
-            self.after.start(module, [job for owner, job in ctx.after_jobs if owner.name == module.name])
+            self.after.start(
+                module,
+                [job for owner, job in ctx.after_jobs if owner.name == module.name],
+                markers[module.name],
+            )
 
     async def _refresh_menus(self, ctx: KernelContext) -> None:
         """After the commit, republish the Menú of the people the handler named (R-K24)."""

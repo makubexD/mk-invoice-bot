@@ -35,6 +35,9 @@ PURCHASES = Catalog(
         "CP-018": "Guardados {n} precios, escritos por {who}, sin cotización.",
         "CP-019": "{supplier} respondió con un archivo.\n{file}",
         "CP-020": '{supplier} respondió sin cotización: "{snippet}"',
+        "CP-217": (
+            "{supplier} respondió, pero el correo es muy grande y no leí sus archivos. Míralo en Gmail."
+        ),
         "CP-021": 'No entendí "{line}". Escribe todas las líneas de nuevo, por ejemplo: 100 gaseosa 500 ml.',
         "CP-022": "¿Qué producto ofrece en lugar de {product}? Escribe parte del nombre.",
         "CP-023": 'No tengo "{text}" en el catálogo. Escribe todas las líneas de nuevo.',

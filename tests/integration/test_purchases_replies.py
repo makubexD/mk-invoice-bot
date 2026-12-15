@@ -48,7 +48,7 @@ async def _answered(
     async with pool.connection() as conn:
         cur = await conn.execute("SELECT payload_json FROM outbox ORDER BY id")
         queued = [OutboundMessage.model_validate(row[0]) for row in await cur.fetchall()]
-    return [message for message in queued if message.rule_id in ("CP-019", "CP-020", "CP-193")]
+    return [message for message in queued if message.rule_id in ("CP-019", "CP-020", "CP-193", "CP-217")]
 
 
 async def _events(pool: Pool) -> list[tuple[Any, ...]]:
@@ -205,6 +205,16 @@ async def test_each_file_button_keeps_its_place_and_five_are_offered(db_pool: Po
 
     places = [_ids(message)[0].rsplit("_", 1)[-1] for message in told]
     assert sorted(places) == sorted(["2", "3", "4", "5", "6"] * 2)
+
+
+async def test_a_reply_over_the_size_cap_says_its_files_were_not_read(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q57: not "sin cotización" for a mail too big to read; the text buttons stay."""
+    chat, mail, request = await _sent_request(db_pool, tmp_path)
+
+    told = await _answered(db_pool, chat, mail, snippet="", oversized=True)
+
+    assert [message.rule_id for message in told] == ["CP-217", "CP-217"]
+    assert f"com_price_{request}" in _ids(told[0])
 
 
 async def test_two_people_answer_the_same_reply(db_pool: Pool, tmp_path: Path) -> None:
