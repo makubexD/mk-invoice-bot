@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import logging
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -174,6 +174,18 @@ def _price_amount(value: Decimal | None) -> Decimal | None:
     return rounded if 0 < rounded < _AMOUNT_LIMIT else None
 
 
+def _same_name(group_name: str, name: str) -> Callable[[parties.Category], bool]:
+    """Return a test for the category with this name in this group, whatever the case (R-C11)."""
+    wanted = (group_name.casefold(), name.casefold())
+    return lambda category: (category.group_name.casefold(), category.name.casefold()) == wanted
+
+
+def _same_key(group_name: str, name: str) -> Callable[[parties.Category], bool]:
+    """Return a test for the category whose name differs only by case or accents (R-C11)."""
+    wanted = (group_name.casefold(), parties.category_key(name))
+    return lambda category: (category.group_name.casefold(), parties.category_key(category.name)) == wanted
+
+
 @dataclass
 class Loader:
     """The state of one load run: its connection, port and caches (E-D062, E-D066)."""
@@ -202,17 +214,21 @@ class Loader:
         if cached is not None:
             return cached
         group_name = self.settings.load.category_group
-        wanted = (group_name.casefold(), parties.category_key(name))
-        for category in await parties.categories(self.conn):
-            if (category.group_name.casefold(), parties.category_key(category.name)) == wanted:
-                self._categories[name] = category.id
-                return category.id
-        for category in await parties.hidden_categories(self.conn):
-            if (category.group_name.casefold(), parties.category_key(category.name)) == wanted:
-                text = f"la categoría «{name}» está oculta: muéstrala otra vez antes de cargar"
-                raise LoadError(text, category=name)
+        visible = await parties.categories(self.conn)
+        hidden = await parties.hidden_categories(self.conn)
+        # Names saved before accents were ignored can come in pairs: the exact name wins, then the same key.
+        for same in (_same_name(group_name, name), _same_key(group_name, name)):
+            for category in visible:
+                if same(category):
+                    self._categories[name] = category.id
+                    return category.id
+            for category in hidden:
+                if same(category):
+                    text = f"la categoría «{name}» está oculta: muéstrala otra vez antes de cargar"
+                    raise LoadError(text, category=name)
+        wanted = group_name.casefold()
         group = next(
-            (g for g in await parties.groups(self.conn, "catalog") if g.name.casefold() == wanted[0]), None
+            (g for g in await parties.groups(self.conn, "catalog") if g.name.casefold() == wanted), None
         )
         if group is None:
             raise LoadError(f"el grupo «{group_name}» no existe o está oculto")

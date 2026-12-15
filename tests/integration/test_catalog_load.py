@@ -261,6 +261,18 @@ async def test_category_that_differs_only_by_accents_is_the_same_one(conn: Conn)
         await _loader(conn).load_category("POR CLASIFICÁR")
 
 
+async def test_an_exact_name_wins_over_one_that_differs_only_by_accents(conn: Conn) -> None:
+    """R-C11: categories saved as a pair before accents were ignored; a load takes the exact name."""
+    group = next(g.id for g in await parties.groups(conn, "catalog") if g.name == SEEDED_GROUPS[0])
+    await conn.execute("INSERT INTO catalog_categories (group_id, name) VALUES (%s, 'Aceites')", (group,))
+    accented = await conn.execute(
+        "INSERT INTO catalog_categories (group_id, name) VALUES (%s, 'Aceités') RETURNING id", (group,)
+    )
+    [accented_id] = await accented.fetchone() or (0,)
+
+    assert await _loader(conn).load_category("Aceités") == accented_id
+
+
 @pytest.mark.parametrize(
     ("text", "limit", "expected"),
     [("corto", 10, "corto"), ("uno dos tres", 8, "uno dos"), ("abcdefghij", 4, "abcd")],

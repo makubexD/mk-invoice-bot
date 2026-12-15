@@ -282,14 +282,15 @@ async def test_an_old_hide_confirmation_asks_again(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("typed", ["Bebidas", "Bebídas"])
 async def test_a_hidden_category_keeps_its_name_and_is_shown_again(
-    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int], typed: str
 ) -> None:
     """R-C11, R-C16: a hidden category keeps its name taken, and "Ocultas" shows it again."""
     [empty] = await chat.press("cat_cathidden")
     await _pick(chat, "hide", seeded["Bebidas"])
     await chat.press(f"cat_catyes_{seeded['Bebidas']}")
-    taken = await _new_category(chat, seeded[FOOD], "Bebidas")
+    taken = await _new_category(chat, seeded[FOOD], typed)
     [hidden] = await chat.press("cat_cathidden")
 
     shown, listed = await chat.press(f"cat_catshow_{seeded['Bebidas']}")
