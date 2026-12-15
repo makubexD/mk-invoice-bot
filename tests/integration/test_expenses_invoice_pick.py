@@ -112,7 +112,8 @@ async def test_a_pick_files_once(db_pool: Pool, tmp_path: Path, channel: Channel
 
     assert _rules(list(sent)) == ["GA-019"]
     assert (await asked.get()).invoice_doc == "F001-5"
-    assert len(list(await asked.chat.press(asked.button("F001-6")))) == 1
+    stale = list(await asked.chat.press(asked.button("F001-6")))
+    assert [r.rule_id for r in stale] == ["GA-009"]
     assert (await asked.get()).invoice_doc == "F001-5"
 
 
@@ -283,7 +284,9 @@ async def test_a_total_typed_for_an_invoice_filed_meanwhile_is_answered(
     assert "F001-5" in sent[0].text
 
 
-@pytest.mark.parametrize("button", ["gas_inv_{id}_F001-5", "gas_invmore_{id}_0", "gas_invnone_{id}"])
+@pytest.mark.parametrize(
+    "button", ["gas_inv_{id}_F001-5", "gas_invt_{id}_F001-5", "gas_invmore_{id}_0", "gas_invnone_{id}"]
+)
 async def test_a_press_on_an_expense_filed_meanwhile_shows_its_card(
     db_pool: Pool, tmp_path: Path, button: str
 ) -> None:
@@ -297,5 +300,5 @@ async def test_a_press_on_an_expense_filed_meanwhile_shows_its_card(
 
     sent = list(await asked.chat.press(button.format(id=asked.expense.id)))
 
-    assert len(sent) == 1
-    assert sent[0].rule_id != "GA-020"
+    assert [r.rule_id for r in sent] == ["GA-009"]
+    assert asked.expense.number in sent[0].text
