@@ -165,14 +165,6 @@ def test_a_file_captioned_with_a_module_command_and_no_focus_passes() -> None:
     assert _decide_files(_msg("/gastos", photo=True)) == Pass()
 
 
-@pytest.mark.parametrize("step", ["foto", "monto"])
-def test_a_refused_file_is_left_to_capture(step: str) -> None:
-    """BR-E07: a refused file passes to capture under a live focus, which stays open."""
-    msg = _msg().model_copy(update={"refused_file": True})
-
-    assert _decide_files(msg, _file_focus(step)) == Pass()
-
-
 def _decide_typed(text: str, step: str, age_minutes: int = 5) -> Decision:
     """Decide ``text`` with admin at ``step``, where only ``typing`` takes free text."""
     admin = replace(ADMIN, text_steps=frozenset({"typing"}))

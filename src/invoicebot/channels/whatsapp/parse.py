@@ -96,7 +96,7 @@ class _Senders:
 #: Events about the chat, never answered.
 _SERVICE_EVENTS = frozenset({"reaction", "system"})
 #: Events that are no one writing to the bot.
-_NOT_AN_ASK = frozenset({"reaction", "system", "unsupported"})
+_NOT_AN_ASK = _SERVICE_EVENTS | {"unsupported"}
 #: Message types that are a press on a button the bot sent.
 _PRESSES = frozenset({"interactive", "button"})
 _PHONE = re.compile(r"[1-9][0-9]{7,14}")

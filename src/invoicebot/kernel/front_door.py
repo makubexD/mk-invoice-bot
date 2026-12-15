@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
@@ -92,15 +92,10 @@ type Decision = Pass | PassAndCloseFocus | Claim | Swallow | ShowPending
 
 
 def _file_decision(
-    msg: InboundMessage, registry: Registry, focus: Focus | None, timeout: timedelta
+    registry: Registry, focus: Focus | None, received_at: datetime, timeout: timedelta
 ) -> Decision:
-    """Decide a file: a module with file steps claims it under a live focus, else capture takes it (R-G26).
-
-    A refused file is always capture's, which answers BR-E07 and leaves the focus open.
-    """
-    if msg.refused_file or focus is None or focus.step == PARKED_STEP:
-        return Pass()
-    if msg.received_at - focus.last_activity_at > timeout:
+    """Decide a file: a module with file steps claims it under a live focus, else capture takes it (R-G26)."""
+    if focus is None or focus.step == PARKED_STEP or received_at - focus.last_activity_at > timeout:
         return Pass()
     module = next((m for m in registry.modules if m.name == focus.module), None)
     if module is None or module.files is None:
@@ -176,10 +171,10 @@ def decide(
     """
     if msg.button_id is not None:
         return _button_decision(msg, registry, focus, timeout)
-    if msg.attachments or msg.refused_file:
+    if msg.attachments:
         # R-K6, R-G26: a file is capture's, even when its caption starts with a module command, unless a
         # live focus of a module with file steps takes it.
-        return _file_decision(msg, registry, focus, timeout)
+        return _file_decision(registry, focus, msg.received_at, timeout)
     claim = _typed_answer(msg, registry, focus, timeout) or _command_claim(msg, registry)
     if claim is not None:
         return claim
@@ -214,6 +209,10 @@ class FrontDoor:
     async def __call__(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
         """Run ``msg`` through a module and return True, or return False with the connection idle."""
         await release(conn, msg, self.held_limits, self.registry.modules)
+        # BR-E07: capture refuses the file and a module screen stays open. A database person is never
+        # capture's, so theirs routes as any message does.
+        if msg.refused_file and not self._is_db_person(msg.profile_id):
+            return False
         async with conn.transaction():
             focus = await store.get_focus(conn, msg.profile_id)
         decision = decide(msg, self.registry, focus, self.focus_timeout, self.registry.bot_commands)
@@ -289,19 +288,21 @@ class FrontDoor:
                 },
             )
 
+    def _is_db_person(self, profile_id: str) -> bool:
+        # By id shape too: an undone add can drop a person from memory with a message in flight.
+        return (
+            self.services.db_senders.is_db(profile_id)
+            or DB_PERSON_ID_PATTERN.fullmatch(profile_id) is not None
+        )
+
     async def _capture_or_db_person(
         self, conn: AsyncConnection[Any], msg: InboundMessage, *, close_focus: bool
     ) -> bool:
         """Answer a database person here (True); for anyone else end a stale focus and return False."""
-        # By id shape too: an undone add can drop a person from memory with a message in flight.
-        is_db_person = (
-            self.services.db_senders.is_db(msg.profile_id)
-            or DB_PERSON_ID_PATTERN.fullmatch(msg.profile_id) is not None
-        )
         if close_focus:
             async with conn.transaction():
                 await store.close_focus(conn, msg.profile_id)
-        if not is_db_person:
+        if not self._is_db_person(msg.profile_id):
             return False
         async with conn.transaction():
             taken = await self._take_receipt(conn, msg)
