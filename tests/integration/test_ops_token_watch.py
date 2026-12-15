@@ -1,4 +1,4 @@
-"""Integration tests for the daily Google token check (R-6.7, BR-D28)."""
+"""Integration tests for the daily token check (R-6.7, BR-D28)."""
 
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -12,12 +12,13 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.auth.google_oauth import GoogleTokens, OAuthClient, OAuthClients, save_refresh_token
+from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.channels.base import Button
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Profile
 from invoicebot.kernel.module_control import connect_button
-from invoicebot.ops.google_watch import watch_google_tokens
-from invoicebot.store.google_token_state import token_state
+from invoicebot.ops.token_watch import watch_tokens
+from invoicebot.store.token_checks import token_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -91,7 +92,7 @@ async def _run(
     connect: Callable[[str], Button] | None = None,
 ) -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(google)) as http:
-        await watch_google_tokens(pool, _profiles(), _tokens(http, tmp_path, accounts), connect)
+        await watch_tokens(pool, _profiles(), _tokens(http, tmp_path, accounts), connect, provider="google")
 
 
 async def test_a_refused_token_tells_the_admins_once_with_the_command(
@@ -160,7 +161,7 @@ async def test_an_account_never_signed_in_is_left_alone(
     google = _Google()
     async with httpx.AsyncClient(transport=httpx.MockTransport(google)) as http:
         tokens = _tokens(http, tmp_path, ("owner",), signed_in=False)
-        await watch_google_tokens(db_pool, _profiles(), tokens, None)
+        await watch_tokens(db_pool, _profiles(), tokens, None, provider="google")
 
     assert await _alerts(db_pool) == []
     assert google.requests == []
@@ -268,3 +269,32 @@ async def test_three_daily_checks_without_an_answer_tell_the_admins(
         texts = [str(row[0]) for row in await cur.fetchall()]
     assert len(texts) == told
     assert all("«Google (owner)» falló 3 veces" in text for text in texts)
+
+
+class _DeadGrant:
+    """A signed-in account whose grant the provider refuses."""
+
+    def is_signed_in(self) -> bool:
+        return True
+
+    async def check(self) -> None:
+        raise AuthRequired("shared")
+
+
+async def test_microsoft_break_is_told_apart_from_googles_of_the_same_name(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-6.7, BR-D28: the two providers keep their own state, and the message names the provider."""
+    tokens = {"shared": _DeadGrant()}
+    await watch_tokens(db_pool, _profiles(), tokens, None, provider="google")
+    await watch_tokens(db_pool, _profiles(), tokens, None, provider="microsoft")
+    await watch_tokens(db_pool, _profiles(), tokens, None, provider="microsoft")
+
+    alerts = await _alerts(db_pool)
+    async with db_pool.connection() as conn:
+        google = await token_state(conn, "shared")
+        microsoft = await token_state(conn, "shared", "microsoft")
+
+    assert [text.split()[1] for text in alerts] == ["Google", "Microsoft"]
+    assert google.needs_reauthorization
+    assert microsoft.needs_reauthorization

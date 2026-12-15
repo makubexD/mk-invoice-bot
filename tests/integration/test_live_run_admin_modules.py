@@ -27,7 +27,7 @@ from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.storage import FileFacts
 from invoicebot.kernel.store import db_now, grant
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.store.google_token_state import record_ok, record_refused
+from invoicebot.store.token_checks import record_ok, record_refused
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 

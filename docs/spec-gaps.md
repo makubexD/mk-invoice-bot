@@ -165,7 +165,6 @@ every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and rese
 
 | Where        | Gap                                                                          |
 | ------------ | ---------------------------------------------------------------------------- |
-| Microsoft    | No daily token check, unlike Google's.                                       |
 | After commit | A lost after-commit job alerts nobody: no rule words it (owner question 19). |
 
 ## specs/02-requirements (checked 2026-12-14)

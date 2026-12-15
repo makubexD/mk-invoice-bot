@@ -16,7 +16,7 @@ from pathlib import Path
 
 import httpx
 
-from invoicebot.auth.msal_cache import PinnedAccount, TokenProvider
+from invoicebot.auth.msal_cache import MsalHttp, PinnedAccount, TokenProvider
 from invoicebot.config.models import (
     PERSONAL_MICROSOFT_ACCOUNT,
     Config,
@@ -92,6 +92,7 @@ def build_token_provider(
         scopes=scopes,
         cache_path=settings.data_dir / TOKENS_DIRECTORY / f"{account}.msal.age",
         identity=load_identity(settings.age_identity_path),
+        http=MsalHttp(timeout_s=cfg.microsoft.timeout_s),
     )
 
 
