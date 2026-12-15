@@ -26,6 +26,7 @@ from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.inbox import records
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -405,3 +406,95 @@ async def test_a_mail_with_no_files_from_an_ignored_sender_stays_off_the_list(
     assert "no tiene archivos" in said(done)
     assert "ya no está en la lista" not in said(done)
     assert await _state(db_pool) == [("ignored", "missing")]
+
+
+@pytest.mark.parametrize("answer", ["Es la factura", "Es otro documento"])
+@pytest.mark.parametrize("change", ["seen", "ignored"])
+async def test_an_answer_after_the_mail_left_the_list_files_nothing(
+    db_pool: Pool, tmp_path: Path, change: str, answer: str
+) -> None:
+    """R-I10, R-I12, BZ-042: seen, or its sender ignored, since the question; nothing is held or filed."""
+    mail, folders = FakeMail(), FakeFolders()
+    chat = _chat(db_pool, tmp_path, mail, folders)
+    await watching(chat)
+    await _expense(db_pool)
+    asked = await _asked(chat, mail)
+    saves = len([c for c in folders.calls if c[0] == "put_file"])
+    async with db_pool.connection() as conn:
+        if change == "seen":
+            await conn.execute("UPDATE inbox_mail SET state = 'seen'")
+        else:
+            await records.ignore(conn, VENDOR, "x", verified=True)
+
+    replies = await chat.press(asked[answer])
+
+    assert "ya no está en la lista" in said(replies)
+    assert len([c for c in folders.calls if c[0] == "put_file"]) == saves
+    assert await _state(db_pool) == [(change, "missing")]
+
+
+async def test_an_invoice_answer_after_the_expense_got_its_invoice_keeps_that_invoice(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I12: "Es la factura" pressed after another file became the invoice files this one as another."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _expense(db_pool)
+    asked = await _asked(chat, mail)
+    await _sql(
+        db_pool,
+        "UPDATE expenses_expenses SET invoice_state = 'filed', invoice_doc = 'F9-1', invoice_file_id = 'x'",
+    )
+
+    done = await chat.press(asked["Es la factura"])
+
+    assert "factura archivada" not in said(done)
+    assert "K-001" not in [reply.rule_id for reply in done]
+    assert await _state(db_pool) == [("linked", "filed")]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM expenses_documents WHERE kind = 'invoice'")
+        assert (await cur.fetchone()) == (0,)
+
+
+@pytest.mark.parametrize(
+    "stale",
+    [
+        "bz_link_{e}-x",
+        "bz_link_{e}-",
+        "bz_link_{e}-" + "9" * 40,
+        "bz_link_{e}-٣",
+        "bz_link_{e}-5_9",
+        "bz_pick_{e}",
+        "bz_pick_{e}-",
+        "bz_pick_{e}-0",
+        "bz_pick_{e}--1",
+        "bz_pick_{e}-" + "9" * 40,
+        "bz_pick_{e}-٣",
+        "bz_pick_999999-999999",
+        "bz_inv_{e}-0",
+        "bz_inv_{e}-" + "9" * 40,
+        "bz_oth_{e}-999999",
+        "bz_oth_{e}",
+        "bz_oth_-1--1",
+    ],
+)
+async def test_a_filing_button_with_a_made_up_argument_files_nothing_with_gastos_on(
+    db_pool: Pool, tmp_path: Path, stale: str
+) -> None:
+    """R-I10, R-I12: ids that name no expense answer in words, never K-001, and leave the mail pending."""
+    mail, folders = FakeMail(), FakeFolders()
+    chat = _chat(db_pool, tmp_path, mail, folders)
+    await watching(chat)
+    await _expense(db_pool)
+    mail.add("t1", subject="Factura", sender=VENDOR, attachment_names=("a.pdf",), verified=True)
+    await arrive(chat)
+    card = await chat.press(buttons(await chat.send("/correo"))["1"])
+    entry = buttons(card)["Vincular a un gasto"].removeprefix("bz_link_")
+
+    replies = await chat.press(stale.format(e=entry))
+
+    assert replies
+    assert "K-001" not in [reply.rule_id for reply in replies]
+    assert [c for c in folders.calls if c[0] == "put_file"] == []
+    assert await _state(db_pool) == [("pending", "missing")]

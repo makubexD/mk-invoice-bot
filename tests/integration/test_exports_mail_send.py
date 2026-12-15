@@ -185,3 +185,53 @@ async def test_a_send_held_by_the_mail_switch_says_so_and_marks_nothing(reply: R
     assert reply.rig.mail.sent == []
     async with reply.rig.pool.connection() as conn:
         assert (await documents.get(conn, reply.operation.id)).sent_at is None
+
+
+@pytest.mark.parametrize("typed", ["", "   ", " \n \n ", "x" * 601, "x" * 1000])
+async def test_an_empty_or_oversized_text_asks_again_and_sends_nothing(reply: Reply, typed: str) -> None:
+    """R-E32, EM-066: a body of nothing or over 600 characters is asked for again."""
+    await reply.rig.chat.press(reply.open_button)
+    _, buttons = await reply.screen()
+    await reply.rig.chat.press(buttons[1])
+
+    asked = await reply.rig.chat.send(typed)
+    assert "EM-066" in [r.rule_id for r in asked]
+    await reply.rig.chat.send("x" * 600)
+    _, buttons = await reply.screen()
+    await reply.rig.chat.press(buttons[0])
+
+    [draft] = reply.rig.mail.sent
+    assert draft.body.startswith("x" * 600)
+
+
+async def test_a_text_in_another_script_is_kept_whole(reply: Reply) -> None:
+    """R-E32: the body is any language; what was typed is what is sent."""
+    typed = "Adjunto los documentos 📎 – 文件已附上 · وثائق"
+    await reply.rig.chat.press(reply.open_button)
+    _, buttons = await reply.screen()
+    await reply.rig.chat.press(buttons[1])
+    await reply.rig.chat.send(typed)
+    _, buttons = await reply.screen()
+
+    await reply.rig.chat.press(buttons[0])
+
+    [draft] = reply.rig.mail.sent
+    assert draft.body.startswith(typed)
+
+
+async def test_enviar_after_the_documents_were_marked_sent_by_hand_sends_nothing(reply: Reply) -> None:
+    """R-E32, R-E20: "Ya los envié" was pressed since the screen; its "Enviar" no longer leaves a mail."""
+    await reply.rig.chat.press(reply.open_button)
+    _, buttons = await reply.screen()
+    async with reply.rig.pool.connection() as conn:
+        await documents.save(
+            conn,
+            By(OWNER, datetime.now(UTC)),
+            reply.operation,
+            {"sent_at": datetime.now(UTC), "sent_by": OWNER},
+        )
+
+    replies = await reply.rig.chat.press(buttons[0])
+
+    assert reply.rig.mail.sent == []
+    assert "K-001" not in [r.rule_id for r in replies]

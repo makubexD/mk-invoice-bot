@@ -37,8 +37,9 @@ from integration.sales_chat import OPERATIONS, sales_deps, with_data_dir
 from integration.task_context import task_context
 from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
-from invoicebot.modules.exports import gate, records
+from invoicebot.modules.exports import gate, module, records  # noqa: F401  module registers the screens
 from invoicebot.modules.exports.audit import By
+from invoicebot.modules.exports.screens import TABLE
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -598,3 +599,75 @@ async def test_an_oversized_file_is_refused_and_the_step_stays(db_pool: Pool, tm
     assert await _filed(db_pool, op) == []
     await chat.send_file("a.pdf", "application/pdf", _PDF)
     assert await _filed(db_pool, op) == ["COT-2027-001_Booking.pdf"]
+
+
+_MADE_UP = ["", "x", "0", "-1", "٣", "9" * 40, "x_y", "1_x", "_", "1_2_3_4_5"]
+_AFTER_ID = ["x", "", "-1", "٣", "9" * 40, "1_1_1", "_x"]
+
+
+def _screen_names() -> list[str]:
+    """Every button screen of the module, read from its table."""
+    names = sorted(TABLE.screens)
+    assert len(names) > 80  # the module's import registered them all
+    return names
+
+
+async def test_every_screen_answers_ids_that_name_nothing_without_failing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E7: no button of any screen, pressed with an id that is nothing, ends in K-001 or changes the day."""
+    chat, _op = await _confirmed(db_pool, tmp_path)
+    failed = []
+
+    for name in _screen_names():
+        for arg in _MADE_UP:
+            button = f"emb_{name}_{arg}" if arg else f"emb_{name}"
+            if "K-001" in _ids(await chat.press(button)):
+                failed.append(button)
+
+    assert failed == []
+    assert (await _operation(db_pool)).booking is None
+
+
+async def test_every_screen_answers_a_real_operation_with_a_bad_second_part_without_failing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E7: the operation is real but what follows its id is not; the answer is words, never K-001."""
+    chat, op = await _confirmed(db_pool, tmp_path)
+    failed = []
+
+    for name in _screen_names():
+        for arg in _AFTER_ID:
+            button = f"emb_{name}_{op}_{arg}"
+            if "K-001" in _ids(await chat.press(button)):
+                failed.append(button)
+
+    assert failed == []
+
+
+@pytest.mark.parametrize(
+    "when",
+    [
+        "99991231",
+        "00010101",
+        "20000101",
+        "20270114_19:30+05:00",
+        "20270114_1930_m",
+        "2027-W02-3_0000",
+        "20270114_T1930",
+        "20270114_193015",
+    ],
+)
+async def test_a_made_up_load_day_or_hour_is_kept_or_refused_and_the_screens_still_open(
+    db_pool: Pool, tmp_path: Path, when: str
+) -> None:
+    """R-E34: an extreme or oddly written day in a button never breaks the card, the list or the reminders."""
+    chat, op = await _confirmed(db_pool, tmp_path)
+
+    pressed = await chat.press(f"emb_mdate_{op}_{when}")
+    opened = await chat.press(f"emb_open_{op}")
+    listed = await chat.send("/embarques")
+
+    for replies in (pressed, opened, listed):
+        assert "K-001" not in _ids(replies)
+        assert replies

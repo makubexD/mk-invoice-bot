@@ -374,3 +374,89 @@ async def test_the_issue_confirmation_ends_in_volver_to_the_card(db_pool: Pool, 
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM k_focus")
         assert await cur.fetchone() == (0,)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE exports_operations SET state = 'cancelled'",
+        "UPDATE exports_operations SET state = 'closed'",
+        "UPDATE sales_quotes SET state = 'cancelled'",
+    ],
+    ids=["operation-cancelled", "operation-closed", "sale-cancelled"],
+)
+async def test_a_tap_after_the_operation_or_sale_ended_spends_no_number(
+    db_pool: Pool, tmp_path: Path, change: str
+) -> None:
+    """R-E41, R-E42: an ended operation or sale is refused at the tap and nothing is stored."""
+    chat, operation_id, issuer = await _ready(db_pool, tmp_path)
+    confirmation = await _confirmation(chat, operation_id)
+    async with db_pool.connection() as conn:
+        await conn.execute(change)
+
+    replies = await chat.press(confirmation.buttons[0].id)
+
+    assert replies
+    assert "EM-091" not in [m.rule_id for m in replies]
+    assert await _attempts(db_pool, operation_id) == []
+    assert await _last_number(db_pool, "F001") is None
+    assert issuer.sent == []
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "i_deadbeef_0",
+        "i_deadbeef_",
+        "i_deadbeef_x",
+        "i_deadbeef_٣",
+        "i_deadbeef_" + "9" * 40,
+        "i__0",
+        "z_deadbeef_0",
+        "i_deadbeef_0_extra",
+        "i",
+        "",
+    ],
+)
+async def test_a_tap_with_a_made_up_digest_or_attempt_spends_no_number(
+    db_pool: Pool, tmp_path: Path, tail: str
+) -> None:
+    """R-E42: only the digest and last attempt the screen carried confirm; any other tap spends nothing."""
+    chat, operation_id, _ = await _ready(db_pool, tmp_path)
+
+    replies = await chat.press(
+        f"emb_issuego_{operation_id}_{tail}" if tail else f"emb_issuego_{operation_id}"
+    )
+
+    assert "K-001" not in [m.rule_id for m in replies]
+    assert "EM-091" not in [m.rule_id for m in replies]
+    assert await _attempts(db_pool, operation_id) == []
+    assert await _last_number(db_pool, "F001") is None
+
+
+async def test_the_credit_note_tapped_twice_or_after_it_was_accepted_spends_one_number(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E41, R-E42, R-E46: a second tap waits on the first; once accepted the invoice is reversed."""
+    chat, operation_id, _ = await _ready(db_pool, tmp_path)
+    confirmation = await _confirmation(chat, operation_id)
+    await chat.press(confirmation.buttons[0].id)
+    async with db_pool.connection() as conn:
+        operation = await records.get_operation(conn, operation_id)
+        assert operation is not None
+        await conn.execute("UPDATE exports_issues SET state = 'accepted'")
+        new = records.NewFile("invoice", "drive-1", "F001-1.pdf", doc="F001-1")
+        await records.add_file(conn, By("ana", await store.db_now(conn)), operation, new)
+    correct = _one(await chat.press(f"emb_correct_{operation_id}"), "EM-050")
+    note = _one(await chat.press(correct.buttons[0].id), "EM-090")
+    await chat.press(note.buttons[0].id)
+
+    twice = await chat.press(note.buttons[0].id)
+    _one(twice, "EM-098")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE exports_issues SET state = 'accepted' WHERE kind = 'credit_note'")
+    after = await chat.press(note.buttons[0].id)
+
+    _one(after, "EM-097")
+    assert len(await _attempts(db_pool, operation_id)) == 2
+    assert await _last_number(db_pool, "F002") == 1

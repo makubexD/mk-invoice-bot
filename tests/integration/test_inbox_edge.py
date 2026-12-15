@@ -212,3 +212,28 @@ async def test_ignoring_a_mail_without_a_sender_answers(db_pool: Pool, tmp_path:
     replies = await chat.press(f"bz_{name}_{entry_id}")
 
     assert [r.rule_id for r in replies] == ["BZ-020"]  # the card, which offers no ignore button
+
+
+async def test_ignoring_twice_and_removing_twice_changes_nothing_more(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I9: a second "Confirmar" finds the mail gone; a second "quitar" finds the address already free."""
+    mail = FakeMail()
+    chat = chat_for(db_pool, tmp_path, "telegram", mail)
+    await watching(chat)
+    mail.add("t1", subject="Pago", sender=BANK)
+    await arrive(chat)
+    card = await chat.press(buttons(await chat.send("/correo"))["1"])
+    asked = await chat.press(buttons(card)["Ignorar remitente"])
+    confirm = buttons(asked)["Confirmar"]
+
+    await chat.press(confirm)
+    again = await chat.press(confirm)
+
+    assert "ya no está en la lista" in said(again)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*), min(id) FROM inbox_ignored")
+        row = await cur.fetchone()
+    assert row is not None
+    assert row[0] == 1
+    removal = f"bz_unign_{row[1]}"
+    assert "Volveré a mostrar" in said(await chat.press(removal))
+    assert "No hay remitentes ignorados" in said(await chat.press(removal))
