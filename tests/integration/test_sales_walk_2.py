@@ -56,9 +56,11 @@ async def test_draft_walk_with_wrong_turns(db_pool: Pool, tmp_path: Path) -> Non
     assert _ids(await chat.press("ven_new")) == ["VE-002"]
     assert _ids(await chat.send("cliente")) == ["VE-004"]
     assert _ids(await chat.send("1")) == ["VE-005"]
-    assert _ids(await chat.send("uno")) == ["VE-003"]
-    assert _ids(await chat.press("ven_pick_1")) == ["VE-006"]
-    assert await chat.press("ven_pick_1") == []  # a second tap after the draft exists changes nothing
+    found = await chat.send("uno")
+    assert _ids(found) == ["VE-003"]
+    pick = _button(found[-1], "Es este")
+    assert _ids(await chat.press(pick)) == ["VE-006"]
+    assert await chat.press(pick) == []  # a second tap after the draft exists changes nothing
     assert await desk.sql("SELECT count(*) FROM sales_quotes") == [(1,)]
     assert _ids(await chat.send("zzzz")) == ["VE-008"]
     lines = await chat.send("10 agua ejemplo 1 l")
