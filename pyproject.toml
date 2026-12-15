@@ -7,8 +7,9 @@ name = "mk-invoice-erp"
 version = "0.1.0"
 description = "Invoice processing bot"
 # The address guard relies on the ipaddress.is_private fixes in 3.12.4 (CVE-2024-4032);
-# 3.12.5 fixes encoded-word header quoting in replies (CVE-2024-6923).
-requires-python = ">=3.12.5"
+# 3.12.5 fixes encoded-word header quoting in replies (CVE-2024-6923); 3.12.16 is the image's
+# release and carries the later security fixes, e.g. urlsplit and QR URLs (CVE-2025-0938).
+requires-python = ">=3.12.16"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
@@ -21,14 +22,14 @@ dependencies = [
     "sqlalchemy>=2.0",
     "pyrage>=1.2",
     "httpx>=0.28",
-    "zxing-cpp==3.1.1",
+    "zxing-cpp==3.2.2",
     "opencv-python-headless==5.0.0.93",
-    "lxml==6.1.3",
+    "lxml==6.2.1",
     "playwright==1.64.1",
     "msal==1.39.0",
     "pyjwt[crypto]==2.15.1",
-    "pypdfium2==5.14.0",
-    "publicsuffixlist==1.1.2.20261209",
+    "pypdfium2==5.15.2",
+    "publicsuffixlist==1.1.2.20261214",
     "rapidfuzz==3.14.7",
     "mk-sunat-api",
     "reportlab==5.1.3",
