@@ -55,6 +55,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 46    | Embarques       | A number asked after a passing check does not wait | Make it wait                 |
 | 47    | Embarques       | "Known address" means verified or sent (#192)      | Sent only                    |
 | 48    | Captura         | Choose what each flow downloads (PDF, XML, both)   | Build as drawn               |
+| 49    | Ventas          | Company logo on the proforma                       | Keep it in your template     |
 | **C** |                 | **Later or on hold**                               |                              |
 | 17    | Impuestos       | Tax trail, five points                             | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public         |
@@ -647,6 +648,17 @@ Bot:  ❗ No pude obtener el PDF de F001-00000123. Intenté: ...
   drawing: a press on a choice saves it at once, with "Original" to undo, instead of a [Guardar] step.
 - **Recommended:** A.
 - **Source:** owner request 2026-12-15; [mockups-download-choice.md](mockups-download-choice.md).
+
+### 49. Ventas: the company logo on the proforma
+
+The proforma is your Google Sheet template, copied and filled by the bot, so it cannot use the logo files of the packing
+list (R-E50). Mock-up and costs: [mockups-proforma-logo.md](mockups-proforma-logo.md).
+
+- **A.** The logo stays in your template; every copy carries it. Nothing to build.
+- **B.** The bot writes the logo into the copy with an `=IMAGE(link)` cell. Needs a public link.
+- **C.** The bot draws the proforma PDF itself, like the packing list. Large, and the Sheet stops being the proforma.
+- **Recommended:** A. Before relying on it, put the logo in the TRIAL template and check that a copy and its PDF keep it.
+- **Source:** PR #418 (R-E50).
 
 ## C. Later or on hold
 
