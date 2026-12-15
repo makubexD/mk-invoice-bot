@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -22,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 #: Largest webhook body accepted, in bytes, enforced while reading.
 MAX_BODY_BYTES = 1024 * 1024
+
+#: Longest a caller may take to send the body, in seconds; the route reads it before any signature check.
+BODY_READ_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
@@ -54,10 +58,18 @@ async def intake(deps: IntakeDeps, messages: list[InboundMessage]) -> Response:
 
 
 async def read_body(request: Request) -> bytes | None:
-    """Read the raw body, returning ``None`` as soon as it exceeds the cap."""
+    """Read the raw body, returning ``None`` when it exceeds the cap or arrives too slowly."""
     declared = request.headers.get("content-length")
     if declared is not None and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
         return None
+    try:
+        async with asyncio.timeout(BODY_READ_SECONDS):
+            return await _collect(request)
+    except TimeoutError:
+        return None
+
+
+async def _collect(request: Request) -> bytes | None:
     chunks: list[bytes] = []
     total = 0
     async for chunk in request.stream():

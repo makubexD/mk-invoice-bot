@@ -66,4 +66,4 @@ USER bot
 
 EXPOSE 8080
 
-CMD ["uvicorn", "invoicebot.app:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1"]
+CMD ["uvicorn", "invoicebot.app:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1", "--limit-concurrency", "64"]
