@@ -20,7 +20,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import DEFAULT_CHANNEL, KernelServices
-from invoicebot.kernel.daily import DailySettings
+from invoicebot.kernel.daily import DailySettings, KernelTaskContext
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
@@ -653,6 +653,27 @@ async def test_a_cut_off_job_is_alerted_once_at_the_next_start(
     assert await _alerts(db_pool) == first
     async with db_pool.connection() as conn:
         assert await _markers(conn) == 0
+
+
+async def test_a_leftover_marker_stays_when_the_alert_cannot_be_queued(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D5, K-033: a failed alert keeps the marker, so the next start tries again."""
+    await _clear_toy(db_pool)
+    door = _job_door(db_pool, JobHandler())
+    assert door.after is not None
+    async with db_pool.connection() as conn, conn.transaction():
+        await door.after.mark(conn, door.registry.modules[0])
+
+    async def refuse(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("no outbox")
+
+    monkeypatch.setattr(KernelTaskContext, "notify", refuse)
+    await door.after.report_unfinished(door.registry.modules)
+
+    async with db_pool.connection() as conn:
+        assert await _markers(conn) == 1
+    await _clear_toy(db_pool)
 
 
 def _job_door(pool: AsyncConnectionPool[AsyncConnection[Any]], handler: JobHandler) -> FrontDoor:
