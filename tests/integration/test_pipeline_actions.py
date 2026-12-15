@@ -18,15 +18,24 @@ from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
-from invoicebot.pipeline.actions import ARRIVED_ACTION, INVALID_OK_ACTION, FieldAskSetup, send_not_confirmed
+from invoicebot.pipeline.actions import (
+    ARRIVED_ACTION,
+    INVALID_OK_ACTION,
+    SELF_SEND_ACTION,
+    SENT_ACTION,
+    FieldAskSetup,
+    send_not_confirmed,
+)
 from invoicebot.pipeline.done import MAIL_TO_KEY
+from invoicebot.pipeline.fetch_progress import make_fetch_progress_handler
 from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_prompt
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.intake_config import field_ask_setup
 from invoicebot.pipeline.outgoing import Addressee, queue_message
-from invoicebot.pipeline.summary_post import post_summary, save_summary_inputs
+from invoicebot.pipeline.summary_post import hold_summary_inputs, post_summary, save_summary_inputs
 from invoicebot.pipeline.unreadable import unreadable_text
+from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import (
     BUTTON_ARRIVED,
     BUTTON_CANCEL,
@@ -35,6 +44,7 @@ from invoicebot.rules.messages_es import (
     BUTTON_VIA_LAPTOP,
     CANCELLED_BY_USER,
     EDIT_INVALID,
+    FETCH_PROGRESS,
     FIELD_PICK,
     MESSAGES,
     STATUS,
@@ -59,6 +69,7 @@ from invoicebot.store.invoices import (
     set_state,
 )
 from invoicebot.store.mail_jobs import add_mail_job
+from invoicebot.store.resends import hold_resend_for_auth, release_resends
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -2368,6 +2379,72 @@ async def test_invalid_ok_on_br_v02_sets_fetching_docs_with_a_fetch_job(
     assert invoice == (FETCHING_DOCS, RULE_ANNULLED)
     assert jobs == ["fetch"]
     assert texts == []
+
+
+@pytest.mark.parametrize(
+    ("action", "batch_state"),
+    [(ARRIVED_ACTION, "sent"), (SENT_ACTION, "bounced"), (SELF_SEND_ACTION, "sent")],
+)
+async def test_a_settling_press_drops_a_resend_held_for_sign_in(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], action: str, batch_state: str
+) -> None:
+    """BR-D01: a press that settles the mail drops the held resend, so a sign-in does not send it again."""
+    profile_id = _profile()
+    account = f"acct-{uuid4().hex}"
+    invoice_id = await _done_invoice(db_pool, profile_id, batch_state=batch_state)
+    async with db_pool.connection() as conn, conn.transaction():
+        await hold_resend_for_auth(conn, invoice_id, "resend_laptop", "microsoft", account)
+        if action == SELF_SEND_ACTION:
+            await send_not_confirmed(conn, invoice_id, frozenset())
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, action, profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        released = await release_resends(conn, "microsoft", account)
+
+    assert released == []
+
+
+async def test_invalid_ok_queues_the_progress_note_with_the_fetch(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F17, D206: after [Sí] the slow-fetch note is queued for later, next to the fetch."""
+    profile_id = _profile()
+    invoice_id = await _confirm_invalid_invoice(db_pool, profile_id, RULE_NOT_AUTHORIZED)
+    roles = IntakeRoles(reprocess_min_interval_s=0, fetch_progress_after_s=20)
+
+    async with db_pool.connection() as conn, conn.transaction():
+        await hold_summary_inputs(conn, invoice_id, rule_id=RULE_NOT_AUTHORIZED, extra_lines=())
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, INVALID_OK_ACTION, profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+        cur = await conn.execute(
+            "SELECT step, run_after > now() + interval '10 seconds' FROM jobs"
+            " WHERE invoice_id = %s ORDER BY id",
+            (invoice_id,),
+        )
+        jobs = await cur.fetchall()
+
+    now = datetime.now(UTC)
+    job = Job(id=1, invoice_id=invoice_id, step="fetch_progress", attempts=0, crashes=0, lease_until=now)
+    await make_fetch_progress_handler(db_pool)(job)
+    async with db_pool.connection() as conn:
+        texts = await _texts(conn, profile_id)
+
+    assert jobs == [("fetch", False), ("fetch_progress", True)]
+    assert texts == [("BR-F17", FETCH_PROGRESS.format(id=invoice_id))]
 
 
 async def test_invalid_ok_on_br_v06_sets_fetching_docs_with_a_fetch_job(

@@ -17,6 +17,7 @@ from invoicebot.pipeline.outgoing import Addressee, queue_admin_alert, queue_mes
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import DELIVERING, PENDING_AUTH
 from invoicebot.store.invoices import InvoiceHead, pending_auth_key, set_state
+from invoicebot.store.resends import hold_resend_for_auth
 
 #: BR-D01: the rule that parks an invoice until the account signs in (R-7.9).
 RULE_AUTH = "BR-D01"
@@ -51,6 +52,35 @@ async def park_for_auth(
         error=pending_auth_key(provider, account),
         expected=DELIVERING,
     )
+    await _alert(conn, head, invoice_id, provider, account, admins)
+
+
+async def park_resend(
+    conn: AsyncConnection[Any],
+    head: InvoiceHead,
+    invoice_id: int,
+    step: str,
+    account: str,
+    admins: Mapping[str, Profile],
+) -> None:
+    """Record a resend that needs a Microsoft sign-in and alert its sender and admins (BR-D01).
+
+    The invoice is already filed, so its state stays (D95); ``step`` runs again when the
+    account signs in. Runs in the caller's transaction and never commits.
+    """
+    await hold_resend_for_auth(conn, invoice_id, step, MICROSOFT, account)
+    await _alert(conn, head, invoice_id, MICROSOFT, account, admins)
+
+
+async def _alert(
+    conn: AsyncConnection[Any],
+    head: InvoiceHead,
+    invoice_id: int,
+    provider: str,
+    account: str,
+    admins: Mapping[str, Profile],
+) -> None:
+    """Queue BR-D01 for the sender and the admins' alert."""
     await queue_message(
         conn,
         Addressee(head.origin_channel, head.profile_id),
