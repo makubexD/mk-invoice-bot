@@ -60,3 +60,13 @@ def test_as_png_refuses_anything_else(data: bytes) -> None:
 def test_check_png_says_why_a_picture_is_refused(data: bytes, why: str) -> None:
     """R-E50: the same refusals as R-E39, each with its reason."""
     assert images.check_png(data) == why
+
+
+def test_a_small_jpeg_that_grows_past_the_limit_as_png_is_refused() -> None:
+    """R-E39: the kept PNG is bounded too; a noisy JPEG under the byte limit is not stored 25 times larger."""
+    pixels = bytes((i * 7919 + (i >> 3) * 104729) % 256 for i in range(2000 * 1500 * 3))
+    out = BytesIO()
+    Image.frombytes("RGB", (2000, 1500), pixels).save(out, format="JPEG", quality=5)
+    assert len(out.getvalue()) < IMAGE_MAX_BYTES
+
+    assert images.check_png(out.getvalue()) == images.TOO_BIG
