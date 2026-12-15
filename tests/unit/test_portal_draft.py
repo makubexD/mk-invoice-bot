@@ -6,6 +6,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+import pytest
+
 from invoicebot.config.models import CalendarField, CalendarSpec, PickField, PortalCaptcha
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.fields import render_fields
@@ -17,7 +19,7 @@ from invoicebot.fetchers.browser.probe_protocol import (
     TIPO_OPTION_TEMPLATE,
     ProbeReport,
 )
-from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, draft_portal
+from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, draft_portal, learned_ruc
 
 URL = "https://portal.example.pe/consulta"
 RUC = "20000000001"
@@ -194,3 +196,18 @@ def test_tipo_field_without_labels_is_refused() -> None:
     report = _report(fields=[_field("#tipo", "select", "tipo")])
 
     assert draft_portal(report, URL, RUC) is None
+
+
+@pytest.mark.parametrize(
+    ("key", "ruc"),
+    [
+        (f"{LEARNED_KEY_PREFIX}{RUC}", int(RUC)),
+        (RUC, None),
+        ("synthetic_portal", None),
+        (f"{LEARNED_KEY_PREFIX}abc", None),
+        (LEARNED_KEY_PREFIX, None),
+    ],
+)
+def test_learned_ruc_reads_only_a_learned_key(key: str, ruc: int | None) -> None:
+    """D219: only a learned entry's key carries an issuer RUC."""
+    assert learned_ruc(key) == ruc

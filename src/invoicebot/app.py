@@ -1970,10 +1970,7 @@ class PoolLearnedPortals:
         if not ruc_emisor.isdecimal():
             return None
         async with self._pool.connection() as conn:
-            learned = await learned_portals.get(conn, int(ruc_emisor))
-        if learned is None or learned.state == learned_portals.REJECTED:
-            return None
-        return learned.entry
+            return await learned_portals.usable_entry(conn, int(ruc_emisor))
 
 
 @dataclass(frozen=True)
