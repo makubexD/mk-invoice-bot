@@ -92,7 +92,10 @@ class FakeMailbox:
 
     async def download(self, message_id: str, attachment_id: str, max_bytes: int) -> bytes:
         self.downloaded.append((message_id, attachment_id))
-        return self._files[attachment_id]
+        data = self._files[attachment_id]
+        if len(data) > max_bytes:
+            raise ValueError("the attachment is over the limit")
+        return data
 
 
 def _invoice(numero: str = NUMERO) -> FetchInvoice:
@@ -273,14 +276,14 @@ async def test_fetch_with_a_mismatching_xml_is_xml_mismatch(tmp_path: Path) -> N
 
 
 async def test_fetch_skips_an_over_cap_xml_without_downloading_it(tmp_path: Path) -> None:
-    """R-5.2, R-5.6, S11.9: an XML listed past its cap is skipped before any download."""
+    """BR-F09, R-5.6, S11.9: an XML listed past its cap is skipped before any download."""
     message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
     attachment = _attachment("A1", "F001-123.xml", MEDIA_MAX_BYTES.xml + 1)
     mailbox = FakeMailbox([message], {"M1": [attachment]}, {})
 
     result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES).fetch(_invoice(), tmp_path)
 
-    assert result.reason is FetchReason.NOT_FOUND_YET
+    assert result.reason is FetchReason.XML_INVALID
     assert mailbox.downloaded == []
 
 
@@ -427,3 +430,16 @@ async def test_pdf_extension_is_case_insensitive(tmp_path: Path, name: str) -> N
 
     assert result.reason is FetchReason.OK
     assert {file.kind for file in result.files} == {"xml", "pdf"}
+
+
+async def test_fetch_reports_an_xml_over_the_limit_at_download_as_invalid(tmp_path: Path) -> None:
+    """BR-F09, R-5.6: a listing that understates the size still ends with a reason, not as not found."""
+    xml = _xml() + b" " * MEDIA_MAX_BYTES.xml
+    message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
+    attachment = _attachment("A1", "F001-123.xml", MEDIA_MAX_BYTES.xml)
+    mailbox = FakeMailbox([message], {"M1": [attachment]}, {"A1": xml})
+
+    result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES).fetch(_invoice(), tmp_path)
+
+    assert result.reason is FetchReason.XML_INVALID
+    assert result.files == ()
