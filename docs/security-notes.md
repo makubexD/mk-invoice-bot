@@ -20,12 +20,13 @@ PyPI advisory requires them; each needs its own change.
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
 | playwright 1.64.1 to 1.66.0            | Chromium 156 to 160, which loads external portal pages; 1.65 takes Node and `cross-spawn` security fixes | Portal fetches live, not only in CI            |
 | cryptography 50.0.2 to 51.0.1 (major)  | OpenSSL 4.0.3 to 4.1.1; no security note in the changelog                                                | It comes in through `pyjwt[crypto]` and `msal` |
-| opencv-python-headless 5.0 to 5.1      | Reads photos; 5.1 bundles FFmpeg 9.0.2 (5.0 has 8.1.1); no security note                                 | OCR and QR reading on real photos              |
 | fastapi 0.168, uvicorn 0.57, msal 1.40 | Minor releases, no advisory                                                                              | Changelogs                                     |
 | setup-uv v10.4.2 (CI only)             | Minor release, no advisory                                                                               | A green CI run                                 |
 
 Other minor updates with no advisory: cyclonedx-python-lib, filelock 4.6.1, grimp, idna, librt,
 platformdirs, pytest-xdist, stevedore. `pyee` 14 to 16 is major and follows the Playwright pin.
 
-Rechecked 2026-12-15: `pip-audit` on the exported lock finds nothing; `urllib3` 2.8.0 to 2.8.1 (patch) applied. The
-other open minors above are unchanged, and `requires-python` and the image's Python (3.12.16) are the same.
+Rechecked 2026-12-15: `pip-audit` on the exported lock finds nothing; `urllib3` 2.8.0 to 2.8.1 (patch) and
+`opencv-python-headless` 5.0 to 5.1 applied (QR decode and OCR preprocessing compared by hash on the 6 sample photos:
+same result before and after). The other open minors above are unchanged, and `requires-python` and the image's
+Python (3.12.16) are the same.
