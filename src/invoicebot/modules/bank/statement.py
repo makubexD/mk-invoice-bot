@@ -33,7 +33,8 @@ _MINUS = frozenset({"-", "−"})
 _FIGURE = re.compile(r"([-−(]?)(\d[\d.,]{0,19})([)−-]?)(%?)")
 #: More digits, points and commas in a row than a figure may hold (:data:`_FIGURE` reads at most 20).
 #: A plain run of digits is a reference number, not a figure.
-_LONG_RUN = re.compile(r"(?=[\d.,]*[.,])[\d.,]{21}")
+#: Starts only at the start of a run, so a long run is scanned once, not from every position.
+_LONG_RUN = re.compile(r"(?<![\d.,])(?=[\d.,]*[.,])[\d.,]{21}")
 #: The only way a statement writes an amount: comma thousands, point decimals (R-G33).
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}")
 #: ``12 345.00``: three digits after one to three more across a space end one amount, not start one.
@@ -52,7 +53,9 @@ _OUT_LABELS = ("total cargos", "total retiros", "cargos", "retiros", "salidas", 
 _CLOSING_LABELS = ("saldo final", "saldo al cierre")
 _FIRST_FIGURE = re.compile(r"[0-9][0-9.,]*")
 #: Another label with a figure of its own: the line holds two totals side by side.
-_OTHER_LABEL = re.compile(r"\b(?:" + "|".join((*_IN_LABELS, *_OUT_LABELS, *_CLOSING_LABELS)) + r")\b\D*[0-9]")
+_OTHER_LABEL = re.compile(
+    r"\b(?:" + "|".join((*_IN_LABELS, *_OUT_LABELS, *_CLOSING_LABELS)) + r")\b\D{0,40}[0-9]"
+)
 
 
 @dataclass(frozen=True)
