@@ -199,6 +199,26 @@ async def test_nothing_is_asked(
     assert not done.texts_with("GA-041")
 
 
+async def test_a_press_for_a_gasto_compras_opened_links_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W8: the question is never shown for goods; a forged press for one is answered, not linked."""
+
+    async def listed(conn: AsyncConnection[Any]) -> Sequence[tuple[int, str]]:
+        return BOXES
+
+    async def goods(conn: AsyncConnection[Any]) -> list[int]:
+        cur = await conn.execute("SELECT id FROM expenses_expenses")
+        return [row[0] for row in await cur.fetchall()]
+
+    chat = _chat(db_pool, tmp_path, "telegram")
+    chat.add_module("expenses", partial(module.build, containers=listed, goods=goods))
+    done = await _register(db_pool, chat, "Transporte")
+
+    answered = await chat.press(_press_of(done, "COT-2026-013"))
+
+    assert not answered.texts_with("GA-042")
+    assert await _linked(db_pool) == []
+
+
 async def test_a_press_for_a_gasto_that_is_not_there_links_nothing(db_pool: Pool, tmp_path: Path) -> None:
     """R-W6: a forged or old button changes nothing."""
     chat = _chat(db_pool, tmp_path, "telegram")
