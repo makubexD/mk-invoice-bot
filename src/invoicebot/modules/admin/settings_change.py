@@ -325,6 +325,8 @@ async def _check_image(key: str, msg: InboundMessage, task: TaskContext) -> _Ans
             await ctx.reply(why, buttons=(step.cancel(ctx, key),))
             return
         _section, setting = step.of(ctx, key)
+        if await screens.owner_only_refused(ctx, setting):
+            return
         before = await kind.stored(ctx.conn)
         await kind.save(ctx.conn, data, ctx.person)
         detail = {

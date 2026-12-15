@@ -9,7 +9,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from integration.admin_chat import OWNER, Pool, titles
+from integration.admin_chat import OWNER, Chat, Pool, titles
 from integration.settings_shop import Shop, start
 from integration.test_admin_settings_change import Owner
 from invoicebot.channels.base import OutboundMessage
@@ -70,6 +70,7 @@ class Pairs(Shop):
 
     known: dict[str, str]
     model: type[BaseModel] = PairSettings
+    owner_only = False
 
     async def search(self, conn: AsyncConnection[Any], side: int, words: str) -> Sequence[tuple[str, str]]:
         names = SERVICES if side == 0 else PRODUCTS
@@ -81,7 +82,7 @@ class Pairs(Shop):
     def build(self, erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         self.known = {**SERVICES, **PRODUCTS}
         kind = PairsKind("SH-2", "SH-3", self.search, self.names)
-        items = (Setting(KEY, PURCHASES, "SH-1", kind),)
+        items = (Setting(KEY, PURCHASES, "SH-1", kind, owner_only=self.owner_only),)
         self.section = LiveSection(erp.modules["shop"], self.model.model_validate, items)
         return Module(
             name="shop",
@@ -225,6 +226,50 @@ async def test_a_pair_is_removed_confirmed_and_audited(owner: Owner) -> None:
     assert done.rule_id == "AD-092"
     assert await owner.rows() == {KEY: [["S2", "P3"]]}
     assert (await owner.audits())[-1] == ("setting_changed", KEY, {"removed": ["S1", "P1"]})
+
+
+async def _owner_only_shop(db_pool: Pool, tmp_path: Path) -> tuple[Owner, Owner]:
+    """The owner and another admin over a list of pairs only the owner may change."""
+    shop = Pairs()
+    shop.owner_only = True
+    chat = await start(db_pool, tmp_path, shop, yaml_text=PAIRS_YAML)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES ('ana', 'admin', 'yo')"
+        )
+    return Owner(chat, shop), Owner(Chat(db_pool, chat.front_door, "telegram", person="ana"), shop)
+
+
+async def _forget_windows(db_pool: Pool) -> None:
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM channel_windows WHERE recipient IN (%s, 'ana')", (OWNER,))
+
+
+async def test_another_admin_cannot_keep_a_pair_of_an_owner_only_list(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W5, R-A21: "Guardar" is refused for a non-owner; the owner's own add is accepted."""
+    owner, ana = await _owner_only_shop(db_pool, tmp_path)
+
+    preview = await _pick(ana, "Armado 2", "Caja 3")
+    [refused] = await ana.press(preview, "Guardar")
+
+    assert refused.rule_id == "AD-156"
+    assert await owner.rows() == {}
+    assert (await _add(owner, "Armado 2", "Caja 3")).rule_id == "AD-091"
+    assert await owner.rows() == {KEY: [["S1", "P1"], ["S2", "P3"]]}
+    await _forget_windows(db_pool)
+
+
+async def test_another_admin_cannot_drop_a_pair_of_an_owner_only_list(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W5, R-A21: "Sí, quitar" is refused for a non-owner; nothing is removed."""
+    owner, ana = await _owner_only_shop(db_pool, tmp_path)
+    [which] = await ana.press(await _card(ana), "Quitar")
+    [confirm] = await ana.say(button_id=which.buttons[0].id)
+
+    [refused] = await ana.press(confirm, "Sí, quitar")
+
+    assert refused.rule_id == "AD-156"
+    assert await owner.rows() == {}
+    await _forget_windows(db_pool)
 
 
 async def test_old_buttons_after_cancel_change_nothing(owner: Owner) -> None:

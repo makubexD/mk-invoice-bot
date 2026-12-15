@@ -142,6 +142,8 @@ async def _keep(ctx: ModuleContext, key: str) -> None:
     if state is None or (kind := _kind(ctx, key)) is None:
         await screens.card(ctx, key)
         return
+    if await screens.owner_only_refused(ctx, step.of(ctx, key)[1]):
+        return
     await lock_settings(ctx.conn)
     if (rows := await _fits(ctx, kind, key, state["pair"])) is None:
         await _say_refused(ctx, key)
@@ -196,8 +198,10 @@ async def _drop(ctx: ModuleContext, key: str) -> None:
     if state is None or (kind := _kind(ctx, key)) is None:
         await screens.card(ctx, key)
         return
+    section, setting = step.of(ctx, key)
+    if await screens.owner_only_refused(ctx, setting):
+        return
     await lock_settings(ctx.conn)
-    section, _setting = step.of(ctx, key)
     stored, rows = await _rows_now(ctx, key)
     if state["pair"] not in rows:
         await screens.card(ctx, key)
