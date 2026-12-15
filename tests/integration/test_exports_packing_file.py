@@ -242,3 +242,22 @@ async def test_a_new_ticket_weight_rewrites_the_lines_and_the_old_correcto_does_
 
     assert "bruto 21,000" in shown.text
     assert "Carga revisada" in packing.printed()
+
+
+async def test_a_list_follows_the_saved_look(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E49: a saved choice counts for the lists made after it."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_settings (key, value, changed_by, changed_at) "
+            "VALUES ('exports.packing_font', '\"times\"', 'o', now())"
+        )
+    packing = _List(db_pool, tmp_path)
+    try:
+        await packing.start()
+    finally:
+        async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM k_settings WHERE key = 'exports.packing_font'")
+
+    pdf = packing.files()["COT-2027-001_packing_list.pdf"]
+    assert b"LiberationSerif" in pdf
+    assert b"Carlito" not in pdf

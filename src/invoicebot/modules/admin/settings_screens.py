@@ -16,6 +16,7 @@ from invoicebot.kernel.live_settings import (
     EXPORTS,
     FILES,
     MESSAGING,
+    PACKING_DESIGN,
     PURCHASES,
     SALES,
     SCHEDULES,
@@ -76,6 +77,7 @@ _GROUP_LABELS = {
     PURCHASES: texts.PURCHASES_GROUP,
     EXPENSES: texts.EXPENSES_GROUP,
     EXPORTS: texts.EXPORTS_GROUP,
+    PACKING_DESIGN: texts.PACKING_DESIGN_GROUP,
     MESSAGING: texts.MESSAGING_GROUP,
 }
 #: How many characters of a folder id tell two folders apart on a row.
@@ -230,9 +232,21 @@ def _change_buttons(ctx: ModuleContext, setting: Setting, value: Any) -> list[Bu
     return [button("edit", texts.CHANGE)]
 
 
+def sample_buttons(ctx: ModuleContext, setting: Setting) -> list[Button]:
+    """ "Ver PDF", for a setting whose module can show it (R-E49)."""
+    if setting.sample is None:
+        return []
+    return [Button(id=f"{PREFIX}pdf_{setting.key}", title=ctx.texts["AD-832"])]
+
+
 def back(ctx: ModuleContext, to: str = HOME) -> Button:
     """The "Volver" button that goes to ``to``."""
     return Button(id=to, title=ctx.texts["AD-104"])
+
+
+def back_to_group(ctx: ModuleContext, setting: Setting) -> Button:
+    """The "Volver" button of ``setting``'s card: to its group."""
+    return back(ctx, f"{_GROUP}{setting.group}")
 
 
 def found(ctx: ModuleContext, key: str) -> tuple[LiveSection[Any], Setting] | None:
@@ -338,11 +352,12 @@ async def card(ctx: ModuleContext, key: str, page: int = 0, saved: StoredSetting
     else:
         value = shown(ctx, setting, section.value(key))
         buttons = _change_buttons(ctx, setting, section.value(key))
+    buttons += sample_buttons(ctx, setting)
     if change is not None:
         buttons.append(Button(id=f"{PREFIX}orig_{key}", title=ctx.texts["AD-111"]))
     await ctx.reply(
         "AD-066",
-        buttons=(*buttons, back(ctx, f"{_GROUP}{setting.group}")),
+        buttons=(*buttons, back_to_group(ctx, setting)),
         setting=title(ctx, setting),
         state=state,
         value=value,
