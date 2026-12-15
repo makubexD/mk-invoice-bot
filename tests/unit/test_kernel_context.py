@@ -147,7 +147,7 @@ async def test_notify_with_record_names_it_in_the_heading(recorder: _Recorder) -
 
 @pytest.mark.parametrize(
     ("area", "record", "expected"),
-    [("ventas", None, "Ventas"), ("admin", "Catálogo", "Admin · Catálogo")],
+    [("ventas", None, "Ventas"), ("ventas", "", "Ventas"), ("admin", "Catálogo", "Admin · Catálogo")],
 )
 def test_heading_joins_area_title_and_record(area: str, record: str | None, expected: str) -> None:
     """R-K10: the heading is the area title, followed by the record when there is one."""
