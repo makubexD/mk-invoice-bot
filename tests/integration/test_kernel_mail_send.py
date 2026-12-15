@@ -496,8 +496,22 @@ async def test_one_unlisted_recipient_holds_the_whole_mail(rig: Rig, field: str)
     assert on.handler.held == [SEND_NOT_LISTED]
 
 
+@pytest.mark.parametrize("field", ["to", "cc"])
+async def test_the_list_checks_the_recipients_of_the_saved_gmail_draft(rig: Rig, field: str) -> None:
+    """E-D724: the held draft in Gmail has the very recipients the list was checked against."""
+    on = Rig(rig.pool, SendPolicy(True, frozenset({LISTED})))
+    both = (LISTED, "real@example.com")
+    draft = replace(DRAFT, to=both) if field == "to" else replace(DRAFT, to=(LISTED,), cc=both)
+
+    await on.send(draft=draft)
+
+    ((saved, _, _),) = on.mail.drafts.values()
+    assert (saved.to, saved.cc) == (draft.to, draft.cc)
+    assert "real@example.com" in (*saved.to, *saved.cc)
+
+
 async def test_the_senders_own_copy_is_not_checked_against_the_list(rig: Rig) -> None:
-    """Q38: the copy to whoever pressed send (R-Q14) is internal; the list is for who the mail is to."""
+    """Q38, E-D724: the copy to whoever pressed send (R-Q14) is internal; the list is for the To and CC."""
     await rig.execute(
         "INSERT INTO k_people (profile_id, display_name, source, email, created_at) "
         "VALUES (%s, 'Seller', 'config', 'seller@example.com', now()) "
