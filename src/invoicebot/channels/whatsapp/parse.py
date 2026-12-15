@@ -21,8 +21,11 @@ from invoicebot.channels.base import (
     Attachment,
     InboundMessage,
     JoinAsk,
+    SharedCard,
+    card_phone,
     clean_file_name,
     clean_name,
+    shared_card,
     split_lines,
 )
 from invoicebot.channels.media_limits import document_kind
@@ -74,6 +77,7 @@ class _Content:
     attachments: list[Attachment] = field(default_factory=list)
     button_id: str | None = None
     refused_file: bool = False
+    shared_card: SharedCard | None = None
 
 
 @dataclass(frozen=True)
@@ -170,6 +174,7 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
             text_lines=split_lines(content.text),
             attachments=content.attachments,
             refused_file=content.refused_file,
+            shared_card=content.shared_card,
             reply_to_external_id=_reply_to(raw),
             button_id=content.button_id,
             received_at=received_at,
@@ -353,7 +358,23 @@ def _str_field(data: object, key: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _contacts_content(message: dict[str, Any]) -> _Content | None:
+    """Keep only the numbers of a shared card; several cards give none (R-K38)."""
+    cards = message.get("contacts")
+    if not isinstance(cards, list) or not cards:
+        return None
+    if len(cards) > 1:
+        return _Content(shared_card=SharedCard(cards=len(cards)))
+    numbers = (
+        card_phone(phone.get("phone"), phone.get("wa_id"))
+        for phone in _items(cards[0], "phones")
+        if isinstance(phone, dict)
+    )
+    return _Content(shared_card=shared_card(numbers))
+
+
 _BUILDERS: dict[str, _Builder] = {
+    "contacts": _contacts_content,
     "text": _text_content,
     "image": _image_content,
     "document": _document_content,

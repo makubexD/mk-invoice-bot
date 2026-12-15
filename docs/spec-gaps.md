@@ -114,15 +114,10 @@ E-D355, E-D363, E-D370 and E-D382.
 
 Covered: all 40 requirements (`R-K1` to `R-K41`, `R-K9` being reserved), the 33 decisions `E-D001` to `E-D014`,
 `E-D214`, `E-D215`, `E-D221` to `E-D225`, `E-D440` to `E-D443` and `E-D680` to `E-D687`, and the 81 texts in the
-tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug found. `R-K36` to `R-K40` are not built.
+tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug found.
 
 | Id    | Gap                                                                                                                                                                                                          |
 | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| R-K36 | No "Vincular Telegram": the person card offers only the WhatsApp link and a link code has no channel (`E-D683`, `E-D684`, `E-D687`). The design is a draft for the owner, `docs/mockups-people-channels.md`. |
-| R-K37 | No "Desvincular Telegram".                                                                                                                                                                                   |
-| R-K38 | Contact cards are not read on either channel (`E-D680` to `E-D682`): a card sent at the number question still answers `AD-014`.                                                                              |
-| R-K39 | The person card has no "Canales:" line, and the new `AD-004` and `AD-013` wording is not applied.                                                                                                            |
-| R-K40 | The `AD-016` reply has no "Vincular Telegram" button (`E-D685`).                                                                                                                                             |
 
 Fixed in the same change: tests that cited `R-K9` (reserved), and two store tests that cited `R-K2`, for other behavior
 now cite `R-K12`, `R-K6` and spec section 3.
@@ -131,10 +126,6 @@ now cite `R-K12`, `R-K6` and spec section 3.
 
 Covered: requirements `R-G1` to `R-G40` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
 by reading the code; decisions only where a finding touched them. `R-G39` (the switch) is left unbuilt by `E-D266`.
-
-| Where         | Gap                                                                                                                |
-| ------------- | ------------------------------------------------------------------------------------------------------------------ |
-| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller. |
 
 Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
 an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).

@@ -10,7 +10,13 @@ from typing import Any
 import httpx
 import pytest
 
-from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, AttachmentKind, InboundMessage
+from invoicebot.channels.base import (
+    INBOUND_TEXT_MAX_CHARS,
+    Attachment,
+    AttachmentKind,
+    InboundMessage,
+    SharedCard,
+)
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.whatsapp.client import WhatsAppClient
@@ -520,3 +526,42 @@ async def test_a_documents_own_name_reaches_the_media_file(index: ProfileIndex, 
         file = await media.read("whatsapp", msg.attachments[0])
 
     assert (file.name, file.data) == ("F001-123.pdf", body)
+
+
+def _card(*phones: dict[str, str]) -> dict[str, Any]:
+    name = {"formatted_name": "Persona De Ejemplo"}
+    return {"name": name, "emails": [{"email": "a@example.com"}], "phones": list(phones)}
+
+
+@pytest.mark.parametrize(
+    ("cards", "phones"),
+    [
+        ([_card({"phone": "987 654 321"})], ("987654321",)),
+        ([_card({"phone": "+34 612 345 678"})], ("+34612345678",)),
+        ([_card({"phone": "987 654 321", "wa_id": "51987654321"})], ("+51987654321",)),
+        ([_card({"phone": "+51 987 654 321"}, {"phone": "+51987654321"})], ("+51987654321",)),
+        ([_card({"phone": "call me"}, {"phone": "1" * 16})], ()),
+        ([_card(*({"phone": f"+3461234567{n}"} for n in range(6)))], 4),
+    ],
+)
+def test_a_contact_card_gives_only_its_phone_numbers(
+    cards: list[dict[str, Any]], phones: tuple[str, ...] | int, index: ProfileIndex
+) -> None:
+    """R-K38, E-D682: numbers only, at most four; the name and e-mail are dropped at the adapter."""
+    message = _only(_parse(_payload(_message(message_type="contacts", contacts=cards)), index))
+
+    card = message.shared_card
+    assert card is not None
+    assert (len(card.phones) if isinstance(phones, int) else card.phones) == phones
+    assert (card.cards, message.text) == (1, "")
+    assert "Ejemplo" not in repr(message)
+    assert "shared_card" not in message.model_dump()
+
+
+def test_two_cards_give_no_number(index: ProfileIndex) -> None:
+    """R-K38: more than one card is only counted."""
+    cards = [_card({"phone": "+51987654321"}), _card({"phone": "+51912345678"})]
+
+    message = _only(_parse(_payload(_message(message_type="contacts", contacts=cards)), index))
+
+    assert message.shared_card == SharedCard(cards=2)

@@ -144,20 +144,51 @@ REFUSE_INVITE_SQL = """
 """
 
 CREATE_LINK_CODE_SQL = """
-    INSERT INTO k_link_codes (code_hash, profile_id, created_by, created_at, expires_at)
-    VALUES (%s, %s, %s, %s, %s)
+    INSERT INTO k_link_codes (code_hash, profile_id, created_by, created_at, expires_at, channel)
+    VALUES (%s, %s, %s, %s, %s, %s)
 """
 
 END_LINK_CODES_SQL = """
     UPDATE k_link_codes SET expires_at = %(now)s
     WHERE profile_id = %(profile_id)s AND used_at IS NULL AND expires_at > %(now)s
+      AND (%(channel)s::text IS NULL OR channel = %(channel)s)
 """
 
 TAKE_LINK_CODE_SQL = """
     UPDATE k_link_codes
     SET used_at = %(now)s
-    WHERE code_hash = %(code_hash)s AND used_at IS NULL AND expires_at > %(now)s
-    RETURNING profile_id, created_by
+    WHERE code_hash = %(code_hash)s AND channel = %(channel)s AND used_at IS NULL AND expires_at > %(now)s
+    RETURNING profile_id, created_by, channel
+"""
+
+LIVE_LINK_CODE_SQL = """
+    SELECT 1 FROM k_link_codes
+    WHERE code_hash = %(code_hash)s AND channel = %(channel)s AND used_at IS NULL AND expires_at > %(now)s
+"""
+
+#: Whether a database person has a Telegram, and a WhatsApp by number, code or learned id (R-K39).
+CHANNELS_SQL = """
+    SELECT p.telegram_user_id IS NOT NULL,
+           p.whatsapp IS NOT NULL
+           OR EXISTS (SELECT 1 FROM whatsapp_user_ids u WHERE u.profile_id = p.profile_id)
+    FROM k_people p WHERE p.profile_id = %s AND p.source = 'db' AND p.active
+"""
+
+#: A used ``telegram`` code is what tells a linked Telegram from an invited one (R-K37).
+TELEGRAM_BY_CODE_SQL = """
+    SELECT 1 FROM k_link_codes WHERE profile_id = %s AND channel = 'telegram' AND used_at IS NOT NULL
+"""
+
+BIND_TELEGRAM_SQL = """
+    UPDATE k_people SET telegram_user_id = %s
+    WHERE profile_id = %s AND source = 'db' AND active AND telegram_user_id IS NULL
+    RETURNING profile_id, display_name, telegram_user_id, whatsapp
+"""
+
+UNBIND_TELEGRAM_SQL = """
+    UPDATE k_people SET telegram_user_id = NULL
+    WHERE profile_id = %s AND source = 'db' AND active AND telegram_user_id IS NOT NULL
+    RETURNING profile_id, display_name, telegram_user_id, whatsapp
 """
 
 CODE_FAILURES_SQL = """
@@ -235,10 +266,11 @@ class Invite:
 
 @dataclass(frozen=True)
 class LinkCode:
-    """A code that links a WhatsApp user id to a person already in the bot (R-K26)."""
+    """A code that links a channel address to a person already in the bot (R-K26, R-K36)."""
 
     profile_id: str
     created_by: str
+    channel: str = "whatsapp"
 
 
 @dataclass(frozen=True)
@@ -449,20 +481,31 @@ async def refuse_invite_once(conn: AsyncConnection[Any], code_hash: str, now: da
 async def create_link_code(
     conn: AsyncConnection[Any], code_hash: str, link: LinkCode, now: datetime, expires_at: datetime
 ) -> None:
-    """Store the person's one open link code under its hash (R-K26, R-K29). Does not commit."""
-    await end_link_codes(conn, link.profile_id, now)
-    row = (code_hash, link.profile_id, link.created_by, now, expires_at)
+    """Store the person's one open link code of its channel under its hash (R-K26, R-K29, R-K36).
+
+    Does not commit.
+    """
+    await end_link_codes(conn, link.profile_id, now, link.channel)
+    row = (code_hash, link.profile_id, link.created_by, now, expires_at, link.channel)
     await conn.execute(CREATE_LINK_CODE_SQL, row)
 
 
-async def end_link_codes(conn: AsyncConnection[Any], profile_id: str, now: datetime) -> None:
-    """Expire the person's unused link codes (R-K29). Does not commit."""
-    await conn.execute(END_LINK_CODES_SQL, {"profile_id": profile_id, "now": now})
+async def end_link_codes(
+    conn: AsyncConnection[Any], profile_id: str, now: datetime, channel: str | None = None
+) -> None:
+    """Expire the person's unused link codes, of one channel or of all (R-K29). Does not commit."""
+    await conn.execute(END_LINK_CODES_SQL, {"profile_id": profile_id, "now": now, "channel": channel})
 
 
-async def take_link_code(conn: AsyncConnection[Any], code_hash: str, now: datetime) -> LinkCode | None:
-    """Mark an unused, unexpired link code used and return it, else None (R-K26). Does not commit."""
-    cur = await conn.execute(TAKE_LINK_CODE_SQL, {"code_hash": code_hash, "now": now})
+async def take_link_code(
+    conn: AsyncConnection[Any], code_hash: str, now: datetime, channel: str = "whatsapp"
+) -> LinkCode | None:
+    """Mark an unused, unexpired link code of ``channel`` used and return it, else None (R-K26).
+
+    Does not commit.
+    """
+    params = {"code_hash": code_hash, "now": now, "channel": channel}
+    cur = await conn.execute(TAKE_LINK_CODE_SQL, params)
     row = await cur.fetchone()
     return None if row is None else LinkCode(*row)
 
@@ -567,15 +610,55 @@ async def whatsapp_linked(conn: AsyncConnection[Any], profile_id: str) -> bool:
     return await whatsapp_ids.unnumbered_user_id(conn, profile_id) is not None
 
 
-async def came_by_whatsapp(conn: AsyncConnection[Any], profile_id: str) -> bool:
-    """Whether a person added in chat has no Telegram and has written on WhatsApp (E-D443).
+async def live_link_code(conn: AsyncConnection[Any], code_hash: str, now: datetime, channel: str) -> bool:
+    """Whether the code would still link, without using it (E-D687). Does not commit."""
+    params = {"code_hash": code_hash, "now": now, "channel": channel}
+    cur = await conn.execute(LIVE_LINK_CODE_SQL, params)
+    return await cur.fetchone() is not None
+
+
+async def channels_of(conn: AsyncConnection[Any], profile_id: str) -> tuple[bool, bool] | None:
+    """Whether a database person has Telegram and WhatsApp, or None for anyone else (R-K39).
 
     Does not commit.
+    """
+    cur = await conn.execute(CHANNELS_SQL, (profile_id,))
+    row = await cur.fetchone()
+    return None if row is None else (row[0], row[1])
+
+
+async def telegram_by_code(conn: AsyncConnection[Any], profile_id: str) -> bool:
+    """Whether a code linked the person's Telegram (R-K37). Does not commit."""
+    cur = await conn.execute(TELEGRAM_BY_CODE_SQL, (profile_id,))
+    return await cur.fetchone() is not None
+
+
+async def bind_telegram(conn: AsyncConnection[Any], profile_id: str, user_id: int) -> DbPerson | None:
+    """Give a database person without a Telegram this one (R-K36). Does not commit."""
+    cur = await conn.execute(BIND_TELEGRAM_SQL, (user_id, profile_id))
+    row = await cur.fetchone()
+    return None if row is None else DbPerson(*row)
+
+
+async def unlink_telegram(conn: AsyncConnection[Any], profile_id: str) -> DbPerson | None:
+    """Forget the person's Telegram and end their open Telegram codes (R-K37). Does not commit."""
+    cur = await conn.execute(UNBIND_TELEGRAM_SQL, (profile_id,))
+    row = await cur.fetchone()
+    await end_link_codes(conn, profile_id, await db_now(conn), "telegram")
+    return None if row is None else DbPerson(*row)
+
+
+async def came_by_whatsapp(conn: AsyncConnection[Any], profile_id: str) -> bool:
+    """Whether a person added in chat has written on WhatsApp and had no Telegram of their own (E-D443).
+
+    A Telegram linked later by code does not count. Does not commit.
     """
     cur = await conn.execute(
         "SELECT 1 FROM k_people p JOIN channel_windows w ON w.recipient = p.profile_id "
         "AND w.channel = 'whatsapp' "
-        "WHERE p.profile_id = %s AND p.source = 'db' AND p.telegram_user_id IS NULL",
+        "WHERE p.profile_id = %s AND p.source = 'db' AND (p.telegram_user_id IS NULL OR EXISTS "
+        "(SELECT 1 FROM k_link_codes c WHERE c.profile_id = p.profile_id AND c.channel = 'telegram' "
+        "AND c.used_at IS NOT NULL))",
         (profile_id,),
     )
     return await cur.fetchone() is not None
@@ -584,4 +667,4 @@ async def came_by_whatsapp(conn: AsyncConnection[Any], profile_id: str) -> bool:
 async def unlink_whatsapp(conn: AsyncConnection[Any], profile_id: str) -> None:
     """Forget the person's code-linked WhatsApp and end their open link codes (R-K29). Does not commit."""
     await whatsapp_ids.unlink(conn, profile_id)
-    await end_link_codes(conn, profile_id, await db_now(conn))
+    await end_link_codes(conn, profile_id, await db_now(conn), "whatsapp")

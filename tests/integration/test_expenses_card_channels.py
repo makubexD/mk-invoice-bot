@@ -220,6 +220,7 @@ async def test_the_card_shows_payments_and_the_missing_invoice(
         "Adjuntar",
         "Cambiar categoría",
         "Marcar sin factura",
+        "Falta un documento",
         "Volver",
     ]
     async with db_pool.connection() as conn:
@@ -270,7 +271,13 @@ async def test_a_cover_sees_the_card_without_the_creators_actions(
 
     replies = await chat.press(f"gas_card_{expense.id}")
 
-    assert _titles(replies) == ["Registrar pago", "Adjuntar", "Marcar sin factura", "Volver"]
+    assert _titles(replies) == [
+        "Registrar pago",
+        "Adjuntar",
+        "Marcar sin factura",
+        "Falta un documento",
+        "Volver",
+    ]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -284,6 +291,6 @@ async def test_the_owner_sees_every_card_and_may_cancel_an_unpaid_one(
     replies = await chat.press(f"gas_card_{expense.id}")
 
     titles = _titles(replies)
-    assert titles[-2:] == ["Anular", "Volver"]
+    assert titles[-3:] == ["Anular", "Falta un documento", "Volver"]
     assert len(titles) <= 10
     assert all(len(title) <= 20 for title in titles)

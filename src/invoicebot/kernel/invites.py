@@ -10,7 +10,7 @@ logs or stores one; the webhook logs the outcome.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -23,7 +23,7 @@ from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.context import KernelServices, fit, queue_welcome
-from invoicebot.kernel.people import hash_code
+from invoicebot.kernel.people import hash_code, telegram_link_text
 from invoicebot.kernel.registry import AREA_TITLES, Registry
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
@@ -36,6 +36,9 @@ _ADMIN_MODULE = "admin"
 #: The audit actions of the ``admin`` module written here; Ajustes → Historial names them (R-A40).
 INVITE_USED = "invite_used"
 WHATSAPP_LINKED = "whatsapp_linked"
+TELEGRAM_LINKED = "telegram_linked"
+_TELEGRAM_LINKED_NOTICE = "AD-753"
+_TAKEN_REFUSAL = "AD-755"
 _CREATOR_NOTICE = "AD-017"
 _LINKED_NOTICE = "AD-096"
 _REFUSAL = "K-003"
@@ -48,9 +51,13 @@ _STORED_START_TEXT = "/start"
 
 @dataclass(frozen=True)
 class Redeemed:
-    """The invite was taken and ``person`` now exists; the caller commits and keeps them in the senders."""
+    """A code was taken and ``person`` has its address; the caller commits and keeps them in the senders.
+
+    ``before`` is who the senders held, when the code added an address to them: put back on a failed commit.
+    """
 
     person: store.DbPerson
+    before: store.DbPerson | None = None
 
 
 @dataclass(frozen=True)
@@ -92,19 +99,26 @@ async def redeem(
     Return ``Redeemed`` for a fresh invite, ``Refused`` the first time a used or expired code is
     presented or its maker lost ``admin``, and None when the start must be ignored: an address already
     known, an unknown code, a double tap or a redelivery. Does not commit. The new person joins
-    ``services.db_senders`` as the last step, so when the commit fails the caller
-    removes ``Redeemed.person`` again.
+    ``services.db_senders`` as the last step, so when the commit fails the caller puts back
+    ``Redeemed.before``, or removes ``Redeemed.person`` when there was none. A Telegram link to a
+    person added by number returns ``Redeemed`` too.
     """
     sender_id = start.telegram_user_id
+    code_hash = hash_code(services.code_key, start.code)
+    link_hash = hash_code(services.code_key, telegram_link_text(start.code))
     known = await store.person_by_telegram(conn, sender_id)
     if known is not None or services.address_taken(_TELEGRAM, str(sender_id)):
-        return None
+        # The code is left unused and no failure is counted: they may open it from the right Telegram.
+        live = await store.live_link_code(conn, link_hash, start.received_at, _TELEGRAM)
+        return Refused(registry.texts[_TAKEN_REFUSAL]) if live else None
     sender_key = sender_hash(services.code_key, str(sender_id))
     if not await _may_try(conn, sender_key):
         return None
-    code_hash = hash_code(services.code_key, start.code)
     invite = await store.take_invite(conn, code_hash, start.received_at)
     if invite is None:
+        link = await store.take_link_code(conn, link_hash, start.received_at, _TELEGRAM)
+        if link is not None:
+            return await _link_telegram(conn, start, link, services=services, registry=registry, roles=roles)
         await store.add_code_failure(conn, sender_key)
     elif await _maker_may(conn, roles, invite.created_by):
         arrival = _Arrival(_TELEGRAM, start.external_id, start.received_at, telegram_user_id=sender_id)
@@ -201,6 +215,40 @@ async def _link(
     )
     await _tell_creator(conn, link.created_by, (_LINKED_NOTICE, person.display_name), services, registry)
     return Linked(person.profile_id)
+
+
+async def _link_telegram(
+    conn: AsyncConnection[Any],
+    start: InviteStart,
+    link: store.LinkCode,
+    *,
+    services: KernelServices,
+    registry: Registry,
+    roles: Roles,
+) -> Redeemed | None:
+    """Give the code's person the sender's Telegram, audit it and tell both (R-K36)."""
+    if not (
+        roles.may_link(link.created_by, link.profile_id) and await _maker_may(conn, roles, link.created_by)
+    ):
+        return None
+    person = await store.bind_telegram(conn, link.profile_id, start.telegram_user_id)
+    if person is None:
+        return None
+    now = await store.db_now(conn)
+    arrival = _Arrival(_TELEGRAM, start.external_id, start.received_at)
+    await _store_start(conn, arrival, person.profile_id)
+    detail = {"created_by": link.created_by}
+    entry = store.AuditEntry(person.profile_id, _ADMIN_MODULE, TELEGRAM_LINKED, person.profile_id, detail)
+    await store.audit(conn, now, entry)
+    granted = await store.granted_areas(conn, person.profile_id, now)
+    areas = areas_for(roles.of(person.profile_id), granted)
+    to = Addressee(_TELEGRAM, person.profile_id)
+    await queue_welcome(conn, to, person.display_name, areas, registry)
+    notice = (_TELEGRAM_LINKED_NOTICE, person.display_name)
+    await _tell_creator(conn, link.created_by, notice, services, registry)
+    # Last, as in ``_admit``: only the commit can follow.
+    services.db_senders.add(person)
+    return Redeemed(person, before=replace(person, telegram_user_id=None))
 
 
 async def _refuse_or_ignore(
