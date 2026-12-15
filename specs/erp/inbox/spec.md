@@ -22,7 +22,8 @@ module ships off. Every name, number and address here and in the tests is invent
   ignored addresses are listed under `/correo`, where one can be removed.
 - **R-I10** "Vincular" files the mail's files into an expense the admin picks. A file is downloaded only after that
   tap; one that is not a type expenses files, or is over its size limit, is left out and the reply says so.
-  A mail whose files were not filed goes back on the list, unless its address was ignored meanwhile (BZ-038).
+  A mail whose files were not filed goes back on the list, unless its address was ignored meanwhile (BZ-038). A mail with no file to save (BZ-036) says so and
+  makes no claim about the list: if its address was ignored meanwhile it stays off it.
 - **R-I11** Nothing is linked by guess. A mail in a thread, or from an address, linked before offers that expense
   as its first button.
 - **R-I12** The first file is filed as the invoice only when the admin says so and the number, total and currency

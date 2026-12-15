@@ -59,3 +59,10 @@ cell formula `=IMAGE("https://…")`, which needs a link that anyone can open, a
 **A.** It costs nothing, keeps the Sheet as the proforma, and does not make a file public. If the TRIAL copy test
 shows the picture does not survive copy or export, come back to B. C only if you want the proforma to look like the
 packing list and lose the Sheet.
+
+## Decision (owner, 2026-12-15): option A
+
+The logo is a picture placed over cells in the proforma Sheet template. The bot copies the template (R-Q30), fills the named
+ranges and exports the tab; it draws no logo and writes no `=IMAGE()` cell. Still to check on the TRIAL copy only: that a
+copy through Drive keeps the picture and that the PDF export prints it. The Sheets API cannot insert a picture over cells,
+so this is done by hand in the browser. If either fails, report it; do not build B.

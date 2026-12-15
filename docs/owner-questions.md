@@ -660,6 +660,9 @@ list (R-E50). Mock-up and costs: [mockups-proforma-logo.md](mockups-proforma-log
 - **B.** The bot writes the logo into the copy with an `=IMAGE(link)` cell. Needs a public link.
 - **C.** The bot draws the proforma PDF itself, like the packing list. Large, and the Sheet stops being the proforma.
 - **Recommended:** A. Before relying on it, put the logo in the TRIAL template and check that a copy and its PDF keep it.
+- **Decided (2026-12-15): A.** The logo lives in the proforma Sheet template; the bot draws nothing. The copy-and-PDF check on the
+  TRIAL template is not done yet: it needs a browser session in the owner's Google account (the Sheets API cannot place a
+  picture over cells). If the picture does not survive a copy or the PDF, B comes back to the owner; it is not built unasked.
 - **Source:** PR #418 (R-E50).
 
 ### 50. Ventas: a proforma price of 0
@@ -752,3 +755,15 @@ with "Más" for the older ones. The spec said "recent" but gave no age or count,
 | A. All of them, paged / B. Only those of the last N days or months | A now: an old gasto is still reachable and the list stays short |
 
 - **Source:** [spec](../specs/erp/results/spec.md) R-W7, [mock-up](mockups-e8-results.md).
+
+### 51. Resultados: a credit note with no readable number
+
+An export invoice's credit note whose number the bot cannot read is counted once per file. If the same note is filed
+twice, the sale is too low until its number is typed (EM-065 asks); two different notes count right. The spec says
+nothing about this case. See the [mock-up](mockups-e8-results.md), section 7b.
+
+| Options                                                                             | Recommended and why                                                      |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| A. Count each file, name the missing numbers / B. Proforma until every note has one | B: never shows a wrong sale; the cost is a provisional result for longer |
+
+- **Source:** [spec](../specs/erp/results/spec.md) R-W9, `docs/spec-gaps.md`.

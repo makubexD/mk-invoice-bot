@@ -307,6 +307,9 @@ without Gastos there is nowhere to write a customer's money, so "Registrar pago"
 - The proforma as a Google Sheet, with your letterhead and bank details drawn in it, and the named ranges listed in the
   the manual ("Quotations: the proforma template", [erp-modules](erp-modules.md#quotations-the-proforma-template-r-q30-p5-e-d270)), shared with the Gastos Google account. The name of the tab that becomes
   the PDF.
+- The logo placed in that template (decided 2026-12-15, the bot draws nothing): open the template, "Insertar" →
+  "Imagen" → "Sobre las celdas", pick the logo file, then drag it to the top-left of the letterhead and resize it to
+  fit the header rows without covering a named range. Do it in the template itself, so every copy carries it.
 - The company mailbox, and a Drive folder for quotations and purchases in the Gastos account's Drive.
 - Customers with their e-mail in the catalog.
 
@@ -338,7 +341,7 @@ sign-in, the real proforma sheet and Gmail itself.
 
 **Checklist for the owner (plain words):**
 
-1. Have the proforma sheet ready, shared with the Gastos Google account, and know the name of its tab.
+1. Have the proforma sheet ready with the logo inserted over the cells, shared with the Gastos Google account, and know the name of its tab.
 2. Choose the mailbox the quotations go from, and the Drive folder for quotations.
 3. Make sure each customer has an e-mail in Catálogo, and keep one throwaway address of yours for the test.
 4. A customer's reply is trusted only from a sender the mailbox verified, with an address on the customer card: E-D693, decided by default; say so if you want it changed.
