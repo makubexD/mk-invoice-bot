@@ -652,4 +652,5 @@ async def test_replies_after_the_first_wait_for_one_notice_of_the_window(sent: S
 
     assert {message.rule_id for message in summary} == {"VE-538"}
     assert all(": 2." in message.text for message in summary)
+    assert all(_titles(message) == ["Ver hilo"] for message in summary)
     assert await _tell_held(desk) == []  # a new window began

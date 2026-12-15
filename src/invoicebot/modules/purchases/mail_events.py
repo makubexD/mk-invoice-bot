@@ -71,9 +71,11 @@ class _About:
         return f"{self.request.number} · {self.name}"
 
 
-async def _about(task: TaskContext, conn: AsyncConnection[Any], record: str) -> _About | None:
-    """The locked request of ``record``, or None."""
-    request = await records.get_request(conn, _request_id(record), lock=True)
+async def _about(
+    task: TaskContext, conn: AsyncConnection[Any], record: str, *, lock: bool = True
+) -> _About | None:
+    """The request of ``record``, locked unless ``lock`` is off, or None."""
+    request = await records.get_request(conn, _request_id(record), lock=lock)
     if request is None:
         return None
     supplier = await catalog_api.get_supplier(conn, _AREAS, request.supplier_id)
@@ -216,7 +218,7 @@ class PurchasesMail:
         if not thread_mail.is_suppliers(mail.sender, address):
             shown = 0 < len(mail.sender) <= _ADDRESS_CHARS
             writer = mail.sender if shown else task.texts["CP-525"]
-            await self._tell_reply(task, conn, about, [("CP-193", {"writer": writer}, ())])
+            await self._tell_reply(task, conn, about, [("CP-193", {"writer": writer}, ())], held=False)
             return
         names = [_base_name(name) for name in mail.attachment_names[:_NAMES_KEPT]]
         snippet = mail.snippet[:_SNIPPET_CHARS]
@@ -235,7 +237,13 @@ class PurchasesMail:
         await self._tell_reply(task, conn, about, said)
 
     async def _tell_reply(
-        self, task: TaskContext, conn: AsyncConnection[Any], about: _About, said: list[_Said]
+        self,
+        task: TaskContext,
+        conn: AsyncConnection[Any],
+        about: _About,
+        said: list[_Said],
+        *,
+        held: bool = True,
     ) -> None:
         """The ``reply`` notice: each text of ``said``, with its buttons, to the creator and admins."""
 
@@ -253,7 +261,10 @@ class PurchasesMail:
 
         recipients = (about.request.created_by, *self._admins())
         record = f"{_HOLD_PREFIX}{about.request.id}"
-        await notices.send_reply_notice(conn, task.settings, record, recipients, tell)
+        if held:
+            await notices.send_reply_notice(conn, task.settings, record, recipients, tell)
+        else:  # a warning about another sender is never held back (E-D720)
+            await notices.send_notice(task.settings, "reply", recipients, tell)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Back to "Borrador" and CP-085 to who sent and who created (R-Q76, E-D371).
@@ -303,7 +314,9 @@ async def tell_held(roles: Roles, task: TaskContext) -> None:
     gap = notices.notice_settings(task.settings).reply_gap_minutes
     async with task.transaction() as conn:
         for held in await notice_holds.due(conn, _HOLD_PREFIX, gap):
-            if (about := await _about(task, conn, held.record.removeprefix(_HOLD_PREFIX))) is None:
+            if (
+                about := await _about(task, conn, held.record.removeprefix(_HOLD_PREFIX), lock=False)
+            ) is None:
                 continue
             await notices.send_notice(
                 task.settings,

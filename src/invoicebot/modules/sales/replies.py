@@ -145,9 +145,11 @@ async def arrived(
         if trusted and mail.oversized:
             await task.notify(conn, profile_id, "VE-189", record=quote.number)
 
-    await notices.send_reply_notice(
-        conn, task.settings, f"{ids.AREA}:{quote.id}", (quote.created_by, *admins), tell
-    )
+    recipients = (quote.created_by, *admins)
+    if trusted:
+        await notices.send_reply_notice(conn, task.settings, f"{ids.AREA}:{quote.id}", recipients, tell)
+    else:  # a warning about an unverified sender is never held back (E-D720)
+        await notices.send_notice(task.settings, "reply", recipients, tell)
 
 
 def _choices(
@@ -358,4 +360,7 @@ async def _tell_count(
     profile_id: str,
 ) -> None:
     """Queue VE-538 for one person: how many replies came since the last notice."""
-    await task.notify(conn, profile_id, "VE-538", record=quote.number, customer=name, n=count)
+    thread = button("rthread", task.texts["VE-150"], quote.id)
+    await task.notify(
+        conn, profile_id, "VE-538", record=quote.number, buttons=(thread,), customer=name, n=count
+    )
