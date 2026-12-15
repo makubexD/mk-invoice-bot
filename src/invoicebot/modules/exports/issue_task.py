@@ -88,7 +88,7 @@ async def _one(task: TaskContext, settings: ExportsSettings, issuer: Issuer | No
             await _not_sent(task, conn, issue, operation.number, error.reason)
             return True
         except Exception:
-            # Left alone the attempt would stay waiting and fail again on every run, silently.
+            # Left alone it would fail every run and hold up every attempt behind it. "data" is approximate.
             logger.exception("exports: attempt %s could not be built; ended as not sent", issue.id)
             await _not_sent(task, conn, issue, operation.number, _DATA)
             return True

@@ -92,7 +92,7 @@ async def test_not_sent_ends_not_sent_with_em094_and_its_reason(db_pool: Pool, t
 async def test_an_unexpected_error_in_prepare_ends_the_attempt_not_sent(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-E43: a crash while building the document must not leave the attempt waiting for ever."""
+    """R-E43: a crash while building the document must not hold up the attempts behind it."""
 
     class Broken(FakeIssuer):
         def prepare(self, document: object) -> Prepared:

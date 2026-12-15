@@ -663,7 +663,7 @@ list (R-E50). Mock-up and costs: [mockups-proforma-logo.md](mockups-proforma-log
 ### 50. Ventas: a proforma price of 0
 
 A line whose price cell reads `0` passes the "missing price" check (VE-027), so a proforma can go out with a line
-at 0.00. The spec says typed prices must be above zero (E-D288) but not what a 0 in the proforma Sheet means.
+at 0.00. Ventas has no rule for a 0 price (Compras refuses a typed price that is not above zero, E-D288).
 
 - **A.** Treat 0 as missing: VE-027 stops the send, as for an empty cell.
 - **B.** Allow 0 (a free sample line) and send as it is.
