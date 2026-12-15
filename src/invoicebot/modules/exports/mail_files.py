@@ -218,7 +218,7 @@ async def _ask_payment(
         buttons: tuple[Button, ...] = (button("open", task.texts["EM-153"], operation.id),)
         if not mail.verified:
             if rights.allowed(areas, "accept"):
-                buttons = (button("mpay", task.texts["EM-591"], operation.id), *buttons)
+                buttons = (button("mpay", task.texts["EM-610"], operation.id), *buttons)
         elif await sales_api.may_change(conn, person, areas, task.now(), operation.quote_id):
             pay = sales_api.payment_button(operation.quote_id, task.texts["EM-152"])
             buttons = (pay, *buttons)

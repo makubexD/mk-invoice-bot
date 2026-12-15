@@ -205,7 +205,7 @@ async def test_a_forged_customer_mail_offers_no_payment_until_the_admin_vouches(
 
     await files.rig.chat.press(question.buttons[0].id)
 
-    [vouched] = await sent(files.rig.pool, "EM-592")
+    [vouched] = await sent(files.rig.pool, "EM-611")
     assert [b.title for b in vouched.buttons] == ["Registrar pago", "No es un pago"]
 
 

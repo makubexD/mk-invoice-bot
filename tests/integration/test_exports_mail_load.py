@@ -191,7 +191,7 @@ async def test_unverified_offers_stop_at_the_days_limit_and_tell_once(rig: Rig) 
 
     offered = [len(await sent(rig.pool, text_id)) for text_id in ("EM-072", "EM-074")]
     assert sum(offered) == 1
-    assert len(await sent(rig.pool, "EM-595")) == 1
+    assert len(await sent(rig.pool, "EM-614")) == 1
 
 
 async def test_seals_taken_from_a_mail_undo_the_bl_approval(rig: Rig) -> None:

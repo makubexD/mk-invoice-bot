@@ -172,7 +172,7 @@ async def _within_limits(
         logger.warning("exports mail %s: %d of %d offers kept, unverified", mail.id, len(kept), len(found))
     if left and len(kept) == left < len(found):
         for person in sorted(await task.holders(conn, ids.AREA)):
-            await task.notify(conn, person, "EM-595", record=operation.number, count=daily_cap)
+            await task.notify(conn, person, "EM-614", record=operation.number, count=daily_cap)
     return kept
 
 

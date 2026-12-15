@@ -61,7 +61,7 @@ async def _pay(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str)
     buttons: tuple[Button, ...] = back
     if await sales_api.may_change(ctx.conn, ctx.person, ctx.areas, ctx.now, operation.quote_id):
         buttons = (sales_api.payment_button(operation.quote_id, ctx.texts["EM-152"]), *back)
-    await ctx.reply("EM-592", buttons=buttons)
+    await ctx.reply("EM-611", buttons=buttons)
 
 
 @screen("mnew")
