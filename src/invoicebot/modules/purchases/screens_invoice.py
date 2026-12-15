@@ -611,6 +611,9 @@ async def _noted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     who = (await records.people_names(ctx.conn)).get(ctx.person, ctx.person)
     await ctx.close_focus()
     gaps, shortfalls = await _differences(ctx, seams, request)
+    if not gaps and not shortfalls:  # the difference was settled while the note was typed
+        await SCREENS["card"](ctx, seams, msg, str(request.id))
+        return
     for gap in gaps:
         # The row has no currency column, so another currency is written into its note.
         kept = " · ".join(word for word in (gap.currency, note) if word) or None
