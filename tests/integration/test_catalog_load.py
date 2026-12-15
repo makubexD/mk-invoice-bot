@@ -251,6 +251,16 @@ async def test_hidden_category_is_refused_and_nothing_is_added(conn: Conn) -> No
     assert await cur.fetchone() == (1,)
 
 
+async def test_category_that_differs_only_by_accents_is_the_same_one(conn: Conn) -> None:
+    """R-C11: a load naming "Por clasificár" finds "Por clasificar", and a hidden one is still refused."""
+    first = await _loader(conn).load_category("Por clasificar")
+
+    assert await _loader(conn).load_category("Por clasificár") == first
+    await conn.execute("UPDATE catalog_categories SET hidden_at = %s WHERE id = %s", (NOW, first))
+    with pytest.raises(LoadError, match="oculta"):
+        await _loader(conn).load_category("POR CLASIFICÁR")
+
+
 @pytest.mark.parametrize(
     ("text", "limit", "expected"),
     [("corto", 10, "corto"), ("uno dos tres", 8, "uno dos"), ("abcdefghij", 4, "abcd")],

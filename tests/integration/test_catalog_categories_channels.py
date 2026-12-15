@@ -455,6 +455,37 @@ async def test_a_name_differing_only_in_case_is_taken(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("name", ["Bebídas", "BEBÍDAS"])
+async def test_a_name_differing_only_by_accents_is_taken(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int], name: str
+) -> None:
+    """R-C11: "unique within the group" ignores accents too, when adding and when renaming."""
+    added = await _new_category(chat, seeded[FOOD], name)
+    await _pick(chat, "rename", seeded["Panetones y dulces"])
+    renamed = await chat.send(name)
+
+    assert _rules(added) == ["CA-193"]
+    assert _rules(renamed) == ["CA-193"]
+    async with db_pool.connection() as conn:
+        assert name not in [category.name for category in await parties.categories(conn)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_n_and_enye_are_different_letters_in_a_name(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11: "Canas" is free next to "Cañas", and then "Cañás" is taken."""
+    async with db_pool.connection() as conn:
+        await parties.add_category(conn, seeded[FOOD], "Cañas", actor=OWNER, now=NOW)
+
+    free = await _new_category(chat, seeded[FOOD], "Canas")
+    taken = await _new_category(chat, seeded[FOOD], "Cañás")
+
+    assert _rules(free)[0] == "CA-192"
+    assert _rules(taken) == ["CA-193"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_renaming_only_the_case_of_a_name_is_allowed(
     chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
 ) -> None:

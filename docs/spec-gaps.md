@@ -45,10 +45,6 @@ the 165 `CA-` texts of section 4 (all equal to the code's, compared by script; t
 the part plans, which were not checked), against `src/`, `migrations/` and `tests/`, by reading the code. `R-C9` to
 `R-C12` and `R-C22` were checked clause by clause on 2026-12-14; part of the decisions were only sampled.
 
-| Id    | Gap                                                                                                                    |
-| ----- | ---------------------------------------------------------------------------------------------------------------------- |
-| R-C11 | "Unique within the group" still tells accents apart: "Aceités" is created next to "Aceites". Owner call. (question 32) |
-
 Fixed in the same change: typing a vendor's name on the catalog home failed (R-C4), and restoring a supplier's or
 vendor's version wrote back the legal name and address SUNAT had since filled (R-C27, E-D690).
 

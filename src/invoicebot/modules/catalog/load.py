@@ -202,13 +202,13 @@ class Loader:
         if cached is not None:
             return cached
         group_name = self.settings.load.category_group
-        wanted = (group_name.casefold(), name.casefold())
+        wanted = (group_name.casefold(), parties.category_key(name))
         for category in await parties.categories(self.conn):
-            if (category.group_name.casefold(), category.name.casefold()) == wanted:
+            if (category.group_name.casefold(), parties.category_key(category.name)) == wanted:
                 self._categories[name] = category.id
                 return category.id
         for category in await parties.hidden_categories(self.conn):
-            if (category.group_name.casefold(), category.name.casefold()) == wanted:
+            if (category.group_name.casefold(), parties.category_key(category.name)) == wanted:
                 text = f"la categoría «{name}» está oculta: muéstrala otra vez antes de cargar"
                 raise LoadError(text, category=name)
         group = next(

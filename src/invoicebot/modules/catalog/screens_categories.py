@@ -190,8 +190,8 @@ async def _typed_new_name(ctx: CatalogContext, _msg: InboundMessage, text: str) 
 async def _name_taken(ctx: CatalogContext, name: str, group: str) -> None:
     """Say the group already has the name; the focus stays, so another can be typed or chosen."""
     hidden = await parties.hidden_categories(ctx.conn)
-    wanted = (name.casefold(), group)
-    taken_by_hidden = any((c.name.casefold(), c.group_name) == wanted for c in hidden)
+    wanted = (parties.category_key(name), group)
+    taken_by_hidden = any((parties.category_key(c.name), c.group_name) == wanted for c in hidden)
     note = f" {ctx.texts[texts_es.PIECES['name_hidden']]}" if taken_by_hidden else ""
     rows = [back(ctx, ids.button_id(_SCREEN))]
     await _show(ctx, "CA-193", rows, name=clip(name), group=clip(group), note=note)

@@ -39,7 +39,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 29    | Captura         | What the queue limit counts                       | Invoices with work due       |
 | 30    | Captura         | Pause between requests to one portal              | Drop the sentence            |
 | 31    | Captura         | Second Microsoft sign-in method                   | Change the requirement       |
-| 32    | Catálogo        | Two names that differ only by an accent           | Same name                    |
+| 32    | Catálogo        | Two names that differ only by an accent           | Decided: A                   |
 | 33    | Ventas          | Money in favour when the mail bounces             | Keep it                      |
 | 34    | Ventas          | Only some addresses bounce                        | Keep it                      |
 | 35    | Embarques       | Typed invoice total waiting for the admin         | Resultados shows proforma    |
@@ -414,14 +414,8 @@ was meant for is out of scope.
 
 ### 32. Catálogo: two names that differ only by an accent
 
-```
-You:  Aceités                  (a new category; "Aceites" already exists in the group)
-Bot:  (creates it)
-```
-
-- **A.** Treat it as the same name and refuse it; "ñ" stays a different letter. **B.** Keep accents apart.
-- **Recommended:** A. Names already saved are not touched.
-- **Source:** R-C11.
+**Decided 2026-12-15: A.** Built (R-C11): a new or renamed category name is refused when the group has one that
+differs only by case or accents; "n" and "ñ" stay different letters. Names already saved are not touched.
 
 ### 33. Ventas: money in favour when the mail bounces
 
