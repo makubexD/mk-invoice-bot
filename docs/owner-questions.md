@@ -18,7 +18,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open       | Decided: A                 |
 | 7     | Captura         | Old-date warning with the official PDF           | Decided: A                 |
 | 8     | Captura         | Who approves a portal link                       | Decided: A                 |
-| 9     | Captura         | Promised in the spec, not in the bot             | Build one, drop three      |
+| 9     | Captura         | Promised in the spec, not in the bot             | a built; drop three        |
 | 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub     | See entry                  |
 | 11    | Ventas          | Prices in a new version of a lapsed quotation    | Old prices, you check      |
 | 12    | Ventas, Compras | Names and sentences in mails and notices         | Follow the spec            |
@@ -161,7 +161,7 @@ The spec says the owner. The bot lets any admin.
 
 | Item                                                                | Options      | Recommended and why                    | Row          |
 | ------------------------------------------------------------------- | ------------ | -------------------------------------- | ------------ |
-| a. Report XML and photo differences also for mailed or uploaded XML | build / drop | Build: a wrong amount passes unnoticed | R-2.7        |
+| a. Report XML and photo differences also for mailed or uploaded XML | built        | Decided 2026-12-14: build              | R-2.7        |
 | b. Routing by the sender's profile                                  | build / drop | Drop until a rule needs it             | R-3.1        |
 | c. Portal address templates such as `{ruc_emisor}`                  | build / drop | Drop until a portal needs it           | R-5.8        |
 | d. "Forward to me" and e-mail draft options                         | build / drop | Drop: nothing uses them                | R-7.2, R-7.7 |
