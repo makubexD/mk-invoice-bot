@@ -59,6 +59,7 @@ from invoicebot.rules.messages_es import (
     GAP_LINE_PORTAL,
     LINK_OPEN_PORTAL,
     MESSAGES,
+    STORE_FALLBACK_OF,
     SUMMARY_MOVING_QUIET,
     fetcher_desc,
     fields_desc,
@@ -199,7 +200,9 @@ class FakeFetcher:
         self,
         reason: FetchReason,
         kinds: tuple[Literal["pdf", "xml"], ...] = ("pdf", "xml"),
+        portal_key: str = PORTAL_KEY,
     ) -> None:
+        self.portal_key = portal_key
         self.reason = reason
         self.kinds = kinds
         self.calls = 0
@@ -210,9 +213,9 @@ class FakeFetcher:
         self.invoices.append(invoice)
         if self.reason is not FetchReason.OK:
             _written(out_dir, "pdf", PDF_BYTES)
-            return FetchResult(self.reason, (), PORTAL_KEY)
+            return FetchResult(self.reason, (), self.portal_key)
         files = tuple(_written(out_dir, kind, _FILE_BYTES[kind]) for kind in self.kinds)
-        return FetchResult(FetchReason.OK, files, PORTAL_KEY)
+        return FetchResult(FetchReason.OK, files, self.portal_key)
 
 
 class LeavingFetcher(FakeFetcher):
@@ -1968,6 +1971,31 @@ async def test_broken_sequence_with_a_not_found_raises_no_gap(
     async with db_pool.connection() as conn:
         gaps = await _gaps(conn)
     assert gaps == []
+
+
+@pytest.mark.usefixtures("_clean_fetch_attempts")
+async def test_broken_learned_portal_gets_the_br_f03_line(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+) -> None:
+    """BR-F03, D219: a learned portal with an open broken gap is named broken, like a directory one."""
+    profile_id = f"fetch-{uuid4().hex}"
+    reading = Reading(
+        fields={**_reading().fields, "ruc_emisor": _field(UNKNOWN_RUC)},
+        document_url=None,
+    )
+    fetcher = FakeFetcher(FetchReason.TECHNICAL, portal_key=f"learned-{UNKNOWN_RUC}")
+    for _ in range(3):
+        invoice_id = await _fetching_invoice(db_pool, profile_id, reading=reading)
+        await _run(db_pool, fetcher, invoice_id, tmp_path)
+    async with db_pool.connection() as conn:
+        retry_job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await _run(db_pool, fetcher, invoice_id, tmp_path, retry_job_id)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+    assert [rule_id for _text, rule_id in outbox] == ["BR-F07"]
+    assert MESSAGES["BR-F03"].format(portal=STORE_FALLBACK_OF) in outbox[0][0]
 
 
 @pytest.mark.usefixtures("_clean_fetch_attempts")

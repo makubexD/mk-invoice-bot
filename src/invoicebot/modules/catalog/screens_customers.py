@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
 from invoicebot.kernel.store import list_people
 from invoicebot.modules.catalog import ids, parties, texts_es
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
@@ -337,8 +337,11 @@ async def _emails(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     await ctx.set_focus("cus_card", focus_state("customer", record=party.id))
     rows = [
         button(ids.button_id("cusaddemail", record=party.id), ctx.texts[texts_es.ADD_EMAIL]),
-        back(ctx, ids.button_id("customer", record=party.id)),
     ]
+    if party.emails:
+        remove = ids.button_id("cusdelpick", record=party.id)
+        rows.append(button(remove, ctx.texts[texts_es.REMOVE]))
+    rows.append(back(ctx, ids.button_id("customer", record=party.id)))
     lines = [clip(email) for email in party.emails[:_LISTED]] or [ctx.texts[texts_es.PIECES["no_emails"]]]
     await show(ctx, "CA-158", rows, record=party.short_name, lines="\n".join(lines))
 
@@ -365,6 +368,58 @@ async def _typed_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> N
         return
     await parties.add_email(ctx.conn, party.id, email, actor=ctx.person, now=ctx.now)
     await _saved(ctx, party.id)
+
+
+async def _ask_which_email(ctx: CatalogContext, party: parties.Party) -> None:
+    # A press names a row by its place, so the draft keeps what was on it.
+    draft = stamped({"shown": list(party.emails[:_LISTED])})
+    # The description keeps the address in sight when the title cuts it.
+    rows = [
+        button(choice_id("cusdel", str(place), draft), email).model_copy(
+            update={"description": email[:BUTTON_DESCRIPTION_MAX]}
+        )
+        for place, email in enumerate(draft["shown"])
+    ]
+    rows.append(back(ctx, ids.button_id("cusemails", record=party.id)))
+    await _ask(ctx, "cus_delete", "CA-576", party.id, draft, rows)
+
+
+@screen("cusdelpick", "edit_customer")
+async def _pick_email(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    party = await _pressed_customer(ctx, msg, arg)
+    if party is not None:
+        await _ask_which_email(ctx, party)
+
+
+@screen("cusdel", "edit_customer")
+async def _remove_email(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    asked = await _question_at(ctx, msg, "cus_delete")
+    if asked is None:
+        return
+    party = await _customer(ctx, asked[0])
+    if party is None:
+        await ctx.open("customers", msg)
+        return
+    choice = choice_of(arg, asked[1])
+    shown = asked[1]["shown"]
+    if choice is None or not choice.isdecimal() or int(choice) >= len(shown):
+        await _ask_which_email(ctx, party)
+        return
+    email = shown[int(choice)]
+    if await parties.remove_email(ctx.conn, party.id, email, actor=ctx.person, now=ctx.now):
+        await show(ctx, "CA-577", email=clip(email))
+    party = await _customer(ctx, party.id)
+    if party is not None:
+        await _show_card(ctx, party)
+
+
+@step("cus_delete", "edit_customer")
+async def _typed_on_email_pick(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    asked = await _question_at(ctx, msg, "cus_delete")
+    if asked is not None:
+        party = await _customer(ctx, asked[0])
+        if party is not None:
+            await _ask_which_email(ctx, party)
 
 
 @screen("cusreps", "edit_customer")
