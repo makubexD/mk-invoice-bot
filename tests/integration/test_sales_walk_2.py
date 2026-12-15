@@ -67,7 +67,8 @@ async def test_draft_walk_with_wrong_turns(db_pool: Pool, tmp_path: Path) -> Non
     assert _ids(lines) == ["VE-007"]
     assert await desk.sql("SELECT count(*) FROM sales_lines") == [(1,)]
 
-    asked = await chat.press("ven_price_1")
+    [(quote_id,)] = await desk.sql("SELECT id FROM sales_quotes")
+    asked = await chat.press(f"ven_price_{quote_id}")
     assert _ids(asked) == ["VE-028"]
     for wrong in ("abc", "-3", "0"):
         assert _ids(await chat.send(wrong)) == ["VE-028"]  # asked again, nothing priced
@@ -77,11 +78,11 @@ async def test_draft_walk_with_wrong_turns(db_pool: Pool, tmp_path: Path) -> Non
     assert await chat.send("2") == []  # a typed number on the terms card
     assert await desk.sql("SELECT total FROM sales_versions") == [(Decimal("20.00"),)]
 
-    assert _ids(await chat.press("ven_terms_1")) == ["VE-030"]
+    assert _ids(await chat.press(f"ven_terms_{quote_id}")) == ["VE-030"]
     assert _ids(await chat.send("30 días")) == ["VE-031", "VE-032"]
-    assert _ids(await chat.press("ven_keep_1")) == ["VE-031", "VE-032"]
-    assert _ids(await chat.press("ven_send_1")) == ["VE-038"]
-    assert await chat.press("ven_send_1") == []
+    assert _ids(await chat.press(f"ven_keep_{quote_id}")) == ["VE-031", "VE-032"]
+    assert _ids(await chat.press(f"ven_send_{quote_id}")) == ["VE-038"]
+    assert await chat.press(f"ven_send_{quote_id}") == []
     assert len(desk.mail.sent) == 1
     assert await desk.sql("SELECT state, current_version FROM sales_quotes") == [("sent", 1)]
 
