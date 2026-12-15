@@ -459,9 +459,10 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
    - Keep `env: development` and `mail.send_enabled: false`. That stops the invoice (flow B) mail only.
    - Delete the `whatsapp_cloud` channel, set `enabled: true` on `telegram`, set `preferred_channel: telegram`, and put
      your id in your profile's `telegram_user_id`.
-   - Set `google.accounts.owner` to the Gmail address you sign in with, and remove `invoices_a` (or set it too).
+   - Set `google.accounts.owner` to the Gmail address you sign in with, and `invoices_a` too: the flow's
+     `email_inbox` needs it.
    - Under `flows`, `personal_google`, `sinks`: set `root_folder_id` and `spreadsheet_id` to trial copies, or delete
-     those two sinks.
+     those two sinks. Do the same for the sheet sink of `personal_dni`.
    - Do not add `microsoft_*` or `sunat_*` secrets to the trial store: without them it cannot reach OneDrive (backups
      included), Outlook or SOL.
 
@@ -494,9 +495,8 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
    DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5433/invoicebot CONFIG_PATH="$TRIAL_ROOT/config/config.yaml" \
        SECRETS_PATH="$TRIAL_ROOT/secrets.age" AGE_IDENTITY_PATH="$TRIAL_ROOT/age-identity.txt" \
        uv run invoicebot auth-google --account owner
-   APP=invoicebot-trial-app-1
-   podman cp "$DATA_DIR/tokens/." "$APP":/data/tokens/
-   podman exec -u 0 "$APP" sh -c 'chown bot /data/tokens/*.google.age && chmod 600 /data/tokens/*.google.age'
+   $C cp "$DATA_DIR/tokens/." app:/data/tokens/
+   $C exec -u 0 app sh -c 'chown bot /data/tokens/*.google.age && chmod 600 /data/tokens/*.google.age'
    $C restart app
    rm -rf "$DATA_DIR"; unset DATA_DIR
    ```
