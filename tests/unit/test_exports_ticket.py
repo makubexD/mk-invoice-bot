@@ -41,15 +41,17 @@ def test_a_doubtful_weight_is_asked(text: str) -> None:
     assert ticket.net_weight(text) is None
 
 
-@pytest.mark.parametrize(("text", "kg"), [("22100", "22100"), ("22,100.5 kg", "22100.5"), (" 900 ", "900")])
+@pytest.mark.parametrize(("text", "kg"), [("22100", "22100"), ("22,100.5 kg", "22100.5"), (" 5000 ", "5000")])
 def test_a_typed_weight_is_taken(text: str, kg: str) -> None:
-    """R-E21: the person's own number needs no minimum."""
+    """R-E21: the person's own number, from the read floor up."""
     assert ticket.typed_weight(text) == Decimal(kg)
 
 
-@pytest.mark.parametrize("text", ["", "0", "-5", "40001", "22,10", "veinte", "22100 lb"])
+@pytest.mark.parametrize(
+    "text", ["", "0", "-5", "18.5", "18,5", "4999", "900", "40001", "22,10", "veinte", "22100 lb"]
+)
 def test_a_typed_non_weight_is_refused(text: str) -> None:
-    """R-E21: above 0, at most what a container carries."""
+    """R-E21: from the read floor to what a container carries; tonnes typed as kilos are asked again."""
     assert ticket.typed_weight(text) is None
 
 

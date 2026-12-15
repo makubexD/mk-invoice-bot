@@ -37,11 +37,14 @@ def net_weight(text: str) -> Decimal | None:
 
 
 def typed_weight(text: str) -> Decimal | None:
-    """A weight a person typed, with or without thousand separators and "kg", or None."""
+    """A weight a person typed, with or without thousand separators and "kg", or None.
+
+    The same floor as a read one: "18.5" is tonnes, not kilos, and is asked again.
+    """
     found = re.fullmatch(
         r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,6})(\.[0-9]{1,2})?(?: ?kg)?", text.strip().lower()
     )
     if found is None:
         return None
     kg = Decimal(found[1].replace(",", "") + (found[2] or ""))
-    return kg if 0 < kg <= MAX_KG else None
+    return kg if READ_MIN_KG <= kg <= MAX_KG else None
