@@ -226,6 +226,7 @@ class CatalogChat:
 
     def add_module(self, name: str, factory: ModuleFactory) -> None:
         """Enable one more module; only before the first message."""
+        assert self._intake is None, "the front door is already built"
         self._factories = {**self._factories, name: factory}
 
     async def ready(self) -> str:

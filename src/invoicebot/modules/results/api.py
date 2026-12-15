@@ -1,4 +1,4 @@
-"""What other modules may ask of results (design R-K1): who sees it and the button that opens it."""
+"""What other modules may ask of results (design R-K2): who sees it and the button that opens it."""
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.registry import ModuleContext

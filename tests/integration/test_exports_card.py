@@ -241,13 +241,16 @@ async def test_resultado_shows_in_mas_only_once_sailed_and_opens_the_result(
 
     before = _one(await chat.press(f"emb_more_{operation_id}"), "EM-109")
     await _sail(db_pool, operation_id)
+    await accepted_quote(db_pool, "COT-2027-002")  # newer: what the results home would show
     after = _one(await chat.press(f"emb_more_{operation_id}"), "EM-109")
 
     assert "Resultado" not in _titles(before)
     assert _titles(after)[-2:] == ["Resultado", "Volver"]
     assert after.buttons[-2].id == f"res_card_{quote_id}"
-    opened = await chat.press(after.buttons[-2].id)
-    assert {reply.rule_id for reply in opened} & {"RS-001", "RS-003", "RS-008"}
+    [opened] = await chat.press(after.buttons[-2].id)
+    assert opened.rule_id in {"RS-001", "RS-003", "RS-008"}
+    assert "COT-2027-001" in opened.text
+    assert "COT-2027-002" not in opened.text
 
 
 async def test_the_closed_card_has_archivos_and_resultado(db_pool: Pool, tmp_path: Path) -> None:
