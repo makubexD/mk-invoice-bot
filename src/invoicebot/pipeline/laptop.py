@@ -20,7 +20,8 @@ from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, OperationalError
+from psycopg_pool import PoolTimeout
 
 from invoicebot.config.models import Mail
 from invoicebot.logging import error_where
@@ -62,6 +63,11 @@ RECEIPT_MAX_BYTES = MAX_RECEIPT_BYTES
 RULE_STALE = "BR-D12"
 
 
+#: A database that cannot be reached is no one job's fault: the sweep stops at once instead of waiting out
+#: the pool's timeout for every open job.
+_DATABASE_DOWN = (OperationalError, PoolTimeout)
+
+
 class ReceiptsFailed(RuntimeError):
     """A laptop sweep where applying a receipt or sending an overdue alert raised (BR-O08)."""
 
@@ -82,6 +88,8 @@ async def poll_receipts(pool: Pool, drive: Drive, root: str, key: bytes, laptop_
     for name in await drive.list_names(folder):
         try:
             await _apply_file(pool, drive, f"{folder}/{name}", name, key, laptop_flows)
+        except _DATABASE_DOWN:
+            raise
         except Exception as err:  # one bad receipt must not stop the sweep (R-7.14)
             logger.error("receipt %s failed: %s at %s", name, type(err).__name__, error_where(err))
             failed += 1
@@ -111,7 +119,8 @@ async def check_overdue(pool: Pool, drive: Drive, root: str, mail: Mail, laptop_
     in its own transaction, so a later sweep sends nothing and one job can get
     both. Nothing is re-sent. ``laptop_flows`` names the flows whose BR-D11
     offers [Por la laptop] (D109). One job whose alert raises is logged by class and place and
-    does not stop the alerts of the jobs after it; returns how many raised.
+    does not stop the alerts of the jobs after it; returns how many raised. A database that is down raises
+    at once.
     """
     async with pool.connection() as conn:
         jobs = await list_open_jobs(conn, mail.agent_stale_after, mail.confirm_timeout)
@@ -129,6 +138,8 @@ async def _guarded(job: OpenMailJob, alert: Awaitable[None]) -> int:
     """Run one job's alert; 1 when it raised, so one bad job holds no other (BR-D11)."""
     try:
         await alert
+    except _DATABASE_DOWN:
+        raise
     except Exception as err:  # the alerts of the other jobs must still go
         where = error_where(err)
         logger.error("laptop alert for job %s failed: %s at %s", job.job_id, type(err).__name__, where)

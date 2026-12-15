@@ -17,7 +17,7 @@ from uuid import uuid4
 
 import pytest
 from psycopg import AsyncConnection
-from psycopg_pool import AsyncConnectionPool
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import Mail
@@ -636,6 +636,29 @@ async def test_a_job_whose_alert_raises_does_not_hold_the_alerts_after_it(
     assert failed == 1
     assert outbox == [(MESSAGES["BR-D12"].format(serie=SERIE, numero=NUMERO, hours=5), "BR-D12", [])]
     assert "RuntimeError" in caplog.text
+
+
+async def test_a_database_outage_stops_the_overdue_alerts_at_the_first_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BR-D12: a pool that times out is not one job's fault; the sweep fails at once, not once per job."""
+    jobs = [uuid4().hex, uuid4().hex]
+    for job_id in jobs:
+        await _prepared_invoice(db_pool, f"laptop-{uuid4().hex}", job_id)
+        await _age_job(db_pool, job_id, 5)
+    drive = FakeDrive({_job_file(job_id): b"{}" for job_id in jobs})
+    tried: list[str] = []
+
+    async def down(pool: Any, job: Any) -> None:
+        tried.append(job.job_id)
+        raise PoolTimeout("couldn't get a connection")
+
+    monkeypatch.setattr(laptop, "_notify_stale", down)
+
+    with pytest.raises(PoolTimeout):
+        await check_overdue(db_pool, drive, ROOT, Mail(), LAPTOP_FLOWS)
+
+    assert len(tried) == 1
 
 
 async def test_a_sweep_fails_after_an_overdue_alert_raised_and_the_rest_ran(

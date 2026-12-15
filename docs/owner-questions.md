@@ -923,3 +923,17 @@ says so. Nothing is changed.
 
 - **Blocks:** a small brief in `deploy/` with a test of the stub; the new copy goes through `docs/copy-questions.md`.
 - **Source:** observability passes 7 and 10, left-over low item; brief 1215-1510.
+
+### 64. Laptop receipts: a skipped file warns on every sweep
+
+`pipeline/laptop.py` `_read` logs `receipt <name> skipped` at WARNING each sweep for a file that stays on the drive (too
+large, bad HMAC, unparsable), so one stuck file fills the log forever. Warning only the first time needs state that
+lives across sweeps: a set held by the task that runs the sweep and passed in, which is a change to the sweep's
+signature and its caller, for a log line. Nothing is changed.
+
+| Options                                                                                                 | Recommended and why                                      |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| A. Keep a set of warned names in the sweep's task / B. Leave it: the line is a signal the file is stuck | B: the file needs a human anyway, and the repeat says so |
+
+- **Blocks:** a small brief in `pipeline/` with a test that the second sweep logs at DEBUG.
+- **Source:** brief 1215-1603, item 2; left over from #526.
