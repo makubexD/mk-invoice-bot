@@ -19,7 +19,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import KernelServices
 from invoicebot.kernel.invites import Redeemed, Refused, redeem
 from invoicebot.kernel.menu import MenuSlot
-from invoicebot.kernel.people import DbSenders, hash_code
+from invoicebot.kernel.people import DbSenders, hash_code, telegram_link_text
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import Catalog
@@ -166,7 +166,7 @@ async def _invite_state(
 async def clean(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
     """Start each test with no people, invites, grants or audit rows and none of the new people's messages."""
     async with db_pool.connection() as conn:
-        for table in ("k_people", "k_grants", "k_audit", "k_invites", "k_code_failures"):
+        for table in ("k_people", "k_grants", "k_audit", "k_invites", "k_link_codes", "k_code_failures"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - table names are the constants above
         await conn.execute("ALTER SEQUENCE k_person_seq RESTART")
         await conn.execute('DELETE FROM outbox WHERE "to" ~ %s OR "to" = %s', (NEW_PEOPLE, CREATOR))
@@ -424,6 +424,46 @@ async def test_after_five_wrong_codes_even_the_right_one_is_ignored_for_a_day(
 
     assert blocked is None
     assert isinstance(later, Redeemed)
+
+
+async def _live_link(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """A live Telegram link code for ``CODE``, as the admin makes one for a person."""
+    link = store.LinkCode("p-link", CREATOR, "telegram")
+    async with db_pool.connection() as conn:
+        await store.create_link_code(
+            conn, hash_code(CODE_KEY, telegram_link_text(CODE)), link, NOW, NOW + timedelta(hours=24)
+        )
+
+
+async def test_a_known_sender_over_the_tries_limit_is_not_checked(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K28 a known sender's wrong codes count; past five even a live link code gets no answer."""
+    await _live_link(db_pool)
+    services = _services()
+    for wrong in range(5):
+        start = _start(CONFIG_USER, code="WRONGCDE", external_id=f"tg-known-{wrong}")
+        assert await _redeem(db_pool, start, services) is None
+
+    blocked = await _redeem(db_pool, _start(CONFIG_USER), services)
+
+    assert blocked is None
+
+
+async def test_a_known_sender_under_the_limit_still_gets_the_taken_answer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """E-D687 under the limit a live link code is refused with AD-755, and that hit is not counted."""
+    await _live_link(db_pool)
+    services = _services()
+    for wrong in range(4):
+        start = _start(CONFIG_USER, code="WRONGCDE", external_id=f"tg-known-{wrong}")
+        await _redeem(db_pool, start, services)
+
+    answer = await _redeem(db_pool, _start(CONFIG_USER), services)
+
+    assert answer == Refused(REGISTRY.texts["AD-755"])
+    assert await _redeem(db_pool, _start(CONFIG_USER, external_id="tg-known-again"), services) == answer
 
 
 async def test_a_code_whose_maker_lost_admin_admits_nobody(
