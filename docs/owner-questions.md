@@ -59,6 +59,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 52    | All modules     | Cap the replies to one person                      | Waiting                      |
 | 55    | Gastos          | Same invoice number twice for one vendor           | A: refuse, as Recibos does   |
 | 63    | Host            | The webhook watch alerts only on the desktop       | A: also a Telegram message   |
+| 65    | Catálogo        | Renaming a product to another product's name       | A: refuse, name the other    |
 | **C** |                 | **Later or on hold**                               |                              |
 | 17    | Impuestos       | Tax trail, five points                             | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public         |
@@ -937,3 +938,17 @@ signature and its caller, for a log line. Nothing is changed.
 
 - **Blocks:** a small brief in `pipeline/` with a test that the second sweep logs at DEBUG.
 - **Source:** brief 1215-1603, item 2; left over from #526.
+
+### 65. Catálogo: renaming a product to another product's name
+
+On a product card, "Cambiar nombre" accepts any name of 2 to 80 characters. If another product already has that name
+(same merge key), both products then hold an alias with one key, so two products answer to the same text; the matcher
+picks the lower id and the other is a twin until someone merges them. Merging is the existing way to join two products
+(R-C16), so refusing here is a choice, and the refusal needs a text. Nothing is changed.
+
+| Options                                                                               | Recommended and why                                                      |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| A. Refuse and say which product has the name, offering "Unir" / B. Allow it, as today | A: a rename that silently makes two products one name is hardly intended |
+
+- **Blocks:** a small brief in `catalog/screens_products.py` with the refusal text through `docs/copy-questions.md`.
+- **Source:** brief 1215-1622, point (b); left over from #520.
