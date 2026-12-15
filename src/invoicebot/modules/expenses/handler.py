@@ -23,9 +23,9 @@ from invoicebot.modules.expenses import (
 )
 from invoicebot.modules.expenses.records import Expense
 from invoicebot.modules.expenses.screens import TABLE, Seams, button, screen, step
-from invoicebot.modules.expenses.screens_card import show_card
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_attach import typed_currency
+from invoicebot.modules.expenses.screens_card import show_card
 from invoicebot.modules.expenses.texts_es import PIECES
 
 COMMAND = "gastos"
