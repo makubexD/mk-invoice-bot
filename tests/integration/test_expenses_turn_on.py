@@ -174,7 +174,7 @@ async def test_the_turn_on_day_with_a_book_that_stopped_weeks_before(db_pool: Po
 async def test_a_full_account_list_with_bank_off_adds_no_bank_line(db_pool: Pool, tmp_path: Path) -> None:
     """R-G34, E-D190: nobody can file a statement while ``bank`` is off, so none is reported missing."""
     setup = _setup(db_pool, tmp_path)
-    chat = setup.chat({"statements_folder_id": "eecc", "accounts": [_FULL_ACCOUNT]})
+    chat = setup.chat({"statements_folder_id": "eecc-statements-folder", "accounts": [_FULL_ACCOUNT]})
 
     [report] = [m for m in await setup.task(chat, "daily") if m.rule_id == "GA-023"]
 

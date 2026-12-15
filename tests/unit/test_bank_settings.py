@@ -38,7 +38,7 @@ BB: dict[str, Any] = {
 
 
 def _erp(*accounts: dict[str, Any], **extra: Any) -> ErpConfig:
-    section = {"statements_folder_id": "folder-1", "accounts": list(accounts), **extra}
+    section = {"statements_folder_id": "statements-folder-1", "accounts": list(accounts), **extra}
     return ErpConfig(modules={"bank": section})
 
 
@@ -139,3 +139,22 @@ def test_sheet_codes_that_differ_only_in_case_are_the_same_code() -> None:
     twin = {**BA, "code": "BA-2", "last4": "9999", "sheet_code": "ba"}
     with pytest.raises(ValueError, match="share sheet code BA PEN"):
         BankSettings.from_erp(_erp(BA, twin))
+
+
+@pytest.mark.parametrize(
+    "folder_id", ["", "short", "https://drive.google.com/drive/folders/abc", "<id>", "a b c d e f g h i j"]
+)
+def test_a_malformed_statements_folder_is_refused_at_load(folder_id: str) -> None:
+    """R-G30: the Drive folder id must look like one, so a pasted link or placeholder fails at load."""
+    erp = ErpConfig(modules={"bank": {"statements_folder_id": folder_id, "accounts": [BA]}})
+
+    with pytest.raises(ValueError, match="statements_folder_id"):
+        BankSettings.from_erp(erp)
+
+
+@pytest.mark.parametrize("folder_id", ["root", "1AbC_dEf-GhIjKlMnOp"])
+def test_a_valid_statements_folder_loads(folder_id: str) -> None:
+    """R-G30: "root" and a Drive-shaped id are accepted."""
+    erp = ErpConfig(modules={"bank": {"statements_folder_id": folder_id, "accounts": [BA]}})
+
+    assert BankSettings.from_erp(erp).statements_folder_id == folder_id
