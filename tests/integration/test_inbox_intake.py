@@ -88,3 +88,25 @@ async def test_the_module_needs_the_company_mailbox() -> None:
         module.build(ErpConfig(enabled=("inbox",)), Roles("o", frozenset()), None)
 
     assert off.value.problem.names == ("mail",)
+
+
+def _mail(*names: str) -> ReadMail:
+    return ReadMail(
+        "m2", "t2", frozenset({"INBOX"}), datetime.now(UTC), sender="a@b.example", attachment_names=names
+    )
+
+
+async def test_an_attachment_named_like_a_link_is_still_listed() -> None:
+    """R-I5, R-I10: the name keeps its text with look-alike dots, so the mail can still be linked."""
+    kept = entry_of(_mail("www.proveedor.com_F001-12.pdf"))
+
+    assert kept.files != ""
+    assert "www" in kept.files
+
+
+async def test_the_pdf_is_kept_even_among_many_attachments() -> None:
+    """R-I12: with six or more files the PDF is among the five shown, so the invoice question is asked."""
+    kept = entry_of(_mail("a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg", "F001-1.pdf"))
+
+    assert "pdf" in kept.files
+    assert len(kept.files.split(", ")) == 5

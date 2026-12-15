@@ -111,3 +111,9 @@ def test_typed_amount(text: str, expected: tuple[Decimal, str | None] | None) ->
 def test_typed_date(text: str, expected: date | None) -> None:
     """R-G4: a typed day is never in the future."""
     assert typed_date(text, date(2026, 11, 20)) == expected
+
+
+def test_a_typographic_dash_in_the_series_number_is_read() -> None:
+    """R-G13: a phone keyboard's en dash or em dash still reads as ``F001-123``."""
+    assert doc_from_text("F001–123") == ("factura", "F001-123")
+    assert doc_from_text("B002—7") == ("boleta", "B002-7")

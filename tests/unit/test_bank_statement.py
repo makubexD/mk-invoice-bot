@@ -240,3 +240,24 @@ def test_match_takes_no_currency_from_a_movement_far_down() -> None:
     movements = "\n".join(["mov"] * 20)
 
     assert isinstance(match(f"{text}\n{movements}\nCompra de moneda USD", ACCOUNTS), Matched)
+
+
+@pytest.mark.parametrize(
+    ("figure", "expected"),
+    [
+        ("5,000.00", Decimal("5000.00")),
+        ("1.234,50", None),
+        ("12.345,67", None),
+        ("1234,50", None),
+        ("-250.00", Decimal("-250.00")),
+        ("(250.00)", Decimal("-250.00")),
+        ("250.00-", Decimal("-250.00")),
+        ("250.00.", Decimal("250.00")),
+    ],
+)
+def test_a_closing_balance_is_read_whole_or_left_unread(figure: str, expected: Decimal | None) -> None:
+    """R-G33: another number format is never filed as a smaller amount; a negative stays negative."""
+    lines = range_lines("1234", "SOLES", *NOV, closing=None)
+    result = match(_text([*lines, f"Saldo final {figure}"]), ACCOUNTS)
+    assert isinstance(result, Matched)
+    assert result.closing == expected
