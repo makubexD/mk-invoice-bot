@@ -16,7 +16,7 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import api as purchases_api
 from invoicebot.modules.sales import drafts, records
 from invoicebot.modules.sales.audit import By
-from invoicebot.modules.sales.screens import SCREENS, Seams, button, buy_buttons, screen, step
+from invoicebot.modules.sales.screens import Seams, button, buy_buttons, screen, step
 from invoicebot.modules.sales.screens_new import LINES
 
 #: The focus steps while a product is being created.
@@ -28,9 +28,7 @@ _PAGE = 9
 @screen("buy")
 async def _buy(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """Hand the draft's lines to Compras; a press on what is no longer a draft shows its card."""
-    quote = await drafts.draft(ctx, int(arg)) if arg.isdecimal() else None
-    if quote is None:
-        await SCREENS["open"](ctx, seams, msg, arg)
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     if ctx.module_on("purchases"):
         wanted = [(line.product_id, line.quantity) for line in await drafts.lines_of(ctx, quote)]

@@ -77,14 +77,18 @@ async def _left_draft(ctx: ModuleContext, quote_id: int) -> bool:
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
     if not rights.allowed(visible, quote.created_by) or await records.editable(ctx.conn, quote_id):
         return False
-    sale = await records.sale(ctx.conn, quote_id)
-    return sale is None or not sale.versions_closed or quote.state != "accepted"
+    return not await _versions_closed(ctx, quote)
+
+
+async def _versions_closed(ctx: ModuleContext, quote: records.Quote) -> bool:
+    """Whether the packing list closed this accepted quotation's versions (R-E20)."""
+    sale = await records.sale(ctx.conn, quote.id)
+    return sale is not None and sale.versions_closed and quote.state == "accepted"
 
 
 async def refused_closed(ctx: ModuleContext, quote: records.Quote) -> bool:
     """VE-178 when the packing list closed the quotation's versions; False otherwise (R-E20)."""
-    sale = await records.sale(ctx.conn, quote.id)
-    if sale is None or not sale.versions_closed or quote.state != "accepted":
+    if not await _versions_closed(ctx, quote):
         return False
     await ctx.close_focus()
     await ctx.reply("VE-178", record=quote.number)

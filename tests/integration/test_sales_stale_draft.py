@@ -22,7 +22,8 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 
 @pytest.mark.parametrize(
-    "button", ["terms", "validity", "qty", "edit", "send", "readdr", "pdf", "keep", "card"]
+    "button",
+    ["terms", "validity", "qty", "edit", "send", "readdr", "pdf", "keep", "card", "resume", "lang", "buy"],
 )
 async def test_a_draft_button_on_a_sent_quotation_shows_its_card(
     db_pool: Pool, tmp_path: Path, button: str
@@ -67,3 +68,19 @@ async def test_a_payment_button_does_not_take_another_flows_focus(db_pool: Pool,
     assert "VE-030" not in [r.rule_id for r in replies]
 
     assert await rows(db_pool, "SELECT step FROM k_focus") == [("home",)]
+
+
+async def test_a_draft_button_with_mail_on_its_way_answers_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q33: while the mail is on its way only VE-015 answers, not the card as well."""
+    quote = await add_quote(db_pool, "COT-2027-025", state="draft")
+    await rows(
+        db_pool,
+        "UPDATE sales_versions SET send_started_at = now() WHERE quote_id = %s RETURNING id",
+        (quote,),
+    )
+    chat = pay_chat(db_pool, tmp_path, CHANNELS[0])
+    await chat.send("/ventas")
+
+    replies = await chat.press(f"ven_terms_{quote}")
+
+    assert [r.rule_id for r in replies] == ["VE-015"]

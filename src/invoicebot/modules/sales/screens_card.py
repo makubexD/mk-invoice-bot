@@ -199,9 +199,9 @@ async def _choices(ctx: ModuleContext, quote: records.Quote, version: records.Ve
 
 
 @screen("resume")
-async def _resume(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _resume(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """A draft left with a line still without its product goes on from that question."""
-    if not arg.isdecimal() or (quote := await drafts.draft(ctx, int(arg))) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     await ctx.set_focus(LINES, {"quote": quote.id})
     await screens_lines.ask_next(ctx, seams, quote)
