@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.report_format import shown_date
-from invoicebot.kernel.storage import Cell
+from invoicebot.kernel.storage import Cell, SignInNeeded, StorageRefused
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import documents, drive, images, packing_data, packing_pdf, records
 from invoicebot.modules.exports.audit import By
@@ -50,6 +50,20 @@ def description(text: str) -> str:
     return " ".join(text.split())[:_DESCRIPTION_CHARS]
 
 
+async def is_gone(seams: Seams, sheet_id: str) -> bool:
+    """Whether the Sheet is out of Drive: in the bin, deleted for good or no longer ours to open.
+
+    Raises:
+        StorageUnavailable: Drive cannot answer now, or the account has to sign in again.
+    """
+    try:
+        return await seams.folders.look(sheet_id) is None
+    except SignInNeeded:
+        raise
+    except StorageRefused:
+        return True
+
+
 async def make(
     ctx: ModuleContext,
     seams: Seams,
@@ -74,8 +88,8 @@ async def make(
     )
     held = await documents.get(ctx.conn, operation.id)
     sheet_id = held.packing_sheet_id
-    if sheet_id is not None and await seams.folders.look(sheet_id) is None:
-        sheet_id = None  # binned: another one is made
+    if sheet_id is not None and await is_gone(seams, sheet_id):
+        sheet_id = None  # binned or deleted: another one is made
     if sheet_id is None:
         if lines is None:
             raise packing_data.PackingListError("A", _STEM)
