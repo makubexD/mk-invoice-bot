@@ -61,6 +61,9 @@ def _words(label: str) -> str:
 _BY_LABEL = {_words(label): name for name, labels in _FIELDS.items() for label in labels}
 
 
+_BLANK_MARKS = " \t-–—"  # what line() shows for a missing fact, pasted back
+
+
 def label(name: str) -> str:
     """The label a fact is shown with."""
     return _FIELDS[name][0]
@@ -129,7 +132,9 @@ _READERS: Mapping[str, Callable[[str], Value]] = {
 
 
 def read(name: str, value: str) -> Value:
-    """``value`` as the fact ``name`` is kept, or None when it fails that fact's check."""
+    """``value`` as the fact ``name`` is kept, or None when it fails that fact's check or is only dashes."""
+    if not value.strip(_BLANK_MARKS):
+        return None
     return _READERS.get(name, _plain)(value)
 
 

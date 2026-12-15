@@ -90,3 +90,11 @@ def test_a_repeated_label_keeps_the_last() -> None:
 def test_only_the_first_lines_are_read() -> None:
     """R-E13: the block is capped."""
     assert unit.parse("x\n" * 60 + "Placa: AAA-111") == {}
+
+
+def test_the_dash_the_block_shows_for_a_missing_fact_is_not_read_back_as_a_value() -> None:
+    """R-E13: pasting the bot's own block back leaves the blank facts blank, not "—"."""
+    shown = "\n".join(unit.line(name, None) for name in unit.names())
+
+    assert all(value is None for value in unit.parse(shown).values())
+    assert unit.read_seals("— —") == {}
