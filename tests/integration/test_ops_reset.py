@@ -295,6 +295,39 @@ async def test_background_start_wipes_the_rows_and_queues_done(asker_pool: Pool,
     assert await _replies(asker_pool) == [RESET_DONE.format(count=2)]
 
 
+async def test_background_logs_its_start_and_its_counts(
+    asker_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D229: a reset logs that it started and, when it ends, how much it removed, with no names."""
+    await _seed(asker_pool)
+    background = _background(asker_pool, tmp_path, _FakeDrive())
+    with caplog.at_level(logging.INFO, logger="invoicebot.ops.reset"):
+        background.start(ASKER)
+        await background.wait()
+    started = [r for r in caplog.records if r.getMessage() == "reset started"]
+    [ended] = [r for r in caplog.records if r.getMessage() == "reset ended"]
+    assert len(started) == 1
+    assert (ended.__dict__["invoices"], ended.__dict__["drive_folders"], ended.__dict__["drive_failed"]) == (
+        2,
+        2,
+        0,
+    )
+    assert ended.__dict__["profile_id"] == ASKER.profile_id
+
+
+async def test_background_with_a_leased_job_logs_that_it_was_refused(
+    asker_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D229: a reset that finds another running says so in the log and never logs an end."""
+    await _seed(asker_pool, leased=True)
+    background = _background(asker_pool, tmp_path, _FakeDrive())
+    with caplog.at_level(logging.INFO, logger="invoicebot.ops.reset"):
+        background.start(ASKER)
+        await background.wait()
+    messages = [r.getMessage() for r in caplog.records if r.name == "invoicebot.ops.reset"]
+    assert messages == ["reset started", "reset refused: another one runs"]
+
+
 async def test_background_with_a_leased_job_queues_busy(asker_pool: Pool, tmp_path: Path) -> None:
     """D229: a leased job makes the background reset queue RESET_BUSY and remove nothing."""
     await _seed(asker_pool, leased=True)

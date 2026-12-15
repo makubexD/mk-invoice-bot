@@ -234,6 +234,14 @@ plain words. Task failure lines hold only the error class and place (`where`). A
   fixes (a deleted staged file, a refused folder or mail) alerts again every `realert_hours` until someone fixes it.
 - **The padrón** refresh logs its own download and import failures (`padron refresh failed`) as a warning; only a file over 9 days old alerts (BR-O10).
 
+- **A backup that failed** logs `backup stage failed` (the stage, the error class and where) or, when `pg_dump`
+  itself failed, `backup dump failed` with its exit code and a `cause` of `auth`, `unreachable`, `missing`, `version`,
+  `permission` or `other`. Never what `pg_dump` printed, which can name the host or database.
+- **`/reiniciar`** logs `reset started` and then `reset ended` (invoices removed, Drive folders deleted and failed, host
+  entries removed) or `reset refused: another one runs`, each with the asking profile. A failure is `reset failed`.
+- **Housekeeping** that could not remove folders or samples logs `folders not removed` with how many, the error class
+  of the first one (`error_type`) and where it came from (`where`), never a path.
+
 The park and laptop sweeps are periodic tasks too (`periodic task park`, `periodic task laptop`), first run one
 interval after a start.
 

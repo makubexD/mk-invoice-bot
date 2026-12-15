@@ -122,6 +122,26 @@ def _log_stage(stage: BackupReason, err: Exception) -> None:
     logger.warning("backup stage failed", extra=extra)
 
 
+#: What ``pg_dump`` prints when it fails, mapped to the short word the log carries; the text itself
+#: can hold the host, user or database name, so it is never logged.
+_DUMP_CAUSES = (
+    ("password authentication failed", "auth"),
+    ("no pg_hba.conf entry", "auth"),
+    ("connection refused", "unreachable"),
+    ("could not translate host name", "unreachable"),
+    ("timeout expired", "unreachable"),
+    ("does not exist", "missing"),
+    ("server version mismatch", "version"),
+    ("permission denied", "permission"),
+)
+
+
+def _dump_cause(error_output: bytes) -> str:
+    """Return the short word for why ``pg_dump`` failed, or ``other`` (never its text)."""
+    text = error_output.decode("utf-8", errors="replace").lower()
+    return next((cause for needle, cause in _DUMP_CAUSES if needle in text), "other")
+
+
 async def _dump(job: BackupJob) -> bytes:
     """Run ``pg_dump``, returning the archive bytes or raising :class:`BackupError` (D119)."""
     argv = [*job.cmd, *DUMP_OPTIONS]
@@ -140,7 +160,7 @@ async def _dump(job: BackupJob) -> bytes:
             try:
                 data = await _read_dump(process, process.stdout, job.max_bytes)
                 returncode = await process.wait()
-                await stderr
+                error_output = await stderr
             finally:
                 stderr.cancel()
                 await asyncio.gather(stderr, return_exceptions=True)
@@ -154,7 +174,9 @@ async def _dump(job: BackupJob) -> bytes:
             await process.wait()
         raise BackupError("dump") from None
     if returncode != 0:
-        logger.warning("backup dump failed", extra={"exit_code": returncode})
+        logger.warning(
+            "backup dump failed", extra={"exit_code": returncode, "cause": _dump_cause(error_output)}
+        )
         raise BackupError("dump")
     return data
 

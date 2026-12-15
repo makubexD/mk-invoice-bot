@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -563,7 +564,11 @@ async def test_housekeep_counts_an_entry_it_cannot_remove(
         await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert sorted(entry.name for entry in folder.iterdir()) == ["locked", PAID_DIRECTORY]
-        assert [r.__dict__["dirs"] for r in caplog.records if r.message == "folders not removed"] == [1]
+        [record] = [r for r in caplog.records if r.message == "folders not removed"]
+        assert record.__dict__["dirs"] == 1
+        assert record.__dict__["error_type"] == "PermissionError"
+        assert re.search(r"\w+\.py:\d+", record.__dict__["where"])
+        assert "locked" not in caplog.text
     finally:
         locked.chmod(0o700)
         await _delete_invoices(db_pool, [invoice_id])
@@ -603,4 +608,7 @@ async def test_housekeep_samples_survive_a_file_that_cannot_be_removed(
     await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
     assert sorted(path.name for path in folder.iterdir()) == ["stuck"]
-    assert [r.__dict__["dirs"] for r in caplog.records if r.message == "folders not removed"] == [1]
+    [record] = [r for r in caplog.records if r.message == "folders not removed"]
+    assert record.__dict__["dirs"] == 1
+    assert record.__dict__["error_type"] in {"PermissionError", "IsADirectoryError", "OSError"}
+    assert re.search(r"\w+\.py:\d+", record.__dict__["where"])

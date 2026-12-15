@@ -241,14 +241,27 @@ class BackgroundReset:
 
     async def _run(self, addressee: Addressee) -> None:
         """Apply the reset and answer ``addressee`` with how it ended."""
+        who = {"profile_id": addressee.profile_id}
+        logger.info("reset started", extra=who)
         try:
             applied = await _apply(self._pool, self._data_dir, self._drive)
         except ResetBusy:
+            logger.info("reset refused: another one runs", extra=who)
             text = RESET_BUSY
         except Exception as err:  # top-level task boundary: log it and answer instead of dying silently
-            logger.error("reset failed: %s at %s", type(err).__name__, error_where(err))
+            logger.error("reset failed: %s at %s", type(err).__name__, error_where(err), extra=who)
             text = RESET_UNAVAILABLE
         else:
+            logger.info(
+                "reset ended",
+                extra=who
+                | {
+                    "invoices": applied.invoices,
+                    "drive_folders": len(applied.folders),
+                    "drive_failed": len(applied.failed),
+                    "host_entries": sum(count for _, count in applied.emptied),
+                },
+            )
             text = (
                 _partial_text(applied.failed) if applied.failed else RESET_DONE.format(count=applied.invoices)
             )
