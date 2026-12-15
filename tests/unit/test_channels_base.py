@@ -19,6 +19,7 @@ from invoicebot.channels.base import (
     Link,
     OutboundMessage,
     clean_file_name,
+    clean_name,
     split_lines,
 )
 from invoicebot.channels.profiles import ProfileIndex, sender_role
@@ -267,3 +268,16 @@ def test_a_stored_attachment_without_a_name_loads_and_stores_as_before() -> None
     assert Attachment.model_validate(stored).model_dump(mode="json") == stored
     named = stored | {"name": "a.pdf"}
     assert Attachment.model_validate(named).model_dump(mode="json") == named
+
+
+@pytest.mark.parametrize(
+    ("raw", "kept"),
+    [
+        ("Soporte bcp-verifica.xyz/a", "Soporte bcp-verifica xyz a"),
+        ("https://bcp.pe @soporte", "https:// bcp pe soporte"),
+        ("José A. Pérez", "José A. Pérez"),
+    ],
+)
+def test_a_chosen_name_cannot_carry_a_link(raw: str, kept: str) -> None:
+    """R-K31, E-D225: a stranger's name reaches the owner with no domain or @username to tap."""
+    assert clean_name(raw) == kept

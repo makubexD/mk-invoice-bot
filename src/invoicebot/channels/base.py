@@ -277,6 +277,10 @@ class MediaSource(Protocol):
 JOIN_NAME_MAX_CHARS = 40
 
 
+#: An ``@``, or a dot, slash or colon inside a word: what a name needs to read as a link.
+_LINK_MARKS = re.compile(r"@|(?<=\w)[./:\u3002\uff0e\uff61](?=\w)")
+
+
 @dataclass(frozen=True)
 class JoinAsk:
     """An unknown sender who wrote to the bot: who they are, never what they wrote (R-K31).
@@ -299,5 +303,9 @@ def split_lines(raw: str) -> tuple[str, ...]:
 
 
 def clean_name(raw: str) -> str:
-    """One safe line of a sender's chosen name, cut to what is kept (E-D225)."""
-    return " ".join(replace_unsafe_chars(raw).split())[:JOIN_NAME_MAX_CHARS]
+    """One safe line of a sender's chosen name, cut to what is kept (E-D225).
+
+    A chat app turns a domain or an ``@username`` into a link, so those are broken up.
+    """
+    plain = _LINK_MARKS.sub(" ", replace_unsafe_chars(raw))
+    return " ".join(plain.split())[:JOIN_NAME_MAX_CHARS]
