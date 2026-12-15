@@ -123,7 +123,7 @@ mvp2b §5; A1 builds it first. `AD-036` to `AD-038` and `AD-103` were first draf
 | AD-055 | No conozco {unknown}. Este mensaje no lleva partes entre llaves. Escríbelo otra vez.  |
 | AD-056 | Falta {missing}. Escríbelo otra vez con {placeholders}.                               |
 | AD-057 | Revisa las llaves: cada parte va escrita como en el original. Escríbelo otra vez.     |
-| AD-058 | Máximo {max} letras y el tuyo tiene {length}. Escríbelo otra vez.                     |
+| AD-058 | Máximo {max} caracteres y el tuyo tiene {length}. Escríbelo otra vez.                     |
 | AD-059 | Este texto va en un botón: una sola línea. Escríbelo otra vez.                        |
 | AD-061 | No repitas {repeated}: va como en el original. Escríbelo otra vez.                    |
 | AD-062 | Ya hay otro botón que dice «{text}». Cambia ese primero o usa otras palabras.         |
@@ -186,7 +186,7 @@ Texts of A4, the value kinds (R-A19, R-A21):
 | Id     | Text                                                                                                         |
 | ------ | ------------------------------------------------------------------------------------------------------------ |
 | AD-080 | Escribe el porcentaje. Ejemplo: 10 o 12.5.                                                                   |
-| AD-081 | Escribe el texto en una sola línea, de hasta {max} letras.                                                   |
+| AD-081 | Escribe el texto en una sola línea, de hasta {max} caracteres.                                                   |
 | AD-082 | Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00.                                                           |
 | AD-083 | Toca una opción o escribe su nombre.                                                                         |
 | AD-084 | Listo: cambié {setting}. Si hoy ya se cumplió, vale desde mañana.                                            |
@@ -251,7 +251,7 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-601 | Listo: cambié {setting}. Si la revisión de este mes ya se hizo, vale desde el mes que viene.                                                                                                                                    |
 | AD-602 | Listo: {setting} vuelve al original. Si la revisión de este mes ya se hizo, vale desde el mes que viene.                                                                                                                        |
 | AD-603 | Escribe el código del anexo: 4 números, como en la Ficha RUC.                                                                                                                                                                   |
-| AD-604 | Escribe la dirección del anexo, en una sola línea de hasta {max} letras.                                                                                                                                                        |
+| AD-604 | Escribe la dirección del anexo, en una sola línea de hasta {max} caracteres.                                                                                                                                                        |
 | AD-605 | Nombre: {name}\nCódigo del libro: {sheet_code}\nCuenta {state}                                                                                                                                                                  |
 | AD-606 | Envía la imagen en PNG o JPG, de hasta 3 MB y 4000 píxeles por lado. Si tiene fondo transparente, envíala como archivo.                                                                                                         |
 | AD-607 | Esa no sirve. Envía una imagen PNG o JPG de hasta 3 MB y 4000 píxeles por lado.                                                                                                                                                 |

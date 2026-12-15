@@ -72,7 +72,7 @@ K-018 and K-019 are the kernel's. The `RC-` texts are the module's and are edite
 | RC-028 | Comprobantes por aprobar y por reembolsar:                                                                                   |
 | RC-029 | Por reembolsar: {n}                                                                                                          |
 | RC-030 | Comprobantes por aprobar: {n}                                                                                                |
-| RC-031 | No se pudo guardar en la carpeta. Inténtalo en un momento.                                                                   |
+| RC-031 | No pude guardarlo en la carpeta. Inténtalo en un momento.                                                                   |
 | RC-032 | {persona}: {documento} de {proveedor}, {total}. Para: {motivo}\nPaga desde el gasto, con el comprobante de la transferencia. |
 | RC-033 | Falta tu respuesta                                                                                                           |
 | RC-034 | En revisión                                                                                                                  |

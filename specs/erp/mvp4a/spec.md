@@ -247,7 +247,7 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-044 | ¿Registro también la factura {doc} en Mi empresa?                                                                                                                                  |
 | GA-045 | Listo: no la registro.                                                                                                                                                             |
 | GA-046 | No pude leer el PDF en Drive. Toca "Registrar" de nuevo en un momento.                                                                                                             |
-| GA-047 | No puedo registrarla con este archivo. Envíame tú el PDF o una foto.                                                                                                               |
+| GA-047 | No puedo registrarla con este archivo. Envíame el PDF o una foto.                                                                                                               |
 | GA-048 | Ese RUC no es válido ({reason}). Envíamelo de nuevo.                                                                                                                               |
 | GA-049 | SUNAT no tiene el RUC {ruc}. Revísalo y envíamelo de nuevo.                                                                                                                        |
 | GA-050 | ¿Qué documento de {number} falta?                                                                                                                                                  |
