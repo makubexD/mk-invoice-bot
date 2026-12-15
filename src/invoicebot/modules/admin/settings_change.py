@@ -485,6 +485,9 @@ async def _run(ctx: ModuleContext, key: str) -> None:
     if not isinstance(setting.kind, ActionKind):  # an old button of a row that is not one now
         await screens.card(ctx, key)
         return
+    if await screens.owner_only_refused(ctx, setting):
+        return
+    await ctx.set_focus(screens.VIEW_STEP, {})
     done = await setting.kind.run(ctx.conn, ctx.person, ctx.texts)
     for changed, detail in done.changed.items():
         await history.record(ctx, "setting_changed", changed, dict(detail))
@@ -527,7 +530,10 @@ async def press(ctx: ModuleContext, button: str, msg: InboundMessage) -> None:
         return
     if (action := _ACTIONS.get(verb)) is not None and (found := screens.found(ctx, subject)) is not None:
         # A read-only row has nothing to change: an old button only shows it again (E-D610).
-        await (screens.card if isinstance(found[1].kind, StatusKind) else action)(ctx, subject)
+        read_only = isinstance(found[1].kind, StatusKind) or (
+            isinstance(found[1].kind, ActionKind) and verb != "run"
+        )
+        await (screens.card if read_only else action)(ctx, subject)
         return
     if (
         await pairs.press(ctx, verb, subject)

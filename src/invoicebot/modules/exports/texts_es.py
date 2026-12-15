@@ -4,6 +4,7 @@ from invoicebot.kernel.text_check import (
     EMAIL_BODY,
     LABEL,
     MENU_DESCRIPTION,
+    ROW_DESCRIPTION,
     SIGNATURE,
     SUMMARY_LINE,
     VALUE_WORD,
@@ -354,15 +355,13 @@ EXPORTS = Catalog(
         "EM-591": "Imágenes de marca",
         "EM-592": "Imágenes de marca:\n{lines}\nLos PDF nuevos usan lo cargado.",
         "EM-593": "✓ {name}: cargada.",
-        "EM-594": "– {name}: no encontré {file}; queda la imagen que había.",
-        "EM-595": "✗ {name}: {file} no sirve, {why}. Queda la imagen que había.",
+        "EM-594": "– {name}: no encontré {file}; queda la imagen actual.",
+        "EM-595": "✗ {name}: {file} no sirve, {why}. Queda la imagen actual.",
         "EM-596": "pesa más de 3 MB",
         "EM-597": "tiene un lado de más de 4000 píxeles",
         "EM-598": "no es una imagen PNG o JPG",
-        "EM-599": (
-            "Cargar imágenes de marca: lee logo.png, header.png y signature.png "
-            "de la carpeta «brand» del servidor."
-        ),
+        "EM-600": "Ahora hay otras imágenes en proceso. Vuelve a pulsar en un momento.",
+        "EM-599": "Lee logo.png, header.png y signature.png de la carpeta «brand»",
     },
     kinds={
         **dict.fromkeys(
@@ -531,7 +530,9 @@ EXPORTS = Catalog(
             ),
             VALUE_WORD,
         ),
-        **dict.fromkeys(("EM-547",), VALUE_WORD),
+        **dict.fromkeys(("EM-547", "EM-596", "EM-597", "EM-598"), VALUE_WORD),
+        **dict.fromkeys(("EM-593", "EM-594", "EM-595"), SUMMARY_LINE),
+        "EM-599": ROW_DESCRIPTION,
         **dict.fromkeys(
             (
                 "EM-570",

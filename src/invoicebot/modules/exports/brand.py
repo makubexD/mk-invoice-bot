@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel.files import MediaUnavailable, SlowSlots
 from invoicebot.kernel.live_settings import IMAGE_MAX_BYTES, ActionDone
 from invoicebot.modules.exports import images
 from invoicebot.modules.exports.packing_pdf import Images
@@ -36,43 +38,60 @@ def file_name(slot: str) -> str:
 
 @dataclass(frozen=True)
 class _Loaded:
-    """One slot's file: its pictures bytes, or why not; both None when there is no file."""
+    """One slot's file: its picture's bytes, or why not; both None when there is no file."""
 
     png: bytes | None = None
     refusal: str | None = None
 
 
 def _read(folder: Path, slot: str) -> _Loaded:
-    """Blocking: the picture of ``slot`` in ``folder``; a name that is not a regular file is no picture."""
-    path = folder / file_name(slot)
+    """Blocking: the picture of ``slot`` in ``folder``; a name that is not a regular file is no picture.
+
+    The file is opened once, without following a link or waiting on a pipe, and at most one byte past
+    the limit is read from that handle, so what is checked is what is read.
+    """
     try:
-        found = path.lstat()
+        fd = os.open(folder / file_name(slot), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return _Loaded()
-    except OSError:
+    except OSError:  # a link, a permission, a name that cannot be opened
         return _Loaded(refusal=images.NOT_A_PICTURE)
-    if not stat.S_ISREG(found.st_mode):
-        return _Loaded(refusal=images.NOT_A_PICTURE)
-    if found.st_size > IMAGE_MAX_BYTES:  # its size is checked before one byte is read
-        return _Loaded(refusal=images.TOO_BIG)
     try:
-        data = path.read_bytes()
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return _Loaded(refusal=images.NOT_A_PICTURE)
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            data = handle.read(IMAGE_MAX_BYTES + 1)
     except OSError:
         return _Loaded(refusal=images.NOT_A_PICTURE)
+    finally:
+        os.close(fd)
     checked = images.check_png(data)
     return _Loaded(refusal=checked) if isinstance(checked, str) else _Loaded(png=checked)
 
 
-async def load(folder: Path, conn: AsyncConnection[Any], person: str, texts: Mapping[str, str]) -> ActionDone:
+async def _read_all(folder: Path, slots: SlowSlots) -> dict[str, _Loaded] | None:
+    """The three files, read and checked one at a time in a slow slot; None when every slot is taken."""
+    try:
+        async with slots.hold():
+            return {slot: await asyncio.to_thread(_read, folder, slot) for slot in Images.SLOTS}
+    except MediaUnavailable:
+        return None
+
+
+async def load(
+    folder: Path, slots: SlowSlots, conn: AsyncConnection[Any], person: str, texts: Mapping[str, str]
+) -> ActionDone:
     """Keep every valid picture of ``folder`` and say which were loaded, missing or refused.
 
     A slot with no file keeps what it has, the placeholder included. A refused file changes nothing.
     """
+    if (found := await _read_all(folder, slots)) is None:
+        return ActionDone("EM-600", {}, {})
     lines: list[str] = []
     changed: dict[str, Mapping[str, Any]] = {}
     for slot in Images.SLOTS:
         name = texts[_SLOT_NAMES[slot]]
-        loaded = await asyncio.to_thread(_read, folder, slot)
+        loaded = found[slot]
         if loaded.png is not None:
             before = await images.stored(slot, conn)
             await images.save(slot, conn, loaded.png, person)

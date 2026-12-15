@@ -506,7 +506,7 @@ Added with the layout settings (R-E49): EM-570 to EM-575, the names of the six c
 | AD-833 | Cargar ahora                                                  |
 | AD-834 | se hace al pulsar                                             |
 
-Added with the brand files (R-E50): EM-591 "Imágenes de marca" (the row), EM-592 the report, EM-593 to EM-595 its line for a picture loaded, missing and refused, EM-596 to EM-598 the reasons a picture is refused, EM-599 what the row reads.
+Added with the brand files (R-E50): EM-591 "Imágenes de marca" (the row), EM-592 the report, EM-593 to EM-595 its line for a picture loaded, missing and refused, EM-596 to EM-598 the reasons a picture is refused, EM-599 what the row reads, EM-600 the answer when every slow slot is taken.
 
 ## 6. Decisions
 

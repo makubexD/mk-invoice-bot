@@ -57,7 +57,7 @@ async def test_each_picture_is_loaded_missing_or_refused_and_said(db_pool: Pool,
     assert told.rule_id == "EM-592"
     assert "✓ Logo del packing: cargada." in told.text
     assert "✗ Cabecera del packing: header.png no sirve, tiene un lado de más de 4000 píxeles" in told.text
-    assert "– Firma del packing: no encontré signature.png; queda la imagen que había." in told.text
+    assert "– Firma del packing: no encontré signature.png; queda la imagen actual." in told.text
     kept = await _kept(db_pool)
     assert set(kept) == {"logo"}
     with Image.open(BytesIO(kept["logo"])) as found:
@@ -92,8 +92,36 @@ async def test_a_refused_file_keeps_the_picture_that_was_there(db_pool: Pool, tm
 async def test_an_empty_folder_loads_nothing(db_pool: Pool, tmp_path: Path) -> None:
     """R-E50: three missing, nothing stored, no audit row."""
     chat, _ = _chat(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        audit = await conn.execute("SELECT count(*) FROM k_audit WHERE action = 'setting_changed'")
+        ((before,),) = await audit.fetchall()
 
     [told] = await chat.press(_RUN)
 
     assert told.text.count("–") == 3
+    assert await _kept(db_pool) == {}
+    async with db_pool.connection() as conn:
+        audit = await conn.execute("SELECT count(*) FROM k_audit WHERE action = 'setting_changed'")
+        assert await audit.fetchone() == (before,)
+
+
+async def test_an_old_edit_button_of_the_row_only_shows_it(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E50: nothing of the row can be edited, so any verb but "run" shows the card."""
+    chat, _ = _chat(db_pool, tmp_path)
+
+    [card] = await chat.press(f"{settings_screens.PREFIX}edit_{_KEY}")
+
+    assert "Lee logo.png" in card.text
+
+
+async def test_a_link_in_the_folder_is_refused_not_followed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E50: a name that is a link to a picture is no picture."""
+    chat, folder = _chat(db_pool, tmp_path)
+    real = tmp_path / "elsewhere.png"
+    real.write_bytes(_picture())
+    (folder / "logo.png").symlink_to(real)
+
+    [told] = await chat.press(_RUN)
+
+    assert "✗ Logo del packing: logo.png no sirve, no es una imagen PNG o JPG" in told.text
     assert await _kept(db_pool) == {}

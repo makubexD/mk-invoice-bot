@@ -121,7 +121,7 @@ def _design_settings(media: Media, slots: SlowSlots, data_dir: Path | None) -> t
                 "exports.brand_files",
                 PACKING_DESIGN,
                 "EM-591",
-                ActionKind("EM-599", partial(brand.load, data_dir / brand.BRAND_DIR)),
+                ActionKind("EM-599", partial(brand.load, data_dir / brand.BRAND_DIR, slots)),
             ),
         )
     )
