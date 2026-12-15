@@ -20,7 +20,7 @@ from invoicebot.modules.catalog import ids, parties, prices, texts_es
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import CURRENCY_CODES, currency_word, day, month, row_title
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
-from invoicebot.modules.catalog.rights import Action, allowed
+from invoicebot.modules.catalog.rights import Action
 from invoicebot.modules.catalog.ruc import RUC_LENGTH, rucs_in_text
 from invoicebot.modules.catalog.screens_history import history_row
 from invoicebot.modules.catalog.suppliers import (
@@ -35,7 +35,7 @@ from invoicebot.modules.catalog.suppliers import (
     party_mark,
     verification_for,
 )
-from invoicebot.modules.catalog.view import back, button, clip, hide_row, show
+from invoicebot.modules.catalog.view import back, button, card_rows, clip, hide_row, show
 
 # A reply this short made of digits and separators is a RUC; anything else is a forwarded email.
 _TYPED_RUC: Final = re.compile(r"[0-9 -]{1,15}")
@@ -477,13 +477,10 @@ async def supplier_of(ctx: CatalogContext, party_id: int | None) -> parties.Part
 async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
     """Show everything the catalog knows about a supplier (A3, R-C7, R-C8)."""
     await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
-    banker = allowed(ctx.areas, "edit_bank")
-    rows = [
-        button(ids.button_id(name, record=party.id), ctx.texts[title])
-        for name, title in _CARD_ROWS
-        if banker or name != "supbank"
-    ]
-    rows.append(hide_row(ctx, "suphide", party.id, ctx.texts[texts_es.CARD_HIDE], party.hidden_at))
+    rows = card_rows(ctx, party.id, _CARD_ROWS)
+    hide = hide_row(ctx, "suphide", party.id, ctx.texts[texts_es.CARD_HIDE], party.hidden_at)
+    if hide is not None:
+        rows.append(hide)
     # shortcut: the bank row fills the 10 rows; that person opens "Historial" from the home.
     history = history_row(ctx, party.kind, party.id)
     if history is not None and len(rows) < _CARD_ROWS_MAX:

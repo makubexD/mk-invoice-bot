@@ -16,9 +16,9 @@ from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import money, month, numbered
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.normalize import normalize
-from invoicebot.modules.catalog.rights import allowed, require
+from invoicebot.modules.catalog.rights import require
 from invoicebot.modules.catalog.screens_history import history_row
-from invoicebot.modules.catalog.view import back, button, clip, hide_row, page_number, show
+from invoicebot.modules.catalog.view import back, button, card_rows, clip, hide_row, page_number, show
 
 _SCREEN: Final = "newproduct"
 _SOURCE: Final = "typed"
@@ -317,13 +317,10 @@ async def _typed_on_card(ctx: CatalogContext, msg: InboundMessage, _text: str) -
 async def _show_card(ctx: CatalogContext, product: products.Product) -> None:
     """Show what the catalog knows about a product (A5, R-C16)."""
     await ctx.set_focus("prod_card", focus_state("product", record=product.id))
-    merger = allowed(ctx.areas, "merge")
-    rows = [
-        button(ids.button_id(name, record=product.id), ctx.texts[title])
-        for name, title in _CARD_ROWS
-        if merger or name != "prodnames"
-    ]
-    rows.append(hide_row(ctx, "prodhide", product.id, ctx.texts[texts_es.PRODUCT_HIDE], product.hidden_at))
+    rows = card_rows(ctx, product.id, _CARD_ROWS)
+    hide = hide_row(ctx, "prodhide", product.id, ctx.texts[texts_es.PRODUCT_HIDE], product.hidden_at)
+    if hide is not None:
+        rows.append(hide)
     history = history_row(ctx, "product", product.id)
     if history is not None:
         rows.append(history)
