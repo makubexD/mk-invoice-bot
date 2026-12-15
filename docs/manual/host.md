@@ -188,7 +188,7 @@ plain words. Task failure lines hold only the error class and place (`where`). A
   the first one five minutes after a start). Grep `raised` and `background task` for the cause.
 - **Messages do not leave.** The admins get BR-O01 (the outbox backlog); the channel's token may be refused (BR-O03).
 - **A background task keeps dying.** Grep `background task`: `died` or `returned`. The supervisor restarts it every few
-  seconds and logs each time, with the error class and place. When `selfcheck`, `daily` or `outbox` ends three
+  seconds and logs each time, with the error class and place. When `selfcheck`, `daily`, `outbox`, `reevaluate` or `menus` ends three
   times within an hour, `/health` answers 503 `{"status": "degraded", "db": "ok"}` (it does not name the task) and the
   uptime monitor alerts. No chat alert is sent for this, since the outbox may be the task that is failing. An admin
   types `/salud` in the chat to read which tasks; if the outbox is the one looping, that reply never arrives, so a 503

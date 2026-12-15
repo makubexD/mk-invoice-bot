@@ -51,13 +51,23 @@ def test_ends_older_than_the_window_are_forgotten() -> None:
 
 
 def test_only_critical_tasks_are_reported() -> None:
-    """R-9.14: a looping module task does not fail /health; selfcheck, daily and outbox do."""
+    """R-9.14: a looping module task does not fail /health; the critical ones do."""
     seen = Supervision(_Clock())
     for _ in range(LOOP_AFTER):
         seen.ended("park")
         seen.ended("outbox")
 
     assert seen.looping() == ["outbox"]
+
+
+@pytest.mark.parametrize("name", ["reevaluate", "menus"])
+def test_a_restarting_gap_check_or_menu_loop_is_reported(name: str) -> None:
+    """R-9.14: the start-up gap check and the Menú loop restart every 5 s unseen, so /health names them."""
+    seen = Supervision(_Clock())
+    for _ in range(LOOP_AFTER):
+        seen.ended(name)
+
+    assert seen.looping() == [name]
 
 
 async def test_supervise_restarts_a_failing_or_returning_task_and_notes_each_end(

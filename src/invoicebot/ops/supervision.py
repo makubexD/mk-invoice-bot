@@ -17,7 +17,7 @@ LOOP_AFTER = 3
 WINDOW_S = 3600.0
 
 #: The tasks whose silence hides an alert or a delivery; ``/health`` is 503 when one is looping.
-CRITICAL = frozenset({"selfcheck", "daily", "outbox"})
+CRITICAL = frozenset({"selfcheck", "daily", "outbox", "reevaluate", "menus"})
 
 
 class Supervision:
