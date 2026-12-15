@@ -74,6 +74,8 @@ _MAX_PAGES = 5
 _CATCH_UP_PAGES = 50
 _PAGE_SIZE = "100"
 _MAX_NAMES = 20
+#: An inline image up to here, shown in the body by its Content-ID, is a signature or logo, not a file.
+_SIGNATURE_IMAGE_MAX_BYTES = 64 * 1024
 _MAX_REFERENCES = 20
 _MAX_TEXT_CHARS = 500
 #: How much of a mail's text is kept: a request's lines are near its start.
@@ -163,6 +165,15 @@ def _line(value: object) -> str:
 
 def _files(message: Message) -> list[Message]:
     return [part for part in message.walk() if part.get_filename()][:_MAX_NAMES]
+
+
+def _is_signature_image(part: Message) -> bool:
+    """Whether ``part`` is a small image the body shows by Content-ID, as a footer logo is (R-E34)."""
+    disposition = str(part.get_content_disposition() or "")
+    if part.get_content_maintype() != "image" or disposition == "attachment" or not part["Content-ID"]:
+        return False
+    payload = part.get_payload(decode=True)
+    return isinstance(payload, bytes) and len(payload) <= _SIGNATURE_IMAGE_MAX_BYTES
 
 
 def _file(part: Message) -> MediaFile:
@@ -349,7 +360,8 @@ def headers_verified(lines: Sequence[tuple[str, str]]) -> bool:
 
 
 def _attached(raw: bytes) -> tuple[MediaFile, ...]:
-    return tuple(_file(part) for part in _files(_bounded_parse(raw)))
+    parts = (part for part in _files(_bounded_parse(raw)) if not _is_signature_image(part))
+    return tuple(_file(part) for part in parts)
 
 
 def _is_report(message: Message) -> bool:
