@@ -41,7 +41,7 @@ _FILES_SHOWN = 5
 type _Said = tuple[str, dict[str, str], tuple[Button, ...]]
 #: Keeps CP-020, with its heading, under 1024 characters.
 SNIPPET_CHARS = 800
-_FILE_SHOWN_CHARS = 80
+FILE_SHOWN_CHARS = 80
 #: The longest address mail allows; a longer one is not shown.
 _ADDRESS_CHARS = 254
 #: Follow-ups whose tap already says what happened: no CP-064 when they leave.
@@ -238,7 +238,7 @@ class PurchasesMail:
             said.append(
                 (
                     "CP-019",
-                    {"file": file_name(name, _FILE_SHOWN_CHARS)},
+                    {"file": file_name(name, FILE_SHOWN_CHARS)},
                     _file_buttons(task, request, name, held),
                 )
             )

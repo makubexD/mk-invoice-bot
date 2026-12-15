@@ -15,7 +15,6 @@ from invoicebot.kernel import typed_lines
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
-from invoicebot.kernel.shown import file_name
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import mail_records, quote_files, records, versions
 from invoicebot.modules.purchases.order import after_prices
@@ -42,8 +41,6 @@ _OTHER = "price_other"
 _OTHER_WORD = "otro"
 _VALID = "price_valid"
 _DATE = "price_date"
-#: Characters of a supplier's file name kept as a quotation reference (a stranger's text).
-_REFERENCE_SHOWN = 60
 
 
 @screen("price")
@@ -231,7 +228,7 @@ async def _answer_pdf(
     await ctx.reply(
         "CP-026",
         record=record,
-        reference=version.reference,
+        reference=version.shown_reference(ctx.texts["CP-523"]),
         net=money(version.total_net or Decimal(0), request.currency),
         gross=money(version.total_gross or Decimal(0), request.currency),
     )
@@ -285,9 +282,15 @@ def _offer(lines: list[records.Line], state: dict[str, Any]) -> records.Offer:
     message_id, place, name = file
     return with_values(
         offer,
-        reference=file_name(name.removesuffix(".pdf") or name, _REFERENCE_SHOWN),
+        reference=_reference_of(name),
         source=(message_id, place),
     )
+
+
+def _reference_of(name: str) -> str:
+    """The reference a supplier's PDF name gives: one line, no ".pdf", as the supplier wrote it."""
+    stem = name[: -len(".pdf")] if name.lower().endswith(".pdf") else name
+    return " ".join(stem.split())[: records.REFERENCE_CHARS] or name
 
 
 async def _ask_igv(ctx: ModuleContext, request: records.Request) -> None:

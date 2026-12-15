@@ -9,6 +9,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel import numbers
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
+from invoicebot.kernel.shown import file_name
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
@@ -195,4 +196,10 @@ async def _request_folder(task: TaskContext, seams: Seams, request: records.Requ
 async def _say(
     task: TaskContext, conn: AsyncConnection[Any], waiting: records.WaitingFile, text_id: str
 ) -> None:
-    await task.notify(conn, waiting.person, text_id, record=waiting.number, file=f"{waiting.reference}.pdf")
+    await task.notify(
+        conn,
+        waiting.person,
+        text_id,
+        record=waiting.number,
+        file=f"{file_name(waiting.reference, records.REFERENCE_CHARS)}.pdf",
+    )

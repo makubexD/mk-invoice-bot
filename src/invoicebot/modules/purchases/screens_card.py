@@ -87,7 +87,7 @@ async def _show(ctx: ModuleContext, request: records.Request) -> None:
         lines = [] if asked is None else await records.version_lines(ctx.conn, asked.id)
         text, values["lines"] = "CP-168", await listing(ctx, lines)
     else:
-        values["reference"] = version.reference or ctx.texts["CP-523"]
+        values["reference"] = version.shown_reference(ctx.texts["CP-523"])
         values["net"] = money(version.total_net, request.currency)
         if request.state == "accepted":
             owed = max(purchase_money.owed(version.total_gross, paid, refunded, noted), Decimal(0))

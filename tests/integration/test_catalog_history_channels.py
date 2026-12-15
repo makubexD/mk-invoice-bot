@@ -143,5 +143,6 @@ async def test_a_payees_history_is_not_listed_to_one_who_may_not_see_payees(
 
     [answer] = await chat.press(f"cat_history_vendor_{payee.id}")
 
-    assert answer.rule_id != "CA-556"
+    [home] = await chat.press("cat_home")
+    assert answer.rule_id == home.rule_id
     assert "Grifo Ejemplo" not in answer.text
