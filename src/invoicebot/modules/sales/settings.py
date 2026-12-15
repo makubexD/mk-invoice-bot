@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from decimal import Decimal
+from string import Formatter
 from typing import Annotated, Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from invoicebot.kernel.config import ErpConfig, GoogleId
 from invoicebot.kernel.numbers import DEFAULT_PREFIX, Prefix
+from invoicebot.kernel.untrusted import has_unsafe_char
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.sales.proforma import DEFAULT_NAME
@@ -42,12 +44,13 @@ class SalesSettings(BaseModel):
     @field_validator("proforma_name")
     @classmethod
     def _name_pattern(cls, pattern: str) -> str:
-        try:
-            pattern.format(number="", version=0)
-        except (KeyError, IndexError, ValueError) as err:
-            raise ValueError("proforma_name only takes {number} and {version}") from err
-        if "{number}" not in pattern or "{version}" not in pattern:
-            raise ValueError("proforma_name needs {number} and {version}")
+        parts = list(Formatter().parse(pattern))
+        fields = [(name, spec, conv) for _, name, spec, conv in parts if name is not None]
+        if sorted(fields) != [("number", "", None), ("version", "", None)]:
+            raise ValueError("proforma_name takes {number} once and {version} once, nothing else")
+        literal = "".join(text for text, *_ in parts)
+        if has_unsafe_char(literal) or any(char in literal for char in "/\\{}"):
+            raise ValueError("proforma_name holds a character a file name cannot")
         return pattern
 
     @model_validator(mode="after")

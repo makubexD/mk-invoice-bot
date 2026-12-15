@@ -65,6 +65,20 @@ async def test_the_group_lists_the_pictures_and_the_six_choices(db_pool: Pool, t
     assert rows["Tipo de letra"] == "Mixta"
 
 
+async def test_the_two_colors_are_listed_with_titles_that_fit_a_row(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E49: the colours default to today's, and every title fits a WhatsApp row."""
+    chat = _chat(db_pool, tmp_path)
+    [first] = await chat.press(_GROUP)
+    more = next(button.id for button in first.buttons if button.title == "Más")
+    [second] = await chat.press(more)
+    rows = {button.title: button.description for button in (*first.buttons, *second.buttons)}
+
+    assert rows["Posición de la firma"] == "En su lugar"
+    assert rows["Color mail membrete"] == "Verde azulado"
+    assert rows["Color mail partes"] == "Azul"
+    assert all(len(title) <= 20 for title in rows)
+
+
 async def test_a_saved_choice_says_it_and_offers_the_sample(db_pool: Pool, tmp_path: Path) -> None:
     """R-E49: the confirmation names the value, with "Ver PDF"."""
     saved = await _choose_times(_chat(db_pool, tmp_path))

@@ -52,7 +52,7 @@ async def _note(reply: Reply, **facts: object) -> None:
         await documents.save(conn, by, reply.operation, facts)
 
 
-async def _proforma(reply: Reply, version: int = 1) -> None:
+async def _proforma(reply: Reply, version: int = 1, name: str | None = None) -> None:
     """Give the agreed version a PDF, and number it ``version``."""
     quote_id = reply.operation.quote_id
     stored = (await _documents_file(reply)).file_id  # any PDF the fake Drive holds
@@ -60,7 +60,7 @@ async def _proforma(reply: Reply, version: int = 1) -> None:
         await conn.execute(
             "UPDATE sales_versions SET version = %s, pdf_file_id = %s, pdf_name = %s,"
             " pdf_stale = false WHERE quote_id = %s",
-            (version, stored, f"{reply.operation.number}_proforma_v{version}.pdf", quote_id),
+            (version, stored, name or f"{reply.operation.number}_proforma_v{version}.pdf", quote_id),
         )
         await conn.execute(
             "UPDATE sales_quotes SET agreed_version = %s, current_version = %s WHERE id = %s",
@@ -156,6 +156,13 @@ async def test_a_new_version_and_the_loading_confirmation_attach_the_proforma(re
     assert version.body.startswith("Estimados, adjuntamos la proforma v2")
     assert load.body.startswith("Confirmamos carga el 05/03/2027 a las 19:00 en Av. Ejemplo 1.")
     assert [f.name for f in (*version.files, *load.files)] == ["COT-2027-001_proforma_v2.pdf"] * 2
+
+
+async def test_the_proforma_is_attached_under_the_name_it_was_stored_with(reply: Reply) -> None:
+    """R-E32: the name is the stored one, so a changed ``proforma_name`` never renames an earlier PDF."""
+    await _proforma(reply, version=2, name="custom.pdf")
+
+    assert [f.name for f in (await _send(reply, "version")).files] == ["custom.pdf"]
 
 
 async def test_a_credit_note_and_new_invoice_go_together(reply: Reply) -> None:

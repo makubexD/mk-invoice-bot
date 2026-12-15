@@ -135,6 +135,17 @@ def test_the_proforma_name_defaults_to_today_and_takes_only_number_and_version()
     assert SalesSettings.model_validate({**SECTION}).proforma_name == "{number}_proforma_v{version}"
     ok = SalesSettings.model_validate({**SECTION, "proforma_name": "{number}-v{version}"})
     assert ok.proforma_name == "{number}-v{version}"
-    for bad in ("{number}", "{version}_x", "{number}_{other}_{version}", "{number}{version}{"):
+    for bad in (
+        "{number}",
+        "{version}_x",
+        "{number}_{other}_{version}",
+        "{number}{version}{",
+        "{{number}}_{{version}}",
+        "{number}/{version}",
+        "{number}\n{version}",
+        "{number!r}{version}",
+        "{number}{version:>9}",
+        "{number}{number}{version}",
+    ):
         with pytest.raises(ValidationError):
             SalesSettings.model_validate({**SECTION, "proforma_name": bad})
