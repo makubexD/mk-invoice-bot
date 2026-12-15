@@ -43,6 +43,7 @@ LogoSide = Literal["left", "right"]
 SignatureSize = Literal["normal", "small", "large"]
 SignaturePlace = Literal["same", "left", "right", "up", "down"]
 Shade = Literal["teal", "blue", "black"]
+Margin = Literal["normal", "narrow", "wide"]
 #: The font each role takes when the whole page is one family; "mixed" keeps each role's own.
 _FAMILIES: Mapping[str, Mapping[str, str]] = {
     "mixed": {},
@@ -53,6 +54,9 @@ _FAMILIES: Mapping[str, Mapping[str, str]] = {
 _TEXT_SCALE: Mapping[str, float] = {"small": 0.9, "normal": 1.0, "large": 1.1}
 _LOGO_SCALE: Mapping[str, float] = {"small": 0.6, "medium": 0.8, "normal": 1.0}
 _SIGNATURE_SCALE: Mapping[str, float] = {"small": 0.8, "normal": 1.0, "large": 1.1}
+#: How far the page's lines, columns and text spread from its vertical centre line; only across, never down,
+#: so the lines a page takes (``split``) do not change (R-E51).
+_MARGIN_SCALE: Mapping[str, float] = {"narrow": 1.04, "normal": 1.0, "wide": 0.94}
 #: One step of 3.5 mm, right and down (R-E49).
 _STEP = 3.5 * 72 / 25.4
 _SIGNATURE_MOVE: Mapping[str, tuple[float, float]] = {
@@ -117,6 +121,8 @@ class Design:
     #: The letterhead's mail line, and the mail lines of the two parties.
     accent: Shade = "teal"
     link: Shade = "blue"
+    #: The side margins: "narrow" spreads the page 4 % wider across, "wide" pulls it in 6 % (R-E51).
+    margin: Margin = "normal"
 
 
 class FontMissing(RuntimeError):
@@ -164,6 +170,19 @@ class _Page:
         """The font that draws ``role`` in this design."""
         return _FAMILIES[self.design.font].get(role, role)
 
+    @property
+    def spread(self) -> float:
+        """How far this design spreads the page across (R-E51)."""
+        return _MARGIN_SCALE[self.design.margin]
+
+    def at(self, x: float) -> float:
+        """The place of a layout position ``x`` across the page in this design."""
+        return _WIDTH / 2 + (x - _WIDTH / 2) * self.spread
+
+    def wrap(self, text: str, role: str, size: float, room: float) -> list[str]:
+        """``text`` split into the lines of ``room`` layout points, in this design's font and size."""
+        return [str(line) for line in simpleSplit(text, self.font(role), self.size(size), room * self.spread)]
+
     def size(self, size: float) -> float:
         """``size`` in this design."""
         return size * _TEXT_SCALE[self.design.text_size]
@@ -184,27 +203,36 @@ class _Page:
         """
         font, size = self.font(style.font), self.size(style.size)
         if fit is not None:
-            while _width(text, font, size) > fit and size > _SMALLEST:
+            while _width(text, font, size) > fit * self.spread and size > _SMALLEST:
                 size -= 0.2
         self.canvas.setFillColorRGB(*style.color)
         self.canvas.setFont(font, size)
         y = _HEIGHT - (bottom - _FONTS[font][1] * size)
         width = _width(text, font, size)
-        self.canvas.drawString(x - align * width, y, text)
+        self.canvas.drawString(self.at(x) - align * width, y, text)
         return width
 
     def across(self, top: float, left: float = _LEFT, right: float = 559.4, thick: float = 0.5) -> None:
         self.canvas.setFillColorRGB(*_BLACK)
-        self.canvas.rect(left, _HEIGHT - top - thick, right - left, thick, stroke=0, fill=1)
+        self.canvas.rect(
+            self.at(left), _HEIGHT - top - thick, (right - left) * self.spread, thick, stroke=0, fill=1
+        )
 
     def down(self, x: float, top: float, bottom: float) -> None:
         self.canvas.setFillColorRGB(*_BLACK)
-        self.canvas.rect(x, _HEIGHT - bottom, 0.5, bottom - top, stroke=0, fill=1)
+        self.canvas.rect(self.at(x), _HEIGHT - bottom, 0.5, bottom - top, stroke=0, fill=1)
 
-    def image(self, data: bytes | None, left: float, top: float, width: float, height: float) -> None:
-        """Fit the image inside the box, from its bottom edge."""
+    def image(
+        self, data: bytes | None, left: float, top: float, width: float, height: float, *, follow: bool = True
+    ) -> None:
+        """Fit the image inside the box, from its bottom edge; the box keeps its size but follows the margins.
+
+        The page's background art (``follow=False``) stays the page's size.
+        """
         if data is None:
             return
+        if follow:
+            left = self.at(left + width / 2) - width / 2
         self.canvas.drawImage(
             ImageReader(BytesIO(data)),
             left,
@@ -218,7 +246,7 @@ class _Page:
 
 
 def _letterhead(page: _Page, data: PackingList, images: Images) -> None:
-    page.image(images.header, 0, 0, _WIDTH, _HEIGHT)
+    page.image(images.header, 0, 0, _WIDTH, _HEIGHT, follow=False)
     left, top, width, height = _LOGO_BOX
     scale = _LOGO_SCALE[page.design.logo_size]
     mirrored = page.design.logo_side == "right"
@@ -264,10 +292,10 @@ def _titles(page: _Page, words: Mapping[str, str], shift: float) -> None:
     top, bottom, pitch = 259.5 + shift, 303.9 + shift, 9.85
     for number, (left, right) in enumerate(pairwise(_COLUMNS)):
         room, size = right - left - 3, _SMALL
-        parts = simpleSplit(words[f"EM-{308 + number}"], page.font(_TEXT), page.size(size), room)
+        parts = page.wrap(words[f"EM-{308 + number}"], _TEXT, size, room)
         while len(parts) * pitch > bottom - top and page.size(size) > _SMALLEST:
             size -= 0.4
-            parts = simpleSplit(words[f"EM-{308 + number}"], page.font(_TEXT), page.size(size), room)
+            parts = page.wrap(words[f"EM-{308 + number}"], _TEXT, size, room)
         first = (top + bottom) / 2 - len(parts) * pitch / 2 + pitch
         for index, part in enumerate(parts):
             page.text((left + right) / 2, first + index * pitch, part, _Style(size=size), align=0.5, fit=room)
@@ -294,9 +322,9 @@ def _table(page: _Page, words: Mapping[str, str], lines: Sequence[Line], shift: 
     page.across(bottom)
 
 
-def _label_room(value_width: float) -> float:
-    """The room a total's label has beside a value of this width."""
-    return min(_LABEL_ROOM, _NET_END - value_width - _LABEL_LEFT - 1.5)
+def _label_room(page: _Page, value_width: float) -> float:
+    """The room, in layout points, a total's label has beside a value of this width."""
+    return min(_LABEL_ROOM, _NET_END - value_width / page.spread - _LABEL_LEFT - 1.5)
 
 
 def _totals(page: _Page, data: PackingList, shift: float) -> None:
@@ -333,14 +361,14 @@ def _totals(page: _Page, data: PackingList, shift: float) -> None:
         (558.0, "", gross, words["EM-324"]),
     ):
         value_width = page.text(_NET_END, bottom + shift, value, _VALUE, align=1, fit=_SUM_ROOM)
-        page.text(_LABEL_LEFT, bottom + shift, label, _LABEL, fit=_label_room(value_width))
+        page.text(_LABEL_LEFT, bottom + shift, label, _LABEL, fit=_label_room(page, value_width))
         page.text(511.5, bottom + shift, unit, _VALUE, fit=46)
     gross_width = value_width  # the last row is the gross total
     # The gross total's label takes two rows when it does not fit one.
-    parts = simpleSplit(words["EM-323"], page.font(_TEXT), page.size(_MEDIUM), 95)
+    parts = page.wrap(words["EM-323"], _TEXT, _MEDIUM, 95)
     rows = (558.0,) if len(parts) < 2 else (545.8, 558.0)
     for bottom, part in zip(rows, [parts[:1], parts[1:]], strict=False):
-        room = _label_room(gross_width) if bottom == 558.0 else _LABEL_ROOM
+        room = _label_room(page, gross_width) if bottom == 558.0 else _LABEL_ROOM
         page.text(_LABEL_LEFT, bottom + shift, " ".join(part), _LABEL, fit=room)
 
 
@@ -364,7 +392,7 @@ def _signature(page: _Page, data: PackingList, images: Images, shift: float) -> 
     page.text(46.2, base, f"{words['EM-325']} {data.date}".strip(), _FOOT, fit=112)
     page.text(166.6, base, words["EM-326"], _FOOT, fit=185)
     page.text(359.6, base, words["EM-327"], _FOOT, fit=195)
-    remarks = simpleSplit(data.remarks, page.font(_TEXT), page.size(_SMALL), 183)
+    remarks = page.wrap(data.remarks, _TEXT, _SMALL, 183)
     for index, part in enumerate(remarks[:7]):
         page.text(166.6, 590 + shift + index * 10, part, fit=185)
 
