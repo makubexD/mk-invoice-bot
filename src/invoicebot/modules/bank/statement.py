@@ -31,8 +31,8 @@ _WORD = re.compile(r"[a-z]+")
 #: A figure with its sign marks (``-250.00``, ``(250.00)``, ``250.00-``); bounded, so a long run stays linear.
 _MINUS = frozenset({"-", "−"})
 _FIGURE = re.compile(r"([-−(]?)(\d[\d.,]{0,19})([)−-]?)(%?)")
-#: More digits, points and commas in a row than a figure may hold (:data:`_FIGURE` reads at most 20).
-_LONG_RUN = re.compile(r"[\d.,]{21}")
+#: More digits, points and commas in a row than a figure may hold (:data:`_FIGURE` reads at most 20); a plain run of digits is a reference number, not a figure.
+_LONG_RUN = re.compile(r"(?=[\d.,]*[.,])[\d.,]{21}")
 #: The only way a statement writes an amount: comma thousands, point decimals (R-G33).
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}")
 #: ``12 345.00``: three digits after one to three more across a space end one amount, not start one.
