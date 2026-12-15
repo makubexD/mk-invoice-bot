@@ -63,7 +63,7 @@ async def test_an_ignored_sender_is_not_listed_until_removed(db_pool: Pool, tmp_
     await arrive(chat)
     card = await chat.press(buttons(await chat.send("/correo"))["1"])
     asked = await chat.press(buttons(card)["Ignorar remitente"])
-    assert BANK in said(asked)
+    assert BANK.replace(".", "․") in said(asked)
 
     await chat.press(buttons(asked)["Confirmar"])
     mail.add("t2", subject="Otra", sender=BANK)
@@ -72,7 +72,7 @@ async def test_an_ignored_sender_is_not_listed_until_removed(db_pool: Pool, tmp_
     ignored = await chat.press(buttons(listed)["Ignorados"])
 
     assert "No hay correo sin atender" in said(listed)
-    assert BANK in said(ignored)
+    assert BANK.replace(".", "․") in said(ignored)
     assert "Volveré a mostrar" in said(await chat.press(buttons(ignored)["1"]))
 
 

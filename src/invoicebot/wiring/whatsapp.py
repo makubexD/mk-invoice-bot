@@ -27,7 +27,7 @@ from invoicebot.channels.whatsapp.client import (
     whatsapp_secrets,
 )
 from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
-from invoicebot.channels.whatsapp.parse import CodeStart
+from invoicebot.channels.whatsapp.parse import CodeStart, StalePress
 from invoicebot.channels.whatsapp.payloads import text_payload
 from invoicebot.channels.whatsapp.transport import (
     AddressOf,
@@ -122,7 +122,7 @@ class WhatsAppBuilder:
                 deps,
                 on_code=partial(_redeem_code, intake_deps.pool, self._erp, roles),
                 on_join=partial(_ask_to_join, intake_deps.pool, self._erp, cfg.owner.profile, client),
-                on_stale_press=partial(_answer_stale_press, self._erp, client),
+                on_stale_press=partial(_answer_stale_press, intake_deps.pool, self._erp, client),
             )
         return ChannelWiring(
             name=WHATSAPP_ADAPTER,
@@ -194,11 +194,15 @@ async def _ask_to_join(pool: Pool, erp: ErpWiring, owner: str, client: WhatsAppC
         await _send_direct(client, to, answer)
 
 
-async def _answer_stale_press(erp: ErpWiring, client: WhatsAppClient, to: str) -> None:
-    """Tell an unknown presser they have no access, with the admin module on (R-K35)."""
+async def _answer_stale_press(pool: Pool, erp: ErpWiring, client: WhatsAppClient, press: StalePress) -> None:
+    """Tell an unknown presser they have no access, once per message id, with the admin module on (R-K35)."""
     answer = join_requests.no_access_answer(erp.services)
-    if answer is not None:
-        await _send_direct(client, to, answer)
+    if answer is None:
+        return
+    async with pool.connection() as conn, conn.transaction():
+        first_delivery = await join_requests.claim_press(conn, erp.services, press.external_id)
+    if first_delivery:
+        await _send_direct(client, press.address, answer)
 
 
 async def _send_direct(client: WhatsAppClient, to: str, text: str) -> None:

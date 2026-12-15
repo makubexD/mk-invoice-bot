@@ -44,7 +44,7 @@ async def show(ctx: ModuleContext, asked: list[records.Request]) -> bool:
         return False
     offers.sort(key=lambda offer: offer.net)
     lowest = None
-    # shortcut: no "la menor" across currencies, since the SUNAT library reads no exchange rate yet.
+    # shortcut: no "la menor" across currencies, since no rate is wired in here (R-Q15).
     if len({offer.request.currency for offer in offers}) == 1:
         lowest = next((offer.net for offer in offers if not offer.missing), None)
     rows = []

@@ -204,7 +204,7 @@ async def test_the_walk_from_compras_to_an_accepted_order(
     assert "Aceptada" in card[-1].text
     thread = await _tap(buyer, card, "Ver hilo")
     assert thread[-1].rule_id == "CP-010"
-    assert ADDRESS in thread[-1].text
+    assert ADDRESS.replace(".", "․") in thread[-1].text
     assert "Anular" in _titles(card)
 
 

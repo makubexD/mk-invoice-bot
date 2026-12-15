@@ -56,6 +56,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 47    | Embarques       | "Known address" means verified or sent (#192)      | Sent only                    |
 | 48    | Captura         | Choose what each flow downloads (PDF, XML, both)   | Build as drawn               |
 | 49    | Ventas          | Company logo on the proforma                       | Keep it in your template     |
+| 52    | All modules     | Cap the replies to one person                      | Waiting                      |
 | **C** |                 | **Later or on hold**                               |                              |
 | 17    | Impuestos       | Tax trail, five points                             | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public         |
@@ -660,6 +661,9 @@ list (R-E50). Mock-up and costs: [mockups-proforma-logo.md](mockups-proforma-log
 - **B.** The bot writes the logo into the copy with an `=IMAGE(link)` cell. Needs a public link.
 - **C.** The bot draws the proforma PDF itself, like the packing list. Large, and the Sheet stops being the proforma.
 - **Recommended:** A. Before relying on it, put the logo in the TRIAL template and check that a copy and its PDF keep it.
+- **Decided (2026-12-15): A.** The logo lives in the proforma Sheet template; the bot draws nothing. The copy-and-PDF check on the
+  TRIAL template is not done yet: it needs a browser session in the owner's Google account (the Sheets API cannot place a
+  picture over cells). If the picture does not survive a copy or the PDF, B comes back to the owner; it is not built unasked.
 - **Source:** PR #418 (R-E50).
 
 ### 50. Ventas: a proforma price of 0
@@ -752,3 +756,39 @@ with "Más" for the older ones. The spec said "recent" but gave no age or count,
 | A. All of them, paged / B. Only those of the last N days or months | A now: an old gasto is still reachable and the list stays short |
 
 - **Source:** [spec](../specs/erp/results/spec.md) R-W7, [mock-up](mockups-e8-results.md).
+
+### 51. Resultados: a credit note with no readable number
+
+An export invoice's credit note whose number the bot cannot read is counted once per file. If the same note is filed
+twice, the sale is too low until its number is typed (EM-065 asks); two different notes count right. The spec says
+nothing about this case. See the [mock-up](mockups-e8-results.md), section 7b.
+
+| Options                                                                             | Recommended and why                                                      |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| A. Count each file, name the missing numbers / B. Proforma until every note has one | B: never shows a wrong sale; the cost is a provisional result for longer |
+
+- **Source:** [spec](../specs/erp/results/spec.md) R-W9, `docs/spec-gaps.md`.
+
+### 52. All modules: a limit on the replies to one person
+
+A guest-area customer or a receipt user who sends thousands of texts gets an answer to each, and the outbox sends one row
+at a time for everyone, so staff notices can wait behind them. A cap needs a choice: which answers count (the "no
+access" and "help" kinds, or every answer), how many per hour, and what the person sees past it.
+
+| Options                                                                        | Recommended and why                                                 |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| A. Leave it: three or four known people, so nothing to cap / B. Cap per person | A now: no case yet; B when a guest-area customer is let in at scale |
+
+- **Source:** [security notes](security-notes.md), the "no per-person limit on replies" row.
+
+### 53. Captura: who may supply an invoice's files through the mailbox
+
+When the portal has no PDF, capture takes the XML and PDF from a mail in the mailbox without checking the sender. The
+XML must match the invoice, so only the PDF can be forged. See the [mock-up](mockups-email-inbox-sender.md).
+
+| Options                                                                                           | Recommended and why                                                        |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| A. Verified sender only / B. Verified, or an XML match and a PDF named like the invoice / C. Keep | B if Outlook gives a verdict for the mail; else C: A would stall suppliers |
+
+- **Blocks:** a build brief; first check that Graph returns `Authentication-Results` for the owner's account.
+- **Source:** `docs/security-notes.md`, input audit, Low row on `email_inbox`.

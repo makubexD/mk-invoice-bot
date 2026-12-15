@@ -43,7 +43,7 @@ async def test_ver_hilo_shows_the_messages_in_order_and_cuts_a_long_one(
 ) -> None:
     """R-Q74: three messages, oldest first with who wrote; a long text is cut."""
     chat, mail, request, thread = await _sent(db_pool, tmp_path, channel)
-    mail.add(thread, sender="ventas@example.com", body="Le envío mañana.")
+    mail.add(thread, sender="ventas@example.com", body="Le envío mañana")
     mail.add(thread, sender="ventas@example.com", body="x" * 5000)
     mail.add(thread, "SPAM", sender="otro@example.com", body="Oferta")
     card = await chat.press(f"com_card_{request}")
@@ -52,8 +52,8 @@ async def test_ver_hilo_shows_the_messages_in_order_and_cuts_a_long_one(
     await chat.press(_press(card, "Ver hilo"))
 
     (shown,) = (await _rows(db_pool, _SAID))[0]
-    assert shown.index("Le envío mañana.") < shown.index("xxx")
-    assert "ventas@example.com" in shown
+    assert shown.index("Le envío mañana") < shown.index("xxx")
+    assert "ventas@example․com" in shown
     assert "x" * 300 + "…" in shown
     assert "x" * 301 not in shown
     assert "Oferta" not in shown
@@ -126,3 +126,17 @@ async def test_ver_hilo_marks_a_colleague_who_left(db_pool: Pool, tmp_path: Path
         db_pool, "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = 'CP-010'"
     )
     assert "remitente desconocido o sin verificar" in shown.split("\n\n")[-1]
+
+
+async def test_ver_hilo_shows_no_link_from_the_mail(db_pool: Pool, tmp_path: Path) -> None:
+    """CP-010: a message's text is the sender's; its links are not shown as links."""
+    chat, mail, request, thread = await _sent(db_pool, tmp_path)
+    mail.add(thread, sender="ventas@example.com", body="Mire https://x.example/a o www.x.example ya")
+    card = await chat.press(f"com_card_{request}")
+
+    await chat.press(_press(card, "Ver hilo"))
+
+    (shown,) = (await _rows(db_pool, _SAID))[0]
+    assert "Mire" in shown
+    assert "https" not in shown
+    assert "x.example" not in shown

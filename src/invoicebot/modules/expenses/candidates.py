@@ -51,7 +51,7 @@ class Mailed:
 def _candidate(
     doc: str, kind: str, total: Decimal | None, currency: str | None, pdf: bytes | Path
 ) -> Candidate:
-    if total is None or currency not in _CURRENCIES:
+    if (total := reading.usable_total(total)) is None or currency not in _CURRENCIES:
         return Candidate(doc, kind, None, None, pdf)
     return Candidate(doc, kind, total, currency, pdf)
 

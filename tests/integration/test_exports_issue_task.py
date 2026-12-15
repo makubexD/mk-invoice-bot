@@ -90,19 +90,22 @@ async def test_not_sent_ends_not_sent_with_em094_and_its_reason(db_pool: Pool, t
 
 
 async def test_an_unexpected_error_in_prepare_ends_the_attempt_not_sent(
-    db_pool: Pool, tmp_path: Path
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """R-E43: a crash while building the document must not hold up the attempts behind it."""
+    """R-E43, R-9.16: a crash while building ends the attempt; the log names the class, not the text."""
 
     class Broken(FakeIssuer):
         def prepare(self, document: object) -> Prepared:
-            raise ValueError("the document cannot be built")
+            raise ValueError("RUC 20123456789 cannot be built")
 
     chat, operation_id, _ = await _waiting(db_pool, tmp_path, Broken())
-    await run_gate(chat, db_pool, "issue")
+    with caplog.at_level("ERROR"):
+        await run_gate(chat, db_pool, "issue")
 
     assert await _state(db_pool, operation_id) == "not_sent"
     assert len(await sent(db_pool, "EM-094")) == 1
+    assert [r.error_type for r in caplog.records if hasattr(r, "error_type")] == ["ValueError"]
+    assert "20123456789" not in caplog.text
 
 
 async def test_unclear_ends_unclear_with_em095(db_pool: Pool, tmp_path: Path) -> None:

@@ -2,7 +2,7 @@
 
 import pytest
 
-from invoicebot.modules.inbox.shown import address, file_name, line
+from invoicebot.kernel.shown import address, file_name, line
 
 
 @pytest.mark.parametrize(
@@ -42,12 +42,26 @@ def test_a_long_file_name_keeps_its_type() -> None:
 
 def test_a_shown_address_is_cut_and_not_formatted() -> None:
     """R-I5: no formatting or command, and never longer than the cut."""
-    assert address("*a*_b@x.example") == " a _b@x.example"
-    assert address("/gastos@bot.example") == "∕gastos@bot.example"
+    assert address("*a*_b@x.example") == " a _b@x․example"
+    assert address("/gastos@bot.example") == "∕gastos@bot․example"
     assert len(address("a" * 200 + "@x.example")) == 64
+
+
+def test_a_shown_address_has_no_dot_or_break_a_client_could_link() -> None:
+    """R-I5: a domain-shaped local part is no link, with the dots as look-alikes."""
+    shown = address("www.evil.com#@b.co")
+
+    assert "." not in shown
+    assert "#" not in shown
+    assert address("evil.com/login@b.co") == "evil․com∕login@b․co"
 
 
 def test_a_file_name_keeps_link_like_text_with_look_alike_dots() -> None:
     """R-I5: a name is shown, not stripped; its dots and slashes cannot be clicked."""
     assert file_name("https://evil.com/x.pdf", 60) == "https:∕∕evil․com∕x․pdf"
     assert file_name("www.proveedor.com_F001-12.pdf", 60) == "www․proveedor․com F001-12․pdf"
+
+
+def test_a_comma_in_a_file_name_cannot_pass_for_the_list_separator() -> None:
+    """R-I12: names are stored joined by ", "; a comma inside one is a look-alike, so it splits back whole."""
+    assert file_name("Factura F001-1, ACME.pdf", 60) == "Factura F001-1‚ ACME․pdf"

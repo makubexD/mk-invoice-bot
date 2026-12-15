@@ -98,6 +98,14 @@ def test_a_field_the_catalog_does_not_store_is_refused_by_name(
     assert raised.value.errors == [place]
 
 
+def test_an_integer_over_the_digit_limit_is_a_seed_error_not_a_traceback(tmp_path: Path) -> None:
+    """R-C28: a number of 5,000 digits is refused as "not JSON", like any other bad file."""
+    with pytest.raises(SeedError) as raised:
+        read_seed(_write(tmp_path, '{"x": ' + "1" * 5000 + "}"))
+
+    assert raised.value.errors == ["file: not JSON (ValueError)"]
+
+
 def test_text_that_is_not_json_is_refused(tmp_path: Path) -> None:
     """R-C28: a file that is not JSON gives one error that holds none of its text."""
     with pytest.raises(SeedError) as raised:

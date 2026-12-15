@@ -161,7 +161,7 @@ def read_seed(path: Path) -> Seed:
         raise SeedError(["file: too big"])
     try:
         raw = json.loads(content.decode("utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as err:
+    except (ValueError, RecursionError) as err:  # bad JSON, bad UTF-8, or an integer over the digit limit
         raise SeedError([f"file: not JSON ({type(err).__name__})"]) from err
     try:
         seed = Seed.model_validate(raw)

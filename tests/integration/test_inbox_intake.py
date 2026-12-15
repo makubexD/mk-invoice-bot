@@ -35,7 +35,7 @@ async def test_a_new_mail_is_listed(db_pool: Pool, tmp_path: Path) -> None:
     await arrive(chat)
     replies = await chat.send("/correo")
 
-    assert "facturas@servicios.example" in said(replies)
+    assert "facturas@servicios․example" in said(replies)
     assert "Factura F002-318" in said(replies)
 
 

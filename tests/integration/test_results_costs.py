@@ -161,3 +161,23 @@ async def test_a_gasto_that_cannot_move_keeps_its_cancelled_container(
         assert await cur.fetchall() == [(gone,)]
         cur = await conn.execute("SELECT 1 FROM k_audit WHERE subject = 'expense:G-2026-12-02'")
         assert await cur.fetchall() == []
+
+
+async def test_a_more_button_sent_before_the_list_shrank_shows_the_first_page(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-W7: a stale "Más" past the end of the shorter list shows the list, not "no hay gastos"."""
+    async with db_pool.connection() as conn:
+        await results_db.sale(conn, "RK-2026-014", "100")
+        for nn in range(1, 9):
+            await results_db.gasto(conn, nn, "10")
+    chat = chat_for(db_pool, tmp_path, CHANNELS[0])
+    first = await chat.press(_button(await _costs(chat), "Añadir gasto"))
+    more = _button(first, "Más")
+    await chat.press(_button(first, "1"))
+    await chat.press(_button(first, "2"))
+
+    stale = await chat.press(more)
+
+    assert not stale.texts_with("RS-014")
+    assert stale.texts_with("RS-005")

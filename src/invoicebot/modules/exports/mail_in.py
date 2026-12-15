@@ -22,6 +22,8 @@ from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.kernel.report_format import shown_date
+from invoicebot.kernel.shown import address as shown_address
+from invoicebot.kernel.shown import line as unlinked
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import ids, mail_out, mail_text, records, unit
 from invoicebot.modules.exports.audit import By
@@ -34,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 #: A booking number written after the word: letters, digits and hyphens, with four digits or more.
 _NAMED = re.compile(
-    r"\bbooking\b[\s:#.]*(?:(?:n|nro|no|number)\b[\s:#.°º]*)?([A-Z0-9][A-Z0-9-]{4,24}[A-Z0-9])(?![A-Z0-9])",
+    r"\bbooking\b[\s:#.]*(?:(?:n|nro|no|number)(?![A-Za-z0-9])[\s:#.°º]*)?([A-Z0-9][A-Z0-9-]{4,24}[A-Z0-9])(?![A-Z0-9])",
     re.IGNORECASE,
 )
 _NAMED_DIGITS = 4
@@ -45,6 +47,7 @@ _ROWS_MAX = 9
 #: The unanswered questions about one unverified sender: anyone can write a forwarder's address.
 _UNVERIFIED_MAX = 3
 _SUBJECT_MAX = 60
+_FACT_MAX = 120
 #: The offers one unverified forwarder mail may raise (question 40); the day's limit is a setting.
 _UNVERIFIED_OFFERS_PER_MAIL = 2
 #: A loading day and hour as a button carries them.
@@ -144,6 +147,13 @@ def unit_mark(noted: records.Unit | None) -> str:
     return mark(repr([getattr(noted, name, None) for name in unit.names() if name not in unit.EXTRAS]))
 
 
+def _fact(name: str, value: unit.Value) -> str:
+    """One fact for chat; a text fact is also cleaned of marks and dots (``unit.read`` refused links)."""
+    if isinstance(value, str):
+        value = unlinked(value, _FACT_MAX)
+    return unit.line(name, value)
+
+
 async def _unit_offer(
     task: TaskContext,
     conn: AsyncConnection[Any],
@@ -155,7 +165,7 @@ async def _unit_offer(
     noted = await records.get_unit(conn, operation.id)
     if all(name in unit.EXTRAS or getattr(noted, name, None) == value for name, value in read.items()):
         return None
-    shown = "\n".join(unit.line(name, read[name]) for name in unit.names() if name in read)
+    shown = "\n".join(_fact(name, read[name]) for name in unit.names() if name in read)
     buttons = (
         button("munit", task.texts["EM-123"], f"{operation.id}_{mail.id}_{unit_mark(noted)}"),
         button("unit", task.texts["EM-124"], operation.id),
@@ -295,12 +305,12 @@ async def _ask(
     thread may be (E-D485).
     """
     booking = _booking_in(_written(mail))
-    shown = booking or mail.subject[:_SUBJECT_MAX]
+    shown = booking or unlinked(mail.subject, _SUBJECT_MAX)
     values: dict[str, Any] = {"booking": shown}
     rows: list[Button]
     if waiting:
         text_id, area = "EM-070", ids.AREA
-        values["sender"] = mail.sender
+        values["sender"] = shown_address(mail.sender)
         rows = [button("mlink", o.number, f"{mail.id}_{o.id}") for o in waiting]
     else:
         text_id, area = "EM-071", "admin"
@@ -322,4 +332,6 @@ async def _ask(
             await task.notify(conn, person, "EM-081")
         await task.notify(conn, person, text_id, buttons=buttons, **values)
         if last:
-            await task.notify(conn, person, "EM-089", count=_UNVERIFIED_MAX, sender=mail.sender)
+            await task.notify(
+                conn, person, "EM-089", count=_UNVERIFIED_MAX, sender=shown_address(mail.sender)
+            )

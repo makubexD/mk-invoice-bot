@@ -11,6 +11,21 @@ from typing import Final, Literal
 
 from invoicebot.modules.expenses.names import doc_text, parse_date_text
 
+#: The column holding an invoice's total is ``numeric(12,2)``: a total from a file must fit it.
+_TOTAL_LIMIT: Final = Decimal("1e10")
+_CENT: Final = Decimal("0.01")
+
+
+def usable_total(total: Decimal | None) -> Decimal | None:
+    """Return ``total`` when it is a positive amount of at most two decimals the column holds, else None.
+
+    A file's total is a help, never a gate: one that does not fit counts as unread, so the total is asked.
+    """
+    if total is None or not 0 < total < _TOTAL_LIMIT or total != total.quantize(_CENT):
+        return None
+    return total
+
+
 # A comma that is not a thousands separator ("S/ 15,50", "S/ 12,3456", "S/ 1234,567") is matched as money
 # too, so it can be told apart: it is never read as 15, 12345 or 1234.
 _MONEY: Final = re.compile(
@@ -168,12 +183,16 @@ def typed_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"] | None] | No
     return amount, "PEN" if found[1].upper().startswith("S/") else "USD"
 
 
+#: A typed year before this is a slip; "01/01/0001" would not read back from the book.
+_FIRST_YEAR = 2000
+
+
 def typed_date(text: str, today: date) -> date | None:
     """Return a typed ``dd/mm/yyyy``, or ``dd/mm`` as its last past one; None when not a past day."""
     bare = text.strip()
     if not _DAY_MONTH.fullmatch(bare):
         day = parse_date_text(bare)
-        return day if day is not None and day <= today else None
+        return day if day is not None and day.year >= _FIRST_YEAR and day <= today else None
     this_year = parse_date_text(f"{bare}/{today.year}")
     if this_year is not None and this_year <= today:
         return this_year
@@ -185,7 +204,7 @@ def _doc_in(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
     found = _DOC.search(text.upper())
     if found is None:
         return None
-    kind: Literal["factura", "boleta"] = "boleta" if found.group(1).startswith("B") else "factura"
+    kind: Literal["factura", "boleta"] = "boleta" if found.group(1).startswith(("B", "EB")) else "factura"
     return kind, doc_text(found.group(1), found.group(2))
 
 

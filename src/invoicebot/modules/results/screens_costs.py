@@ -129,6 +129,11 @@ async def _add(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str)
     offered = await expenses_api.containers.unlinked(
         ctx.conn, offset=offset, limit=_PAGE + 1, skip=goods, dropped=dropped
     )
+    if not offered and offset:  # a "Más" sent before the list shrank: show the first page
+        offset = 0
+        offered = await expenses_api.containers.unlinked(
+            ctx.conn, offset=0, limit=_PAGE + 1, skip=goods, dropped=dropped
+        )
     if not offered:
         await ctx.reply("RS-014", record=_record(ctx, sold), buttons=(_back(ctx, sold),))
         return
@@ -142,6 +147,8 @@ async def _drop(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str
     sold, offset = opened
     [container] = await gather.containers(ctx.conn, [sold])
     offered = container.gastos[offset:]
+    if not offered and offset:  # a "Más" sent before the list shrank: show the first page
+        offset, offered = 0, container.gastos
     if not offered:
         await ctx.reply("RS-015", record=_record(ctx, sold), buttons=(_back(ctx, sold),))
         return

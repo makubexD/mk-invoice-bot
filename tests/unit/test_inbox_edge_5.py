@@ -8,8 +8,9 @@ from typing import Any
 
 import pytest
 
+from invoicebot.kernel import shown
 from invoicebot.kernel.mail import ReadMail
-from invoicebot.modules.inbox import module, records, screens, screens_link, shown, texts_es
+from invoicebot.modules.inbox import module, records, screens, screens_link, texts_es
 from invoicebot.modules.inbox.intake import entry_of
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
@@ -454,7 +455,17 @@ def test_a_name_made_only_of_emoji_is_dropped_from_the_files() -> None:
 
 
 def test_a_file_name_with_a_comma_does_not_hide_the_pdf_behind_a_fake_one() -> None:
-    """R-I12: the card's file list is joined with ", "; the PDF is still the one the mail has."""
+    """R-I12: names are joined by ", "; a comma inside one is a look-alike, so the PDF is the whole name."""
     new = entry_of(_mail(attachment_names=("a, b.pdf",)))
 
-    assert new.files == "a, b․pdf"
+    assert new.files == "a‚ b․pdf"
+
+
+def test_a_comma_in_a_file_name_does_not_split_it_in_the_list() -> None:
+    """R-I12: "scan, 2026.pdf" stays one name, and a PDF-less mail is not asked about a fragment."""
+    names = ("scan, 2026.pdf", "notes.txt")
+    assert (
+        screens_link._pdf_name(_entry(files=entry_of(_mail(attachment_names=names)).files)) or ""
+    ).startswith("scan")
+    docx = entry_of(_mail(attachment_names=("Factura.pdf, copia.docx",)))
+    assert screens_link._pdf_name(_entry(files=docx.files)) is None

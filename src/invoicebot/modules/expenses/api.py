@@ -420,12 +420,7 @@ async def add_note(conn: Conn, now: datetime, person: str, expense_id: int, note
 
 async def invoice_filed(conn: Conn, party_id: int, doc: str) -> bool:
     """Whether an expense of this vendor that is not annulled already has ``doc`` as its invoice (R-G40)."""
-    cur = await conn.execute(
-        "SELECT 1 FROM expenses_expenses WHERE party_id = %s AND invoice_doc = %s"
-        " AND state <> 'cancelled' LIMIT 1",
-        (party_id, doc),
-    )
-    return await cur.fetchone() is not None
+    return await changes.number_taken(conn, party_id, doc)
 
 
 async def repayment(conn: Conn, expense_id: int) -> Literal["open", "paid", "cancelled"]:

@@ -10,6 +10,7 @@ import unicodedata
 from collections.abc import Callable, Mapping
 from decimal import Decimal
 
+from invoicebot.kernel.shown import has_link
 from invoicebot.ruc import is_valid_ruc
 
 type Value = str | Decimal | None
@@ -59,6 +60,9 @@ def _words(label: str) -> str:
 
 
 _BY_LABEL = {_words(label): name for name, labels in _FIELDS.items() for label in labels}
+
+
+_BLANK_MARKS = " \t-–—"  # what line() shows for a missing fact, pasted back
 
 
 def label(name: str) -> str:
@@ -112,7 +116,8 @@ def _kg(text: str) -> Decimal | None:
 
 
 def _plain(text: str) -> str | None:
-    return text if len(text) <= _TEXT_MAX else None
+    """A short text with no link: a stranger's mail fills these, so what is shown is what is saved."""
+    return text if len(text) <= _TEXT_MAX and not has_link(text) else None
 
 
 _READERS: Mapping[str, Callable[[str], Value]] = {
@@ -124,12 +129,14 @@ _READERS: Mapping[str, Callable[[str], Value]] = {
     "plate_tractor": _plate,
     "plate_trailer": _plate,
     "terminal_ruc": _ruc,
-    "terminal_address": lambda text: text if len(text) <= _ADDRESS_MAX else None,
+    "terminal_address": lambda text: text if len(text) <= _ADDRESS_MAX and not has_link(text) else None,
 }
 
 
 def read(name: str, value: str) -> Value:
-    """``value`` as the fact ``name`` is kept, or None when it fails that fact's check."""
+    """``value`` as the fact ``name`` is kept, or None when it fails that fact's check or is only dashes."""
+    if not value.strip(_BLANK_MARKS):
+        return None
     return _READERS.get(name, _plain)(value)
 
 
