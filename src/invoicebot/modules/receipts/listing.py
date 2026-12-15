@@ -33,6 +33,7 @@ from invoicebot.modules.receipts import texts_es as t
 from invoicebot.modules.receipts.screens import (
     TABLE,
     Seams,
+    admin_values,
     document_of,
     for_each_claim,
     paid_buttons,
@@ -78,8 +79,7 @@ async def _show_to_repay(ctx: ModuleContext, claim: claims.Claim) -> None:
         t.TO_REPAY,
         buttons=(expenses_api.open_expense(claim.expense_id, ctx.texts[t.BUTTON_PAY]),),
         persona=names.get(claim.sender, claim.sender),
-        motivo=claim.reason,
-        **values_of(claim),
+        **admin_values(claim),
     )
 
 

@@ -154,7 +154,7 @@ async def test_the_whole_flow_with_a_repeat_and_a_change_of_mind(
     to_owner = await _outbox(world, OWNER, mark)
     assert to_owner[-1][0] == "RC-009"
     assert to_owner[-1][1] == (
-        "Ana pide reembolso\nFactura F001-1 de CAJAS EJEMPLO S.A.C.\nTotal: S/ 45.00\n"
+        "Ana pide reembolso\nFactura F001-1 de CAJAS EJEMPLO S․A․C․\nTotal: S/ 45.00\n"
         "Para: Cinta para el taller"
     )
 
