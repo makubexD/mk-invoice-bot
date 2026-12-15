@@ -3,7 +3,8 @@
 Only GET requests are sent. A failure carries the HTTP status and nothing else: never the query, a message
 id or a file name (R-9.16). An ``.xml`` attachment, or each ``.xml`` member of a ``.zip`` attachment, is
 read as an invoice; a message or file that cannot be read becomes a ``LoadFile`` with a problem, so one
-bad attachment does not stop the load. A refused listing stops it.
+bad attachment does not stop the load. A listing that fails ends the mailbox with one more such
+``LoadFile``; only a 401 is raised.
 
 A message with an XML or zip attachment whose sender did not pass DMARC, or DKIM for its own domain, is
 skipped and reported as a ``LoadFile`` with a problem: ``from:`` in a Gmail search matches a header anyone
@@ -28,6 +29,8 @@ from invoicebot.sinks.google_api import GoogleError, auth_headers, json_object, 
 SOURCE: Final = "correo"
 #: The name of a message whose attachments could not be listed; its id is not shown.
 _UNREAD_MESSAGE: Final = "mensaje del correo"
+#: The name of the mailbox when its search cannot be listed.
+_UNREAD_MAILBOX: Final = "búsqueda del correo"
 #: Why a message was skipped: its sender passed neither DMARC nor DKIM (no sender text is shown).
 UNVERIFIED_SENDER: Final = "remitente sin DMARC ni DKIM"
 #: Gmail lists at most this many messages per page.
@@ -46,16 +49,19 @@ async def mail_files(
 ) -> AsyncIterator[LoadFile]:
     """Yield a ``LoadFile`` per invoice XML found in the first ``limit`` messages of ``query``.
 
-    A message without an XML (or zipped XML) attachment yields nothing.
+    A message without an XML (or zipped XML) attachment yields nothing. A listing that fails gives one
+    last ``LoadFile`` with a problem, after the files of the pages already read.
 
     Raises:
-        GoogleError: Gmail refused the listing or answered it with something unusable.
-        httpx.HTTPError: the listing never reached Gmail.
+        AuthRequired: the account's sign-in was refused.
     """
     mailbox = GmailMailbox(http, tokens, account, timeout_s, _MAX_MESSAGE_BYTES)
-    async for message_id in _message_ids(http, tokens, timeout_s, account, query, limit):
-        async for loaded in _message_files(mailbox, message_id):
-            yield loaded
+    try:
+        async for message_id in _message_ids(http, tokens, timeout_s, account, query, limit):
+            async for loaded in _message_files(mailbox, message_id):
+                yield loaded
+    except (GoogleError, httpx.HTTPError) as err:
+        yield LoadFile(SOURCE, SOURCE, _UNREAD_MAILBOX, (), problem=type(err).__name__)
 
 
 async def _message_files(mailbox: GmailMailbox, message_id: str) -> AsyncIterator[LoadFile]:

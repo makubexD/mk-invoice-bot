@@ -81,8 +81,7 @@ async def google_files(
 
     Raises:
         AuthRequired: the load account has no usable refresh token.
-        GoogleError: Google refused a listing, such as a 403 on the root.
-        httpx.HTTPError: a request never reached Google.
+        GoogleError: Google gave no access token.
     """
     load = catalog.load
     account = load.account
@@ -105,6 +104,8 @@ async def google_files(
             load_identity(settings.age_identity_path),
             google.timeout_s,
         )
+        # A token that cannot be had ends the run here, not once per source as a listing error.
+        await tokens.token()
         reader = DriveReader(http, tokens, google.timeout_s, account=account)
         async for file in drive_files(reader, root_id, load.sources):
             yield file
