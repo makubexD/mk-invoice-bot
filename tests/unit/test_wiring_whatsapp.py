@@ -12,14 +12,14 @@ import pytest
 from fastapi import APIRouter
 
 from invoicebot.api.intake_route import IntakeDeps
-from invoicebot.channels.whatsapp.client import WHATSAPP_SECRETS
+from invoicebot.channels.whatsapp.client import WHATSAPP_SECRETS, whatsapp_secrets
 from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import Config
+from invoicebot.config.models import Config, whatsapp_channel
 from invoicebot.pipeline.intake_config import intake_settings
 from invoicebot.secrets import SecretStore
-from invoicebot.wiring.channels import CHANNEL_SECRETS, SENDER_HASH_KEY
-from invoicebot.wiring.whatsapp import WhatsAppBuilder
+from invoicebot.wiring.channels import CHANNEL_SECRETS, SENDER_HASH_KEY, channel_secrets
+from invoicebot.wiring.whatsapp import WhatsAppBuilder, _webhook_deps
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "config" / "example.yaml"
@@ -240,3 +240,17 @@ async def test_sender_fallback_resolves_a_database_sender_in_the_webhook_index(
     assert index.resolve("whatsapp", "51955555555") == "p-1"
     assert index.resolve("whatsapp", "51966666666") is None
     assert index.resolve("whatsapp", "51999999999") == "yo"
+
+
+def test_webhook_deps_carry_the_configured_phone_number_id() -> None:
+    """R-1.2: the webhook filters by the channel's phone_number_id, so the wiring must pass it."""
+    cfg = _config()
+    secrets = SecretStore(_secrets())
+    channel = whatsapp_channel(cfg.channels)
+    assert channel is not None
+
+    deps = _webhook_deps(
+        cast(Any, None), cfg, whatsapp_secrets(secrets), channel_secrets(secrets), _intake_deps(cfg)
+    )
+
+    assert deps.phone_number_id == channel.phone_number_id

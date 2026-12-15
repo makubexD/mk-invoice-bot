@@ -24,7 +24,13 @@ from fastapi.responses import PlainTextResponse
 from invoicebot.api.intake_route import IntakeDeps, intake, parse_json, read_body
 from invoicebot.channels.base import JoinAsk
 from invoicebot.channels.profiles import ProfileIndex
-from invoicebot.channels.whatsapp.parse import CodeStart, ParsedWebhook, names_a_user_id, parse_webhook
+from invoicebot.channels.whatsapp.parse import (
+    CodeStart,
+    ParsedWebhook,
+    for_number,
+    names_a_user_id,
+    parse_webhook,
+)
 from invoicebot.channels.whatsapp.signature import verify_handshake, verify_signature
 from invoicebot.store.db import DATABASE_ERRORS
 from invoicebot.store.whatsapp_ids import all_bindings, bind
@@ -49,6 +55,8 @@ class WebhookDeps:
     app_secret: str
     verify_token: str
     sender_hash_key: str
+    #: Our number's id; messages Meta addresses to another number of the app are ignored.
+    phone_number_id: str | None = None
     #: Set only with ERP on.
     on_code: CodeHandler | None = None
     on_join: JoinHandler | None = None
@@ -116,7 +124,11 @@ async def _unknown_arrivals(deps: WebhookDeps, parsed: ParsedWebhook, stored: Re
 
 
 async def _identified(deps: WebhookDeps, payload: dict[str, Any]) -> ParsedWebhook:
-    """Parse ``payload`` against the stored bindings and store the ones it teaches."""
+    """Parse what ``payload`` holds for our number against the stored bindings, storing those it teaches."""
+    if deps.phone_number_id is not None:
+        payload, other = for_number(payload, deps.phone_number_id)
+        if other:
+            logger.info("ignored %d changes for another number of the app", other)
     bindings = {}
     if names_a_user_id(payload):
         async with deps.intake_deps.pool.connection() as conn:
