@@ -996,3 +996,18 @@ either. A Peruvian DNI is 8 digits; the MTC number has no single known shape. No
 - **Blocks:** a small brief in `exports/unit.py` (a `_dni` reader beside `_ruc`) with a test; no new text, a failing
   value is left out and shown as missing as for RUC.
 - **Source:** brief 1215-1811; left over from #521.
+
+### 69. Embarques: a second file of an album at a ticket, invoice, guide, BL or DAM goes to capture
+
+"Subir ticket" (and the other kinds that answer with their own screen) takes one file and closes its step. A second
+photo or PDF sent right after, as an album does, finds no step open and is capture's: it gets BR-S09 "Estoy leyendo tu
+comprobante" and is read as an invoice. Only the kinds with no answer screen (Booking, Otra) keep the step open for the
+next file (`screens_files.take`, R-E10). The spec says a file sent while no step is open is handled as today, so this
+matches it; a two-page ticket or BL sent as two photos still ends in capture. Nothing is changed.
+
+| Options                                                                                                                     | Recommended and why                                                           |
+| --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| A. Keep the step open for a short while after a filing, so the next file is refused with a hint / B. As today / C. Take it | A: nothing reaches capture by mistake, and the person is told to send one file |
+
+- **Blocks:** a small brief in `exports/screens_files.py` with a test; A needs one new text (copy question).
+- **Source:** walk 3 of exports (chat-input screens).
