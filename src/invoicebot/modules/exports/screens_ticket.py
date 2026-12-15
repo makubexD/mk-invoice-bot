@@ -15,7 +15,7 @@ from invoicebot.kernel.amounts import plain
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import checks, documents, records, ticket, unit
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
+from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, mark, screen, step
 from invoicebot.modules.exports.screens_files import ask_file
 from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_packing import seals_taken
@@ -57,9 +57,10 @@ async def _show(ctx: ModuleContext, operation: records.Operation, rows: Sequence
     differing = next((row for row in rows if row.get("found")), None)
     if differing is not None:
         await ctx.set_focus("seal_differs", {"operation": operation.id, "checks": list(rows)})
+        asked = f"{operation.id}_{_seal_mark(differing)}"
         answers = (
-            button("sealticket", ctx.texts["EM-131"], operation.id),
-            button("sealnoted", ctx.texts["EM-132"], operation.id),
+            button("sealticket", ctx.texts["EM-131"], asked),
+            button("sealnoted", ctx.texts["EM-132"], asked),
         )
         values = {"found": differing["found"], "expected": differing["value"]}
         await ctx.reply("EM-042", record=operation.number, buttons=answers, **values)
@@ -72,6 +73,10 @@ async def _show(ctx: ModuleContext, operation: records.Operation, rows: Sequence
     )
     values = {"weight": plain(weight), "checks": "\n".join(_line(ctx, row) for row in rows)}
     await ctx.reply("EM-041", record=operation.number, buttons=buttons, **values)
+
+
+def _seal_mark(row: Mapping[str, str]) -> str:
+    return mark(f"{row['field']}={row['found']}")
 
 
 def _rows(found: Sequence[checks.Check]) -> list[dict[str, str]]:
@@ -167,15 +172,16 @@ async def _seals(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
 
 
 async def _answer_seal(ctx: ModuleContext, seams: Seams, arg: str, *, from_ticket: bool) -> None:
-    if (operation := await workable(ctx, arg)) is None:
+    operation_id, _, shown = arg.partition("_")
+    if (operation := await workable(ctx, operation_id)) is None:
         return
     focus = ctx.focus
     if focus is None or focus.step != "seal_differs" or focus.state.get("operation") != operation.id:
         return  # answered before, or the question is gone
     rows = [dict(row) for row in focus.state["checks"]]
     differing = next((row for row in rows if row.get("found")), None)
-    if differing is None:
-        return
+    if differing is None or _seal_mark(differing) != shown:
+        return  # a second tap, or the ticket was replaced
     found = differing.pop("found")
     differing["mark"] = "✓"
     if from_ticket:

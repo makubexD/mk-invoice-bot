@@ -189,7 +189,9 @@ async def test_without_a_booking_thread_no_screen_offers_enviar(reply: Reply) ->
     await reply.rig.chat.press(f"emb_send_{operation}")
     await reply.rig.chat.press(f"emb_more_{operation}")
 
-    assert _ids(await _last(reply, "EM-053")) == [f"emb_sent_{operation}", f"emb_open_{operation}"]
+    [mark_sent, back] = _ids(await _last(reply, "EM-053"))
+    assert mark_sent.startswith(f"emb_sent_{operation}_")
+    assert back == f"emb_open_{operation}"
     assert f"emb_mails_{operation}" not in _ids(await _last(reply, "EM-109"))
 
 
@@ -245,7 +247,8 @@ async def test_a_contact_without_an_address_keeps_the_text_to_copy(reply: Reply)
     await reply.rig.chat.press(f"emb_load_{reply.operation.id}")
 
     operation = reply.operation.id
-    assert _ids(await _last(reply, "EM-018")) == [f"emb_told_{operation}", f"emb_untold_{operation}"]
+    ids = _ids(await _last(reply, "EM-018"))
+    assert [i.rsplit("_", 1)[0] for i in ids] == [f"emb_told_{operation}", f"emb_untold_{operation}"]
 
 
 async def _bounced(task: Any, conn: Any, send: MailSend) -> None:

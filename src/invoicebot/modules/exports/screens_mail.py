@@ -5,6 +5,7 @@ The first answer to "which operation?" wins.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date, time
 
 from invoicebot.channels.base import InboundMessage
@@ -24,7 +25,7 @@ from invoicebot.modules.exports import (
 )
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.notice import offer_notice
-from invoicebot.modules.exports.screens import Seams, screen
+from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import fileable, show_files, take
 from invoicebot.modules.exports.screens_gate import refused, tell_confirmed
@@ -106,14 +107,36 @@ async def _said(seams: Seams, message_id: str) -> dict[str, unit.Value]:
     return mail_in.unit_facts(mail)
 
 
+async def _ask_again(
+    ctx: ModuleContext,
+    operation: records.Operation,
+    noted: records.Unit | None,
+    read: Mapping[str, unit.Value],
+    message_id: str,
+) -> None:
+    """EM-019 with the unit as the mail's "Correcto" would leave it now."""
+    facts = {**(await screens_unit.facts(ctx, noted)), **read}
+    shown = "\n".join(unit.line(name, value) for name, value in facts.items())
+    buttons = (
+        button("munit", ctx.texts["EM-123"], f"{operation.id}_{message_id}_{mail_in.unit_mark(noted)}"),
+        button("unit", ctx.texts["EM-124"], operation.id),
+    )
+    await ctx.reply("EM-019", record=operation.number, buttons=buttons, unit=shown)
+
+
 @screen("munit")
 async def _unit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """EM-019's "Correcto" for a mail: note what it says and confirm the unit."""
-    operation_id, _, message_id = arg.partition("_")
+    operation_id, _, rest = arg.partition("_")
+    message_id, _, shown = rest.rpartition("_")
     read = await _said(seams, message_id)
     if (operation := await workable(ctx, operation_id)) is None or await waits(
         ctx, operation, screens_unit.GUIDE
     ):
+        return
+    noted = await records.get_unit(ctx.conn, operation.id)
+    if read and mail_in.unit_mark(noted) != shown:  # someone noted other data since the offer
+        await _ask_again(ctx, operation, noted, read, message_id)
         return
     if not await seals_taken(ctx, seams, operation, read):
         return

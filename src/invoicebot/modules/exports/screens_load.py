@@ -259,7 +259,12 @@ async def _untold(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
 
 
 async def _answer(ctx: ModuleContext, seams: Seams, arg: str, *, told: bool) -> None:
-    if (operation := await workable(ctx, arg)) is None:
+    operation_id, _, shown = arg.partition("_")
+    if (operation := await workable(ctx, operation_id)) is None:
+        return
+    notice = await due_notice(ctx, operation)
+    if notice is None or notice.mark != shown:  # answered, or the facts changed since
+        await offer_notice(ctx, seams, operation.id)
         return
     await records.answer_notice(ctx.conn, By(ctx.person, ctx.now), operation, told=told)
     await offer_notice(ctx, seams, operation.id)  # answered, so this shows the card
