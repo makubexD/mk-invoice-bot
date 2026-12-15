@@ -183,12 +183,16 @@ def typed_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"] | None] | No
     return amount, "PEN" if found[1].upper().startswith("S/") else "USD"
 
 
+#: A typed year before this is a slip; "01/01/0001" would not read back from the book.
+_FIRST_YEAR = 2000
+
+
 def typed_date(text: str, today: date) -> date | None:
     """Return a typed ``dd/mm/yyyy``, or ``dd/mm`` as its last past one; None when not a past day."""
     bare = text.strip()
     if not _DAY_MONTH.fullmatch(bare):
         day = parse_date_text(bare)
-        return day if day is not None and day <= today else None
+        return day if day is not None and day.year >= _FIRST_YEAR and day <= today else None
     this_year = parse_date_text(f"{bare}/{today.year}")
     if this_year is not None and this_year <= today:
         return this_year
@@ -200,7 +204,7 @@ def _doc_in(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
     found = _DOC.search(text.upper())
     if found is None:
         return None
-    kind: Literal["factura", "boleta"] = "boleta" if found.group(1).startswith("B") else "factura"
+    kind: Literal["factura", "boleta"] = "boleta" if found.group(1).startswith(("B", "EB")) else "factura"
     return kind, doc_text(found.group(1), found.group(2))
 
 

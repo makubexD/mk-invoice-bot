@@ -459,3 +459,13 @@ def test_a_file_name_with_a_comma_does_not_hide_the_pdf_behind_a_fake_one() -> N
     new = entry_of(_mail(attachment_names=("a, b.pdf",)))
 
     assert new.files == "a‚ b․pdf"
+
+
+def test_a_comma_in_a_file_name_does_not_split_it_in_the_list() -> None:
+    """R-I12: "scan, 2026.pdf" stays one name, and a PDF-less mail is not asked about a fragment."""
+    names = ("scan, 2026.pdf", "notes.txt")
+    assert (
+        screens_link._pdf_name(_entry(files=entry_of(_mail(attachment_names=names)).files)) or ""
+    ).startswith("scan")
+    docx = entry_of(_mail(attachment_names=("Factura.pdf, copia.docx",)))
+    assert screens_link._pdf_name(_entry(files=docx.files)) is None
