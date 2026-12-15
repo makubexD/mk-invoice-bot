@@ -36,8 +36,6 @@ async def _list(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str
     offset = int(arg) if arg.isdecimal() else 0
     sold = await sales_api.figures.sold(ctx.conn)
     page = sold[offset : offset + _PAGE]
-    if not page and offset:  # a "Más" sent before the list shrank: show the first page
-        offset, page = 0, sold[:_PAGE]
     if not page:
         await screens.home(ctx)
         return
