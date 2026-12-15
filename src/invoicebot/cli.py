@@ -121,6 +121,7 @@ from invoicebot.kernel.registry import ModuleState, Registry
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
+from invoicebot.logging import configure_logging
 from invoicebot.module_switch import SwitchRequest, switch_module
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.catalog.api import CatalogSettings
@@ -225,7 +226,12 @@ def main(
 
 
 def run() -> None:
-    """Console-script entry point: exit with the command's status (S10.5)."""
+    """Console-script entry point: exit with the command's status (S10.5).
+
+    Logging goes to stderr through the redaction filter before any command loads
+    secrets; command output stays on stdout (security-notes.md, Note).
+    """
+    configure_logging()
     sys.exit(main())
 
 

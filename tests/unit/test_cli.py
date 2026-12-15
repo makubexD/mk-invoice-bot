@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 
 import pytest
 
+from invoicebot import cli
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.cli import RESET_BUSY_MESSAGE, _parser, main
 from invoicebot.config.loader import load_directory
@@ -396,3 +398,28 @@ def test_auth_google_accepts_an_account_no_flow_names_with_the_flag(
     error = capsys.readouterr().err
     assert "is not configured" not in error
     assert "DATABASE_URL" in error
+
+
+def test_run_installs_log_redaction_before_main(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A CLI command's log line with a bot token is redacted on stderr; stdout is untouched."""
+    token = "bot" + "123456789" + ":" + "AAFakeToken_ForTests-abc"
+    saved = (logging.getLogger().handlers[:], logging.getLogger().level)
+
+    def fake_main() -> int:
+        logging.getLogger("httpx").warning("HTTP Request: %s", f"https://api.telegram.org/{token}/getMe")
+        return 0
+
+    monkeypatch.setattr(cli, "main", fake_main)
+    try:
+        with pytest.raises(SystemExit):
+            cli.run()
+    finally:
+        root = logging.getLogger()
+        root.handlers[:] = saved[0]
+        root.setLevel(saved[1])
+    captured = capsys.readouterr()
+    assert token not in captured.err
+    assert "bot***" in captured.err
+    assert captured.out == ""
