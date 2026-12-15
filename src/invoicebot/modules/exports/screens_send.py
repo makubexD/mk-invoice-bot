@@ -13,6 +13,7 @@ from invoicebot.kernel.mail import MailDraft
 from invoicebot.kernel.mail_send import MailSender
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.sale_folder import MAX_BYTES
+from invoicebot.kernel.shown import file_name
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.exports import documents, ids, letters, mail_out, records, rights
 from invoicebot.modules.exports.audit import By
@@ -24,6 +25,8 @@ from invoicebot.modules.sales import api as sales_api
 
 #: The focus steps of a reply: shown and waiting for "Enviar", or waiting for another text.
 _SHOWN, _EDIT = "mail_shown", "mail_text"
+#: A stranger's file name is shown cut to this, with its links broken (R-I5).
+_NAME_SHOWN = 60
 #: What "Editar texto" takes, and what one message holds (R-E32, P1).
 _TEXT_MAX = 600
 _SCREEN_MAX = 1024
@@ -194,7 +197,7 @@ async def _show(ctx: ModuleContext, ready: _Ready, arg: str, text: str) -> None:
     await ctx.set_focus(_SHOWN, _shown_state(ready, arg, text))
     new = ready.addressed.new
     recipients = "\n".join(f"⚠ {a}" if a in new else a for a in ready.addressed.to)
-    files = "\n".join(f.name for f in ready.letter.files)
+    files = "\n".join(file_name(f.name, _NAME_SHOWN) for f in ready.letter.files)
     buttons = (
         button("mgo", ctx.texts["EM-145"], arg),
         button("medit", ctx.texts["EM-146"], arg),
@@ -294,6 +297,8 @@ async def _send_mail(
 
 async def _attachment(seams: Seams, filed: letters.Attached) -> MediaFile:
     data = await seams.folders.read_file(filed.file_id, MAX_BYTES)
-    if len(data) > MAX_BYTES or (ext := kind_of(data) or filed.name.rpartition(".")[2]) not in _MIMES:
+    # Only an XML has no signature to read; a PDF or photo is told by its bytes, never by its name.
+    ext = kind_of(data) or ("xml" if filed.name.lower().endswith(".xml") else "")
+    if len(data) > MAX_BYTES or ext not in _MIMES:
         raise StorageRefused("not a file that can be attached")
     return MediaFile(data, _MIMES[ext], filed.name)

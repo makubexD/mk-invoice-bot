@@ -127,6 +127,18 @@ async def test_another_type_is_refused_before_it_is_read(db_pool: Pool, tmp_path
     assert media.reads == []
 
 
+async def test_a_file_that_is_not_the_type_it_was_announced_as_is_refused(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E10: the sender's declared type is not proof; HTML sent as a PDF is not filed."""
+    chat, _, _, op = await _confirmed(db_pool, tmp_path)
+
+    refused = await _upload(chat, op, b"<html><script>x</script></html>")
+
+    assert refused.texts_with("EM-064")
+    assert await _filed(db_pool, op) == []
+
+
 @pytest.mark.parametrize("sender", [OWNER, DB_CHATTER])
 async def test_a_file_with_no_step_open_is_not_the_modules(
     db_pool: Pool, tmp_path: Path, sender: str

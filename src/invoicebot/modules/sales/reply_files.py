@@ -16,6 +16,7 @@ from invoicebot.kernel import numbers
 from invoicebot.kernel.files import kind_of
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.shown import file_name
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 #: The most files of one reply that are kept.
 MAX_FILES: Final = 5
 _NAME_MAX: Final = 80
+_SHOWN_NAME: Final = 60
 #: The failed runs after which a reply's files are given up, as Embarques does.
 _MAX_ATTEMPTS: Final = 10
 _SUFFIXES: Final = frozenset({".pdf", ".jpg", ".jpeg", ".png"})
@@ -53,6 +55,11 @@ def clean_name(name: str) -> str:
     path = PurePosixPath(name.replace("\\", "/"))
     stem = path.stem.lstrip(". ")[:_NAME_MAX] or "adjunto"
     return f"{stem}{path.suffix[:6]}"
+
+
+def shown_name(file: File) -> str:
+    """A stranger's file name as a chat may show it: cut, its links broken (R-I5)."""
+    return file_name(file["name"], _SHOWN_NAME)
 
 
 def listed(names: tuple[str, ...]) -> list[File]:
@@ -149,7 +156,13 @@ async def _tell(
     for file in attachments:
         if file["file_id"] is None:
             if not file.get("told"):
-                await task.notify(conn, quote.created_by, "VE-098", record=quote.number, file=file["name"])
+                await task.notify(
+                    conn,
+                    quote.created_by,
+                    "VE-098",
+                    record=quote.number,
+                    file=shown_name(file),
+                )
             file = {**file, "told": True, "tries": tries, "retry_at": retry_at}
         marked.append(file)
     await conn.execute(_SET_SQL, (Jsonb(marked), event_id))
@@ -171,7 +184,7 @@ async def _give_up(
     for file in attachments:
         if file["file_id"] is None:
             for person in dict.fromkeys((quote.created_by, *admins)):
-                await task.notify(conn, person, "VE-190", record=quote.number, file=file["name"])
+                await task.notify(conn, person, "VE-190", record=quote.number, file=shown_name(file))
             file = {**file, "given_up": True}
         marked.append(file)
     await conn.execute(_SET_SQL, (Jsonb(marked), event_id))
