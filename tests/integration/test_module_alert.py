@@ -1,4 +1,4 @@
-"""The admins hear at start about a module that did not start (BR-O11, R-A29).
+"""The admins hear at start about a module that did not start (R-A29).
 
 ``results`` needs ``sales``, which is not enabled, and ``catalog`` has no SUNAT port here.
 """
@@ -25,7 +25,8 @@ pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures
 async def _alerts(pool: Pool) -> list[str]:
     async with pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = 'BR-O11' ORDER BY id"
+            "SELECT payload_json->>'text' FROM outbox "
+            "WHERE payload_json->>'rule_id' LIKE 'AD-61%' ORDER BY id"
         )
         return [str(text) for (text,) in await cur.fetchall()]
 
@@ -37,7 +38,7 @@ async def clean(db_pool: Pool) -> AsyncIterator[None]:
     async def wipe() -> None:
         async with db_pool.connection() as conn:
             await conn.execute("DELETE FROM outbox")
-            await conn.execute("DELETE FROM ops_state WHERE key LIKE 'BR-O11:%'")
+            await conn.execute("DELETE FROM ops_state WHERE key LIKE 'module_off:%'")
 
     await wipe()
     yield
@@ -47,7 +48,7 @@ async def clean(db_pool: Pool) -> AsyncIterator[None]:
 async def test_each_module_that_did_not_start_is_sent_once_with_its_card_text(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """BR-O11: one alert for each, in the card's words; a restart inside the window adds none."""
+    """R-A29: one alert for each, in the card's words; a restart inside the window adds none."""
     cfg = load_config(EXAMPLE_CONFIG)
     (tmp_path / "erp.yaml").write_text("enabled: [admin, catalog, results]\n", encoding="utf-8")
     erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, code_key=CODE_KEY)
@@ -65,7 +66,7 @@ async def test_each_module_that_did_not_start_is_sent_once_with_its_card_text(
 
 
 async def test_with_no_module_running_a_dry_build_says_why(db_pool: Pool) -> None:
-    """BR-O11: every module failing leaves no wiring, and the admins are still told."""
+    """R-A29: every module failing leaves no wiring, and the admins are still told."""
     cfg = load_config(EXAMPLE_CONFIG)
     off = {"catalog": ModuleProblem("missing", ("modules.catalog.load",))}
     deps = ModuleDeps(_NoPort(), cfg.owner.ruc, control=_Control(off))
@@ -77,7 +78,7 @@ async def test_with_no_module_running_a_dry_build_says_why(db_pool: Pool) -> Non
 
 
 async def test_a_name_no_module_has_is_told_as_unknown(db_pool: Pool) -> None:
-    """BR-O11: a misspelled name in erp.yaml is named, not blamed on a key or a permission."""
+    """R-A29: a misspelled name in erp.yaml is named, not blamed on a key or a permission."""
     cfg = load_config(EXAMPLE_CONFIG)
     deps = ModuleDeps(_NoPort(), cfg.owner.ruc, control=_Control({"bnak": ModuleProblem("unknown")}))
 

@@ -365,8 +365,8 @@ OUTBOX_INTERVAL_S = 2.0
 SANDBOX_CHECK_TIMEOUT_S = 10.0
 #: Pause between two laptop sweeps: receipts first, then the overdue alerts (R-7.8, R-7.14).
 LAPTOP_SWEEP_S = 300.0
-#: The rule id of the admin alert for a module that did not start, and its rate-limit key prefix.
-RULE_MODULE_OFF = "BR-O11"
+#: The rate-limit key prefix of the admin alert for a module that did not start (R-A29).
+MODULE_OFF_KEY = "module_off"
 #: The longest a shutdown waits for the modules' after-commit jobs; the live container gets more (E-D121).
 ERP_SETTLE_S = 45.0
 #: The longest a shutdown waits for the SUNAT records still being written (E-D124).
@@ -1098,7 +1098,7 @@ async def _erp_for(
 
 
 async def _tell_modules_off(pool: Pool, cfg: Config, deps: ModuleDeps, erp: ErpWiring | None) -> None:
-    """Queue BR-O11 for each module that did not start.
+    """Tell the admins about each module that did not start (R-A29).
 
     With none running a dry build says why; it cannot see what only the server would refuse, nor a file
     wrong as a whole, so those stay in the log. A database error is logged: capture still starts (R-K17).
@@ -1115,9 +1115,9 @@ async def _tell_modules_off(pool: Pool, cfg: Config, deps: ModuleDeps, erp: ErpW
     try:
         async with pool.connection() as conn, conn.transaction():
             # Once per window for each module, so the restart of a module switch does not repeat it.
-            for name, line in (await off_lines(conn, off)).items():
+            for name, (text_id, line) in (await off_lines(conn, off)).items():
                 await queue_rate_limited_alert(
-                    conn, cfg.profiles, f"{RULE_MODULE_OFF}:{name}", every, RULE_MODULE_OFF, line
+                    conn, cfg.profiles, f"{MODULE_OFF_KEY}:{name}", every, text_id, line
                 )
     except psycopg.Error as err:
         logger.error("module alert not queued: %s at %s", type(err).__name__, error_where(err))
