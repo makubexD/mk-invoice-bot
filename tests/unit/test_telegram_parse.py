@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, InboundMessage
+from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, InboundMessage, SharedCard
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.telegram.client import GETFILE_MAX_BYTES, TelegramClient
@@ -487,3 +487,18 @@ async def test_a_documents_own_name_reaches_the_media_file(index: ProfileIndex, 
         file = await media.read("telegram", msg.attachments[0])
 
     assert (file.name, file.data) == ("F001-123.pdf", body)
+
+
+@pytest.mark.parametrize(
+    ("written", "phone"),
+    [("+51 987 654 321", "+51987654321"), ("987654321", "987654321")],
+)
+def test_a_telegram_contact_gives_only_its_number(written: str, phone: str, index: ProfileIndex) -> None:
+    """R-K38, E-D682: the card's name, vcard and ``user_id`` are dropped at the adapter."""
+    contact = {"phone_number": written, "first_name": "Persona", "user_id": 42, "vcard": "BEGIN:VCARD"}
+
+    (message,) = _parse(_update(_message(contact=contact)), index).messages
+
+    assert message.shared_card == SharedCard((phone,))
+    assert message.text == ""
+    assert "Persona" not in repr(message)

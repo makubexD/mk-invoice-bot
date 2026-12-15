@@ -24,8 +24,11 @@ from invoicebot.channels.base import (
     InboundMessage,
     JoinAsk,
     Link,
+    SharedCard,
+    card_phone,
     clean_file_name,
     clean_name,
+    shared_card,
     split_lines,
 )
 from invoicebot.channels.media_limits import document_kind
@@ -92,6 +95,7 @@ class _Content:
     text: str = ""
     attachments: list[Attachment] = field(default_factory=list)
     refused_file: bool = False
+    shared_card: SharedCard | None = None
 
 
 def parse_update(
@@ -170,6 +174,7 @@ def _parse_message(
                 text_lines=split_lines(content.text),
                 attachments=content.attachments,
                 refused_file=content.refused_file,
+                shared_card=content.shared_card,
                 reply_to_external_id=_reply_to(message, chat_id),
                 received_at=received_at,
             )
@@ -268,6 +273,10 @@ def _is_link(title: str, url: str) -> bool:
 def _content(message: dict[str, Any]) -> _Content | None:
     """Return the text and attachment a message carries, or ``None`` when its media is malformed."""
     text = _text(message)
+    contact = message.get("contact")
+    if isinstance(contact, dict):
+        # The number only: the name, the vcard and ``user_id`` never leave this function (R-K38).
+        return _Content(shared_card=shared_card([card_phone(contact.get("phone_number"))]))
     photo = message.get("photo")
     if photo is not None:
         attachment = _photo_attachment(photo)

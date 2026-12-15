@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -95,6 +96,49 @@ class Attachment(BaseModel):
         return data
 
 
+#: Numbers kept from one shared card (E-D682).
+CARD_PHONES_MAX = 4
+#: The most digits a phone number has (E.164), and the longest text read for one.
+_PHONE_MAX_DIGITS = 15
+_PHONE_TEXT_MAX_CHARS = 40
+_PHONE_TEXT = re.compile(r"\+?[0-9 ().\-]+")
+
+
+@dataclass(frozen=True)
+class SharedCard:
+    """What a shared contact gives the bot: phone numbers and how many cards came, nothing else (R-K38).
+
+    A number is ``+<digits>`` when the channel says the country code, else the bare digits as saved.
+    """
+
+    phones: tuple[str, ...] = field(default=(), repr=False)
+    cards: int = 1
+
+
+def card_phone(raw: object, wa_id: object = None) -> str | None:
+    """Return one card number as ``+<digits>`` or bare digits, or None when it is not a number.
+
+    ``wa_id`` is the channel's own id for the number and wins over the text the sharer saved.
+    """
+    if isinstance(wa_id, str) and wa_id.isascii() and wa_id.isdigit():
+        raw = f"+{wa_id}"
+    if not isinstance(raw, str) or len(raw) > _PHONE_TEXT_MAX_CHARS:
+        return None
+    text = raw.strip()
+    if _PHONE_TEXT.fullmatch(text) is None:
+        return None
+    digits = "".join(c for c in text if c.isdigit())
+    if not 0 < len(digits) <= _PHONE_MAX_DIGITS:
+        return None
+    return f"+{digits}" if text.startswith("+") else digits
+
+
+def shared_card(numbers: Iterable[str | None], cards: int = 1) -> SharedCard:
+    """Return a card from ``card_phone`` results: the first few distinct numbers."""
+    distinct = dict.fromkeys(number for number in numbers if number is not None)
+    return SharedCard(tuple(distinct)[:CARD_PHONES_MAX], cards)
+
+
 class InboundMessage(BaseModel):
     """One message as received from a channel, in canonical form."""
 
@@ -112,6 +156,8 @@ class InboundMessage(BaseModel):
     #: A document of a type the bot does not keep came with the message (BR-E07).
     #: Never stored, like ``text_lines``.
     refused_file: bool = Field(default=False, exclude=True)
+    #: A shared contact card. Never stored: a phone number is someone else's personal data.
+    shared_card: SharedCard | None = Field(default=None, exclude=True, repr=False)
     reply_to_external_id: str | None = None
     button_id: str | None = None
     received_at: datetime
