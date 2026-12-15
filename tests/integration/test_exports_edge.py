@@ -196,6 +196,18 @@ async def test_a_stale_usual_answer_does_not_overwrite_a_settled_fact(db_pool: P
     assert found.load_time == time(7, 30)
 
 
+async def test_a_usual_answer_for_a_fact_still_missing_is_saved_without_the_focus(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E11: a card answered after the focus timed out still sets the fact nobody has given."""
+    chat, op = await _confirmed(db_pool, tmp_path)
+    await chat.send("abc90000002")
+
+    await chat.press(f"emb_hc_{op}")
+
+    assert (await _operation(db_pool)).container_type == "40' HC"
+
+
 @pytest.mark.parametrize(
     "button",
     [

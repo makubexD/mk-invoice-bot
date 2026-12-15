@@ -174,16 +174,23 @@ async def _load(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
         await _carry_on(ctx, seams, operation.id)
 
 
-def _is_asking(ctx: ModuleContext, operation: records.Operation, fact: str) -> bool:
-    """Whether this person is at the question of ``fact`` for ``operation``: an older card's answer is not."""
+def _may_answer(ctx: ModuleContext, operation: records.Operation, fact: str) -> bool:
+    """Whether a button's answer for ``fact`` may be saved: the fact is still missing, or this person is at
+    its question. An old card never overwrites a settled fact."""
     focus = ctx.focus
-    return focus is not None and focus.step == fact and focus.state.get("operation") == operation.id
+    at_question = (
+        focus is not None
+        and focus.module == "exports"
+        and focus.step == fact
+        and focus.state.get("operation") == operation.id
+    )
+    return at_question or getattr(operation, _ASKS[fact][0]) is None
 
 
 @screen("hc")
 async def _hc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     if (operation := await workable(ctx, arg)) is not None:
-        if _is_asking(ctx, operation, "type"):
+        if _may_answer(ctx, operation, "type"):
             await _save(ctx, seams, operation, "type", ctx.texts["EM-172"])
         else:
             await _carry_on(ctx, seams, operation.id)  # an old card: what is still missing, not the value
@@ -192,7 +199,7 @@ async def _hc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) 
 @screen("usual")
 async def _usual(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     if (operation := await workable(ctx, arg)) is not None:
-        if _is_asking(ctx, operation, "hour"):
+        if _may_answer(ctx, operation, "hour"):
             await _save(ctx, seams, operation, "hour", load_time(seams.settings.current.load_hour))
         else:
             await _carry_on(ctx, seams, operation.id)
