@@ -27,6 +27,7 @@ from invoicebot.kernel.registry import (
     TaskDegraded,
 )
 from invoicebot.kernel.texts import LiveTexts
+from invoicebot.logging import error_where
 from invoicebot.ops.daily import StuckHook
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.db import Pool
@@ -122,7 +123,12 @@ class Summary:
             # The job runner's boundary: one person's failure must not leave the rest without theirs.
             except Exception as err:
                 failed += 1
-                logger.error("daily summary failed: %s", type(err).__name__, extra={"profile_id": person})
+                logger.error(
+                    "daily summary failed: %s at %s",
+                    type(err).__name__,
+                    error_where(err),
+                    extra={"profile_id": person},
+                )
         if failed:
             raise TaskDegraded(f"{failed} summary step(s) failed")
 
@@ -138,7 +144,12 @@ class Summary:
             # The job runner's boundary: a module's failure must not leave everyone without a summary.
             except Exception as err:
                 failed += 1
-                logger.error("before the summary, %s failed: %s", module.name, type(err).__name__)
+                logger.error(
+                    "before the summary, %s failed: %s at %s",
+                    module.name,
+                    type(err).__name__,
+                    error_where(err),
+                )
         return failed
 
     async def _holders(self) -> dict[str, frozenset[str]]:

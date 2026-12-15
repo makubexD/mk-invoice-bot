@@ -9,6 +9,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel.log import error_where
 from invoicebot.kernel.notices import SUMMARY, route_of, send_notice
 from invoicebot.kernel.registry import PendingItem, SummaryLine, SummaryScope, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
@@ -48,8 +49,10 @@ async def run(env: ExpensesEnv, task: TaskContext) -> DailyRun:
             read = not synced.skipped
             if synced.skipped:
                 logger.warning("expenses daily: an append is unfinished; the month check waits")
-        except (StorageRefused, StorageUnavailable):
-            logger.warning("expenses daily: the book could not be read")
+        except (StorageRefused, StorageUnavailable) as err:
+            logger.warning(
+                "expenses daily: the book could not be read (%s at %s)", type(err).__name__, error_where(err)
+            )
             complete = False
         await after.report_gone(task)
     searched = await invoices.run(env, task)

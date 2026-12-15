@@ -17,6 +17,7 @@ from invoicebot.channels.base import Button, Document, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel import shown, store
 from invoicebot.kernel.amounts import money
+from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import RECEIPTS_FOLDER, ModuleContext, TaskContext, TaskDegraded
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.wiring import SeamSlot
@@ -104,7 +105,7 @@ async def for_each_claim(
         # The job runner's boundary: the claim is tried again on the next tick.
         except Exception as err:
             failed += 1
-            logger.error("receipt claim %d failed: %s", claim.id, type(err).__name__)
+            logger.error("receipt claim %d failed: %s at %s", claim.id, type(err).__name__, error_where(err))
     if failed:
         raise TaskDegraded(f"{failed} claim(s) failed")
 

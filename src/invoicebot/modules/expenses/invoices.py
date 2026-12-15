@@ -21,6 +21,7 @@ from psycopg.rows import class_row
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel import capture_lookup
+from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import (
@@ -91,6 +92,9 @@ async def run(env: ExpensesEnv, task: TaskContext) -> bool:
     Returns False when the mailbox or Drive left something for the next run.
     """
     complete = True
+    left = 0
+    left_where = ""
+    left_type = ""
     by_ruc: dict[str, list[_Waiting]] = {}
     for expense in await _waiting(task):
         by_ruc.setdefault(expense.ruc, []).append(expense)
@@ -101,9 +105,18 @@ async def run(env: ExpensesEnv, task: TaskContext) -> bool:
             for expense in group:
                 try:
                     await _search(env, task, expense, mail or [])
-                except StorageUnavailable:
-                    logger.warning("expenses invoices: %s left for the next run", expense.number)
+                except StorageUnavailable as err:
+                    left += 1
+                    left_where = left_where or error_where(err)
+                    left_type = left_type or type(err).__name__
                     complete = False
+    if left:
+        logger.warning(
+            "expenses invoices: %d invoice(s) left for the next run (%s at %s)",
+            left,
+            left_type,
+            left_where,
+        )
     return complete
 
 
@@ -119,8 +132,12 @@ async def _from_mail(env: ExpensesEnv, ruc: str, since: date) -> list[Mailed] | 
         return []
     try:
         messages = await env.mail.find(ruc, since)
-    except StorageUnavailable:
-        logger.warning("expenses invoices: the mailbox could not be read")
+    except StorageUnavailable as err:
+        logger.warning(
+            "expenses invoices: the mailbox could not be read (%s at %s)",
+            type(err).__name__,
+            error_where(err),
+        )
         return None
     return await candidates.mailed(messages, env.reader, ruc)
 
