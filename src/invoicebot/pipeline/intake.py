@@ -8,6 +8,7 @@ The photo files a button press releases are deleted after that transaction (R-9.
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -146,6 +147,7 @@ class IntakeRoles:
     teach: TeachSetup | None = None
     field_ask: FieldAskSetup | None = None
     reset: Resetter | None = None
+    looping: Callable[[], list[str]] | None = None
     key_downloads: bool = True
     fetch_progress_after_s: int | None = None
 
@@ -396,6 +398,7 @@ def _command_context(roles: IntakeRoles, timezone: str) -> CommandContext:
         review_flows=roles.review_flows,
         reprocess_min_interval_s=roles.reprocess_min_interval_s,
         reset=roles.reset,
+        looping=roles.looping,
     )
 
 
