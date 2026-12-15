@@ -18,7 +18,14 @@ from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
-from invoicebot.pipeline.actions import ARRIVED_ACTION, INVALID_OK_ACTION, FieldAskSetup, send_not_confirmed
+from invoicebot.pipeline.actions import (
+    ARRIVED_ACTION,
+    INVALID_OK_ACTION,
+    SELF_SEND_ACTION,
+    SENT_ACTION,
+    FieldAskSetup,
+    send_not_confirmed,
+)
 from invoicebot.pipeline.done import MAIL_TO_KEY
 from invoicebot.pipeline.fetch_progress import make_fetch_progress_handler
 from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_prompt
@@ -2374,20 +2381,26 @@ async def test_invalid_ok_on_br_v02_sets_fetching_docs_with_a_fetch_job(
     assert texts == []
 
 
-async def test_arrived_drops_a_resend_held_for_sign_in(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+@pytest.mark.parametrize(
+    ("action", "batch_state"),
+    [(ARRIVED_ACTION, "sent"), (SENT_ACTION, "bounced"), (SELF_SEND_ACTION, "sent")],
+)
+async def test_a_settling_press_drops_a_resend_held_for_sign_in(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], action: str, batch_state: str
 ) -> None:
-    """BR-D01: [Ya llegó] settles the mail, so a later sign-in does not send it again."""
+    """BR-D01: a press that settles the mail drops the held resend, so a sign-in does not send it again."""
     profile_id = _profile()
     account = f"acct-{uuid4().hex}"
-    invoice_id = await _done_invoice(db_pool, profile_id, batch_state="sent")
+    invoice_id = await _done_invoice(db_pool, profile_id, batch_state=batch_state)
     async with db_pool.connection() as conn, conn.transaction():
         await hold_resend_for_auth(conn, invoice_id, "resend_laptop", "microsoft", account)
+        if action == SELF_SEND_ACTION:
+            await send_not_confirmed(conn, invoice_id, frozenset())
 
     async with db_pool.connection() as conn:
         await handle_inbound(
             conn,
-            _press(invoice_id, ARRIVED_ACTION, profile_id),
+            _press(invoice_id, action, profile_id),
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
