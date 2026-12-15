@@ -51,7 +51,7 @@ class _Sheets:
 def _written(lines: Sequence[Line] = RECORD) -> tuple[_Sheets, proforma.Content]:
     sheets = _Sheets()
     content = proforma.content_of(lines, Decimal("150.00"), TERMS)
-    asyncio.run(proforma.write(sheets, "file", HEADING, content))
+    asyncio.run(proforma.write(sheets, "file", HEADING, content, "%d/%m/%Y"))
     return sheets, content
 
 
@@ -196,7 +196,7 @@ def test_an_edit_of_the_terms_keeps_a_total_set_by_hand() -> None:
     """R-Q31, E-D280: a total that is not the sum of the lines survives another edit."""
     sheets, _ = _written()
     content = proforma.content_of(RECORD, Decimal("80.00"), TERMS)
-    asyncio.run(proforma.write(sheets, "file", HEADING, content))
+    asyncio.run(proforma.write(sheets, "file", HEADING, content, "%d/%m/%Y"))
     sheets.named["terms"] = [["A 30 días"]]
 
     assert _edit(sheets, content).total == Decimal("80.00")

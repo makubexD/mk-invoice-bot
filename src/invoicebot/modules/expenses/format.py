@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
-from invoicebot.kernel.report_format import DEFAULT_DATE_FORMAT
 from invoicebot.modules.expenses import names
 from invoicebot.modules.expenses.records import Expense, Payment
 from invoicebot.modules.expenses.settings import Account
@@ -38,9 +37,7 @@ def payment_state(
     return texts[PIECES["paid_full" if paid == invoice_total else "paid_more"]]
 
 
-def payments_text(
-    payments: Sequence[Payment], state: str, texts: Mapping[str, str], date_format: str = DEFAULT_DATE_FORMAT
-) -> str:
+def payments_text(payments: Sequence[Payment], state: str, texts: Mapping[str, str], date_format: str) -> str:
     """Return GA-009's ``{payments}``: each amount and day, then the payment state, or ``ninguno``."""
     if not payments:
         return texts[PIECES["no_payments"]]

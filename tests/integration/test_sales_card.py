@@ -178,7 +178,7 @@ async def test_the_date_format_setting_changes_the_dates_of_the_card(db_pool: Po
     chat = sales_chat(db_pool, tmp_path, CHANNELS[0])
     await chat.send("/ventas")
     settings = await chat.live_settings()
-    row = StoredSetting(DATE_FORMAT_KEY, "%Y-%m-%d", OWNER, datetime.now(UTC))
+    row = StoredSetting(DATE_FORMAT_KEY, "aaaa-mm-dd", OWNER, datetime.now(UTC))
     settings.put(DATE_FORMAT_KEY, row)
 
     replies = await chat.press(f"ven_open_{quote_id}")

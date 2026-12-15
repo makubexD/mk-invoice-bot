@@ -11,7 +11,6 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
-from invoicebot.kernel.report_format import DEFAULT_DATE_FORMAT
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.kernel.typed_lines import LINE_ROWS
 from invoicebot.kernel.untrusted import has_unsafe_char
@@ -101,7 +100,7 @@ async def write(
     file_id: str,
     heading: Heading,
     content: Content,
-    date_format: str = DEFAULT_DATE_FORMAT,
+    date_format: str,
 ) -> None:
     """Fill every range; each value is written raw, never as a formula."""
     ranges: tuple[tuple[str, Grid], ...] = (

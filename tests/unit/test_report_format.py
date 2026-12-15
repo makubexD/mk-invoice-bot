@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from invoicebot.kernel.live_settings import LiveSettings
+from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.report_format import (
     DATE_FORMAT_KEY,
     DATE_FORMATS,
@@ -36,13 +37,13 @@ def test_the_default_of_the_declared_setting_is_the_old_format() -> None:
 
 @pytest.mark.parametrize(
     ("form", "text"),
-    [("%d-%m-%Y", "04-01-2026"), ("%d.%m.%Y", "04.01.2026"), ("%Y-%m-%d", "2026-01-04")],
+    [("dd-mm-aaaa", "04-01-2026"), ("dd.mm.aaaa", "04.01.2026"), ("aaaa-mm-dd", "2026-01-04")],
 )
 def test_another_format_changes_every_date(form: str, text: str) -> None:
     assert shown_date(_live(form), DAY) == text
 
 
-@pytest.mark.parametrize("bad", ["", "%d/%m", "%H:%M", "%d/%m/%Y %H", "%d%m%Y", "%d/%m-%Y", "hoy", "%B"])
+@pytest.mark.parametrize("bad", ["", "%d/%m/%Y", "%d/%d/%Y", "%m/%d/%Y", "dd/mm/aa", "dd/mm/aaaa\n", "hoy"])
 def test_a_format_that_is_not_a_date_is_refused(bad: str) -> None:
     with pytest.raises(ValidationError):
         ReportSettings(date_format=bad)
@@ -50,7 +51,7 @@ def test_a_format_that_is_not_a_date_is_refused(bad: str) -> None:
 
 def test_a_refused_stored_format_leaves_the_default_in_use() -> None:
     live = _live(None)
-    skipped = live.load([StoredSetting(DATE_FORMAT_KEY, "%H", "owner", datetime(2026, 1, 1, tzinfo=UTC))])
+    skipped = live.load([StoredSetting(DATE_FORMAT_KEY, "hoy", "owner", datetime(2026, 1, 1, tzinfo=UTC))])
     assert skipped == [DATE_FORMAT_KEY]
     assert date_format(live) == "%d/%m/%Y"
 
@@ -58,3 +59,8 @@ def test_a_refused_stored_format_leaves_the_default_in_use() -> None:
 def test_every_offered_format_is_accepted() -> None:
     for form in DATE_FORMATS:
         assert ReportSettings(date_format=form).date_format == form
+        assert shown_date(_live(form), DAY) == DAY.strftime(DATE_FORMATS[form])
+
+
+def test_the_section_is_declared_only_for_a_module_that_asks() -> None:
+    assert Registry.build([], frozenset()).settings.section(DATE_FORMAT_KEY) is None
