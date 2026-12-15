@@ -10,9 +10,10 @@ from typing import Any
 import pyrage
 import pytest
 
-from invoicebot.auth.msal_cache import MsalHttp, (
+from invoicebot.auth.msal_cache import (
     AuthRequired,
     CheckInconclusive,
+    MsalHttp,
     PinnedAccount,
     TokenProvider,
     WrongMailbox,
@@ -154,7 +155,9 @@ def _id_token(mailbox: str) -> str:
 def _provider(tmp_path: Path, fake: FakeHttpClient) -> tuple[TokenProvider, pyrage.x25519.Identity, Path]:
     identity = pyrage.x25519.Identity.generate()
     cache_path = tmp_path / "owner.msal.age"
-    provider = TokenProvider(CLIENT_ID, PinnedAccount(ACCOUNT, MAILBOX), SCOPES, cache_path, identity, MsalHttp(fake))
+    provider = TokenProvider(
+        CLIENT_ID, PinnedAccount(ACCOUNT, MAILBOX), SCOPES, cache_path, identity, MsalHttp(fake)
+    )
     return provider, identity, cache_path
 
 
@@ -196,7 +199,12 @@ async def test_offline_access_scope_is_accepted(tmp_path: Path) -> None:
     identity = pyrage.x25519.Identity.generate()
     scopes = ("offline_access", *SCOPES)
     provider = TokenProvider(
-        CLIENT_ID, PinnedAccount(ACCOUNT, MAILBOX), scopes, tmp_path / "owner.msal.age", identity, MsalHttp(fake)
+        CLIENT_ID,
+        PinnedAccount(ACCOUNT, MAILBOX),
+        scopes,
+        tmp_path / "owner.msal.age",
+        identity,
+        MsalHttp(fake),
     )
     _login(provider)
 

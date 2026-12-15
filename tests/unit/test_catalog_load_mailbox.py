@@ -13,7 +13,6 @@ import pytest
 
 from invoicebot.catalog_load.mailbox import UNVERIFIED_SENDER, mail_files
 from invoicebot.modules.catalog.load import LoadFile
-from invoicebot.sinks.google_api import GoogleError
 
 NAMESPACES = (
     'xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" '
@@ -235,16 +234,32 @@ async def test_bad_zip_gives_one_file_with_a_problem() -> None:
 
 
 @pytest.mark.asyncio
-async def test_forbidden_list_raises_with_the_status_only() -> None:
-    """R-9.16: a 403 raises GoogleError whose message holds the status, not the query."""
+async def test_a_forbidden_list_is_one_problem_with_no_private_data() -> None:
+    """R-C23, R-9.16: a 403 on the search is a problem that names neither the query nor the answer."""
 
     def forbidden(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(403, content=json.dumps({"error": {"message": PRIVATE_SEARCH}}))
 
-    with pytest.raises(GoogleError, match="status 403") as caught:
-        await _collect(forbidden)
+    (loaded,) = await _collect(forbidden)
 
-    assert PRIVATE_SEARCH not in str(caught.value)
+    assert (loaded.problem, loaded.rows) == ("GoogleError", ())
+    assert PRIVATE_SEARCH not in repr(loaded)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_second_page_keeps_the_first_pages_files() -> None:
+    """R-C23: messages read before the listing failed stay."""
+    gmail = _Gmail([["m1"], ["m2"]], {m: {"a.xml": INVOICE} for m in ("m1", "m2")})
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if "pageToken" in request.url.params:
+            raise httpx.ConnectError("down", request=request)
+        return gmail.handle(request)
+
+    read, failed = await _collect(handle)
+
+    assert (read.problem, len(read.rows)) == (None, 1)
+    assert (failed.problem, failed.rows) == ("ConnectError", ())
 
 
 @pytest.mark.asyncio

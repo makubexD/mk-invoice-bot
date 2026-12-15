@@ -26,7 +26,7 @@ async def clean_outbox_and_config_claim(
     """Start each test with no outbox rows and no BR-O05 rate-limit claim."""
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM outbox")
-        await conn.execute("DELETE FROM ops_state WHERE key = %s", (RULE_CONFIG_ALERT,))
+        await conn.execute("DELETE FROM ops_state WHERE key LIKE %s", (f"{RULE_CONFIG_ALERT}:%",))
     yield
 
 
@@ -64,11 +64,25 @@ async def test_rejected_config_queues_one_alert_per_admin(
 async def test_second_rejection_inside_the_window_queues_none(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-9.6, BR-O05: a second rejection within the window queues no further alert."""
+    """R-9.6, BR-O05: the same reason rejected again within the window queues no further alert."""
+    cfg = load_config(EXAMPLE)
+
+    await _alert_config_rejected(db_pool, cfg, "yaml")
+    await _alert_config_rejected(db_pool, cfg, "yaml")
+
+    rows = await _outbox_rows(db_pool)
+    assert [recipient for recipient, _, _ in rows] == _admin_names(cfg)
+
+
+async def test_another_reason_inside_the_window_alerts_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-9.6, BR-O05: a rejection for another reason within the window is not silent."""
     cfg = load_config(EXAMPLE)
 
     await _alert_config_rejected(db_pool, cfg, "yaml")
     await _alert_config_rejected(db_pool, cfg, "validation")
 
     rows = await _outbox_rows(db_pool)
-    assert [recipient for recipient, _, _ in rows] == _admin_names(cfg)
+    assert sorted(recipient for recipient, _, _ in rows) == sorted(_admin_names(cfg) * 2)
+    assert sum("validation" in text for _, _, text in rows) == len(_admin_names(cfg))

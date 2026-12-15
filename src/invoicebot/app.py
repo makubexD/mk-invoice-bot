@@ -379,11 +379,11 @@ RESET_DRAIN_S = 30.0
 PG_DUMP_CMD = ("pg_dump",)
 #: BR-O04's alert ceiling: at most one backup-failure alert per twelve hours.
 BACKUP_ALERT_EVERY = timedelta(hours=12)
-#: BR-O05's alert ceiling: at most one rejected-config alert per hour.
+#: BR-O05's alert ceiling: at most one rejected-config alert per reason per hour.
 CONFIG_ALERT_EVERY = timedelta(hours=1)
 #: Retention runs half an hour after the backup, so it prunes what the dump kept (S15.1).
 RETENTION_DELAY = timedelta(minutes=30)
-#: The rule id and rate-limit key of the rejected-config alert (BR-O05).
+#: The rule id of the rejected-config alert, and its rate-limit key's prefix (BR-O05).
 RULE_CONFIG_ALERT = "BR-O05"
 
 
@@ -1931,7 +1931,7 @@ async def _alert_config_rejected(pool: Pool, cfg: Config, reason: str) -> None:
     text = MESSAGES[RULE_CONFIG_ALERT].format(reason=reason)
     async with pool.connection() as conn, conn.transaction():
         await queue_rate_limited_alert(
-            conn, cfg.profiles, RULE_CONFIG_ALERT, CONFIG_ALERT_EVERY, RULE_CONFIG_ALERT, text
+            conn, cfg.profiles, f"{RULE_CONFIG_ALERT}:{reason}", CONFIG_ALERT_EVERY, RULE_CONFIG_ALERT, text
         )
 
 
