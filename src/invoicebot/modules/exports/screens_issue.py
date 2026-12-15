@@ -80,10 +80,14 @@ def _listed(seams: Seams, kind: Kind) -> Issuer | None:
     return seams.issuer
 
 
-def _reversing(history: Iterable[issues.Issue]) -> set[str]:
-    """The invoices an accepted credit note of the bot reverses."""
+def _reversing(history: Iterable[issues.Issue]) -> set[tuple[str, str]]:
+    """The invoices an accepted credit note of the bot reverses, as (environment, document).
+
+    Each environment numbers its series from 1, so a bare document number could name a test and a
+    production invoice alike (R-E47).
+    """
     return {
-        str(issue.data["invoice_doc"])
+        (issue.environment, str(issue.data["invoice_doc"]))
         for issue in history
         if issue.kind == "credit_note" and issue.state == "accepted"
     }
@@ -104,13 +108,18 @@ async def _filed(
         if file.kind not in _CODE_OF:
             continue
         own = accepted.get((file.kind, file.doc or ""))
-        done = own is not None and file.kind == "invoice" and file.doc in reversed_docs
+        done = (
+            own is not None
+            and file.kind == "invoice"
+            and own is not None
+            and (own.environment, file.doc) in reversed_docs
+        )
         filed.append(issue_rules.Filed(file.kind, own is not None, own.environment if own else None, done))
     # A test document is never filed (R-E47), yet it stands or is reversed like any other (R-E41).
     on_file = {(file.kind, file.doc or "") for file in await records.files_of(ctx.conn, operation.id)}
     for (kind, doc), own in accepted.items():
         if kind == "invoice" and own.environment == "test" and (kind, doc) not in on_file:
-            filed.append(issue_rules.Filed(kind, True, "test", doc in reversed_docs))
+            filed.append(issue_rules.Filed(kind, True, "test", ("test", doc) in reversed_docs))
     return tuple(filed)
 
 
@@ -174,7 +183,7 @@ def _standing_invoice(history: list[issues.Issue], environment: str) -> issues.I
         if issue.kind == "invoice"
         and issue.state == "accepted"
         and issue.environment == environment
-        and _doc(issue) not in reversed_docs
+        and (issue.environment, _doc(issue)) not in reversed_docs
     ]
     return standing[-1] if standing else None
 
