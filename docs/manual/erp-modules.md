@@ -17,7 +17,7 @@ The ERP modules sit in front of capture; capture works the same with every modul
 
    ```sh
    uv run python scripts/check_erp_config.py "$LIVE_ROOT/config/erp.yaml"
-   podman restart -t 90 "$APP"
+   podman restart -t 100 "$APP"
    ```
 
    The check reads the file and, if there is one, the `config.yaml` beside it (its Google accounts), and what was chosen in the chat only where `DATABASE_URL` is set, as in the container; it prints `ok` or every module's problem. A missing file means no module is on; a bad value turns off its
@@ -434,7 +434,7 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
      ```sh
      podman cp "$GAUTH"/tokens/. "$APP":/data/tokens/
      podman exec -u 0 "$APP" sh -c 'chown bot /data/tokens/*.google.age && chmod 600 /data/tokens/*.google.age'
-     podman restart -t 90 "$APP"
+     podman restart -t 100 "$APP"
      podman exec "$APP" invoicebot telegram commands
      rm -rf "$GAUTH"
      ```
@@ -711,6 +711,6 @@ bot restarts, so the module's own "first check" in the turn-on guide still decid
 
 It writes the same `switch/<name>` row and the audit rows `module_switched` and `module_choice_removed`, with
 `before`, `after` and `via: cli` (secrets masked), authored by the owner's profile, so Ajustes → Historial lists
-them. Unlike the chat's switch, it does not restart the bot: nothing applies until you run `podman restart -t 90 "$APP"`.
+them. Unlike the chat's switch, it does not restart the bot: nothing applies until you run `podman restart -t 100 "$APP"`.
 After the restart, run the module's first check with fake entries only (never a real third party), and if it fails
 run `module original <name> --yes` or `module off <name> --yes` and restart again. The admin module cannot be switched.

@@ -165,7 +165,7 @@ lines removed first: see [accounts](accounts.md#connect-google-from-the-chat-r-k
    [details](../../deploy/README.md#postgres-down-the-webhook-answers-503-r-915)).
 3. Check the database: `podman ps --filter label=com.docker.compose.project=invoicebot-live`, and
    `podman logs <postgres id>`.
-4. Start it again: `podman start <postgres id>`. If the app is unhealthy after that, run `podman restart -t 90 "$APP"`.
+4. Start it again: `podman start <postgres id>`. If the app is unhealthy after that, run `podman restart -t 100 "$APP"`.
 5. Messages Meta retried in the meantime are stored once. Jobs that were running are picked up again after their
    lease expires.
 
