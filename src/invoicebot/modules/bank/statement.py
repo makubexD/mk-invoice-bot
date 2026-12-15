@@ -25,13 +25,16 @@ _ACCOUNT_TOKEN = re.compile(r"[\d*][\d*\- ]*")
 _RANGE = re.compile(
     r"(\d{2})/(\d{2})/(\d{4})\s*(?:al|a|-|–|—|hasta)\s*(\d{2})/(\d{2})/(\d{4})", re.IGNORECASE
 )
-_YEAR = re.compile(r"\b(\d{4})\b")
+#: A 20xx year, as ``first_month``: 0206 or 1999 is not a statement year.
+_YEAR = re.compile(r"\b(20\d{2})\b")
 _WORD = re.compile(r"[a-z]+")
 #: A figure with its sign marks (``-250.00``, ``(250.00)``, ``250.00-``); bounded, so a long run stays linear.
 _MINUS = frozenset({"-", "−"})
 _FIGURE = re.compile(r"([-−(]?)(\d[\d.,]{0,19})([)−-]?)(%?)")
 #: The only way a statement writes an amount: comma thousands, point decimals (R-G33).
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}")
+#: ``12 345.00``: three digits after one to three more across a space end one amount, not start one.
+_SPLIT_THOUSANDS = re.compile(r"(?<![\d/.,:-])\d{1,3}[ \u00a0\u202f']$")
 _AMOUNT_LIMIT = Decimal(10**12)  # what bank_statements' numeric(14,2) columns hold
 _PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/|\bPEN\b")
 _USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
@@ -41,8 +44,8 @@ _MOVEMENT_DATE = rf"\d{{2}}[/-]\d{{2}}|\d{{4}}-\d{{2}}-\d{{2}}|\d{{2}} ?(?:{_MON
 _MOVEMENT = re.compile(rf"\s*(?:{_MOVEMENT_DATE})", re.IGNORECASE)
 _FULL_MONTHS = {name: number for number, name in enumerate(MONTHS, start=1)} | {"septiembre": 9}
 
-_IN_LABELS = ("total abonos", "abonos", "total depositos", "depositos", "entradas", "creditos")
-_OUT_LABELS = ("total cargos", "cargos", "total retiros", "retiros", "salidas", "debitos")
+_IN_LABELS = ("total abonos", "total depositos", "abonos", "depositos", "entradas", "creditos")
+_OUT_LABELS = ("total cargos", "total retiros", "cargos", "retiros", "salidas", "debitos")
 _CLOSING_LABELS = ("saldo final", "saldo al cierre")
 
 
@@ -169,10 +172,13 @@ def _read_amount(line: str, *, signed: bool) -> Decimal | None:
 
     A balance may be negative (``signed``); a total of movements is read as its size.
     """
-    figures = [f for f in _FIGURE.findall(line) if ("." in f[1] or "," in f[1]) and not f[3]]
+    figures = [f for f in _FIGURE.finditer(line) if ("." in f[2] or "," in f[2]) and not f[4]]
     if not figures:
         return None
-    before, digits, after, _ = figures[-1]
+    last = figures[-1]
+    before, digits, after, _ = last.groups()
+    if _SPLIT_THOUSANDS.search(line[: last.start()]) and re.fullmatch(r"\d{3}\.\d{2}", digits):
+        return None  # written with a space for thousands: the part read would be a wrong amount
     digits = digits.rstrip(".,")
     if not _AMOUNT.fullmatch(digits):
         return None
@@ -184,7 +190,13 @@ def _read_amount(line: str, *, signed: bool) -> Decimal | None:
 
 
 def _read_total(lines: Sequence[str], labels: tuple[str, ...], *, signed: bool = False) -> Decimal | None:
-    return next((_read_amount(line, signed=signed) for line in lines if fold(line).startswith(labels)), None)
+    """The amount on the first line of the first label that has one: "total cargos" before "cargos por"."""
+    folded = [fold(line) for line in lines]
+    for label in labels:
+        for line, text in zip(lines, folded, strict=True):
+            if text.startswith(label):
+                return _read_amount(line, signed=signed)  # the label's first line decides, as before
+    return None
 
 
 def match(text: str, accounts: Sequence[BankAccount]) -> Result:

@@ -279,7 +279,9 @@ class MailSender:
                 await self._attempt(tasks[row.module], row)
             # The job runner's boundary: one send's failure must not leave the others waiting.
             except Exception as err:
-                logger.error("mail send %s failed: %s", row.send_id, type(err).__name__)
+                logger.error(
+                    "mail send %s failed: %s at %s", row.send_id, type(err).__name__, error_where(err)
+                )
 
     async def mark_sent(
         self, tasks: Mapping[str, TaskContext], conn: AsyncConnection[Any], send_id: str, sent: SentMail

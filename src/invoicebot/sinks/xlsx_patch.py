@@ -148,7 +148,13 @@ def _part_bytes(parts: list[tuple[zipfile.ZipInfo, bytes]], name: str) -> bytes:
 
 def _parse_xml(data: bytes) -> etree._Element:
     """Parse package XML with the hardened parser (no entities, DTD, network or huge trees)."""
-    return etree.fromstring(data, hardened_parser())
+    try:
+        root = etree.fromstring(data, hardened_parser())
+    except etree.XMLSyntaxError as err:  # a SyntaxError, not a ValueError: callers catch TemplateError
+        raise TemplateError("the package has an XML part that cannot be parsed") from err
+    if root.getroottree().docinfo.doctype or root.getroottree().docinfo.internalDTD is not None:
+        raise TemplateError("the package has an XML part with a DOCTYPE")  # no OOXML part has one
+    return root
 
 
 def _serialize(root: etree._Element) -> bytes:

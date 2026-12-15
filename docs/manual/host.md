@@ -27,7 +27,7 @@ Shared shell variables (`LIVE_ROOT`, `APP`) and what **reload** means are define
    A `pg_restore` newer than the server prints one `transaction_timeout` error and exits 1; that is the only error to
    expect here. If you stop after this step, `shred -u /tmp/db.dump`.
 
-4. Restore into live, only when step 3 passed (rehearsed on a throwaway stack 2026-12-14). The live Postgres publishes
+4. Restore into live, only when step 3 passed (rehearsed on a throwaway stack 2026-12-15, with a dump from migration 0062 migrated forward to 0063 by the deploy, and the undo). The live Postgres publishes
    no port, and its `pg_restore` (16) cannot read the nightly archive, which the app image's `pg_dump` (17) writes
    (`unsupported version (1.16) in file header`). So the current app image turns the archive into SQL and the live
    `psql` loads it. Run in bash, from the repo checkout, in a new terminal. Keep it open until the restored bot
@@ -139,9 +139,10 @@ damaged, or a change older than the history). Nothing here touches the live data
 
 `deploy.sh` rolls back by itself only when the new image fails its health check. When a bad release shows later, go
 back by hand. **Do not run `./deploy/deploy-live.sh <old tag>`**: it runs `alembic upgrade head` with the old image,
-and the old image does not know the newer revision. Rehearsed on a throwaway database 2026-12-09: the image from
-before migration `0053` printed `FAILED: Can't locate revision identified by '0053'` and exited 255, so the deploy
-aborts before the app is touched. Start the old image directly, with no migration step (the schema stays as it is;
+and the old image does not know the newer revision. Rehearsed on a throwaway stack 2026-12-15: the image from
+before migration `0063` printed `FAILED: Can't locate revision identified by '0063'` and `deploy aborted: migrations
+failed; the previous app keeps running`, and the script exited 1 (it also writes a `pre-<tag>.sql.gz` of the migrated
+database first), so the app is not touched. Start the old image directly, with no migration step (the schema stays as it is;
 migrations are expand only, so the old image runs on it):
 
 ```sh
@@ -204,7 +205,17 @@ plain words. Task failure lines hold only the error class and place (`where`). A
   - `job N (step) failed, attempt K of 5` (a queue job): `retry in M min` or `parked`. A parked job fails its invoice and
     tells the admins (BR-S03); a job whose worker died twice is parked by `worker X: job N died twice; parking it`.
   - `mail send ... given up after` (a mail the sender could not deliver; the module tells the person in chat) and
-    `mail send ... left` (it went). A send stuck before either line is waiting for the next sweep.
+    `mail send ... left` (it went); `mail send ... failed: <class> at <file:line>` is one sweep that failed and is retried. A send stuck before either line is waiting for the next sweep.
+  - `mail send ... held as a draft`: the ERP mail switch (`send_enabled` and `send_only_to` in the `mail:` block of `erp.yaml`, not `mail.send_enabled` of `config.yaml`) kept the mail in
+    Gmail on purpose; it is not an error, and the person who pressed send is told in chat.
+  - `exports mail ...: N of M offers kept, unverified`: an unverified forwarder's mail raised more offers than the
+    limit; the area holders get EM-614 when the day's cap is reached.
+  - `sales reply N: files not saved` (warning, retried by the module's periodic task; the person is told once, and the
+    admins when the files are given up).
+  - `a supplier's PDF was not saved` and `a quotation was not filed` (warnings, retried by the module's periodic task;
+    the person is told CP-196 for the PDF, nobody for the expense filing).
+  - `perunio credits not recorded`, `perunio block not recorded`, `sunat: unexpected library failure`: each carries
+    the error class and `at file:line`.
   - A periodic task's failure line carries `where` (file and line of the error) as a log field; the text of the error is
     never logged.
   - `after-commit job failed` (a module's follow-up, such as filing or a notice, lost after its message was saved).

@@ -376,7 +376,7 @@ EXPORTS = Catalog(
         "EM-596": "pesa más de 3 MB",
         "EM-597": "tiene un lado de más de 4000 píxeles",
         "EM-598": "no es una imagen PNG o JPG",
-        "EM-600": "Ahora hay otras imágenes en proceso. Vuelve a pulsar en un momento.",
+        "EM-600": "Ahora hay otras imágenes en proceso. Vuelve a tocar en un momento.",
         "EM-599": "Lee logo.png, header.png y signature.png de la carpeta «brand»",
     },
     kinds={

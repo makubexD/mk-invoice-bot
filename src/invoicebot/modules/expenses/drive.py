@@ -33,6 +33,8 @@ _STAGED_FILE_MODE = 0o600
 #: A staged file with no document row is left this long before it counts as an orphan.
 _ORPHAN_AGE_S = 60 * 60
 _STAGING_DIR_MODE = 0o700
+#: A document id has fewer digits than bigint's 19; a longer name is not a staged file.
+_MAX_ID_DIGITS = 18
 #: How an invoice file's name starts (``names.invoice_file_name``), without case.
 _INVOICE_PREFIXES = ("factura_", "boleta_")
 
@@ -205,16 +207,25 @@ def _read_staged(path: Path) -> bytes | None:
 
 
 def _old_staged_ids(data_dir: Path) -> dict[int, Path]:
-    """Return by document id the files staged long ago; names that are not ``<id>.<ext>`` are ignored."""
+    """Return by document id the files staged long ago; names that are not ``<id>.<ext>`` are ignored.
+
+    Another run may delete a file between the listing and its age check; that file is simply not listed.
+    """
     directory = _staging_dir(data_dir)
     if not directory.is_dir():
         return {}
     cutoff = time.time() - _ORPHAN_AGE_S
-    return {
-        int(path.stem): path
-        for path in directory.iterdir()
-        if path.stem.isdecimal() and path.lstat().st_mtime < cutoff
-    }
+    found: dict[int, Path] = {}
+    for path in directory.iterdir():
+        if not (path.stem.isascii() and path.stem.isdecimal() and len(path.stem) <= _MAX_ID_DIGITS):
+            continue
+        try:
+            old = path.lstat().st_mtime < cutoff
+        except FileNotFoundError:
+            continue
+        if old:
+            found[int(path.stem)] = path
+    return found
 
 
 async def stage(data_dir: Path, staged: StagedFile) -> None:

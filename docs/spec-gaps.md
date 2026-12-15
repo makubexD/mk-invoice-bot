@@ -2,17 +2,27 @@
 
 Product gaps found by checking a spec against code and tests. A bug goes to a fix with a test, not here.
 
-## specs/erp/results (checked 2026-12-09)
+## specs/erp/results (checked 2026-12-15)
 
-Covered: all 19 requirements `R-W1` to `R-W19` and decisions `E-D460` to `E-D473` against `src/`, `migrations/` and
-`tests/`; the 49 text ids (`RS-*`) are proved as a catalog by `tests/unit/test_results_texts.py`, so they have no test
-of their own by id.
+Covered: all 19 requirements `R-W1` to `R-W19`, decisions `E-D460` to `E-D466` and `E-D473`, the 54 text ids
+(`RS-*`, compared with `texts_es.py`) and the known limits of section 5, against `src/`, `migrations/` and `tests/`.
 
-No open gaps.
+| Id | Gap |
+| --- | --- |
+| R-W6 | The container question lists the 8 newest accepted quotations (`_OFFERED`); the spec states no cap. An older container is reached later through Resultados › Ver costos › Añadir gasto (owner only). |
+| R-W6 | Gastos made by Receipts or Compras never get the container question (the spec says "/gastos"). Confirm for receipts of Transporte or Pallets. |
+| R-W7 | "Recent gasto": the list of gastos without a container is paged, not limited to recent ones. |
+| R-W8 | `containers.link` does not itself refuse a Compras gasto; only the offers and the readers skip it, so a forged press links a row that is never counted. |
+| R-W9 | The same credit note filed twice with no readable number counts twice in the sale until its number is typed (EM-065 asks); before this check two different unnumbered notes counted once. The spec does not say which reading holds while a number is missing; holding the sale as proforma until every counted note has a number would remove both errors. |
+| R-W16 | A provisional container's list line says "provisional" where the spec's "collected share" would go. Matches `docs/mockups-e8-results.md`. |
+| R-W17 | The month screen shows the total of gastos with no container; the split by category is on the "Gastos sin embarque" screen. |
 
-Fixed in the same change: the results text tests cited `R-W3` (computed when asked, nothing stored or sent) for the RS
-text catalog; they now cite spec section 3, and `tests/unit/test_results_module.py` proves R-W3 (no daily, periodic,
-summary or mail task).
+Not proved by a test yet: E-D460 (a person with only Gastos answers GA-041; every test runs as owner), RS-505, RS-517
+and RS-524 as rendered text, the R-W6 cap, R-W3 beyond "no jobs", and ROUND_HALF_UP of R-W11 on a non-round
+proportion.
+
+Fixed in the same change: two credit notes still to be numbered counted as one in the sale (`net_of` keyed them
+together), so the sale was too high; each unnumbered file now counts.
 
 ## specs/erp/mvp1 (checked 2026-12-14)
 

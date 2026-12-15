@@ -198,7 +198,7 @@ ADMIN_CATALOG = Catalog(
         "AD-019": "¿El trabajo de quién?",
         "AD-020": "¿Quién queda a cargo del trabajo de {name}?",
         "AD-021": "¿Hasta qué fecha? Escríbela así: 15/12.",
-        "AD-022": "Esa fecha no sirve. Escribe una desde hoy y dentro de 6 meses, así: 15/12.",
+        "AD-022": "Esa fecha no sirve. Escribe una entre hoy y dentro de 6 meses, así: 15/12.",
         "AD-023": (
             "{holder} verá y llevará {areas} de {name} hasta el {date}. "
             "No podrá cambiar permisos ni verá Facturas."
@@ -228,7 +228,7 @@ ADMIN_CATALOG = Catalog(
         "AD-055": "No conozco {unknown}. Este mensaje no lleva partes entre llaves. Escríbelo otra vez.",
         "AD-056": "Falta {missing}. Escríbelo otra vez con {placeholders}.",
         "AD-057": "Revisa las llaves: cada parte va escrita como en el original. Escríbelo otra vez.",
-        "AD-058": "Máximo {max} letras y el tuyo tiene {length}. Escríbelo otra vez.",
+        "AD-058": "Máximo {max} caracteres y el tuyo tiene {length}. Escríbelo otra vez.",
         "AD-059": "Este texto va en un botón: una sola línea. Escríbelo otra vez.",
         "AD-061": "No repitas {repeated}: va como en el original. Escríbelo otra vez.",
         "AD-062": "Ya hay otro botón que dice «{text}». Cambia ese primero o usa otras palabras.",
@@ -264,7 +264,7 @@ ADMIN_CATALOG = Catalog(
         "AD-032": "Listo: {type}, {route}.",
         "AD-060": "Listo: quité el correo de {name}.",
         "AD-080": "Escribe el porcentaje. Ejemplo: 10 o 12.5.",
-        "AD-081": "Escribe el texto en una sola línea, de hasta {max} letras.",
+        "AD-081": "Escribe el texto en una sola línea, de hasta {max} caracteres.",
         "AD-082": "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00.",
         "AD-083": "Toca una opción o escribe su nombre.",
         "AD-084": "Listo: cambié {setting}. Si hoy ya se cumplió, vale desde mañana.",
@@ -391,7 +391,7 @@ ADMIN_CATALOG = Catalog(
             "vale desde el mes que viene."
         ),
         "AD-603": "Escribe el código del anexo: 4 números, como en la Ficha RUC.",
-        "AD-604": "Escribe la dirección del anexo, en una sola línea de hasta {max} letras.",
+        "AD-604": "Escribe la dirección del anexo, en una sola línea de hasta {max} caracteres.",
         "AD-605": "Nombre: {name}\nCódigo del libro: {sheet_code}\nCuenta {state}",
         "AD-174": "Módulos",
         "AD-175": "encendido",
@@ -564,7 +564,7 @@ ADMIN_CATALOG = Catalog(
         "AD-831": "Listo: {setting} queda en {value}. Vale para los PDF nuevos.",
         "AD-832": "Ver PDF",
         "AD-833": "Cargar ahora",
-        "AD-834": "se hace al pulsar",
+        "AD-834": "se hace al tocar",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -675,9 +675,9 @@ ADMIN_CATALOG = Catalog(
     samples={
         "code": ("el código del mensaje", "AD-012"),
         "count": ("cuántos son", "3"),
-        "length": ("las letras de tu texto", "650"),
+        "length": ("los caracteres de tu texto", "650"),
         "list": ("lo que significa cada parte", "{name} el nombre de la persona"),
-        "max": ("el máximo de letras", "600"),
+        "max": ("el máximo de caracteres", "600"),
         "missing": ("la parte que falta", "{link}"),
         "AD-811.missing": ("los permisos que faltan", "redactar correos, hojas de cálculo"),
         "notes": ("lo que el bot llena", "El bot llena: {name} el nombre."),
@@ -730,8 +730,8 @@ ADMIN_CATALOG = Catalog(
             "• Cuenta Google: listo\n• Libro de gastos: falta",
         ),
         "AD-037.text": ("lo que escribiste", "ana@ejemplo"),
-        "AD-081.max": ("el máximo de letras", "40"),
-        "AD-604.max": ("el máximo de letras", "120"),
+        "AD-081.max": ("el máximo de caracteres", "40"),
+        "AD-604.max": ("el máximo de caracteres", "120"),
         "AD-605.name": ("el nombre de la cuenta", "Banco A"),
         "AD-605.state": ("si la cuenta se usa", "activa"),
         "sheet_code": ("el código de la cuenta en el libro", "BCA"),

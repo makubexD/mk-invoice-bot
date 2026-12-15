@@ -93,9 +93,11 @@ async def _none(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
 
 @screen("mdate")
 async def _date(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """EM-072's "Confirmar" and EM-073's "Actualizar": ``<operation>_<day>[_<hour>]``."""
+    """EM-072 or EM-073 button: ``<operation>_<day>[_<hour>][_m<mark of the date it replaces>]``."""
     operation_id, _, when = arg.partition("_")
-    day, _, hour = when.partition("_")
+    day, *rest = when.split("_")
+    shown = next((r[1:] for r in rest if r.startswith(mail_in.DATE_MARK_PREFIX)), None)
+    hour = next((r for r in rest if not r.startswith(mail_in.DATE_MARK_PREFIX)), "")
     try:
         changes: dict[str, object] = {"load_date": date.fromisoformat(day)}
         if hour:
@@ -104,6 +106,10 @@ async def _date(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
         await home(ctx)
         return
     if (operation := await workable(ctx, operation_id)) is None:
+        return
+    if shown is not None and shown != mail_in.date_mark(operation.load_date, operation.load_time):
+        # The date changed since the offer: a second tap or an old mail's offer sets nothing.
+        await card(ctx, seams, operation.id)
         return
     await records.update_operation(ctx.conn, By(ctx.person, ctx.now), operation, changes)
     if (saved := await records.get_operation(ctx.conn, operation.id)) is not None:

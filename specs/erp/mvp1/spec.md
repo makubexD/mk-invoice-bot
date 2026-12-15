@@ -81,7 +81,7 @@ New ids follow the capture catalog (`rules/messages_es.py`, `specs/06-business-r
 | BR-F24      | ⚠ Perunio: quedan {credits} créditos (aviso bajo {threshold}).                                                                                               |
 | BR-F25      | ❗ Perunio sin créditos. Paré las búsquedas por clave hasta que recargues; toca "Ya recargué" cuando lo hagas.                                               |
 | BR-F26      | ❗ Perunio rechazó la clave de acceso. Paré las búsquedas. Revisa la clave en el servidor y toca "Probar".                                                   |
-| BR-F27      | ❗ La respuesta de {source} cambió de forma y ya no la entiendo. Paré esas consultas hasta que se corrija mk-sunat-api. Toca "Probar" cuando esté corregido. |
+| BR-F27      | ❗ La respuesta de {source} cambió de forma y ya no la entiendo. Paré esas consultas hasta que se actualice el bot. Toca "Probar" cuando esté corregido. |
 | BR-K06      | ✏️ Envíame la clave corregida de #{id}: RUC, serie y número.                                                                                                 |
 | BR-F28      | 🔄 Vuelvo a usar Perunio. Lo pruebo con #{id}.                                                                                                               |
 | BR-F28_none | 🔄 Vuelvo a usar Perunio; la próxima búsqueda lo prueba.                                                                                                     |

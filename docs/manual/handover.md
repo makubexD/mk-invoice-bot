@@ -23,9 +23,9 @@ code (to 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
 - **WhatsApp**: the webhook follows the tunnel; free notices, and paid template notices only if you turn them on.
 
 Not built: issuing the guide, export invoice and credit note from the bot (waits for `mk-sunat-api` to be able to issue;
-issue in SOL meanwhile); the tax trail (mock-ups only); people on both channels (spec and mock-ups only); switching over
-to "Libro de bancos". Known live bug: forwarding a WhatsApp contact card at the number question answers "Ese número no sirve." (the
-people mock-up proposes the fix) (unsure: whether a fix is merged).
+issue in SOL meanwhile); the tax trail (mock-ups only); switching over
+to "Libro de bancos". People on both channels is built (approved 2026-12-14): the number question takes a forwarded
+contact card (`modules/admin/invite_number.py`).
 
 ## 2. Which modules are still off
 
@@ -38,7 +38,7 @@ cannot be checked from the repo). The other eight are built and off, in turn-on 
 | `bank`      | Needs the statements folder, each account's details and PDF passwords          |
 | `expenses`  | Needs the book up to date, `bank` on and a first run on copies                 |
 | `receipts`  | Needs `expenses` on and a choice of who may send receipts                      |
-| `sales`     | Needs the proforma sheet, the company mailbox signed in and four decisions     |
+| `sales`     | Needs the proforma sheet, the company mailbox signed in and a test address     |
 | `results`   | Read only; needs `sales` working                                               |
 | `exports`   | Needs `sales` with an accepted quotation, the company's anexo and two messages |
 | `purchases` | Needs the mailbox set up as for `sales` and supplier e-mails                   |
@@ -77,12 +77,12 @@ folder).
    SUNAT validity check is off, so check each receipt on SUNAT's site before approving it.
 7. **`sales`** (you; the server keeper pins and signs in the mailbox):
    [turn-on.md, "6. `sales` (Ventas)"](turn-on.md#6-sales-ventas). Proforma sheet, mailbox, folder, a throwaway address
-   of yours; answer the three questions in "Decide before turning on".
+   of yours; say if you want the default for a customer's reply changed (E-D693).
 8. **`results`** (you): [turn-on.md, "7. `results` (Resultados)"](turn-on.md#7-results-resultados). Mark the categories
    that are a container's cost.
 9. **`exports`** (you; no new sign-in, "Ventas" already covers it):
    [turn-on.md, "8. `exports` (Embarques)"](turn-on.md#8-exports-embarques). Add the company's anexo, write the letterhead
-   and seller messages (EM-301, EM-304), send the logo, header and signature images, answer its "Decide" lines.
+   and seller messages (EM-301, EM-304) and send the logo, header and signature images.
 10. **`purchases`** (you; the server keeper signs the mailbox in again):
     [turn-on.md, "9. `purchases` (Compras)"](turn-on.md#9-purchases-compras). Supplier e-mails in the catalog.
 11. **`inbox`** (you): [turn-on.md, "10. `inbox` (Correo)"](turn-on.md#10-inbox-correo).
@@ -112,8 +112,6 @@ folder).
   must provide" (O1 to O6), and Step 1 of `docs/plan-erp-exports-d.md`.
 - **Tax trail (E10):** five open points, each with a recommended answer:
   [mockups-e10-tax-trail.md](../mockups-e10-tax-trail.md), "Open points".
-- **People on both channels:** approve or change the mock-ups before any code:
-  [mockups-people-channels.md](../mockups-people-channels.md).
 - **Changing a bank account's book code** makes the check of past months compare the new code with old rows (E-D254,
   still open): [turn-on.md, "3. `bank` (Estados de cuenta)"](turn-on.md#3-bank-estados-de-cuenta).
 - **Not blocking:** who records bank movements that are not expenses, and the wording of a few Gastos messages:

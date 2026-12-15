@@ -624,3 +624,13 @@ def test_for_number_keeps_the_other_changes_and_odd_shapes(index: ProfileIndex) 
 
     assert kept["entry"] == [{"changes": [ours, "junk"]}, "junk"]
     assert dropped == 1
+
+
+def test_a_code_from_a_known_sender_is_never_stored(cfg: Config) -> None:
+    """R-K26: a known sender may send a code meant for another; the stored text is "/start", not the code."""
+    index = ProfileIndex.from_config(cfg, invite_pattern=CODE_PATTERN)
+
+    message = _only(_parse(_payload(_message(text={"body": "inv-ABCD2345"})), index))
+
+    assert message.text == "/start"
+    assert "ABCD2345" not in repr(message)

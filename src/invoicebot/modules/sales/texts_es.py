@@ -318,7 +318,7 @@ SALES = Catalog(
         "VE-531": "Días de validez",
         "VE-532": "Margen sugerido",
         "VE-533": "Cuenta habitual",
-        "VE-534": "El prefijo son de 1 a 8 letras o números.",
+        "VE-534": "El prefijo va de 1 a 8 letras o números.",
         "VE-535": "La validez va de 1 a 90 días.",
         "VE-536": "El margen va de 0 a 1000 %.",
         "VE-537": "y {n} más",

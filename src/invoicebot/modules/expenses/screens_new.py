@@ -275,7 +275,12 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
 
 async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: int) -> None:
     env = seams.env(ctx.timezone)
-    payment, proof = (None, None) if draft["proof"] is None else await payment_of(seams, draft)
+    kept = None if draft["proof"] is None else await payment_of(seams, draft)
+    if draft["proof"] is not None and kept is None:  # the proof expired: ask for it again
+        await ctx.set_focus(PROOF_STEP, new_draft("new"))
+        await ctx.reply("GA-002")
+        return
+    payment, proof = kept if kept is not None else (None, None)
     try:
         async with seams.slots.hold():
             expense, staged = await api.create_expense(

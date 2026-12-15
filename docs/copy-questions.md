@@ -186,3 +186,23 @@ and the ¿? pairs.
     - Proposed: keep them fixed.
 29. **Step times in `/estado`.** R-9.5 asks `/estado` to show where time went; today it shows the state only.
     - Proposed: the block in [the mock-up](mockups-estado-step-timings.md), for admins only.
+
+## Revisión 2026-12-15
+
+Fixed in code (wording only): VE-534, AD-022, AD-058, AD-081, AD-604, AD-834, BR-F19, BR-F27 (no longer names the
+library), BR-S06_decided, GA-047, RC-031. Left for the owner:
+
+30. **"Pásale este mensaje a quien administra el servidor."** K-033 and AD-617 say "mira el registro del bot", which
+    only the server person can read (same point as question 20 for BR-O*).
+    - Proposed: add the line to both.
+31. **Quote style.** AD-040, AD-042 and AD-062 use «…»; AD-009, AD-036 and AD-037 use straight quotes.
+    - Proposed: «…» everywhere.
+32. **"Añadir" or "Agregar".** RS-103, RS-104 and RS-005 say "añadir/quitar gasto"; GA-008 and GA-015 say "agregada".
+    - Proposed: "agregar" in both modules.
+33. **Notes written into an expense's history** (`receipts/approval.py`: "Por reembolsar a {persona}", "Comprobante
+    enviado por {persona}") are fixed in the code (R-U13), not in "Mensajes".
+    - Proposed: keep them fixed.
+34. **EM-553** "SUNAT sí tiene {doc}, que dejaste."
+    - Proposed: "…, la que el bot dejó sin confirmar."
+35. **GA-541** "La primera fila es un número desde 7."
+    - Proposed: "Escribe un número desde 7: es la primera fila del libro."

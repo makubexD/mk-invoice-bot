@@ -103,7 +103,7 @@ class GoogleDrive:
         created.
         """
         query = (
-            f"'{parent_id}' in parents and name = '{escape_query(name)}' "
+            f"'{escape_query(parent_id)}' in parents and name = '{escape_query(name)}' "
             f"and mimeType = '{FOLDER_MIME}' and trashed = false"
         )
         found = await self._find(query)
@@ -125,7 +125,9 @@ class GoogleDrive:
         A file with that name is reused and nothing is uploaded; otherwise one
         ``multipart/related`` request carries the metadata and the bytes.
         """
-        query = f"'{folder_id}' in parents and name = '{escape_query(name)}' and trashed = false"
+        query = (
+            f"'{escape_query(folder_id)}' in parents and name = '{escape_query(name)}' and trashed = false"
+        )
         found = await self._find(query)
         if found is not None:
             return _read_file(found)
@@ -148,7 +150,9 @@ class GoogleDrive:
 
         A file with that name is reused and nothing is copied, as ``put_file`` does.
         """
-        query = f"'{folder_id}' in parents and name = '{escape_query(name)}' and trashed = false"
+        query = (
+            f"'{escape_query(folder_id)}' in parents and name = '{escape_query(name)}' and trashed = false"
+        )
         found = await self._find(query)
         if found is not None:
             return read_id(found)

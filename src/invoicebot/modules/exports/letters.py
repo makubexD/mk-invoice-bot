@@ -137,7 +137,11 @@ async def _loading(asked: _Asked) -> Letter | None:
     pdf = await _proforma(asked, sale.agreed_version or sale.current_version)
     if pdf is None:
         return None
-    values = {"date": shown_date(asked.settings, day), "time": f"{hour:%H:%M}", "place": branch.address}
+    values = {
+        "date": shown_date(asked.settings, day),
+        "time": f"{hour:%H:%M}",
+        "place": branch.address or branch.name,
+    }
     return Letter(asked.texts["EM-207"].format(**values), (pdf,))
 
 
