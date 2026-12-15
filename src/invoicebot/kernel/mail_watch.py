@@ -19,6 +19,7 @@ from invoicebot.kernel.mail import CompanyMail, HistoryGone, ReadMail, SentMail
 from invoicebot.kernel.mail_send import MAX_ATTEMPTS, MailSender
 from invoicebot.kernel.registry import MailClaimer, MailHandler, MailSend, TaskContext, TaskDegraded
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.logging import error_where
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,7 @@ class MailWatch:
         self._tasks = tasks
         self._handlers = handlers
         self._transaction = next(iter(tasks.values())).transaction
+        self._given_up = False
 
     async def tick(self) -> None:
         """Retry the waiting sends, then handle what is new.
@@ -92,12 +94,17 @@ class MailWatch:
             new = await self._mail.new_since(history_id)
             ids, cursor = new.ids, new.cursor
         except HistoryGone:
+            logger.warning("mail history is gone; searching since the last check")
             # Taken before the search, so nothing that arrives meanwhile is passed over.
             cursor = await self._mail.cursor_now()
             ids = await self._mail.search_since(checked_at.date())
         settled = [await self._handle(message_id) for message_id in ids]
         if all(settled):
             await self._move(cursor)
+            if self._given_up:
+                self._given_up = False
+                # The cursor moved; failing this check tells the admins a mail was lost (BR-O08).
+                raise TaskDegraded("a mail was given up after repeated failures")
         else:
             # A held cursor means a message keeps failing: the third check in a row tells the admins (BR-O08),
             # before it is given up after MAX_ROUTE_ATTEMPTS.
@@ -122,7 +129,7 @@ class MailWatch:
         # The job runner's boundary: one message's failure must not end the check. The log holds the
         # message id and the error type only.
         except Exception as err:
-            logger.warning("mail %s not routed: %s", message_id, type(err).__name__)
+            logger.warning("mail %s not routed: %s at %s", message_id, type(err).__name__, error_where(err))
             if isinstance(err, StorageUnavailable) and not isinstance(err, StorageRefused):
                 return False
             return await self._count_failure(message_id)
@@ -135,6 +142,7 @@ class MailWatch:
                 return False
             await conn.execute(_SEE_SQL, (message_id, ""))
         logger.error("mail %s given up after %s checks", message_id, MAX_ROUTE_ATTEMPTS)
+        self._given_up = True
         return True
 
     async def _route(self, message_id: str) -> None:

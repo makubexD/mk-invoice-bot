@@ -229,7 +229,7 @@ async def test_row_becomes_dead_after_max_attempts(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """R-11.5: the row is marked dead at max_attempts and is never picked again."""
-    caplog.set_level(logging.ERROR)
+    caplog.set_level(logging.WARNING)
     calls = 0
 
     async def transport(row: OutboxRow) -> None:
@@ -260,6 +260,10 @@ async def test_row_becomes_dead_after_max_attempts(
     assert row[0] == "dead"
     assert row[1] == 3
     assert "(permanent)" not in caplog.text
+    retries = [r.getMessage() for r in caplog.records if "failed (RuntimeError), attempt" in r.getMessage()]
+    assert (
+        len(retries) == 2
+    )  # R-11.5: each retried failure leaves one line; the last one is the dead row's error
 
     assert await sender.send_pending() == 0
     assert calls == 3
