@@ -21,6 +21,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from secrets import token_hex
+from typing import Any, cast
 
 import msal
 import pyrage  # type: ignore[import-untyped]  # pyrage ships no type information
@@ -56,6 +57,17 @@ class WrongMailbox(AuthRequired):
     message = "Microsoft account {account} signed in as another mailbox than microsoft.accounts names (D164)"
 
 
+class CheckInconclusive(Exception):
+    """The daily check got no answer on whether the grant lives (R-6.7).
+
+    ``cause`` is an error code or exception type name, never a token.
+    """
+
+    def __init__(self, account: str, cause: str) -> None:
+        super().__init__(f"Microsoft token check of {account} got no answer: {cause}")
+        self.cause = cause
+
+
 @dataclass(frozen=True)
 class PinnedAccount:
     """A config account name and the one mailbox it may sign in as (D164)."""
@@ -66,6 +78,18 @@ class PinnedAccount:
 
 def _without_reserved(scopes: Sequence[str]) -> list[str]:
     return [scope for scope in scopes if scope not in _MSAL_RESERVED_SCOPES]
+
+
+#: Token endpoint errors that only a new sign-in mends.
+_REFUSED_ERRORS = frozenset({"invalid_grant", "interaction_required"})
+
+
+@dataclass(frozen=True)
+class MsalHttp:
+    """How MSAL reaches the identity platform: ``client`` replaces its own session, for tests."""
+
+    client: object | None = None
+    timeout_s: float | None = None
 
 
 class TokenProvider:
@@ -82,7 +106,7 @@ class TokenProvider:
         scopes: Sequence[str],
         cache_path: Path,
         identity: pyrage.x25519.Identity,
-        http_client: object | None = None,
+        http: MsalHttp | None = None,
     ) -> None:
         self._client_id = client_id
         self._account = account.name
@@ -90,7 +114,7 @@ class TokenProvider:
         self._scopes = _without_reserved(scopes)
         self._cache_path = Path(cache_path)
         self._identity = identity
-        self._http_client = http_client
+        self._http = http or MsalHttp()
 
     async def token(self) -> str:
         """Return a current access token, refreshing it silently if needed.
@@ -114,6 +138,21 @@ class TokenProvider:
             AuthRequired: as :meth:`token`, or the cache holds no token for ``scopes``.
         """
         return await asyncio.to_thread(self._token_for, _without_reserved(scopes))
+
+    def is_signed_in(self) -> bool:
+        """Return whether the account has a token cache, so a never-signed-in one is not checked (R-6.7)."""
+        return self._cache_path.is_file()
+
+    async def check(self) -> None:
+        """Spend the refresh token now, whatever access token is cached, to prove the grant lives (R-6.7).
+
+        No file or mail is touched: only the identity platform is called.
+
+        Raises:
+            AuthRequired: as :meth:`token`, the refresh token being refused.
+            CheckInconclusive: the endpoint was not reached or failed for another reason.
+        """
+        await asyncio.to_thread(self._check)
 
     def login_device_code(self, show: Callable[[str], None]) -> None:
         """Sign the account in with the device-code flow and save the cache.
@@ -174,6 +213,35 @@ class TokenProvider:
     def _token_for(self, scopes: Sequence[str]) -> str:
         cache = self._load_cache()
         app = self._application(cache)
+        result = app.acquire_token_silent(list(scopes), account=self._pinned_account(app))
+        self._save_if_changed(cache)
+        if not result or "error" in result:
+            raise AuthRequired(self._account)
+        access_token = result.get("access_token")
+        if not isinstance(access_token, str):
+            raise AuthRequired(self._account)
+        return access_token
+
+    def _check(self) -> None:
+        try:
+            cache = self._load_cache()
+            app = self._application(cache)
+            result = app.acquire_token_silent_with_error(
+                list(self._scopes), account=self._pinned_account(app), force_refresh=True
+            )
+            self._save_if_changed(cache)
+        # MSAL lets the HTTP library's errors through (OSError), raises ValueError on a bad answer
+        # MsalServiceError on a 5xx and KeyError on a discovery answer it cannot use.
+        except (OSError, ValueError, KeyError, msal.exceptions.MsalServiceError) as err:
+            raise CheckInconclusive(self._account, type(err).__name__) from err
+        # None means the cache holds no refresh token.
+        if result is None or result.get("error") in _REFUSED_ERRORS:
+            raise AuthRequired(self._account)
+        if "error" in result:
+            raise CheckInconclusive(self._account, str(result["error"]))
+
+    def _pinned_account(self, app: msal.PublicClientApplication) -> dict[str, Any]:
+        """Return the cache's one account when it is the pinned mailbox, else raise AuthRequired."""
         # The cache file is this account's alone; MSAL knows the account by its mailbox,
         # not by the config's account name, so the one account in it must be the pinned
         # mailbox (D164).
@@ -183,21 +251,16 @@ class TokenProvider:
         username = accounts[0].get("username")
         if not isinstance(username, str) or normalize_email(username) != self._mailbox:
             raise AuthRequired(self._account)
-        result = app.acquire_token_silent(list(scopes), account=accounts[0])
-        self._save_if_changed(cache)
-        if not result or "error" in result:
-            raise AuthRequired(self._account)
-        access_token = result.get("access_token")
-        if not isinstance(access_token, str):
-            raise AuthRequired(self._account)
-        return access_token
+        return cast("dict[str, Any]", accounts[0])
 
     def _application(self, cache: msal.SerializableTokenCache) -> msal.PublicClientApplication:
         return msal.PublicClientApplication(
             self._client_id,
             authority=AUTHORITY,
             token_cache=cache,
-            http_client=self._http_client,
+            http_client=self._http.client,
+            # MSAL's own session waits for ever without this.
+            timeout=self._http.timeout_s,
         )
 
     def _load_cache(self) -> msal.SerializableTokenCache:

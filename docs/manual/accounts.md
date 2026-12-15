@@ -73,11 +73,14 @@ Before a rollback to a release without the chat sign-in, remove `google.web_clie
 A token made this way works only with the Web client. After a rollback to a release without the chat sign-in, run
 `auth-google` for each account connected from the chat. The server recipe above still works and uses the Desktop client.
 
-### The daily Google token check (R-6.7, BR-D28)
+### The daily token check (R-6.7, BR-D28)
 
 Once a day, at the digest time, the bot refreshes the token of every Google account in the config. It calls only
 Google's token endpoint: no Drive or Gmail request, nothing billed.
+It does the same for every Microsoft account a flow uses.
 
+- **Microsoft** differs only in that its alert has no button: follow the **Microsoft** recipe above. The log line
+  is `Microsoft token check of <account> was inconclusive`, with the error code.
 - **A refusal** (`invalid_grant`, revoked or expired) sends the admins one chat message with
   the account, and a "Conectar" button when the chat sign-in is set up; press it, or follow the **Google** recipe above (an account consented with `--catalog-load` must be re-authorized with it, or its read scopes are dropped; steps for the catalog and bank accounts are in their own sections). It does not repeat while the account stays broken;
   after you re-authorize, the next daily check that succeeds clears the mark (up to a day later) and arms the message
@@ -87,7 +90,6 @@ Google's token endpoint: no Drive or Gmail request, nothing billed.
   nothing and stamps nothing; the log line `Google token check of <account> was inconclusive` names the account.
 - **On the card:** `/admin` → Módulos → a module → Datos shows the module's Google account as "puesto · Google bien el
   dd-mm" (last good check) or "puesto · Google: reautorizar".
-
 
 ## 5. Rotate secrets and the GitHub App key
 

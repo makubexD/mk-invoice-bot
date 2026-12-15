@@ -79,8 +79,9 @@ async def _noop() -> None:
 def _runs(
     github_health: Callable[[], Awaitable[None]] | None = None,
     google_tokens: Callable[[], Awaitable[None]] | None = None,
+    microsoft_tokens: Callable[[], Awaitable[None]] | None = None,
 ) -> DailyRuns:
-    """Return daily runs that all do nothing, with the GitHub and Google checks only when given."""
+    """Return daily runs that all do nothing, with the GitHub and token checks only when given."""
     return DailyRuns(
         backup=_noop,
         retention=_noop,
@@ -89,6 +90,7 @@ def _runs(
         digest=_noop,
         github_health=github_health,
         google_tokens=google_tokens,
+        microsoft_tokens=microsoft_tokens,
     )
 
 
@@ -289,6 +291,16 @@ def test_daily_tasks_without_google_tokens_add_no_check() -> None:
     tasks = _daily_tasks(load_config(EXAMPLE), _runs())
 
     assert "google_tokens" not in {task.key for task in tasks}
+
+
+def test_daily_tasks_with_microsoft_tokens_add_them_at_the_digest_time() -> None:
+    """R-6.7: the Microsoft check runs when Google's would, only when it has accounts."""
+    cfg = load_config(EXAMPLE)
+
+    tasks = _daily_tasks(cfg, _runs(microsoft_tokens=_noop))
+
+    assert [task.at for task in tasks if task.key == "microsoft_tokens"] == [cfg.gaps.digest_at]
+    assert "microsoft_tokens" not in [task.key for task in _daily_tasks(cfg, _runs())]
 
 
 def test_github_health_run_without_an_app_is_none() -> None:
