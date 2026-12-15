@@ -93,6 +93,76 @@ async def test_a_new_seal_goes_to_the_sheet_and_the_list_is_sent_again(db_pool: 
     assert (await _noted(db_pool, operation_id)).unsent
 
 
+async def _sailed_list(db_pool: Pool, tmp_path: Path) -> tuple[_List, int]:
+    """A confirmed list with a line seal, whose vessel has already sailed (another admin noted it)."""
+    made = _List(db_pool, tmp_path)
+    await made.start()
+    await made.confirm()
+    async with db_pool.connection() as conn:
+        operation = await records.get_operation(conn, made.id)
+        assert operation is not None
+        await records.save_unit(conn, By("o", operation.confirmed_at), operation, {"seal_line": "OLD111"})
+        await conn.execute(
+            "UPDATE exports_documents SET sailed_on = '2027-01-14', vessel = 'Buque Uno'"
+            " WHERE operation_id = %s",
+            (made.id,),
+        )
+    await _documents_done(db_pool, made.id, operation.quote_id)
+    return made, made.id
+
+
+async def test_a_seal_change_after_the_sailing_only_shows_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E29: "Cambió precinto" is offered until the vessel sails; an old button of before changes nothing."""
+    made, operation_id = await _sailed_list(db_pool, tmp_path)
+
+    asked = await made.chat.press(f"emb_seal_{operation_id}")
+    chosen = await made.chat.press(f"emb_sealof_{operation_id}_seal_line")
+    typed = await made.chat.send("NEW222")
+
+    _one(asked, "EM-011")
+    _one(chosen, "EM-011")
+    assert "EM-063" not in [r.rule_id for r in typed]
+    assert made.row("Precinto línea")[1] != "NEW222"
+
+
+async def test_a_seal_typed_after_the_sailing_is_not_taken(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E29: the seal step opened before another admin noted the sailing shows the card and closes."""
+    made, operation_id = await _sailed_list(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE exports_documents SET sailed_on = NULL WHERE operation_id = %s", (operation_id,)
+        )
+    await made.chat.press(f"emb_sealof_{operation_id}_seal_line")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE exports_documents SET sailed_on = '2027-01-14' WHERE operation_id = %s", (operation_id,)
+        )
+
+    _one(await made.chat.send("NEW222"), "EM-011")
+
+    assert made.row("Precinto línea")[1] != "NEW222"
+
+
+async def test_a_second_typed_sailing_does_not_overwrite_the_first(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E30: two admins pressed "Zarpó"; the one who types second finds the sailing already noted."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _documents_done(db_pool, operation_id, quote_id)
+    chat.at(SAILING_DAY)
+    await chat.press(f"emb_sail_{operation_id}")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE exports_documents SET sailed_on = '2027-01-14', vessel = 'Buque Uno'"
+            " WHERE operation_id = %s",
+            (operation_id,),
+        )
+
+    _one(await chat.send("15/01\nBuque Dos\n25/01"), "EM-011")
+
+    noted = await _noted(db_pool, operation_id)
+    assert noted.vessel == "Buque Uno"
+
+
 async def test_zarpo_takes_three_lines_and_then_asks_for_the_dam(db_pool: Pool, tmp_path: Path) -> None:
     """R-E30: EM-060 until date, vessel and arrival are right."""
     chat = exports_chat(db_pool, tmp_path, "telegram")
