@@ -90,7 +90,7 @@ async def _one(task: TaskContext, settings: ExportsSettings, issuer: Issuer | No
             return True
         except Exception as error:
             # Left alone it would fail every run and hold up every attempt behind it. "data" is approximate.
-            # The class only: the error text can hold the document's values (R-9.16).
+            # The class only: the error text can hold the document's values (R-E48, R-9.16).
             logger.error(
                 "exports: attempt %s could not be built; ended as not sent",
                 issue.id,
@@ -309,7 +309,7 @@ async def _ask(task: TaskContext, seams: Seams, issue: issues.Issue) -> None:
         try:
             said = await asyncio.to_thread(issuer.status, _prepared(issue), issue.ticket or "")
         except IssueError as error:
-            # The class and place only: the error text can hold the document's values (R-9.16).
+            # The class and place only: the error text can hold the document's values (R-E48, R-9.16).
             logger.warning(
                 "exports: attempt %s status not read: %s at %s",
                 issue.id,
