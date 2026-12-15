@@ -19,6 +19,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel import store
+from invoicebot.kernel.button_ids import number_in
 from invoicebot.kernel.registry import (
     RECEIPTS_FOLDER,
     ModuleContext,
@@ -86,7 +87,8 @@ async def _show_to_repay(ctx: ModuleContext, claim: claims.Claim) -> None:
 @TABLE.screen("show")
 async def _show(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Open one row of the list as whoever presses it sees it (R-U6, R-U10)."""
-    claim = await claims.get(ctx.conn, int(arg)) if arg.isdecimal() else None
+    number = number_in(arg)
+    claim = await claims.get(ctx.conn, number) if number is not None else None
     admin = ctx.person in seams.admins
     own = claim is not None and claim.sender == ctx.person
     if claim is None or not (admin or own):

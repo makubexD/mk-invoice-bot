@@ -7,6 +7,7 @@ never amounts. Its buttons name the gasto and the container, so no focus is need
 from __future__ import annotations
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel.button_ids import number_in
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.store import By
 from invoicebot.modules.expenses import api, containers
@@ -46,14 +47,14 @@ async def ask(ctx: ModuleContext, seams: Seams, expense: Expense) -> None:
 @screen("box")
 async def _answered(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     left, _, right = arg.partition("-")
+    expense_id, quote_id = number_in(left), number_in(right)
     expense = None
-    if left.isdecimal() and right.isdecimal():
-        expense = await api.get_expense(ctx.conn, ctx.areas, person=ctx.person, expense_id=int(left))
-    if expense is None:
+    if expense_id is not None and quote_id is not None:
+        expense = await api.get_expense(ctx.conn, ctx.areas, person=ctx.person, expense_id=expense_id)
+    if expense is None or quote_id is None:
         await stale(ctx, seams, msg)
         return
     offered = dict(await _offered(ctx, seams, expense.category_id))
-    quote_id = int(right)
     if not offered or await containers.answered(ctx.conn, expense.number):
         await stale(ctx, seams, msg)
         return

@@ -31,6 +31,9 @@ _WORD = re.compile(r"[a-z]+")
 #: A figure with its sign marks (``-250.00``, ``(250.00)``, ``250.00-``); bounded, so a long run stays linear.
 _MINUS = frozenset({"-", "−"})
 _FIGURE = re.compile(r"([-−(]?)(\d[\d.,]{0,19})([)−-]?)(%?)")
+#: More digits, points and commas in a row than a figure may hold (:data:`_FIGURE` reads at most 20).
+#: A plain run of digits is a reference number, not a figure.
+_LONG_RUN = re.compile(r"(?=[\d.,]*[.,])[\d.,]{21}")
 #: The only way a statement writes an amount: comma thousands, point decimals (R-G33).
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}")
 #: ``12 345.00``: three digits after one to three more across a space end one amount, not start one.
@@ -172,6 +175,8 @@ def _read_amount(line: str, *, signed: bool) -> Decimal | None:
 
     A balance may be negative (``signed``); a total of movements is read as its size.
     """
+    if _LONG_RUN.search(line):
+        return None  # a figure this long is no amount, and reading its tail would give a wrong one
     figures = [f for f in _FIGURE.finditer(line) if ("." in f[2] or "," in f[2]) and not f[4]]
     if not figures:
         return None
@@ -194,7 +199,7 @@ def _read_total(lines: Sequence[str], labels: tuple[str, ...], *, signed: bool =
     folded = [fold(line) for line in lines]
     for label in labels:
         for line, text in zip(lines, folded, strict=True):
-            if text.startswith(label):
+            if " ".join(text.split()).startswith(label):
                 return _read_amount(line, signed=signed)  # the label's first line decides, as before
     return None
 

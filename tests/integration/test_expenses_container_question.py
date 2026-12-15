@@ -256,3 +256,19 @@ async def test_the_question_offers_the_eight_newest_containers(db_pool: Pool, tm
     assert [b.title for b in question.buttons] == [f"COT-2026-{n:03d}" for n in range(20, 12, -1)] + [
         "De ninguno"
     ]
+
+
+async def test_a_container_button_with_an_id_too_long_for_the_database_is_stale(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-W4: a 20-digit id in a container button is answered as stale, with no database error."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    done = await _register(db_pool, chat, "Transporte")
+    real = _press_of(done, "De ninguno")
+    head = real.split("box_")[0]
+
+    for forged in (f"{head}box_{'9' * 20}-0", f"{head}box_1-{'9' * 20}"):
+        answered = await chat.press(forged)
+        assert not answered.texts_with("GA-042")
+        assert not answered.texts_with("GA-043")
+    assert await _linked(db_pool) == []
