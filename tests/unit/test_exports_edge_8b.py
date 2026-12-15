@@ -50,5 +50,5 @@ def test_a_series_with_other_digits_is_refused() -> None:
 
 
 def test_a_full_width_dash_is_blank() -> None:
-    """R-E13: "－" is a dash like "-", so a code fact typed as one is not filled in."""
+    """R-E13: a full-width dash is a dash like "-", so a code fact typed as one is not filled in."""
     assert unit.read("driver_dni", "－") is None
