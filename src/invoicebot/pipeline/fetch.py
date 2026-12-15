@@ -789,9 +789,9 @@ async def _portal_is_broken(conn: AsyncConnection[Any], reading: Reading, direct
     if ruc_emisor is None:
         return False
     portal = portal_for(ruc_emisor, directory)
-    if portal is None:
-        return False
-    gap = await get_gap(conn, fingerprint(PORTAL_BROKEN, portal.key))
+    # An issuer with no configured portal is served by its learned entry (D219).
+    portal_key = f"{LEARNED_KEY_PREFIX}{ruc_emisor}" if portal is None else portal.key
+    gap = await get_gap(conn, fingerprint(PORTAL_BROKEN, portal_key))
     return gap is not None and gap.state in _BROKEN_GAP_STATES
 
 

@@ -13,7 +13,7 @@ from typing import Any, Final
 from psycopg import AsyncConnection, sql
 from psycopg.types.json import Jsonb
 
-from invoicebot.modules.catalog import history
+from invoicebot.modules.catalog import history, parties
 from invoicebot.modules.catalog.audit import audit_change, subject_of
 
 #: The columns a restore writes on the record's own row, by the table that holds it.
@@ -53,6 +53,7 @@ async def restore_version(
         columns = await _product_columns(conn, version.record_id, state)
         await _restore_row(conn, "catalog_products", version.record_id, state, columns)
     elif version.kind == "category":
+        await parties.require_free_name(conn, state["group_id"], state["name"], own=version.record_id)
         await _restore_row(
             conn, "catalog_categories", version.record_id, state, _COLUMNS["catalog_categories"]
         )
@@ -99,6 +100,11 @@ async def _restore_party(
     conn: AsyncConnection[Any], version: history.Version, now: datetime, *, with_bank: bool
 ) -> None:
     party_id, state = version.record_id, version.after
+    cur = await conn.execute("SELECT kind FROM catalog_parties WHERE id = %s FOR UPDATE", (party_id,))
+    row = await cur.fetchone()
+    # A vendor made a supplier has no way back: its old versions hold no categories.
+    if row is None or row[0] != version.kind:
+        raise LookupError(f"no {version.kind} {party_id}")
     columns = [c for c in _COLUMNS["catalog_parties"] if version.kind == "customer" or c not in _FROM_SUNAT]
     await _restore_row(conn, "catalog_parties", party_id, state, [*columns, _BANK] if with_bank else columns)
     await _restore_children(conn, "catalog_contacts", _CONTACT_COLUMNS, party_id, state["contacts"], now)

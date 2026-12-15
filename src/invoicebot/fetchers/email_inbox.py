@@ -141,9 +141,11 @@ class EmailInboxFetcher:
             if downloaded >= remaining:
                 break
             if attachment.size > self._max_bytes.xml:
+                last_reason = FetchReason.XML_INVALID
                 continue
             data = await _download(self._mailbox, message.id, attachment, self._max_bytes.xml)
             if data is None:
+                last_reason = FetchReason.XML_INVALID
                 continue
             downloaded += 1
             reason = _xml_outcome(data, invoice)

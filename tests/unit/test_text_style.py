@@ -166,6 +166,8 @@ _NAMES = frozenset(
         "modules.admin.sunat_screen: SUNAT",
         "modules.bank.api: Estados de cuenta",
         "modules.catalog.api: Catálogo",
+        "modules.catalog.screens_categories: title",
+        "modules.catalog.screens_customers: email",
         "modules.catalog.screens_products: Caja master",
     }
 )
