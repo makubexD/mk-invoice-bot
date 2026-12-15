@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from invoicebot.auth.msal_cache import AuthRequired
+from invoicebot.mime import MAX_MIME_PARTS
 from invoicebot.sinks.mail_bounce import (
     MAX_DRAFT_BYTES,
     MAX_HEADER_BYTES,
@@ -90,6 +91,14 @@ def _report(
 def test_parse_bounce_matches_the_original_id() -> None:
     """D207: a report whose original id is ours gives its status and Outlook's id."""
     assert parse_bounce(_report(), BOT_ID) == Bounce(status="5.5.0", sent_id=OUTLOOK_ID)
+
+
+def test_parse_bounce_gives_up_on_a_report_with_too_many_parts() -> None:
+    """D207: a report built of thousands of parts is not parsed to the end."""
+    extra = "\r\n".join(["--B", "", "x"] * MAX_MIME_PARTS).encode()
+    raw = _report().replace(b"--B--", extra + b"\r\n--B--")
+
+    assert parse_bounce(raw, BOT_ID) is None
 
 
 def test_parse_bounce_ignores_another_id() -> None:

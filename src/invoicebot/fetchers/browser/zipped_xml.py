@@ -5,18 +5,15 @@ One job: replace a saved zip with the single XML it holds, within hard size limi
 
 from __future__ import annotations
 
-import lzma
 import zipfile
-import zlib
 from pathlib import Path
 
-from invoicebot.channels.media_limits import MediaRejected, check_zip
+from invoicebot.channels.media_limits import ZIP_READ_ERRORS, MediaRejected, check_zip
 
 MAX_ZIP_ENTRIES = 1
 MAX_ZIP_RATIO = 100
 _ZIP_MAGIC = b"PK\x03\x04"
 #: What zipfile raises on a broken, encrypted or unsupported archive, besides BadZipFile.
-_ZIP_ERRORS = (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, NotImplementedError, RuntimeError)
 
 
 def unzip_xml(path: Path, max_xml_bytes: int, max_zip_bytes: int) -> None:
@@ -34,7 +31,7 @@ def unzip_xml(path: Path, max_xml_bytes: int, max_zip_bytes: int) -> None:
     try:
         check_zip(path, MAX_ZIP_ENTRIES, MAX_ZIP_RATIO)
         data = _read_xml_entry(path, max_xml_bytes)
-    except (MediaRejected, *_ZIP_ERRORS) as exc:
+    except (MediaRejected, *ZIP_READ_ERRORS) as exc:
         raise ValueError("zipped XML rejected") from exc
     temp = path.with_name(path.name + ".unzip")
     try:
