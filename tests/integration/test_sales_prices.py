@@ -273,6 +273,29 @@ async def test_dollars_without_a_rate_ask_for_it(
     assert replies[-1].rule_id == "VE-020"
 
 
+async def test_a_rate_typed_after_ve_020_is_a_rate_not_a_margin(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-Q27: VE-020 asks for the T.C.; one typed number is the rate and the margin stays."""
+    answered: list[bool] = []
+
+    async def rate(_self: FakeSunat, _day: date) -> Decimal:
+        if not answered:
+            answered.append(True)
+            raise SunatUnavailable("down")
+        return Decimal("3.5")
+
+    monkeypatch.setattr(FakeSunat, "exchange_rate", rate)
+    chat, _ = await _quoted(db_pool, tmp_path, CHANNELS[0], "USD", "10 gaseosa ejemplo 500 ml", FakeSheet())
+
+    replies = await chat.send("3.50")
+
+    assert replies[-1].rule_id != "VE-020"
+    margin, saved_rate, _total = await _version(db_pool)
+    assert margin != Decimal("3.5")
+    assert saved_rate == Decimal("3.5")
+
+
 @pytest.mark.parametrize("answers", [True, False], ids=["rate", "no-rate"])
 async def test_each_day_is_asked_of_sunat_once(
     db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: bool

@@ -156,8 +156,11 @@ def _accounts(ctx: ModuleContext, seams: Seams, currency: str) -> list[expenses_
     if currency in ("PEN", "USD"):
         code = expenses_api.CASH_CODE
         accounts.append(expenses_api.account_of(settings, code, "PEN" if currency == "PEN" else "USD"))
-    usual = seams.settings.current.default_account
-    return sorted(accounts, key=lambda account: account.code != usual)
+    chosen = seams.settings.current.default_account
+    if not any(account.code == chosen for account in accounts):
+        # §3: with none chosen, or a chosen one now off, the usual account is the first active PEN one.
+        chosen = next((account.code for account in accounts if account.currency == "PEN"), None)
+    return sorted(accounts, key=lambda account: account.code != chosen)
 
 
 def _account_button(ctx: ModuleContext, request: records.Request, account: expenses_api.Account) -> Button:

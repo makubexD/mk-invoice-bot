@@ -104,7 +104,7 @@ Covered: the requirements `R-U1` to `R-U20` (`R-U5` withdrawn), the decisions `E
 Fixed after the check (`E-D503`): a sender who lost `recibos` after sending a claim was never told the outcome, because
 the outbox dropped every `RC-` text for them. The four outcome texts now reach anyone still with the bot.
 
-## specs/erp/mvp2b (checked 2026-12-14)
+## specs/erp/mvp2b (checked 2026-12-15)
 
 Covered: the requirements `R-Q1` to `R-Q79`, the decisions `E-D130` to `E-D694` of section 6, the scope, settings and data
 sections, and the 532 texts of section 5 (compared character for character with the catalogs: all equal), against
@@ -118,6 +118,19 @@ Fixed in the same change: the request card offers "Confirmar pedido" (R-Q74), so
 can be ordered; the quotation card offers "Enviar" and "Ver hilo" (R-Q48); "Otra cosa", a lapsed reply's "Nueva
 versión" and "No es una solicitud" write an audit row (R-Q20); and tests were added for E-D272 (VE-093), E-D278,
 E-D355, E-D363, E-D370 and E-D382.
+
+Re-checked 2026-12-15 (R-Q1 to R-Q79, three read-only passes per half). Fixed in the same change: the usual account
+for paying a supplier is the first active PEN account when `purchases.default_account` is unset or off (§3, R-Q64),
+and a single number typed after VE-020 is the T.C., not the margin (R-Q27). Spec text that lags the code:
+
+- R-Q3, R-Q6, R-Q57: a `reply` notice is windowed (`notices.reply_gap_minutes`, E-D720); a held count follows (CP-541).
+- R-Q18: the catalog api also has `correct_customer_email` (R-Q46), `set_net_weight`, `create_vendor`, `cost_prices`.
+- R-Q31: "Enviar" already takes the file's lines into the record, so "Cancelar" at VE-040 cannot leave it unchanged.
+- R-Q50 and R-Q78: `sales.api` and `purchases.api` are used by exports, results and expenses; R-Q50 has no test tag.
+- R-Q58: the supplier PDF name is cut at 60 characters (`numbers.folder_name`).
+- R-Q68: totals are compared even when every line matches (E-D298).
+- Low, not fixed: "Es la factura" on a thread file that is neither .pdf nor .xml answers CP-178 instead of CP-199; "Registrar merma"
+  says nothing when the difference no longer holds; a button pressed after the quotation went back to draft is silent.
 
 ## specs/erp/mvp0 (checked 2026-12-14)
 
