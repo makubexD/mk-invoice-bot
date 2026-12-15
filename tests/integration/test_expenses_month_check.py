@@ -170,3 +170,21 @@ async def test_without_the_bank_module_there_are_no_bank_lines(db_pool: Pool, fo
     erp = ErpConfig(enabled=("expenses",), modules={"expenses": SETTINGS})
 
     assert (await _check(db_pool, folders, erp)).bank == ()
+
+
+async def test_a_row_linked_to_the_expense_pays_it_whatever_its_date(
+    db_pool: Pool, folders: FakeFolders
+) -> None:
+    """A proof dated before the month's first day is still the payment of an expense opened in it."""
+    expense = await _expense(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+            "out_pen, state, expense_id) VALUES ('owner', %s, 'BCA', %s, 'x', 'proof', 10, 'present', %s)",
+            (uuid4().hex, date(2026, 10, 30), expense.id),
+        )
+
+    found = await _check(db_pool, folders)
+
+    assert found.unpaid == ()
+    assert found.ok == 1

@@ -299,3 +299,18 @@ async def test_an_adopted_version_keeps_an_accepted_invoice_only_at_the_same_tot
         noted = await documents.get(conn, operation_id)
     assert (noted.invoice_ok_at is not None) is stands
     assert any(reply.rule_id == "EM-052" for reply in replies) is (other_total and not stands)
+
+
+async def test_an_older_version_with_a_pdf_is_not_offered_beside_a_newer_draft(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """Only the current version can be adopted, so v2 is not offered once v3 exists."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _draft(db_pool, quote_id)
+    await _draft(db_pool, quote_id, pdf=None)
+
+    card = _one(await chat.press(f"emb_open_{operation_id}"), "EM-011")
+
+    assert (await _sale(db_pool, quote_id)).current_version == 3
+    assert not [title for title in _titles(card) if title.startswith("Usar")]
