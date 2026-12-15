@@ -24,7 +24,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 12    | Ventas, Compras | Names and sentences in mails and notices         | Decided: yes               |
 | 13    | Embarques       | Who gets the reminders; DNI in the history       | Decided: all, remove       |
 | 14    | Gastos          | Say why a RUC was refused                        | Decided: yes               |
-| 15    | Catálogo        | Five small card and category fixes               | Do them                    |
+| 15    | Catálogo        | Five small card and category fixes               | Decided: yes               |
 | 16    | Catálogo        | Allowed senders for the mail load                | Leave unbuilt              |
 | **C** |                 | **Later or on hold**                             |                            |
 | 17    | Impuestos       | Tax trail, five points                           | As in the mock-ups         |
@@ -239,6 +239,8 @@ Bot:  SUNAT no tiene el RUC 20XXXXXXXXX. Revísalo y envíamelo de nuevo.
 - **Decided 2026-12-14** (coordinator; the owner may overrule): yes, built as GA-048 and GA-049.
 
 ### 15. Catálogo: five small fixes
+
+- **Decided (coordinator, 2026-12-14, the owner may overrule):** all five as recommended. Built (E-D698).
 
 | Question                                                | Options                    | Recommended and why        | Row   |
 | ------------------------------------------------------- | -------------------------- | -------------------------- | ----- |
