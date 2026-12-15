@@ -155,6 +155,9 @@ async def _keep(
         sale = await sales_api.sale(conn, operation.quote_id)
         customer = await catalog_api.get_customer(conn, frozenset({"admin"}), operation.customer_id)
     if sale is None:
+        # No foreign key ties an operation to its quotation, so this means a deleted quote; the mail is still
+        # marked linked by the caller, since a retry could not find the sale either.
+        logger.warning("mail file of operation %d not saved: its quotation is gone", operation.id)
         return
     short = "" if customer is None else customer.short_name
     filing = drive.Filing(sale, short, drive.MAIL_KIND, _WORD, ext, MIMES[ext])
