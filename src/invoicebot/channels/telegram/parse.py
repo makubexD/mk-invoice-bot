@@ -91,6 +91,7 @@ class _Content:
 
     text: str = ""
     attachments: list[Attachment] = field(default_factory=list)
+    refused_file: bool = False
 
 
 def parse_update(
@@ -168,6 +169,7 @@ def _parse_message(
                 text=text,
                 text_lines=split_lines(content.text),
                 attachments=content.attachments,
+                refused_file=content.refused_file,
                 reply_to_external_id=_reply_to(message, chat_id),
                 received_at=received_at,
             )
@@ -328,7 +330,7 @@ def _size_rank(item: tuple[int, dict[str, Any]]) -> tuple[int, int]:
 
 
 def _document_content(document: object, text: str) -> _Content | None:
-    """Return the document's attachment or a text-only message, ``None`` when it is malformed (R-1.7).
+    """Return the document's attachment or a refused file, ``None`` when it is malformed (R-1.7, BR-E07).
 
     Telegram clients often send a ``.xml`` file as ``application/octet-stream``; with
     that mime and an ``.xml`` file name the document is kept as XML (R-1.4, D227).
@@ -342,7 +344,7 @@ def _document_content(document: object, text: str) -> _Content | None:
     if kind is None and mime == _OCTET_STREAM_MIME and _is_xml_name(file_name):
         kind, mime = "xml", _XML_MIME
     if kind is None:
-        return _Content(text=text)
+        return _Content(text=text, refused_file=True)
     attachment = Attachment(
         kind=kind,
         media_ref=file_id,

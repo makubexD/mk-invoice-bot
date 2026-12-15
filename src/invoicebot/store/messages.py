@@ -1,5 +1,6 @@
 """Inbound message persistence and R-1.5 attachment-to-invoice matching."""
 
+from collections.abc import Collection
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -62,13 +63,30 @@ async def find_open_invoice_for_attachment(
     """
     waiting = [invoice_id for invoice_id, _, _ in await list_open_invoices(conn, profile_id)]
     if reply_to is not None:
-        channel, external_id = reply_to
-        quoted = await _quoted_inbound_invoice(conn, profile_id, channel, external_id)
-        if quoted not in waiting:
-            quoted = await _quoted_outbox_invoice(conn, profile_id, channel, external_id)
-        if quoted in waiting:
+        quoted = await find_quoted_invoice(conn, profile_id, reply_to, among=waiting)
+        if quoted is not None:
             return quoted
     return waiting[0] if len(waiting) == 1 else None
+
+
+async def find_quoted_invoice(
+    conn: AsyncConnection[Any],
+    profile_id: str,
+    reply_to: tuple[ChannelName, str],
+    *,
+    among: Collection[int] | None = None,
+) -> int | None:
+    """Return profile_id's invoice that the quoted message belongs to, or ``None`` (D102).
+
+    The quote may be of an inbound message or of a bot message in the outbox. With ``among``,
+    only those invoices count.
+    """
+    channel, external_id = reply_to
+    for lookup in (_quoted_inbound_invoice, _quoted_outbox_invoice):
+        quoted = await lookup(conn, profile_id, channel, external_id)
+        if quoted is not None and (among is None or quoted in among):
+            return quoted
+    return None
 
 
 async def _quoted_inbound_invoice(

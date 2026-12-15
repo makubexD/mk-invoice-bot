@@ -186,12 +186,13 @@ def test_document_kind_follows_mime(index: ProfileIndex) -> None:
 
 
 def test_document_with_unsupported_mime_has_no_attachment(index: ProfileIndex) -> None:
-    """R-1.7: a document with an unknown mime type keeps the message but no attachment."""
+    """BR-E07: a document with an unknown mime type keeps no attachment and is marked refused."""
     document = {"file_id": "document2", "mime_type": "application/zip", "file_size": 2048}
     message = _only(_parse(_update(_message(document=document)), index))
 
     assert message.attachments == []
     assert message.text == ""
+    assert message.refused_file
 
 
 def _document_attachments(index: ProfileIndex, **document: Any) -> list[Attachment]:

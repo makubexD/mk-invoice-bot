@@ -42,7 +42,7 @@ from invoicebot.pipeline.fetch_key import (
     start_key_fetch,
     take_key_upload,
 )
-from invoicebot.pipeline.handlers import MEGABYTE
+from invoicebot.pipeline.handlers import MEGABYTE, RULE_MEDIA_REJECTED, refusal_text
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.overrides import apply_overrides, edit_target, parse_overrides
 from invoicebot.pipeline.payments import PAYMENT_BUTTON_PREFIX, handle_payment_press
@@ -58,20 +58,24 @@ from invoicebot.pipeline.teach import RULE_ASK_PORTAL, TeachSetup
 from invoicebot.pipeline.teach import (
     handle_press as handle_teach_press,
 )
+from invoicebot.pipeline.unreadable import RULE_UNREADABLE
 from invoicebot.queue.jobs import enqueue
 from invoicebot.queue.outbox import newest_id
-from invoicebot.rules.messages_es import KEY_RUC_CHECK, KEY_RUC_LENGTH, MESSAGES
-from invoicebot.states import EDITABLE
+from invoicebot.rules.messages_es import KEY_RUC_CHECK, KEY_RUC_LENGTH, MESSAGES, REJECTION_DESC
+from invoicebot.states import CANCELLED, EDITABLE, EXTRACT_FAILED, PENDING_USER
 from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import (
     count_active_jobs,
     create_invoice,
     editing_field,
     get_state_rule,
+    get_waiting,
+    set_state,
     touch_window,
 )
 from invoicebot.store.messages import (
     find_open_invoice_for_attachment,
+    find_quoted_invoice,
     link_message_to_invoice,
     list_open_invoices,
     lock_retrying_keys,
@@ -187,7 +191,9 @@ async def handle_inbound(
     answered with BR-S01 and ``back_pressure`` (BR-S01). A pdf or xml with an open
     invoice is ``stored`` as an upload for it (R-1.5); an xml with no open invoice is
     refused with BR-E10, naming the photo and PDF size caps from
-    ``media_max_bytes``, and creates nothing (D58, D121, D232). A text-only message may also
+    ``media_max_bytes``, and creates nothing (D58, D121, D232). A document of an unsupported
+    type gets BR-E07, and a photo quoting an unreadable invoice cancels it (spec 03 §4).
+    A text-only message may also
     run a command (R-10.1), answer a BR-F15 or BR-F02 portal question (R-11.4, D191),
     apply its edits (D97) and store its overrides (D70). ``timezone`` is the owner's zone for the dates
     a command prints (S11.4), and ``roles`` carries the admins, the payment flow and
@@ -268,6 +274,8 @@ async def _handle_non_press(
     media_max_bytes: MediaMaxBytes,
 ) -> IntakeResult:
     """Route a message with no button press: queue it, refuse it or store it (D121)."""
+    if msg.refused_file:
+        return await _refuse_unsupported(conn, msg, media_max_bytes)
     if any(attachment.kind == PHOTO_KIND for attachment in msg.attachments):
         return await _queue_or_back_pressure(conn, msg, max_queued_per_sender)
     if await _upload_without_open_invoice(conn, msg):
@@ -304,9 +312,35 @@ async def _queue_or_back_pressure(
     if overrides:
         await merge_flow_data(conn, invoice_id, {"overrides": overrides})
     await link_message_to_invoice(conn, msg.channel, msg.external_id, invoice_id)
+    await _close_replaced(conn, msg)
     await enqueue(conn, invoice_id, DOWNLOAD_STEP)
     await _add_outbox(conn, msg, RULE_ACK, MESSAGES[RULE_ACK].format(id=invoice_id))
     return IntakeResult(status="queued", invoice_id=invoice_id)
+
+
+async def _close_replaced(conn: AsyncConnection[Any], msg: InboundMessage) -> None:
+    """Cancel the unreadable invoice a new photo quotes, which this photo replaces (spec 03 §4).
+
+    Only a quote says which invoice a photo retakes; a photo without one closes nothing.
+    """
+    if msg.reply_to_external_id is None or not any(a.kind == PHOTO_KIND for a in msg.attachments):
+        return
+    reply_to = (msg.channel, msg.reply_to_external_id)
+    quoted = await find_quoted_invoice(conn, msg.profile_id, reply_to)
+    if quoted is None:
+        return
+    state = await get_state_rule(conn, quoted)
+    if state is None:
+        return
+    current = state[0]
+    if current == PENDING_USER:
+        waiting = await get_waiting(conn, quoted)
+        if waiting is None or waiting[0] != EXTRACT_FAILED:
+            return
+    elif current != EXTRACT_FAILED:
+        return
+    # shortcut: spec 06 has no replaced-photo rule, so this records BR-E01, the usual failure.
+    await set_state(conn, quoted, CANCELLED, rule_id=RULE_UNREADABLE, expected=current)
 
 
 async def _upload_without_open_invoice(conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
@@ -335,6 +369,18 @@ async def _refuse_lone_xml(
         pdf_mb=media_max_bytes.pdf // MEGABYTE,
     )
     await _add_outbox(conn, msg, RULE_LONE_XML, text)
+    return IntakeResult(status="stored", invoice_id=None)
+
+
+async def _refuse_unsupported(
+    conn: AsyncConnection[Any], msg: InboundMessage, media_max_bytes: MediaMaxBytes
+) -> IntakeResult:
+    """Answer BR-E07 for a document of a type the bot does not keep and create nothing.
+
+    The file is not processed, so its caption's commands, edits and overrides are not either.
+    """
+    text = refusal_text(REJECTION_DESC["unsupported_type"], media_max_bytes)
+    await _add_outbox(conn, msg, RULE_MEDIA_REJECTED, text)
     return IntakeResult(status="stored", invoice_id=None)
 
 
