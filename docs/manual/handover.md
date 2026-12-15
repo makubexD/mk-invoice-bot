@@ -10,7 +10,8 @@ code (to 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
 - **The chat admin** (`/admin`): people, permissions, invitations, requests to join, covering for someone, removing a
   person, "Ajustes", "Mensajes", "Módulos" with "Datos" (turn a module on and paste its folders and sheets), a "SUNAT"
   switch, a daily check that each Google sign-in still works, and "Ajustes" → "Google" to connect a Google account from the
-  chat (off until the server keeper sets it up, [accounts](accounts.md#connect-google-from-the-chat-r-k42)).
+  chat (set up on the live host on 2026-12-14, a real chat sign-in not tried yet,
+  [accounts](accounts.md#connect-google-from-the-chat-r-k42)).
 - **Catálogo**: suppliers, customers, products, categories, doubts, first load from Drive, import from a reviewed file,
   history with "Restaurar versión".
 - **Estados de cuenta** (bank statements), **Gastos** (the book and the accountants' copy, plus the first load and
@@ -28,22 +29,20 @@ people mock-up proposes the fix) (unsure: whether a fix is merged).
 
 ## 2. Which modules are still off
 
-Last written state ([turn-on.md, "Where things stand"](turn-on.md#where-things-stand-2026-12-08), 2026-12-08): only
-capture and `admin` are on, and the live image is behind the current code and has no "Módulos" screen yet (unsure: the
-live host cannot be checked from the repo, so both are the last written state). The other nine are built and off, in
-turn-on order:
+Last written state ([turn-on.md, "Where things stand"](turn-on.md#where-things-stand-2026-12-14), 2026-12-14): capture,
+`admin` and `catalog` are on, `catalog` without its first load, and the live image was deployed that day (the live host
+cannot be checked from the repo). The other eight are built and off, in turn-on order:
 
-| Module      | Still off because                                                                 |
-| ----------- | --------------------------------------------------------------------------------- |
-| `catalog`   | Needs real SUNAT lookups first, the test-bot gate and the data for the first load |
-| `bank`      | Needs the statements folder, each account's details and PDF passwords             |
-| `expenses`  | Needs the book up to date, `bank` on and a first run on copies                    |
-| `receipts`  | Needs `expenses` on and a choice of who may send receipts                         |
-| `sales`     | Needs the proforma sheet, the company mailbox signed in and four decisions        |
-| `results`   | Read only; needs `sales` working                                                  |
-| `exports`   | Needs `sales` with an accepted quotation, the company's anexo and two messages    |
-| `purchases` | Needs the mailbox set up as for `sales` and supplier e-mails                      |
-| `inbox`     | Needs the company mailbox                                                         |
+| Module      | Still off because                                                              |
+| ----------- | ------------------------------------------------------------------------------ |
+| `bank`      | Needs the statements folder, each account's details and PDF passwords          |
+| `expenses`  | Needs the book up to date, `bank` on and a first run on copies                 |
+| `receipts`  | Needs `expenses` on and a choice of who may send receipts                      |
+| `sales`     | Needs the proforma sheet, the company mailbox signed in and four decisions     |
+| `results`   | Read only; needs `sales` working                                               |
+| `exports`   | Needs `sales` with an accepted quotation, the company's anexo and two messages |
+| `purchases` | Needs the mailbox set up as for `sales` and supplier e-mails                   |
+| `inbox`     | Needs the company mailbox                                                      |
 
 Each module also needs settings that are still empty on the server (its own section, the mailbox, the operations
 folder).
@@ -55,7 +54,7 @@ folder).
 "Datos" (the permissions asked depend on the saved "Datos"; [§1](accounts.md#1-re-authorize-google-and-microsoft);
 [turn-on.md, "Every time a module is turned on"](turn-on.md#every-time-a-module-is-turned-on), step 3).
 
-1. **Deploy** (server keeper): the live image is behind the current code. See
+1. **Deploy** (server keeper), when something merged since 2026-12-14 is needed. See
    [deploy/README.md, "Local MVP host" → "2. Deploy"](../../deploy/README.md#2-deploy). Not during a padrón refresh
    ([§9](sunat.md#9-refresh-the-padrón-by-hand)).
 2. **Real SUNAT lookups** (server keeper, then you):
@@ -64,7 +63,7 @@ folder).
    decision of 2026-12-08). Do not press it before those checks are done
    ([live-run.md, "/admin: Módulos y Datos, SUNAT"](live-run.md#admin-módulos-y-datos-sunat), last steps). turn-on.md [§1](turn-on.md#1-real-sunat-lookups-a-setting-not-a-module)
    has both: an `[/admin]` paragraph for you and a `[server]` paragraph for the server keeper.
-3. **`catalog`** (you, and the server keeper for the first load):
+3. **`catalog` first load** (you, and the server keeper; the module is already on):
    [turn-on.md, "2. `catalog` (Catálogo)"](turn-on.md#2-catalog-catálogo). Pass the test-bot gate ([§19](erp-modules.md#19-erp-modules-r-k17-r-k18-r-k24),
    "Before real data"), name who keeps the catalog, then the first load from your Drive folder (dry run first, with its
    own read-only sign-in, revoked afterwards).
