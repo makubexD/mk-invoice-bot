@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import shown
+from invoicebot.kernel.log_where import error_where
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.wiring import SeamSlot
@@ -165,7 +166,9 @@ class Linking:
             env = expenses_api.env_from(self._expenses, task.timezone)
             invoiced = await self._file(task, env, order)
         except Exception as err:  # the job's boundary: the admin must hear and the mail must come back
-            logger.warning("%s: a mail was not filed: %s", ids.NAME, type(err).__name__)
+            logger.warning(
+                "%s: a mail was not filed: %s at %s", ids.NAME, type(err).__name__, error_where(err)
+            )
             await self._give_back(task, order)
             return
         if invoiced:
