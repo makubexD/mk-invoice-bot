@@ -735,3 +735,27 @@ async def test_a_failed_link_commit_keeps_the_persons_whatsapp(
     assert response.status_code == 503
     assert world.erp.services.db_senders.resolve("whatsapp", NORMAL_NUMBER) == FIRST_PERSON
     assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) is None
+
+
+async def test_a_card_with_one_number_written_twice_takes_it_once(world: _World) -> None:
+    """R-K38, E-D700: with and without its code it is one number, and the sure one."""
+    if world.channel == "telegram":
+        pytest.skip("a Telegram contact holds one number")
+    await _to_number_question(world)
+
+    added = await _share(world, [LOCAL, f"+{ASSUMED}", "612345678", "912"])
+
+    assert added.rule_id == "AD-016"
+    assert await _numbers(world) == [ASSUMED]
+
+
+async def test_no_number_still_works_from_the_confirm(world: _World) -> None:
+    """R-K27: the number question's own button also answers while a number waits to be confirmed."""
+    question = await _to_number_question(world)
+    await world.send(text=LOCAL)
+    [unknown] = [b for b in question.buttons if b.title == "No tengo el número"]
+
+    reply = await world.send(button_id=unknown.id)
+
+    assert reply.rule_id == "AD-095"
+    assert await _numbers(world) == []

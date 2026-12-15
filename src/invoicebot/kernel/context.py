@@ -285,7 +285,7 @@ class KernelContext:
     def address_dropped(self, person: store.DbPerson) -> None:
         """Replace ``person`` in the sender check now, so the old address is unheard at once.
 
-        A failed handler puts the person back; a failed commit leaves them so until a restart.
+        A failed handler or commit puts the person back.
         """
         before = self.services.db_senders.get(person.profile_id)
         if before is not None:
