@@ -194,6 +194,37 @@ A supplier payment creates a gasto on its own (E5c). That gasto is **not** added
 Also missing: Ventas, Compras, Embarques and Gastos are all switched off, so there is no real data yet. Containers
 from before the system will have no result.
 
+## 7b. A credit note with no readable number (owner question 51)
+
+Invented example: the export invoice is USD 15,400.00. The forwarder's mail brought one credit note of USD 1,000.00 whose
+number the bot could not read, and the same PDF was filed twice by mistake.
+
+**Option A, each file counts; the sale says what is missing.** Today's behaviour.
+
+```text
+RS-001 (A)
+Resultados · RK-2026-013 · Hostelería Ejemplo
+Venta USD 13,400.00 (T.C. 3.40)      S/ 45,560.00
+⚠ 2 notas de crédito sin número: escríbelo
+...
+```
+
+The sale is USD 1,000.00 too low until the number is typed, because the second copy counts too. Two different notes
+of USD 1,000.00 and USD 500.00 count right (USD 13,900.00).
+
+**Option B, proforma until every counted note has its number.** Recommended.
+
+```text
+RS-002 (B)
+Resultados · RK-2026-013 · Hostelería Ejemplo · provisional
+Venta (proforma) USD 15,400.00 (T.C. 3.40)   S/ 52,360.00
+⚠ Faltan los números de 2 notas de crédito
+...
+```
+
+No wrong total is ever shown. Once the numbers are typed, the same copy is seen as a duplicate and the sale is
+USD 14,400.00.
+
 ## 8. Not in E8
 
 Charts, a spreadsheet export, budgets or forecasts, a year view, profit per product or customer, IGV refunds and bank
