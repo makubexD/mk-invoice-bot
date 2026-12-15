@@ -470,7 +470,7 @@ async def _sample(ctx: ModuleContext, key: str) -> None:
     if await screens.owner_only_refused(ctx, setting):
         return
     try:
-        document = await setting.sample.make(ctx.conn, section.current, ctx.texts, ctx.person)
+        document = await setting.sample.make(ctx.conn, section.current, ctx.texts)
     except SampleRefused as refused:
         await ctx.reply(refused.text_id, buttons=(screens.back_to_group(ctx, setting),), **refused.values)
         return

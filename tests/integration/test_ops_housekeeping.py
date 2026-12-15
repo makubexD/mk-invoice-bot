@@ -584,3 +584,23 @@ async def test_housekeep_removes_only_old_samples(
     await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
     assert [path.name for path in folder.iterdir()] == ["new.pdf"]
+
+
+async def test_housekeep_samples_survive_a_file_that_cannot_be_removed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-E49: a sample that cannot be removed is counted and logged; housekeeping goes on."""
+    folder = tmp_path / SAMPLES_DIRECTORY
+    stuck = folder / "stuck"
+    stuck.mkdir(parents=True)
+    (stuck / "file").write_bytes(b"x")
+    old = folder / "old.pdf"
+    old.write_bytes(b"x")
+    three_days_ago = old.stat().st_mtime - 3 * 24 * 3600
+    for path in (stuck, old):
+        os.utime(path, (three_days_ago, three_days_ago))
+
+    await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
+
+    assert sorted(path.name for path in folder.iterdir()) == ["stuck"]
+    assert [r.__dict__["dirs"] for r in caplog.records if r.message == "folders not removed"] == [1]
