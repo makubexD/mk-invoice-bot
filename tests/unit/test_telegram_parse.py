@@ -195,6 +195,23 @@ def test_document_with_unsupported_mime_has_no_attachment(index: ProfileIndex) -
     assert message.refused_file
 
 
+@pytest.mark.parametrize("field", ["voice", "audio", "video", "video_note", "sticker"])
+def test_audio_video_and_stickers_are_refused(index: ProfileIndex, field: str) -> None:
+    """BR-E07: audio, video and stickers are marked refused."""
+    update = _update({**_message(), field: {"file_id": "media1"}})
+    message = _only(_parse(update, index))
+
+    assert message.attachments == []
+    assert message.refused_file
+
+
+def test_a_service_message_is_not_refused(index: ProfileIndex) -> None:
+    """BR-E07: a pinned-message event is not a refused file."""
+    update = _update({**_message(), "pinned_message": {"message_id": 1}})
+
+    assert not _only(_parse(update, index)).refused_file
+
+
 def _document_attachments(index: ProfileIndex, **document: Any) -> list[Attachment]:
     """Return the attachments of a captioned message carrying a document with the given fields."""
     body = {"file_id": "document3", "file_size": 2048, **document}

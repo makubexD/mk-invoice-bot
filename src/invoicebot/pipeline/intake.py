@@ -377,7 +377,7 @@ async def _refuse_lone_xml(
 async def _refuse_unsupported(
     conn: AsyncConnection[Any], msg: InboundMessage, media_max_bytes: MediaMaxBytes
 ) -> IntakeResult:
-    """Answer BR-E07 for a document of a type the bot does not keep and create nothing.
+    """Answer BR-E07 for a file of a type the bot does not keep and create nothing.
 
     The file is not processed, so its caption's commands, edits and overrides are not either.
     """

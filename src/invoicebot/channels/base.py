@@ -153,7 +153,7 @@ class InboundMessage(BaseModel):
     #: Never stored, so a stored message reads the same in the previous release.
     text_lines: tuple[str, ...] = Field(default=(), exclude=True)
     attachments: list[Attachment] = Field(default_factory=list)
-    #: A document of a type the bot does not keep came with the message (BR-E07).
+    #: A file of a type the bot does not keep came with the message (BR-E07).
     #: Never stored, like ``text_lines``.
     refused_file: bool = Field(default=False, exclude=True)
     #: A shared contact card. Never stored: a phone number is someone else's personal data.
