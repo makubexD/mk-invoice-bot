@@ -2370,6 +2370,33 @@ async def test_invalid_ok_on_br_v02_sets_fetching_docs_with_a_fetch_job(
     assert texts == []
 
 
+async def test_invalid_ok_queues_the_progress_note_with_the_fetch(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F17, D206: after [Sí] the slow-fetch note is queued for later, next to the fetch."""
+    profile_id = _profile()
+    invoice_id = await _confirm_invalid_invoice(db_pool, profile_id, RULE_NOT_AUTHORIZED)
+    roles = IntakeRoles(reprocess_min_interval_s=0, fetch_progress_after_s=20)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, INVALID_OK_ACTION, profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+        cur = await conn.execute(
+            "SELECT step, run_after > now() + interval '10 seconds' FROM jobs"
+            " WHERE invoice_id = %s ORDER BY id",
+            (invoice_id,),
+        )
+        jobs = await cur.fetchall()
+
+    assert jobs == [("fetch", False), ("fetch_progress", True)]
+
+
 async def test_invalid_ok_on_br_v06_sets_fetching_docs_with_a_fetch_job(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

@@ -86,6 +86,7 @@ from invoicebot.pipeline.review import REVIEWED_KEY
 from invoicebot.pipeline.status import status_text
 from invoicebot.pipeline.steps import (
     DELIVER_STEP,
+    FETCH_PROGRESS_STEP,
     FETCH_STEP,
     FOLDER_STATUS_STEP,
     RESEND_EML_STEP,
@@ -95,7 +96,7 @@ from invoicebot.pipeline.steps import (
 from invoicebot.pipeline.summary import review_fields
 from invoicebot.pipeline.summary_post import release_summary_inputs
 from invoicebot.pipeline.unreadable import RULE_UNREADABLE, unreadable_text
-from invoicebot.queue.jobs import enqueue
+from invoicebot.queue.jobs import db_now_plus, enqueue
 from invoicebot.queue.outbox import last_rule
 from invoicebot.routing.router import RULE_ASK
 from invoicebot.rules.messages_es import (
@@ -255,6 +256,7 @@ async def handle_press(
     laptop_flows: frozenset[str],
     field_ask: FieldAskSetup | None,
     answer_field: FieldAnswerer,
+    progress_after_s: int | None = None,
 ) -> PressResult:
     """Apply one button press in the caller's transaction (R-3.5, R-7.8, R-7.13).
 
@@ -264,7 +266,8 @@ async def handle_press(
     ``laptop_flows`` names the flows whose mailer lists ``laptop_outlook`` (D109);
     ``field_ask`` is the setup [Corregir]'s picker needs, None for a caller without config (D215).
     ``answer_field`` stores a value press's answer for the pinned field (D215). It is passed in
-    because the edit module imports this one.
+    because the edit module imports this one. ``progress_after_s`` is when [Sí] on BR-V02/V06
+    queues BR-F17's slow-fetch note, None for a caller without config (D206).
     """
     resolved = await resolve_reply(conn, msg, VALID_STATES, ASKED_RULES)
     if resolved is None:
@@ -278,6 +281,7 @@ async def handle_press(
         EDIT_ACTION: partial(_edit, field_ask=field_ask),
         ASK_ACTION: partial(_ask, field_ask=field_ask),
         VALUE_ACTION: partial(_value, answer_field=answer_field),
+        INVALID_OK_ACTION: partial(_invalid_ok, progress_after_s=progress_after_s),
     }
     photo_paths = await actions[resolved.action](conn, resolved.invoice_id, msg, resolved, laptop_flows)
     return PressResult(invoice_id=resolved.invoice_id, photo_paths=photo_paths)
@@ -453,6 +457,8 @@ async def _invalid_ok(
     msg: InboundMessage,
     _press: ButtonPress,
     _laptop_flows: frozenset[str],
+    *,
+    progress_after_s: int | None = None,
 ) -> tuple[Path, ...]:
     """Accept an annulled or unauthorized comprobante and fetch its documents (BR-V02, BR-V06, D125).
 
@@ -466,6 +472,9 @@ async def _invalid_ok(
     await release_summary_inputs(conn, invoice_id)
     await start_fetch_round(conn, invoice_id)
     await enqueue(conn, invoice_id, FETCH_STEP)
+    if progress_after_s is not None:
+        progress_at = await db_now_plus(conn, seconds=progress_after_s)
+        await enqueue(conn, invoice_id, FETCH_PROGRESS_STEP, progress_at)
     return ()
 
 

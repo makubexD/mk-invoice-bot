@@ -41,6 +41,7 @@ from invoicebot.pipeline.deliver import (
     make_resend_handler,
 )
 from invoicebot.pipeline.intake import handle_inbound
+from invoicebot.pipeline.resume import resume_waiting
 from invoicebot.pipeline.steps import RESEND_EML_STEP, RESEND_LAPTOP_STEP
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
@@ -1961,6 +1962,56 @@ async def test_resend_laptop_after_a_sign_in_failure_clears_the_marker(
         jobs = await _mail_jobs(conn, invoice_id)
     assert flow_data["resending"] is False
     assert jobs == []
+
+
+@pytest.mark.parametrize("state", ["DONE", "BATCHED"])
+async def test_a_resend_needing_sign_in_alerts_and_runs_again_after_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, state: str
+) -> None:
+    """BR-D01: an expired token during a resend tells sender and admins, keeps the state and
+    re-queues the resend once, when that account signs in."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id, mail_mode="laptop_outlook")
+    invoice_id = await _delivered_invoice(db_pool, tmp_path, profile_id, state=state)
+    mode = RaisingMode(AuthRequired("personal"), completion="receipt")
+    handlers = _resend_handlers(db_pool, cfg, FakeDrive(), tmp_path, {"laptop_outlook": mode})
+
+    await handlers[RESEND_LAPTOP_STEP](_job(invoice_id, RESEND_LAPTOP_STEP))
+
+    async with db_pool.connection() as conn, conn.transaction():
+        invoice = await _invoice_state(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+        other = await resume_waiting(conn, "microsoft", f"other-{profile_id}")
+        first = await resume_waiting(conn, "microsoft", "personal")
+        second = await resume_waiting(conn, "microsoft", "personal")
+        cur = await conn.execute("SELECT step FROM jobs WHERE invoice_id = %s", (invoice_id,))
+        steps = [row[0] for row in await cur.fetchall()]
+    assert invoice[0] == state
+    assert [rule_id for _, rule_id, _ in outbox] == ["BR-D01", "BR-D01_admin"]
+    assert (other, second) == (0, 0)
+    assert first >= 1
+    assert steps == [RESEND_LAPTOP_STEP]
+
+
+async def test_a_resend_with_an_invalid_template_raises_the_gap_and_keeps_the_state(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D02, R-11.2: a resend that cannot fill the template tells the admins through the gap."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config_with_bad_template(_config(tmp_path, profile_id))
+    invoice_id = await _delivered_invoice(db_pool, tmp_path, profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await _clear_gaps(conn)
+
+    await _resend_handlers(db_pool, cfg, FakeDrive(), tmp_path, {})[RESEND_EML_STEP](
+        _job(invoice_id, RESEND_EML_STEP)
+    )
+
+    async with db_pool.connection() as conn:
+        invoice = await _invoice_state(conn, invoice_id)
+        links = await _gap_links(conn, invoice_id)
+    assert invoice[0] == "DONE"
+    assert links == [f"template_invalid:{FLOW}:excel_template"]
 
 
 async def test_resend_eml_on_a_sent_batch_writes_the_draft_without_the_button(
