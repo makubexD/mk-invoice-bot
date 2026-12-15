@@ -469,8 +469,7 @@ class AdminHandler:
             await self._show_person(ctx, "AD-007", person)
             return
         if giving:
-            changed = area not in await store.own_areas(ctx.conn, person.profile_id)
-            await store.grant(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
+            changed = await store.grant_if_new(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
         else:
             changed = await store.revoke(ctx.conn, person.profile_id, area)
         if changed:
