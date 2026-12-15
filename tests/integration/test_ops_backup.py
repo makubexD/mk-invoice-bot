@@ -165,6 +165,8 @@ async def test_backup_config_over_cap_raises_too_large(job: BackupJob, drive: Fa
             "auth",
         ),
         ("pg_dump: error: connection refused", "unreachable"),
+        ("pg_dump: error: could not connect to server", "unreachable"),
+        ('pg_dump: error: FATAL: role "bot" does not exist', "auth"),
         ('pg_dump: error: database "shop" does not exist', "missing"),
         ("something nobody foresaw", "other"),
     ],

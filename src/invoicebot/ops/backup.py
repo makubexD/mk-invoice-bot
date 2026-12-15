@@ -127,7 +127,10 @@ def _log_stage(stage: BackupReason, err: Exception) -> None:
 _DUMP_CAUSES = (
     ("password authentication failed", "auth"),
     ("no pg_hba.conf entry", "auth"),
+    ('role "', "auth"),
     ("connection refused", "unreachable"),
+    ("could not connect", "unreachable"),
+    ("no such file or directory", "unreachable"),
     ("could not translate host name", "unreachable"),
     ("timeout expired", "unreachable"),
     ("does not exist", "missing"),

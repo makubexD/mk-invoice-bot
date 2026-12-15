@@ -306,7 +306,7 @@ async def test_background_logs_its_start_and_its_counts(
         await background.wait()
     started = [r for r in caplog.records if r.getMessage() == "reset started"]
     [ended] = [r for r in caplog.records if r.getMessage() == "reset ended"]
-    assert len(started) == 1
+    assert [r.__dict__["profile_id"] for r in started] == [ASKER.profile_id]
     assert (ended.__dict__["invoices"], ended.__dict__["drive_folders"], ended.__dict__["drive_failed"]) == (
         2,
         2,
