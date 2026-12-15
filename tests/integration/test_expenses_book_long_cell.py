@@ -20,7 +20,6 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 NOW = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
-_HEAD = ["BCP S/", "01/12/2026"]
 BOOK = BookSettings(spreadsheet_id="book-sheet-id", tab="2026", first_row=7)
 
 

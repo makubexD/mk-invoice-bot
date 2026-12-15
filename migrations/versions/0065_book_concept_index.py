@@ -21,12 +21,12 @@ def upgrade() -> None:
     """Replace the index on the concept text with one on its md5."""
     op.execute("DROP INDEX expenses_book_rows_concept")
     op.execute(
-        "CREATE INDEX expenses_book_rows_concept ON expenses_book_rows (sheet_code, date_text, md5(concept))"
+        "CREATE INDEX expenses_book_rows_concept ON expenses_book_rows (md5(sheet_code), date_text, md5(concept))"
     )
 
 
 def downgrade() -> None:
-    """Restore the index on the concept text."""
+    """Restore the text index; it fails while a cell over 2.7 KB is stored (the DDL rolls back)."""
     op.execute("DROP INDEX expenses_book_rows_concept")
     op.execute(
         "CREATE INDEX expenses_book_rows_concept ON expenses_book_rows (sheet_code, date_text, concept)"
