@@ -79,6 +79,7 @@ def test_a_stored_row_cannot_change_the_switch() -> None:
 @pytest.mark.parametrize("field", ["load_hour", "guide_from", "documents_at", "bl_from"])
 def test_a_start_time_is_taken_up_to_23_50(field: str) -> None:
     """R-A25: a later time could be missed by the look every few minutes, and AD-082 says so."""
-    assert getattr(ExportsSettings.model_validate({field: "23:50"}), field) == "23:50"
+    late_end = {"guide_until": "23:59", "bl_until": "23:59"}  # a window must end after it starts
+    assert getattr(ExportsSettings.model_validate({field: "23:50", **late_end}), field) == "23:50"
     with pytest.raises(ValidationError):
         ExportsSettings.model_validate({field: "23:51"})

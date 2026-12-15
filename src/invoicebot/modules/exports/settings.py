@@ -110,6 +110,14 @@ class ExportsSettings(BaseModel):
         return unicodedata.normalize("NFKC", value).strip().upper() if isinstance(value, str) else value
 
     @model_validator(mode="after")
+    def _windows_fit(self) -> ExportsSettings:
+        """A reminder window ends after it starts, or its reminders never go out (R-E6)."""
+        for start, end in ((self.guide_from, self.guide_until), (self.bl_from, self.bl_until)):
+            if start > end:
+                raise ValueError(f"a reminder window starting at {start} cannot end at {end}")
+        return self
+
+    @model_validator(mode="after")
     def _series_fit(self) -> ExportsSettings:
         taken: set[str] = set()
         for kind, field in SERIES_FIELDS.items():
