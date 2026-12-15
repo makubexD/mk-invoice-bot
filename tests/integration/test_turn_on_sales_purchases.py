@@ -101,7 +101,7 @@ async def rig(db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         for table in TABLES:
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names, TABLES
     await _clear_operations(db_pool)
-    (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
+    (tmp_path / "erp.yaml").write_text("enabled: [admin]\nmail:\n  account: owner\n  send_enabled: true\n", encoding="utf-8")
     cfg = load_config(EXAMPLE_CONFIG).model_copy(
         update={"google": Google(client_id="x", accounts={"owner": "o@example.com"})}
     )
