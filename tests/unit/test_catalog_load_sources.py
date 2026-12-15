@@ -21,7 +21,6 @@ from invoicebot.catalog_load.xlsx import MAX_COLUMNS, TooBig
 from invoicebot.kernel.storage import PURCHASES_FOLDER
 from invoicebot.modules.catalog.load import LoadFile
 from invoicebot.modules.catalog.settings import LoadSource
-from invoicebot.sinks.google_api import GoogleError
 
 ROOT = "root-folder-id"
 NAMESPACES = (
@@ -287,10 +286,36 @@ async def test_a_file_that_raises_gives_its_problem_and_the_next_is_read() -> No
     assert (second.file_name, second.problem, len(second.rows)) == ("b.xml", None, 1)
 
 
-async def test_a_403_on_the_root_is_raised() -> None:
-    """R-9.16: a refused root listing raises, with the status only."""
-    with pytest.raises(GoogleError, match="status 403"):
-        await _Drive({}).files(XML_SOURCE)
+async def test_a_403_on_the_root_is_one_problem_per_source() -> None:
+    """R-C23, R-9.16: a refused root listing is each source's problem, by class name only."""
+    loaded = await _Drive({}).files(XML_SOURCE, SHEET_SOURCE)
+
+    assert [(f.source, f.problem, f.rows) for f in loaded] == [
+        (XML_SOURCE.name, "GoogleError", ()),
+        (SHEET_SOURCE.name, "GoogleError", ()),
+    ]
+
+
+async def test_a_refused_folder_does_not_stop_the_next_source() -> None:
+    """R-C23: the source after a failed listing is still read."""
+    tree = _facturas(_file("file-a-0001", "a.xml"))
+    tree[ROOT].append(_folder("folder-cerrada", "Cerrada"))
+    refused = XML_SOURCE.model_copy(update={"name": "cerrada", "path": "Cerrada"})
+
+    failed, read = await _Drive(tree, {"file-a-0001": INVOICE}).files(refused, XML_SOURCE)
+
+    assert (failed.file_name, failed.problem) == ("Cerrada", "GoogleError")
+    assert (read.file_name, read.problem, len(read.rows)) == ("a.xml", None, 1)
+
+
+async def test_a_subfolder_refused_mid_walk_keeps_the_files_already_read() -> None:
+    """R-C23: what a source gave before its listing failed stays."""
+    tree = _facturas(_file("file-a-0001", "a.xml"), _folder("folder-cerrada", "z-cerrada"))
+
+    read, failed = await _Drive(tree, {"file-a-0001": INVOICE}).files(XML_SOURCE)
+
+    assert (read.file_name, len(read.rows)) == ("a.xml", 1)
+    assert (failed.file_name, failed.problem) == (XML_SOURCE.path, "GoogleError")
 
 
 def test_a_csv_over_the_column_limit_is_too_big() -> None:

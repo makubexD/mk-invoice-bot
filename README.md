@@ -88,6 +88,7 @@ PowerShell on the laptop:
 | Script               | What it does                                                    |
 | -------------------- | --------------------------------------------------------------- |
 | `check_config.py`    | Validates the runtime config and the store directory            |
+| `check_config_drift.py` | Lists repo store and portal keys a live config folder lacks  |
 | `secrets_edit.py`    | Edits the age-encrypted secrets file without leaving plaintext  |
 | `import_padron.py`   | Imports SUNAT's padrón ZIP into the database                    |
 | `import_claims.py`   | Registers the owner's existing sent, unpaid claim folders       |

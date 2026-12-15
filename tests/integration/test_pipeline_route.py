@@ -58,6 +58,7 @@ DNI_BUYER = "40000001"
 #: Buyer RUCs used only by the BR-R06 tests, each failing its check digit (synthetic).
 THRICE_BUYER_RUC = "20000000006"
 TWICE_BUYER_RUC = "20000000007"
+EDITED_BUYER_RUC = "20000000008"
 #: A buyer DNI used only by the BR-R06 DNI subject test (synthetic).
 THRICE_BUYER_DNI = "40000002"
 OWNER_FLOW = "personal_google"
@@ -471,6 +472,27 @@ async def test_three_unrouted_invoices_raise_one_unrouted_buyer_gap(
     assert len(questions) == 3
     assert all(THRICE_BUYER_RUC in text for text in questions)
     assert admins == []
+
+
+async def test_an_invoice_routed_again_is_counted_once_toward_the_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R06: editing one invoice twice does not raise the unknown-buyer count again."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    today = await _today(db_pool)
+    invoice_id = await _routing_invoice(db_pool, profile_id, _reading(today, buyer=EDITED_BUYER_RUC))
+    for _ in range(3):
+        async with db_pool.connection() as conn:
+            await conn.execute("UPDATE invoices SET state = 'ROUTING' WHERE id = %s", (invoice_id,))
+        await _run(db_pool, cfg, invoice_id)
+
+    async with db_pool.connection() as conn:
+        gap = await _gap(conn, EDITED_BUYER_RUC)
+        questions = await _texts(conn, profile_id, "BR-R03")
+
+    assert gap == ("UNROUTED_BUYER", 1, None)
+    assert len(questions) == 3
 
 
 async def _forget_person_gap(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:

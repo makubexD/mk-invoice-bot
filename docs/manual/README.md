@@ -21,7 +21,7 @@ broken, or a page names a script, an `invoicebot` command or a `deploy/` file th
 | [erp-modules.md](erp-modules.md) | Day-to-day settings and procedures of each ERP module                                          |
 | [host.md](host.md)               | Restore a backup, Postgres down, what to look at when something is stuck                       |
 | [rehearsal.md](rehearsal.md)     | Rehearse without WhatsApp, live checks, start from zero, live regression, what CI runs         |
-| [security.md](security.md)       | Security notes: the input surface and what is open                                             |
+| [security.md](security.md)       | Security notes: the input surface and what is open; [held-back updates](../security-notes.md)  |
 | [load.md](load.md)               | Load, limits and failure behavior of the live path                                             |
 
 ## How-to cards
