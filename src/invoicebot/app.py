@@ -1800,6 +1800,7 @@ def _daily_runs(
             started.steps.pool,
             started.steps.settings.data_dir,
             started.cfg.ops.retention_days.chat_documents,
+            _folder_flows(started.cfg),
         ),
         padron=partial(
             _run_padron_refresh,
@@ -1969,6 +1970,13 @@ async def _run_retention(pool: Pool, cfg: Config) -> None:
     async with pool.connection() as conn, conn.transaction():
         counts = await prune(conn, cfg.ops.retention_days)
     logger.info("retention pruned", extra={"counts": counts})
+
+
+def _folder_flows(cfg: Config) -> frozenset[str]:
+    """Return the flows with a OneDrive folder sink, whose invoices can be resent (R-7.8)."""
+    return frozenset(
+        name for name, flow in cfg.flows.items() if any(isinstance(s, OneDriveFolderSink) for s in flow.sinks)
+    )
 
 
 def _laptop_root(flow: Flow) -> str:

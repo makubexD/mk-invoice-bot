@@ -29,6 +29,7 @@ from invoicebot.app import (
     _fetch_registries,
     _fetch_schedules,
     _FetcherDeps,
+    _folder_flows,
     _github_health_run,
     _github_secrets,
     _google_deliver_handler,
@@ -910,3 +911,15 @@ def test_with_erp_tasks_appends_the_module_tasks_last_only_when_erp_is_on(erp_on
     erp = ErpWiring(cast(Any, object()), cast(Any, object()), (recheck,)) if erp_on else None
 
     assert _with_erp_tasks(base, erp) == ([*base, recheck] if erp_on else base)
+
+
+def test_folder_flows_are_the_flows_with_a_onedrive_folder() -> None:
+    """R-7.8: housekeeping is told the flows whose invoices can be resent."""
+    cfg = load_config(EXAMPLE)
+    expected = {
+        name for name, flow in cfg.flows.items() if any(sink.kind == "onedrive_folder" for sink in flow.sinks)
+    }
+
+    assert expected
+    assert expected != set(cfg.flows)
+    assert _folder_flows(cfg) == expected

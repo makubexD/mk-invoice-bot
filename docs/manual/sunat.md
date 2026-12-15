@@ -34,7 +34,6 @@ podman exec "$PG" psql -U invoicebot invoicebot \
 3. For a ZIP you downloaded yourself, copy it in with `podman cp`, then run
    `podman exec "$APP" python scripts/import_padron.py /data/<file>.zip`.
 
-
 ## 20. Perunio (R-S6, R-S7, E-D018)
 
 The `perunio` fetcher downloads an invoice's PDF and XML from SUNAT through the Perunio provider. Each download uses
@@ -129,7 +128,6 @@ credit reading that sent BR-F24.
 
 Fetch by key through SOL is not offered yet: it waits for the first month of Perunio use (E-D015).
 
-
 ## 22. SUNAT port (R-S1, R-S4, R-S5)
 
 - `sunat.port: mk_sunat` looks taxpayers up with no key. `perunio_api_key` is needed only for downloads ([§20](#20-perunio-r-s6-r-s7-e-d018)).
@@ -137,6 +135,7 @@ Fetch by key through SOL is not offered yet: it waits for the first month of Per
   (default 5).
 - `<data_dir>/tmp/<invoice_id>/perunio-paid/` holds downloads already paid for. A retry reuses them, and they are
   removed with the invoice's folder: never delete it by hand while the invoice is open.
-- Housekeeping removes `tmp/<invoice_id>/` once the invoice is terminal, with two exceptions. A `FAILED` invoice started
+- Housekeeping removes `tmp/<invoice_id>/` once the invoice is terminal, with three exceptions. A `DONE`
+  invoice whose flow has a OneDrive folder keeps its PDF and XML, which a resend attaches (R-7.8). A `FAILED` invoice started
   from a typed key keeps all its folders, so a retry does not pay again (E-D075). A `CANCELLED` or other `FAILED`
   invoice whose folder holds `perunio-paid/` keeps only that folder, for 30 days after its last update (E-D077).
