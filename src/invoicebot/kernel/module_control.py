@@ -17,14 +17,10 @@ from invoicebot.kernel.capture_docs import CaptureFlow
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import ModuleProblem
 from invoicebot.kernel.setting_store import StoredSetting
-from invoicebot.kernel.storage import FileFacts, StorageRefused
+from invoicebot.kernel.storage import FileFacts
 
 #: Opens a transaction.
 type Tx = Callable[[], AbstractAsyncContextManager[AsyncConnection[Any]]]
-
-
-class SignInNeeded(StorageRefused):
-    """The account has no token: its sign-in is done on the server."""
 
 
 @dataclass(frozen=True, slots=True)

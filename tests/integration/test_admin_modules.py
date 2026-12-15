@@ -15,7 +15,6 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.module_control import SignInNeeded
 from invoicebot.kernel.module_setup import SWITCH, apply
 from invoicebot.kernel.registry import Module, ModuleProblem
 from invoicebot.kernel.setting_store import (
@@ -24,7 +23,7 @@ from invoicebot.kernel.setting_store import (
     save_setting,
     stored_settings,
 )
-from invoicebot.kernel.storage import FileFacts
+from invoicebot.kernel.storage import FileFacts, SignInNeeded
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
