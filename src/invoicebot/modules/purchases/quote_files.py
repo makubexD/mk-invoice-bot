@@ -32,7 +32,8 @@ async def save(task: TaskContext, seams: Seams, version_id: int, *, tell: bool =
     """Save one version's PDF once; a file that is no PDF is given up and said.
 
     A mailbox or Drive that cannot be reached leaves it for :func:`save_waiting`, said when
-    ``tell``. Return False when something is left waiting for storage.
+    ``tell``; one Drive refuses (a folder deleted or closed) is given up, quietly. Return False when
+    something is left waiting for storage.
     """
     saved = True
     async with seams.filing:
@@ -43,12 +44,23 @@ async def save(task: TaskContext, seams: Seams, version_id: int, *, tell: bool =
         try:
             await _file(task, seams, waiting)
         except StorageUnavailable as err:
+            if _is_final(err):
+                # Drive refuses the folder or the file: no retry fixes it, so it is not tried for ever.
+                logger.warning("a supplier's PDF was given up", extra={"error_type": type(err).__name__})
+                async with task.transaction() as conn:
+                    await records.drop_file(conn, waiting.version_id)
+                return await file_in_expenses(task, seams)
             saved = False
             logger.warning("a supplier's PDF was not saved", extra={"error_type": type(err).__name__})
             if tell:
                 async with task.transaction() as conn:
                     await _say(task, conn, waiting, "CP-196")
     return await file_in_expenses(task, seams) and saved
+
+
+def _is_final(err: StorageUnavailable) -> bool:
+    """True for a refusal no retry fixes; a sign-in the owner must give leaves the file waiting."""
+    return isinstance(err, StorageRefused) and not isinstance(err, SignInNeeded)
 
 
 async def file_in_expenses(task: TaskContext, seams: Seams) -> bool:

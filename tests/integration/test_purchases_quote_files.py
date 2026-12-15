@@ -140,6 +140,30 @@ async def test_drive_down_is_said_once_and_saved_later(db_pool: Pool, tmp_path: 
     assert len(await _names(folders)) == 1
 
 
+@pytest.mark.parametrize("error", [StorageRefused, SignInNeeded], ids=["refused", "sign-in-needed"])
+async def test_a_pdf_drive_refuses_is_given_up_but_a_sign_in_is_waited_for(
+    db_pool: Pool, tmp_path: Path, error: type[StorageRefused]
+) -> None:
+    """E-D380: a refused folder is not retried for ever; a sign-in the owner must give keeps it waiting."""
+    chat, _, folders, button = await _answered_with_a_pdf(db_pool, tmp_path)
+    folders.fail("put_file", times=3, error=error)
+
+    await _price(chat, button)
+    if error is SignInNeeded:
+        for _ in range(2):
+            with pytest.raises(TaskDegraded):
+                await _tick(chat)
+    else:
+        await _tick(chat)
+        await _tick(chat)
+
+    waiting = await _rows(
+        db_pool, "SELECT source_message_id IS NOT NULL FROM purchases_versions WHERE version = 1"
+    )
+    assert waiting == [(error is SignInNeeded,)]
+    assert await _rows(db_pool, _SAVED) == [("P-15", False)]
+
+
 _FILED = "SELECT count(*) FROM expenses_documents WHERE kind = 'quote'"
 _MARKED = "SELECT count(*) FROM purchases_versions WHERE expense_filed_at IS NOT NULL"
 

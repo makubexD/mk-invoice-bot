@@ -232,3 +232,8 @@ library), BR-S06_decided, GA-047, RC-031. Left for the owner:
     VE-081 (R-Q47). Each needs a text; none is built.
     - Proposed: (a) reuse the question 37 line, "No entendí «{texto}». Escríbelo como …"; (b) "Ese pago ya no está
       pendiente. No guardé nada."; (c) leave silent, a second tap is meant to do nothing (R-Q9); (d) add "Volver".
+
+39. **A supplier's PDF that Drive refuses is given up without a word (Compras, `quote_files.save`).** When the request's
+    folder was deleted or closed on Drive (a 403 or 404), the PDF is no longer retried and nothing is said: CP-196 ("Lo
+    intento de nuevo") would be false and CP-197 ("no es un PDF") is the wrong reason. The prices stay.
+    - Proposed: a text such as "No pude guardar {file} en Drive: la carpeta ya no está. Los precios quedan."

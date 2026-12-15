@@ -119,7 +119,6 @@ from invoicebot.kernel.module_control import (
     CONNECT_LABEL,
     GoogleAccount,
     GoogleState,
-    SignInNeeded,
     SunatFacts,
     Tx,
     connect_button,
@@ -130,7 +129,7 @@ from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.readers import SendCheck
 from invoicebot.kernel.registry import ModuleProblem
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
-from invoicebot.kernel.storage import FileFacts
+from invoicebot.kernel.storage import FileFacts, SignInNeeded
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging, error_where
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
