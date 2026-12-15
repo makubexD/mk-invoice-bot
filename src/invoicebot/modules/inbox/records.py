@@ -104,9 +104,15 @@ _HOLD_SQL = (
     " WHERE id = %s RETURNING decided_at"
 )
 _HELD_SQL = "SELECT 1 FROM inbox_mail WHERE id = %s AND state = 'linking' AND decided_at = %s FOR UPDATE"
-_RELEASE_SQL = (
-    "UPDATE inbox_mail SET state = 'pending' WHERE id = %s AND state = 'linking' AND decided_at = %s"
-)
+#: An address ignored while the mail was held keeps it off the list, as :func:`ignore` would have.
+_RELEASE_SQL = """
+    UPDATE inbox_mail AS m SET state = CASE WHEN EXISTS (
+        SELECT 1 FROM inbox_ignored i
+        WHERE i.address = m.sender AND (i.hides_verified OR NOT m.verified)
+    ) THEN 'ignored' ELSE 'pending' END
+    WHERE m.id = %s AND m.state = 'linking' AND m.decided_at = %s
+    RETURNING m.state
+"""
 _LINKED_SQL = """
     UPDATE inbox_mail SET state = 'linked', expense_id = %s, expense_number = %s, decided_at = now()
     WHERE id = %s AND state = 'linking' AND decided_at = %s
@@ -125,10 +131,13 @@ async def still_held(conn: Conn, hold: Hold) -> bool:
     return await cur.fetchone() is not None
 
 
-async def release(conn: Conn, hold: Hold) -> bool:
-    """Put a held mail back on the list (nothing was filed); False when the hold was already lost."""
-    cur = await conn.execute(_RELEASE_SQL, (hold.entry_id, hold.since))
-    return cur.rowcount == 1
+async def release(conn: Conn, hold: Hold) -> str | None:
+    """Let go of a held mail (nothing was filed); None when the hold was already lost.
+
+    Returns "pending" when it is back on the list, "ignored" when its address is ignored by now.
+    """
+    row = await (await conn.execute(_RELEASE_SQL, (hold.entry_id, hold.since))).fetchone()
+    return None if row is None else str(row[0])
 
 
 async def finish_link(conn: Conn, hold: Hold, expense_id: int, number: str) -> None:

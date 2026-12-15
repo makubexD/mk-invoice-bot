@@ -170,14 +170,15 @@ class Linking:
 
     async def _give_back(self, task: TaskContext, order: _Order) -> None:
         async with task.transaction() as conn:
-            if not await records.release(conn, order.hold):
+            if (state := await records.release(conn, order.hold)) is None:
                 return
             expense = await expenses_api.get_expense(
                 conn, order.areas, person=order.person, expense_id=order.expense_id
             )
             gone = expense is None or expense.state == "cancelled"
+            failed = "BZ-038" if state == "ignored" else "BZ-035"
             await task.notify(
-                conn, order.person, "BZ-046" if gone else "BZ-035", record=task.texts[texts_es.TITLE]
+                conn, order.person, "BZ-046" if gone else failed, record=task.texts[texts_es.TITLE]
             )
 
     async def _file(self, task: TaskContext, env: expenses_api.ExpensesEnv, order: _Order) -> bool:
