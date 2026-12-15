@@ -15,6 +15,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 3     | Embarques       | "Resultado" button on the card                    | Decided: A                   |
 | 4     | Recibos         | Answer to a plain "hola"                          | Decided: once a day, built   |
 | 24    | Embarques       | Font, sizes and positions of the packing list     | Approve the mock-ups         |
+| 38    | All modules     | ERP mail while the send switch is off             | ERP follows the switch       |
 | **B** |                 | **A fix or a spec correction waits for you**      |                              |
 | 5     | Captura         | Reply when a file cannot be downloaded            | Decided: A, built            |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                   |
@@ -130,6 +131,22 @@ built until you answer.
 | c. Signature size and position | as drawn (it can cover text) / less  | As drawn: the sample PDF shows it before a real list |
 
 - **Source:** your request of 2026-12-14; spec R-E38, R-E39.
+
+### 38. All modules: ERP mail while the send switch is off
+
+`mail.send_enabled: false` stops the invoice mail only. An "Enviar" in Ventas, Compras or Embarques is still a real
+email. [Mock-up](mockups-erp-send-switch.md).
+
+```
+Bot:  Los envíos de correo están
+      apagados: no salió nada.
+      Quedó como borrador en Gmail.
+```
+
+- **A.** The ERP follows that switch. **B.** The ERP gets its own switch in `erp.yaml`, off unless set. **C.** Keep it
+  as it is and leave `mail:` out of a trial.
+- **Recommended:** A: one switch, and the trial already has it off.
+- **Source:** [turn-on.md](manual/turn-on.md), trial section.
 
 ## B. A fix or a spec correction waits for you
 
