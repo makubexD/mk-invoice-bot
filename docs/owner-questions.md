@@ -51,6 +51,7 @@ areas that admin does not, and could open the link from a second account and act
 | --------------------------------------------------- | ------------------------------ | ------------------------------------------------ |
 | a. Who may link a Telegram                          | any admin / only the owner     | Only the owner, or an admin holding all their areas |
 | b. Tell the person on WhatsApp that it was linked   | yes, new text / no             | Yes: their messages move to that Telegram        |
+| c. A Telegram card number with a code but no `+`    | ask to type it / take it       | Check one live card first; today it asks (AD-757) |
 
 ### 2. Gastos: marking a missing document
 

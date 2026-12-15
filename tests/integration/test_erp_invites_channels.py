@@ -12,7 +12,7 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -52,9 +52,11 @@ from invoicebot.kernel.people import (
     hash_code,
     telegram_link_text,
 )
+from invoicebot.kernel.registry import AREAS
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ErpWiring, erp_wiring
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.admin import person_channels
 from invoicebot.modules.admin.handler import PICK_PREFIX
 from invoicebot.modules.admin.invite_number import NUMBER_STEP as INVITE_NUMBER_STEP
 from invoicebot.modules.admin.limits import tag_of
@@ -63,6 +65,7 @@ from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
 from invoicebot.queue.outbox import OutboxSender
 from invoicebot.secrets import SecretStore
+from invoicebot.wiring import telegram as telegram_wiring
 from invoicebot.wiring.channels import CHANNEL_SECRETS
 from invoicebot.wiring.telegram import TelegramBuilder
 
@@ -651,3 +654,84 @@ async def test_a_telegram_code_does_not_link_a_whatsapp(world: _World) -> None:
         assert await store.take_link_code(conn, hash_code(CODE_KEY, code), now, "telegram") is None
         assert await store.take_link_code(conn, digest, now) is None
         assert await store.take_link_code(conn, digest, now, "telegram") is not None
+
+
+async def _drain(world: _World) -> None:
+    sender = OutboxSender(
+        world.pool, {"telegram": world.fake.transport(), "whatsapp": world.fake.transport()}
+    )
+    await sender.send_pending()
+
+
+async def test_a_card_with_every_row_pages_its_areas_within_the_list(world: _World) -> None:
+    """R-K16, R-K39: with both link rows and a cover, each page fits and every area is reached."""
+    await _telegram_link_code(world)
+    async with world.pool.connection() as conn, conn.transaction():
+        now = await store.db_now(conn)
+        cover = store.Cover(FIRST_PERSON, OWNER, frozenset({"gastos"}), now + timedelta(days=1))
+        await store.add_cover(conn, cover, OWNER, now)
+
+    page = await _person_card(world)
+    seen: set[str] = set()
+    for _ in range(3):
+        assert len(page.buttons) <= 10
+        seen |= {b.title for b in page.buttons if b.title.startswith(("Dar ", "Quitar "))}
+        page = await world.press(page, "Más")
+
+    assert len({title.split(" ", 1)[1] for title in seen if title != "Dar de baja"}) == len(AREAS)
+
+
+async def test_a_person_who_wrote_on_whatsapp_keeps_it_after_a_telegram_link(world: _World) -> None:
+    """E-D443: a Telegram linked later does not open the WhatsApp to be changed."""
+    code = await _telegram_link_code(world)
+    person = _Identity(profile_id=FIRST_PERSON, whatsapp=NORMAL_NUMBER, telegram=0)
+    await world.message_as_person(person, "whatsapp")
+    await world.start_as(NEW_USER, code)
+    await _drain(world)
+
+    card = await _person_card(world)
+
+    assert not {"Vincular WhatsApp", "Desvincular WhatsApp"} & {b.title for b in card.buttons}
+
+
+async def test_a_failed_unlink_keeps_the_telegram_heard(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K37: a press that fails puts the address back in the sender check."""
+    code = await _telegram_link_code(world)
+    await world.start_as(NEW_USER, code)
+    await _drain(world)
+    card = await _person_card(world)
+
+    async def _fail(*_args: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(person_channels.history, "record", _fail)
+    [unlink] = [b for b in card.buttons if b.title == "Desvincular Telegram"]
+    await persist(world.deps, [world.inbound(world.channel, ADMIN, "", unlink.id)])
+
+    assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) == FIRST_PERSON
+
+
+async def test_a_failed_link_commit_keeps_the_persons_whatsapp(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K36: a commit that fails restores who the senders held, not removes them."""
+    code = await _telegram_link_code(world)
+    real = telegram_wiring.redeem
+
+    async def _then_fail_at_commit(conn: AsyncConnection[Any], *args: Any, **kwargs: Any) -> object:
+        outcome = await real(conn, *args, **kwargs)
+        await conn.execute(
+            "CREATE TEMP TABLE once (n int UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP"
+        )
+        await conn.execute("INSERT INTO once VALUES (1), (1)")
+        return outcome
+
+    monkeypatch.setattr(telegram_wiring, "redeem", _then_fail_at_commit)
+
+    response = await world.start_as(NEW_USER, code)
+
+    assert response.status_code == 503
+    assert world.erp.services.db_senders.resolve("whatsapp", NORMAL_NUMBER) == FIRST_PERSON
+    assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) is None

@@ -99,8 +99,9 @@ async def redeem(
     Return ``Redeemed`` for a fresh invite, ``Refused`` the first time a used or expired code is
     presented or its maker lost ``admin``, and None when the start must be ignored: an address already
     known, an unknown code, a double tap or a redelivery. Does not commit. The new person joins
-    ``services.db_senders`` as the last step, so when the commit fails the caller
-    removes ``Redeemed.person`` again.
+    ``services.db_senders`` as the last step, so when the commit fails the caller puts back
+    ``Redeemed.before``, or removes ``Redeemed.person`` when there was none. A Telegram link to a
+    person added by number returns ``Redeemed`` too.
     """
     sender_id = start.telegram_user_id
     code_hash = hash_code(services.code_key, start.code)

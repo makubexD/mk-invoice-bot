@@ -377,8 +377,10 @@ class AdminHandler:
         if person is None:
             await _people_page(ctx, 0)
             return
-        await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
-        await self._show_person(ctx, "AD-004", person, later=later)
+        turn = _state(ctx).get("areas", 0) + 1 if later else 0
+        state = {"page": _state(ctx).get("page", 0), "person": person.profile_id, "areas": turn}
+        await ctx.set_focus(PERSON_STEP, state)
+        await self._show_person(ctx, "AD-004", person, turn=turn)
 
     async def _ask_removal(self, ctx: ModuleContext, tag: str) -> None:
         """Ask to confirm the removal of the button's person (AD-171, R-K34)."""
@@ -471,12 +473,12 @@ class AdminHandler:
         await self._show_person(ctx, "AD-005" if giving else "AD-006", person, area=AREA_TITLES[area])
 
     async def _show_person(
-        self, ctx: ModuleContext, text_id: str, person: store.Person, *, later: bool = False, **values: str
+        self, ctx: ModuleContext, text_id: str, person: store.Person, *, turn: int = 0, **values: str
     ) -> None:
         """Reply ``text_id`` with "Dar" or "Quitar" per own area, the covers held and the person's actions.
 
-        When the rows do not fit one list, "Más" turns between the first areas and the ``later`` ones;
-        the person's other rows are on both.
+        When the rows do not fit one list, "Más" turns through the areas, ``turn`` counting the presses;
+        the person's other rows are on every page.
         """
         held = await self._held(ctx, person.profile_id)
         tag = tag_of(person.profile_id)
@@ -505,10 +507,10 @@ class AdminHandler:
             rows.append(Button(id=f"{remove.ASK_PREFIX}{tag}", title=ctx.texts[texts.REMOVE_PERSON]))
         rows.append(Button(id=f"{BACK_PREFIX}{tag}", title=ctx.texts["AD-104"]))
         if len(areas) + len(rows) > LIST_ROWS:
-            first = LIST_ROWS - len(rows) - 1
-            turn = f"{PICK_PREFIX if later else LATER_AREAS_PREFIX}{tag}"
-            areas = areas[first:] if later else areas[:first]
-            areas.append(Button(id=turn, title=ctx.texts[texts.MORE]))
+            size = LIST_ROWS - len(rows) - 1
+            start = turn % -(-len(areas) // size) * size
+            areas = areas[start : start + size]
+            areas.append(Button(id=f"{LATER_AREAS_PREFIX}{tag}", title=ctx.texts[texts.MORE]))
         names = await _names(ctx) if covers else {}
         # In the ``covers`` slot, so a text the owner edited before this line existed still shows it.
         lines = await person_channels.line(ctx, person.profile_id) + "".join(
@@ -906,7 +908,8 @@ async def _give_code(ctx: ModuleContext, name: str, code: str, number: str | Non
 
 async def _invite_by_code(ctx: ModuleContext, *, number: str | None, menu: _Screen) -> None:
     """Invite a person whose number the admin cannot use: answer the code they send (AD-095, R-K26)."""
-    state = _step_state(ctx, invite_number.NUMBER_STEP)
+    # Also from a confirm or a choice: "No tengo el número" of the question above still works.
+    state = None if ctx.focus is None or ctx.focus.step not in invite_number.STEPS else ctx.focus.state
     if state is None:
         await menu(ctx)
         return

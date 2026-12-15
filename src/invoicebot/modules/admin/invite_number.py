@@ -91,8 +91,8 @@ async def _take_card(ctx: ModuleContext, state: dict[str, Any], card: SharedCard
     if card.cards > 1:
         await ctx.reply("AD-763")
         return
-    found = list(dict.fromkeys(c for phone in card.phones if (c := _card_number(phone)) is not None))
-    if not found or len(card.phones) > _MAX_CHOICES:
+    found = _distinct([c for phone in card.phones if (c := _card_number(phone)) is not None])
+    if not found or len(found) > _MAX_CHOICES:
         await ctx.reply("AD-757")
     elif len(found) == 1:
         await _use(ctx, state, found[0], step)
@@ -100,6 +100,15 @@ async def _take_card(ctx: ModuleContext, state: dict[str, Any], card: SharedCard
         await ctx.set_focus(_CHOICE_STEP, {**state, "numbers": [[c.number, c.sure] for c in found]})
         buttons = tuple(Button(id=f"{_PICK_PREFIX}{tag_of(c.number)}", title=f"+{c.number}") for c in found)
         await ctx.reply("AD-758", buttons=buttons, name=state["name"])
+
+
+def _distinct(found: list[_Candidate]) -> list[_Candidate]:
+    """One candidate per number, the sure one when a card holds it with and without its code."""
+    kept: dict[str, _Candidate] = {}
+    for one in found:
+        if one.sure or one.number not in kept:
+            kept[one.number] = one
+    return list(kept.values())
 
 
 async def _use(ctx: ModuleContext, state: dict[str, Any], found: _Candidate, step: NumberStep) -> None:

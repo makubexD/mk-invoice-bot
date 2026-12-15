@@ -491,7 +491,10 @@ def _undo_after_commit_work(ctx: KernelContext) -> None:
     """Forget the people the failed handler added; drop its Menú refreshes and jobs (R-K14, R-K24, D5)."""
     for person in ctx.added_people:
         ctx.services.db_senders.remove(person.profile_id)
+    for person in ctx.dropped_people:
+        ctx.services.db_senders.add(person)
     ctx.added_people.clear()
+    ctx.dropped_people.clear()
     ctx.removed_ids.clear()
     ctx.text_changes.clear()
     ctx.setting_changes.clear()
