@@ -25,3 +25,6 @@ PyPI advisory requires them; each needs its own change.
 
 Other minor updates with no advisory: cyclonedx-python-lib, filelock 4.6.1, grimp, idna, librt,
 platformdirs, pytest-xdist, stevedore. `pyee` 14 to 16 is major and follows the Playwright pin.
+
+Rechecked 2026-12-15: `pip-audit` on the exported lock finds nothing; `urllib3` 2.8.0 to 2.8.1 (patch) applied. The
+other open minors above are unchanged, and `requires-python` and the image's Python (3.12.16) are the same.
