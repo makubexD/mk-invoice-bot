@@ -53,9 +53,14 @@ _OUT_LABELS = ("total cargos", "total retiros", "cargos", "retiros", "salidas", 
 _CLOSING_LABELS = ("saldo final", "saldo al cierre")
 _FIRST_FIGURE = re.compile(r"[0-9][0-9.,]*")
 #: Another label with a figure of its own: the line holds two totals side by side.
-_OTHER_LABEL = re.compile(
-    r"\b(?:" + "|".join((*_IN_LABELS, *_OUT_LABELS, *_CLOSING_LABELS)) + r")\b\D{0,40}[0-9]"
-)
+_LABEL_WORD = re.compile(r"\b(?:" + "|".join((*_IN_LABELS, *_OUT_LABELS, *_CLOSING_LABELS)) + r")\b")
+_DIGIT = re.compile(r"[0-9]")
+
+
+def _other_label_with_figure(text: str, start: int) -> bool:
+    """True when a later label has a digit after it; the leftmost label settles it, so the scan stays linear."""
+    other = _LABEL_WORD.search(text, start)
+    return other is not None and _DIGIT.search(text, other.end()) is not None
 
 
 @dataclass(frozen=True)
@@ -208,7 +213,7 @@ def _read_total(lines: Sequence[str], labels: tuple[str, ...], *, signed: bool =
             squeezed = " ".join(text.split())
             if squeezed.startswith(label):
                 first = _FIRST_FIGURE.search(squeezed, len(label))
-                if first is not None and _OTHER_LABEL.search(squeezed, first.end()):
+                if first is not None and _other_label_with_figure(squeezed, first.end()):
                     return None  # two labelled figures on one line: the last would belong to the other label
                 return _read_amount(line, signed=signed)  # the label's first line decides, as before
     return None
