@@ -5,6 +5,7 @@ Shared by ``exports``, for a sale with a shipment, and ``sales``, for one withou
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 
@@ -44,23 +45,31 @@ async def subfolders(
     return {name: await folders.ensure_folder(parent, name) for name in (LOADING, DOCUMENTS, MAIL)}
 
 
-async def save(folders: Folders, root_id: str, filing: Filing, data: bytes) -> tuple[str, str]:
+async def save(
+    folders: Folders, root_id: str, filing: Filing, data: bytes, *, reuse_same: bool = False
+) -> tuple[str, str]:
     """Save ``data`` under the sale's folder and return its file id and name.
 
     The name is ``<number>_<word>[_<document>].<ext>`` (R-E9); a taken one gets ``_2``, ``_3``, so
-    nothing is overwritten.
+    nothing is overwritten. With ``reuse_same`` a taken name whose content is these very bytes is the file an
+    earlier, unrecorded attempt saved: it is returned and nothing is written, so a retry makes no ``_2`` copy.
 
     Raises:
         StorageUnavailable: Drive cannot be used now.
     """
     made = await subfolders(folders, root_id, filing.number, filing.folder_id, filing.customer)
     folder_id = made[filing.subfolder]
-    taken = {item.name for item in await folders.children(folder_id)}
+    taken = {item.name: item for item in await folders.children(folder_id)}
+    checksum = (
+        hashlib.md5(data, usedforsecurity=False).hexdigest() if reuse_same else None
+    )  # as Drive reports
     stem = f"{filing.number}_{filing.word.replace(' ', '_')}"
     if filing.document is not None and _DOCUMENT.fullmatch(filing.document):
         stem = f"{stem}_{filing.document}"
     name, place = f"{stem}.{filing.ext}", 1
     while name in taken:
+        if reuse_same and taken[name].md5 == checksum:
+            return taken[name].id, name
         place += 1
         name = f"{stem}_{place}.{filing.ext}"
     return await folders.put_file(folder_id, name, data, filing.mime), name

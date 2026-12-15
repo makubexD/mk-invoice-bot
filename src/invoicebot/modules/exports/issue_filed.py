@@ -92,10 +92,13 @@ async def file_one(task: TaskContext, seams: Seams) -> bool:
                     mime,
                     None if test else doc_of(issue),  # R-E47: a test file's name ends in the mark
                 )
-                saved[ext] = await drive.save(seams.folders, seams.operations_folder_id, filing, bytes(data))
+                saved[ext] = await drive.save(
+                    seams.folders, seams.operations_folder_id, filing, bytes(data), reuse_same=True
+                )
         except StorageUnavailable as err:
             logger.warning("exports issue %s: accepted but not filed: %s", issue.id, type(err).__name__)
-            # Nothing is written yet, and filing is the run's last step: the next run tries again (R-E44).
+            # Nothing is recorded yet, and filing is the run's last step: the next run tries again and
+            # reuses the files already saved (same name and bytes), so no ``_2`` set is left (R-E44).
             raise TaskDegraded("an accepted document is not filed") from err
         if not test:
             await _record(conn, by, operation, issue, saved["pdf"] if "pdf" in saved else saved["xml"])
