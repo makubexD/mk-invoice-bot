@@ -433,3 +433,96 @@ async def test_import_sends_every_doubt_and_names_a_hidden_category_by_place(
     assert await asyncio.to_thread(main, args, settings=settings, show=shown.append) == 1
     assert {"suppliers.0.category: hidden", "suppliers.1.category: hidden"} <= set(shown)
     assert not any("categoria demo" in line.casefold() for line in shown)
+
+
+async def _import(settings: Settings, path: Path, *flags: str) -> tuple[int, list[str]]:
+    """Run ``catalog-import`` off the event loop and return its exit code and the lines it showed."""
+    shown: list[str] = []
+    args = ["catalog-import", "--file", str(path), *flags]
+    code = await asyncio.to_thread(main, args, settings=settings, show=shown.append)
+    return code, shown
+
+
+@pytest.mark.parametrize(
+    ("content", "problems"),
+    [
+        (None, ["catalog-import: the file could not be read (FileNotFoundError)"]),
+        ("esto no es json", ["file: not JSON (JSONDecodeError)"]),
+        ('{"version": 1, "extra": 1, "otro": 2}', ["extra: extra_forbidden", "otro: extra_forbidden"]),
+    ],
+)
+async def test_import_refuses_a_file_it_cannot_use_and_lists_why(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    content: str | None,
+    problems: list[str],
+) -> None:
+    """R-C28: a missing or invalid seed file exits 1, lists every problem and shows no path."""
+    path = tmp_path / "seed.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+
+    code, shown = await _import(_settings(db_pool, tmp_path, LOAD), path)
+
+    assert (code, shown) == (1, problems)
+
+
+@pytest.mark.parametrize("missing", ["database_url", "secrets_path", "age_identity_path"])
+async def test_import_without_its_settings_exits_two(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    missing: str,
+) -> None:
+    """R-C28: the import needs the database and the secret store, and says so before reading the file."""
+    settings = _settings(db_pool, tmp_path, LOAD).model_copy(update={missing: None})
+
+    with pytest.raises(SystemExit) as raised:
+        await _import(settings, tmp_path / "seed.json")
+
+    assert raised.value.code == 2
+    assert "DATABASE_URL, SECRETS_PATH and AGE_IDENTITY_PATH must be set" in capsys.readouterr().err
+
+
+async def test_import_with_a_broken_erp_file_exits_two(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-C28: an erp.yaml that cannot be read stops the import before it reads the file."""
+    settings = _settings(db_pool, tmp_path, LOAD)
+    (settings.config_path.parent / "erp.yaml").write_text("modules: [\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as raised:
+        await _import(settings, tmp_path / "seed.json")
+
+    assert raised.value.code == 2
+    assert "erp.yaml cannot be read for the import" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("clean")
+async def test_import_dry_run_counts_the_seed_and_writes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-C28: ``--dry-run`` shows the counts and the simulation line, saves nothing and sends no doubt."""
+    path = tmp_path / "seed.json"
+    seed = {
+        "version": 1,
+        "suppliers": [{"key": "s1", "name": "Proveedor Demo", "kind": "goods"}],
+        "doubts": [{"text": "Duda 1"}],
+    }
+    path.write_text(json.dumps(seed), encoding="utf-8")
+
+    code, shown = await _import(_settings(db_pool, tmp_path, LOAD), path, "--dry-run")
+
+    assert code == 0
+    assert "dudas del archivo: 1" in shown
+    assert "proveedores nuevos: 1 (verificados: 0)" in shown
+    assert shown[-1] == DRY_RUN_LINE
+    assert await _count(db_pool, "SELECT count(*) FROM catalog_parties") == 0
+    assert (
+        await _count(
+            db_pool,
+            "SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' IN (%s, 'CA-578')",
+            REPORT_RULE_ID,
+        )
+        == 0
+    )
