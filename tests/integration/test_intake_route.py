@@ -7,6 +7,7 @@ Postgres: the body cap is enforced while reading, a batch is stored before the
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 from collections.abc import AsyncIterator
@@ -21,6 +22,7 @@ from fastapi import FastAPI, Request, Response
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.api import intake_route
 from invoicebot.api.intake_route import MAX_BODY_BYTES, IntakeDeps, intake, parse_json, read_body
 from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.config.models import MediaMaxBytes
@@ -114,6 +116,21 @@ async def test_read_body_refuses_a_body_over_the_cap() -> None:
 
     assert accepted.status_code == 200
     assert refused.status_code == 413
+
+
+async def test_read_body_gives_up_on_a_body_that_never_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A caller that stalls mid-body is cut off, so unauthenticated slow bodies cannot pile up."""
+    monkeypatch.setattr(intake_route, "BODY_READ_SECONDS", 0.05)
+
+    class _Stalled:
+        headers: dict[str, str] = {}
+
+        async def stream(self) -> AsyncIterator[bytes]:
+            yield b"x"
+            await asyncio.sleep(5)
+            yield b"y"
+
+    assert await read_body(_Stalled()) is None  # type: ignore[arg-type]
 
 
 async def test_intake_stores_the_whole_batch_before_acknowledging(
