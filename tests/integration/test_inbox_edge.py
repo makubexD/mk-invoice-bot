@@ -153,7 +153,7 @@ async def test_a_made_up_button_answers_and_leaves_the_list_as_it_was(
     replies = await chat.press(button_id)
     listed = await chat.send("/correo")
 
-    assert replies
+    assert [r.rule_id for r in replies] == ["BZ-020"]  # the card, which offers no ignore button
     assert "(1)" in said(listed)
 
 
@@ -195,3 +195,20 @@ async def test_a_stale_page_of_ignored_addresses_shows_the_rest_not_an_empty_lis
     stale = await chat.press(buttons(first)["Más"])
 
     assert "a0" in said(stale)
+
+
+@pytest.mark.parametrize("name", ["ign", "ignok"])
+async def test_ignoring_a_mail_without_a_sender_answers(db_pool: Pool, tmp_path: Path, name: str) -> None:
+    """R-I9: a stale or made-up "ignore" press on a mail with no address is not met with silence."""
+    mail = FakeMail()
+    chat = chat_for(db_pool, tmp_path, "telegram", mail)
+    await watching(chat)
+    mail.add("t1")
+    await arrive(chat)
+    listed = await chat.send("/correo")
+    card = await chat.press(buttons(listed)["1"])
+    entry_id = buttons(card)["Ya está visto"].rsplit("_", 1)[1]
+
+    replies = await chat.press(f"bz_{name}_{entry_id}")
+
+    assert [r.rule_id for r in replies] == ["BZ-020"]  # the card, which offers no ignore button
