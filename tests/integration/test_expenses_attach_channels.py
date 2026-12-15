@@ -418,3 +418,36 @@ async def test_a_payment_proof_waits_for_another_one_being_named(db_pool: Pool) 
     async with db_pool.connection() as conn:
         names = [d.file_name for d in await expenses.documents(conn, expense.id) if d.file_name]
     assert len(names) == len(set(names)) == 2
+
+
+async def test_a_second_pdf_is_not_filed_under_the_first_ones_number(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G11, R-G26: a replacement file's own number is read; nothing of the replaced one stays."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await _choose_kind(chat, expense, "invoice")
+    await _pdf(chat, "F001-123.pdf")
+
+    await _pdf(chat, "F001-456.pdf", b"the corrected invoice")
+    await chat.press("k_fq_att")
+    done = await chat.send("1200")
+
+    assert [r.rule_id for r in done] == ["GA-014"]
+    assert (await _stored(db_pool, expense)).invoice_doc == "F001-456"
+
+
+async def test_a_kept_file_refused_at_filing_leaves_nothing_of_it(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G11: the next file is read on its own, not filed under the refused one's number and total."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await _choose_kind(chat, expense, "invoice")
+    await _pdf(chat, "F001-123.pdf")
+    media = chat._deps.media  # type: ignore[union-attr]  # _chat passes a FakeMedia
+    media.fail(refused=True)  # type: ignore[union-attr]
+
+    refused = await chat.send("1200")
+    asked = await _pdf(chat, "F001-456.pdf")
+    done = await chat.send("500")
+
+    assert [r.rule_id for r in (*refused, *asked, *done)] == ["GA-011", "GA-013", "GA-014"]
+    stored = await _stored(db_pool, expense)
+    assert (stored.invoice_doc, stored.invoice_total) == ("F001-456", Decimal("500"))

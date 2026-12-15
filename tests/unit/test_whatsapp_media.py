@@ -314,3 +314,18 @@ async def test_unsupported_kind_is_rejected_without_a_request(tmp_path: Path) ->
     assert raised.value.reason == "unsupported_type"
     assert requests == []
     assert _entries(tmp_path) == []
+
+
+async def test_xml_that_meta_labels_text_xml_is_reported_as_application_xml(tmp_path: Path) -> None:
+    """R-1.4, R-G13: the readers know one XML type, as Telegram already reports it."""
+    body = b"<?xml version='1.0'?><Invoice/>"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == GRAPH_HOST:
+            return _info_response(MEDIA_URL, len(body), mime="text/xml")
+        return httpx.Response(200, content=body)
+
+    async with _make_client(handler) as client:
+        media = await download_media(client, MEDIA_ID, "xml", tmp_path, _limits())
+
+    assert media.mime == "application/xml"

@@ -34,7 +34,7 @@ class BankAccount(BaseModel):
     bank_folder: Folder
     currency_folder: Folder
     format: Literal["range", "month"]
-    first_month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    first_month: str = Field(pattern=r"^20\d{2}-(0[1-9]|1[0-2])$")  # 0206 or 2206 is a typo
     legacy_pattern: str | None = None
     sheet_code: str = Field(min_length=1)
     # The prefix keeps a config slip from trying another secret, a token or a SOL key, as a password (E-D125).

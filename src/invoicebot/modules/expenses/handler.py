@@ -25,6 +25,7 @@ from invoicebot.modules.expenses.records import Expense
 from invoicebot.modules.expenses.screens import TABLE, Seams, button, screen, step
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_attach import typed_currency
+from invoicebot.modules.expenses.screens_card import show_card
 from invoicebot.modules.expenses.texts_es import PIECES
 
 COMMAND = "gastos"
@@ -128,7 +129,10 @@ async def _picked_without_total(ctx: ModuleContext, _seams: Seams, _msg: Inbound
 async def _picked_total(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     state = {} if ctx.focus is None else ctx.focus.state
     expense = await allowed_expense(ctx, state.get("expense_id"), "change")
-    if expense is None or expense.invoice_state != "missing":
+    if expense is None:
+        return
+    if expense.invoice_state != "missing":  # filed meanwhile: the card says so and takes the focus
+        await show_card(ctx, expense.id, expense.number)
         return
     money = reading.typed_amount(text)
     if money is None:
