@@ -52,7 +52,23 @@ the part plans, which were not checked), against `src/`, `migrations/` and `test
 Fixed in the same change: typing a vendor's name on the catalog home failed (R-C4), and restoring a supplier's or
 vendor's version wrote back the legal name and address SUNAT had since filled (R-C27, E-D690).
 
-## specs/erp/admin (checked 2026-12-14)
+## specs/erp/admin (checked 2026-12-15)
+
+Re-checked 2026-12-15 against `src/`, `migrations/` and `tests/`: requirements `R-A1` to `R-A41`, the 261 text rows of §4
+(a script compared each with the in-code catalog: wording and placeholders equal, none orphaned) and the 45 decisions of §5.
+No bug. The spec lagged the code in R-A2 (Módulos, SUNAT, join list), R-A10 (areas), R-A19 (groups), R-A40 (text ids), E-D525
+(owner-only Ajustes settings) and §3 (`switch/`, `setup/`, `capture/docs/` rows); now brought up to the code.
+
+Two product gaps, low, left open:
+
+- R-A23 covers the editor steps only. The invite name, the invite number, the cover date and the person's e-mail steps still
+  take a first word that is a command as the command, so an invite name such as "Ventas" opens that command.
+- R-A26 and R-A17: the one-line address rule lives in the chat taker (`settings_records._take_address`), not in the
+  `CompanyAnexo` model, so a multi-line address in the host file passes the model. Low: the host file is the owner's.
+
+Not proved by a test citing the id: `R-A1` and `R-A2` only in broad screen tests, `R-A13` mid-docstring, `E-D204`, `E-D524` (loosely).
+
+### Earlier check (2026-12-14)
 
 Covered: requirements `R-A1` to `R-A40`, the text ids of §4 (246, all equal to their in-code defaults) and the
 decisions of §5 (`E-D164`, `E-D166`, `E-D210` and `E-D524` only lightly), against `src/`, `migrations/` and `tests/`.
