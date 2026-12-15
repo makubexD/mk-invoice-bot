@@ -47,3 +47,8 @@ def test_a_series_with_other_digits_is_refused() -> None:
     """R-E40: Arabic-Indic digits are not a series."""
     with pytest.raises(ValidationError):
         ExportsSettings.model_validate({"issuing_series_guide": "T٠٠١"})
+
+
+def test_a_full_width_dash_is_blank() -> None:
+    """R-E13: "－" is a dash like "-", so a code fact typed as one is not filled in."""
+    assert unit.read("driver_dni", "－") is None

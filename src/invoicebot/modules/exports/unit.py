@@ -163,10 +163,10 @@ _CODES = frozenset(
 
 def read(name: str, value: str) -> Value:
     """``value`` as the fact ``name`` is kept, or None when it fails that fact's check or is only dashes."""
-    if not value.strip(_BLANK_MARKS):
-        return None
     if name in _CODES:
         value = unicodedata.normalize("NFKC", value)
+    if not value.strip(_BLANK_MARKS):
+        return None
     return _READERS.get(name, _plain)(value)
 
 
