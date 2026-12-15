@@ -282,7 +282,8 @@ async def test_locked_statement_is_kept_without_its_password(bank: _Bank) -> Non
     assert "Quité la clave y lo guardé como" in replies[0].text
     [(_, name, stored, _)] = bank.uploads()
     assert name == NAME_USD
-    assert stored != data
+    assert b"/Encrypt" in data
+    assert b"/Encrypt" not in stored
     assert "EXTRACTO MENSUAL" in _text_of(stored)
     assert data.hex() not in await bank.stored_text()
 
