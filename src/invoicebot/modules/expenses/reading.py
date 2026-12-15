@@ -140,7 +140,7 @@ _FIRST_YEAR = 2000
 
 
 def _read_date(text: str, today: date) -> date | None:
-    """Return the first date of the text, None when it is in the future."""
+    """Return the first date of the text from the year 2000 on, None when that one is in the future."""
     for found in _DATE.finditer(fold(text)):
         day, month, year, day2, name, year2 = found.groups()
         try:

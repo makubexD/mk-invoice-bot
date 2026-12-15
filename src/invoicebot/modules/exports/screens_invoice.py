@@ -400,9 +400,10 @@ async def _typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
     if (operation := await workable(ctx, str(state.get("operation", "")))) is None:
         await ctx.close_focus()
         return
-    asked = next((f for f in await _issued(ctx, operation) if str(f.id) == str(state.get("file"))), None)
+    counted = export_amounts.counted(await _issued(ctx, operation))  # the list _settle asked from
+    asked = next((f for f in counted if str(f.id) == str(state.get("file"))), None)
     if asked is None or (asked.doc if state.get("field") == "doc" else asked.total) is not None:
-        await ctx.close_focus()  # that file was replaced or read since the question
+        await ctx.close_focus()  # that file was replaced, dropped from the sum or read since the question
         await card(ctx, seams, operation.id)
         return
     doc, total = None, None
