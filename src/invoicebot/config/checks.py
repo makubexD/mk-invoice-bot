@@ -513,7 +513,17 @@ def _adapter_problem(portal: Portal, *, field_prefix: str) -> Problem | None:
             ),
             blocking=True,
         )
-    return None
+    if portal.status != "active":
+        return None
+    return Problem(
+        code="PORTAL_ADAPTER_UNUSED",
+        path=path,
+        message=(
+            f"portal '{portal.key}' names a python: adapter, which is not built yet: "
+            "it runs as a generic form"
+        ),
+        blocking=False,
+    )
 
 
 def _form_incomplete_problem(portal: Portal, *, path: str) -> Problem | None:
@@ -618,4 +628,16 @@ def _llm_fallback_problems(cfg: Config) -> list[Problem]:
                 blocking=True,
             )
         ]
-    return []
+    return [
+        Problem(
+            code="LLM_FALLBACK_NOT_BUILT",
+            path=f"llm_fallback.flows.{flow_name}",
+            message=(
+                "the LLM fallback is not built yet: this flag and llm_fallback.monthly_cap_usd "
+                "have no effect (BR-E08)"
+            ),
+            blocking=False,
+        )
+        for flow_name, enabled in cfg.llm_fallback.flows.items()
+        if enabled
+    ]

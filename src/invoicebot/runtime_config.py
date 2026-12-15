@@ -47,6 +47,8 @@ class RuntimeConfig:
     cfg: Config
     directory: StoreDirectory
     rules: tuple[CompiledRule, ...]
+    #: Checks that do not stop a start: options accepted and doing nothing, for the log and the admins.
+    warnings: tuple[Problem, ...] = ()
 
 
 def load_runtime_config(settings: Settings) -> RuntimeConfig:
@@ -59,8 +61,8 @@ def load_runtime_config(settings: Settings) -> RuntimeConfig:
     directory = _load_directory(settings)
     _load_parsing_rules(settings)
     rules = _compile_rules(cfg)
-    _check(cfg, directory)
-    return RuntimeConfig(cfg=cfg, directory=directory, rules=rules)
+    warnings = _check(cfg, directory)
+    return RuntimeConfig(cfg=cfg, directory=directory, rules=rules, warnings=warnings)
 
 
 def _load_cfg(settings: Settings) -> Config:
@@ -111,8 +113,9 @@ def portal_field_problems(directory: StoreDirectory) -> list[Problem]:
     ]
 
 
-def _check(cfg: Config, directory: StoreDirectory) -> None:
+def _check(cfg: Config, directory: StoreDirectory) -> tuple[Problem, ...]:
     problems = [*run_checks(cfg, directory, changed_portals=frozenset()), *portal_field_problems(directory)]
     blocking = next((problem for problem in problems if problem.blocking), None)
     if blocking is not None:
         raise ConfigRejected(blocking.code)
+    return tuple(problems)

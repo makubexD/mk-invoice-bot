@@ -296,8 +296,22 @@ def test_accepted_portal_adapters(adapter: str) -> None:
     """R-5.8: generic_form and python: adapters inside the portals package are accepted."""
     cfg = load_config(EXAMPLE)
 
-    assert (
-        run_checks(cfg, _directory(_portal(adapter=adapter)), changed_portals=frozenset({"nubefact"})) == []
+    problems = run_checks(cfg, _directory(_portal(adapter=adapter)), changed_portals=frozenset({"nubefact"}))
+
+    assert not any(problem.blocking for problem in problems)
+
+
+def test_python_adapter_on_an_active_portal_is_reported_as_unused() -> None:
+    """R-5.8: a python: adapter is accepted and does nothing, and the check says so."""
+    cfg = load_config(EXAMPLE)
+    directory = _directory(_portal(adapter="python:invoicebot.fetchers.portals.nubefact:Adapter"))
+
+    [problem] = run_checks(cfg, directory, changed_portals=frozenset())
+
+    assert (problem.code, problem.path, problem.blocking) == (
+        "PORTAL_ADAPTER_UNUSED",
+        "portals/nubefact.yaml:adapter",
+        False,
     )
 
 
@@ -429,7 +443,21 @@ def test_work_flow_llm_fallback_allowed_with_other_provider() -> None:
     cfg.llm_fallback.flows["work_microsoft"] = True
     cfg.llm_fallback.provider = "openai"
 
-    assert run_checks(cfg, _directory(), changed_portals=frozenset()) == []
+    assert _codes(run_checks(cfg, _directory(), changed_portals=frozenset())) == ["LLM_FALLBACK_NOT_BUILT"]
+
+
+def test_an_llm_flow_turned_on_is_reported_as_doing_nothing() -> None:
+    """BR-E08: the fallback is not built, so a flag that is on is reported and does not block."""
+    cfg = load_config(EXAMPLE)
+    cfg.llm_fallback.flows["personal_google"] = True
+
+    [problem] = run_checks(cfg, _directory(), changed_portals=frozenset())
+
+    assert (problem.code, problem.path, problem.blocking) == (
+        "LLM_FALLBACK_NOT_BUILT",
+        "llm_fallback.flows.personal_google",
+        False,
+    )
 
 
 def test_script_rejects_outside_adapter_on_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

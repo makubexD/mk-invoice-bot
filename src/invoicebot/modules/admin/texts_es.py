@@ -528,6 +528,10 @@ ADMIN_CATALOG = Catalog(
         "AD-813": "Google",
         "AD-814": "El ingreso a Google desde el chat no está configurado en el servidor.",
         "AD-815": "{google} ({mailbox}): no pude comprobarlo ahora",
+        "AD-816": (
+            "En tu configuración hay opciones que todavía no hacen nada: {options}. "
+            "Todo lo demás funciona; puedes quitarlas."
+        ),
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -700,6 +704,7 @@ ADMIN_CATALOG = Catalog(
         "AD-502.name": ("quien lo cambió", "Ana"),
         "account": ("el código de la cuenta", "BCP-S"),
         "AD-643.name": ("el nombre de la cuenta", "Banco A"),
+        "AD-816.options": ("las opciones sin efecto", "llm_fallback.flows.personal_google"),
         "currency": ("la moneda", "PEN"),
         "digits": ("los 4 últimos dígitos", "1234"),
         "folders": ("las carpetas de la cuenta", "Banco A/Soles"),
