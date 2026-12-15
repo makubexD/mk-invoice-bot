@@ -137,14 +137,18 @@ _WRITTEN_RUC: Final = re.compile(r"(?:ruc\s*[:.]?\s*)?(\d[\d .\-]*)", re.IGNOREC
 
 def _ruc_in(text: str) -> str | None:
     """The digits of a RUC written with spaces, dashes or a "RUC" prefix, or None when the text is a name."""
+    if text.isdecimal():
+        return text
     found = _WRITTEN_RUC.fullmatch(text.strip())
     digits = re.sub(r"[ .\-]", "", found[1]) if found else ""
-    return digits if digits.isdecimal() else None
+    # Separated digits are a RUC only with the prefix or the full length: "24-7" may be a shop's name.
+    prefixed = text.strip().lower().startswith("ruc")
+    return digits if digits.isdecimal() and (prefixed or len(digits) == catalog.RUC_LENGTH) else None
 
 
 @step(_RUC_STEP)
 async def _typed_ruc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
-    """Add the vendor with the RUC sent; anything but digits is another name to search."""
+    """Add the vendor with the RUC sent, as typed or written out; any other text is a name to search."""
     draft = draft_of(ctx)
     if (ruc := _ruc_in(text)) is None:
         await _find_payee(ctx, seams, {**draft, "payee": text[:PAYEE_MAX].strip() or draft["payee"]})
