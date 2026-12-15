@@ -318,13 +318,13 @@ class FrontDoor:
     async def _help_once_a_day(self, conn: AsyncConnection[Any], msg: InboundMessage) -> None:
         """Answer a plain text capture left unread as ``/ayuda``, once a day per person (E-D504).
 
-        The help already sent that day, to ``/ayuda`` or in the welcome, counts. Capture has
+        A K-018 or K-005 already queued that day, to ``/ayuda`` or as a welcome, counts. Capture has
         stored the message and holds the sender's lock, so two texts cannot both be answered.
         """
         granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
         text_id, text = self._db_person_text(granted)
         help_ids = (texts_es.RECEIPTS_HELP, _DB_PERSON_COMMANDS)
-        if not await outbox.sent_today(conn, msg.profile_id, help_ids, self.services.timezone):
+        if not await outbox.queued_today(conn, msg.profile_id, help_ids, self.services.timezone):
             await queue_message(conn, Addressee(msg.channel, msg.profile_id), fit(text), rule_id=text_id)
 
     async def _answer_db_person(self, conn: AsyncConnection[Any], msg: InboundMessage) -> None:

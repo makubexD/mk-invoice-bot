@@ -532,7 +532,10 @@ async def test_plain_text_nothing_takes_is_answered_once_a_day(app: _App) -> Non
 
     async with app.pool.connection() as conn:
         await conn.execute(
-            "UPDATE outbox SET created_at = created_at - interval '1 day' WHERE \"to\" = %s", (PERSON_ID,)
+            # The last minute of yesterday in Lima, which is already today in UTC.
+            "UPDATE outbox SET created_at = date_trunc('day', now() AT TIME ZONE 'America/Lima') "
+            "AT TIME ZONE 'America/Lima' - interval '1 minute' WHERE \"to\" = %s",
+            (PERSON_ID,),
         )
     await app.send(text="hola")
 
