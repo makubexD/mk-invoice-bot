@@ -24,6 +24,8 @@ EXPIRED_LEASE_S = -3600
 LIVE_LEASE_S = 3600
 #: The chat-documents retention the tests pass in (D206).
 RETENTION_DAYS = 30
+#: The flows whose invoices can be resent (R-7.8).
+RESEND_FLOWS = frozenset({"folder-flow"})
 
 
 async def _insert_invoice(conn: AsyncConnection[Any], state: str) -> int:
@@ -62,6 +64,7 @@ async def _delete_invoices(pool: AsyncConnectionPool[AsyncConnection[Any]], invo
     """Delete the jobs and invoices this file created."""
     async with pool.connection() as conn, conn.transaction():
         await conn.execute("DELETE FROM jobs WHERE invoice_id = ANY(%s)", (invoice_ids,))
+        await conn.execute("DELETE FROM files WHERE invoice_id = ANY(%s)", (invoice_ids,))
         await conn.execute("DELETE FROM invoices WHERE id = ANY(%s)", (invoice_ids,))
 
 
@@ -84,13 +87,13 @@ async def test_housekeep_holds_an_invoice_that_leaves_failed(
             await blocker.execute("UPDATE invoices SET state = %s WHERE id = %s", (FETCHING_DOCS, invoice_id))
             with pytest.raises(TimeoutError):
                 async with asyncio.timeout(1):
-                    await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+                    await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
             assert folder.is_dir()
     finally:
         await blocker.rollback()
         await db_pool.putconn(blocker)
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert not folder.exists()
     finally:
@@ -115,7 +118,7 @@ async def test_housekeep_removes_tmp_folders_of_terminal_and_unknown_invoices(
     for folder in (done_dir, active_dir, unknown_dir, other_dir):
         folder.mkdir(parents=True)
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert not done_dir.exists()
         assert active_dir.is_dir()
@@ -148,7 +151,7 @@ async def test_housekeep_keeps_the_folders_of_a_failed_key_invoice(
     for folder in gone:
         folder.mkdir()
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert paid.is_file()
         assert typed.is_file()
@@ -170,7 +173,7 @@ async def test_housekeep_removes_the_captcha_folder_of_a_cancelled_invoice(
         folder.mkdir(parents=True)
         (folder / "ask.png").write_bytes(b"x")
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert not cancelled_dir.exists()
         assert (waiting_dir / "ask.png").is_file()
@@ -195,7 +198,7 @@ async def test_housekeep_does_not_wait_for_a_running_invoice(
         async with blocker.transaction(force_rollback=True):
             await blocker.execute("SELECT 1 FROM invoices WHERE id = %s FOR UPDATE", (active_id,))
             async with asyncio.timeout(5):
-                await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+                await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
             assert not done_dir.exists()
             assert active_dir.is_dir()
@@ -215,7 +218,7 @@ async def test_housekeep_skips_a_name_that_is_not_an_invoice_id(
     for folder in (odd, unknown_dir):
         folder.mkdir(parents=True)
 
-    await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+    await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
     assert odd.is_dir()
     assert not unknown_dir.exists()
@@ -234,7 +237,7 @@ async def test_housekeep_skips_a_folder_it_cannot_remove(
     other = tmp / str(UNKNOWN_ID + 1)
     other.mkdir()
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert stuck.is_dir()
         assert not other.exists()
@@ -254,7 +257,7 @@ async def test_housekeep_skips_a_symlink_named_like_an_invoice(
     link = tmp / str(UNKNOWN_ID)
     link.symlink_to(target, target_is_directory=True)
 
-    await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+    await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
     assert link.is_symlink()
     assert (target / "keep.txt").is_file()
@@ -271,7 +274,7 @@ async def test_housekeep_deletes_expired_jobs_of_terminal_invoices_only(
         live_job = await _insert_job(conn, cancelled_id, LIVE_LEASE_S)
         active_job = await _insert_job(conn, active_id, EXPIRED_LEASE_S)
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         async with db_pool.connection() as conn:
             assert not await _job_exists(conn, expired_job)
@@ -321,7 +324,7 @@ async def test_housekeep_mail_dir_follows_state_and_pending_review(
     folder = tmp_path / "mail" / str(invoice_id)
     folder.mkdir(parents=True)
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert folder.exists() is kept
     finally:
@@ -337,7 +340,7 @@ async def test_housekeep_leaves_a_mail_eml_draft_file(
     draft.parent.mkdir(parents=True)
     draft.write_text("draft")
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert draft.is_file()
     finally:
@@ -351,7 +354,7 @@ async def test_housekeep_removes_the_mail_dir_of_an_unknown_invoice(
     folder = tmp_path / "mail" / str(UNKNOWN_ID)
     folder.mkdir(parents=True)
 
-    await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+    await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
     assert not folder.exists()
 
@@ -387,7 +390,7 @@ async def test_housekeep_docs_folder_follows_the_retention(
     """D206: a terminal invoice's docs folder goes once past retention; others stay."""
     invoice_id, folder = await _docs_folder_of(db_pool, tmp_path, state, age_days)
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert folder.exists() is not removed
     finally:
@@ -401,7 +404,7 @@ async def test_housekeep_removes_a_docs_folder_with_no_invoice(
     folder = tmp_path / "docs" / str(UNKNOWN_ID)
     folder.mkdir(parents=True)
 
-    await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+    await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
     assert not folder.exists()
 
@@ -420,11 +423,43 @@ async def test_housekeep_keeps_a_docs_folder_while_its_documents_wait_to_send(
             (invoice_id, json.dumps({"document": "factura.pdf", "rule_id": "BR-D24"})),
         )
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert folder.exists()
     finally:
         await _cleanup_mail(db_pool, invoice_id)
+
+
+async def test_housekeep_keeps_what_a_resend_reads_for_a_done_folder_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-7.8, R-9.7: a DONE folder-flow invoice keeps its PDF and XML; another flow's folder goes."""
+    async with db_pool.connection() as conn, conn.transaction():
+        flow_b = await _insert_invoice(conn, DONE)
+        flow_a = await _insert_invoice(conn, DONE)
+        files: dict[int, list[Path]] = {}
+        for invoice_id, flow in ((flow_b, "folder-flow"), (flow_a, "drive-flow")):
+            await conn.execute("UPDATE invoices SET flow_id = %s WHERE id = %s", (flow, invoice_id))
+            folder = tmp_path / "tmp" / str(invoice_id)
+            (folder / "run").mkdir(parents=True)
+            (folder / "photo.jpg").write_bytes(b"photo")
+            (folder / "run" / "other.bin").write_bytes(b"scratch")
+            files[invoice_id] = [folder / "run" / "f.pdf", folder / "f.xml"]
+            for kind, path in zip(("pdf", "xml"), files[invoice_id], strict=True):
+                path.write_bytes(kind.encode())
+                await conn.execute(
+                    "INSERT INTO files (invoice_id, kind, local_path, sha256, size) "
+                    "VALUES (%s, %s, %s, 'x', 3)",
+                    (invoice_id, kind, str(path)),
+                )
+    try:
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
+
+        kept = tmp_path / "tmp" / str(flow_b)
+        assert sorted(p for p in kept.rglob("*") if p.is_file()) == sorted(files[flow_b])
+        assert not (tmp_path / "tmp" / str(flow_a)).exists()
+    finally:
+        await _delete_invoices(db_pool, [flow_b, flow_a])
 
 
 @pytest.mark.parametrize(
@@ -461,7 +496,7 @@ async def test_housekeep_keeps_an_ended_invoices_paid_files_for_30_days(
     folder = tmp_path / "tmp" / str(invoice_id)
     (folder / subfolder).mkdir(parents=True)
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert folder.exists() is not removed
     finally:
@@ -486,7 +521,7 @@ async def test_housekeep_keeps_only_the_paid_files_of_an_ended_invoice(
     (outside / "file").write_bytes(b"untouched")
     (folder / "link").symlink_to(outside, target_is_directory=True)
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert [entry.name for entry in folder.iterdir()] == [PAID_DIRECTORY]
         assert kept.read_bytes() == b"%PDF-1.4 paid"
@@ -508,7 +543,7 @@ async def test_housekeep_counts_an_entry_it_cannot_remove(
     (locked / "file").write_bytes(b"stuck")
     locked.chmod(0o500)
     try:
-        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
         assert sorted(entry.name for entry in folder.iterdir()) == ["locked", PAID_DIRECTORY]
         assert [r.__dict__["dirs"] for r in caplog.records if r.message == "folders not removed"] == [1]
