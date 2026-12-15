@@ -20,7 +20,7 @@ from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import Button, InboundMessage, clean_name
 from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
 from invoicebot.kernel.module_control import ModuleControl
@@ -469,8 +469,7 @@ class AdminHandler:
             await self._show_person(ctx, "AD-007", person)
             return
         if giving:
-            await store.grant(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
-            changed = True
+            changed = await store.grant_if_new(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
         else:
             changed = await store.revoke(ctx.conn, person.profile_id, area)
         if changed:
@@ -843,8 +842,9 @@ async def _ask_name(ctx: ModuleContext) -> None:
 
 async def _take_name(ctx: ModuleContext, text: str) -> None:
     """Keep a name of 1 to 40 characters and ask the areas (AD-009); otherwise ask again (AD-008)."""
-    name = text.strip()
-    if not 1 <= len(name) <= NAME_MAX_CHARS:
+    name = clean_name(text)
+    # ``clean_name`` cuts at 40, so a longer name is told apart before it is cut.
+    if not name or len(" ".join(text.split())) > NAME_MAX_CHARS:
         await ctx.reply("AD-008")
         return
     state: dict[str, Any] = {"name": name, "areas": []}

@@ -46,6 +46,12 @@ GRANT_SQL = """
     SET granted_by = EXCLUDED.granted_by, granted_at = EXCLUDED.granted_at, ends_at = NULL
 """
 
+GRANT_NEW_SQL = """
+    INSERT INTO k_grants (profile_id, area, granted_by, granted_at, ends_at, covers_profile_id)
+    VALUES (%s, %s, %s, %s, NULL, %s)
+    ON CONFLICT (profile_id, area, covers_profile_id) DO NOTHING
+"""
+
 REVOKE_SQL = """
     DELETE FROM k_grants
     WHERE profile_id = %s AND area = %s AND covers_profile_id = %s
@@ -364,6 +370,18 @@ async def grant(conn: AsyncConnection[Any], profile_id: str, area: str, by: str,
     Does not commit.
     """
     await conn.execute(GRANT_SQL, (profile_id, area, by, now, OWN_GRANT))
+
+
+async def grant_if_new(
+    conn: AsyncConnection[Any], profile_id: str, area: str, by: str, now: datetime
+) -> bool:
+    """Give an own grant on ``area`` unless one is open; return whether it was new (R-K11).
+
+    An own grant never ends, so a second press changes nothing and the database settles a race.
+    Does not commit.
+    """
+    cur = await conn.execute(GRANT_NEW_SQL, (profile_id, area, by, now, OWN_GRANT))
+    return cur.rowcount > 0
 
 
 async def revoke(conn: AsyncConnection[Any], profile_id: str, area: str) -> bool:
