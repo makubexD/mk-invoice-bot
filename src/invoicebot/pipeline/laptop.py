@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any
 
@@ -62,7 +63,7 @@ RULE_STALE = "BR-D12"
 
 
 class ReceiptsFailed(RuntimeError):
-    """A laptop sweep where applying at least one receipt raised (BR-O08)."""
+    """A laptop sweep where applying a receipt or sending an overdue alert raised (BR-O08)."""
 
 
 async def poll_receipts(pool: Pool, drive: Drive, root: str, key: bytes, laptop_flows: frozenset[str]) -> int:
@@ -93,15 +94,13 @@ async def sweep(
     """Apply the receipts, then alert on overdue jobs (R-7.8, R-7.14).
 
     Raises:
-        ReceiptsFailed: a receipt raised. It is raised after the overdue alerts, which a receipt
-            that always fails must not stop (BR-D11).
+        ReceiptsFailed: a receipt or an overdue alert raised. It is raised after the rest ran, and a
+            receipt that always fails must not stop the overdue alerts (BR-D11).
     """
     failed = await poll_receipts(pool, drive, root, key, laptop_flows)
     alerts_failed = await check_overdue(pool, drive, root, mail, laptop_flows)
-    if failed:
-        raise ReceiptsFailed(f"{failed} laptop receipts failed")
-    if alerts_failed:
-        raise ReceiptsFailed(f"{alerts_failed} laptop overdue alerts failed")
+    if failed or alerts_failed:
+        raise ReceiptsFailed(f"{failed} laptop receipts and {alerts_failed} overdue alerts failed")
 
 
 async def check_overdue(pool: Pool, drive: Drive, root: str, mail: Mail, laptop_flows: frozenset[str]) -> int:
@@ -119,17 +118,22 @@ async def check_overdue(pool: Pool, drive: Drive, root: str, mail: Mail, laptop_
     pending = set(await drive.list_names(f"{root}/_outbox"))
     failed = 0
     for job in jobs:
-        try:
-            if job.is_stale and f"{job.job_id}.json" in pending:
-                await _notify_stale(pool, job)
-            if job.is_overdue:
-                await _notify_overdue(pool, job, laptop_flows)
-        except Exception as err:  # one bad job must not hold the alerts of the others (BR-D11)
-            logger.error(
-                "laptop alert for job %s failed: %s at %s", job.job_id, type(err).__name__, error_where(err)
-            )
-            failed += 1
+        if job.is_stale and f"{job.job_id}.json" in pending:
+            failed += await _guarded(job, _notify_stale(pool, job))
+        if job.is_overdue:
+            failed += await _guarded(job, _notify_overdue(pool, job, laptop_flows))
     return failed
+
+
+async def _guarded(job: OpenMailJob, alert: Awaitable[None]) -> int:
+    """Run one job's alert; 1 when it raised, so one bad job holds no other (BR-D11)."""
+    try:
+        await alert
+    except Exception as err:  # the alerts of the other jobs must still go
+        where = error_where(err)
+        logger.error("laptop alert for job %s failed: %s at %s", job.job_id, type(err).__name__, where)
+        return 1
+    return 0
 
 
 async def _notify_stale(pool: Pool, job: OpenMailJob) -> None:

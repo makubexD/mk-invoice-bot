@@ -571,7 +571,7 @@ async def test_check_overdue_runs_after_a_sweep_with_a_failing_receipt(
 
     with (
         caplog.at_level(logging.ERROR, logger="invoicebot.pipeline.laptop"),
-        pytest.raises(ReceiptsFailed, match="1 laptop receipts failed"),
+        pytest.raises(ReceiptsFailed, match="1 laptop receipts and 0 overdue alerts failed"),
     ):
         await sweep(db_pool, drive, ROOT, KEY, Mail(), LAPTOP_FLOWS)
 
@@ -636,6 +636,24 @@ async def test_a_job_whose_alert_raises_does_not_hold_the_alerts_after_it(
     assert failed == 1
     assert outbox == [(MESSAGES["BR-D12"].format(serie=SERIE, numero=NUMERO, hours=5), "BR-D12", [])]
     assert "RuntimeError" in caplog.text
+
+
+async def test_a_sweep_fails_after_an_overdue_alert_raised_and_the_rest_ran(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BR-O08: with no receipt failing, a raising alert still fails the sweep, counted."""
+    job_id = uuid4().hex
+    await _prepared_invoice(db_pool, f"laptop-{uuid4().hex}", job_id)
+    await _age_job(db_pool, job_id, 5)
+
+    async def broken(pool: Any, job: Any) -> None:
+        raise RuntimeError("one bad job")
+
+    monkeypatch.setattr(laptop, "_notify_stale", broken)
+
+    with pytest.raises(ReceiptsFailed, match="0 laptop receipts and 1 overdue alerts failed"):
+        await sweep(db_pool, FakeDrive({_job_file(job_id): b"{}"}), ROOT, KEY, Mail(), LAPTOP_FLOWS)
 
 
 async def test_a_stale_job_in_the_outbox_gets_one_br_d12(

@@ -17,7 +17,7 @@ from invoicebot.channels.base import Button
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Profile
 from invoicebot.kernel.module_control import connect_button
-from invoicebot.ops.token_watch import watch_tokens
+from invoicebot.ops.token_watch import TokenChecksFailed, watch_tokens
 from invoicebot.store.token_checks import token_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -315,12 +315,13 @@ async def test_an_unexpected_failure_of_one_account_does_not_skip_the_next(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """R-6.7: an OSError from one account's check is logged by class; the next account is still checked."""
+    """R-6.7: an OSError of one account is logged; the next is still checked, then the run fails."""
     google = _Google()
     google.answers["owner"] = REVOKED
     async with httpx.AsyncClient(transport=httpx.MockTransport(google)) as http:
         tokens: dict[str, Any] = {"broken": _Broken(), **_tokens(http, tmp_path, ("owner",))}
-        await watch_tokens(db_pool, _profiles(), tokens, None, provider="google")
+        with pytest.raises(TokenChecksFailed, match="1 Google token checks failed"):
+            await watch_tokens(db_pool, _profiles(), tokens, None, provider="google")
 
     assert len(await _alerts(db_pool)) == 1
     assert "OSError" in caplog.text
