@@ -101,6 +101,38 @@ async def test_expected_guia_is_missing_until_filed(conn: Conn) -> None:
     assert await changes.missing(conn, expense.id) == ("factura",)
 
 
+@pytest.mark.parametrize(
+    ("kind", "first", "second"), [("guia", None, None), ("other", "Certificado", "CERTIFICADO")]
+)
+async def test_expect_document_refuses_a_second_open_one(
+    conn: Conn, kind: str, first: str | None, second: str | None
+) -> None:
+    """R-G13: the same document still missing is not recorded again, whatever the capitals."""
+    expense = await _open(conn)
+
+    added = await changes.expect_document(conn, expense.id, kind, first, actor="ana", now=NOW)
+    again = await changes.expect_document(conn, expense.id, kind, second, actor="ana", now=NOW)
+
+    assert (added, again) == (True, False)
+    assert len(await changes.missing(conn, expense.id)) == 2  # the invoice and the one document
+
+
+async def test_drop_expected_removes_only_an_unfiled_document_of_the_expense(conn: Conn) -> None:
+    """R-G13: "Ya no falta" drops the row, never a filed one, and only on its own expense."""
+    expense = await _open(conn, paid=False)
+    await changes.expect_document(conn, expense.id, "guia", None, actor="ana", now=NOW)
+    (guia,) = changes.waiting(await expenses.documents(conn, expense.id))
+
+    other = await _open(conn, paid=False)
+    elsewhere = await changes.drop_expected(conn, other.id, guia.id, actor="ana", now=NOW)
+    dropped = await changes.drop_expected(conn, expense.id, guia.id, actor="ana", now=NOW)
+    again = await changes.drop_expected(conn, expense.id, guia.id, actor="ana", now=NOW)
+
+    assert (elsewhere, dropped, again) == (False, True, False)
+    assert await changes.missing(conn, expense.id) == ("factura",)
+    assert [d.kind for d in await expenses.documents(conn, expense.id)] == ["invoice"]
+
+
 async def test_expect_document_refuses_an_invoice(conn: Conn) -> None:
     """R-G13: only a guía or another document can be expected this way."""
     expense = await _open(conn)

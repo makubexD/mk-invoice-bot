@@ -10,7 +10,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | ----- | --------------- | ------------------------------------------------- | -------------------------- |
 | **A** |                 | **Blocking: a build waits for you**               |                            |
 | 1     | People          | Add Telegram to a WhatsApp person, contact cards  | Approve the mock-ups       |
-| 2     | Gastos          | "A document is missing" screens                   | Build as drawn             |
+| 2     | Gastos          | "A document is missing" screens                   | Decided: built             |
 | 3     | Embarques       | "Resultado" button on the card                    | Once sailed                |
 | 4     | Recibos         | Answer to a plain "hola"                          | Once a day                 |
 | **B** |                 | **A fix or a spec correction waits for you**      |                            |
@@ -59,6 +59,8 @@ Bot:  Listo: PERSONA DE EJEMPLO ya puede escribir al bot desde 51XXXXXXXXX.
 
 ### 2. Gastos: marking a missing document
 
+**Decided** 2026-12-14: build as drawn, with the recommended option of every point (E-D699). Built.
+
 Today an expense only expects its invoice. Add a way to say a guía or another paper is still missing?
 
 ```text
@@ -78,8 +80,7 @@ Bot:  Anotado: falta guía.
 | e. Words "Falta un documento", "Ya no falta"                                           | accept / change          | Accept: short and clear                                       |
 | f. A mailed file clears a paper by its name; a mailed guía does not clear "falta guía" | leave / change           | Leave until the screens are used                              |
 
-- **Blocks:** R-G11 (the screens).
-- **Source:** [mockups-expected-document.md](mockups-expected-document.md), "Open points"; spec-gaps row R-G11, mvp4a E-D063.
+- **Source:** [mockups-expected-document.md](mockups-expected-document.md), "Open points"; mvp4a E-D063, E-D699.
 
 ### 3. Embarques: "Resultado" button on the card
 
@@ -174,11 +175,11 @@ The spec says the owner. The bot lets any admin.
 
 ### 10. Captura and safety: three small calls
 
-| Question                                                                                                              | Options                                | Recommended and why                                   | Row    |
-| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------- | ------ |
-| a. ERP sheet rows skip the leading `'` that invoice rows get (both are written as plain text, so nothing is run)      | add it / leave and correct the spec    | Leave: the mark may show in the cells                 | R-6.6  |
-| b. Flow B (work meal) PDF and XML stay on the server after sending                                                    | keep / delete and fetch back on resend | Keep and correct the spec: resend needs them          | R-9.7  |
-| c. GitHub approval for outside pull requests is asked only the first time                                             | all outside runs / first time only     | All outside runs: the repo is public                  | R-9.17 |
+| Question                                                                                                         | Options                                | Recommended and why                          | Row    |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------- | ------ |
+| a. ERP sheet rows skip the leading `'` that invoice rows get (both are written as plain text, so nothing is run) | add it / leave and correct the spec    | Leave: the mark may show in the cells        | R-6.6  |
+| b. Flow B (work meal) PDF and XML stay on the server after sending                                               | keep / delete and fetch back on resend | Keep and correct the spec: resend needs them | R-9.7  |
+| c. GitHub approval for outside pull requests is asked only the first time                                        | all outside runs / first time only     | All outside runs: the repo is public         | R-9.17 |
 
 **10d**, spec against spec: a failed job does not tell the sender which step failed (R-8.2), and BR-S03 gives that
 detail only to the admin. **Recommended:** keep the bot as it is and correct R-8.2, because the sender cannot act on it.

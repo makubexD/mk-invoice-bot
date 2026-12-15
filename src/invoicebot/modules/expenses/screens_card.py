@@ -119,10 +119,11 @@ async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> N
         return
     paid = await expenses.payments(ctx.conn, expense.id)
     vendor, category = await queries.labels(ctx.conn, expense)
+    documents = await expenses.documents(ctx.conn, expense.id)
     await ctx.set_focus(CARD_STEP, {"expense_id": expense.id, "number": expense.number})
     await ctx.reply(
         "GA-009",
-        buttons=_actions(ctx, expense, scope, paid),
+        buttons=_actions(ctx, expense, scope, paid, expected=bool(changes.waiting(documents))),
         record=expense.number,
         vendor=vendor,
         category=category,
@@ -130,7 +131,7 @@ async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> N
         invoice=invoice_text(expense, ctx.texts),
         missing="\n" + ctx.texts[PIECES["cancelled"]]
         if expense.state == "cancelled"
-        else missing_text(await changes.missing(ctx.conn, expense.id), ctx.texts),
+        else missing_text(changes.lacking(expense, documents), ctx.texts),
     )
 
 
@@ -151,7 +152,12 @@ def may(ctx: ModuleContext, action: rights.Action, expense: Expense, scope: quer
 
 
 def _actions(
-    ctx: ModuleContext, expense: Expense, scope: queries.Scope, paid: Sequence[Payment]
+    ctx: ModuleContext,
+    expense: Expense,
+    scope: queries.Scope,
+    paid: Sequence[Payment],
+    *,
+    expected: bool,
 ) -> tuple[Button, ...]:
     """Return the card's rows: what the person may still do with this expense (R-G12, R-G23)."""
 
@@ -161,6 +167,8 @@ def _actions(
         ("recat", "change_category", may(ctx, "change_category", expense, scope)),
         ("noinv", "no_invoice", may(ctx, "change", expense, scope) and expense.invoice_state == "missing"),
         ("void", "cancel", may(ctx, "cancel", expense, scope) and not paid),
+        ("expect", "missing_document", may(ctx, "change", expense, scope)),
+        ("unexpect", "no_longer_missing", may(ctx, "change", expense, scope) and expected),
     )
     open_ = expense.state != "cancelled"
     rows = [

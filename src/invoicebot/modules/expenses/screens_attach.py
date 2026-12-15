@@ -14,7 +14,7 @@ from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.kernel.files import MediaFile, MediaRefused
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.expenses import after, api, changes, drive, expenses, names, reading
-from invoicebot.modules.expenses.records import Expense
+from invoicebot.modules.expenses.records import Document, Expense
 from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_card import CARD_STEP, row_id, show_card
@@ -34,6 +34,8 @@ _KINDS: Final = (
 )
 _EXTENSION_OF: Final = {mime: ext for ext, mime in drive.EXTENSIONS.items()}
 _DEFAULT_CURRENCY: Final = "PEN"
+_NAMED_ROWS: Final = 4  # a WhatsApp list holds 10: four names, the five kinds and "Volver"
+_NAMED: Final = "doc"  # GA-010's choice of an expected document is this and its id
 #: What a file's reading, or the sender about that file, adds to the draft.
 _DOCUMENT_KEYS: Final = frozenset({"doc", "doc_kind", "total", "currency"})
 
@@ -52,11 +54,25 @@ async def _start(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: s
 
 
 async def _ask_kind(ctx: ModuleContext, state: State) -> None:
-    """GA-010: what the file is, whether it is already here or still to come."""
+    """GA-010: what the file is, whether it is already here or still to come.
+
+    Each document expected by name has a row of its own, so it is filed under that name.
+    """
     state = {**state, "ask": state.get("ask") or new_token()}
     await ctx.set_focus(ATTACH_STEP, state)
-    rows = tuple(choice("kind", kind, state["ask"], ctx.texts[PIECES[title]]) for kind, title in _KINDS)
+    named = (await _named(ctx, state["expense_id"]))[:_NAMED_ROWS]
+    rows = (
+        *(choice("kind", f"{_NAMED}{d.id}", state["ask"], d.label or "") for d in named),
+        *(choice("kind", kind, state["ask"], ctx.texts[PIECES[title]]) for kind, title in _KINDS),
+        button(f"card_{state['expense_id']}", ctx.texts[PIECES["back"]]),
+    )
     await ctx.reply("GA-010", buttons=rows, record=state["number"])
+
+
+async def _named(ctx: ModuleContext, expense_id: int) -> list[Document]:
+    """Return the documents still expected by name, the oldest first."""
+    found = changes.waiting(await expenses.documents(ctx.conn, expense_id))
+    return [d for d in found if d.kind == "other"]
 
 
 async def _ask_file(ctx: ModuleContext, state: State) -> None:
@@ -67,10 +83,21 @@ async def _ask_file(ctx: ModuleContext, state: State) -> None:
 @screen("kind")
 async def _picked_kind(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     value = pressed(ctx, ATTACH_STEP, arg)
-    if value is None or value not in {kind for kind, _ in _KINDS}:
+    if value is None:
         await stale(ctx, seams, msg)
         return
-    state = {**draft_of(ctx), "kind": value}
+    state = {key: kept for key, kept in draft_of(ctx).items() if key != "label"}
+    if value.startswith(_NAMED):
+        found = [d for d in await _named(ctx, state["expense_id"]) if f"{_NAMED}{d.id}" == value]
+        if not found:  # filed or dropped since it was offered
+            await _ask_kind(ctx, state)
+            return
+        state = {**state, "kind": "other", "label": found[0].label}
+    elif value in {kind for kind, _ in _KINDS}:
+        state = {**state, "kind": value}
+    else:
+        await stale(ctx, seams, msg)
+        return
     if "file" in state:
         await _take(ctx, seams, state)
         return
@@ -230,8 +257,10 @@ async def _file_other(ctx: ModuleContext, seams: Seams, state: State, file: Medi
     expense = await allowed_expense(ctx, state["expense_id"], "change")
     if expense is None:
         return
-    # "Otro documento" is labelled with the sent file's name (D10).
-    label = (names.clean_label(PurePosixPath(file.name).stem) or None) if state["kind"] == "other" else None
+    # "Otro documento" is labelled with the sent file's name (D10), an expected one with its own.
+    label = None
+    if state["kind"] == "other":
+        label = state.get("label") or names.clean_label(PurePosixPath(file.name).stem) or None
     await _save(ctx, seams, state, file, label=label)
     await show_card(ctx, expense.id, expense.number)
 

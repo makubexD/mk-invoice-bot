@@ -18,6 +18,7 @@ from invoicebot.modules.expenses import (
     screens_actions,  # noqa: F401  importing it registers its screens
     screens_attach,  # noqa: F401  importing it registers its screens
     screens_card,  # noqa: F401  importing it registers its screens
+    screens_expected,  # noqa: F401  importing it registers its screens
     screens_new,  # noqa: F401  importing it registers its screens
     screens_register,
 )
