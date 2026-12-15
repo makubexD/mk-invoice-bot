@@ -17,6 +17,7 @@ from psycopg import AsyncConnection
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from invoicebot.kernel import numbers
 from invoicebot.kernel.storage import Cell, FileFacts, StorageRefused, StorageUnavailable
+from invoicebot.modules.sales import api as sales_api
 from invoicebot.modules.sales import drive, records
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.settings import SalesSettings
@@ -123,6 +124,23 @@ async def test_the_pdf_is_replaced_never_duplicated(db_pool: Pool) -> None:
 
     assert first == second
     assert sorted(_inside(folders)) == ["COT-2027-001_proforma_v1", "COT-2027-001_proforma_v1.pdf"]
+
+
+async def test_the_configured_name_names_the_file_and_the_pdf(db_pool: Pool) -> None:
+    """R-Q30, owner 2026-12-15: ``proforma_name`` names both; the stored PDF name is what mails attach."""
+    folders, sheet = FakeFolders(), FakeSheet()
+    named = SETTINGS.model_copy(update={"proforma_name": "Proforma {number} v{version}"})
+    files = drive.Files(db_pool.connection, folders, sheet, named, folders.root_id, "America/Lima")
+    quote = await _draft(db_pool, "Gaseosa A")
+    await drive.write_file(files, quote.id, BY, CUSTOMER)
+
+    pdf = await drive.save_pdf(files, quote.id)
+
+    assert pdf.name == "Proforma COT-2027-001 v1.pdf"
+    assert sorted(_inside(folders)) == ["Proforma COT-2027-001 v1", "Proforma COT-2027-001 v1.pdf"]
+    async with db_pool.connection() as conn:
+        stored = await sales_api.sale_versions(conn, quote.id)
+    assert [v.pdf_name for v in stored] == ["Proforma COT-2027-001 v1.pdf"]
 
 
 async def test_a_quotation_no_longer_a_draft_is_left_alone(db_pool: Pool) -> None:

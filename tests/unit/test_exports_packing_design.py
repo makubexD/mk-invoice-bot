@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 from dataclasses import replace
 from decimal import Decimal
 from typing import get_args
@@ -148,3 +149,39 @@ def test_every_choice_admin_offers_is_one_the_settings_accept() -> None:
         allowed = get_args(ExportsSettings.model_fields[field].annotation)
         assert sorted(value for value, _ in values) == sorted(allowed)
     assert ExportsSettings().design == Design()
+
+
+def _fill(found: pypdfium2.PdfObject) -> tuple[int, int, int]:
+    red, green, blue, alpha = (ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint())
+    pypdfium2.raw.FPDFPageObj_GetFillColor(
+        found.raw, ctypes.byref(red), ctypes.byref(green), ctypes.byref(blue), ctypes.byref(alpha)
+    )
+    return red.value, green.value, blue.value
+
+
+def _mail_colors(pdf: bytes) -> list[tuple[int, int, int]]:
+    """The fill colour (red, green, blue) of each text object that holds an ``@``."""
+    page = pypdfium2.PdfDocument(pdf)[0]
+    texts = page.get_objects(filter=[pypdfium2.raw.FPDF_PAGEOBJ_TEXT], textpage=page.get_textpage())
+    return [_fill(found) for found in texts if "@" in found.extract()]
+
+
+@pytest.mark.parametrize(
+    ("design", "expected"),
+    [
+        (Design(), [(82, 153, 143)]),
+        (Design(accent="black", link="teal"), [(0, 0, 0)]),
+    ],
+    ids=["today", "chosen"],
+)
+def test_the_mail_lines_take_the_chosen_colors(design: Design, expected: list[tuple[int, int, int]]) -> None:
+    """R-E49: the letterhead's mail keeps today's colour unless another is chosen."""
+    colors = _mail_colors(draw(_list(), Images(), design))
+    assert sorted(set(colors)) == sorted(set(expected))
+
+
+def test_the_parties_mail_lines_take_the_link_color() -> None:
+    """R-E49: a party's mail line is blue today, and the chosen colour when set."""
+    data = replace(_list(), buyer="Cliente Uno SL\ncompras@cliente.test")
+    assert set(_mail_colors(draw(data, Images()))) == {(82, 153, 143), (0, 0, 255)}
+    assert set(_mail_colors(draw(data, Images(), Design(accent="black", link="black")))) == {(0, 0, 0)}

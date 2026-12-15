@@ -65,9 +65,12 @@ class HandEdit:
     terms: str
 
 
-def file_name(number: str, version: int) -> str:
-    """The spreadsheet's name; the PDF adds ``.pdf``."""
-    return f"{number}_proforma_v{version}"
+DEFAULT_NAME = "{number}_proforma_v{version}"
+
+
+def file_name(pattern: str, number: str, version: int) -> str:
+    """The spreadsheet's name from the ``proforma_name`` pattern; the PDF adds ``.pdf``."""
+    return pattern.format(number=number, version=version)
 
 
 def content_of(lines: Sequence[Line], total: Decimal, terms: str) -> Content:

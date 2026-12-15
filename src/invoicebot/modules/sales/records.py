@@ -99,6 +99,7 @@ class SaleVersion:
     version: int
     total: Decimal
     pdf_file_id: str | None
+    pdf_name: str | None
     frozen: bool
 
 
@@ -275,7 +276,7 @@ _ACCEPTED_SQL = _SALE_SQL + " WHERE state = 'accepted' ORDER BY id"
 _SALE_VERSIONS_SQL = """
     SELECT version, total,
            CASE WHEN frozen_at IS NOT NULL OR NOT pdf_stale THEN pdf_file_id END AS pdf_file_id,
-           frozen_at IS NOT NULL AS frozen
+           pdf_name, frozen_at IS NOT NULL AS frozen
     FROM sales_versions WHERE quote_id = %s AND discarded_at IS NULL ORDER BY version
 """
 _SALE_LINES_SQL = """

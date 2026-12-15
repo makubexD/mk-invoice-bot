@@ -67,7 +67,8 @@ def test_the_folder_and_file_names_are_clean() -> None:
     """R-Q30: no path separator or control character reaches Drive."""
     assert numbers.folder_name("COT-2027-007", " Cliente/Uno\n  SL ") == "COT-2027-007_Cliente Uno SL"
     assert len(numbers.folder_name("COT-2027-007", "x" * 500)) == len("COT-2027-007_") + 60
-    assert proforma.file_name("COT-2027-007", 2) == "COT-2027-007_proforma_v2"
+    assert proforma.file_name(proforma.DEFAULT_NAME, "COT-2027-007", 2) == "COT-2027-007_proforma_v2"
+    assert proforma.file_name("{number}-v{version}", "COT-2027-007", 2) == "COT-2027-007-v2"
 
 
 def test_every_range_is_written_and_no_cost_is_in_any() -> None:

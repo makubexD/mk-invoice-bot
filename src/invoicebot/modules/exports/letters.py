@@ -107,8 +107,10 @@ async def _bl_correction(asked: _Asked) -> Letter | None:
 async def _proforma(asked: _Asked, version: int) -> Attached | None:
     """The PDF of the quotation's ``version``, or None while it has none."""
     versions = await sales_api.sale_versions(asked.conn, asked.operation.quote_id)
-    pdf = next((v.pdf_file_id for v in versions if v.version == version), None)
-    return None if pdf is None else Attached(pdf, f"{asked.operation.number}_proforma_v{version}.pdf")
+    found = next((v for v in versions if v.version == version), None)
+    if found is None or found.pdf_file_id is None or found.pdf_name is None:
+        return None
+    return Attached(found.pdf_file_id, found.pdf_name)
 
 
 async def _new_version(asked: _Asked) -> Letter | None:
