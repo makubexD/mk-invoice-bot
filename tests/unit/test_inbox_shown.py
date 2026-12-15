@@ -51,3 +51,8 @@ def test_a_file_name_keeps_link_like_text_with_look_alike_dots() -> None:
     """R-I5: a name is shown, not stripped; its dots and slashes cannot be clicked."""
     assert file_name("https://evil.com/x.pdf", 60) == "https:∕∕evil․com∕x․pdf"
     assert file_name("www.proveedor.com_F001-12.pdf", 60) == "www․proveedor․com F001-12․pdf"
+
+
+def test_a_comma_in_a_file_name_cannot_pass_for_the_list_separator() -> None:
+    """R-I12: names are stored joined by ", "; a comma inside one is a look-alike, so it splits back whole."""
+    assert file_name("Factura F001-1, ACME.pdf", 60) == "Factura F001-1‚ ACME․pdf"

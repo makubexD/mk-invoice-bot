@@ -11,6 +11,21 @@ from typing import Final, Literal
 
 from invoicebot.modules.expenses.names import doc_text, parse_date_text
 
+#: The column holding an invoice's total is ``numeric(12,2)``: a total from a file must fit it.
+_TOTAL_LIMIT: Final = Decimal("1e10")
+_CENT: Final = Decimal("0.01")
+
+
+def usable_total(total: Decimal | None) -> Decimal | None:
+    """Return ``total`` when it is a positive amount of at most two decimals the column holds, else None.
+
+    A file's total is a help, never a gate: one that does not fit counts as unread, so the total is asked.
+    """
+    if total is None or not 0 < total < _TOTAL_LIMIT or total != total.quantize(_CENT):
+        return None
+    return total
+
+
 # A comma that is not a thousands separator ("S/ 15,50", "S/ 12,3456", "S/ 1234,567") is matched as money
 # too, so it can be told apart: it is never read as 15, 12345 or 1234.
 _MONEY: Final = re.compile(

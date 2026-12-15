@@ -5,6 +5,7 @@ The proof's fields and account are ``screens_proof``'s.
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from typing import Final
 
@@ -130,18 +131,29 @@ async def _picked_payee(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
     await _take_party(ctx, seams, draft_of(ctx), party.id, party.short_name)
 
 
+#: "RUC 20123456789", "20 123 456 789" or "20-12345678-9": a RUC as people write it.
+_WRITTEN_RUC: Final = re.compile(r"(?:ruc\s*[:.]?\s*)?(\d[\d .\-]*)", re.IGNORECASE)
+
+
+def _ruc_in(text: str) -> str | None:
+    """The digits of a RUC written with spaces, dashes or a "RUC" prefix, or None when the text is a name."""
+    found = _WRITTEN_RUC.fullmatch(text.strip())
+    digits = re.sub(r"[ .\-]", "", found[1]) if found else ""
+    return digits if digits.isdecimal() else None
+
+
 @step(_RUC_STEP)
 async def _typed_ruc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     """Add the vendor with the RUC sent; anything but digits is another name to search."""
     draft = draft_of(ctx)
-    if not text.isdecimal():
+    if (ruc := _ruc_in(text)) is None:
         await _find_payee(ctx, seams, {**draft, "payee": text[:PAYEE_MAX].strip() or draft["payee"]})
         return
     name = names.clean_short_name(draft["payee"])
     if name is None:
-        await _ask_name(ctx, {**draft, "ruc": text})
+        await _ask_name(ctx, {**draft, "ruc": ruc})
         return
-    await _add_vendor(ctx, seams, draft, catalog.VendorRequest(name, text))
+    await _add_vendor(ctx, seams, draft, catalog.VendorRequest(name, ruc))
 
 
 @screen("sinruc")

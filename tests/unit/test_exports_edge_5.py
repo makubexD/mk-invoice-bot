@@ -146,6 +146,7 @@ def test_sailing_ignores_blank_lines_and_crlf() -> None:
     [
         ("Booking: ABC1234567", "ABC1234567"),
         ("booking nro. 123456", "123456"),
+        ("Booking Nº 240512345", "240512345"),
         ("BOOKING ABCDEFGH", None),
         ("booking 123", None),
         ("booking " + "A1" * 30, None),

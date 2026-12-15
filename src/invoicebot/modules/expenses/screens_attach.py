@@ -172,8 +172,8 @@ async def _xml_fields(seams: Seams, file: MediaFile) -> State:
     values: State = {}
     if found is not None:
         values["doc_kind"], values["doc"] = found
-    if read.total is not None:
-        values["total"] = str(read.total)
+    if (total := reading.usable_total(read.total)) is not None:
+        values["total"] = str(total)
         values["currency"] = read.currency
     return values
 

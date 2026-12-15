@@ -187,3 +187,13 @@ def test_month_check_with_a_missing_book_key_counts_zero() -> None:
 def test_ids_of_buttons_are_exact(button: str) -> None:
     """R-G29: only the four exact ids are the bank's; a stale or odd id is none of them."""
     assert button not in {ids.OPEN, ids.SEND, ids.LATER, ids.FOLDER}
+
+
+def test_month_check_matches_the_book_code_whatever_its_case() -> None:
+    """R-G34: the book's SUMIF ignores a code's case, so a row typed "ba" counts for "BA"."""
+    row = StatementRow(
+        1, "BA-PEN", 2026, 11, "f", "n", Decimal(100), Decimal(50), None, "p", datetime.now(UTC)
+    )
+    book = {("ba", "PEN"): BookTotals(Decimal(100), Decimal(50))}
+    (line,) = month_check(_settings(RANGE), {"BA-PEN": row}, book, 2026, 11)
+    assert line.ok is True

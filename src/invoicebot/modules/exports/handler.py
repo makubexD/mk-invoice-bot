@@ -37,4 +37,4 @@ class ExportsHandler:
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
         """Open the pressed screen, or give what was typed to the focus step; else open the home."""
-        await TABLE.dispatch(ctx, self.seams, msg, ids.COMMAND)
+        await TABLE.dispatch(ctx, self.seams, msg, ids.COMMAND, files_are_answers=True)
