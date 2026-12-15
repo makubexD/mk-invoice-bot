@@ -200,7 +200,7 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | AD-019 | ¿El trabajo de quién? |
 | AD-020 | ¿Quién queda a cargo del trabajo de {name}? |
 | AD-021 | ¿Hasta qué fecha? Escríbela así: 15/12. |
-| AD-022 | Esa fecha no sirve. Escribe una desde hoy y dentro de 6 meses, así: 15/12. |
+| AD-022 | Esa fecha no sirve. Escribe una entre hoy y dentro de 6 meses, así: 15/12. |
 | AD-023 | {holder} verá y llevará {areas} de {name} hasta el {date}. No podrá cambiar permisos ni verá Facturas. |
 | AD-024 | {name} no tiene áreas que dejar a cargo. |
 | AD-025 | Listo: {holder} queda a cargo hasta el {date}. |

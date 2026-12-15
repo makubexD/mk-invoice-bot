@@ -140,7 +140,7 @@ EXPENSES = Catalog(
         "GA-044": "¿Registro también la factura {doc} en Mi empresa?",
         "GA-045": "Listo: no la registro.",
         "GA-046": 'No pude leer el PDF en Drive. Toca "Registrar" de nuevo en un momento.',
-        "GA-047": "No puedo registrarla con este archivo. Envíame tú el PDF o una foto.",
+        "GA-047": "No puedo registrarla con este archivo. Envíame el PDF o una foto.",
         "GA-050": "¿Qué documento de {number} falta?",
         "GA-051": "Anotado: falta {document}.",
         "GA-052": "¿Cómo se llama el documento? Hasta 20 letras.",

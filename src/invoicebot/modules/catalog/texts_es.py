@@ -528,7 +528,7 @@ CATALOG = Catalog(
         "CA-367": "Otro proveedor",
         ANEXOS_LABEL: "Anexos",
         ANEXOS_REFUSAL: (
-            "Un anexo lleva 4 números sin repetir y una dirección de hasta 120 letras; son hasta 8."
+            "Un anexo lleva 4 números sin repetir y una dirección de hasta 120 caracteres; son hasta 8."
         ),
         "CA-368": "Revisar dudas ({n})",
         "CA-502": "Está oculta: la puedes mostrar desde Ocultas.",

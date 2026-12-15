@@ -129,7 +129,7 @@ MESSAGES: dict[str, str] = {
     "BR-F18": (
         "🔐 El portal de {portal} pide un captcha. Escríbeme las letras de la imagen (tienes {minutes} min)."
     ),
-    "BR-F19": "⌛ Ese captcha ya venció; seguí con otras opciones.",
+    "BR-F19": "⌛ Ese captcha ya venció; sigo con otras opciones.",
     "BR-F20": "🔁 No pude con ese captcha. Escríbeme las letras de esta nueva imagen.",
     "BR-F20_shape": "✏️ Escríbeme solo las letras y números de la imagen.",
     "BR-F12": "🔄 Ya puedo continuar con tu comprobante #{id}; lo estoy procesando de nuevo.",
@@ -195,7 +195,7 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-F27": (
         "❗ La respuesta de {source} cambió de forma y ya no la entiendo. "
-        'Paré esas consultas hasta que se corrija mk-sunat-api. Toca "Probar" cuando esté corregido.'
+        'Paré esas consultas hasta que se actualice el bot. Toca "Probar" cuando esté corregido.'
     ),
     "BR-F28": "🔄 Vuelvo a usar Perunio. Lo pruebo con #{id}.",
     "BR-F28_none": "🔄 Vuelvo a usar Perunio; la próxima búsqueda lo prueba.",
@@ -312,7 +312,7 @@ MESSAGES: dict[str, str] = {
         "Ese enlace de RUC {ruc_emisor} ya fue reemplazado por uno más nuevo; "
         "decide en el aviso más reciente."
     ),
-    "BR-S06_decided": "Ese enlace del RUC {ruc_emisor} ya no espera una decisión; no cambié nada.",
+    "BR-S06_decided": "Ese enlace de RUC {ruc_emisor} ya no espera una decisión; no cambié nada.",
     "BR-S07": "No encontré el comprobante #{id}.",
     "BR-S08": (
         "Dejé el comprobante #{id} en pendientes porque no tuve respuesta. "
