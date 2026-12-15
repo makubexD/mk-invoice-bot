@@ -47,6 +47,7 @@ stay in the outbox and are never sent anywhere. Config load refuses it with `env
 **Known limit:** a reply still `pending` has no channel message id yet, so a quote of it does not resolve and the
 upload is handled as if unquoted.
 
+
 ## 16. Live checks from the terminal (D216)
 
 `scripts/e2e_telegram.py` talks to the live bot from the owner's own Telegram account, so a live check runs from the
@@ -73,6 +74,7 @@ terminal instead of the phone. It is a dev tool: nothing in `src/` imports it.
 4. **The session is the account.** The stored session grants full access to the owner's Telegram account. Revoke it
    under Telegram's Settings → Devices (active sessions) when it is no longer needed or the file may have leaked; a
    revoked session makes the script exit 2 asking for `login` again. Don't commit a transcript of a run.
+
 
 ## 17. Start from zero (D229)
 
@@ -110,6 +112,7 @@ try again in a minute` and exits 1; the chat answers that there is work in progr
 - **A drive folder fails.** The rows are already gone, so the reset goes on: the CLI prints `drive: failed <folder>`
   and the chat lists the folders left. Delete them in OneDrive by hand. Running the reset again does not find them,
   since their invoices are gone.
+
 
 ## 18. Live regression (D230)
 
@@ -150,6 +153,7 @@ uv run python scripts/regress_telegram.py --reset ~/.config/invoicebot-e2e/scena
   `onedrive:` remote): the OneDrive folder of each filed invoice, the Sheet row for flow A, the mail for flow B, and
   the portal page for a portal fetch. Flows blocked on an outside party (the PEBSA portal) stay out of the scenarios.
 
+
 ## 21. What CI runs on a pull request
 
 CI (`.github/workflows/ci.yml`) runs once per pull request and again on every push to `main`. The `Changed paths` job
@@ -157,7 +161,7 @@ decides which heavy jobs a pull request needs; a skipped job counts as passing.
 
 | Job                        | Runs on a pull request when it changes                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Docs, fixtures and secrets | always: fixture RUCs, doc links, spec parity tests, Gitleaks, the workflow guard, dependency audit, Bandit          |
+| Docs, fixtures and secrets | always: fixture RUCs, doc links, spec parity tests, Gitleaks, the workflow guard, dependency audit, Bandit         |
 | Lint, type-check and test  | anything but Markdown, `docs/` and `specs/`                                                                         |
 | Schema compatibility       | `migrations/`, `alembic.ini`, `pyproject.toml`, `uv.lock`                                                           |
 | Pester (laptop agent)      | `tests/laptop/`, `scripts/laptop_agent.ps1`                                                                         |
