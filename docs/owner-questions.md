@@ -819,3 +819,16 @@ not annulled already has it. The mail-filing and invoice-pick paths skip such a 
 
 - **Blocks:** a build brief; A needs new copy, which goes through `docs/copy-questions.md`.
 - **Source:** edge-review #448 and #468, `changes.number_taken`, `screens_attach._file_invoice`.
+
+### 56. Captura: an invoice and a credit note that share one Drive file name
+
+The capture name template has no `tipo`, so an invoice and a credit note of one issuer, date and serie-numero get the
+same file name. `put_file` reuses any file with that name and uploads nothing, so the second PDF or XML is not filed and
+its completion message links to the first file.
+
+| Options                                                                                                                                            | Recommended and why                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| A. Compare md5 as `expenses/drive.save_file` does: same bytes reuse, other bytes file under a distinct name / B. Add `{tipo}` to the name template | A: no rename of files already filed, one rule for both Drive writers; B renames new files only, old pairs stay shared |
+
+- **Blocks:** a build brief in `sinks/google_drive.py` only (capture code, not ERP); tests for PDF and XML, and the link in the completion message.
+- **Source:** `docs/security-notes.md` Low row on `sinks/google_drive.py`; the row stays until this is built.
