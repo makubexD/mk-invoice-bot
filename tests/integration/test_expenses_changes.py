@@ -260,3 +260,14 @@ async def test_set_folder_and_document_file_record_without_audit(conn: Conn) -> 
     assert stored.folder_id == "folder-1"
     assert next(d for d in await expenses.documents(conn, expense.id) if d.id == proof.id).file_id == "file-9"
     assert await _audit_actions(conn, expense) == before
+
+
+async def test_a_cancelled_expense_frees_its_invoice_number(conn: Conn) -> None:
+    """R-G13: a number filed on an expense that was then cancelled is no longer taken for the vendor."""
+    expense = await _open(conn, paid=False)
+    await changes.file_invoice(conn, expense.id, _invoice(), actor="ana", now=NOW)
+    assert await changes.number_taken(conn, expense.party_id, "F001-123")
+
+    await changes.cancel(conn, expense.id, actor="ana", now=NOW)
+
+    assert not await changes.number_taken(conn, expense.party_id, "F001-123")
