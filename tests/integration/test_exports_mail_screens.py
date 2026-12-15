@@ -351,6 +351,18 @@ async def test_a_forged_message_leaves_the_address_marked_and_warns(reply: Reply
     assert await sent(reply.rig.pool, "EM-081")
 
 
+async def test_a_verified_mail_alone_does_not_make_an_address_known(reply: Reply) -> None:
+    """R-E32, question 47: only the company having written to an address makes it known."""
+    added = "otro@agencia.example"
+    await reply.rig.arrives("t1", "Re", recipients=(added,))
+    await reply.rig.arrives("t1", "Re", recipients=(added,))
+
+    await reply.rig.chat.press(reply.open_button)
+
+    text, _ = await reply.screen()
+    assert f"⚠ {added}" in text
+
+
 async def test_mail_after_a_question_is_held_for_its_answer(reply: Reply) -> None:
     """R-E31, R-E34: nothing the forwarder sends while the question waits is lost."""
     other = await reply.rig.operation("COT-2027-002")

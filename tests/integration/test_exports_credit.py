@@ -13,14 +13,17 @@ from integration.catalog_chat import (
     Replies,
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
+from integration.expenses_fakes import FakeReader, NewFileSheets
 from integration.exports_chat import (
     clean_exports,  # noqa: F401  autouse once imported
     exports_chat,
 )
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
+from integration.sales_chat import sales_deps, with_data_dir
 from integration.test_exports_guide import _one
 from integration.test_exports_invoice_chat import _PDF, _XML, _noted, _ready, _upload
 from invoicebot.kernel.files import FileText
+from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.exports import records
 from invoicebot.store.db import Pool
 
@@ -138,9 +141,9 @@ async def test_mas_offers_the_correction_once_there_is_an_invoice(db_pool: Pool,
     assert "Corregir factura" in [b.title for b in after.buttons]
 
 
-async def _holder(pool: Pool, tmp_path: Path) -> CatalogChat:
+async def _holder(pool: Pool, tmp_path: Path, deps: ModuleDeps | None = None) -> CatalogChat:
     """Someone with `embarques` and not the admin."""
-    other = exports_chat(pool, tmp_path, "telegram", sender="daniel")
+    other = exports_chat(pool, tmp_path, "telegram", sender="daniel", deps=deps)
     await other.ready()
     async with pool.connection() as conn:
         await conn.execute(
@@ -223,6 +226,27 @@ async def test_a_number_typed_by_a_holder_waits_too(db_pool: Pool, tmp_path: Pat
     _one(await other.send("E001-3"), "EM-068")
 
     assert (await _noted(db_pool, operation_id)).invoice_ok_at is None
+
+
+async def test_a_number_asked_after_a_passing_check_waits_for_the_admin(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E25, question 46: a holder's typed number does not close the step; the admin confirms it."""
+    chat, files, operation_id, matching = await _ready(db_pool, tmp_path)
+    files[_XML] = replace(matching, doc=None)
+    reading = replace(with_data_dir(sales_deps(sheet=NewFileSheets()), tmp_path), reader=FakeReader(files))
+    other = await _holder(db_pool, tmp_path, reading)
+    _one(await _upload(other, operation_id, _XML), "EM-065")
+
+    waits = _one(await other.send("e001-13"), "EM-068")
+
+    assert [b.title for b in waits.buttons] == ["Volver"]
+    assert (await _noted(db_pool, operation_id)).invoice_ok_at is None
+    card = _one(await chat.press(f"emb_open_{operation_id}"), "EM-011")
+    assert card.buttons[0].title == "Confirmar importes"
+    shown = _one(await chat.press(card.buttons[0].id), "EM-068")
+    _one(await chat.press(shown.buttons[0].id), "EM-052")
+    assert (await _noted(db_pool, operation_id)).invoice_ok_at is not None
 
 
 async def test_a_confirm_is_stale_once_another_file_arrives(db_pool: Pool, tmp_path: Path) -> None:

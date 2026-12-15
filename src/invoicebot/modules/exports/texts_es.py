@@ -350,6 +350,14 @@ EXPORTS = Catalog(
         "EM-587": "En su lugar",
         "EM-588": "Arriba",
         "EM-589": "Abajo",
+        "EM-591": "Es del cliente",
+        "EM-592": "Confirmaste el remitente. Si el archivo es un comprobante de pago, puedes registrarlo.",
+        "EM-593": "Avisos al día de correos sin verificar",
+        "EM-594": "Escribe cuántos avisos al día puede dar un correo de agencia que no pude verificar.",
+        "EM-595": (
+            "Hoy ya llegaron {count} avisos de correos sin verificar. No muestro más hasta mañana: "
+            "revisa Gmail."
+        ),
         "EM-590": ("Muestra con datos inventados, con tu membrete, tus imágenes y el diseño actual."),
     },
     kinds={
@@ -541,6 +549,7 @@ EXPORTS = Catalog(
                 "EM-587",
                 "EM-588",
                 "EM-589",
+                "EM-591",
             ),
             VALUE_WORD,
         ),

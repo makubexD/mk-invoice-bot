@@ -161,6 +161,39 @@ async def test_an_inspection_is_announced_and_only_the_forwarder_is_read(rig: Ri
     assert len(await sent(rig.pool, "EM-081")) == 1
 
 
+async def test_an_unverified_forwarder_mail_raises_at_most_two_offers(rig: Rig) -> None:
+    """R-E34, question 40: read, but a forged mail cannot fill the chat with its three offers."""
+    await rig.operation("COT-2027-001", "ABC123456")
+    await rig.arrives("t1", "ABC123456")
+
+    await rig.arrives(
+        "t1",
+        "Re",
+        body="La carga es el 12 de enero a las 19hr.\nPrecinto aduana: A12345\nHabrá inspección en puerto",
+        received=NEW_YEARS_EVE,
+        verified=False,
+    )
+
+    shown = [len(await sent(rig.pool, text_id)) for text_id in ("EM-072", "EM-019", "EM-074")]
+    assert sum(shown) == 2
+
+
+async def test_unverified_offers_stop_at_the_days_limit_and_tell_once(rig: Rig) -> None:
+    """R-E34, question 40: past the /admin daily limit nothing more is offered; the admin is told once."""
+    await rig.operation("COT-2027-001", "ABC123456")
+    await rig.arrives("t1", "ABC123456")
+    async with rig.pool.connection() as conn:
+        await conn.execute("UPDATE exports_mail SET offers = 19")
+
+    body = "La carga es el 12 de enero.\nHabrá inspección en puerto"
+    await rig.arrives("t1", "Re", body=body, received=NEW_YEARS_EVE, verified=False)
+    await rig.arrives("t1", "Re 2", body=body, received=NEW_YEARS_EVE, verified=False)
+
+    offered = [len(await sent(rig.pool, text_id)) for text_id in ("EM-072", "EM-074")]
+    assert sum(offered) == 1
+    assert len(await sent(rig.pool, "EM-595")) == 1
+
+
 async def test_seals_taken_from_a_mail_undo_the_bl_approval(rig: Rig) -> None:
     """R-E29, E-D470: "Correcto" with the mail's seals makes the list and the BL approval be redone."""
     operation = await rig.operation("COT-2027-001", "ABC123456")

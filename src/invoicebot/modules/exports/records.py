@@ -232,6 +232,10 @@ _UNVERIFIED_ASKS_SQL = """
 SELECT count(*) FROM exports_mail
 WHERE unverified_from = %s AND kind = 'ask' AND answered_at IS NULL
 """
+_OFFERS_TODAY_SQL = (
+    "SELECT coalesce(sum(offers), 0) FROM exports_mail WHERE taken_at >= date_trunc('day', now())"
+)
+_COUNT_OFFERS_SQL = "UPDATE exports_mail SET offers = offers + %s WHERE message_id = %s"
 _ASKED_MAIL_SQL = """
 SELECT thread_id, booking FROM exports_mail
 WHERE message_id = %s AND kind = 'ask' AND answered_at IS NULL FOR UPDATE
@@ -309,6 +313,17 @@ async def unverified_asks(conn: AsyncConnection[Any], sender: str) -> int:
     """How many questions about this unverified sender wait for an answer."""
     row = await (await conn.execute(_UNVERIFIED_ASKS_SQL, (sender,))).fetchone()
     return 0 if row is None else int(row[0])
+
+
+async def offers_today(conn: AsyncConnection[Any]) -> int:
+    """The offers raised today by mails nobody vouched for (question 40)."""
+    row = await (await conn.execute(_OFFERS_TODAY_SQL)).fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def count_offers(conn: AsyncConnection[Any], message_id: str, count: int) -> None:
+    """Add ``count`` offers to the mail's, for the day's limit."""
+    await conn.execute(_COUNT_OFFERS_SQL, (count, message_id))
 
 
 async def asked_mail(conn: AsyncConnection[Any], message_id: str) -> MailRow | None:

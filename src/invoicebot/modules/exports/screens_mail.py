@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date, time
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.files import MediaFile, MediaRefused, kind_of
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.sale_folder import MAX_BYTES
@@ -34,6 +34,7 @@ from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_packing import seals_taken
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.exports.screens_send import offer_confirmation
+from invoicebot.modules.sales import api as sales_api
 
 
 @screen("mlink")
@@ -46,6 +47,21 @@ async def _link(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
         return
     await mail_in.link(ctx.conn, By(ctx.person, ctx.now), operation, asked)
     await card(ctx, seams, operation.id)
+
+
+@screen("mpay")
+async def _pay(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """The admin vouches for an unverified customer mail: now "Registrar pago" is offered (question 39)."""
+    if (operation := await workable(ctx, arg)) is None:
+        return
+    if not rights.allowed(ctx.areas, "accept"):
+        await card(ctx, seams, operation.id)
+        return
+    back = (button("open", ctx.texts["EM-153"], operation.id),)
+    buttons: tuple[Button, ...] = back
+    if await sales_api.may_change(ctx.conn, ctx.person, ctx.areas, ctx.now, operation.quote_id):
+        buttons = (sales_api.payment_button(operation.quote_id, ctx.texts["EM-152"]), *back)
+    await ctx.reply("EM-592", buttons=buttons)
 
 
 @screen("mnew")
