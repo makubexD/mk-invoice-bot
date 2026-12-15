@@ -130,6 +130,18 @@ def test_each_reason_renders_its_table_bullet(reason: FetchReason, bullet: str |
     assert _bullets(reason) == expected
 
 
+def test_captcha_timeout_bullet_wins_over_a_broken_portal() -> None:
+    """BR-F29, BR-F03: a broken portal's technical line does not replace the captcha timeout bullet."""
+    text = manual_message(
+        _reading(),
+        _flow(),
+        [Attempt(PORTAL_FETCHER, FetchReason.CAPTCHA_TIMEOUT)],
+        StoreFacts(_with_store(), False, portal_broken=True),
+    )
+
+    assert MESSAGES["BR-F29"].format(portal=f"de {COMERCIO}") in text
+
+
 def _placeholders() -> dict[str, str]:
     """Return the synthetic values the BR-F templates fill in."""
     return {"fetcher": fetcher_desc(PORTAL_FETCHER), "portal": f"de {COMERCIO}", "comercio": COMERCIO}

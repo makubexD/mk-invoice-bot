@@ -172,15 +172,17 @@ def _reason_line(
         return FETCH_TAUGHT_PORTAL_LINE
     if facts.portal_broken and fetcher == PORTAL_FETCHER and reason in TECHNICAL_REASONS:
         return MESSAGES["BR-F03"].format(portal=_portal_desc(store))
-    if reason in _PORTAL_REASONS:
+    if reason in PORTAL_REASON_RULES:
         return _portal_line(reason, store)
     if reason is FetchReason.NO_WEBSITE:
         return MESSAGES["BR-F11"].format(comercio=_comercio(store))
     return _fetcher_line(fetcher, reason)
 
 
-#: The rule of the BR-F07 bullet of each reason that names the store's portal (BR-F07, BR-F29).
-_PORTAL_REASONS: dict[FetchReason, str | None] = {
+#: The rule of the BR-F07 bullet of each reason that names the store's portal (BR-F07, BR-F29), and
+#: so the reasons for which the portal is known but not queried (D208); None is the non-catalog
+#: ``FETCH_PORTAL_TODO_LINE``.
+PORTAL_REASON_RULES: dict[FetchReason, str | None] = {
     FetchReason.PORTAL_INACTIVE: None,
     FetchReason.CAPTCHA_UNSOLVABLE: "BR-F04",
     FetchReason.CAPTCHA_TIMEOUT: "BR-F29",
@@ -189,7 +191,7 @@ _PORTAL_REASONS: dict[FetchReason, str | None] = {
 
 def _portal_line(reason: FetchReason, store: Store | None) -> str:
     """Return a BR-F07 bullet that names the store's portal (BR-F07)."""
-    rule_id = _PORTAL_REASONS[reason]
+    rule_id = PORTAL_REASON_RULES[reason]
     template = FETCH_PORTAL_TODO_LINE if rule_id is None else MESSAGES[rule_id]
     return template.format(portal=_portal_desc(store))
 
