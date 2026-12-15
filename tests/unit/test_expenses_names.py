@@ -176,3 +176,14 @@ def test_clean_label_cuts_to_twenty_characters() -> None:
 def test_has_oversized_prefix(name: str, expected: bool) -> None:
     """R-G8: four or more digits before the underscore is never a payee number."""
     assert has_oversized_prefix(name) is expected
+
+
+def test_a_line_break_or_tab_in_a_name_is_a_space() -> None:
+    """R-G8, D10: "Grifo\\nSur" is two words, not one glued name."""
+    assert clean_short_name("Grifo\nSur") == "Grifo Sur"
+    assert clean_label("Guía\tde remisión") == "Guía de remisión"
+
+
+def test_invisible_and_bidi_marks_are_dropped_from_a_name() -> None:
+    """R-G8, D10: zero-width and right-to-left override marks never reach a folder name."""
+    assert clean_short_name("Grifo​Sur‮") == "GrifoSur"

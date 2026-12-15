@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -76,8 +77,9 @@ def has_oversized_prefix(name: str) -> bool:
 
 
 def _clean(text: str, limit: int) -> str:
-    """Remove control characters, collapse spaces and cut to ``limit`` characters."""
-    spaced = " ".join(_CONTROL.sub("", text).split())
+    """Make line breaks and tabs spaces, drop control and invisible characters, collapse spaces, cut to ``limit``."""
+    visible = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")  # zero-width and bidi marks
+    spaced = " ".join(_CONTROL.sub("", " ".join(visible.split())).split())
     return spaced[:limit].rstrip()
 
 

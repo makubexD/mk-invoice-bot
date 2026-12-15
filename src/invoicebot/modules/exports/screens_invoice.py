@@ -408,7 +408,7 @@ async def _typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
         return
     doc, total = None, None
     if state.get("field") == "doc":
-        doc = text.upper() if checks.DOC_NUMBER.fullmatch(text.upper()) else None
+        doc = checks.doc_number(text)
     else:
         total = invoice.typed_total(text)
     if doc is None and total is None:
@@ -434,7 +434,7 @@ async def _typed_doc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, tex
         await ctx.close_focus()  # that invoice was replaced since the question
         await card(ctx, seams, operation.id)
         return
-    if checks.DOC_NUMBER.fullmatch(doc := text.upper()) is None:
+    if (doc := checks.doc_number(text)) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-065"])
         return
     unconfirmed = not rights.allowed(ctx.areas, "accept")  # like a typed total (question 46)
