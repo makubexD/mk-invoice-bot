@@ -1,6 +1,6 @@
 # A receipt user writes plain text: chat mock-ups
 
-Draft for the owner, 2026-12-09. Nothing here is built. Every name is invented.
+Draft of 2026-12-09. The owner chose **C** on 2026-12-14; it is built (receipts spec E-D504). Every name is invented.
 
 It answers one question: what does the bot say when a person with `recibos` writes "hola" and no question is waiting?
 Today, with Recibos on, it says nothing. R-U3 hands the text to capture, which stores it and stays quiet, as it does

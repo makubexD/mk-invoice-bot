@@ -521,3 +521,35 @@ async def test_claim_in_another_currency_is_not_taken_as_soles(app: _App, tmp_pa
             await _run(app, handlers, invoice_id, DELIVER_STEP)
 
     assert await _claims(app) == []
+
+
+async def test_plain_text_nothing_takes_is_answered_once_a_day(app: _App) -> None:
+    """E-D504: the first such text of the day gets K-018, later ones nothing, the next day again."""
+    await app.send(text="hola")
+    await app.send(text="gracias")
+
+    assert [rule for rule, _ in await app.replies()] == ["K-018"]
+
+    async with app.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE outbox SET created_at = created_at - interval '1 day' WHERE \"to\" = %s", (PERSON_ID,)
+        )
+    await app.send(text="hola")
+
+    assert [rule for rule, _ in await app.replies()] == ["K-018", "K-018"]
+
+
+async def test_help_already_sent_today_is_not_repeated_for_plain_text(app: _App) -> None:
+    """E-D504: the answer to ``/ayuda`` is that day's help."""
+    await app.send(text="/ayuda")
+    await app.send(text="hola")
+
+    assert [rule for rule, _ in await app.replies()] == ["K-018"]
+
+
+@pytest.mark.parametrize("text", ["/estado", "motivo=viaje", "total=10"])
+async def test_text_capture_takes_gets_no_help_line(app: _App, text: str) -> None:
+    """E-D504: a command or a correction is not answered with K-018."""
+    await app.send(text=text)
+
+    assert "K-018" not in [rule for rule, _ in await app.replies()]

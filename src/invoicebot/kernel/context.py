@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from enum import Enum
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -84,9 +85,18 @@ def _cut(title: str, limit: int) -> str:
     return title if len(title) <= limit else f"{title[: limit - 1]}…"
 
 
-#: Hand a receipt user's message to capture in the caller's transaction; False when capture does
-#: not take it from them, so the kernel answers instead (R-U3).
-type ReceiptIntake = Callable[[AsyncConnection[Any], InboundMessage], Awaitable[bool]]
+class ReceiptTake(Enum):
+    """What capture did with a receipt user's message (R-U3)."""
+
+    #: Capture does not take this message from them, so the kernel answers it.
+    REFUSED = "refused"
+    TAKEN = "taken"
+    #: Capture stored a plain text and said nothing: the kernel may send its help (E-D504).
+    UNREAD = "unread"
+
+
+#: Hand a receipt user's message to capture in the caller's transaction.
+type ReceiptIntake = Callable[[AsyncConnection[Any], InboundMessage], Awaitable[ReceiptTake]]
 
 
 @dataclass(frozen=True)

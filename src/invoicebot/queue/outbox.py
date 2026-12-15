@@ -298,6 +298,28 @@ async def newest_of(
     return None if row is None else (str(row[0]), None if row[1] is None else int(row[1]))
 
 
+async def sent_today(
+    conn: AsyncConnection[Any], recipient: str, rule_ids: Collection[str], timezone: str
+) -> bool:
+    """Return whether a row of one of ``rule_ids`` was queued for ``recipient`` today in ``timezone``.
+
+    Today is by the database clock. Does not commit.
+    """
+    cur = await conn.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM outbox
+            WHERE "to" = %(recipient)s
+              AND payload_json->>'rule_id' = ANY(%(rule_ids)s)
+              AND (created_at AT TIME ZONE %(timezone)s)::date = (now() AT TIME ZONE %(timezone)s)::date
+        )
+        """,
+        {"recipient": recipient, "rule_ids": list(rule_ids), "timezone": timezone},
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
 async def newest_id(
     conn: AsyncConnection[Any],
     recipient: str,

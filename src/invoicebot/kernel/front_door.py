@@ -18,7 +18,7 @@ from invoicebot.config.models import DB_PERSON_ID_PATTERN, HeldNotices
 from invoicebot.kernel import file_question, store, texts_es
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
-from invoicebot.kernel.context import KernelContext, KernelServices, context_for, fit
+from invoicebot.kernel.context import KernelContext, KernelServices, ReceiptTake, context_for, fit
 from invoicebot.kernel.file_question import KERNEL_PRESSES
 from invoicebot.kernel.held import NOTICES_PRESS, release
 from invoicebot.kernel.menu import module_entries
@@ -43,6 +43,7 @@ from invoicebot.kernel.summary import answer_pending, is_pending_press
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.queue import outbox
 from invoicebot.store.invoices import touch_window
 from invoicebot.store.messages import store_inbound
 
@@ -298,18 +299,33 @@ class FrontDoor:
         if not is_db_person:
             return False
         async with conn.transaction():
-            if not await self._take_receipt(conn, msg):
+            taken = await self._take_receipt(conn, msg)
+            if taken is ReceiptTake.REFUSED:
                 await self._answer_db_person(conn, msg)
+            elif taken is ReceiptTake.UNREAD:
+                await self._help_once_a_day(conn, msg)
         return True
 
-    async def _take_receipt(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
+    async def _take_receipt(self, conn: AsyncConnection[Any], msg: InboundMessage) -> ReceiptTake:
         """Give capture the message of a database person who holds ``recibos`` (R-U3, R-U7)."""
         take = self.services.receipts
         if take is None:
-            return False
+            return ReceiptTake.REFUSED
         if RECEIPTS_AREA not in await store.granted_areas(conn, msg.profile_id, msg.received_at):
-            return False
+            return ReceiptTake.REFUSED
         return await take(conn, msg)
+
+    async def _help_once_a_day(self, conn: AsyncConnection[Any], msg: InboundMessage) -> None:
+        """Answer a plain text capture left unread as ``/ayuda``, once a day per person (E-D504).
+
+        The help already sent that day, to ``/ayuda`` or in the welcome, counts. Capture has
+        stored the message and holds the sender's lock, so two texts cannot both be answered.
+        """
+        granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
+        text_id, text = self._db_person_text(granted)
+        help_ids = (texts_es.RECEIPTS_HELP, _DB_PERSON_COMMANDS)
+        if not await outbox.sent_today(conn, msg.profile_id, help_ids, self.services.timezone):
+            await queue_message(conn, Addressee(msg.channel, msg.profile_id), fit(text), rule_id=text_id)
 
     async def _answer_db_person(self, conn: AsyncConnection[Any], msg: InboundMessage) -> None:
         """Reply to a database person's message no module claimed (R-K21)."""
