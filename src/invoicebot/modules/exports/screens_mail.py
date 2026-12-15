@@ -107,6 +107,13 @@ async def _said(seams: Seams, message_id: str) -> dict[str, unit.Value]:
     return mail_in.unit_facts(mail)
 
 
+def _confirmed(noted: records.Unit | None, read: Mapping[str, unit.Value]) -> bool:
+    """Whether the unit is confirmed and already holds what the mail says."""
+    if noted is None or noted.confirmed_at is None:
+        return False
+    return all(name in unit.EXTRAS or getattr(noted, name) == value for name, value in read.items())
+
+
 async def _ask_again(
     ctx: ModuleContext,
     operation: records.Operation,
@@ -136,6 +143,9 @@ async def _unit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
         return
     noted = await records.get_unit(ctx.conn, operation.id)
     if read and mail_in.unit_mark(noted) != shown:  # someone noted other data since the offer
+        if _confirmed(noted, read):  # a second tap
+            await card(ctx, seams, operation.id)
+            return
         await _ask_again(ctx, operation, noted, read, message_id)
         return
     if not await seals_taken(ctx, seams, operation, read):

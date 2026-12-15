@@ -118,6 +118,8 @@ async def test_unit_data_is_noted_only_on_correcto(rig: Rig) -> None:
     noted = await _unit(rig, operation)
     assert noted is not None
     assert (noted.container, noted.plate_tractor) == ("ABCU1234567", "ABC-123")
+    [again] = await rig.chat.press(offer.buttons[0].id)  # a second tap asks nothing
+    assert again.rule_id == "EM-011"
 
 
 async def test_a_mail_s_correcto_does_not_confirm_data_noted_since(rig: Rig) -> None:

@@ -90,6 +90,7 @@ module ships off. Every name, number and address here and in the tests is invent
 - Mails still on file after 30 days are kept in the database; they are only not shown.
 - A filing that lost its hold (E-D649) ends with no message.
 - An address ignored from an unverified mail looks like any other in the ignored list.
+- A filing cut off by a restart is listed again after ten minutes, even if its address was ignored meanwhile.
 - Any file named XML that starts with `<` is filed as XML.
 
 ## Not in E7

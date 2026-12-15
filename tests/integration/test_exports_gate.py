@@ -142,3 +142,16 @@ async def test_an_old_not_yet_says_the_container_is_confirmed(db_pool: Pool, tmp
 
     assert "ya fue confirmado el " in replies.texts_with("EM-004")[0]
     assert replies.texts_with("EM-005") == []
+
+
+async def test_an_old_not_yet_says_the_quotation_is_cancelled(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E5: "Aún no" after a cancellation answers EM-033, not that it waits."""
+    quote_id = await accepted_quote(db_pool, "COT-2027-001")
+    chat = await _chat(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET state = 'cancelled' WHERE id = %s", (quote_id,))
+
+    replies = await chat.press(f"emb_later_{quote_id}")
+
+    assert replies.texts_with("EM-033")
+    assert replies.texts_with("EM-005") == []
