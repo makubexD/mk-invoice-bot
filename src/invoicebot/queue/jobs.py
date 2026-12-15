@@ -21,7 +21,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.logging import error_where
 from invoicebot.queue.retry import backoff_minutes
-from invoicebot.states import SETTLED
+from invoicebot.states import FILED_OR_VOIDED
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +50,8 @@ class Job:
 async def _fail_invoice(conn: AsyncConnection[Any], invoice_id: int, reason: str) -> None:
     """Move an invoice to FAILED with rule BR-S03 because its job is dead.
 
-    A DONE or CANCELLED invoice keeps its state: a job that runs after filing, such
-    as a folder rename, does not undo the filing (BR-S03, D190).
+    A BATCHED, DONE or CANCELLED invoice keeps its state: a job that runs after filing,
+    such as a resend or a folder rename, does not undo the filing (BR-S03, D190).
     """
     await conn.execute(
         """
@@ -63,7 +63,7 @@ async def _fail_invoice(conn: AsyncConnection[Any], invoice_id: int, reason: str
         WHERE id = %(invoice_id)s
           AND NOT (state = ANY(%(settled)s))
         """,
-        {"invoice_id": invoice_id, "reason": reason, "settled": sorted(SETTLED)},
+        {"invoice_id": invoice_id, "reason": reason, "settled": sorted(FILED_OR_VOIDED)},
     )
 
 

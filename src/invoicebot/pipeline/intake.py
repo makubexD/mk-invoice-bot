@@ -128,6 +128,8 @@ class IntakeRoles:
     ``field_ask`` is D215's field-picker setup, None for a caller without config, as ``NO_ROLES``.
     ``reset`` runs ``/reiniciar`` (D229), None where the bot has no reset wired (the console CLI).
     ``key_downloads`` is False when no document can be downloaded by its key (BR-K07, E-D660).
+    ``fetch_progress_after_s`` is when [Sí] queues BR-F17's note, None for a caller without
+    config (D206).
     """
 
     reprocess_min_interval_s: int
@@ -139,6 +141,7 @@ class IntakeRoles:
     field_ask: FieldAskSetup | None = None
     reset: Resetter | None = None
     key_downloads: bool = True
+    fetch_progress_after_s: int | None = None
 
 
 #: No admins, no payment flow, no laptop flows and no /reprocesar wait: what a caller without config passes.
@@ -236,7 +239,9 @@ async def _handle_press(
     if button_id.startswith(OFFER_BUTTON_PREFIX) and roles.teach is not None:
         await handle_offer_press(conn, msg, roles.teach)
         return None
-    return await handle_press(conn, msg, roles.laptop_flows, roles.field_ask, answer_field)
+    return await handle_press(
+        conn, msg, roles.laptop_flows, roles.field_ask, answer_field, roles.fetch_progress_after_s
+    )
 
 
 async def _handle_own_flow_press(

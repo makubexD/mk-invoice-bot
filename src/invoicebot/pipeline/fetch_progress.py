@@ -1,6 +1,6 @@
 """Job handler that tells the sender the files are still being looked for (D206, BR-F17).
 
-Validate schedules this step a little after the invoice is validated. If the fetch step has
+Validate, and [Sí] on BR-V02/V06, schedule this step a little after the fetch is queued. If the fetch step has
 not posted the summary by then, the sender gets one short progress note; a ``noted`` mark in
 the saved summary inputs keeps it to one note even if the job runs twice.
 """

@@ -581,15 +581,16 @@ async def test_a_failing_on_dead_logs_no_error_text(
     assert "+51999888777" not in caplog.text
 
 
-async def test_a_dead_job_leaves_a_done_invoice_done(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+@pytest.mark.parametrize("state", ["DONE", "BATCHED"])
+async def test_a_dead_job_leaves_a_filed_invoice_as_it_was(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str
 ) -> None:
-    """BR-S03, D190: the last failure of a job on a DONE invoice parks the job and keeps the invoice DONE."""
+    """BR-S03, D190: the last failure of a job on a filed invoice parks the job and keeps its state."""
     deaths = _Deaths()
     async with db_pool.connection() as conn:
         await _clear_jobs(conn)
         invoice_id = await _insert_invoice(conn)
-        await conn.execute("UPDATE invoices SET state = 'DONE' WHERE id = %s", (invoice_id,))
+        await conn.execute("UPDATE invoices SET state = %s WHERE id = %s", (state, invoice_id))
         job_id = await _enqueue(conn, invoice_id, "folder_status")
         await conn.execute("UPDATE jobs SET attempts = %s WHERE id = %s", (MAX_ATTEMPTS - 1, job_id))
 
@@ -600,7 +601,7 @@ async def test_a_dead_job_leaves_a_done_invoice_done(
         cur = await conn.execute("SELECT state, rule_id FROM invoices WHERE id = %s", (invoice_id,))
         invoice = await cur.fetchone()
 
-    assert invoice == ("DONE", None)
+    assert invoice == (state, None)
     assert deaths.calls == [(invoice_id, "folder_status", "boom")]
 
 

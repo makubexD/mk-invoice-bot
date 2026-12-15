@@ -106,5 +106,6 @@ def intake_settings(cfg: Config) -> IntakeSettings:
             teach=teach_setup(cfg),
             reprocess_min_interval_s=cfg.limits.reprocess_min_interval_s,
             field_ask=field_ask_setup(cfg),
+            fetch_progress_after_s=cfg.limits.fetch_progress_after_s,
         ),
     )
