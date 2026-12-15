@@ -895,3 +895,16 @@ person takes over the profile. Mock-up: [mockups-whatsapp-rebind.md](mockups-wha
 
 - **Blocks:** a build brief (hold, notice, approve and reject buttons, tests); the new copy goes through `docs/copy-questions.md`.
 - **Source:** `docs/security-notes.md` Note row on `_identify` and `bind`; the row stays until this is built.
+
+### 62. Guide plates: "123456" passes entry but fails the guide check
+
+`unit.py` `_PLATE` accepts three letters or digits, an optional dash and three digits, so "123456" is stored as a plate.
+The guide check (`checks.py` `_PLATE`) wants a letter among the first three characters, so a guide for that plate is
+refused at the tap. Nothing is changed.
+
+| Options                                                                                           | Recommended and why                                        |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| A. Entry requires a letter in the first three characters / B. The guide check accepts all-digit plates / C. Keep | A: the person hears it at entry, not at the guide |
+
+- **Blocks:** a small brief in either place; no copy change besides the entry's existing error text.
+- **Source:** brief 1215-1316 (spec re-check mvp3, R-E43).
