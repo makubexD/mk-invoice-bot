@@ -273,10 +273,30 @@ def test_two_messages_keep_payload_order(index: ProfileIndex) -> None:
 
 def test_unsupported_message_type_is_empty_but_kept(index: ProfileIndex) -> None:
     """R-1.9: an unsupported message type stays a message with no attachment and empty text."""
-    message = _only(_parse(_payload(_message(message_type="audio", audio={"id": "AUDIO1"})), index))
+    message = _only(_parse(_payload(_message(message_type="location", location={})), index))
 
     assert message.attachments == []
     assert message.text == ""
+    assert not message.refused_file
+
+
+@pytest.mark.parametrize("message_type", ["audio", "video", "sticker"])
+def test_audio_video_and_stickers_are_refused(index: ProfileIndex, message_type: str) -> None:
+    """BR-E07: audio, video and stickers are marked refused."""
+    payload = _payload(_message(message_type=message_type, **{message_type: {"id": "MEDIA1"}}))
+    message = _only(_parse(payload, index))
+
+    assert message.attachments == []
+    assert message.refused_file
+
+
+@pytest.mark.parametrize("message_type", ["reaction", "system"])
+def test_service_events_from_a_known_sender_are_dropped(index: ProfileIndex, message_type: str) -> None:
+    """BR-E07: a reaction or system event makes no message, so nothing answers it."""
+    parsed = _parse(_payload(_message(message_type=message_type)), index)
+
+    assert parsed.messages == []
+    assert parsed.unreadable == []
 
 
 def test_document_with_unsupported_mime_has_no_attachment(index: ProfileIndex) -> None:
