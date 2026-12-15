@@ -2,8 +2,10 @@
 
 import asyncio
 import time
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 import httpx
 import mk_sunat
@@ -341,8 +343,31 @@ async def test_lookup_has_its_own_deadline(monkeypatch: pytest.MonkeyPatch) -> N
     assert time.monotonic() - started < 0.5
 
 
-async def test_the_library_gives_no_exchange_rate_yet() -> None:
-    """R-Q15: the real adapter says the rate cannot be read, without a request."""
+def _peru_today() -> date:
+    return datetime.now(ZoneInfo("America/Lima")).date()
+
+
+def _rate_file(body: str) -> httpx.MockTransport:
+    return httpx.MockTransport(lambda _request: httpx.Response(200, content=body.encode()))
+
+
+async def test_todays_exchange_rate_is_the_selling_one() -> None:
+    """R-Q15: the rate is the "venta" SUNAT lists for today."""
+    today = _peru_today()
+    async with httpx.AsyncClient(transport=_rate_file(f"{today:%d/%m/%Y}|3.466|3.471|")) as client:
+        assert await _port(client).exchange_rate(today) == Decimal("3.471")
+
+
+@pytest.mark.parametrize("body", ["01/01/2000|3.466|3.471|", "<html>Request Rejected</html>"])
+async def test_a_file_without_todays_rate_is_unavailable(body: str) -> None:
+    """R-Q15: another date or another page gives no rate."""
+    async with httpx.AsyncClient(transport=_rate_file(body)) as client:
+        with pytest.raises(SunatUnavailable):
+            await _port(client).exchange_rate(_peru_today())
+
+
+async def test_a_past_day_is_unavailable_without_a_request() -> None:
+    """R-Q15: SUNAT's file holds today only, so no other day is asked for."""
     async with httpx.AsyncClient(transport=httpx.MockTransport(_fail_if_called)) as client:
         with pytest.raises(SunatUnavailable):
-            await _port(client).exchange_rate(date(2027, 1, 4))
+            await _port(client).exchange_rate(_peru_today() - timedelta(days=1))

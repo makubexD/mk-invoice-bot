@@ -9,9 +9,10 @@ import asyncio
 import dataclasses
 import logging
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal, TypedDict
+from zoneinfo import ZoneInfo
 
 import httpx
 import mk_sunat
@@ -39,6 +40,9 @@ from invoicebot.sunat.port import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: SUNAT publishes its rate under Peru's date.
+_SUNAT_ZONE = ZoneInfo("America/Lima")
 
 
 class _Billing(TypedDict):
@@ -247,7 +251,20 @@ class MkSunatPort:
             fetched_at=found.fetched_at,
         )
 
-    async def exchange_rate(self, day: date) -> Decimal:  # noqa: ARG002  # port signature
-        """Refuse: the library cannot read a rate yet (R-Q15)."""
-        # shortcut: mk-sunat-api has no exchange rate; release it and bump the pin before E5b goes live.
-        raise SunatUnavailable(None)
+    async def exchange_rate(self, day: date) -> Decimal:
+        """Return SUNAT's USD selling rate for ``day``, which can only be today's (R-Q15).
+
+        Raises:
+            SunatUnavailable: ``day`` isn't today in Peru, or SUNAT's file can't be read
+                or doesn't list today yet.
+        """
+        # shortcut: SUNAT's free file holds today's rate only; a past day needs another source (R-Q26).
+        # Asking for one would only fetch the file to be told no.
+        if day != datetime.now(_SUNAT_ZONE).date():
+            raise SunatUnavailable(None)
+        try:
+            found = await mk_sunat.exchange_rate(self._lookup_cfg, day, client=self._client)
+        except mk_sunat.SunatError as err:
+            logger.warning("sunat: no exchange rate: %s", type(err).__name__)
+            raise SunatUnavailable(None) from None
+        return found.venta
