@@ -83,13 +83,6 @@ jobs:
       - name: Sync dependencies
         run: uv sync --frozen
 
-      # Here and not in `ci`: they run on every push and PR (R-9.17), a docs-only one too.
-      - name: Audit dependencies
-        run: uv run pip-audit
-
-      - name: Bandit
-        run: uv run bandit -r src -q
-
       - name: Check fixtures
         run: uv run python scripts/check_fixtures.py
 
@@ -112,6 +105,13 @@ jobs:
             echo "::error::workflows must not use the forbidden trigger or runner"
             exit 1
           fi
+
+      # Here and not in `ci`: they run on every push and PR (R-9.17), a docs-only one too.
+      - name: Audit dependencies
+        run: uv run pip-audit
+
+      - name: Bandit
+        run: uv run bandit -r src -q
 
   ci:
     name: Lint, type-check and test
