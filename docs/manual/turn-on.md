@@ -163,7 +163,7 @@ mail:
 
 Only the owner changes "Módulos" and "Datos" (modules on or off, which mailbox is read and which account sends, the
 folders and sheets); others with "Admin" can look. Still give "Admin" only to trusted people: in "Ajustes" they can
-change, over what "Datos" holds, the Facturas folder, the bank statements folder, the Gastos book and its first row, the
+change, over what "Datos" holds, the "Carpeta de facturas", the bank statements folder, the Gastos book and its first row, the
 accountants' copy and an account's name, book code or on/off.
 
 ## 1. Real SUNAT lookups (a setting, not a module)
@@ -341,7 +341,7 @@ sign-in, the real proforma sheet and Gmail itself.
 1. Have the proforma sheet ready, shared with the Gastos Google account, and know the name of its tab.
 2. Choose the mailbox the quotations go from, and the Drive folder for quotations.
 3. Make sure each customer has an e-mail in Catálogo, and keep one throwaway address of yours for the test.
-4. Answer the three questions under "Decide before turning on". (A customer's reply is trusted only from a sender the mailbox verified, with an address on the customer card: E-D693, decided by default; say so if you want it changed.)
+4. A customer's reply is trusted only from a sender the mailbox verified, with an address on the customer card: E-D693, decided by default; say so if you want it changed.
 5. Ask whoever looks after the server to pin the mailbox. Then in `/admin`: "Módulos" → "Ventas" → "Datos" (four
    items); then the server person signs the mailbox in; then "Encender", "Confirmar".
 6. Give "Ventas" to each person who sells, from "Permisos".
@@ -384,13 +384,13 @@ a branch added before it is saved without one and has to be edited. A place with
 picked, and no guide can start there.
 
 **You provide:** the letterhead lines, the seller block, and a logo, header and signature image (PNG or JPEG, up to 3
-MB; send transparent ones as files). Until you send them the packing list shows a neutral placeholder logo, header and stamp; to swap in the real ones, "Ajustes" → "Embarques" → the image → "Cambiar" and send the file.
+MB; send transparent ones as files). Until you send them the packing list shows a neutral placeholder logo, header and stamp; to swap in the real ones, "Ajustes" → "Diseño del packing" → the image → "Cambiar" and send the file.
 
 **[/admin]** "Módulos" → "Embarques" → "Datos": the Google account and the operations folder already show "puesto" from
 Ventas; nothing new to paste. Then "Encender" → "Confirmar". No new sign-in: what Ventas signed in covers it.
 
 **[/admin]** "Mensajes": EM-301 (letterhead) and EM-304 (seller; without it no packing PDF). "Ajustes" → "Embarques"
-(loading time, weight, Incoterm, port, notice hours, who sees amounts, the images, "Forma de pago", "Correos de agencia"). "Permisos" → "Ver permisos" → the
+(loading time, weight, Incoterm, port, notice hours, who sees amounts, "Forma de pago", "Correos de agencia"; the images are under "Diseño del packing"). "Permisos" → "Ver permisos" → the
 person → "Dar Embarques" or "Dar Contenedor".
 
 **First check:** accept a test quotation; within 5 minutes the admin is asked to confirm the container (on their usual
@@ -446,7 +446,7 @@ fake, and `production` stays off until the real one is built and its live check 
 **Brand pictures (logo, header, signature), all at once (R-E50).** One by one still works: "Ajustes" → "Diseño del
 packing" → the picture → "Cambiar". To load the three together:
 
-1. Put the files in the `brand` folder inside the bot's data directory (the folder next to `config.yaml`; create
+1. Put the files in the `brand` folder inside the bot's data directory (`/data` in the container, the `appdata` volume; create
    it if it is not there). The names are exact: `logo.png`, `header.png`, `signature.png`. Each may hold a PNG or a
    JPEG, up to 3 MB and 4000 pixels a side. Never commit them.
 2. "Ajustes" → "Diseño del packing" → "Imágenes de marca" → "Cargar ahora".

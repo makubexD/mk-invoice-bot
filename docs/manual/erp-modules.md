@@ -282,8 +282,8 @@ All must hold before the first load (E3b) or any real information:
 
 1. The catalog's cleanup tools (E3a part 3) and part 4 are merged, and the SUNAT adapter is in place; without it no
    supplier is saved.
-2. A separate test bot, database and `erp.yaml`; the live bot is not touched. Real data is handled inline only and
-   never sent to the `mk-exec` worker. That database is deleted, or protected like the live one.
+2. Done on the live bot (decided 2026-12-15, [turn-on](turn-on.md)). Real data is handled inline only and never sent
+   to the `mk-exec` worker.
 3. The clerk's profile has no `admin: true`; the owner gives "Catálogo" from **Permisos**.
 4. On the clerk's own phone, by hand: `/catalogo` opens the home ending in **Salir** and `/admin` stays closed; a
    supplier card offers no bank account; merge, separate, make a name a product, hide and show a product and a
