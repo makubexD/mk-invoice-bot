@@ -38,10 +38,11 @@ async def compose(task: TaskContext, quote_id: int, letter: Letter) -> MailDraft
             raise LookupError(f"no quotation {quote_id}")
         version = await records.current_version(conn, quote)
         state = await records.mail_state(conn, quote_id)
+        contact = await records.contact_who_wrote(conn, quote_id)
     texts = task.texts
     name = letter.customer.short_name
     body = texts["VE-202" if version.version == 1 else "VE-203"].format(
-        contact=name,
+        contact=contact or name,
         number=quote.number,
         version=version.version,
         terms=version.terms,

@@ -48,6 +48,8 @@ API = "https://gmail.googleapis.com/gmail/v1/users/me"
 SEND_HEADER = "X-Invoicebot-Send"
 #: Who writes the delivery report of a mail Gmail could not deliver (E-D352).
 _MAIL_SYSTEM = "mailer-daemon@googlemail.com"
+#: The delivery report codes (RFC 3463) that say the address itself does not exist.
+_NO_SUCH_ADDRESS = frozenset({"5.1.1", "5.1.2", "5.1.3", "5.1.10"})
 #: Gmail's name in the verdict it writes on top of a received message, and the domain its own
 #: reports pass DMARC for (E-D357).
 _AUTHSERV = "mx.google.com"
@@ -279,6 +281,11 @@ def _failures(message: Message) -> list[Message]:
     return found
 
 
+def _no_such_address(block: Message) -> bool:
+    """Whether a failed recipient's ``Status`` says there is no such address."""
+    return _line(block.get("Status")).partition(" ")[0] in _NO_SUCH_ADDRESS
+
+
 def _recipient(block: Message) -> str:
     """The address of a ``Final-Recipient: rfc822; a@b`` line, lower-cased."""
     return _line(block.get("Final-Recipient")).rpartition(";")[2].strip().lower()
@@ -397,6 +404,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         report=report,
         bounced_id=bounced,
         failed_to=failed_to,
+        address_unknown=bool(failures) and all(map(_no_such_address, failures)),
         body=_body(message),
         html_text=_html_text(message),
         recipients=_addressed_to(message),

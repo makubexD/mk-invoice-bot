@@ -418,6 +418,8 @@ class MailSend:
     sent_by: str
     #: On a bounce, the addresses delivery failed for: a copy can fail while the mail arrives.
     failed_to: tuple[str, ...] = ()
+    #: On a bounce, the report says every failed address does not exist.
+    address_unknown: bool = False
 
 
 class MailHandler(Protocol):

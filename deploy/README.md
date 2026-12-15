@@ -246,7 +246,8 @@ when it is down and re-points the Telegram webhook when its URL is not the
 tunnel's. When Telegram holds updates for 60 seconds it restarts the tunnel,
 then switches to the other one, re-pointing the webhook each time; if both
 fail it sends a desktop notification. Re-pointing keeps Telegram's pending
-updates.
+updates. It also notifies when the run dies on a failed command, except when
+the app container is missing, as during a deploy.
 
 Then, when the config has a WhatsApp channel, it compares the Meta app's callback
 with the current tunnel's `/webhook/whatsapp` and re-points it when they differ

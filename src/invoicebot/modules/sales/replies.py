@@ -21,15 +21,13 @@ from invoicebot.kernel import notices
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drive, records, reply_files
+from invoicebot.modules.sales import drafts, drive, records, reply_files
 from invoicebot.modules.sales.audit import By, audit_change
 from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen
 from invoicebot.modules.sales.screens_card import owing, visible_quote
 
 _SNIPPET_MAX: Final = 300
 _THREAD_URL: Final = "https://mail.google.com/mail/?authuser={account}#all/{thread}"
-#: The title of each answer, for VE-048.
-_ANSWERS: Final = {"accepted_paid": "VE-144", "accepted": "VE-145", "other": "VE-146"}
 
 _INSERT_SQL = """
     INSERT INTO sales_events (quote_id, kind, message_id, snippet, attachments, verified)
@@ -45,7 +43,9 @@ _ACCEPT_SQL = """
     UPDATE sales_quotes SET state = 'accepted', accepted_at = %s
     WHERE id = %s AND state = 'sent'
 """
-_RECEIPT_SQL = "SELECT max(receipt_id) FROM sales_shares WHERE quote_id = %s"
+_SHARE_SQL = (
+    "SELECT receipt_id, amount FROM sales_shares WHERE quote_id = %s ORDER BY receipt_id DESC LIMIT 1"
+)
 _EVIDENCE_SQL = "SELECT file_id FROM sales_shares WHERE quote_id = %s AND receipt_id = %s"
 _THREAD_SQL = "SELECT thread_id FROM sales_quotes WHERE id = %s"
 
@@ -218,9 +218,13 @@ async def already(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> Non
     """VE-048: who answered first, when and what, with the way to the evidence and to correct it."""
     names = await records.people_names(ctx.conn)
     buttons: tuple[Button, ...] = ()
+    # VE-516 needs an amount: a paid answer whose payment was moved away keeps the button's words.
+    named = {"accepted_paid": "VE-144", "accepted": "VE-517"}
+    what = ctx.texts[named.get(reply.answer or "", "VE-518")]
     if reply.answer == "accepted_paid":
-        row = await (await ctx.conn.execute(_RECEIPT_SQL, (quote.id,))).fetchone()
-        if row is not None and row[0] is not None:
+        row = await (await ctx.conn.execute(_SHARE_SQL, (quote.id,))).fetchone()
+        if row is not None:
+            what = ctx.texts["VE-516"].format(amount=drafts.money(quote.currency, row[1]))
             buttons = (
                 button("rproof", ctx.texts["VE-151"], f"{quote.id}_{row[0]}"),
                 button("fix", ctx.texts["VE-152"], f"{row[0]}_{quote.id}"),
@@ -232,7 +236,7 @@ async def already(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> Non
         buttons=buttons,
         who=names.get(reply.answered_by or "", reply.answered_by or ""),
         time=f"{at.astimezone(ZoneInfo(ctx.timezone)):%H:%M}",
-        what=ctx.texts[_ANSWERS.get(reply.answer or "", "VE-146")],
+        what=what,
     )
 
 

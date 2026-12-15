@@ -167,21 +167,10 @@ profile, and the laptop agent's checks. Stale statements were corrected in the d
 Covered: worker, jobs, outbox, sweeps, self-check, daily tasks, supervisor, `/health`, config reload, webhook watch and
 every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and reset had only a log-call grep.
 
-| Where         | Gap                                                                          |
-| ------------- | ---------------------------------------------------------------------------- |
-| Microsoft     | No daily token check, unlike Google's.                                       |
-| After commit  | A lost after-commit job alerts nobody.                                       |
-| Modules       | A module that failed to start is shown in /admin but not sent to the admins. |
-| Webhook watch | Its script sends no notice from its `EXIT` trap when it dies.                |
-| Laptop sweep  | A receipt that fails on every sweep is a log line only.                      |
-
-## Copy review (2026-12-14): spec and code disagree
-
-| Id                     | Gap                                                                                                                                          |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| VE-202, VE-203, VE-205 | The greeting always uses the customer's short name; the spec says the contact who wrote, else the short name.                                |
-| VE-083, VE-048         | The sentences are filled with button titles; VE-514 to VE-518, which the spec gives for them, are not used.                                  |
-| VE-513, CP-520         | A bounced mail always gives "el servidor … lo rechazó" (VE-512 and CP-519 go unused) as the reason, also for an address that does not exist. |
+| Where        | Gap                                                                          |
+| ------------ | ---------------------------------------------------------------------------- |
+| Microsoft    | No daily token check, unlike Google's.                                       |
+| After commit | A lost after-commit job alerts nobody: no rule words it (owner question 19). |
 
 ## specs/02-requirements (checked 2026-12-14)
 
