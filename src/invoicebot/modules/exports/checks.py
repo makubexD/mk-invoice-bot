@@ -14,6 +14,8 @@ Mark = Literal["✓", "✗", "?"]
 #: A document's number as a person may type it.
 DOC_NUMBER = re.compile(r"[A-Z0-9][A-Z0-9 -]{2,19}")
 
+#: The hyphens a keyboard or a copied document may give where a plain one is meant.
+_DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-"))
 _SERIE_NUMBER = re.compile(r"([A-Z0-9]{4})(?: ?- ?| )([0-9]{1,8})")
 
 
@@ -22,7 +24,7 @@ def doc_number(text: str) -> str | None:
 
     One spelling, so the same document typed and read is one document (R-E24, R-E25).
     """
-    spaced = " ".join(text.upper().split())
+    spaced = " ".join(unicodedata.normalize("NFKC", text).translate(_DASHES).upper().split())
     if DOC_NUMBER.fullmatch(spaced) is None:
         return None
     found = _SERIE_NUMBER.fullmatch(spaced)

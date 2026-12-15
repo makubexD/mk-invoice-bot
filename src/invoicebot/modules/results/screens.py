@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from decimal import Decimal
 from typing import Any
 
@@ -128,7 +129,8 @@ async def _typed_rate(ctx: ModuleContext, _seams: None, _msg: InboundMessage, te
     [container] = await gather.containers(ctx.conn, [sold])
     outcome = amounts.container_result(container)
     if isinstance(outcome, amounts.RateNeeded):
-        rate = typed_lines.number(text)
+        # NFKC: a full-width rate (digits and dot) is the rate it looks like.
+        rate = typed_lines.number(unicodedata.normalize("NFKC", text).strip())
         if rate is None or not 0 < rate < _RATE_LIMIT:
             await ctx.reply("RS-012", currency=outcome.currency)
             return

@@ -7,6 +7,7 @@ SOL ends "Emitir" for its kind on that operation.
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -14,6 +15,11 @@ from invoicebot.modules.exports.issues import GIVING_UP_WATCH, UNRESOLVED, Envir
 
 #: The only payment terms an invoice is issued for (E-D607).
 PAYMENT_TERMS = "Contado"
+
+
+def is_cash(payment_terms: str) -> bool:
+    """Whether the payment terms setting is "Contado", however its capitals or spaces were typed."""
+    return unicodedata.normalize("NFKC", payment_terms).strip().casefold() == PAYMENT_TERMS.casefold()
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,7 +99,7 @@ def invoice_offered(
     """An invoice, when no invoice is filed or each is the bot's and reversed by its accepted credit note."""
     return (
         _open("invoice", facts, attempts)
-        and payment_terms == PAYMENT_TERMS
+        and is_cash(payment_terms)
         and all(doc.by_bot and doc.reversed for doc in filed if doc.kind == "invoice")
     )
 

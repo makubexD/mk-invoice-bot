@@ -116,7 +116,10 @@ def in_soles(amount: Decimal, currency: str, rate: Decimal | None) -> Decimal:
 
 
 def _percent(part: Decimal, whole: Decimal, step: Decimal) -> Decimal | None:
-    return None if whole == 0 else (part * 100 / whole).quantize(step, rounding=ROUND_HALF_UP)
+    if whole == 0:
+        return None
+    # Adding zero turns a "-0.0" (a result a few cents under zero) into "0.0".
+    return (part * 100 / whole).quantize(step, rounding=ROUND_HALF_UP) + 0
 
 
 def _foreign(container: Container) -> set[str]:

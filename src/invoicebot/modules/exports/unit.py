@@ -126,12 +126,32 @@ def _kg(text: str) -> Decimal | None:
     return weight if TARE_MIN_KG <= weight < 100_000 else None
 
 
+#: The hyphens a document or a keyboard may give where a plain one is meant.
+_DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-"))
+#: What a typed seal may start with: "Precintos: 123456", "Seal 123456", "Nuevo precinto: 123456".
+_SEAL_LABEL = re.compile(r"^(?:(?:precintos?|seals?|sellos?)(?:[\s:.#]+|$))+", re.IGNORECASE)
+#: The words that only introduce typed seals.
+_SEAL_LABELS = frozenset(
+    {"n", "no", "nro", "nr", "precinto", "precintos", "seal", "seals", "sello", "sellos"}
+)
+
+
+def _seal_body(text: str) -> str:
+    """A typed seal without what introduces it: a label, a colon's lead-in or a "N°"; compatibility forms
+    (full-width, superscript, "№") become plain."""
+    plain = unicodedata.normalize("NFKC", text.replace("\u00b0", " ").replace("\u00ba", " ")).translate(
+        _DASHES
+    )
+    tail = plain.rpartition(":")[2]
+    body = " ".join((tail if tail.strip() else plain).split())
+    return _NUMBER_MARK.sub("", _SEAL_LABEL.sub("", _NUMBER_MARK.sub("", body)))
+
+
 def _seal(text: str) -> str | None:
-    """A seal as ASCII capitals, without a leading "N°": compatibility forms (full-width, superscript) become
-    plain; other non-ASCII text is refused, never kept."""
-    marked = _NUMBER_MARK.sub("", " ".join(text.replace("°", " ").replace("º", " ").split()))
-    plain = unicodedata.normalize("NFKC", marked)
-    return _plain(plain.upper()) if plain.isascii() else None
+    """A seal as ASCII capitals, without a leading label or "N°": compatibility forms (full-width,
+    superscript) become plain; other non-ASCII text is refused, never kept."""
+    plain = _seal_body(text)
+    return _plain(plain.upper()) if plain and plain.isascii() and not has_link(text) else None
 
 
 def _plain(text: str) -> str | None:
@@ -165,7 +185,7 @@ _CODES = frozenset(
 def read(name: str, value: str) -> Value:
     """``value`` as the fact ``name`` is kept, or None when it fails that fact's check or is only dashes."""
     if name in _CODES:
-        value = unicodedata.normalize("NFKC", value)
+        value = unicodedata.normalize("NFKC", value).translate(_DASHES)
     if not value.strip(_BLANK_MARKS):
         return None
     return _READERS.get(name, _plain)(value)
@@ -196,9 +216,21 @@ def parse(text: str) -> dict[str, Value]:
 _SEAL_JOINERS = frozenset({"y", "and"})
 
 
+def _label_word(token: str) -> bool:
+    """Whether ``token`` only introduces seals ("Precintos:", "N°") or is only dashes."""
+    bare = unicodedata.normalize("NFKC", token).translate(_DASHES).strip(":.#\u00b0\u00ba").casefold()
+    return not bare.strip("-") or bare in _SEAL_LABELS
+
+
 def read_seals(text: str) -> dict[str, Value]:
-    """Typed seals: customs, line and perhaps a third, apart by spaces, "/", "," or "y"/"and"; else empty."""
-    parts = [part for part in re.split(r"[,/;\s]+", text) if part and part.lower() not in _SEAL_JOINERS]
+    """Typed seals: customs, line and perhaps a third, apart by spaces, "/", "-", "," or "y"/"and".
+
+    A label before them ("Precintos: 123456 / 654321", "Seal No. 123456 654321") is not a seal.
+    """
+    tokens = [part for part in re.split(r"[,/;\s]+", text) if part and part.lower() not in _SEAL_JOINERS]
+    parts = [token for token in tokens if token.strip("-\u2010\u2011\u2012\u2013\u2014\u2212")]
+    while parts and _label_word(parts[0]):
+        parts.pop(0)
     names = ("seal_customs", "seal_line", "seal_extra")
     if not 2 <= len(parts) <= len(names):
         return {}
