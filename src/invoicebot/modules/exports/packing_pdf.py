@@ -181,7 +181,7 @@ class _Page:
 
     def wrap(self, text: str, role: str, size: float, room: float) -> list[str]:
         """``text`` split into the lines of ``room`` layout points, in this design's font and size."""
-        return simpleSplit(text, self.font(role), self.size(size), room * self.spread)
+        return [str(line) for line in simpleSplit(text, self.font(role), self.size(size), room * self.spread)]
 
     def size(self, size: float) -> float:
         """``size`` in this design."""
