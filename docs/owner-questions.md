@@ -44,7 +44,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 34    | Ventas          | Only some addresses bounce                         | Keep it                      |
 | 35    | Embarques       | Typed invoice total waiting for the admin          | Decided: A, built            |
 | 36    | Ventas          | "Corregir correo" keeps the old address            | Remove the bounced one       |
-| 37    | Captura         | What BR-F07 says after a captcha timeout           | Say so, offer the link       |
+| 37    | Captura         | What BR-F07 says after a captcha timeout           | Decided: A, built            |
 | 39    | Embarques       | A forged customer mail adds a payment file         | Warn, and ask first          |
 | 40    | Embarques       | An unverified forwarder in a linked thread         | Read, but cap the offers     |
 | 41    | Compras         | A buyer refused the expense still sees Pagar       | Hide the button              |
@@ -525,6 +525,8 @@ Bot:  ❗ No pude obtener el XML/PDF de
 - **A.** The new bullet and the portal link, in BR-F07 and BR-F13. **B.** The new bullet, no link. **C.** Keep it.
 - **Recommended:** A: it says what happened, and you can finish on the portal yourself.
 - **Source:** [spec-gaps.md](spec-gaps.md), BR-F07; D208, D209.
+
+**Decided 2026-12-15: A.** Built (BR-F29): the new bullet, the portal link and the copy-these-data line, in BR-F07 and BR-F13.
 
 ### 39. Embarques: a forged customer mail adds a payment file
 

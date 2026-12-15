@@ -199,6 +199,7 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-F28": "🔄 Vuelvo a usar Perunio. Lo pruebo con #{id}.",
     "BR-F28_none": "🔄 Vuelvo a usar Perunio; la próxima búsqueda lo prueba.",
+    "BR-F29": "• Portal {portal}: pedía un captcha y no recibí la respuesta a tiempo",
     "BR-F07": (
         "❗ No pude obtener el XML/PDF de {serie}-{numero}. Intenté:\n"
         "{fetcher_lines}\n"
