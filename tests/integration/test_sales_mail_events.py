@@ -172,14 +172,14 @@ async def test_a_bounce_goes_back_to_draft_and_is_told_once(watched: tuple[Desk,
     assert await desk.state() == ("draft", True, None, False)
     ((bounced, draft_id),) = await desk.sql("SELECT bounced_at IS NOT NULL, draft_id FROM sales_versions")
     assert (bounced, draft_id) == (True, None)
-    assert await _events(desk) == [("bounce", None)]
+    assert await _events(desk) == [("bounce", None), ("bounced_to", None)]
     assert await _told(desk, watch) == []
 
 
 async def test_bounce_then_correct_then_send_leaves_one_more_mail(
     watched: tuple[Desk, MailWatch],
 ) -> None:
-    """R-Q46: the address is added, and the next send reaches it."""
+    """R-Q46: the only address, which bounced, is replaced, and the next send reaches the new one."""
     desk, watch = watched
     await desk.press()
     await _bounce(desk)
@@ -194,6 +194,7 @@ async def test_bounce_then_correct_then_send_leaves_one_more_mail(
     assert [r.rule_id for r in replies] == ["VE-038"]
     assert len(desk.mail.sent) == 2
     assert "nuevo@example.com" in desk.mail.sent[1].to
+    assert "compras@example.com" not in desk.mail.sent[1].to
     assert (await desk.state())[:3] == ("sent", True, OWNER)
 
 
@@ -226,6 +227,25 @@ async def test_a_second_report_of_one_send_changes_nothing(watched: tuple[Desk, 
     assert (await desk.state())[0] == "sent"
 
 
+async def test_a_corrected_address_does_not_replace_one_that_did_not_bounce(
+    watched: tuple[Desk, MailWatch],
+) -> None:
+    """R-Q46: the card was fixed after the bounce, so its only address is not the one that bounced."""
+    desk, watch = watched
+    await desk.press()
+    await _bounce(desk, "compras@example.com")
+    await watch.tick()
+    async with desk.pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET emails = ARRAY['otro@example.com']")
+
+    await desk.press("readdr")
+    await desk.chat.send("nuevo@example.com")
+
+    assert await desk.sql("SELECT emails FROM catalog_parties WHERE 'nuevo@example.com' = ANY (emails)") == [
+        (["otro@example.com", "nuevo@example.com"],)
+    ]
+
+
 async def test_a_report_of_one_of_two_addresses_stays_sent(watched: tuple[Desk, MailWatch]) -> None:
     """R-Q46: the other address may have it: "Enviada", VE-108; the other's report sends it back."""
     desk, watch = watched
@@ -234,6 +254,11 @@ async def test_a_report_of_one_of_two_addresses_stays_sent(watched: tuple[Desk, 
     await watch.tick()
     await desk.press("readdr")
     await desk.chat.send("nuevo@example.com")
+    async with desk.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE catalog_parties SET emails = emails || ARRAY['compras@example.com'] "
+            "WHERE 'nuevo@example.com' = ANY (emails)"
+        )
     await desk.press()
     await _bounce(desk, "compras@example.com")
 

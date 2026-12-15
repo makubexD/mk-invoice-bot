@@ -40,10 +40,10 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 30    | Captura         | Pause between requests to one portal               | Decided: A, done             |
 | 31    | Captura         | Second Microsoft sign-in method                    | Change the requirement       |
 | 32    | Catálogo        | Two names that differ only by an accent            | Decided: A                   |
-| 33    | Ventas          | Money in favour when the mail bounces              | Keep it                      |
-| 34    | Ventas          | Only some addresses bounce                         | Keep it                      |
+| 33    | Ventas          | Money in favour when the mail bounces              | Decided: A, kept             |
+| 34    | Ventas          | Only some addresses bounce                         | Decided: A, kept             |
 | 35    | Embarques       | Typed invoice total waiting for the admin          | Decided: A, built            |
-| 36    | Ventas          | "Corregir correo" keeps the old address            | Remove the bounced one       |
+| 36    | Ventas          | "Corregir correo" keeps the old address            | Decided: A, built            |
 | 37    | Captura         | What BR-F07 says after a captcha timeout           | Decided: A, built            |
 | 39    | Embarques       | A forged customer mail adds a payment file         | Warn, and ask first          |
 | 40    | Embarques       | An unverified forwarder in a linked thread         | Read, but cap the offers     |
@@ -435,6 +435,8 @@ differs only by case or accents; "n" and "ñ" stay different letters. Names alre
 
 ### 33. Ventas: money in favour when the mail bounces
 
+**Decided 2026-12-15: A.** Kept as built; no code.
+
 Sending a quotation uses the customer's money in favour. If that mail bounces, the money stays used on it.
 
 ```
@@ -443,9 +445,11 @@ Bot:  ❗ No se pudo entregar a compras@ejemplo.com: la dirección no existe. La
 
 - **A.** Keep it: you fix the address and send again. **B.** Give the money back until a send gets through.
 - **Recommended:** A.
-- **Source:** [turn-on.md](manual/turn-on.md), "Decide before turning on", 1.
+- **Source:** [turn-on.md](manual/turn-on.md), "Decided" under `sales`.
 
 ### 34. Ventas: only some addresses bounce
+
+**Decided 2026-12-15: A.** Kept as built; no code.
 
 ```
 Bot:  ⚠️ COT-0001: no se pudo entregar a compras@ejemplo.com. Las otras direcciones del cliente no fallaron, así
@@ -454,7 +458,7 @@ Bot:  ⚠️ COT-0001: no se pudo entregar a compras@ejemplo.com. Las otras dire
 
 - **A.** Keep it. **B.** Put it back to Borrador, as when every address bounces.
 - **Recommended:** A.
-- **Source:** VE-108, [turn-on.md](manual/turn-on.md), "Decide before turning on", 3.
+- **Source:** VE-108, [turn-on.md](manual/turn-on.md), "Decided" under `sales`.
 
 ### 35. Embarques: a typed invoice total waiting for the admin
 
@@ -474,6 +478,9 @@ Bot:  Con lo escrito a mano, facturas menos notas dan USD 10,000.00, como la pro
 
 ### 36. Ventas: "Corregir correo" keeps the old address
 
+**Decided 2026-12-15: A.** Built: when the card holds exactly one address and it is the one that bounced, the
+corrected one replaces it; otherwise it is added and nothing is removed.
+
 It adds the new address to the customer. The one that bounced stays, so the next send goes to both. You can remove it
 on the customer card.
 
@@ -484,7 +491,7 @@ You:  compras@ejemplo.com
 
 - **A.** Remove the bounced address when you give the new one. **B.** Keep both: you remove the old one yourself.
 - **Recommended:** A, only when one address was on the card.
-- **Source:** [turn-on.md](manual/turn-on.md), "Decide before turning on", 2.
+- **Source:** [turn-on.md](manual/turn-on.md), "Decided" under `sales`.
 
 ### 37. Captura: what the message says after a captcha timeout
 
@@ -569,8 +576,8 @@ fifty notices (`purchases/mail_events.py`, `sales/replies.py`).
 
 ### 43. Catálogo: seed fields that are accepted and not stored
 
-The first-load seed accepts a supplier's `trade_names` and `notes`, and a product's `pack`, and keeps none of them
-(`catalog_load/seed.py`).
+**Decided 2026-12-15: B, built.** The first-load seed refuses a supplier's `trade_names` and `notes`, and a product's
+`pack`, which it used to accept and not keep (`catalog_load/seed.py`).
 
 - **A.** Store them: add the fields. **B.** Refuse them in the seed, so nobody believes they were kept. **C.** Keep it.
 - **Recommended:** B now: the catalog has no place for them; A when a screen needs one.

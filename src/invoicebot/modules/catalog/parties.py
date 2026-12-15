@@ -5,7 +5,7 @@ and ``now`` and writes its audit row in the same transaction (R-C19).
 """
 
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any, Final
@@ -354,6 +354,34 @@ async def add_email(
     emails = tuple(row[0])
     if email.lower() not in emails:
         await update_party(conn, party_id, {"emails": (*emails, email.lower())}, actor=actor, now=now)
+
+
+async def correct_email(
+    conn: AsyncConnection[Any],
+    party_id: int,
+    email: str,
+    *,
+    bounced: Collection[str],
+    actor: str,
+    now: datetime,
+) -> None:
+    """Add an address; it replaces the party's only one when that one is in ``bounced`` (R-Q46).
+
+    The party stays locked until the caller commits.
+
+    Raises:
+        LookupError: there is no such party.
+    """
+    cur = await conn.execute("SELECT emails FROM catalog_parties WHERE id = %s FOR UPDATE", (party_id,))
+    row = await cur.fetchone()
+    if row is None:
+        raise LookupError(f"no party {party_id}")
+    emails, new = tuple(row[0]), email.lower()
+    if new in emails:
+        return
+    gone = len(emails) == 1 and emails[0] in {address.lower() for address in bounced}
+    kept = () if gone else emails
+    await update_party(conn, party_id, {"emails": (*kept, new)}, actor=actor, now=now)
 
 
 async def remove_email(

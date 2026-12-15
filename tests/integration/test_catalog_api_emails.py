@@ -81,6 +81,62 @@ async def test_add_customer_email_keeps_the_others_without_duplicates(conn: Conn
     assert await _audited(conn, "customer_edited") == before + 2
 
 
+async def test_correct_customer_email_replaces_only_a_sole_address_that_bounced(
+    conn: Conn, category_id: int
+) -> None:
+    """R-Q46: the only address is replaced when it bounced; any other case adds and removes nothing."""
+    customer = await _party(conn, category_id, "customer")
+
+    async def correct(email: str, bounced: set[str]) -> tuple[str, ...]:
+        await api.correct_customer_email(
+            conn, {"ventas"}, customer, api.AddressFix(email, bounced), actor="p", now=_NOW
+        )
+        return (await _stored(conn, customer)).emails
+
+    assert await correct("a@ejemplo.pe", set()) == ("a@ejemplo.pe",)  # no address yet
+    assert await correct("B@ejemplo.pe", {"x@ejemplo.pe"}) == ("a@ejemplo.pe", "b@ejemplo.pe")  # not bounced
+    assert await correct("c@ejemplo.pe", {"a@ejemplo.pe", "b@ejemplo.pe"}) == (
+        "a@ejemplo.pe",
+        "b@ejemplo.pe",
+        "c@ejemplo.pe",
+    )  # several
+    assert await correct("c@ejemplo.pe", {"c@ejemplo.pe"}) == (
+        "a@ejemplo.pe",
+        "b@ejemplo.pe",
+        "c@ejemplo.pe",
+    )  # already there
+
+
+async def test_correct_customer_email_replaces_the_bounced_sole_address(conn: Conn, category_id: int) -> None:
+    """R-Q46: one address, and it bounced: the corrected one takes its place, in lower case."""
+    customer = await _party(conn, category_id, "customer")
+    await api.add_customer_email(conn, {"ventas"}, customer, "a@ejemplo.pe", actor="p", now=_NOW)
+
+    await api.correct_customer_email(
+        conn, {"ventas"}, customer, api.AddressFix("B@ejemplo.pe", {"A@ejemplo.pe"}), actor="p", now=_NOW
+    )
+
+    assert (await _stored(conn, customer)).emails == ("b@ejemplo.pe",)
+
+
+async def test_correct_customer_email_refuses_what_add_customer_email_refuses(
+    conn: Conn, category_id: int
+) -> None:
+    """R-Q46: a bad address, a party that is no customer, or Compras alone changes nothing."""
+    customer = await _party(conn, category_id, "customer")
+    supplier = await _party(conn, category_id, "supplier")
+
+    for areas, party, email, error in (
+        ({"ventas"}, customer, "no es correo", ValueError),
+        ({"ventas"}, supplier, "a@ejemplo.pe", ValueError),
+        ({"compras"}, customer, "a@ejemplo.pe", CatalogDenied),
+    ):
+        with pytest.raises(error):
+            await api.correct_customer_email(
+                conn, areas, party, api.AddressFix(email, set()), actor="p", now=_NOW
+            )
+
+
 @pytest.mark.parametrize("kind", _WRITES)
 async def test_email_writes_refuse_a_bad_address_or_party(conn: Conn, category_id: int, kind: str) -> None:
     """R-Q18: the catalog's address rule, and only the right kind of party."""
