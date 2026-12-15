@@ -205,7 +205,7 @@ plain words. Task failure lines hold only the error class and place (`where`). A
   - `job N (step) failed, attempt K of 5` (a queue job): `retry in M min` or `parked`. A parked job fails its invoice and
     tells the admins (BR-S03); a job whose worker died twice is parked by `worker X: job N died twice; parking it`.
   - `mail send ... given up after` (a mail the sender could not deliver; the module tells the person in chat) and
-    `mail send ... left` (it went); `mail send ... failed: <class> at <file:line>` is one sweep that failed and is retried. A send stuck before either line is waiting for the next sweep.
+    `mail send ... left` (it went); `mail send ... did not go: <class> at <file:line>` (or `failed:`, when the sweep's own step broke) is one sweep that failed and is retried; `mail send ... refused:` is given up at once. A send stuck before either line is waiting for the next sweep.
   - `mail send ... held as a draft`: the ERP mail switch (`send_enabled` and `send_only_to` in the `mail:` block of `erp.yaml`, not `mail.send_enabled` of `config.yaml`) kept the mail in
     Gmail on purpose; it is not an error, and the person who pressed send is told in chat.
   - `exports mail ...: N of M offers kept, unverified`: an unverified forwarder's mail raised more offers than the

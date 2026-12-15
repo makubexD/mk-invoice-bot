@@ -239,7 +239,7 @@ no second copy is made. Have the first real one checked on the server.
 
 **Before:**
 
-- The Gastos book is up to date. The previous month is checked once and saved; after day 3 it runs at once.
+- The Gastos book is up to date. The previous month is checked once and saved; on or after the day set in "Ajustes" → "Horarios" → "Día revisión mensual" (3 by default) it runs at once.
 - Dates in column B show `dd/mm/yyyy`; nothing below the last movement in columns A to K.
 - A first run on **copies** of the book, the accountants' copy and the invoices folder (make them in Drive and put their ids in "Datos"), then change "Datos" to the real ones. A test expense on the real book writes real rows.
 - `bank` on, with last month's statements filed.
@@ -321,7 +321,7 @@ proforma with its tab.
 **[server]** Now sign the mailbox in; the mail permissions are asked only once the company mail is chosen, and that
 sign-in lets the bot read and send mail.
 
-**[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Ventas" and "Correo". "Ajustes" → "Ventas" (number prefix,
+**[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Ventas"; on the same card, "Correo" holds their own address (the copy of each mail they send goes there). "Ajustes" → "Ventas" (number prefix,
 validity days, margin, usual account). "Mensajes": payment terms (VE-303), the mail texts (VE-201 to VE-203) and the
 signature (VE-204).
 
@@ -427,7 +427,7 @@ fake, and `production` stays off until the real one is built and its live check 
    "falta" (never the value); "Emisor real" stays "falta" until the real issuer is built.
 3. In /admin, "Ajustes", "Embarques", type the series of each kind: `T` and 3 digits for the guide, `F` and 3
    characters for the invoice and the credit note, each one different. Until they are typed "Emitir" is not offered.
-4. Restart the bot. On a shipment with every value, the admin sees "Emitir" on the guide and invoice screens. In `test`
+4. Restart the bot. On a shipment with every value, the admin sees "Emitir" on the guide and invoice screens. If `config.yaml` has `env: production`, the fake issuer is refused: issuing stays off and the admins are told "Emisor real" is missing, so a rehearsal needs `env: development`. In `test`
    every document says it is a test and files nothing as real; the step stays open.
 5. Live check, with the owner present: one document per kind in `test`, compared with the SOL sample; only then, on
    your word, change `environment` to `production` (this also needs `env: production` in `config.yaml`; without it the
