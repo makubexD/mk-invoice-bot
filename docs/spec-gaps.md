@@ -68,7 +68,7 @@ Historial showed a removed permission or ended cover as added, and no value for 
 start times took up to 23:59 while `AD-082` and R-A25 say 23:50. R-A40 now says Historial's pages fit one message, as built. Window ends may still be later, and Historial rows written before this change
 keep their old form.
 
-## specs/erp/mvp3 (checked 2026-12-14)
+## specs/erp/mvp3 (checked 2026-12-15)
 
 Covered: requirements `R-E1` to `R-E48`, the settings and tables of sections 3 and 4, the `EM-` texts of section 5 and
 decisions `E-D400` to `E-D610`, against `src/invoicebot/modules/exports/`, `migrations/` and `tests/`, by reading the
@@ -82,6 +82,17 @@ Fixed in the same change: new seals undo the BL approval and remake the list fro
 keeps an accepted invoice only when its total is the same (E-D469); unit facts are read from an HTML table (R-E34); a
 loading date confirmed from a mail offers the confirmation (R-E32); what a document states and what is remembered are
 audited (R-E1); an issue that R-E41 no longer offers is not sent (R-E43).
+
+Re-checked 2026-12-15 after the edge-review fixes (R-E1 to R-E51, the `EM-` texts, three read-only passes): no code
+contradicts the spec. Spec text that lags the code, for the next spec edit:
+
+- Section 3 lacks `exports.packing_accent`, `exports.packing_link` and `exports.unverified_offers_per_day` (20).
+- R-E35: an unverified sender gets "Es del cliente" (EM-610) before "Registrar pago"; EM-610 to EM-614 are not in section 5.
+- R-E41: a guide for a "Va al puerto" load is not offered and the task refuses it (EM-094, reason "data").
+- R-E43: every refusal at send time shows EM-550 ("SUNAT no aceptaria esos datos"), even when nothing reached SUNAT.
+- R-E13: an all-digit plate ("123456") is accepted at entry, while the guide check wants a letter in the first three.
+- R-E31: the EM-070 list also holds operations with no booking, and appears when a verified sender names two or more.
+- R-E48 has no tag in `src/` (redaction shows only in the log calls).
 
 ## specs/erp/receipts (checked 2026-12-14)
 
