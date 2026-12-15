@@ -88,3 +88,29 @@ def test_a_config_path_that_is_no_file_is_an_error(
     assert code == 1
     assert captured.out == ""
     assert "is not a file" in captured.err
+
+
+def test_a_tagged_value_that_fails_to_load_is_not_printed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Spec 03 §15: PyYAML's plain ValueError quotes the value, so it is caught too."""
+    code = _check(tmp_path, {"portals/shop.yaml": "url: !!int private-value\n", "sunat_sol.yaml": PORTAL})
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "portals/shop.yaml: cannot be read (ValueError)" in captured.out
+    assert "private-value" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize(
+    ("live", "missing"),
+    [("", ["url", "captcha"]), ("url: x\ncaptcha:\n", ["captcha.kind", "captcha.life_s"])],
+    ids=["empty file", "null where the repo has a mapping"],
+)
+def test_a_live_value_that_is_no_mapping_lists_the_repo_keys(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], live: str, missing: list[str]
+) -> None:
+    """Spec 03 §15: what is not there under an empty or null value is listed."""
+    _check(tmp_path, {"portals/shop.yaml": live, "sunat_sol.yaml": "login:\n  url: y\n"})
+
+    assert capsys.readouterr().out.splitlines() == [f"portals/shop.yaml: {key}" for key in missing]

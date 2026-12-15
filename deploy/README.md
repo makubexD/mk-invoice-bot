@@ -179,7 +179,7 @@ podman build -f deploy/Dockerfile -t localhost/invoicebot-app:$(git rev-parse --
 A deploy copies no `stores/`, `portals/` or `sunat_sol.yaml`: the live ones are
 beside the live `config.yaml` and may hold your edits. After a `git pull`, list
 what the repo has and they lack, and add it by hand. It only reads, and prints
-file and key names, never a value:
+file and key names, never a value. Keys inside list entries are not compared:
 
 ```sh
 uv run python scripts/check_config_drift.py <live CONFIG_DIR>/config.yaml

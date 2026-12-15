@@ -26,8 +26,7 @@ def _read_mapping(path: Path) -> dict[Any, Any]:
 
     Raises:
         OSError: the file cannot be read.
-        yaml.YAMLError: it is not YAML.
-        UnicodeDecodeError: it is not UTF-8.
+        Exception: whatever PyYAML raises; a bad tagged scalar gives a plain ``ValueError``.
     """
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     return document if isinstance(document, dict) else {}
@@ -54,8 +53,9 @@ def _drift(live_dir: Path) -> Iterator[str]:
             continue
         try:
             live = _read_mapping(target)
-        except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
-            # The class only: a parse error quotes the file, and a value must not be printed.
+        except Exception as exc:
+            # Privacy boundary: PyYAML raises more than YAMLError, and its messages quote the
+            # file, so whatever it is, only the class is printed.
             yield f"{name}: cannot be read ({type(exc).__name__})"
             continue
         for key in _missing_keys(_read_mapping(source), live):
@@ -63,6 +63,7 @@ def _drift(live_dir: Path) -> Iterator[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Print the drift of the live folder; return 0 when there is none, else 1."""
     parser = argparse.ArgumentParser(description="List the repo config a live folder lacks.")
     parser.add_argument("config", type=Path, help="the live config.yaml")
     config: Path = parser.parse_args(argv).config
