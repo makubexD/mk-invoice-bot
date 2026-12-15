@@ -64,6 +64,10 @@ class IssuingConfig(BaseModel):
 CollectedVisibleTo = Literal["admin", "embarques"]
 
 
+#: The (start, end) settings of each reminder window; ``Window.holds`` needs the start before the end.
+WINDOW_FIELDS = (("guide_from", "guide_until"), ("bl_from", "bl_until"))
+
+
 class ExportsSettings(BaseModel):
     """The /admin settings of §3, and the company's anexos the catalog holds (R-E6)."""
 
@@ -112,9 +116,9 @@ class ExportsSettings(BaseModel):
     @model_validator(mode="after")
     def _windows_fit(self) -> ExportsSettings:
         """A reminder window ends after it starts, or its reminders never go out (R-E6)."""
-        for start, end in ((self.guide_from, self.guide_until), (self.bl_from, self.bl_until)):
-            if start > end:
-                raise ValueError(f"a reminder window starting at {start} cannot end at {end}")
+        for start_field, end_field in WINDOW_FIELDS:
+            if getattr(self, start_field) >= getattr(self, end_field):
+                raise ValueError(f"{start_field} must be before {end_field}")
         return self
 
     @model_validator(mode="after")
