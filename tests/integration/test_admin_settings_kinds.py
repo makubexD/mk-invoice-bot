@@ -227,6 +227,7 @@ async def test_ajustes_lists_the_groups_that_hold_a_setting_in_order(owner: Owne
         "Gastos",
         "WhatsApp",
         "Google",
+        "Captura",
         "Historial",
         "Volver",
     ]
@@ -244,7 +245,7 @@ async def test_ajustes_pages_its_groups_when_historial_does_not_fit(
     assert titles(first) == ["Horarios", "Ventas", "Compras", "Más", "Volver"]
 
     [second] = await owner.press(first, "Más")
-    assert titles(second) == ["Gastos", "WhatsApp", "Google", "Historial", "Volver"]
+    assert titles(second) == ["Gastos", "WhatsApp", "Google", "Captura", "Historial", "Volver"]
 
 
 async def test_a_choice_is_picked_by_button_saved_and_audited(owner: Owner) -> None:
