@@ -206,7 +206,7 @@ plain words. Task failure lines hold only the error class and place (`where`). A
     tells the admins (BR-S03); a job whose worker died twice is parked by `worker X: job N died twice; parking it`.
   - `mail send ... given up after` (a mail the sender could not deliver; the module tells the person in chat) and
     `mail send ... left` (it went); `mail send ... failed: <class> at <file:line>` is one sweep that failed and is retried. A send stuck before either line is waiting for the next sweep.
-  - `mail send ... held as a draft`: the ERP mail switch (`mail.send_enabled`, `mail.send_only_to`) kept the mail in
+  - `mail send ... held as a draft`: the ERP mail switch (`send_enabled` and `send_only_to` in the `mail:` block of `erp.yaml`, not `mail.send_enabled` of `config.yaml`) kept the mail in
     Gmail on purpose; it is not an error, and the person who pressed send is told in chat.
   - `exports mail ...: N of M offers kept, unverified`: an unverified forwarder's mail raised more offers than the
     limit; the area holders get EM-614 when the day's cap is reached.

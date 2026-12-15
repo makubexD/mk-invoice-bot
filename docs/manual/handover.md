@@ -23,9 +23,9 @@ code (to 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
 - **WhatsApp**: the webhook follows the tunnel; free notices, and paid template notices only if you turn them on.
 
 Not built: issuing the guide, export invoice and credit note from the bot (waits for `mk-sunat-api` to be able to issue;
-issue in SOL meanwhile); the tax trail (mock-ups only); people on both channels (spec and mock-ups only); switching over
-to "Libro de bancos". Known live bug: forwarding a WhatsApp contact card at the number question answers "Ese número no sirve." (the
-people mock-up proposes the fix) (unsure: whether a fix is merged).
+issue in SOL meanwhile); the tax trail (mock-ups only); switching over
+to "Libro de bancos". People on both channels is built (approved 2026-12-14): the number question takes a forwarded
+contact card (`modules/admin/invite_number.py`).
 
 ## 2. Which modules are still off
 
@@ -112,8 +112,6 @@ folder).
   must provide" (O1 to O6), and Step 1 of `docs/plan-erp-exports-d.md`.
 - **Tax trail (E10):** five open points, each with a recommended answer:
   [mockups-e10-tax-trail.md](../mockups-e10-tax-trail.md), "Open points".
-- **People on both channels:** approve or change the mock-ups before any code:
-  [mockups-people-channels.md](../mockups-people-channels.md).
 - **Changing a bank account's book code** makes the check of past months compare the new code with old rows (E-D254,
   still open): [turn-on.md, "3. `bank` (Estados de cuenta)"](turn-on.md#3-bank-estados-de-cuenta).
 - **Not blocking:** who records bank movements that are not expenses, and the wording of a few Gastos messages:

@@ -42,8 +42,8 @@ The ERP modules sit in front of capture; capture works the same with every modul
    command when a Menú looks wrong, after a deploy, or after a cover ends on its date (below). It republishes
    every Menú, the database people's included.
 
-3. **Give someone an area.** As the owner or an admin, send `/admin`, tap **Permisos**, pick the person, then
-   **Dar <área>** or **Quitar <área>**. The owner and config admins always hold every area; taking one from them
+3. **Give someone an area.** As the owner or an admin, send `/admin`, tap **Permisos**, **Ver permisos**, pick the
+   person, then **Dar <área>** or **Quitar <área>**. The owner and config admins always hold every area; taking one from them
    answers AD-007 and changes nothing.
 4. **Read the audit.** Every change is one row in `k_audit`:
 
@@ -309,7 +309,7 @@ Before the first run, on the server:
    `mensaje del correo: remitente sin DMARC ni DKIM` (counted in "archivos omitidos", no sender text). Review that
    list before a mail load: a legitimate supplier on a domain without DMARC or DKIM is skipped too. The free SUNAT
    invoice-validity lookup tying each invoice to its RUC is not built (it checks the invoice total, not each line's
-   price) (see `[security.md](security.md)`).
+   price) (see [security.md](security.md)).
    List under `service_rucs` the suppliers that bill services (saved, no products) and under `ignored_rucs` those
    whose bills are not company purchases (nothing saved) (E-D076). Check the dry run's counts against the lists.
 3. Consent to read Drive and Gmail. Follow the Google recipe of [§1](accounts.md#1-re-authorize-google-and-microsoft) with the command below; `podman unshare` is needed
@@ -508,7 +508,7 @@ tab: after a change typed in an older one, load that tab again.
 Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `admin`. It is off until you follow
 "Turn it on" below.
 
-- **What it does.** The screen says which months are missing. Every day at 09:00 (the owner's time zone), from
+- **What it does.** The screen says which months are missing. Every day at `reminder_at` (default 09:00, the owner's time zone), from
   `reminder_day` on, the owner is reminded while something is missing. While the bot waits for statements, send each
   one as a PDF, in any order. It is filed in Drive as `YYYY-MM_<CODE>_<CUR>_<last4>.pdf` under
   `EECC/<bank>/<currency>/<YYYY>/`, without its password. A month counts as filed when the database has it, or its
@@ -658,7 +658,7 @@ Before the first packing list (P4), once:
 
 1. In /admin, "Mensajes", fill EM-301 (letterhead, at most 4 lines) and EM-304 (seller, at most 6). Until
    EM-304 is filled the bot makes the Sheet and answers EM-083 for the seller's cell, with no PDF.
-2. In /admin, "Ajustes", "Embarques", send the logo, header art and signature: PNG or JPEG, at most 3 MB and
+2. In /admin, "Ajustes", "Diseño del packing", send the logo, header art and signature: PNG or JPEG, at most 3 MB and
    4000 pixels a side. Send one with a transparent background as a file, not as a photo.
 3. The Carlito and Liberation fonts must be installed where the bot runs; the container image has them.
 
@@ -673,7 +673,7 @@ tap spends a number and cannot be undone. A task sends it within 30 seconds and 
 sent (the reason). While a document is waiting for an answer, the guide, the invoice and the actions that would change
 them answer "sigue sin respuesta" and change nothing; a booking upload still works.
 
-An attempt that stays unclear ("No sé si salió", EM-095) is asked about every 5 minutes. Do not issue it in SOL yet.
+An attempt that stays unclear ("No sé si … salió", EM-095) is asked about every 5 minutes. Do not issue it in SOL yet.
 If SUNAT confirms, it is filed. If SUNAT says 15 minutes after the send that it has no such document, or cannot be
 asked for 30 minutes, the admin gets EM-096 once, with two buttons:
 
@@ -699,7 +699,7 @@ podman exec "$APP" invoicebot module off catalog --yes
 podman exec "$APP" invoicebot module original catalog --yes # removes the choice: erp.yaml decides again
 ```
 
-Before the first one, take a restore point (§7: back up the database). Turn one module on at a time, in the order
+Before the first one, take a restore point (§7 restores the nightly backup: check the latest dump is there). Turn one module on at a time, in the order
 of `docs/manual/turn-on.md`.
 
 It builds the modules as startup does and refuses what the screen refuses: a module that would not start (it says
