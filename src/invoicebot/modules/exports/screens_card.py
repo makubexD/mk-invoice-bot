@@ -153,12 +153,16 @@ async def _totals_wait(
 
 
 async def waiting_version(ctx: ModuleContext, sale: sales_api.Sale) -> int | None:
-    """The newest version after the agreed one that has its PDF, or None."""
+    """The current version when it is after the agreed one and has its PDF, or None.
+
+    Only the current version can be adopted, so an older one with a PDF is not offered once a newer draft
+    exists.
+    """
     agreed = sale.agreed_version or sale.current_version
     newer = [
         v.version
         for v in await sales_api.sale_versions(ctx.conn, sale.id)
-        if v.version > agreed and v.pdf_file_id is not None
+        if v.version == sale.current_version and v.version > agreed and v.pdf_file_id is not None
     ]
     return max(newer, default=None)
 

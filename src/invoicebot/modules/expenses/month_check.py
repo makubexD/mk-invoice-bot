@@ -106,12 +106,16 @@ def _key(name: str) -> Key | None:
 
 
 async def _rows(conn: Conn, year: int, month: int) -> list[BookRow]:
-    """Return the rows on the sheet dated in the month or later; a ``gone`` row counts for nothing."""
+    """Return the rows on the sheet dated in the month or later, or linked to one of its expenses.
+
+    A payment dated before the month still pays an expense opened in it; a ``gone`` row counts for nothing.
+    """
     async with conn.cursor(row_factory=class_row(BookRow)) as cur:
         await cur.execute(
-            "SELECT * FROM expenses_book_rows WHERE state = 'present' AND row_date >= %s "
+            "SELECT * FROM expenses_book_rows WHERE state = 'present' AND (row_date >= %s "
+            "OR expense_id IN (SELECT id FROM expenses_expenses WHERE year = %s AND month = %s)) "
             "ORDER BY row_date, id",
-            (date(year, month, 1),),
+            (date(year, month, 1), year, month),
         )
         return await cur.fetchall()
 

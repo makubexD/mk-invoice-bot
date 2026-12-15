@@ -805,3 +805,53 @@ strict xfail in `test_bank_walk_1215.py`).
 
 - **Blocks:** a kernel brief; flips the xfail.
 - **Source:** edge-review #448 M1, #447, `tests/integration/test_bank_walk_1215.py`.
+
+### 57. Gastos: one owner row beside the same folder name in two months
+
+A row typed by hand may name a folder of its own month or the two before (R-G19). The numbers restart at 1 each
+month, so a recurring payee can have `1_Alquiler` in October and in November. One row `(1_Alquiler) -- F001-9` dated
+2 November then pays both folders: October's missing payment never shows in the October check. `book_owner._linked_expense`
+also picks whichever matching expense comes first.
+
+| Options                                                                                                         | Recommended and why                                                       |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| A. The row pays the folder of its own month, else the nearest earlier one / B. Leave as is: any matching folder | A: one payment, one folder; the check then shows the real missing payment |
+
+- **Blocks:** a build brief in `month_check._has_row` and `book_owner._linked_expense`.
+- **Source:** edge review 9, `expenses/month_check.py`.
+
+### 58. Bancos: the reminder names only the accounts with older gaps
+
+When any account misses an older month, BA-003 lists only those accounts. An account missing only the last closed month
+is not named; the text says "además de noviembre" without saying which account.
+
+| Options                                                                                   | Recommended and why                           |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------- |
+| A. Add a line for each account that misses only the last month / B. Keep as is (spec 308) | A: the owner sees which account to go and get |
+
+- **Blocks:** a build brief in `bank/reminder.py` `status_message` (also the "Estados de cuenta" screen).
+- **Source:** edge review 9.
+
+### 59. Embarques: does adopting a new version clear the BL approval?
+
+Adopting a Ventas version clears the packing list and maybe the invoice, but not the approved BL draft, and an old
+"Conforme" button still approves. R-E29 clears it only for a seal change.
+
+| Options                                                                                   | Recommended and why                                       |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| A. Adopting clears the BL approval and the comparison / B. Keep it, compare only on edits | A: the cases may have changed, so the comparison is stale |
+
+- **Blocks:** a build brief in `exports/screens_version.py` `_adopt` and `bl.draft_arg`.
+- **Source:** edge review 9.
+
+### 60. Embarques: an abandoned invoice attempt that SUNAT later accepts
+
+After "La haré en SOL" the attempt stops blocking, and for 24 h a late acceptance is still filed and sets
+`invoice_ok_at`, even when a newer version with another total was adopted meanwhile (only EM-553 warns).
+
+| Options                                                                           | Recommended and why                                             |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| A. File it but do not finish the step / B. Recheck against the agreed total first | B: finishes the step only when the total still matches (E-D469) |
+
+- **Blocks:** a build brief in `exports/issue_filed.py` `_record`.
+- **Source:** edge review 9.
