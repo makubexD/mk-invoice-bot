@@ -25,6 +25,7 @@ from invoicebot.kernel import wiring
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
+from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.sales import reply_files
 from invoicebot.store.db import Pool
 
@@ -306,6 +307,32 @@ async def test_a_refused_reply_file_is_given_up_at_once(sent: Sent) -> None:
     # One to who created the quotation and one to the admin.
     assert told == ["VE-190", "VE-190"]
     assert _in_drive(desk) == []
+
+
+async def test_a_file_saved_before_one_that_fails_is_not_reported_unsaved(
+    sent: Sent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-Q3: VE-190 names only the file that is not in Drive."""
+    desk, watch = sent
+    second = MediaFile(b"%PDF-1.4 otro", "application/pdf", "voucher2.pdf")
+    await _replied(desk, watch, _PDF, second)
+    save_once = expenses_api.save_once
+
+    async def refuse_the_second(folders: Any, inside: str, name: str, data: bytes, ext: str) -> Any:
+        if name == "voucher2.pdf":
+            raise StorageRefused("drive")
+        return await save_once(folders, inside, name, data, ext)
+
+    monkeypatch.setattr(expenses_api, "save_once", refuse_the_second)
+
+    told = await _told_while_filing(desk, 2)
+
+    ((attachments,),) = await desk.sql("SELECT attachments FROM sales_events WHERE kind = 'reply'")
+    assert told == ["VE-190"]
+    assert [(f["file_id"] is not None, f.get("given_up", False)) for f in attachments] == [
+        (True, False),
+        (False, True),
+    ]
 
 
 async def test_a_lost_sign_in_uses_up_no_try(sent: Sent) -> None:
