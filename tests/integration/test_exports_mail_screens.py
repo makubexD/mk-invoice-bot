@@ -393,3 +393,26 @@ async def test_the_thread_is_read_without_holding_the_operation(
     await _send(reply, "documents")
 
     assert len(reads) == 2
+
+
+async def test_a_thread_changed_during_the_read_addresses_nobody(
+    reply: Reply, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-E32: recipients read from another thread are never used."""
+    mail = reply.rig.mail
+    read = mail.thread_headers
+
+    async def relinked(thread_id: str) -> tuple[ReadMail, ...]:
+        found = await read(thread_id)
+        async with reply.rig.pool.connection() as other:
+            await other.execute(
+                "UPDATE exports_mail SET thread_id = 'other' WHERE thread_id = %s", (thread_id,)
+            )
+        return found
+
+    monkeypatch.setattr(mail, "thread_headers", relinked)
+
+    await reply.rig.chat.press(f"emb_msend_{reply.operation.id}_documents")
+
+    assert await sent(reply.rig.pool, "EM-079")
+    assert not await sent(reply.rig.pool, "EM-077")

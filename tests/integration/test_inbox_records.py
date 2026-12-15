@@ -154,6 +154,8 @@ async def test_ignoring_takes_a_mail_whose_filing_never_ended_off_the_list(db_po
         await records.ignore(conn, "avisos@banco.example", "u_admin", verified=True)
 
         assert await records.page(conn, 0, 5) == ([], 0)
+        states = await (await conn.execute("SELECT DISTINCT state FROM inbox_mail")).fetchall()
+        assert states == [("ignored",)]
 
 
 async def test_a_filing_cut_off_after_its_sender_was_ignored_is_not_listed(db_pool: Pool) -> None:

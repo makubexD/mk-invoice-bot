@@ -1,4 +1,4 @@
-"""Inbox: a filing cut off after its sender was ignored is not listed again (BZ-035, R-I9).
+"""Inbox: a filing cut off after its sender was ignored is not listed again (R-I9, R-I10, BZ-038).
 
 Expand-only: the view keeps its columns; the previous image reads and updates it as before.
 
@@ -14,7 +14,7 @@ branch_labels = None
 depends_on = None
 
 # As 0051's, less a stale filing whose address is ignored by now. Still a simple view, so an update
-# through it rechecks the condition on the locked row.
+# through it rechecks the locked row's own columns. The address test matches records._RELEASE_SQL's.
 _VIEW = """
     CREATE OR REPLACE VIEW inbox_open AS
     SELECT * FROM inbox_mail AS m
