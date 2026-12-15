@@ -93,3 +93,19 @@ def test_match_a_movement_never_names_the_period(fmt: str, period: str, movement
 def test_match_a_period_below_the_header_lines_is_not_read() -> None:
     """R-G33: text far down the page is not the header."""
     assert match(HEAD + "x\n" * 15 + NOVEMBER, [PEN]) == NotStatement()
+
+
+def test_match_a_total_label_with_extra_spaces_is_still_read() -> None:
+    """R-G33: "Total  Cargos   1,234.50" is the total of charges however the label is spaced."""
+    found = match(f"{HEAD}{NOVEMBER}Total  Cargos   1,234.50\nTotal  abonos  10.00", [PEN])
+
+    assert isinstance(found, Matched)
+    assert (found.total_in, found.total_out) == (Decimal("10.00"), Decimal("1234.50"))
+
+
+def test_match_a_run_of_twenty_four_digits_is_no_amount() -> None:
+    """R-G33: a 24-digit figure is rejected whole; its last digits are never read as the total."""
+    found = match(f"{HEAD}{NOVEMBER}Total cargos {'7' * 22}.50\nTotal abonos 3.00", [PEN])
+
+    assert isinstance(found, Matched)
+    assert (found.total_in, found.total_out) == (Decimal("3.00"), None)

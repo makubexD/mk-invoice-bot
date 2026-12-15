@@ -228,7 +228,14 @@ async def test_a_button_that_names_nothing_real_says_it_is_settled(db_pool: Pool
     await _sender_and_claim(world)
     for button in ("rc_paid_999999", "rc_paid_x", "rc_show_999999", "rc_cat_1_1", "rc_more_1_x", "rc_no_"):
         assert _ids(await world.chat.press(button)) == ["RC-008"], button
-    for button in ("rc_show_99999999999999999999", "rc_paid_99999999999999999999"):
+    for button in (
+        "rc_show_99999999999999999999",
+        "rc_paid_99999999999999999999",
+        "rc_ok_99999999999999999999",
+        "rc_no_99999999999999999999",
+        "rc_more_99999999999999999999_0",
+        "rc_more_1_99999999999999999999",
+    ):
         assert _ids(await world.chat.press(button)) == ["RC-008"], button
 
 

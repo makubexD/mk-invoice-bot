@@ -11,6 +11,7 @@ from typing import Literal
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import shown, store
+from invoicebot.kernel.button_ids import number_in
 from invoicebot.kernel.registry import RECEIPTS_FOLDER, ModuleContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
@@ -43,9 +44,10 @@ class _AlreadyFiled(Exception):
 
 async def _pending(ctx: ModuleContext, seams: Seams, claim_id: str) -> claims.Claim | None:
     """Return the claim when this person decides claims and it still waits (E-D491)."""
-    if ctx.person not in seams.admins or not claim_id.isdecimal():
+    number = number_in(claim_id)
+    if ctx.person not in seams.admins or number is None:
         return None
-    claim = await claims.get(ctx.conn, int(claim_id))
+    claim = await claims.get(ctx.conn, number)
     return claim if claim is not None and claim.state == claims.PENDING else None
 
 
@@ -114,7 +116,8 @@ async def _approve(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
 async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     claim_id, _, start = arg.partition("_")
     claim = await _approving(ctx, seams, claim_id)
-    if claim is None or not start.isdecimal() or not await _ask_category(ctx, claim.id, int(start)):
+    first = number_in(start)
+    if claim is None or first is None or not await _ask_category(ctx, claim.id, first):
         await ctx.reply(t.SETTLED)
 
 

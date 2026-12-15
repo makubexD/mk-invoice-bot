@@ -17,6 +17,7 @@ from invoicebot.channels.base import Button, Document, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel import shown, store
 from invoicebot.kernel.amounts import money
+from invoicebot.kernel.button_ids import number_in
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import RECEIPTS_FOLDER, ModuleContext, TaskContext, TaskDegraded
 from invoicebot.kernel.texts import LiveTexts
@@ -124,9 +125,9 @@ async def ask(ctx: TaskContext, *, wait: timedelta) -> None:
 
 async def _own(ctx: ModuleContext, claim_id: str) -> claims.Claim | None:
     """Return the claim when it is this person's own."""
-    if not claim_id.isdecimal():
+    if (number := number_in(claim_id)) is None:
         return None
-    claim = await claims.get(ctx.conn, int(claim_id))
+    claim = await claims.get(ctx.conn, number)
     return claim if claim is not None and claim.sender == ctx.person else None
 
 

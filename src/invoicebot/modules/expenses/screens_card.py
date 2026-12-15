@@ -8,6 +8,7 @@ from typing import Final
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.button_ids import number_in
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.report_format import date_format
 from invoicebot.modules.catalog import api as catalog
@@ -22,7 +23,6 @@ _SEARCH_STEP: Final = "buscar"
 _PAGE: Final = 9
 _DESCRIPTION_MAX: Final = 72  # what a WhatsApp list row holds (R-G3)
 _QUERY_MAX: Final = 60
-_ID_DIGITS: Final = 18  # a bigger number is no database id; a button id comes from the channel
 # shortcut: the payees of a search are taken from the catalog's first hits only; a text that matches
 # more records than this is too vague to list anyway.
 _PAYEE_HITS: Final = 50
@@ -30,7 +30,7 @@ _PAYEE_KINDS: Final = frozenset({"supplier", "vendor"})
 
 
 def row_id(arg: str) -> int | None:
-    return int(arg) if arg.isdecimal() and len(arg) <= _ID_DIGITS else None
+    return number_in(arg)
 
 
 def _back(texts: Mapping[str, str]) -> Button:
