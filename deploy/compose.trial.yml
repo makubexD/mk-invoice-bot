@@ -7,13 +7,22 @@ services:
     image: localhost/invoicebot-trial:dev
     # Started by hand, so a reboot never brings the trial back.
     restart: "no"
+    # The database password is a file made by scripts/trial_secrets.py, never a literal (as compose.live.yml).
+    environment:
+      DATABASE_URL: postgresql://invoicebot@postgres:5432/invoicebot?passfile=/run/invoicebot/pgpass
     volumes:
       # Required: without it the base file would mount the checkout's config/.
       - ${TRIAL_ROOT:?}/config:/app/runtime-config:ro
+      - ${TRIAL_ROOT:?}/db/pgpass:/run/invoicebot/pgpass:ro
     ports: !override
       - "127.0.0.1:8081:8080"
   postgres:
     restart: "no"
+    environment:
+      POSTGRES_PASSWORD: !reset null
+      POSTGRES_PASSWORD_FILE: /run/invoicebot/postgres-password
+    volumes:
+      - ${TRIAL_ROOT:?}/db/postgres-password:/run/invoicebot/postgres-password:ro
     # For the server Google sign-in, which runs on the host; 5432 is the dev database's.
     ports: !override
       - "127.0.0.1:5433:5432"
