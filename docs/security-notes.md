@@ -32,14 +32,14 @@ Checked 2026-12-14. `pip-audit` and OSV report nothing for the locked set, but n
 inside a wheel, so a bundled library can be old while the audit is clean. These are bigger than a patch and no
 PyPI advisory requires them; each needs its own change.
 
-| Update                      | Why it matters                                                                                           | What to check first                 |
-| --------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| playwright 1.64.1 to 1.66.0 | Chromium 156 to 160, which loads external portal pages; 1.65 takes Node and `cross-spawn` security fixes | Portal fetches live, not only in CI |
-| fastapi 0.168, uvicorn 0.57 | Minor releases, no advisory                                                                              | Changelogs                          |
-| setup-uv v10.4.2 (CI only)  | Minor release, no advisory                                                                               | A green CI run                      |
+| Update                          | Why it matters                                                                  | What to check first                        |
+| ------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------ |
+| ~~playwright 1.64.1 to 1.66.0~~ | Done 2026-12-15 (pin and lock bumped; `pyee` is no longer a dependency of 1.66) | The live portal fetch is the owner's check |
+| fastapi 0.168, uvicorn 0.57     | Minor releases, no advisory                                                     | Changelogs                                 |
+| setup-uv v10.4.2 (CI only)      | Minor release, no advisory                                                      | A green CI run                             |
 
 Other minor updates with no advisory: cyclonedx-python-lib, filelock 4.6.1, grimp, idna, librt,
-platformdirs, pytest-xdist, stevedore. `pyee` 14 to 16 is major and follows the Playwright pin.
+platformdirs, pytest-xdist, stevedore. `pyee` left the lock with the Playwright 1.66 bump.
 
 Rechecked 2026-12-15: `pip-audit` on the exported lock finds nothing; `urllib3` 2.8.0 to 2.8.1 (patch) and
 `opencv-python-headless` 5.0 to 5.1 applied (QR decode and OCR preprocessing compared by hash on the 6 sample photos:
