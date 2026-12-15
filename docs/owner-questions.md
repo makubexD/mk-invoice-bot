@@ -18,7 +18,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                 |
 | 7     | Captura         | Old-date warning with the official PDF            | Decided: A                 |
 | 8     | Captura         | Who approves a portal link                        | Decided: A                 |
-| 9     | Captura         | Promised in the spec, not in the bot              | Build one, drop three      |
+| 9     | Captura         | Promised in the spec, not in the bot              | a built; drop three        |
 | 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub      | See entry                  |
 | 11    | Ventas          | Prices in a new version of a lapsed quotation     | Old prices, you check      |
 | 12    | Ventas, Compras | Names and sentences in mails and notices          | Follow the spec            |
@@ -29,7 +29,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | **C** |                 | **Later or on hold**                              |                            |
 | 17    | Impuestos       | Tax trail, five points                            | As in the mock-ups         |
 | 18    | Repo            | Make it private and rename it (O1 to O4)          | Wait for Meta verification |
-| 19    | Captura         | Sender text when a resend meets a broken template | New short text             |
+| 20    | Captura         | Sender text when a resend meets a broken template | New short text             |
 
 ## A. Blocking: a build waits for you
 
@@ -160,12 +160,12 @@ The spec says the owner. The bot lets any admin.
 
 ### 9. Captura: promised in the spec, missing in the bot
 
-| Item                                                                | Options      | Recommended and why                    | Row          |
-| ------------------------------------------------------------------- | ------------ | -------------------------------------- | ------------ |
-| a. Report XML and photo differences also for mailed or uploaded XML | build / drop | Build: a wrong amount passes unnoticed | R-2.7        |
-| b. Routing by the sender's profile                                  | build / drop | Drop until a rule needs it             | R-3.1        |
-| c. Portal address templates such as `{ruc_emisor}`                  | build / drop | Drop until a portal needs it           | R-5.8        |
-| d. "Forward to me" and e-mail draft options                         | build / drop | Drop: nothing uses them                | R-7.2, R-7.7 |
+| Item                                                                | Options      | Recommended and why          | Row          |
+| ------------------------------------------------------------------- | ------------ | ---------------------------- | ------------ |
+| a. Report XML and photo differences also for mailed or uploaded XML | built        | Decided 2026-12-14: build    | R-2.7        |
+| b. Routing by the sender's profile                                  | build / drop | Drop until a rule needs it   | R-3.1        |
+| c. Portal address templates such as `{ruc_emisor}`                  | build / drop | Drop until a portal needs it | R-5.8        |
+| d. "Forward to me" and e-mail draft options                         | build / drop | Drop: nothing uses them      | R-7.2, R-7.7 |
 
 - **Blocks:** closing these spec rows. **Source:** [spec-gaps.md](spec-gaps.md), the rows named.
 

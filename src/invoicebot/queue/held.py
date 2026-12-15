@@ -53,7 +53,7 @@ _TAKE_BACK_SQL = """
 """
 _HOLD_SQL = """
     WITH closed AS (
-        UPDATE outbox SET state = 'sent', last_error = NULL WHERE id = %(id)s
+        UPDATE outbox SET state = 'sent', last_error = NULL, attempts = 0 WHERE id = %(id)s
         RETURNING id, "to", payload_json
     )
     INSERT INTO k_held_messages (outbox_id, profile_id, body, buttons, rule_id)

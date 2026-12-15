@@ -99,6 +99,7 @@ EDITABLE: Final[frozenset[str]] = frozenset(
         CONFIRMING,
         CONFIRM_INVALID,
         FETCHING_DOCS,
+        WAITING_CAPTCHA,
         MANUAL_REQUIRED,
         PENDING_USER,
     }

@@ -18,6 +18,7 @@ from invoicebot.channels.buttons import COMMAND_BUTTON_PREFIX, is_button_command
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.pipeline.actions import RULE_FIELD_ASK, FieldAskSetup, PressResult, handle_press
 from invoicebot.pipeline.captcha_reply import answer as answer_captcha
+from invoicebot.pipeline.captcha_reply import answer_hidden_late
 from invoicebot.pipeline.commands import (
     CommandContext,
     PaymentFlow,
@@ -388,6 +389,8 @@ async def _store_with_overrides(
         keyed = await _answer_key_text(conn, msg, roles, max_queued_per_sender, timezone)
         if keyed is not None:
             return keyed
+        if await answer_hidden_late(conn, msg.profile_id, msg):
+            return IntakeResult(status="stored", invoice_id=None)
     invoice_id = None
     if edits.fields or edits.errors:
         invoice_id = await apply_edits(conn, msg, edits, timezone=timezone, key_downloads=roles.key_downloads)

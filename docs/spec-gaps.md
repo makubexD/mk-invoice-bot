@@ -155,7 +155,6 @@ profile, and the laptop agent's checks. Stale statements were corrected in the d
 | Id     | Gap                                                                                                                                                                                                                                                                                                                                                       |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | §15    | A live deploy ships no `stores/`, `portals/` or `sunat_sol.yaml`: the bot reads them beside the live `config.yaml` and nothing copies them there, so a merged change never reaches it. The live `portals/pebsa.yaml` already lacks D228's `captcha.life_s`. Owner call: copy them on each deploy (overwrites edits made on the host), or keep it by hand. |
-| §4     | [Corregir] and the field buttons answer BR-S02 while a captcha is pending, though the summary with those buttons is already sent (`states.EDITABLE`, D97, leaves `WAITING_CAPTCHA` out; D209 came later). The design says any state before `DELIVERING`. Owner call.                                                                                      |
 | §8     | BR-S01 counts every job not parked, retries due hours later included, so a person with 10 invoices each holding two scheduled retries is told "Estoy procesando 20 comprobantes" while the worker is idle. Owner call: what to count.                                                                                                                     |
 | §5     | `llm_fallback.flows.<flow>: true` and `adapter: python:...` are accepted by the config and do nothing.                                                                                                                                                                                                                                                    |
 | §4     | An invoice that failed to read is not closed when the person sends a better photo, so it stays in `/pendientes`.                                                                                                                                                                                                                                          |
@@ -168,16 +167,13 @@ profile, and the laptop agent's checks. Stale statements were corrected in the d
 Covered: worker, jobs, outbox, sweeps, self-check, daily tasks, supervisor, `/health`, config reload, webhook watch and
 every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and reset had only a log-call grep.
 
-| Where          | Gap                                                                          |
-| -------------- | ---------------------------------------------------------------------------- |
-| BR-O01         | A dead outbox row alerts nobody; it is a log line only.                      |
-| BR-O07         | A job has no timeout of its own; a hung one shows only as overdue jobs.      |
-| Google sign-in | Days of inconclusive token checks alert nobody.                              |
-| Microsoft      | No daily token check, unlike Google's.                                       |
-| After commit   | A lost after-commit job alerts nobody.                                       |
-| Modules        | A module that failed to start is shown in /admin but not sent to the admins. |
-| Webhook watch  | Its script sends no notice from its `EXIT` trap when it dies.                |
-| Laptop sweep   | A receipt that fails on every sweep is a log line only.                      |
+| Where         | Gap                                                                          |
+| ------------- | ---------------------------------------------------------------------------- |
+| Microsoft     | No daily token check, unlike Google's.                                       |
+| After commit  | A lost after-commit job alerts nobody.                                       |
+| Modules       | A module that failed to start is shown in /admin but not sent to the admins. |
+| Webhook watch | Its script sends no notice from its `EXIT` trap when it dies.                |
+| Laptop sweep  | A receipt that fails on every sweep is a log line only.                      |
 
 ## Copy review (2026-12-14): spec and code disagree
 
@@ -197,7 +193,6 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 | Where         | Gap                                                                                                                                                                                                                   |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | R-1.11, R-8.2 | An upload whose media is unusable (expired, ill-formed ref) is logged and skipped, with no reply. A refused one (BR-E07) is now answered. Owner: what should the sender read?                                         |
-| R-2.7         | XML and photo differences are reported only for a portal or QR fetch (D202); a mailbox or uploaded XML files its base and IGV with no notice.                                                                         |
 | R-3.1         | A routing rule cannot match on the sender profile (`RoutingField` has no such field).                                                                                                                                 |
 | R-5.8         | A portal URL template such as `{ruc_emisor}` is refused by the config check (marked `shortcut:` there).                                                                                                               |
 | R-6.6         | The ERP's Sheets writes send RAW without the `'` escape the flow A sink adds. Nothing is evaluated on write; owner: does the escape cover them too?                                                                   |
@@ -224,10 +219,8 @@ post-MVP (D57).
 | Rule             | Gap                                                                                                                                                                                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | §3 privacy, D219 | A portal URL reaches GitHub in the probe report while its taught link is only `proposed`; the spec says only once the owner approved it. `test_pipeline_portal_probe.py` asserts today's behaviour. Owner: post the report only after [Aprobar], or amend §3? |
-| BR-F20, D209(4)  | After the captcha tries run out the last reason stays `captcha_wrong`, so BR-F07/F13 says the comprobante was not found, with no captcha bullet, portal link or BR-F21 line.                                                                                  |
 | BR-F03, D219     | A learned portal with an open broken gap still gets the D167 retry and not the BR-F03 line: only directory portals are checked.                                                                                                                               |
 | BR-F18, D208(4)  | A RUC unknown to the store directory shows the portal key (`learned-<ruc>`) instead of a comercio name. Owner: which name?                                                                                                                                    |
-| BR-F19           | A captcha answer typed after the timeout is answered only while BR-F05 is the newest question; a later BR-F07 or BR-F16 hides it.                                                                                                                             |
 | BR-F07, D208     | After a captcha timeout the bullet says the portal had no comprobante, and no portal link is offered. No bullet is specified for this case.                                                                                                                   |
 | BR-F01, D153     | Flow A no longer lists `sunat_sol`, so the owner's own company invoice reads "SUNAT: no aplica (solo para facturas de tu empresa)". Owner.                                                                                                                    |
 | BR-F09           | A mailbox XML over 2 MB is skipped with no reason, so the bullet says nothing was found.                                                                                                                                                                      |
