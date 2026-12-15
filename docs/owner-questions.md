@@ -428,6 +428,8 @@ built: queued downloads run one right after another.
 
 ### 31. Captura: the second Microsoft sign-in method
 
+**Decided 2026-12-15: A.** R-7.9 now says device code only; the work tenant is out of scope (D91).
+
 The requirement asks for a browser sign-in as a fallback. Only the device-code sign-in exists, and the work account it
 was meant for is out of scope.
 
