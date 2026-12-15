@@ -344,7 +344,12 @@ async def _teach_offer(
     try:
         await teach(
             conn,
-            TeachContext(profiles=setup.profiles, sender=addressee, resolver=setup.resolver),
+            TeachContext(
+                profiles=setup.profiles,
+                owner_profile=setup.owner_profile,
+                sender=addressee,
+                resolver=setup.resolver,
+            ),
             int(ruc_emisor),
             reading.value("razon_social"),
             url,

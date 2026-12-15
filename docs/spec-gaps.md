@@ -26,8 +26,6 @@ has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs
 
 | Id    | Gap                                                                                                                                                                                                                                                                        |
 | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-S12 | "Te envío el PDF" pins no invoice: with a second invoice open, a PDF sent without quoting gets BR-D14, which asks to reply to "la foto del comprobante" (a key invoice has none). Quoting the bot's question works. Owner call: pin it, or reword the clause and the text. |
-| R-S14 | A date older than `max_invoice_age_days` still shows ⚠️ Revisa when the official PDF's text gave it (`pipeline/summary.py` `review_fields`, D80). Owner call: keep the age warning, or drop it as the clause says.                                                         |
 
 Fixed in the same change: with downloads switched off, or no Perunio key, a skip flag left by an earlier block no longer answers "Perunio: parado" instead of BR-K05's downloads-off line (E-D660).
 
@@ -138,10 +136,9 @@ now cite `R-K12`, `R-K6` and spec section 3.
 Covered: requirements `R-G1` to `R-G40` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
 by reading the code; decisions only where a finding touched them. `R-G39` (the switch) is left unbuilt by `E-D266`.
 
-| Where         | Gap                                                                                                                                                            |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller.                                             |
-| R-G5, E-D046  | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)? |
+| Where         | Gap                                                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller. |
 
 Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
 an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).
@@ -208,7 +205,6 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 | R-9.5         | `/estado` shows no step timings: the text waits for the owner ([mock-up](mockups-estado-step-timings.md), copy question 29) and durations are only logged.                                                            |
 | R-9.7         | Flow B keeps a chat-sent PDF and the XML after the send (only photos go). Deleting them would break a resend (R-7.8), which attaches the local files. Owner: keep them, or fetch them back from the folder to resend? |
 | R-9.17        | Owner: fork runs need approval only for first-time contributors (repository setting). The spec says `pip-audit` and bandit run on every push and PR; they are path-gated, so a docs-only PR skips them.               |
-| R-10.2        | Any admin can approve a taught link; the spec says the owner.                                                                                                                                                         |
 
 Fixed in the same change: a refused manual upload got no reply (R-1.11); an unreadable Telegram message was not logged
 (R-1.2); an edit kept the earlier "Confirmar" (D126); BR-D10 after a laptop receipt or "Ya llegó" had no folder link

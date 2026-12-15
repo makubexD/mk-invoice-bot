@@ -109,6 +109,7 @@ def _context() -> TeachContext:
     }
     return TeachContext(
         profiles=profiles,
+        owner_profile=ADMIN,
         sender=Addressee("whatsapp", SENDER),
         resolver=FakeResolver(),
     )
@@ -119,7 +120,8 @@ def _context_with_sender(profile_id: str) -> TeachContext:
     ctx = _context()
     profile = ctx.profiles[SENDER].model_copy(update={"name": "Asistente Dos", "whatsapp": "51988888887"})
     profiles: dict[str, Profile] = {**ctx.profiles, profile_id: profile}
-    return TeachContext(profiles=profiles, sender=Addressee("whatsapp", profile_id), resolver=ctx.resolver)
+    sender = Addressee("whatsapp", profile_id)
+    return TeachContext(profiles=profiles, owner_profile=ADMIN, sender=sender, resolver=ctx.resolver)
 
 
 async def _outbox(
@@ -166,10 +168,10 @@ def _owner_text() -> str:
     )
 
 
-async def test_propose_stores_the_link_and_asks_each_admin(
+async def test_propose_stores_the_link_and_asks_only_the_owner(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-10.2: a valid link is stored proposed, thanks the sender and asks each admin."""
+    """R-10.2: a valid link is stored proposed, thanks the sender and asks only the owner."""
     ctx = _context()
     async with db_pool.connection() as conn:
         await teach(conn, ctx, ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
@@ -181,7 +183,7 @@ async def test_propose_stores_the_link_and_asks_each_admin(
     assert link == TaughtLink(ISSUER_RUC, GOOD_URL, SENDER, "proposed")
     assert sender_rows == [(MESSAGES["BR-S06"], "BR-S06", [])]
     assert owner_rows == [(_owner_text(), "BR-S06", _decision_buttons())]
-    assert second_rows == [(_owner_text(), "BR-S06", _decision_buttons())]
+    assert second_rows == []
 
 
 async def test_propose_invalid_link_raises_and_queues_nothing(
@@ -275,7 +277,7 @@ async def test_propose_newer_different_link_replaces_the_waiting_one(
         (_owner_text(), "BR-S06", _decision_buttons()),
         (expected_owner, "BR-S06", _decision_buttons(2)),
     ]
-    assert second_admin_rows == owner_rows
+    assert second_admin_rows == []
 
 
 async def test_propose_link_for_approved_issuer_changes_nothing(
@@ -403,7 +405,9 @@ def _message(profile_id: str, text: str) -> InboundMessage:
 def _setup(*, github_repo: str | None = None) -> TeachSetup:
     """Return a teach setup from the example profiles, a fake resolver and an optional repo."""
     ctx = _context()
-    return TeachSetup(profiles=ctx.profiles, resolver=ctx.resolver, github_repo=github_repo)
+    return TeachSetup(
+        profiles=ctx.profiles, owner_profile=ctx.owner_profile, resolver=ctx.resolver, github_repo=github_repo
+    )
 
 
 def _setup_with_sender_channel() -> TeachSetup:
@@ -411,7 +415,12 @@ def _setup_with_sender_channel() -> TeachSetup:
     setup = _setup()
     sender = setup.profiles[SENDER].model_copy(update={"preferred_channel": "whatsapp"})
     profiles = {**setup.profiles, SENDER: sender}
-    return TeachSetup(profiles=profiles, resolver=setup.resolver, github_repo=setup.github_repo)
+    return TeachSetup(
+        profiles=profiles,
+        owner_profile=setup.owner_profile,
+        resolver=setup.resolver,
+        github_repo=setup.github_repo,
+    )
 
 
 def _button_press(profile_id: str, button_id: str) -> InboundMessage:
@@ -1010,7 +1019,7 @@ async def test_press_after_the_link_row_is_deleted_answers_decided(
 async def test_press_from_a_non_admin_changes_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D226, BR-S06: only an admin's press counts; another sender's press answers nothing."""
+    """D226, BR-S06: only the owner's press counts; another sender's press answers nothing."""
     async with db_pool.connection() as conn:
         assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
         await _insert_gap(conn)
@@ -1141,7 +1150,7 @@ async def test_press_replacement_version_approves_the_new_link(
         await handle_press(
             conn,
             _press(ADMIN, approved=True, version=2),
-            TeachSetup(profiles=second.profiles, resolver=second.resolver),
+            TeachSetup(profiles=second.profiles, owner_profile=ADMIN, resolver=second.resolver),
         )
         link = await taught_links.get(conn, ISSUER_RUC)
         admin_rows = await _outbox(conn, ADMIN)
@@ -1529,3 +1538,20 @@ async def test_press_reject_rejects_a_worked_entry_so_the_fetch_finds_no_portal(
 
     assert state == learned_portals.REJECTED
     assert await PoolLearnedPortals(db_pool).portal_for(str(ISSUER_RUC)) is None
+
+
+async def test_press_by_an_admin_who_is_not_the_owner_changes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-10.2: a second admin's [Aprobar] leaves the link proposed and answers nothing."""
+    async with db_pool.connection() as conn:
+        await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+
+        await handle_press(conn, _press("segundo", approved=True), _setup())
+
+        link = await taught_links.get(conn, ISSUER_RUC)
+        rows = await _outbox(conn, "segundo")
+
+    assert link is not None
+    assert link.state == "proposed"
+    assert rows == []
