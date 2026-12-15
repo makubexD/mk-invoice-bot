@@ -1973,7 +1973,8 @@ async def test_a_resend_needing_sign_in_alerts_and_runs_again_after_it(
     profile_id = f"deliver-{uuid4().hex}"
     cfg = _config(tmp_path, profile_id, mail_mode="laptop_outlook")
     invoice_id = await _delivered_invoice(db_pool, tmp_path, profile_id, state=state)
-    mode = RaisingMode(AuthRequired("personal"), completion="receipt")
+    account = f"acct-{uuid4().hex}"
+    mode = RaisingMode(AuthRequired(account), completion="receipt")
     handlers = _resend_handlers(db_pool, cfg, FakeDrive(), tmp_path, {"laptop_outlook": mode})
 
     await handlers[RESEND_LAPTOP_STEP](_job(invoice_id, RESEND_LAPTOP_STEP))
@@ -1982,14 +1983,14 @@ async def test_a_resend_needing_sign_in_alerts_and_runs_again_after_it(
         invoice = await _invoice_state(conn, invoice_id)
         outbox = await _outbox(conn, profile_id)
         other = await resume_waiting(conn, "microsoft", f"other-{profile_id}")
-        first = await resume_waiting(conn, "microsoft", "personal")
-        second = await resume_waiting(conn, "microsoft", "personal")
+        first = await resume_waiting(conn, "microsoft", account)
+        second = await resume_waiting(conn, "microsoft", account)
         cur = await conn.execute("SELECT step FROM jobs WHERE invoice_id = %s", (invoice_id,))
         steps = [row[0] for row in await cur.fetchall()]
     assert invoice[0] == state
     assert [rule_id for _, rule_id, _ in outbox] == ["BR-D01", "BR-D01_admin"]
     assert (other, second) == (0, 0)
-    assert first >= 1
+    assert first == 1
     assert steps == [RESEND_LAPTOP_STEP]
 
 

@@ -20,7 +20,6 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 8     | Captura         | Who approves a portal link                        | Decided: A                 |
 | 9     | Captura         | Promised in the spec, not in the bot              | Build one, drop three      |
 | 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub      | See entry                  |
-| 19    | Captura         | Sender text when a resend meets a broken template | New short text             |
 | 11    | Ventas          | Prices in a new version of a lapsed quotation     | Old prices, you check      |
 | 12    | Ventas, Compras | Names and sentences in mails and notices          | Follow the spec            |
 | 13    | Embarques       | Who gets the reminders; DNI in the history        | Decided: all, remove       |
@@ -30,6 +29,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | **C** |                 | **Later or on hold**                              |                            |
 | 17    | Impuestos       | Tax trail, five points                            | As in the mock-ups         |
 | 18    | Repo            | Make it private and rename it (O1 to O4)          | Wait for Meta verification |
+| 19    | Captura         | Sender text when a resend meets a broken template | New short text             |
 
 ## A. Blocking: a build waits for you
 
@@ -303,7 +303,7 @@ before the switch.
 - **Blocks:** the last step of E9 (the switch).
 - **Source:** [plan-erp-closing.md](plan-erp-closing.md), "Owner items".
 
-### 19. Captura: a resend that meets a broken Excel template
+### 20. Captura: a resend that meets a broken Excel template
 
 You press a resend button and the Excel template of the flow is wrong. The bot raises the template gap, but tells
 you nothing: the existing text promises an automatic retry, and a resend is not retried.

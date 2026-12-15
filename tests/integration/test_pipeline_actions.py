@@ -20,13 +20,15 @@ from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.pipeline.actions import ARRIVED_ACTION, INVALID_OK_ACTION, FieldAskSetup, send_not_confirmed
 from invoicebot.pipeline.done import MAIL_TO_KEY
+from invoicebot.pipeline.fetch_progress import make_fetch_progress_handler
 from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_prompt
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.intake_config import field_ask_setup
 from invoicebot.pipeline.outgoing import Addressee, queue_message
-from invoicebot.pipeline.summary_post import post_summary, save_summary_inputs
+from invoicebot.pipeline.summary_post import hold_summary_inputs, post_summary, save_summary_inputs
 from invoicebot.pipeline.unreadable import unreadable_text
+from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import (
     BUTTON_ARRIVED,
     BUTTON_CANCEL,
@@ -35,6 +37,7 @@ from invoicebot.rules.messages_es import (
     BUTTON_VIA_LAPTOP,
     CANCELLED_BY_USER,
     EDIT_INVALID,
+    FETCH_PROGRESS,
     FIELD_PICK,
     MESSAGES,
     STATUS,
@@ -2378,6 +2381,9 @@ async def test_invalid_ok_queues_the_progress_note_with_the_fetch(
     invoice_id = await _confirm_invalid_invoice(db_pool, profile_id, RULE_NOT_AUTHORIZED)
     roles = IntakeRoles(reprocess_min_interval_s=0, fetch_progress_after_s=20)
 
+    async with db_pool.connection() as conn, conn.transaction():
+        await hold_summary_inputs(conn, invoice_id, rule_id=RULE_NOT_AUTHORIZED, extra_lines=())
+
     async with db_pool.connection() as conn:
         await handle_inbound(
             conn,
@@ -2394,7 +2400,14 @@ async def test_invalid_ok_queues_the_progress_note_with_the_fetch(
         )
         jobs = await cur.fetchall()
 
+    now = datetime.now(UTC)
+    job = Job(id=1, invoice_id=invoice_id, step="fetch_progress", attempts=0, crashes=0, lease_until=now)
+    await make_fetch_progress_handler(db_pool)(job)
+    async with db_pool.connection() as conn:
+        texts = await _texts(conn, profile_id)
+
     assert jobs == [("fetch", False), ("fetch_progress", True)]
+    assert texts == [("BR-F17", FETCH_PROGRESS.format(id=invoice_id))]
 
 
 async def test_invalid_ok_on_br_v06_sets_fetching_docs_with_a_fetch_job(
