@@ -14,7 +14,7 @@ from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import ask_file
 from invoicebot.modules.exports.screens_invoice import agreed_proforma
 from invoicebot.modules.exports.screens_place import workable
-from invoicebot.modules.exports.screens_send import send_button
+from invoicebot.modules.exports.screens_send import send_button, sent_button
 
 _CODES = ("container", "seal_customs", "seal_line", "seal_extra")
 _LABELS = {
@@ -196,7 +196,7 @@ async def _answer(ctx: ModuleContext, operation: records.Operation, noted: docum
     if done and noted.unsent:
         doc = letters.invoice_number(await records.files_of(ctx.conn, operation.id))
         text = ctx.texts["EM-205"].format(doc=doc)
-        buttons.insert(0, button("sent", ctx.texts["EM-137"], operation.id))
+        buttons.insert(0, sent_button(ctx, operation.id, noted))
     buttons[:0] = await send_button(ctx, operation, "bl_ok")
     await ctx.reply("EM-058", record=operation.number, buttons=tuple(buttons), text=text)
 

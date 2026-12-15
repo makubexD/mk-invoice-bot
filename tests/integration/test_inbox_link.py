@@ -348,3 +348,29 @@ async def test_a_pick_after_gastos_is_turned_off_answers(db_pool: Pool, tmp_path
         assert "Factura" in said(reply)
         assert "Vincular a un gasto" not in buttons(reply)
     assert await _state(db_pool) == [("pending", "missing")]
+
+
+async def test_a_filing_that_fails_leaves_an_ignored_sender_off_the_list(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I9, R-I10: ignored while the files were being filed; the reply does not promise the list."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _expense(db_pool)
+    asked = await _asked(chat, mail)
+
+    async def ignored_meanwhile(_message_id: str) -> tuple[MediaFile, ...]:
+        await _sql(
+            db_pool,
+            "INSERT INTO inbox_ignored (address, added_by, hides_verified)"
+            " SELECT sender, decided_by, true FROM inbox_mail",
+        )
+        raise StorageUnavailable("down")
+
+    mail.attachments = ignored_meanwhile  # type: ignore[method-assign]  # ignored mid-job
+
+    done = await chat.press(asked["Es otro documento"])
+
+    assert "ya no está en la lista" in said(done)
+    assert await _state(db_pool) == [("ignored", "missing")]

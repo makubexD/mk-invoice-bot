@@ -91,3 +91,16 @@ async def test_corregir_asks_the_weight_then_the_seals(db_pool: Pool, tmp_path: 
     noted = await _unit(db_pool, operation_id)
     assert (noted.seal_customs, noted.seal_line, noted.seal_extra) == ("B11111", "HL22222", "C33333")
     assert await _weight(db_pool, operation_id) == Decimal("22000")
+
+
+async def test_a_second_tap_does_not_answer_the_next_seal(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E21: with both seals different, the first question's button answers the first only."""
+    chat = _chat(db_pool, tmp_path, text="A99999 HL99999 Peso Neto 22100")
+    operation_id = await _operation(db_pool, chat, _NOTED)
+    first = _one(await _upload(chat, operation_id), "EM-042")
+    _one(await chat.press(first.buttons[0].id), "EM-042")
+
+    assert await chat.press(first.buttons[0].id) == []
+
+    noted = await _unit(db_pool, operation_id)
+    assert (noted.seal_customs, noted.seal_line) == ("A99999", "HL12345")

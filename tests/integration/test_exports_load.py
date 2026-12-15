@@ -201,3 +201,21 @@ def test_a_day_over_six_months_past_is_next_years(text: str, today: date, day: d
 def test_an_hour_is_read_with_or_without_minutes(text: str, found: time | None) -> None:
     """R-E11: the hour is a time of day."""
     assert load_time(text) == found
+
+
+@_LOOP
+@pytest.mark.parametrize("answer", [0, 1], ids=["told", "not-to-tell"])
+async def test_an_old_notice_button_does_not_answer_a_newer_one(
+    db_pool: Pool, tmp_path: Path, answer: int
+) -> None:
+    """R-E12: the hour changed since, so the button shows the notice as it is now."""
+    chat, op = await _confirmed(db_pool, tmp_path)
+    await _at_patio(chat, op)
+    old = await _filled(chat, op)
+    await chat.press(f"emb_edit_{op}_hour")
+    await chat.send("7:30")
+
+    again = _one(await chat.press(old.buttons[answer].id), "EM-018")
+
+    assert "07:30" in again.text
+    assert (await _operation(db_pool)).noticed_at is None

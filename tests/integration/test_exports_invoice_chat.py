@@ -196,3 +196,20 @@ async def test_a_wrong_invoice_undoes_an_accepted_one(db_pool: Pool, tmp_path: P
 
     assert "✗ Moneda" in wrong.text
     assert (await _noted(db_pool, operation_id)).invoice_ok_at is None
+
+
+async def test_a_number_typed_for_a_replaced_invoice_is_not_taken(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E24: another invoice was filed while EM-065 waited."""
+    chat, files, operation_id, matching = await _ready(db_pool, tmp_path)
+    files[_XML] = replace(matching, doc=None)
+    _one(await _upload(chat, operation_id, _XML), "EM-065")
+    async with db_pool.connection() as conn:  # another person's upload
+        await conn.execute(
+            "INSERT INTO exports_files (operation_id, kind, file_id, name, added_by)"
+            " SELECT operation_id, kind, 'newer', 'newer.pdf', added_by FROM exports_files"
+            " WHERE kind = 'invoice'"
+        )
+
+    _one(await chat.send("E001-13"), "EM-011")
+
+    assert [f.doc for f in await _invoices(db_pool, operation_id)] == [None, None]
