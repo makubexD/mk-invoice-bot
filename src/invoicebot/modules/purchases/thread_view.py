@@ -37,8 +37,8 @@ async def _thread(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     def entry(mail: ReadMail, zone: ZoneInfo) -> str:
         """Marked unless it left from our mailbox, or its sender is vouched for and known."""
         known = mail.sender in ours or thread_mail.is_suppliers(mail.sender, address)
-        shown = _entry(mail, zone)
-        return shown if mail.sent or (mail.verified and known) else f"{mark}\n{shown}"
+        text = _entry(mail, zone)
+        return text if mail.sent or (mail.verified and known) else f"{mark}\n{text}"
 
     async def show(task: TaskContext) -> None:
         try:

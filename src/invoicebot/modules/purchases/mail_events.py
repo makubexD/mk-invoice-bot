@@ -40,7 +40,7 @@ _FILES_SHOWN = 5
 #: One message of a reply notice: its text, its values and its buttons.
 type _Said = tuple[str, dict[str, str], tuple[Button, ...]]
 #: Keeps CP-020, with its heading, under 1024 characters.
-_SNIPPET_CHARS = 800
+SNIPPET_CHARS = 800
 _FILE_SHOWN_CHARS = 80
 #: The longest address mail allows; a longer one is not shown.
 _ADDRESS_CHARS = 254
@@ -227,7 +227,7 @@ class PurchasesMail:
             await self._tell_reply(task, conn, about, [("CP-193", {"writer": writer}, ())], held=False)
             return
         names = [_base_name(name) for name in mail.attachment_names[:_NAMES_KEPT]]
-        snippet = mail.snippet[:_SNIPPET_CHARS]
+        snippet = mail.snippet[:SNIPPET_CHARS]
         event_id = await mail_records.add_reply(
             conn, request.id, mail.id, snippet, names, verified=mail.verified
         )
@@ -248,7 +248,7 @@ class PurchasesMail:
             said = [
                 (
                     text_id,
-                    {"snippet": unlinked(snippet, _SNIPPET_CHARS)},
+                    {"snippet": unlinked(snippet, SNIPPET_CHARS)},
                     _text_buttons(task, request, event_id),
                 )
             ]

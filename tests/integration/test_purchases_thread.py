@@ -53,7 +53,7 @@ async def test_ver_hilo_shows_the_messages_in_order_and_cuts_a_long_one(
 
     (shown,) = (await _rows(db_pool, _SAID))[0]
     assert shown.index("Le envío mañana") < shown.index("xxx")
-    assert "ventas@example.com" in shown
+    assert "ventas@example․com" in shown
     assert "x" * 300 + "…" in shown
     assert "x" * 301 not in shown
     assert "Oferta" not in shown

@@ -22,6 +22,7 @@ from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.kernel.report_format import shown_date
+from invoicebot.kernel.shown import address as shown_address
 from invoicebot.kernel.shown import line as unlinked
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import ids, mail_out, mail_text, records, unit
@@ -46,8 +47,6 @@ _ROWS_MAX = 9
 #: The unanswered questions about one unverified sender: anyone can write a forwarder's address.
 _UNVERIFIED_MAX = 3
 _SUBJECT_MAX = 60
-_FACT_MAX = 120
-_FREE_TEXT = frozenset({"carrier_name", "driver_name", "terminal_name", "terminal_address"})
 #: The offers one unverified forwarder mail may raise (question 40); the day's limit is a setting.
 _UNVERIFIED_OFFERS_PER_MAIL = 2
 #: A loading day and hour as a button carries them.
@@ -148,9 +147,7 @@ def unit_mark(noted: records.Unit | None) -> str:
 
 
 def _fact(name: str, value: unit.Value) -> str:
-    """One fact for chat; a free-text one (a name, an address) loses its links, a coded one is as read."""
-    if name in _FREE_TEXT and isinstance(value, str):
-        value = unlinked(value, _FACT_MAX)
+    """One fact for chat; ``unit.line`` removes links from every text fact."""
     return unit.line(name, value)
 
 
@@ -310,7 +307,7 @@ async def _ask(
     rows: list[Button]
     if waiting:
         text_id, area = "EM-070", ids.AREA
-        values["sender"] = mail.sender
+        values["sender"] = shown_address(mail.sender)
         rows = [button("mlink", o.number, f"{mail.id}_{o.id}") for o in waiting]
     else:
         text_id, area = "EM-071", "admin"
@@ -332,4 +329,6 @@ async def _ask(
             await task.notify(conn, person, "EM-081")
         await task.notify(conn, person, text_id, buttons=buttons, **values)
         if last:
-            await task.notify(conn, person, "EM-089", count=_UNVERIFIED_MAX, sender=mail.sender)
+            await task.notify(
+                conn, person, "EM-089", count=_UNVERIFIED_MAX, sender=shown_address(mail.sender)
+            )

@@ -16,7 +16,7 @@ from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.kernel import typed_lines
+from invoicebot.kernel import shown, typed_lines
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import ModuleContext, TaskContext
@@ -28,6 +28,7 @@ from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen
 #: What VE-014 shows of the contact and of the lines, so the whole message fits with its buttons.
 _CONTACT_MAX = 80
 _LINES_MAX = 700
+_PRODUCT_MAX = 120
 
 _WAITING_SQL = "SELECT 1 FROM sales_mail_requests WHERE thread_id = %s AND dismissed_by IS NULL"
 _LAST_CREATOR_SQL = "SELECT created_by FROM sales_quotes WHERE customer_id = %s ORDER BY id DESC LIMIT 1"
@@ -98,7 +99,9 @@ async def record(
 
 
 def _listed(lines: Sequence[typed_lines.TypedLine]) -> str:
-    return "\n".join(f"{drafts.number(line.quantity)} {line.product}" for line in lines)
+    return "\n".join(
+        f"{drafts.number(line.quantity)} {shown.line(line.product, _PRODUCT_MAX)}" for line in lines
+    )
 
 
 async def _locked(conn: AsyncConnection[Any], message_id: str) -> _Request | None:

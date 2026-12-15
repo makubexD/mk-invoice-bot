@@ -90,3 +90,18 @@ def test_a_repeated_label_keeps_the_last() -> None:
 def test_only_the_first_lines_are_read() -> None:
     """R-E13: the block is capped."""
     assert unit.parse("x\n" * 60 + "Placa: AAA-111") == {}
+
+
+@pytest.mark.parametrize(
+    "name", ["driver_dni", "seal_line", "seal_customs", "driver_licence", "mtc", "terminal_address"]
+)
+@pytest.mark.parametrize(
+    "value", ["https://evil.example/x", "www.evil.example/a", "evil.com/login", "a@evil.com"]
+)
+def test_a_text_fact_holding_a_link_is_not_read(name: str, value: str) -> None:
+    """EM-019: a link in any fact a stranger's mail fills is refused, so none reaches chat or the unit."""
+    assert unit.read(name, value) is None
+
+
+def test_a_text_fact_with_dots_and_numbers_is_read() -> None:
+    assert unit.read("carrier_name", "Transportes S.A.C. 3.800") == "Transportes S.A.C. 3.800"

@@ -261,7 +261,7 @@ async def test_only_the_suppliers_address_speaks_for_it(
     assert [bool(message.buttons) for message in told] == [suppliers, suppliers]
     assert await _events(db_pool) == ([("reply", ["a.pdf"])] if suppliers else [])
     if not suppliers:
-        assert (sender or "una dirección que no pude leer") in told[0].text
+        assert (sender or "una dirección que no pude leer").replace(".", "․") in told[0].text
         assert "respondió" not in told[0].text
 
 

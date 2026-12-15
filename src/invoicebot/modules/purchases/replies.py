@@ -9,6 +9,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.shown import line as unlinked
 from invoicebot.modules.purchases import mail_records
+from invoicebot.modules.purchases.mail_events import SNIPPET_CHARS
 from invoicebot.modules.purchases.screens import (
     SCREENS,
     Seams,
@@ -49,4 +50,4 @@ async def _read(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
     if found is None:
         await SCREENS["card"](ctx, seams, msg, request_arg)
         return
-    await _answer(ctx, seams, msg, request_arg, "CP-010", mail=unlinked(found[0], 800))
+    await _answer(ctx, seams, msg, request_arg, "CP-010", mail=unlinked(found[0], SNIPPET_CHARS))
