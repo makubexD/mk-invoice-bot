@@ -57,6 +57,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 48    | Captura         | Choose what each flow downloads (PDF, XML, both)   | Build as drawn               |
 | 49    | Ventas          | Company logo on the proforma                       | Keep it in your template     |
 | 52    | All modules     | Cap the replies to one person                      | Waiting                      |
+| 55    | Gastos          | Same invoice number twice for one vendor           | A: refuse, as Recibos does   |
 | **C** |                 | **Later or on hold**                               |                              |
 | 17    | Impuestos       | Tax trail, five points                             | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public         |
@@ -805,6 +806,32 @@ strict xfail in `test_bank_walk_1215.py`).
 
 - **Blocks:** a kernel brief; flips the xfail.
 - **Source:** edge-review #448 M1, #447, `tests/integration/test_bank_walk_1215.py`.
+
+### 55. Gastos: the same invoice number twice for one vendor
+
+"Adjuntar" then "Factura" files the number it reads or is typed, even when another expense of the same vendor that is
+not annulled already has it. The mail-filing and invoice-pick paths skip such a number, and Recibos refuses it
+(`invoice_filed`, R-G40), but the specs (R-G13, R-G16) do not say what a manual attach does, so the code is unchanged.
+
+| Options                                                                                       | Recommended and why                                                     |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| A. Refuse with a notice (new copy GA-xxx) / B. Allow it and pin that in a test / C. Warn only | A: the same number twice means one invoice is counted twice in the book |
+
+- **Blocks:** a build brief; A needs new copy, which goes through `docs/copy-questions.md`.
+- **Source:** edge-review #448 and #468, `changes.number_taken`, `screens_attach._file_invoice`.
+
+### 56. Captura: an invoice and a credit note that share one Drive file name
+
+The capture name template has no `tipo`, so an invoice and a credit note of one issuer, date and serie-numero get the
+same file name. `put_file` reuses any file with that name and uploads nothing, so the second PDF or XML is not filed and
+its completion message links to the first file.
+
+| Options                                                                                                                                            | Recommended and why                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| A. Compare md5 as `expenses/drive.save_file` does: same bytes reuse, other bytes file under a distinct name / B. Add `{tipo}` to the name template | A: no rename of files already filed, one rule for both Drive writers; B renames new files only, old pairs stay shared |
+
+- **Blocks:** a build brief in `sinks/google_drive.py` only (capture code, not ERP); tests for PDF and XML, and the link in the completion message.
+- **Source:** `docs/security-notes.md` Low row on `sinks/google_drive.py`; the row stays until this is built.
 
 ### 57. Gastos: one owner row beside the same folder name in two months
 

@@ -90,7 +90,7 @@ def accounts_fit(accounts: Sequence[Mapping[str, Any]]) -> bool:  # YAML
     """Whether these accounts are valid together, as the bank's model checks them (R-G30)."""
     try:
         # Any folder: only the accounts are asked about here.
-        BankSettings.model_validate({"statements_folder_id": "-", "accounts": list(accounts)})
+        BankSettings.model_validate({"statements_folder_id": "root", "accounts": list(accounts)})
     except ValidationError:
         return False
     return True

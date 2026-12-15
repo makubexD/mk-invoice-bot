@@ -142,7 +142,7 @@ def test_money_keeps_a_negative_amount_readable() -> None:
 
 
 def _settings(*accounts: BankAccount) -> BankSettings:
-    return BankSettings(statements_folder_id="folder", accounts=accounts)
+    return BankSettings(statements_folder_id="statements-folder", accounts=accounts)
 
 
 def test_status_with_nothing_missing_and_nothing_unrecorded_says_all_filed() -> None:

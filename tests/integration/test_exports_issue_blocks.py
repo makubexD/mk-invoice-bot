@@ -17,7 +17,7 @@ from integration.exports_chat import (
     sent,
 )
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
-from integration.test_exports_guide import _one
+from integration.test_exports_guide import _one, _unit, _upload
 from integration.test_exports_issue_chat import (
     _ready,
     clean_series,  # noqa: F401  autouse once imported
@@ -124,6 +124,19 @@ async def test_a_file_step_opened_before_the_attempt_saves_nothing(db_pool: Pool
 
     _one(replies, "EM-098")
     assert await _files(db_pool, operation_id) == 0
+
+
+async def test_a_guide_number_typed_while_an_attempt_waits_is_not_saved(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E46: the guide number typed once an attempt waits answers EM-098 and is not saved."""
+    chat, operation_id, _ = await _ready(db_pool, tmp_path)
+    _one(await _upload(chat, operation_id), "EM-065")
+    await _attempt_of(db_pool, operation_id, "guide")
+
+    _one(await chat.send("eg07-99"), "EM-098")
+
+    assert (await _unit(db_pool, operation_id)).guide_doc is None
 
 
 async def test_a_booking_upload_still_works(db_pool: Pool, tmp_path: Path) -> None:

@@ -166,6 +166,13 @@ def test_a_named_booking_needs_digits_and_a_bound(text: str, booking: str | None
         ("abc12345", "ABC12345", True),
         ("ABC1", "ABC1", False),
         ("", "ABC12345", False),
+        ("Ref ABC/12345.", "ABC/12345", True),
+        ("Ref ABC12345.", "ABC/12345", True),
+        ("Ref MAEU12345678.", "MAEU 12345678", True),
+        ("Ref MAEU-12345678.", "MAEU12345678", True),
+        ("Ref MAEU 1234-5678.", "maeu-12345678", True),
+        ("Ref XMAEU12345678", "MAEU 12345678", False),
+        ("Ref A B", "A-B", False),
     ],
 )
 def test_a_booking_is_mentioned_only_as_a_whole_token(text: str, booking: str, found: bool) -> None:
