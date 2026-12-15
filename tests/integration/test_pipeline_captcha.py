@@ -18,7 +18,9 @@ from invoicebot.config.models import Brand, Config, Portal, Store, StoreDirector
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchedFile, Fetcher, FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.browser.protocol import CaptchaChallenge, CaptchaForm
+from invoicebot.pipeline.captcha import AskContext, AskedInvoice, _caption
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, make_fetch_handler
+from invoicebot.pipeline.outgoing import Addressee
 from invoicebot.pipeline.steps import CAPTCHA_TIMEOUT_STEP, DELIVER_STEP
 from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import MESSAGES
@@ -377,3 +379,23 @@ async def test_portal_without_a_captcha_fetches_as_before(
     assert await _count(db_pool, _ROWS, invoice_id) == 0
     assert await _jobs(db_pool, invoice_id, CAPTCHA_TIMEOUT_STEP) == []
     assert not (tmp_path / "captchas").exists()
+
+
+@pytest.mark.parametrize(("in_padron", "shown"), [(True, "TIENDA TAUGHT SAC"), (False, "RUC 20000000002")])
+async def test_taught_portal_is_named_by_padron_name_else_ruc(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], in_padron: bool, shown: str
+) -> None:
+    """BR-F18, D208: a RUC outside the store list is named by its padrón razón social, else "RUC <n>"."""
+    unknown_ruc = "20000000002"
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute("DELETE FROM padron WHERE ruc = %s", (int(unknown_ruc),))
+        if in_padron:
+            await conn.execute(
+                "INSERT INTO padron (ruc, razon_social, estado, condicion) VALUES (%s, %s, %s, %s)",
+                (int(unknown_ruc), shown, "ACTIVO", "HABIDO"),
+            )
+        context = AskContext(Path(), _directory(), 120.0, Addressee("whatsapp", "p"))
+        text = await _caption(conn, context, AskedInvoice(1, unknown_ruc, after_wrong=False), "BR-F18")
+
+    assert text == MESSAGES["BR-F18"].format(portal=shown, minutes=TIMEOUT_MINUTES)
+    assert "learned-" not in text

@@ -32,8 +32,8 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 19    | All modules     | Alert when a job fails after the reply was sent   | Decided: A, built            |
 | 22    | Captura         | Razón social beside the buyer's RUC               | Build as drawn               |
 | 23    | Captura         | An approved portal link that stops working        | Keep it                      |
-| 25    | Captura         | Shop name for a portal you taught                 | Padrón name, else RUC        |
-| 26    | Captura         | SUNAT line on your own company's invoice          | Leave it out                 |
+| 25    | Captura         | Shop name for a portal you taught                 | Decided: A, built            |
+| 26    | Captura         | SUNAT line on your own company's invoice          | Decided: A, built            |
 | 27    | Captura         | A filing failure before the mail                  | Keep it                      |
 | 28    | Captura         | "I will add the PDF later"                        | Change the text              |
 | 29    | Captura         | What the queue limit counts                       | Invoices with work due       |
@@ -338,8 +338,8 @@ Bot:  🔐 El portal de learned-20000000002 pide un captcha. Escríbeme las letr
 ```
 
 - **A.** The razón social from the padrón, else "RUC 20000000002". **B.** Always "RUC 20000000002".
-- **Recommended:** A.
-- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-F18, D208(4)".
+- **Decided (2026-12-15): A, built.**
+- **Source:** specs/06, "BR-F18, D208(4)".
 
 ### 26. Captura: the SUNAT line on your own company's invoice
 
@@ -351,8 +351,8 @@ Bot:  • SUNAT: no aplica (solo para facturas de tu empresa)
 ```
 
 - **A.** Leave the SUNAT line out when the invoice is your company's. **B.** Say "• SUNAT: sin acceso SOL configurado".
-- **Recommended:** A.
-- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-F01, D153".
+- **Decided (2026-12-15): A, built.**
+- **Source:** specs/06, "BR-F01, D153".
 
 ### 27. Captura: a filing failure before the mail
 
