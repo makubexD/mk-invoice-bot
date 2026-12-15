@@ -37,8 +37,9 @@ class Shipped:
     """One quotation's embarque.
 
     ``invoiced`` is its export invoices less its credit notes, None until there is a numbered
-    invoice and every document has its amount. A total typed by someone other than the admin does not count
-    until the admin confirms it (E-D472): meanwhile it is None, and Resultados shows the proforma.
+    invoice and every document has its amount. A number or total typed by someone other than the admin
+    does not count until the admin confirms it (E-D472): meanwhile it is None, and Resultados shows the
+    proforma.
     """
 
     load_date: date | None
@@ -57,7 +58,9 @@ class _File:
 
 def _invoiced(filed: list[_File]) -> Decimal | None:
     documents = export_amounts.counted(filed)
-    if not any(f.kind == "invoice" for f in documents) or any(f.total is None or f.typed_unconfirmed for f in documents):
+    if not any(f.kind == "invoice" for f in documents) or any(
+        f.total is None or f.typed_unconfirmed for f in documents
+    ):
         return None
     return export_amounts.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in documents)
 
