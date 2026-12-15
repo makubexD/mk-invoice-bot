@@ -355,7 +355,8 @@ EXPORTS = Catalog(
         "EM-611": "Confirmaste el remitente. Si el archivo es un comprobante de pago, puedes registrarlo.",
         "EM-612": "Avisos al día de correos sin verificar",
         "EM-618": (
-            "El inicio debe ser antes del fin de ese horario. Cambia primero el otro extremo y vuelve a intentarlo."
+            "El inicio debe ser antes del fin de ese horario. "
+            "Cambia primero el otro extremo y vuelve a intentarlo."
         ),
         "EM-613": "Escribe cuántos avisos al día puede dar un correo de agencia que no pude verificar.",
         "EM-614": (
