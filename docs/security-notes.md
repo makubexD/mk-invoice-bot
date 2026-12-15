@@ -16,14 +16,14 @@ Checked 2026-12-14. `pip-audit` and OSV report nothing for the locked set, but n
 inside a wheel, so a bundled library can be old while the audit is clean. These are bigger than a patch and no
 PyPI advisory requires them; each needs its own change.
 
-| Update                                | Why it matters                                                                                           | What to check first                            |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| playwright 1.64.1 to 1.66.0           | Chromium 156 to 160, which loads external portal pages; 1.65 takes Node and `cross-spawn` security fixes | Portal fetches live, not only in CI            |
-| cryptography 50.0.2 to 51.0.1 (major) | OpenSSL 4.0.3 to 4.1.1; no security note in the changelog                                                | It comes in through `pyjwt[crypto]` and `msal` |
-| opencv-python-headless 5.0 to 5.1     | Reads photos; 5.1 bundles FFmpeg 9.0.2 (5.0 has 8.1.1); no security note                                 | OCR and QR reading on real photos              |
-| msal 1.40                             | Minor release, no advisory; pinned `==1.39.0`, used only by `auth/msal_cache.py`                         | Changelog                                      |
+| Update                      | Why it matters                                                                                           | What to check first                 |
+| --------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| playwright 1.64.1 to 1.66.0 | Chromium 156 to 160, which loads external portal pages; 1.65 takes Node and `cross-spawn` security fixes | Portal fetches live, not only in CI |
+| msal 1.40                   | Minor release, no advisory; pinned `==1.39.0`, used only by `auth/msal_cache.py`                         | Changelog                           |
 
 Minor updates applied 2026-12-15 (changelogs read: fastapi 0.167 to 0.168.1 add features only, uvicorn 0.57 adds the opt-in `--timeout-lame-duck`): fastapi 0.168.1, uvicorn 0.57.0, setup-uv v10.4.2 (CI), cyclonedx-python-lib, filelock, grimp, idna, librt, platformdirs, pytest-xdist, stevedore. `pyee` 14 to 16 is major and follows the Playwright pin.
 
-Rechecked 2026-12-15: `pip-audit` on the exported lock finds nothing; `urllib3` 2.8.0 to 2.8.1 (patch) applied. The
-other open minors above are unchanged, and `requires-python` and the image's Python (3.12.16) are the same.
+Rechecked 2026-12-15: `pip-audit` on the exported lock finds nothing; `urllib3` 2.8.0 to 2.8.1 (patch) and
+`opencv-python-headless` 5.0 to 5.1 applied (QR decode and OCR preprocessing compared by hash on the 6 sample photos:
+same result before and after). The other open minors above are unchanged, and `requires-python` and the image's
+Python (3.12.16) are the same.
