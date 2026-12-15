@@ -7,6 +7,12 @@ The steps to try by hand once a module is on are listed at the top of [live-run]
 - **[server]**: only possible on the server. Whoever looks after the server does it.
 - **[/admin]**: done in the chat, by the owner or an admin. Changes in "Módulos" and "Datos" are the owner's alone.
 
+**Everything here happens on the live bot, with the live account (owner's decision, 2026-12-15).** There is no trial
+stack and no test bot: the owner is the bot's only user and admin, so a first check is done with real data you can
+undo, as each step says. The old trial stack is [optional and unused](#optional-and-unused-the-trial-stack); skip it.
+Because the bot writes real rows and sends real mail, read "[Before any mail leaves](#before-any-mail-leaves-the-recipient-allowlist)"
+before `sales`, `purchases` or `exports`.
+
 ## Where things stand (2026-12-14)
 
 - On: capture, `admin` and `catalog`. `catalog` was turned on on 2026-12-14; its first load has not run (step 2); deploy the R-C23 fix, merged
@@ -82,6 +88,79 @@ chat counts only where `DATABASE_URL` is set, as in the container: `podman exec 
 
 What is chosen in "Módulos" or "Ajustes" wins over `erp.yaml`.
 
+### What you enter and where it ends up, per module
+
+All of it is typed or pasted in live `/admin` → "Módulos" → the module → "Datos" (the bot checks each file before it
+saves it) unless the row says otherwise. A Drive or Sheets id is the part of the link after `/folders/` or `/d/`.
+
+| Module      | You enter                                                              | Written to                                                                                                                          |
+| ----------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog`   | nothing in "Datos"; first load: Drive folder id (server)               | the bot's database; reads old files and mail, writes no Drive                                                                       |
+| `bank`      | Google account, statements folder, one "Nueva cuenta" each             | the statements folder in Drive (renamed copies of the PDFs); the database                                                           |
+| `expenses`  | both Google accounts, invoices folder, book and tab, accountants' copy | the invoices folder in Drive; rows in the Gastos book; the whole copy tab; reads the mailbox                                        |
+| `receipts`  | nothing                                                                | the database, and the expense it becomes                                                                                            |
+| `sales`     | Google account, company mail, operations folder, proforma and its tab  | quotation PDFs in the operations folder; the proforma Sheet read; mail sent from the company mailbox; payments into the Gastos book |
+| `results`   | nothing                                                                | nothing (read only)                                                                                                                 |
+| `exports`   | nothing new; letterhead, seller, images in "Mensajes" and "Ajustes"    | shipment files in the operations folder; mail to the forwarder                                                                      |
+| `purchases` | nothing new (reuses Ventas' mailbox and folder)                        | requests and orders by mail; supplier files in the operations folder; expenses on payment                                           |
+| `inbox`     | nothing new                                                            | reads the mailbox; files a linked mail's attachments into an expense's folder                                                       |
+
+### Google permissions: what each module asks for
+
+The sign-in (server `auth-google`, or "Ajustes" → "Google") asks for these scopes, taken from `src/invoicebot/google_scopes.py`
+and added to what the account already has. They are asked for the modules that are on or have saved "Datos", per account:
+
+| When                                                 | Account                              | Permission asked                               |
+| ---------------------------------------------------- | ------------------------------------ | ---------------------------------------------- |
+| `expenses` on, its settings complete                 | the Gastos account                   | Drive (`drive`) and Sheets (`spreadsheets`)    |
+| `expenses` on                                        | the Gastos mailbox account           | Gmail read (`gmail.readonly`)                  |
+| the ERP has a Drive account (`bank`, `expenses`, …)  | that account                         | Drive                                          |
+| the above and `sales` on                             | that account                         | Sheets (the proforma)                          |
+| `mail` set in `erp.yaml` or chosen in "Datos" (R-Q9) | the company mailbox                  | Gmail read and Gmail compose (`gmail.compose`) |
+| a module with saved "Datos" (on or not yet)          | its account, and its mailbox account | Drive and Sheets; Gmail read for the mailbox   |
+| catalog first load (`auth-google --catalog-load`)    | the load account                     | Drive read-only and Gmail read; revoke after   |
+
+**Single consent, only if a scope is missing.** An account already signed in with every scope in its row needs nothing.
+After "Datos" changes (a new account, or the company mail chosen for the first time), run the sign-in once for that
+account: Google shows one consent screen listing only the new permissions. A missing scope shows as "con error" on the card or
+as K-001 on first use (step 5 above). Nothing is asked for a module that adds no scope: `results`,
+`receipts`, `exports` and `inbox` reuse what `expenses`, `sales` and `mail` already hold.
+
+### Switching a module off again
+
+Every module can be switched off without losing data; it only stops answering, and the Menú drops its button.
+
+- **[/admin]** "Módulos" → the module → "Apagar" → "Confirmar". It is refused with the reason while another module needs
+  it (AD-619: "Gastos" while "Recibos" is on; turn the dependent one off first).
+- **[server]** `invoicebot module off <name> --yes` does the same (manual, [ERP modules](erp-modules.md#switching-a-module-from-the-server)).
+- Saved "Datos", rows, files and the Drive and mailbox sign-ins stay. Turn it on later with "Encender".
+- What was done already stays done: sent mail, a payment's book row (an expense with a payment cannot be cancelled),
+  files in Drive. So make the first check with something you can undo, as each step says.
+
+### Before any mail leaves: the recipient allowlist
+
+Real customer, supplier and forwarder addresses never get mail while the bot is being tried. The ERP mail has its own
+switch in `erp.yaml`, apart from `mail.send_enabled` of `config.yaml` (which stops the invoice mail only). With
+`send_enabled` off, every "Enviar" of Ventas, Compras and Embarques saves a Gmail draft and says `no salió nada`.
+To rehearse real sends, turn it on and list **three test addresses of yours** (a test customer, a test supplier, a test
+forwarder; never real ones, and never in the repository):
+
+```yaml
+mail:
+  account: owner
+  send_enabled: true
+  send_only_to: [cliente@example.com, proveedor@example.com, agente@example.com]
+```
+
+- With the list set, a mail with any other address among its To or CC is held whole as a draft (the copy the bot adds
+  for the person who pressed "Enviar" is not checked). Without the list, `send_enabled: true` sends to anyone, so never
+  turn it on without the list.
+- `scripts/check_erp_config.py` refuses an entry that is not a plain address, naming the key and not the value.
+- The policy is read when the app starts: after changing either key, restart the app (a config reload does not change
+  it). Held mails leave their drafts in Gmail; send them by hand only if you mean to.
+- To stop test mail: set `send_enabled: false` again and restart. The list is removed only when real customers are
+  meant to get mail, on the owner's word.
+
 Only the owner changes "Módulos" and "Datos" (modules on or off, which mailbox is read and which account sends, the
 folders and sheets); others with "Admin" can look. Still give "Admin" only to trusted people: in "Ajustes" they can
 change, over what "Datos" holds, the Facturas folder, the bank statements folder, the Gastos book and its first row, the
@@ -113,8 +192,7 @@ supplier the SUNAT list does not give is saved "sin verificar", and a missing ex
 
 ## 2. `catalog` (Catálogo)
 
-**Before:** step 1. Before real data, the pre-prod gate ([§19](erp-modules.md#19-erp-modules-r-k17-r-k18-r-k24), "Before real data"): a test bot with its own
-database, a hand test on the phone of whoever will keep the catalog, one trial load and one merge undone.
+**Before:** step 1. Before real data, the pre-prod gate ([§19](erp-modules.md#19-erp-modules-r-k17-r-k18-r-k24), "Before real data"), done on the live bot: a hand test on the phone of whoever will keep the catalog, one `--dry-run` load and one merge undone.
 
 **You provide:**
 
@@ -163,7 +241,7 @@ no second copy is made. Have the first real one checked on the server.
 
 - The Gastos book is up to date. The previous month is checked once and saved; after day 3 it runs at once.
 - Dates in column B show `dd/mm/yyyy`; nothing below the last movement in columns A to K.
-- A first run on **copies**, with a test bot and database. On the live bot a test expense writes real rows.
+- A first run on **copies** of the book, the accountants' copy and the invoices folder (make them in Drive and put their ids in "Datos"), then change "Datos" to the real ones. A test expense on the real book writes real rows.
 - `bank` on, with last month's statements filed.
 
 **You provide:** the invoices folder, the book and its tab, the accountants' copy (a different file; the bot overwrites
@@ -424,7 +502,10 @@ can read it.
 Leave `notices.whatsapp_template` unset: each template message is paid. If ever wanted, it needs a template approved by
 Meta (**[server]**) and "Ajustes" → "WhatsApp" → "Pagar plantillas" (owner only).
 
-## Trial stack: a second bot on the Drive "ERP trial" copies
+## Optional and unused: the trial stack
+
+**Not part of the turn-on (owner, 2026-12-15).** The live bot is used directly, with no test bot. `deploy/compose.trial.yml` and
+`scripts/trial_secrets.py` stay in the repository, unused, until the owner says to delete them; nothing above needs them. What follows is kept only in case a second bot is wanted later.
 
 A second instance on the same machine, for rehearsing a turn-on. It has its own Compose project (`invoicebot-trial`),
 ports (8081, and 5433 for its database, both loopback only), database, volumes, config folder, secrets and test bot. Nothing of the live bot is mounted or published.
