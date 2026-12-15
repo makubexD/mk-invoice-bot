@@ -14,6 +14,7 @@ from code_key import CODE_KEY
 from integration.admin_chat import Pool
 from integration.settings_shop import EXAMPLE_CONFIG
 from invoicebot import app as bot
+from invoicebot.config.checks import Problem
 from invoicebot.config.loader import load_config
 from invoicebot.kernel.registry import ModuleProblem
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
@@ -38,7 +39,9 @@ async def clean(db_pool: Pool) -> AsyncIterator[None]:
     async def wipe() -> None:
         async with db_pool.connection() as conn:
             await conn.execute("DELETE FROM outbox")
-            await conn.execute("DELETE FROM ops_state WHERE key LIKE 'module_off:%'")
+            await conn.execute(
+                "DELETE FROM ops_state WHERE key LIKE 'module_off:%' OR key LIKE 'config_unused:%'"
+            )
 
     await wipe()
     yield
@@ -87,6 +90,28 @@ async def test_a_name_no_module_has_is_told_as_unknown(db_pool: Pool) -> None:
     assert set(await _alerts(db_pool)) == {
         "bnak: con error. La configuración tiene datos que el bot no conoce: bnak"
     }
+
+
+async def test_options_with_no_effect_are_told_once_by_their_keys(db_pool: Pool) -> None:
+    """R-9.6, BR-E08: each admin gets AD-816 naming the keys; a restart inside the window adds none."""
+    cfg = load_config(EXAMPLE_CONFIG)
+    off_on_purpose = Problem("PORTAL_NOT_ACTIVE", "portals/x.yaml:status", "x", blocking=False)
+    warnings = (
+        Problem("LLM_FALLBACK_NOT_BUILT", "llm_fallback.flows.personal_google", "x", blocking=False),
+        off_on_purpose,
+    )
+
+    await bot._tell_config_warnings(db_pool, cfg, warnings)
+    await bot._tell_config_warnings(db_pool, cfg, warnings)
+    await bot._tell_config_warnings(db_pool, cfg, (off_on_purpose,))
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = 'AD-816'"
+        )
+        texts = [str(text) for (text,) in await cur.fetchall()]
+    assert len(texts) == sum(profile.admin for profile in cfg.profiles.values())
+    assert all(": llm_fallback.flows.personal_google. " in text for text in texts)
 
 
 class _NoPort:

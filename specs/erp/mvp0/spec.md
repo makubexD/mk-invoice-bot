@@ -217,24 +217,25 @@ name cut to 20 characters.
 
 ### Google sign-in from the chat (R-K42)
 
-| Id     | Text                                                                                                  |
-| ------ | ----------------------------------------------------------------------------------------------------- |
-| AD-800 | Cuentas de Google\n{accounts}                                                                         |
-| AD-801 | Abre este enlace con la cuenta {mailbox} y acepta los permisos. Vale 10 minutos y sirve una sola vez. |
-| AD-802 | Listo: {google} ({mailbox}) quedó conectada. Facturas que retomo: {count}.                            |
-| AD-803 | El enlace de {google} venció.                                                                         |
-| AD-804 | No diste el permiso a {google}.                                                                       |
-| AD-805 | Entraste con otra cuenta; {google} es {mailbox}.                                                      |
-| AD-806 | Google no entregó el permiso a {google}.                                                              |
-| AD-807 | No pude terminar la conexión de {google}. Intenta otra vez.                                           |
-| AD-808 | Conectar {google}                                                                                     |
-| AD-809 | Abrir Google                                                                                          |
-| AD-810 | {google} ({mailbox}): conectada, permisos al día                                                      |
-| AD-811 | {google} ({mailbox}): falta un permiso                                                                |
-| AD-812 | {google} ({mailbox}): sin conectar o vencida                                                          |
-| AD-813 | Google                                                                                                |
-| AD-814 | El ingreso a Google desde el chat no está configurado en el servidor.                                 |
-| AD-815 | {google} ({mailbox}): no pude comprobarlo ahora                                                       |
+| Id     | Text                                                                                                          |
+| ------ | ------------------------------------------------------------------------------------------------------------- |
+| AD-800 | Cuentas de Google\n{accounts}                                                                                 |
+| AD-801 | Abre este enlace con la cuenta {mailbox} y acepta los permisos. Vale 10 minutos y sirve una sola vez.         |
+| AD-802 | Listo: {google} ({mailbox}) quedó conectada. Facturas que retomo: {count}.                                    |
+| AD-803 | El enlace de {google} venció.                                                                                 |
+| AD-804 | No diste el permiso a {google}.                                                                               |
+| AD-805 | Entraste con otra cuenta; {google} es {mailbox}.                                                              |
+| AD-806 | Google no entregó el permiso a {google}.                                                                      |
+| AD-807 | No pude terminar la conexión de {google}. Intenta otra vez.                                                   |
+| AD-808 | Conectar {google}                                                                                             |
+| AD-809 | Abrir Google                                                                                                  |
+| AD-810 | {google} ({mailbox}): conectada, permisos al día                                                              |
+| AD-811 | {google} ({mailbox}): falta un permiso                                                                        |
+| AD-812 | {google} ({mailbox}): sin conectar o vencida                                                                  |
+| AD-813 | Google                                                                                                        |
+| AD-814 | El ingreso a Google desde el chat no está configurado en el servidor.                                         |
+| AD-815 | {google} ({mailbox}): no pude comprobarlo ahora                                                               |
+| AD-816 | En tu configuración hay opciones que todavía no hacen nada: {options}. El bot las ignora y sigue funcionando. |
 
 ## 5. Decisions
 

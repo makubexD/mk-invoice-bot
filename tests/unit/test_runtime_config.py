@@ -131,6 +131,18 @@ def test_non_blocking_check_problem_still_loads(tmp_path: Path) -> None:
     assert set(runtime.directory.portals) == {"portal-nuevo"}
 
 
+def test_an_option_with_no_effect_loads_and_is_kept_as_a_warning(tmp_path: Path) -> None:
+    """R-9.6, BR-E08: the config still loads; the ignored option is carried for the log and the admins."""
+    settings = _settings(tmp_path)
+    document = _example_document()
+    document["llm_fallback"]["flows"]["personal_google"] = True
+    _write_config(settings, document)
+
+    runtime = load_runtime_config(settings)
+
+    assert [problem.path for problem in runtime.warnings] == ["llm_fallback.flows.personal_google"]
+
+
 def test_loading_the_config_does_not_import_playwright() -> None:
     """D82: the field-template dry run (D228) keeps Playwright out of the main process."""
     probe = "import sys, invoicebot.runtime_config; sys.exit('playwright' in sys.modules)"
