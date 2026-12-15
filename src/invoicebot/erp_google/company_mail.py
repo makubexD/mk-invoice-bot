@@ -19,6 +19,7 @@ from datetime import UTC, date, datetime, timedelta
 from email.message import EmailMessage, Message
 from email.utils import getaddresses
 from html import unescape
+from itertools import islice
 from typing import Any
 
 import httpx
@@ -74,6 +75,8 @@ _MAX_PAGES = 5
 _CATCH_UP_PAGES = 50
 _PAGE_SIZE = "100"
 _MAX_NAMES = 20
+#: An inline image up to here, shown in the body by its Content-ID, is a signature or logo, not a file.
+_SIGNATURE_IMAGE_MAX_BYTES = 64 * 1024
 _MAX_REFERENCES = 20
 _MAX_TEXT_CHARS = 500
 #: How much of a mail's text is kept: a request's lines are near its start.
@@ -161,8 +164,27 @@ def _line(value: object) -> str:
     return "".join(c for c in words if unicodedata.category(c) not in {"Cc", "Cf"})[:_MAX_TEXT_CHARS]
 
 
+_CID_REFERENCE = re.compile(r"cid:([^\"'\s>)]+)", re.IGNORECASE)
+
+
 def _files(message: Message) -> list[Message]:
-    return [part for part in message.walk() if part.get_filename()][:_MAX_NAMES]
+    """The named parts of a message that are files; a footer logo is not one, so it takes no place in the cap.
+
+    ``attachment_names`` and ``attachments()`` both come from here, so their indexes stay the same.
+    """
+    shown = {m.lower() for m in _CID_REFERENCE.findall(_part_text(message, "text/html", _MAX_HTML_BYTES))}
+    named = (part for part in message.walk() if part.get_filename() and not _is_signature_image(part, shown))
+    return list(islice(named, _MAX_NAMES))
+
+
+def _is_signature_image(part: Message, shown: set[str]) -> bool:
+    """Whether ``part`` is a small image the HTML body shows by Content-ID, as a footer logo is (R-E34)."""
+    disposition = str(part.get_content_disposition() or "")
+    cid = str(part["Content-ID"] or "").strip().strip("<>").lower()
+    if part.get_content_maintype() != "image" or disposition == "attachment" or cid not in shown or not cid:
+        return False
+    payload = part.get_payload(decode=True)
+    return isinstance(payload, bytes) and len(payload) <= _SIGNATURE_IMAGE_MAX_BYTES
 
 
 def _file(part: Message) -> MediaFile:
