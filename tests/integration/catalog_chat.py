@@ -25,7 +25,7 @@ from psycopg_pool import AsyncConnectionPool
 from integration.catalog_db import COMPANY_ANEXOS, COMPANY_RUC, clear_catalog
 from integration.expenses_fakes import FakeMedia
 from invoicebot.api.intake_route import IntakeDeps, persist
-from invoicebot.channels.base import Button, InboundMessage, OutboundMessage
+from invoicebot.channels.base import Button, Document, InboundMessage, OutboundMessage
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.telegram.parse import parse_update
 from invoicebot.channels.whatsapp.parse import parse_webhook
@@ -84,6 +84,7 @@ class Sent:
     text: str
     buttons: tuple[Button, ...]
     rule_id: str | None
+    document: Document | None = None
 
 
 class Replies(list[Sent]):
@@ -306,7 +307,7 @@ class CatalogChat:
         async with self._pool.connection() as conn:
             cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", (last_id,))
             queued = [OutboundMessage.model_validate(r[0]) for r in await cur.fetchall()]
-        self._last = Replies(Sent(m.text, tuple(m.buttons), m.rule_id) for m in queued)
+        self._last = Replies(Sent(m.text, tuple(m.buttons), m.rule_id, m.document) for m in queued)
         return self._last
 
     async def _open(self) -> IntakeDeps:

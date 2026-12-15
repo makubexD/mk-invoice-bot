@@ -31,6 +31,7 @@ SALES_GROUP = "AD-130"
 PURCHASES_GROUP = "AD-131"
 EXPENSES_GROUP = "AD-132"
 EXPORTS_GROUP = "AD-155"
+PACKING_DESIGN_GROUP = "AD-830"
 MESSAGING_GROUP = "AD-150"
 PAID_TEMPLATES = "AD-151"
 PAID_NO = "AD-152"
@@ -319,6 +320,7 @@ ADMIN_CATALOG = Catalog(
         PURCHASES_GROUP: "Compras",
         EXPENSES_GROUP: "Gastos",
         EXPORTS_GROUP: "Embarques",
+        PACKING_DESIGN_GROUP: "Diseño del packing",
         MESSAGING_GROUP: "WhatsApp",
         PAID_TEMPLATES: "Pago de WhatsApp",
         PAID_NO: "No pagar",
@@ -532,6 +534,8 @@ ADMIN_CATALOG = Catalog(
             "En tu configuración hay opciones que todavía no hacen nada: {options}. "
             "El bot las ignora y sigue funcionando."
         ),
+        "AD-831": "Listo: {setting} queda en {value}. Vale para los PDF nuevos.",
+        "AD-832": "Ver PDF",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -548,6 +552,7 @@ ADMIN_CATALOG = Catalog(
                 "AD-112",
                 "AD-113",
                 "AD-114",
+                "AD-832",
             ),
             LABEL,
         ),
@@ -573,6 +578,7 @@ ADMIN_CATALOG = Catalog(
                 PURCHASES_GROUP,
                 EXPENSES_GROUP,
                 EXPORTS_GROUP,
+                PACKING_DESIGN_GROUP,
                 MESSAGING_GROUP,
                 PAID_TEMPLATES,
                 PAID_NO,

@@ -12,7 +12,7 @@ from functools import cache
 from io import BytesIO
 from itertools import pairwise
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from reportlab.lib.utils import ImageReader, simpleSplit
 from reportlab.pdfbase import pdfmetrics
@@ -24,6 +24,7 @@ from invoicebot.modules.exports.packing_data import Line, PackingList
 
 FONT_DIRS: tuple[Path, ...] = (Path("/usr/share/fonts"), Path.home() / ".local/share/fonts")
 _TEXT, _BOLD, _SANS, _TITLE, _SERIF = "pl-text", "pl-bold", "pl-sans", "pl-title", "pl-serif"
+_SERIF_BOLD = "pl-serif-bold"
 #: Each font's file and how far below the baseline its box ends, as a share of its size.
 _FONTS: Mapping[str, tuple[str, float]] = {
     _TEXT: ("Carlito-Regular.ttf", 0.25),
@@ -31,7 +32,38 @@ _FONTS: Mapping[str, tuple[str, float]] = {
     _SANS: ("LiberationSans-Regular.ttf", 0.21),
     _TITLE: ("LiberationSans-Bold.ttf", 0.21),
     _SERIF: ("LiberationSerif-Regular.ttf", 0.216),
+    _SERIF_BOLD: ("LiberationSerif-Bold.ttf", 0.216),
 }
+
+#: The choices /admin offers for the page (R-E49); the first of each is the page as it was.
+FontChoice = Literal["mixed", "carlito", "arial", "times"]
+TextSize = Literal["normal", "small", "large"]
+LogoSize = Literal["normal", "small", "medium"]
+LogoSide = Literal["left", "right"]
+SignatureSize = Literal["normal", "small", "large"]
+SignaturePlace = Literal["same", "left", "right", "up", "down"]
+#: The font each role takes when the whole page is one family; "mixed" keeps each role's own.
+_FAMILIES: Mapping[str, Mapping[str, str]] = {
+    "mixed": {},
+    "carlito": {_SANS: _TEXT, _TITLE: _BOLD, _SERIF: _TEXT},
+    "arial": {_TEXT: _SANS, _BOLD: _TITLE, _SERIF: _SANS},
+    "times": {_TEXT: _SERIF, _BOLD: _SERIF_BOLD, _SANS: _SERIF, _TITLE: _SERIF_BOLD},
+}
+_TEXT_SCALE: Mapping[str, float] = {"small": 0.9, "normal": 1.0, "large": 1.1}
+_LOGO_SCALE: Mapping[str, float] = {"small": 0.6, "medium": 0.8, "normal": 1.0}
+_SIGNATURE_SCALE: Mapping[str, float] = {"small": 0.8, "normal": 1.0, "large": 1.1}
+#: One step of 3.5 mm, right and down (R-E49).
+_STEP = 3.5 * 72 / 25.4
+_SIGNATURE_MOVE: Mapping[str, tuple[float, float]] = {
+    "same": (0.0, 0.0),
+    "left": (-_STEP, 0.0),
+    "right": (_STEP, 0.0),
+    "up": (0.0, -_STEP),
+    "down": (0.0, _STEP),
+}
+#: The boxes of the logo and of the signature as left, top, width and height.
+_LOGO_BOX = (37.5, 5.25, 117.5, 87.8)
+_SIGNATURE_BOX = (351.9, 549.0, 230.9, 133.1)
 
 _WIDTH, _HEIGHT = 612.0, 792.0
 _SMALL, _MEDIUM, _LARGE = 8.04, 9.96, 11.04
@@ -40,6 +72,9 @@ _SMALLEST = 4.0
 _BLACK, _BLUE, _TEAL = (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.32, 0.6, 0.56)
 _LEFT, _MIDDLE, _RIGHT = 40.6, 354.1, 558.9
 _COLUMNS = (_LEFT, 78.0, _MIDDLE, 407.4, 454.4, 505.9, _RIGHT)
+#: Where the totals' values end, and the most they and a total's label take.
+_NET_END, _GROSS_END, _SUM_ROOM = 500.8, 553.8, 46.0
+_LABEL_LEFT, _LABEL_ROOM = 359.6, 98.0
 #: The right edges of the four weight columns.
 _WEIGHTS = (402.2, 449.4, 501.2, 554.3)
 #: The lines a page takes: the first has the parties above them, and the last the closing block below.
@@ -65,6 +100,18 @@ class Images:
     #: The page's background art, fitted to the page from its bottom edge.
     header: bytes | None = None
     signature: bytes | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Design:
+    """How the page looks; the defaults are the page without any choice (R-E49)."""
+
+    font: FontChoice = "mixed"
+    text_size: TextSize = "normal"
+    logo_size: LogoSize = "normal"
+    logo_side: LogoSide = "left"
+    signature_size: SignatureSize = "normal"
+    signature_place: SignaturePlace = "same"
 
 
 class FontMissing(RuntimeError):
@@ -106,6 +153,15 @@ _FOOT = _Style(_SERIF, _MEDIUM)
 @dataclass(frozen=True, slots=True)
 class _Page:
     canvas: Canvas
+    design: Design
+
+    def font(self, role: str) -> str:
+        """The font that draws ``role`` in this design."""
+        return _FAMILIES[self.design.font].get(role, role)
+
+    def size(self, size: float) -> float:
+        """``size`` in this design."""
+        return size * _TEXT_SCALE[self.design.text_size]
 
     def text(
         self,
@@ -116,16 +172,21 @@ class _Page:
         *,
         align: float = 0.0,
         fit: float | None = None,
-    ) -> None:
-        """Write ``text``; ``align`` is the share of its width left of ``x`` (0.5 centres, 1 ends there)."""
-        size = style.size
+    ) -> float:
+        """Write ``text`` and return the width it took.
+
+        ``align`` is the share of its width left of ``x`` (0.5 centres, 1 ends there).
+        """
+        font, size = self.font(style.font), self.size(style.size)
         if fit is not None:
-            while _width(text, style.font, size) > fit and size > _SMALLEST:
+            while _width(text, font, size) > fit and size > _SMALLEST:
                 size -= 0.2
         self.canvas.setFillColorRGB(*style.color)
-        self.canvas.setFont(style.font, size)
-        y = _HEIGHT - (bottom - _FONTS[style.font][1] * size)
-        self.canvas.drawString(x - align * _width(text, style.font, size), y, text)
+        self.canvas.setFont(font, size)
+        y = _HEIGHT - (bottom - _FONTS[font][1] * size)
+        width = _width(text, font, size)
+        self.canvas.drawString(x - align * width, y, text)
+        return width
 
     def across(self, top: float, left: float = _LEFT, right: float = 559.4, thick: float = 0.5) -> None:
         self.canvas.setFillColorRGB(*_BLACK)
@@ -153,10 +214,21 @@ class _Page:
 
 def _letterhead(page: _Page, data: PackingList, images: Images) -> None:
     page.image(images.header, 0, 0, _WIDTH, _HEIGHT)
-    page.image(images.logo, 37.5, 5.25, 117.5, 87.8)
+    left, top, width, height = _LOGO_BOX
+    scale = _LOGO_SCALE[page.design.logo_size]
+    mirrored = page.design.logo_side == "right"
+    page.image(
+        images.logo,
+        _WIDTH - left - width * scale if mirrored else left,
+        top + height * (1 - scale),
+        width * scale,
+        height * scale,
+    )
+    # With the logo on the right the lines start at the left margin instead of ending at the right one.
+    x, align = (_WIDTH - 571, 0.0) if mirrored else (571.0, 1.0)
     for index, line in enumerate(data.letterhead.splitlines()):
         style = _Style(_SANS, _MEDIUM, _TEAL if "@" in line else _BLACK)
-        page.text(571, 41 + index * 13.2, line, style, align=1, fit=390)
+        page.text(x, 41 + index * 13.2, line, style, align=align, fit=390)
     page.across(94.8, 40, 576)
 
 
@@ -187,10 +259,10 @@ def _titles(page: _Page, words: Mapping[str, str], shift: float) -> None:
     top, bottom, pitch = 259.5 + shift, 303.9 + shift, 9.85
     for number, (left, right) in enumerate(pairwise(_COLUMNS)):
         room, size = right - left - 3, _SMALL
-        parts = simpleSplit(words[f"EM-{308 + number}"], _TEXT, size, room)
-        while len(parts) * pitch > bottom - top and size > _SMALLEST:
+        parts = simpleSplit(words[f"EM-{308 + number}"], page.font(_TEXT), page.size(size), room)
+        while len(parts) * pitch > bottom - top and page.size(size) > _SMALLEST:
             size -= 0.4
-            parts = simpleSplit(words[f"EM-{308 + number}"], _TEXT, size, room)
+            parts = simpleSplit(words[f"EM-{308 + number}"], page.font(_TEXT), page.size(size), room)
         first = (top + bottom) / 2 - len(parts) * pitch / 2 + pitch
         for index, part in enumerate(parts):
             page.text((left + right) / 2, first + index * pitch, part, _Style(size=size), align=0.5, fit=room)
@@ -217,6 +289,11 @@ def _table(page: _Page, words: Mapping[str, str], lines: Sequence[Line], shift: 
     page.across(bottom)
 
 
+def _label_room(value_width: float) -> float:
+    """The room a total's label has beside a value of this width."""
+    return min(_LABEL_ROOM, _NET_END - value_width - _LABEL_LEFT - 1.5)
+
+
 def _totals(page: _Page, data: PackingList, shift: float) -> None:
     """The totals and the shipment's facts, ``shift`` below their place."""
     words = data.words
@@ -233,8 +310,8 @@ def _totals(page: _Page, data: PackingList, shift: float) -> None:
     page.text(46.9, 471.9 + shift, cases, _SUM, fit=34)
     if pallets:
         page.text(96, 471.9 + shift, f"{pallets} {words['EM-315']}".strip(), _SUM)
-    page.text(500.8, 471.4 + shift, net, _VALUE, align=1)
-    page.text(553.8, 471.4 + shift, gross, _VALUE, align=1)
+    page.text(_NET_END, 471.4 + shift, net, _VALUE, align=1, fit=_SUM_ROOM)
+    page.text(_GROSS_END, 471.4 + shift, gross, _VALUE, align=1, fit=_SUM_ROOM)
 
     seals = "  ".join(seal for seal in (data.seal_customs, data.seal_line) if seal)
     for bottom, label, value in (
@@ -250,14 +327,15 @@ def _totals(page: _Page, data: PackingList, shift: float) -> None:
         (532.8, words["EM-322"], net, words["EM-324"]),
         (558.0, "", gross, words["EM-324"]),
     ):
-        page.text(359.6, bottom + shift, label, _LABEL, fit=98)
-        page.text(500.8, bottom + shift, value, _VALUE, align=1)
+        taken = page.text(_NET_END, bottom + shift, value, _VALUE, align=1, fit=_SUM_ROOM)
+        page.text(_LABEL_LEFT, bottom + shift, label, _LABEL, fit=_label_room(taken))
         page.text(511.5, bottom + shift, unit, _VALUE, fit=46)
     # The gross total's label takes two rows when it does not fit one.
-    parts = simpleSplit(words["EM-323"], _TEXT, _MEDIUM, 95)
+    parts = simpleSplit(words["EM-323"], page.font(_TEXT), page.size(_MEDIUM), 95)
     rows = (558.0,) if len(parts) < 2 else (545.8, 558.0)
     for bottom, part in zip(rows, [parts[:1], parts[1:]], strict=False):
-        page.text(359.6, bottom + shift, " ".join(part), _LABEL, fit=98)
+        room = _label_room(taken) if bottom == 558.0 else _LABEL_ROOM
+        page.text(_LABEL_LEFT, bottom + shift, " ".join(part), _LABEL, fit=room)
 
 
 def _signature(page: _Page, data: PackingList, images: Images, shift: float) -> None:
@@ -266,12 +344,22 @@ def _signature(page: _Page, data: PackingList, images: Images, shift: float) -> 
         page.across(top + shift, right=right, thick=0.7)
     for x in (_LEFT, 160.9, _MIDDLE, _RIGHT):
         page.down(x, 575 + shift, 672 + shift)
-    page.image(images.signature, 351.9, 549 + shift, 230.9, 133.1)
+    left, top, width, height = _SIGNATURE_BOX
+    scale = _SIGNATURE_SCALE[page.design.signature_size]
+    right_by, down_by = _SIGNATURE_MOVE[page.design.signature_place]
+    page.image(
+        images.signature,
+        left + width * (1 - scale) / 2 + right_by,
+        top + shift + height * (1 - scale) + down_by,
+        width * scale,
+        height * scale,
+    )
     base = 671.4 + shift
     page.text(46.2, base, f"{words['EM-325']} {data.date}".strip(), _FOOT, fit=112)
     page.text(166.6, base, words["EM-326"], _FOOT, fit=185)
     page.text(359.6, base, words["EM-327"], _FOOT, fit=195)
-    for index, part in enumerate(simpleSplit(data.remarks, _TEXT, _SMALL, 183)[:7]):
+    remarks = simpleSplit(data.remarks, page.font(_TEXT), page.size(_SMALL), 183)
+    for index, part in enumerate(remarks[:7]):
         page.text(166.6, 590 + shift + index * 10, part, fit=185)
 
 
@@ -291,7 +379,7 @@ def split(count: int) -> list[int]:
     return [*pages, left]
 
 
-def draw(data: PackingList, images: Images) -> bytes:
+def draw(data: PackingList, images: Images, design: Design | None = None) -> bytes:
     """The list as a PDF of as many letter pages as its lines need.
 
     Raises:
@@ -301,7 +389,7 @@ def draw(data: PackingList, images: Images) -> bytes:
     output = BytesIO()
     canvas = Canvas(output, pagesize=(_WIDTH, _HEIGHT), initialFontName=_TEXT)
     canvas.setTitle(data.words["EM-302"])
-    page = _Page(canvas)
+    page = _Page(canvas, design or Design())
     counts = split(len(data.lines))
     start = 0
     for number, count in enumerate(counts, start=1):

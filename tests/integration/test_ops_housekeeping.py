@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -10,6 +11,7 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.channels.base import SAMPLES_DIRECTORY
 from invoicebot.fetchers.perunio import PAID_DIRECTORY
 from invoicebot.ops.housekeeping import housekeep
 from invoicebot.pipeline.review import RULE_REVIEW
@@ -565,3 +567,20 @@ async def test_housekeep_counts_an_entry_it_cannot_remove(
     finally:
         locked.chmod(0o700)
         await _delete_invoices(db_pool, [invoice_id])
+
+
+async def test_housekeep_removes_only_old_samples(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-E49: a sample older than two days goes; a new one may still be waiting to send."""
+    folder = tmp_path / SAMPLES_DIRECTORY
+    folder.mkdir()
+    old, new = folder / "old.pdf", folder / "new.pdf"
+    old.write_bytes(b"x")
+    new.write_bytes(b"x")
+    three_days_ago = old.stat().st_mtime - 3 * 24 * 3600
+    os.utime(old, (three_days_ago, three_days_ago))
+
+    await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
+
+    assert [path.name for path in folder.iterdir()] == ["new.pdf"]

@@ -1,6 +1,6 @@
 # Mock-up: font, sizes and positions of the packing list, in /admin
 
-Docs only; nothing is built. Question 24 in [owner-questions.md](owner-questions.md). It adds a few fixed choices to
+Built (E-D710, R-E49). Question 24 in [owner-questions.md](owner-questions.md). It adds a few fixed choices to
 the page of R-E38; there is no free layout editor. Every default is the page as it is drawn today.
 
 The letterhead, logo, header art and signature are already yours to change:
