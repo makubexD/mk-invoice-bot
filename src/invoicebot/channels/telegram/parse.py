@@ -43,6 +43,8 @@ _COMMAND_AT_BOT_PATTERN = re.compile(r"^/([A-Za-z0-9_]+)@[A-Za-z0-9_]+")
 _OCTET_STREAM_MIME = "application/octet-stream"
 _XML_MIME = "application/xml"
 _XML_SUFFIX = ".xml"
+#: Message fields of a medium the bot does not keep, refused with BR-E07.
+_REFUSED_MEDIA = ("voice", "audio", "video", "video_note", "sticker")
 
 
 @dataclass(frozen=True)
@@ -291,7 +293,7 @@ def _content(message: dict[str, Any]) -> _Content | None:
     document = message.get("document")
     if document is not None:
         return _document_content(document, text)
-    return _Content(text=text)
+    return _Content(text=text, refused_file=any(key in message for key in _REFUSED_MEDIA))
 
 
 def _text(message: dict[str, Any]) -> str:

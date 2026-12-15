@@ -14,6 +14,7 @@ from invoicebot.modules.exports import documents, ids, invoice, issues, records,
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import WAIT, Seams, button, screen
 from invoicebot.modules.exports.screens_home import home
+from invoicebot.modules.results import api as results_api
 from invoicebot.modules.sales import api as sales_api
 
 #: Each step's line on the card.
@@ -110,7 +111,7 @@ async def _buttons(
     """The next step ("Usar v{n}" in its place while a newer version waits), "Archivos", "Más"."""
     files = button("files", ctx.texts["EM-108"], operation.id)
     if operation.state != "open":
-        return (files,)
+        return (files, *await _result_button(ctx, operation))
     does: tuple[Button, ...] = ()
     noted = await documents.get(ctx.conn, operation.id)
     found = _DOES.get(steps.next_step(operation, unit, noted))
@@ -130,6 +131,14 @@ async def _buttons(
     if (newer := await waiting_version(ctx, sale)) is not None and await may_change_versions(ctx, sale):
         does = (button("use", ctx.texts["EM-129"].format(version=newer), operation.id),)
     return (*does, files, button("more", ctx.texts["EM-109"], operation.id))
+
+
+async def _result_button(ctx: ModuleContext, operation: records.Operation) -> tuple[Button, ...]:
+    """[Resultado], once the shipment has sailed, for who may see results (E-D464)."""
+    if (await documents.get(ctx.conn, operation.id)).sailed_on is None:
+        return ()
+    found = results_api.card_button(ctx, operation.quote_id, ctx.texts["EM-565"])
+    return () if found is None else (found,)
 
 
 async def _totals_wait(
@@ -196,6 +205,7 @@ async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     if await records.booking_thread(ctx.conn, operation.id) is not None:
         rows.append(button("mails", ctx.texts["EM-180"], operation.id))
     rows += _cancel_button(ctx, operation)
+    rows += await _result_button(ctx, operation)
     rows.append(button("open", ctx.texts["EM-117"], operation.id))
     await ctx.reply("EM-109", record=operation.number, buttons=tuple(rows))
 

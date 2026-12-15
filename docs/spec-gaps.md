@@ -8,9 +8,7 @@ Covered: all 19 requirements `R-W1` to `R-W19` and decisions `E-D460` to `E-D473
 `tests/`; the 49 text ids (`RS-*`) are proved as a catalog by `tests/unit/test_results_texts.py`, so they have no test
 of their own by id.
 
-| Id     | Gap                                                                                                                                                                                                                                                                        |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E-D464 | The `[Resultado]` button on the embarque card was to come once E6b was merged. E6b is merged, and `modules/exports/screens_card.py` has no such button: `/resultados` is the only way in. Needs an owner call (a new button text is user-facing copy) and a mock-up first. |
+No open gaps.
 
 Fixed in the same change: the results text tests cited `R-W3` (computed when asked, nothing stored or sent) for the RS
 text catalog; they now cite spec section 3, and `tests/unit/test_results_module.py` proves R-W3 (no daily, periodic,
@@ -47,9 +45,9 @@ the 165 `CA-` texts of section 4 (all equal to the code's, compared by script; t
 the part plans, which were not checked), against `src/`, `migrations/` and `tests/`, by reading the code. `R-C9` to
 `R-C12` and `R-C22` were checked clause by clause on 2026-12-14; part of the decisions were only sampled.
 
-| Id    | Gap                                                                                                      |
-| ----- | -------------------------------------------------------------------------------------------------------- |
-| R-C11 | "Unique within the group" still tells accents apart: "Aceités" is created next to "Aceites". Owner call. |
+| Id    | Gap                                                                                                                    |
+| ----- | ---------------------------------------------------------------------------------------------------------------------- |
+| R-C11 | "Unique within the group" still tells accents apart: "Aceités" is created next to "Aceites". Owner call. (question 32) |
 
 Fixed in the same change: typing a vendor's name on the catalog home failed (R-C4), and restoring a supplier's or
 vendor's version wrote back the legal name and address SUNAT had since filled (R-C27, E-D690).
@@ -136,13 +134,13 @@ host was run. Checked by name only: the table and column list. Sampled only: the
 behavior, OCR crop details and regexes, per-adapter secret scoping, the gap and GitHub flows, the golden set and memory
 profile, and the laptop agent's checks. Stale statements were corrected in the design.
 
-| Id     | Gap                                                                                                                                                                                                                                   |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| §8     | BR-S01 counts every job not parked, retries due hours later included, so a person with 10 invoices each holding two scheduled retries is told "Estoy procesando 20 comprobantes" while the worker is idle. Owner call: what to count. |
-| §4     | A better photo closes the invoice that failed to read only when it quotes it (question 21).                                                                                                                                           |
-| §9     | No 10 s spacing between requests to one portal and no User-Agent setting; queued fetches run back to back. Owner call: build it or drop the sentence.                                                                                 |
-| R-7.9  | Microsoft sign-in has the device code only, not the auth-code + PKCE fallback; the work tenant is out of scope (D91). Owner call: amend the requirement.                                                                              |
-| R-10.2 | A learned portal is used before the owner approves it (D219, R-11.13); R-10.2 still says only after approval. Owner call: amend R-10.2.                                                                                               |
+| Id     | Gap                                                                                                                                                                                                                                                 |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §8     | BR-S01 counts every job not parked, retries due hours later included, so a person with 10 invoices each holding two scheduled retries is told "Estoy procesando 20 comprobantes" while the worker is idle. Owner call: what to count. (question 29) |
+| §4     | A better photo closes the invoice that failed to read only when it quotes it (question 21).                                                                                                                                                         |
+| §9     | No 10 s spacing between requests to one portal and no User-Agent setting; queued fetches run back to back. Owner call: build it or drop the sentence. (question 30)                                                                                 |
+| R-7.9  | Microsoft sign-in has the device code only, not the auth-code + PKCE fallback; the work tenant is out of scope (D91). Owner call: amend the requirement. (question 31)                                                                              |
+| R-10.2 | A learned portal is used before the owner approves it (D219, R-11.13); R-10.2 still says only after approval. Decided by D219 (owner); R-10.2 is not amended yet.                                                                                   |
 
 ## Observability (checked 2026-12-14)
 
@@ -182,15 +180,14 @@ post-MVP (D57).
 | Rule            | Gap                                                                                                                                                                                                                                                                                               |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BR-F03, D157    | A changed learned entry fixes its `PORTAL_BROKEN` gap only at the next start or reload. An approved link cannot be taught again (BR-S06), so for a broken one the gap and its waiting invoices stay until handled by hand; a directory portal serves only new invoices. Owner call (question 23). |
-| BR-F18, D208(4) | A RUC unknown to the store directory shows the portal key (`learned-<ruc>`) instead of a comercio name. Owner: which name?                                                                                                                                                                        |
+| BR-F18, D208(4) | A RUC unknown to the store directory shows the portal key (`learned-<ruc>`) instead of a comercio name. Owner: which name? (question 25)                                                                                                                                                          |
 | BR-F07, D208    | After a captcha timeout the bullet says the portal had no comprobante, and no portal link is offered. No bullet is specified for this case.                                                                                                                                                       |
-| BR-F01, D153    | Flow A no longer lists `sunat_sol`, so the owner's own company invoice reads "SUNAT: no aplica (solo para facturas de tu empresa)". Owner.                                                                                                                                                        |
-| BR-E07          | Audio, video and stickers reach intake as empty messages: no refusal.                                                                                                                                                                                                                             |
+| BR-F01, D153    | Flow A no longer lists `sunat_sol`, so the owner's own company invoice reads "SUNAT: no aplica (solo para facturas de tu empresa)". Owner. (question 26)                                                                                                                                          |
+| BR-E07          | Closed: audio, video and stickers are refused with BR-E07 (an open ERP screen answers it itself; a database person without one gets their usual answer); WhatsApp reactions and system events are dropped.                                                                                        |
 | BR-R03, BR-R07  | The text shows the RUC without the razón social. Mock-up first.                                                                                                                                                                                                                                   |
-| BR-D03          | A folder or Excel failure before the mail exists ends in BR-S03 with no batch. Owner: does "prepared" cover filing?                                                                                                                                                                               |
-| BR-D17          | The text promises "lo agrego cuando llegue"; nothing adds a PDF after `DONE` (R-5.9 is a MAY). Owner: build it or change the text.                                                                                                                                                                |
-| BR-D22          | `/revisar` also accepts a `review` batch, to post a lost BR-D19 again; the row names only `prepared`.                                                                                                                                                                                             |
-| BR-S01          | The cap counts jobs, not comprobantes (progress notes and 24 h rechecks count), so `{n}` overstates and a burst of about 7 can hit a cap of 20. Owner.                                                                                                                                            |
+| BR-D03          | A folder or Excel failure before the mail exists ends in BR-S03 with no batch. Owner: does "prepared" cover filing? (question 27)                                                                                                                                                                 |
+| BR-D17          | The text promises "lo agrego cuando llegue"; nothing adds a PDF after `DONE` (R-5.9 is a MAY). Owner: build it or change the text. (question 28)                                                                                                                                                  |
+| BR-S01          | The cap counts jobs, not comprobantes (progress notes and 24 h rechecks count), so `{n}` overstates and a burst of about 7 can hit a cap of 20. Owner. (question 29)                                                                                                                              |
 | BR-D04, BR-S05  | Only the message exists: `/enviar` and the write tools are post-MVP.                                                                                                                                                                                                                              |
 
 Fixed in the same change: GitHub gets an issuer name only from the padrón (R-11.12); an edit after [Confirmar] asks

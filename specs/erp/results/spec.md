@@ -12,8 +12,8 @@ A **container** is an accepted quotation; its number (`RK-2026-013`) is also its
 
 | ID    | Requirement                                                                                                                                                                                                                                                                                 |
 | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-W1  | The module `results` is off by default. With it off nothing of E8 shows: no `/resultados`, no question in Gastos, no register button.                                                                                                                                                       |
-| R-W2  | Only the owner sees results. Another admin who opens them is refused.                                                                                                                                                                                                                       |
+| R-W1  | The module `results` is off by default. With it off nothing of E8 shows: no `/resultados`, no question in Gastos, no register button, no `[Resultado]` on the embarque card.                                                                                                                |
+| R-W2  | Only the owner sees results. Another admin who opens them is refused. Nobody else gets the card's `[Resultado]`.                                                                                                                                                                            |
 | R-W3  | Results are computed when asked. Nothing stores a result and nothing is sent on its own.                                                                                                                                                                                                    |
 | R-W4  | A gasto belongs to one container or to none. It is never split.                                                                                                                                                                                                                             |
 | R-W5  | The owner marks in `/admin` which categories are container costs. At the start: Transporte, Pallets, Fumigación and Agencia de carga.                                                                                                                                                       |
@@ -95,16 +95,16 @@ Gastos asks and offers in its own texts (`GA-`, in the expenses spec's table). T
 
 ## 4. Decisions
 
-| ID     | Decision                                                                                                                                                                                     |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E-D460 | The link is Gastos' own (a table beside the expense), so the question stays in the Gastos area and needs no results rights.                                                                  |
-| E-D461 | The marked categories are a Gastos setting of a new kind, a set picked from a list. Unset means the four starting names.                                                                     |
-| E-D462 | The rate asked for is kept by results, never written into the quotation.                                                                                                                     |
-| E-D463 | Embarques has no public API while E6b is being built, so one read-only lookup in the kernel reads the load date and the invoice totals, as the capture lookup does.                          |
-| E-D464 | `[Resultado]` on the embarque card waits until E6b is merged: `/resultados` is the way in.                                                                                                   |
-| E-D465 | A mailed invoice enters capture as a message of the person who pressed, with its file already stored, so capture's pipeline is not changed.                                                  |
-| E-D466 | A container has one rate: the quotation's currency in soles, dollars for a quotation in soles. An amount in another foreign currency leaves it with no result; it is named, never converted. |
-| E-D473 | 2026-12-08, owner. The gastos of a cancelled sale can be moved to another container. The old link stays until then, and the audit keeps it.                                                  |
+| ID     | Decision                                                                                                                                                                                               |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| E-D460 | The link is Gastos' own (a table beside the expense), so the question stays in the Gastos area and needs no results rights.                                                                            |
+| E-D461 | The marked categories are a Gastos setting of a new kind, a set picked from a list. Unset means the four starting names.                                                                               |
+| E-D462 | The rate asked for is kept by results, never written into the quotation.                                                                                                                               |
+| E-D463 | Embarques has no public API while E6b is being built, so one read-only lookup in the kernel reads the load date and the invoice totals, as the capture lookup does.                                    |
+| E-D464 | 2026-12-14, owner. `[Resultado]` on the embarque card: once sailed, a row in "Más", and a button on the closed card (E6, EM-565). The owner only, while `results` is on; no "Volver" back to the card. |
+| E-D465 | A mailed invoice enters capture as a message of the person who pressed, with its file already stored, so capture's pipeline is not changed.                                                            |
+| E-D466 | A container has one rate: the quotation's currency in soles, dollars for a quotation in soles. An amount in another foreign currency leaves it with no result; it is named, never converted.           |
+| E-D473 | 2026-12-08, owner. The gastos of a cancelled sale can be moved to another container. The old link stays until then, and the audit keeps it.                                                            |
 
 ## 5. Known limits
 

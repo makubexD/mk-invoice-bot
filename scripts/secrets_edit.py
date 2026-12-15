@@ -41,11 +41,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        identity = _load_identity(args.identity)
+        identity = load_identity(args.identity)
         recipient = (
             pyrage.x25519.Recipient.from_str(args.recipient) if args.recipient else identity.to_public()
         )
-        secrets = _decrypt(args.path, identity)
+        secrets = decrypt(args.path, identity)
         _edit(args.path, secrets, recipient)
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _load_identity(identity_path: Path) -> Any:
+def load_identity(identity_path: Path) -> Any:
     """Parse an age x25519 identity file, ignoring comments and blank lines."""
     text = identity_path.read_text(encoding="utf-8")
     for line in text.splitlines():
@@ -64,7 +64,7 @@ def _load_identity(identity_path: Path) -> Any:
     raise ValueError(f"no age identity found in {identity_path}")
 
 
-def _decrypt(path: Path, identity: Any) -> dict[str, str]:
+def decrypt(path: Path, identity: Any) -> dict[str, str]:
     """Decrypt an existing file into a mapping, or return an empty map."""
     if not path.exists():
         return {}
@@ -99,12 +99,12 @@ def _edit(destination: Path, secrets: dict[str, str], recipient: Any) -> None:
         # there is no shell and no untrusted input on the command line (R-9.9).
         subprocess.run([*shlex.split(editor), str(temp_path)], check=True)  # noqa: S603
         updated = _parse_mapping(temp_path.read_text(encoding="utf-8"))
-        _write_encrypted(destination, updated, recipient)
+        write_encrypted(destination, updated, recipient)
     finally:
         _shred(temp_path)
 
 
-def _write_encrypted(destination: Path, secrets: dict[str, str], recipient: Any) -> None:
+def write_encrypted(destination: Path, secrets: dict[str, str], recipient: Any) -> None:
     """Encrypt to a sibling temp file and atomically replace the destination."""
     payload = yaml.safe_dump(secrets, sort_keys=True).encode("utf-8")
     ciphertext = pyrage.encrypt(payload, [recipient])
