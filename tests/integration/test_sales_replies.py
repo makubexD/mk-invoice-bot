@@ -24,7 +24,7 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import wiring
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail_watch import MailWatch
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.sales import reply_files
 from invoicebot.store.db import Pool
 
@@ -246,6 +246,62 @@ async def test_a_reply_file_drive_refuses_is_told_once_and_retried(sent: Sent) -
 
     assert told == [("VE-098",)]
     assert _in_drive(desk) == ["voucher.pdf"]
+
+
+async def _told_while_filing(desk: Desk, runs: int) -> list[str]:
+    ((before,),) = await desk.sql("SELECT coalesce(max(id), 0) FROM outbox")
+    for _ in range(runs):
+        await _file_replies(desk)
+    rows = await desk.sql("SELECT payload_json->>'rule_id' FROM outbox WHERE id > %s ORDER BY id", before)
+    return [rule for (rule,) in rows]
+
+
+async def test_a_reply_file_that_never_saves_is_given_up_after_ten_tries(sent: Sent) -> None:
+    """R-Q3: the tenth failure says so once, and the file is not asked for again."""
+    desk, watch = sent
+    await _replied(desk, watch, _PDF)
+    desk.mail.fail["attachments"] = [StorageUnavailable("gmail")] * 11
+
+    told = await _told_while_filing(desk, 12)
+
+    assert told == ["VE-098", "VE-190"]
+    assert len(desk.mail.fail["attachments"]) == 1
+    assert _in_drive(desk) == []
+
+
+async def test_a_refused_reply_file_is_given_up_at_once(sent: Sent) -> None:
+    """R-Q3: a refusal is not tried again."""
+    desk, watch = sent
+    await _replied(desk, watch, _PDF)
+    desk.mail.fail["attachments"] = [StorageRefused("gmail")]
+
+    told = await _told_while_filing(desk, 2)
+
+    assert told == ["VE-190"]
+    assert _in_drive(desk) == []
+
+
+async def test_a_lost_sign_in_uses_up_no_try(sent: Sent) -> None:
+    """R-Q3: the file is saved once the account is signed in again, however long it takes."""
+    desk, watch = sent
+    await _replied(desk, watch, _PDF)
+    desk.mail.fail["attachments"] = [SignInNeeded("gmail")] * 11
+
+    told = await _told_while_filing(desk, 12)
+
+    assert told == ["VE-098"]
+    assert _in_drive(desk) == ["voucher.pdf"]
+
+
+async def test_a_reply_over_the_size_cap_says_its_files_were_not_read(sent: Sent) -> None:
+    """R-Q38: a mail too big to read has no file names, so the notice says to open Gmail."""
+    desk, watch = sent
+    ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
+    desk.mail.add(thread, sender=_BUYER, verified=True, oversized=True)
+
+    told = await _told(desk, watch)
+
+    assert [message.rule_id for message in told] == ["VE-044", "VE-189"]
 
 
 async def test_accepted_without_payment_and_the_first_answer_wins(sent: Sent) -> None:
