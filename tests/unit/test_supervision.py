@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import invoicebot.app as app_module
-from invoicebot.app import create_app
+from invoicebot.app import _looping, create_app
 from invoicebot.kernel.daily import repeat
 from invoicebot.ops.supervision import LOOP_AFTER, WINDOW_S, Supervision
 from invoicebot.pipeline.park import PARK_SWEEP_S
@@ -90,8 +90,9 @@ async def test_supervise_restarts_a_failing_or_returning_task_and_notes_each_end
     assert "boom" not in caplog.text
 
 
-def test_health_is_503_naming_the_looping_task() -> None:
-    """R-9.14: a healthy database does not hide a critical task that keeps restarting."""
+def test_health_is_503_without_naming_the_looping_task() -> None:
+    """R-9.14: a healthy database does not hide a critical task that keeps restarting; the public body keeps
+    its name to itself (the owner reads it with /salud)."""
 
     async def ping() -> bool:
         return True
@@ -106,7 +107,8 @@ def test_health_is_503_naming_the_looping_task() -> None:
     response = client.get("/health")
 
     assert response.status_code == 503
-    assert response.json() == {"status": "degraded", "db": "ok", "restarting": ["daily"]}
+    assert response.json() == {"status": "degraded", "db": "ok"}
+    assert "daily" not in response.text
 
 
 @pytest.mark.parametrize(
@@ -139,3 +141,20 @@ def test_the_park_sweep_runs_under_the_periodic_runner_with_its_alert() -> None:
     assert factory.func is repeat
     assert factory.args[:2] == ("park", timedelta(seconds=PARK_SWEEP_S))
     assert factory.args[3] is not None
+
+
+def test_salud_reads_the_supervision_the_app_state_holds() -> None:
+    """R-9.14: the callable the intake gets is empty before the tasks start, then names a looping task."""
+    app = create_app(_no_ping)
+    looping = partial(_looping, app)
+    assert looping() == []
+
+    app.state.supervision = seen = Supervision()
+    for _ in range(LOOP_AFTER):
+        seen.ended("outbox")
+
+    assert looping() == ["outbox"]
+
+
+async def _no_ping() -> bool:
+    return True

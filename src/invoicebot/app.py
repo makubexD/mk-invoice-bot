@@ -540,6 +540,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             reset,
             None if erp is None else erp.front_door,
             key_downloads=key_downloads(cfg, store, sunat_lookups(choices)),
+            looping=partial(_looping, app),
         )
         wirings, channel_problem = _build_channels(
             cfg,
@@ -1924,14 +1925,20 @@ async def _owner_today(pool: Pool, timezone: str) -> date:
 
 
 def _intake_deps(
-    pool: Pool, cfg: Config, reset: Resetter, front_door: FrontDoor | None, *, key_downloads: bool
+    pool: Pool,
+    cfg: Config,
+    reset: Resetter,
+    front_door: FrontDoor | None,
+    *,
+    key_downloads: bool,
+    looping: Callable[[], list[str]],
 ) -> IntakeDeps:
-    """Return the intake the channels share, with ``/reiniciar``'s reset in its roles (D229).
+    """Return the intake the channels share, with ``/reiniciar``'s reset and ``/salud``'s view in its roles.
 
     ``front_door`` is the ERP front door, or None when no module is enabled (E-D001).
     """
     intake = intake_settings(cfg)
-    roles = replace(intake.roles, reset=reset, key_downloads=key_downloads)
+    roles = replace(intake.roles, reset=reset, key_downloads=key_downloads, looping=looping)
     return IntakeDeps(pool=pool, intake=replace(intake, roles=roles), front_door=front_door)
 
 
@@ -2239,7 +2246,7 @@ async def _drained(reset: BackgroundReset) -> AsyncIterator[None]:
 
 @asynccontextmanager
 async def _background(app: FastAPI, factories: dict[str, TaskFactory]) -> AsyncIterator[None]:
-    """Run each factory as a supervised task, noted in ``app.state.supervision`` for ``/health``.
+    """Run each factory as a supervised task, noted in ``app.state.supervision`` (``/health``, ``/salud``).
 
     Cancels and awaits them all on exit.
     """
@@ -2253,6 +2260,12 @@ async def _background(app: FastAPI, factories: dict[str, TaskFactory]) -> AsyncI
         finally:
             for task in tasks:
                 task.cancel()
+
+
+def _looping(app: FastAPI) -> list[str]:
+    """The tasks ``/salud`` names: the critical ones that keep restarting, none before the tasks start."""
+    supervision: Supervision | None = getattr(app.state, "supervision", None)
+    return [] if supervision is None else supervision.looping()
 
 
 async def _supervise(name: str, factory: TaskFactory, supervision: Supervision) -> None:
@@ -2311,10 +2324,8 @@ def create_app(
         looping = [] if supervision is None else supervision.looping()
         if db_ok and not looping:
             return JSONResponse({"status": "ok", "db": "ok"}, status_code=200)
-        body: dict[str, Any] = {"status": "degraded", "db": "ok" if db_ok else "down"}
-        if looping:
-            body["restarting"] = looping
-        return JSONResponse(body, status_code=503)
+        # The public route does not name the looping tasks; the owner reads them with ``/salud``.
+        return JSONResponse({"status": "degraded", "db": "ok" if db_ok else "down"}, status_code=503)
 
     return app
 

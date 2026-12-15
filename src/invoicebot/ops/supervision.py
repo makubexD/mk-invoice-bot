@@ -1,8 +1,9 @@
-"""What the supervisor saw of each background task, for ``/health`` (BR-O01, BR-O06, BR-O07).
+"""What the supervisor saw of each background task, for ``/health`` and ``/salud`` (BR-O01, BR-O06, BR-O07).
 
 ``_supervise`` restarts a task that raised or returned. A task that ends again and again keeps the
-process up while its alerts never fire, so ``/health`` must say so: an alert would go through the
-outbox, which may be the very task that is failing. The record is in memory and starts empty.
+process up while its alerts never fire, so ``/health`` must say so (503; ``/salud`` names the task): an
+alert would go through the outbox, which may be the very task that is failing. The record is in memory
+and starts empty.
 """
 
 import time
