@@ -15,12 +15,12 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable, kind_of
+from invoicebot.kernel.log_where import error_where
 from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.sale_folder import MAX_BYTES
 from invoicebot.kernel.shown import file_name
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
-from invoicebot.logging import error_where
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import drive, ids, mail_in, mail_text, records, rights
 from invoicebot.modules.exports.audit import By
