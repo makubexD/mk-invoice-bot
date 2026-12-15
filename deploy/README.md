@@ -115,6 +115,10 @@ bash tests/deploy/test_deploy_prune.sh  # cleanup after a deploy, with a stub en
 The test builds throwaway tags from the same Dockerfile and leaves postgres and
 its volume running.
 
+Both tests publish loopback port 8080, so they fail with `address already in use` on a host where the live app is
+running (rehearsed 2026-12-15: every deploy case exited 1 and the live app was untouched). Run them on a host or in a
+session where nothing else holds 8080; do not stop the live app for them.
+
 ## VPS run
 
 Run from a checkout of the repository so `deploy/docker-compose.yml`,
@@ -467,6 +471,7 @@ Record each run:
 | 2026-12-09       | `db-2026-12-09.dump.age` (throwaway DB at migration 0055) | Pass: `invoices: 0`, 100 tables as in the source, a second run refused the target. Also failed-deploy rollback, manual rollback and a `pre-<tag>` restore.                                                                                                                                                                                                                         |
 | 2026-12-14       | `db-2026-12-14.dump.age` (throwaway DB at migration 0056) | Pass: `invoices: 0`, 101 tables as in the source, `kv` and `padron` empty, a second run refused                                                                                                                                                                                                                                                                                    |
 | 2026-12-15       | `db-2026-12-15.dump.age` (throwaway DB at migration 0063) | Pass: `invoices: 0`, 104 tables as in the source, `alembic_version` 0063, a second run refused. Also the runbook's plain `pg_restore`, the live-style restore through the app image's `pg_restore` and `psql` with the swap, forward migration and undo, a failed-health deploy (rolled back), `deploy.sh <older tag>` (aborted, exit 1) and the by-hand start of the older image. |
+| 2026-12-15       | `db-2026-12-15.dump.age` (throwaway DB at migration 0065) | Pass: `invoices: 0`, 104 tables as in the source, `alembic_version` 0065, a second run refused. `tests/deploy/test_deploy.sh` could not run: the live app holds port 8080 (see Local checks). The rollback steps were not repeated; no deploy script changed since the 0063 rehearsal except the trial stack's password file.                                                      |
 
 ## Uptime check (R-9.14)
 
