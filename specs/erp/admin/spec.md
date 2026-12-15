@@ -369,6 +369,9 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-721 | rechazó una solicitud                                                                                                                                                                                                           |
 | AD-722 | usó una invitación                                                                                                                                                                                                              |
 | AD-723 | vinculó su WhatsApp                                                                                                                                                                                                             |
+| AD-768 | creó un enlace de Telegram |
+| AD-769 | desvinculó un Telegram |
+| AD-770 | vinculó su Telegram |
 | AD-198 | Nueva cuenta                                                                                                                                                                                                                    |
 
 ## 5. Decisions

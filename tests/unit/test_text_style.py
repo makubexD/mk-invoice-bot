@@ -208,6 +208,8 @@ _DATA_TITLES = frozenset(
         "kernel.screens: title",
         "kernel.summary: item.title",
         "modules.admin.handler: AREA_TITLES[area]",
+        # The phone number itself, to choose among a card's numbers.
+        "modules.admin.invite_number: f'+{c.number}'",
         "modules.admin.handler: names.get(c.covered, c.covered)[:TITLE_MAX_CHARS]",
         "modules.admin.handler: person.display_name[:TITLE_MAX_CHARS]",
         "modules.admin.messages: c.title",

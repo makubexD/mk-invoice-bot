@@ -213,7 +213,10 @@ async def _redeem_start(
             )
     except BaseException:
         if isinstance(outcome, Redeemed):
-            erp.services.db_senders.remove(outcome.person.profile_id)
+            if outcome.before is None:
+                erp.services.db_senders.remove(outcome.person.profile_id)
+            else:
+                erp.services.db_senders.add(outcome.before)
         raise
     if isinstance(outcome, Redeemed):
         await _refresh_after_commit(refresher, outcome.person.profile_id)

@@ -197,6 +197,8 @@ class KernelContext:
     refresh_ids: list[str] = field(default_factory=list)
     added_people: list[store.DbPerson] = field(default_factory=list)
     removed_ids: list[str] = field(default_factory=list)
+    #: People as they were before an address was dropped, to put back when the message fails.
+    dropped_people: list[store.DbPerson] = field(default_factory=list)
     #: Each job with the module that queued it, whose heading and texts it runs under.
     after_jobs: list[tuple[Module, Callable[[TaskContext], Awaitable[None]]]] = field(default_factory=list)
     text_changes: dict[str, StoredText | None] = field(default_factory=dict)
@@ -289,6 +291,16 @@ class KernelContext:
         """Let the sender check know ``person`` now, so a queued message to them can be delivered."""
         self.services.db_senders.add(person)
         self.added_people.append(person)
+
+    def address_dropped(self, person: store.DbPerson) -> None:
+        """Replace ``person`` in the sender check now, so the old address is unheard at once.
+
+        A failed handler or commit puts the person back.
+        """
+        before = self.services.db_senders.get(person.profile_id)
+        if before is not None:
+            self.dropped_people.append(before)
+        self.services.db_senders.add(person)
 
     def person_removed(self, profile_id: str) -> None:
         """Remember a removed person, to forget them once the message commits (R-K34)."""

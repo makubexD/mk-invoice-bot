@@ -12,7 +12,7 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -45,15 +45,27 @@ from invoicebot.channels.whatsapp.parse import parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, TelegramChannel
 from invoicebot.kernel import store
-from invoicebot.kernel.people import INVITE_ALPHABET, INVITE_CODE_LENGTH, INVITE_PATTERN
+from invoicebot.kernel.people import (
+    INVITE_ALPHABET,
+    INVITE_CODE_LENGTH,
+    INVITE_PATTERN,
+    hash_code,
+    telegram_link_text,
+)
+from invoicebot.kernel.registry import AREAS
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ErpWiring, erp_wiring
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.admin.handler import INVITE_NUMBER_STEP
+from invoicebot.modules.admin import person_channels
+from invoicebot.modules.admin.handler import PICK_PREFIX
+from invoicebot.modules.admin.invite_number import NUMBER_STEP as INVITE_NUMBER_STEP
+from invoicebot.modules.admin.limits import tag_of
+from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
 from invoicebot.queue.outbox import OutboxSender
 from invoicebot.secrets import SecretStore
+from invoicebot.wiring import telegram as telegram_wiring
 from invoicebot.wiring.channels import CHANNEL_SECRETS
 from invoicebot.wiring.telegram import TelegramBuilder
 
@@ -462,3 +474,288 @@ async def test_an_invite_for_gastos_gives_the_new_person_gastos(world: _World) -
 
     async with world.pool.connection() as conn:
         assert await store.own_areas(conn, FIRST_PERSON) == frozenset({"gastos"})
+
+
+# Contact cards and a second channel (R-K36 to R-K40, E-D700).
+
+LOCAL = "987654321"
+ASSUMED = "51987654321"
+ABROAD = "34612345678"
+NEW_USER = 424242001
+
+
+async def _to_number_question(world: _World) -> OutboundMessage:
+    question = await world.press(await world.to_channel_question(), "WhatsApp")
+    assert question.rule_id == "AD-013"
+    return question
+
+
+def _card_message(world: _World, *cards: list[str]) -> InboundMessage:
+    """Return the message the admin's channel parses from shared cards with these phones."""
+    received_at = datetime.now(UTC)
+    if world.channel == "whatsapp":
+        payload = _whatsapp_payload(ADMIN, received_at, text="x", photo=False, button_id=None)
+        message = payload["entry"][0]["changes"][0]["value"]["messages"][0]
+        del message["text"]
+        message["type"] = "contacts"
+        message["contacts"] = [{"phones": [{"phone": phone} for phone in card]} for card in cards]
+        parsed = parse_webhook(
+            payload, world._index(), owner_profile=OWNER, admin_profiles=frozenset(), sender_hash_key=HASH_KEY
+        )
+    else:
+        update = _telegram_update(ADMIN, received_at, text="x", photo=False, button_id=None)
+        del update["message"]["text"]
+        update["message"]["contact"] = {"phone_number": cards[0][0], "first_name": "Otro"}
+        parsed = parse_update(
+            update,
+            world._index(),
+            owner_profile=OWNER,
+            admin_profiles=frozenset(),
+            sender_hash_key=HASH_KEY,
+            now=received_at,
+        )
+    (inbound,) = parsed.messages
+    return inbound
+
+
+async def _share(world: _World, *cards: list[str]) -> OutboundMessage:
+    await persist(world.deps, [_card_message(world, *cards)])
+    sender = OutboxSender(
+        world.pool, {"telegram": world.fake.transport(), "whatsapp": world.fake.transport()}
+    )
+    assert await sender.send_pending() == 1
+    return world.fake.sent[-1]
+
+
+async def _numbers(world: _World) -> list[str | None]:
+    async with world.pool.connection() as conn:
+        cur = await conn.execute("SELECT whatsapp FROM k_people WHERE source = 'db' ORDER BY profile_id")
+        return [row[0] for row in await cur.fetchall()]
+
+
+async def test_a_card_with_its_country_code_adds_the_person_and_offers_telegram(world: _World) -> None:
+    """R-K38, R-K40: a ``+`` number on a card is used at once; AD-016 carries the Telegram link."""
+    await _to_number_question(world)
+
+    added = await _share(world, [f"+{ABROAD}"])
+
+    assert added.rule_id == "AD-016"
+    assert [b.title for b in added.buttons] == ["Vincular Telegram"]
+    assert await _numbers(world) == [ABROAD]
+
+
+@pytest.mark.parametrize("given", ["typed", "card"])
+async def test_a_mobile_without_a_code_is_added_only_after_confirming(world: _World, given: str) -> None:
+    """E-D700: the full ``+51`` number is shown and nobody gets access before the press."""
+    await _to_number_question(world)
+
+    asked = await (world.send(text=LOCAL) if given == "typed" else _share(world, [LOCAL]))
+
+    assert asked.rule_id == "AD-764"
+    assert f"+{ASSUMED}" in asked.text
+    assert await _numbers(world) == []
+    added = await world.press(asked, "Sí, es ese")
+    assert added.rule_id == "AD-016"
+    assert await _numbers(world) == [ASSUMED]
+
+
+async def test_another_country_drops_the_assumed_number(world: _World) -> None:
+    """E-D700: after "Otro país" the old "Sí" adds nobody, and the typed code is used as is."""
+    await _to_number_question(world)
+    asked = await world.send(text=LOCAL)
+
+    other = await world.press(asked, "Otro país")
+
+    assert other.rule_id == "AD-767"
+    assert (await world.press(asked, "Sí, es ese")).rule_id == "AD-001"
+    assert await _numbers(world) == []
+
+
+async def test_a_card_with_two_numbers_asks_which(world: _World) -> None:
+    """R-K38: the choice is shown in full, and the chosen one is added."""
+    if world.channel == "telegram":
+        pytest.skip("a Telegram contact holds one number")
+    await _to_number_question(world)
+
+    asked = await _share(world, [f"+{ABROAD}", f"+{ASSUMED}"])
+
+    assert asked.rule_id == "AD-758"
+    assert [b.title for b in asked.buttons] == [f"+{ABROAD}", f"+{ASSUMED}"]
+    assert (await world.press(asked, f"+{ASSUMED}")).rule_id == "AD-016"
+    assert await _numbers(world) == [ASSUMED]
+
+
+async def test_a_card_that_cannot_be_used_adds_nobody(world: _World) -> None:
+    """R-K38, E-D700: a number with no code and not a Peruvian mobile is typed instead."""
+    await _to_number_question(world)
+
+    assert (await _share(world, ["612345678"])).rule_id == "AD-757"
+    if world.channel == "whatsapp":
+        assert (await _share(world, [f"+{ABROAD}"], [f"+{ASSUMED}"])).rule_id == "AD-763"
+    assert await _numbers(world) == []
+
+
+async def _person_card(world: _World) -> OutboundMessage:
+    await world.send(text="/admin")
+    return await world.send(button_id=f"{PICK_PREFIX}{tag_of(FIRST_PERSON)}")
+
+
+async def _telegram_link_code(world: _World) -> str:
+    """Add a person by number, then press AD-016's button and return the code of the link."""
+    await _to_number_question(world)
+    added = await world.send(text=NORMAL_NUMBER)
+    link = await world.press(added, "Vincular Telegram")
+    assert link.rule_id == "AD-752"
+    found = LINK_PATTERN.search(link.text)
+    assert found is not None
+    return found.group(1)
+
+
+async def test_a_telegram_link_adds_the_second_channel_and_unlink_removes_it(world: _World) -> None:
+    """R-K36, R-K37, R-K39: the card says the channels, and unlinking forgets the address at once."""
+    code = await _telegram_link_code(world)
+    before = await _person_card(world)
+    assert "Canales: solo WhatsApp." in before.text
+
+    await world.start_as(NEW_USER, code)
+    queued = OutboxSender(
+        world.pool, {"telegram": world.fake.transport(), "whatsapp": world.fake.transport()}
+    )
+    await queued.send_pending()
+
+    after = await _person_card(world)
+    assert "Canales: Telegram y WhatsApp." in after.text
+    assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) == FIRST_PERSON
+    assert await world.outbox("AD-753") == [OWNER]
+    gone = await world.press(after, "Desvincular Telegram")
+    assert gone.rule_id == "AD-754"
+    assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) is None
+    assert world.erp.services.db_senders.resolve("whatsapp", NORMAL_NUMBER) == FIRST_PERSON
+
+
+async def test_a_held_telegram_is_told_and_the_code_stays_good(world: _World) -> None:
+    """R-K36, E-D687: the admin's own Telegram gets AD-755; the code still works for the person."""
+    code = await _telegram_link_code(world)
+
+    await world.start_as(ADMIN.telegram, code)
+    await world.start_as(NEW_USER, code)
+
+    assert [p["text"] for m, p in world.bot.calls if m == "sendMessage"] == [ADMIN_CATALOG.entries["AD-755"]]
+    assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) == FIRST_PERSON
+
+
+async def test_a_telegram_code_does_not_link_a_whatsapp(world: _World) -> None:
+    """R-K36, E-D683: a code redeems only on the channel it was made for."""
+    code = await _telegram_link_code(world)
+    now = datetime.now(UTC)
+
+    async with world.pool.connection() as conn, conn.transaction():
+        digest = hash_code(CODE_KEY, telegram_link_text(code))
+        assert await store.take_link_code(conn, hash_code(CODE_KEY, code), now, "telegram") is None
+        assert await store.take_link_code(conn, digest, now) is None
+        assert await store.take_link_code(conn, digest, now, "telegram") is not None
+
+
+async def _drain(world: _World) -> None:
+    sender = OutboxSender(
+        world.pool, {"telegram": world.fake.transport(), "whatsapp": world.fake.transport()}
+    )
+    await sender.send_pending()
+
+
+async def test_a_card_with_every_row_pages_its_areas_within_the_list(world: _World) -> None:
+    """R-K16, R-K39: with both link rows and a cover, each page fits and every area is reached."""
+    await _telegram_link_code(world)
+    async with world.pool.connection() as conn, conn.transaction():
+        now = await store.db_now(conn)
+        cover = store.Cover(FIRST_PERSON, OWNER, frozenset({"gastos"}), now + timedelta(days=1))
+        await store.add_cover(conn, cover, OWNER, now)
+
+    page = await _person_card(world)
+    seen: set[str] = set()
+    for _ in range(3):
+        assert len(page.buttons) <= 10
+        seen |= {b.title for b in page.buttons if b.title.startswith(("Dar ", "Quitar "))}
+        page = await world.press(page, "Más")
+
+    assert len({title.split(" ", 1)[1] for title in seen if title != "Dar de baja"}) == len(AREAS)
+
+
+async def test_a_person_who_wrote_on_whatsapp_keeps_it_after_a_telegram_link(world: _World) -> None:
+    """E-D443: a Telegram linked later does not open the WhatsApp to be changed."""
+    code = await _telegram_link_code(world)
+    person = _Identity(profile_id=FIRST_PERSON, whatsapp=NORMAL_NUMBER, telegram=0)
+    await world.message_as_person(person, "whatsapp")
+    await world.start_as(NEW_USER, code)
+    await _drain(world)
+
+    card = await _person_card(world)
+
+    assert not {"Vincular WhatsApp", "Desvincular WhatsApp"} & {b.title for b in card.buttons}
+
+
+async def test_a_failed_unlink_keeps_the_telegram_heard(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K37: a press that fails puts the address back in the sender check."""
+    code = await _telegram_link_code(world)
+    await world.start_as(NEW_USER, code)
+    await _drain(world)
+    card = await _person_card(world)
+
+    async def _fail(*_args: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(person_channels.history, "record", _fail)
+    [unlink] = [b for b in card.buttons if b.title == "Desvincular Telegram"]
+    await persist(world.deps, [world.inbound(world.channel, ADMIN, "", unlink.id)])
+
+    assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) == FIRST_PERSON
+
+
+async def test_a_failed_link_commit_keeps_the_persons_whatsapp(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K36: a commit that fails restores who the senders held, not removes them."""
+    code = await _telegram_link_code(world)
+    real = telegram_wiring.redeem
+
+    async def _then_fail_at_commit(conn: AsyncConnection[Any], *args: Any, **kwargs: Any) -> object:
+        outcome = await real(conn, *args, **kwargs)
+        await conn.execute(
+            "CREATE TEMP TABLE once (n int UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP"
+        )
+        await conn.execute("INSERT INTO once VALUES (1), (1)")
+        return outcome
+
+    monkeypatch.setattr(telegram_wiring, "redeem", _then_fail_at_commit)
+
+    response = await world.start_as(NEW_USER, code)
+
+    assert response.status_code == 503
+    assert world.erp.services.db_senders.resolve("whatsapp", NORMAL_NUMBER) == FIRST_PERSON
+    assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) is None
+
+
+async def test_a_card_with_one_number_written_twice_takes_it_once(world: _World) -> None:
+    """R-K38, E-D700: with and without its code it is one number, and the sure one."""
+    if world.channel == "telegram":
+        pytest.skip("a Telegram contact holds one number")
+    await _to_number_question(world)
+
+    added = await _share(world, [LOCAL, f"+{ASSUMED}", "612345678", "912"])
+
+    assert added.rule_id == "AD-016"
+    assert await _numbers(world) == [ASSUMED]
+
+
+async def test_no_number_still_works_from_the_confirm(world: _World) -> None:
+    """R-K27: the number question's own button also answers while a number waits to be confirmed."""
+    question = await _to_number_question(world)
+    await world.send(text=LOCAL)
+    [unknown] = [b for b in question.buttons if b.title == "No tengo el número"]
+
+    reply = await world.send(button_id=unknown.id)
+
+    assert reply.rule_id == "AD-095"
+    assert await _numbers(world) == []
