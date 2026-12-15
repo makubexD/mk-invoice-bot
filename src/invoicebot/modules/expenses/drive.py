@@ -33,7 +33,7 @@ _STAGED_FILE_MODE = 0o600
 #: A staged file with no document row is left this long before it counts as an orphan.
 _ORPHAN_AGE_S = 60 * 60
 _STAGING_DIR_MODE = 0o700
-#: A document id has at most this many digits (bigint); a longer name is not a staged file.
+#: A document id has fewer digits than bigint's 19; a longer name is not a staged file.
 _MAX_ID_DIGITS = 18
 #: How an invoice file's name starts (``names.invoice_file_name``), without case.
 _INVOICE_PREFIXES = ("factura_", "boleta_")

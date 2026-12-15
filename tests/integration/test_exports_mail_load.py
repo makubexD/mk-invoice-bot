@@ -31,6 +31,7 @@ from integration.test_exports_mail_link import FORWARDER, Rig
 from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.modules.exports import records
+from invoicebot.modules.exports.audit import By
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -102,6 +103,21 @@ async def test_a_loading_day_is_offered_then_a_change_and_the_same_is_silent(rig
     await rig.chat.press(change.buttons[0].id)
     found = await _now(rig, operation)
     assert (found.load_date, found.load_time) == (day.replace(day=15), time(19, 0))
+
+
+async def test_an_older_offer_does_not_reset_a_date_set_since(rig: Rig) -> None:
+    """R-E34: the offer's button carries the date it was made against, so an old tap changes nothing."""
+    operation = await rig.operation("COT-2027-001", "ABC123456")
+    await rig.arrives("t1", "ABC123456", body="La carga es el 12 de enero.", received=NEW_YEARS_EVE)
+    [first] = await sent(rig.pool, "EM-072")
+    async with rig.pool.connection() as conn:  # the date is set another way after the offer
+        await records.update_operation(
+            conn, By(OWNER, datetime.now(UTC)), operation, {"load_date": date(2027, 1, 20)}
+        )
+
+    await rig.chat.press(first.buttons[0].id)
+
+    assert (await _now(rig, operation)).load_date == date(2027, 1, 20)
 
 
 async def test_unit_data_is_noted_only_on_correcto(rig: Rig) -> None:
