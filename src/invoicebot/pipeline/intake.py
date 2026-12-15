@@ -65,7 +65,7 @@ from invoicebot.rules.messages_es import KEY_RUC_CHECK, KEY_RUC_LENGTH, MESSAGES
 from invoicebot.states import CANCELLED, EDITABLE, EXTRACT_FAILED, PENDING_USER
 from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import (
-    count_active_jobs,
+    count_invoices_due,
     create_invoice,
     editing_field,
     get_state_rule,
@@ -189,7 +189,7 @@ async def handle_inbound(
     which are answered as stored without an invoice. A photo, and a PDF
     with no open invoice for the sender, becomes an invoice with its caption's overrides,
     a ``download_media`` job and a BR-S09 acknowledgement (R-1.1, D121), unless the
-    sender already has ``max_queued_per_sender`` active jobs, in which case it is
+    sender already has ``max_queued_per_sender`` invoices with a job due now, in which case it is
     answered with BR-S01 and ``back_pressure`` (BR-S01). A pdf or xml with an open
     invoice is ``stored`` as an upload for it (R-1.5); an xml with no open invoice is
     refused with BR-E10, naming the photo and PDF size caps from
@@ -304,9 +304,9 @@ async def _queue_or_back_pressure(
 
     The photo's caption overrides are stored in the new invoice's flow data (D70).
     """
-    active_jobs = await count_active_jobs(conn, msg.profile_id)
-    if active_jobs >= max_queued_per_sender:
-        text = MESSAGES[RULE_BACK_PRESSURE].format(n=active_jobs)
+    invoices_due = await count_invoices_due(conn, msg.profile_id)
+    if invoices_due >= max_queued_per_sender:
+        text = MESSAGES[RULE_BACK_PRESSURE].format(n=invoices_due)
         await _add_outbox(conn, msg, RULE_BACK_PRESSURE, text)
         return IntakeResult(status="back_pressure", invoice_id=None)
     invoice_id = await create_invoice(conn, msg.profile_id, msg.channel)

@@ -28,7 +28,7 @@ from invoicebot.store.invoices import (
     add_file,
     claim_natural_key,
     clear_editing,
-    count_active_jobs,
+    count_invoices_due,
     create_invoice,
     editing_field,
     fetch_round_started_within,
@@ -287,10 +287,10 @@ async def test_set_state_with_a_matching_expected_state_moves_the_invoice(
     assert state == ("DELIVERING", "yo")
 
 
-async def test_count_active_jobs_ignores_parked_jobs(
+async def test_count_invoices_due_ignores_parked_jobs(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-S01: active jobs are counted per profile; a job parked at infinity is not."""
+    """BR-S01: invoices due are counted per profile; a job parked at infinity is not."""
     async with db_pool.connection() as conn:
         first = await create_invoice(conn, "yo", CHANNEL)
         second = await create_invoice(conn, "yo", CHANNEL)
@@ -299,17 +299,17 @@ async def test_count_active_jobs_ignores_parked_jobs(
         await enqueue(conn, second, "download_media")
         await enqueue(conn, other, "download_media")
 
-        assert await count_active_jobs(conn, "yo") == 2
-        assert await count_active_jobs(conn, "asistente") == 1
+        assert await count_invoices_due(conn, "yo") == 2
+        assert await count_invoices_due(conn, "asistente") == 1
 
         await conn.execute("UPDATE jobs SET run_after = 'infinity'::timestamptz WHERE id = %s", (parked_job,))
-        assert await count_active_jobs(conn, "yo") == 1
+        assert await count_invoices_due(conn, "yo") == 1
 
         # Leave no jobs for the config profiles: later tests count them per profile.
         await conn.execute("DELETE FROM jobs WHERE invoice_id = ANY(%s)", ([first, second, other],))
 
 
-async def test_count_active_jobs_counts_each_invoice_once_and_only_when_due(
+async def test_count_invoices_due_counts_each_invoice_once_and_only_when_due(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
     """BR-S01: an invoice with two jobs counts once; a job waiting for a later retry does not."""
@@ -320,12 +320,26 @@ async def test_count_active_jobs_counts_each_invoice_once_and_only_when_due(
         await enqueue(conn, busy, "ocr")
         later = await enqueue(conn, waiting, "download_media")
 
-        assert await count_active_jobs(conn, "yo") == 2
+        assert await count_invoices_due(conn, "yo") == 2
 
         await conn.execute("UPDATE jobs SET run_after = now() + interval '1 hour' WHERE id = %s", (later,))
-        assert await count_active_jobs(conn, "yo") == 1
+        assert await count_invoices_due(conn, "yo") == 1
 
         await conn.execute("DELETE FROM jobs WHERE invoice_id = ANY(%s)", ([busy, waiting],))
+
+
+async def test_count_invoices_due_counts_a_job_being_worked(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-S01: a leased job is work in progress and still counts."""
+    async with db_pool.connection() as conn:
+        invoice = await create_invoice(conn, "yo", CHANNEL)
+        job = await enqueue(conn, invoice, "download_media")
+        await conn.execute("UPDATE jobs SET lease_until = now() + interval '1 minute' WHERE id = %s", (job,))
+
+        assert await count_invoices_due(conn, "yo") == 1
+
+        await conn.execute("DELETE FROM jobs WHERE invoice_id = %s", (invoice,))
 
 
 async def test_resume_pending_auth_resumes_only_the_sign_ins_account(

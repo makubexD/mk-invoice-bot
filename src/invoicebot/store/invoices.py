@@ -642,7 +642,7 @@ async def list_recent_in(
     return [_pending_row(row) for row in await cur.fetchall()]
 
 
-async def count_active_jobs(conn: AsyncConnection[Any], profile_id: str) -> int:
+async def count_invoices_due(conn: AsyncConnection[Any], profile_id: str) -> int:
     """Count the profile's invoices with a job due now, each once (BR-S01).
 
     A job parked at infinity or waiting for a later retry is not work to do now.
@@ -653,7 +653,7 @@ async def count_active_jobs(conn: AsyncConnection[Any], profile_id: str) -> int:
         FROM jobs AS j
         JOIN invoices AS i ON i.id = j.invoice_id
         WHERE i.profile_id = %s
-          AND j.run_after <= now()
+          AND j.run_after <= statement_timestamp()
         """,
         (profile_id,),
     )
