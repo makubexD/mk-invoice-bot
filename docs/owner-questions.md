@@ -110,13 +110,14 @@ gives and does not newly name `/reembolsos`.
 ### 24. Embarques: font and sizes of the packing list
 
 Approve [the mock-ups](mockups-export-layout.md): a "Diseño del packing" group in Ajustes with a few fixed choices
-and a sample PDF? Nothing is built until you answer.
+and a sample PDF? The logo, header art and signature settings move there from Embarques (R-E39 changes). Nothing is
+built until you answer.
 
-| Point                         | Options                              | Recommended and why                                  |
-| ----------------------------- | ------------------------------------ | ---------------------------------------------------- |
-| a. Choices of font            | the four drawn / others              | The four drawn: already on the server                |
-| b. A logo bigger than today's | no / yes, the line and page move too | No: check the real logo in the sample first          |
-| c. Signature position         | one step each way / more steps       | One step: more can be added once you see it on paper |
+| Point                          | Options                              | Recommended and why                                  |
+| ------------------------------ | ------------------------------------ | ---------------------------------------------------- |
+| a. Choices of font             | the four drawn / others              | The four drawn: already on the server                |
+| b. A logo bigger than today's  | no / yes, the line and page move too | No: check the real logo in the sample first          |
+| c. Signature size and position | as drawn (it can cover text) / less  | As drawn: the sample PDF shows it before a real list |
 
 - **Source:** your request of 2026-12-14; spec R-E38, R-E39.
 

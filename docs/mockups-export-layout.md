@@ -14,96 +14,84 @@ The letterhead, logo, header art and signature are already yours to change:
 
 ## 1. Where it lives
 
-A new group in Ajustes, so Embarques does not grow longer. The three picture settings move into it.
+A new Ajustes group, "Diseño del packing", with nine settings. Embarques is already long, so the three picture
+settings move into it; R-E39 says "Embarques" today and would change with your approval. Whoever may change
+Embarques settings today may change these.
+
+It works as every Ajustes group does: the list shows each setting with its value, a row opens its card, "Cambiar"
+offers the values and "Original" goes back to the default.
 
 ```text
 Tú:   /admin → Ajustes → Diseño del packing
-Bot:  Diseño del packing list
-      [Letra]  [Logo]  [Firma]  [Cabecera]  [Ver PDF]  [Volver]
+Bot:  Diseño del packing. ¿Qué ajuste quieres ver?
+      • Logo del packing: imagen guardada
+      • Cabecera del packing: imagen guardada
+      • Firma del packing: imagen guardada
+      • Tipo de letra: Mixta
+      • Tamaño de letra: Normal
+      • Tamaño del logo: Normal
+      • Posición del logo: Izquierda
+      • Tamaño de la firma: Normal
+      • Posición de la firma: En su sitio
+      [Volver]
+
+Tú:   Tipo de letra
+Bot:  Tipo de letra: Mixta
+      [Cambiar]  [Ver PDF]  [Volver]
+
+Tú:   [Cambiar] → [Tipo Times]
+Bot:  Listo: Tipo de letra queda en Tipo Times. Vale para los PDF nuevos.
+      [Ver PDF]  [Volver]
 ```
 
-WhatsApp shows the same six as a list. Whoever may change Embarques settings today may change these.
+"Ver PDF" on these cards is new: no Ajustes card has an action like it today. The confirmation is a new text too.
+Text ids are given when it is built.
 
 ## 2. Letra
 
-```text
-Bot:  Letra
-      • Tipo: Original
-      • Tamaño: Original
-      [Tipo]  [Tamaño]  [Volver]
+| Setting         | Values                                       | Default |
+| --------------- | -------------------------------------------- | ------- |
+| Tipo de letra   | Mixta, Carlito, Tipo Arial, Tipo Times       | Mixta   |
+| Tamaño de letra | Chica (90 %), Normal (100 %), Grande (110 %) | Normal  |
 
-Tú:   [Tipo]
-Bot:  Elige la letra del packing list.
-      [Original]  [Carlito]  [Tipo Arial]  [Tipo Times]  [Volver]
-
-Tú:   [Tipo Times]
-Bot:  Listo: Tipo queda en Tipo Times. Toca Ver PDF para revisarlo.
-```
-
-| Setting | Values                                         | Default  |
-| ------- | ---------------------------------------------- | -------- |
-| Tipo    | Original, Carlito, Tipo Arial, Tipo Times      | Original |
-| Tamaño  | Chica (90 %), Original (100 %), Grande (110 %) | Original |
-
-- **Original** is today's mix: Carlito in the table, an Arial-like letter in the letterhead and title, a Times-like
-  one at the foot. The other three use one family for the whole page.
+- **Mixta** is today's page: an Arial-like letter in the letterhead lines and the title, a Times-like one in the
+  three texts at the foot, and Carlito everywhere else. The other three use one family for the whole page.
 - Arial-like is Liberation Sans and Times-like is Liberation Serif. All three families are already on the server.
-- The size applies to every text of the page. Text too wide for its place still shrinks to fit, as today, so a wider
-  letter or Grande can print a long description smaller.
+- The size applies to every text of the page. Text too wide for its place shrinks to fit, so a wider letter or
+  Grande can print a long description smaller.
+- The net and gross weight totals do **not** shrink today, and with Grande or Tipo Arial they would touch or overlap
+  their labels. Building this also makes them shrink, checked with a six-digit total in every font.
 
 ## 3. Logo
 
-```text
-Tú:   [Logo]
-Bot:  Logo
-      • Imagen: imagen guardada
-      • Tamaño: Original
-      • Posición: Izquierda
-      [Imagen]  [Tamaño]  [Posición]  [Volver]
-```
+| Setting           | Values                                       | Default   |
+| ----------------- | -------------------------------------------- | --------- |
+| Tamaño del logo   | Chico (60 %), Mediano (80 %), Normal (100 %) | Normal    |
+| Posición del logo | Izquierda, Derecha                           | Izquierda |
 
-| Setting  | Values                                                                | Default   |
-| -------- | --------------------------------------------------------------------- | --------- |
-| Tamaño   | Chico (60 %), Mediano (80 %), Original (100 %)                        | Original  |
-| Posición | Izquierda (letterhead on the right), Derecha (letterhead on the left) | Izquierda |
-
-There is no size above 100 %: the line under the letterhead leaves no room, and moving it moves the whole page.
+- There is no size above 100 %: the line under the letterhead leaves no room, and moving it moves the whole page.
+- A smaller logo keeps its bottom and its outer edge.
+- With Derecha the logo mirrors to the right margin and the letterhead lines start at the left margin. Header art
+  drawn around a logo on the left may then clash; check the sample.
 
 ## 4. Firma
 
-```text
-Tú:   [Firma]
-Bot:  Firma y sello
-      • Imagen: imagen guardada
-      • Tamaño: Original
-      • Posición: Original
-      [Imagen]  [Tamaño]  [Posición]  [Volver]
+| Setting              | Values                                         | Default     |
+| -------------------- | ---------------------------------------------- | ----------- |
+| Tamaño de la firma   | Chica (80 %), Normal (100 %), Grande (110 %)   | Normal      |
+| Posición de la firma | En su sitio, Izquierda, Derecha, Arriba, Abajo | En su sitio |
 
-Tú:   [Posición]
-Bot:  ¿Hacia dónde muevo la firma?
-      [Original]  [Izquierda]  [Derecha]  [Arriba]  [Abajo]  [Volver]
-```
+- A position is one step of 3.5 mm from today's place, not a sum: Arriba after Izquierda leaves it only higher.
+- The size grows and shrinks around the middle of its bottom edge.
+- A bigger or moved signature can cover what is next to it: the weight totals above (Grande, Arriba) or the remarks
+  to its left (Grande, Izquierda). A picture with a white background hides more than a transparent PNG.
+- Derecha with Grande leaves a wide picture a few millimetres from the paper's edge, which some printers cut.
 
-| Setting  | Values                                                  | Default  |
-| -------- | ------------------------------------------------------- | -------- |
-| Tamaño   | Chica (80 %), Original (100 %), Grande (115 %)          | Original |
-| Posición | Original, Izquierda, Derecha, Arriba, Abajo (7 mm each) | Original |
+## 5. Pictures
 
-The position is one step from the original place, not a sum: Arriba after Izquierda leaves it only higher.
-
-## 5. Cabecera
-
-```text
-Tú:   [Cabecera]
-Bot:  Cabecera
-      • Imagen: imagen guardada
-      [Imagen]  [Volver]
-```
-
-The header art always fills the page from its bottom edge, so it has no size or position.
-
-"Imagen" on each of the three is today's upload, with the same texts (AD-606, AD-607) and limits: one PNG or JPEG,
-at most 3 MB and 4000 pixels a side.
+Logo, Cabecera and Firma keep today's upload, texts (AD-606, AD-607) and limits: one PNG or JPEG, at most 3 MB and
+4000 pixels a side. The header art has no size or position: it is fitted to the page, keeping its shape, from the
+bottom edge.
 
 ## 6. Ver PDF
 
@@ -114,7 +102,7 @@ Bot:  [packing-muestra.pdf]
       [Volver]
 ```
 
-- One page with invented lines and names. It is not an operation's document, is not saved in Drive and changes no
-  record.
+- One page with invented lines, names and a six-digit weight total. It is not an operation's document, is not saved
+  in Drive and changes no record.
+- A membrete of more than 4 lines gets the same answer as on a real list, and no sample.
 - A choice applies to every PDF made after it. PDFs already made stay as they are (R-E23).
-- Every list setting keeps today's "Original" button, which goes back to the default.
