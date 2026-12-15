@@ -699,30 +699,73 @@ async def test_an_oversized_attachment_is_refused(gmail: FakeGmail, mail: GmailC
     assert await mail.attachments("m1") == ()
 
 
-async def test_signature_images_are_not_files_but_real_attachments_stay(
-    gmail: FakeGmail, mail: GmailCompanyMail
-) -> None:
-    """R-E34: five footer logos (inline, Content-ID) do not fill the file cap; two PDFs and a photo kept."""
+def _with_logos(*, html: str, size: int = 20, disposition: str = "inline", cid: bool = True) -> EmailMessage:
+    """A mail with an HTML body, a logo, then a PDF."""
     note = EmailMessage()
     note["From"] = "a@example.com"
     note.set_content("Hola")
-    for number in range(5):
-        note.add_attachment(
-            b"\x89PNG" + b"x" * 100,
-            maintype="image",
-            subtype="png",
-            filename=f"image00{number}.png",
-            disposition="inline",
-            cid=f"<logo{number}>",
-        )
-    for number in range(2):
-        note.add_attachment(b"%PDF-1.4 x", maintype="application", subtype="pdf", filename=f"b{number}.pdf")
-    note.add_attachment(b"\xff\xd8\xff" + b"x" * 100, maintype="image", subtype="jpeg", filename="foto.jpg")
+    note.add_alternative(html, subtype="html")
+    note.get_payload()[1].add_related(
+        b"\x89PNG" + b"x" * size,
+        maintype="image",
+        subtype="png",
+        filename="logo.png",
+        disposition=disposition,
+        cid="<logo>" if cid else None,
+    )
+    note.add_attachment(b"%PDF-1.4 x", maintype="application", subtype="pdf", filename="b.pdf")
+    return note
+
+
+_SHOWN = '<p>Hola</p><img src="cid:logo">'
+
+
+@pytest.mark.parametrize(
+    ("note", "names"),
+    [
+        (_with_logos(html=_SHOWN), ["b.pdf"]),
+        (_with_logos(html=_SHOWN, size=46), ["b.pdf"]),
+        (_with_logos(html=_SHOWN, size=47), ["logo.png", "b.pdf"]),
+        (_with_logos(html="<p>Hola</p>"), ["logo.png", "b.pdf"]),
+        (_with_logos(html=_SHOWN, disposition="attachment"), ["logo.png", "b.pdf"]),
+    ],
+    ids=["logo dropped", "at the size cap", "over the size cap", "not shown in the body", "an attachment"],
+)
+async def test_only_small_images_the_body_shows_are_not_files(
+    gmail: FakeGmail,
+    mail: GmailCompanyMail,
+    monkeypatch: pytest.MonkeyPatch,
+    note: EmailMessage,
+    names: list[str],
+) -> None:
+    """R-E34: a footer logo takes no place in the file cap; any other file stays, and names match files."""
+    monkeypatch.setattr("invoicebot.erp_google.company_mail._SIGNATURE_IMAGE_MAX_BYTES", 50)
     gmail.answers["GET messages/m1"] = raw(note.as_string(), ["INBOX"])
 
-    names = [file.name for file in await mail.attachments("m1")]
+    assert [file.name for file in await mail.attachments("m1")] == names
+    assert list((await mail.read("m1")).attachment_names) == names
 
-    assert names == ["b0.pdf", "b1.pdf", "foto.jpg"]
+
+async def test_signature_images_do_not_fill_the_cap(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-E34: 25 footer logos before a PDF leave the PDF in the first 20 files."""
+    html = "".join(f'<img src="cid:l{n}">' for n in range(25))
+    note = EmailMessage()
+    note["From"] = "a@example.com"
+    note.set_content("Hola")
+    note.add_alternative(html, subtype="html")
+    for n in range(25):
+        note.get_payload()[1].add_related(
+            b"\x89PNG" + b"x" * 10,
+            maintype="image",
+            subtype="png",
+            filename=f"i{n}.png",
+            cid=f"<l{n}>",
+            disposition="inline",
+        )
+    note.add_attachment(b"%PDF-1.4 x", maintype="application", subtype="pdf", filename="b.pdf")
+    gmail.answers["GET messages/m1"] = raw(note.as_string(), ["INBOX"])
+
+    assert [file.name for file in await mail.attachments("m1")] == ["b.pdf"]
 
 
 async def test_a_threads_headers_come_in_one_request(gmail: FakeGmail, mail: GmailCompanyMail) -> None:

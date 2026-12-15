@@ -19,6 +19,7 @@ from datetime import UTC, date, datetime, timedelta
 from email.message import EmailMessage, Message
 from email.utils import getaddresses
 from html import unescape
+from itertools import islice
 from typing import Any
 
 import httpx
@@ -163,14 +164,24 @@ def _line(value: object) -> str:
     return "".join(c for c in words if unicodedata.category(c) not in {"Cc", "Cf"})[:_MAX_TEXT_CHARS]
 
 
+_CID_REFERENCE = re.compile(r"cid:([^\"'\s>)]+)", re.IGNORECASE)
+
+
 def _files(message: Message) -> list[Message]:
-    return [part for part in message.walk() if part.get_filename()][:_MAX_NAMES]
+    """The named parts of a message that are files; a footer logo is not one, so it takes no place in the cap.
+
+    ``attachment_names`` and ``attachments()`` both come from here, so their indexes stay the same.
+    """
+    shown = {m.lower() for m in _CID_REFERENCE.findall(_part_text(message, "text/html", _MAX_HTML_BYTES))}
+    named = (part for part in message.walk() if part.get_filename() and not _is_signature_image(part, shown))
+    return list(islice(named, _MAX_NAMES))
 
 
-def _is_signature_image(part: Message) -> bool:
-    """Whether ``part`` is a small image the body shows by Content-ID, as a footer logo is (R-E34)."""
+def _is_signature_image(part: Message, shown: set[str]) -> bool:
+    """Whether ``part`` is a small image the HTML body shows by Content-ID, as a footer logo is (R-E34)."""
     disposition = str(part.get_content_disposition() or "")
-    if part.get_content_maintype() != "image" or disposition == "attachment" or not part["Content-ID"]:
+    cid = str(part["Content-ID"] or "").strip().strip("<>").lower()
+    if part.get_content_maintype() != "image" or disposition == "attachment" or cid not in shown or not cid:
         return False
     payload = part.get_payload(decode=True)
     return isinstance(payload, bytes) and len(payload) <= _SIGNATURE_IMAGE_MAX_BYTES
@@ -360,8 +371,7 @@ def headers_verified(lines: Sequence[tuple[str, str]]) -> bool:
 
 
 def _attached(raw: bytes) -> tuple[MediaFile, ...]:
-    parts = (part for part in _files(_bounded_parse(raw)) if not _is_signature_image(part))
-    return tuple(_file(part) for part in parts)
+    return tuple(_file(part) for part in _files(_bounded_parse(raw)))
 
 
 def _is_report(message: Message) -> bool:
