@@ -859,3 +859,32 @@ async def unfiled_quotes(conn: AsyncConnection[Any]) -> list[UnfiledQuote]:
 async def set_quote_filed(conn: AsyncConnection[Any], version_id: int) -> None:
     """The version's PDF is in the expense, or never will be: stop looking."""
     await conn.execute("UPDATE purchases_versions SET expense_filed_at = now() WHERE id = %s", (version_id,))
+
+
+# A pair fetched from SUNAT is paid for, so it is kept until it is filed (R-Q67).
+_FETCHED = "FROM purchases_fetched WHERE supplier_ruc = %s AND serie = %s AND numero = %s"
+
+
+async def keep_fetched(
+    conn: AsyncConnection, ruc: str, serie: str, numero: int, *, pdf: bytes, xml: bytes
+) -> None:
+    """Keep the pair SUNAT gave for this document; one already kept stays."""
+    await conn.execute(
+        "INSERT INTO purchases_fetched (supplier_ruc, serie, numero, pdf, xml) "
+        "VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        (ruc, serie, numero, pdf, xml),
+    )
+
+
+async def fetched_pair(
+    conn: AsyncConnection, ruc: str, serie: str, numero: int
+) -> tuple[bytes, bytes] | None:
+    """The kept PDF and XML of this document, or None."""
+    cursor = await conn.execute("SELECT pdf, xml " + _FETCHED, (ruc, serie, numero))
+    row = await cursor.fetchone()
+    return None if row is None else (row[0], row[1])
+
+
+async def drop_fetched(conn: AsyncConnection, ruc: str, serie: str, numero: int) -> None:
+    """Forget the pair: it was filed, or its XML could not be read."""
+    await conn.execute("DELETE " + _FETCHED, (ruc, serie, numero))

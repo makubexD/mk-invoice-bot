@@ -522,21 +522,38 @@ async def _asked_sunat(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
     ctx.after_commit(lambda task: _fetch(seams, task, msg, request.id, key))
 
 
-async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_id: int, key: DocKey) -> None:
-    doc = f"{key.serie}-{key.numero}"
-    failed = None
+async def _pair(seams: Seams, task: TaskContext, key: DocKey) -> tuple[tuple[bytes, bytes] | None, str]:
+    """The PDF and XML of a factura, or the text that says why there is none.
+
+    A kept pair is not asked for again. A new one is committed before the filing, so a failed
+    filing does not lose what was paid for.
+    """
+    named = (key.ruc_emisor, key.serie, key.numero)
+    async with task.transaction() as conn:
+        if (kept := await records.fetched_pair(conn, *named)) is not None:
+            return kept, ""
     try:
         fetched = await seams.sunat.fetch_document(key, frozenset({"pdf", "xml"}))
     except SunatDownloadsOff:
-        failed = "CP-216"
+        return None, "CP-216"
     except (SunatNotFound, SunatNotDownloadable, SunatInvalid):
-        failed = "CP-077"
+        return None, "CP-077"
     except (SunatUnavailable, SunatBlocked) as err:
         logger.warning("purchases: SUNAT could not be asked: %s", type(err).__name__)
-        failed = "CP-078"
+        return None, "CP-078"
+    files = {file.kind: file.content for file in fetched.files}
+    async with task.transaction() as conn:
+        await records.keep_fetched(conn, *named, pdf=files["pdf"], xml=files["xml"])
+    return (files["pdf"], files["xml"]), ""
+
+
+async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_id: int, key: DocKey) -> None:
+    doc = f"{key.serie}-{key.numero}"
+    named = (key.ruc_emisor, key.serie, key.numero)
+    pair, failed = await _pair(seams, task, key)
     env, said, person = None, None, ""
     # A fetched pair is paid for, so it waits its turn instead of being refused.
-    turn = seams.filing if failed is None else nullcontext()
+    turn = seams.filing if pair is not None else nullcontext()
     async with turn, task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         # The person's rights and the request may have changed while SUNAT answered.
@@ -549,20 +566,21 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
         supplier = await supplier_name(ctx, request.supplier_id)
         # SUNAT never blocks the filing: the file can always be sent by hand (E-D661).
         by_hand = (button("invhave", ctx.texts["CP-146"], request.id),)
-        if failed is not None:
+        if pair is None:
             await ctx.reply(failed, record=record, doc=doc, supplier=supplier, buttons=by_hand)
             return
-        files = {file.kind: file for file in fetched.files}
-        xml = MediaFile(files["xml"].content, "application/xml", files["xml"].filename)
+        pdf, content = pair
+        xml = MediaFile(content, "application/xml", f"{doc}.xml")
         if (read := await _read_xml(ctx, seams, request, xml)) is None or not read.total:
+            await records.drop_fetched(conn, *named)
             await ctx.reply("CP-077", record=record, doc=doc, supplier=supplier, buttons=by_hand)
             return
         # The PDF is the document that is filed, as R-G20 files a pair; the XML gives what it says.
-        found = replace(read, data=files["pdf"].content, mime="application/pdf", ext="pdf")
+        found = replace(read, data=pdf, mime="application/pdf", ext="pdf")
         env, person = seams.expenses_env(ctx), ctx.person
-        # shortcut: if Drive is down the fetched pair is dropped and a new search is charged again;
-        # keeping it needs somewhere to store it.
         said, _ = await _filed(ctx, seams, env, request, found, "CP-181")
+        if said is not None:
+            await records.drop_fetched(conn, *named)
     if said is not None and env is not None:
         await expenses_api.sync(env, said.expense_id, person=person)(task)
 

@@ -259,6 +259,36 @@ async def test_a_search_that_drive_cannot_take_says_so(db_pool: Pool, tmp_path: 
     assert await _rows(db_pool, "SELECT 1 FROM expenses_documents") == []
 
 
+async def test_a_fetched_pair_survives_a_failed_filing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q67: the next search files the pair already paid for, without asking SUNAT again."""
+    sunat = FakeSunat({}, {f"{_ruc(1)}-01-F001-123": {"pdf": b"%PDF", "xml": _XML}})
+    world = _world(db_pool, tmp_path, sunat=sunat)
+    chat = world.chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invsunat_{request}")
+    world.folders.fail("child")
+    await chat.send("F001-123")
+
+    await chat.press(f"com_invsunat_{request}")
+    replies = await chat.send("F001-123")
+
+    assert [sent.rule_id for sent in replies] == ["CP-060"]
+    assert [call for call, _ in sunat.calls] == ["fetch"]
+    assert await _rows(db_pool, "SELECT 1 FROM purchases_fetched") == []
+
+
+async def test_a_fetched_pair_nobody_can_read_is_not_kept(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q67: an unreadable XML is dropped, so the next search asks SUNAT again."""
+    sunat = FakeSunat({}, {f"{_ruc(1)}-01-F001-123": {"pdf": b"%PDF", "xml": b"<no"}})
+    chat = _world(db_pool, tmp_path, sunat=sunat).chat()
+    request = await ordered(chat, db_pool)
+    for _ in range(2):
+        await chat.press(f"com_invsunat_{request}")
+        await chat.send("F001-123")
+
+    assert [call for call, _ in sunat.calls] == ["fetch", "fetch"]
+
+
 async def test_without_gastos_nothing_is_filed(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q77: filing writes an expense, so a ``compras``-only person gets the card."""
     world = _world(db_pool, tmp_path)

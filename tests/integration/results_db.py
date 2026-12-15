@@ -26,6 +26,7 @@ _TABLES = (
     "purchases_credit_notes",
     "purchases_events",
     "purchases_merma",
+    "purchases_fetched",
     "purchases_payments",
     "purchases_lines",
     "purchases_versions",
