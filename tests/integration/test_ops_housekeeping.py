@@ -581,6 +581,6 @@ async def test_housekeep_removes_only_old_samples(
     three_days_ago = old.stat().st_mtime - 3 * 24 * 3600
     os.utime(old, (three_days_ago, three_days_ago))
 
-    await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+    await housekeep(db_pool, tmp_path, RETENTION_DAYS, RESEND_FLOWS)
 
     assert [path.name for path in folder.iterdir()] == ["new.pdf"]
