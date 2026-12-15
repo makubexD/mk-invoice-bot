@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
@@ -53,9 +53,9 @@ class WebhookDeps:
     intake_deps: IntakeDeps
     index: ProfileIndex
     owner_profile: str
-    app_secret: str
-    verify_token: str
-    sender_hash_key: str
+    app_secret: str = field(repr=False)
+    verify_token: str = field(repr=False)
+    sender_hash_key: str = field(repr=False)
     #: Our number's id; messages Meta addresses to another number of the app are ignored.
     phone_number_id: str | None = None
     #: Set only with ERP on.

@@ -95,7 +95,7 @@ class _Senders:
     index: ProfileIndex
     owner_profile: str
     admin_profiles: frozenset[str]
-    sender_hash_key: str
+    sender_hash_key: str = field(repr=False)
     bindings: dict[str, Binding]
     #: Contact profile names by number and user id, read only for a request to join.
     names: Mapping[str, str]
