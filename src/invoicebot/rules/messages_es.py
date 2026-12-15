@@ -195,7 +195,7 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-F27": (
         "❗ La respuesta de {source} cambió de forma y ya no la entiendo. "
-        'Paré esas consultas hasta que se corrija el acceso a SUNAT. Toca "Probar" cuando esté corregido.'
+        'Paré esas consultas hasta que se actualice el bot. Toca "Probar" cuando esté corregido.'
     ),
     "BR-F28": "🔄 Vuelvo a usar Perunio. Lo pruebo con #{id}.",
     "BR-F28_none": "🔄 Vuelvo a usar Perunio; la próxima búsqueda lo prueba.",
