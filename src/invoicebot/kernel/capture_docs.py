@@ -58,7 +58,7 @@ class CaptureFlow:
 
 
 def _sink_expects(flow: Flow) -> frozenset[str]:
-    """The pdf/xml kinds the sinks expect: a OneDrive folder, a mail's attachments (Drive takes an XML if it comes)."""
+    """The pdf/xml kinds the sinks expect: a OneDrive folder and a mail's attachments."""
     expected: set[str] = set()
     for sink in flow.sinks:
         if isinstance(sink, OneDriveFolderSink):
