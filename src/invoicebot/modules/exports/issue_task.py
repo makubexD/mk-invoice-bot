@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -40,6 +41,7 @@ SILENCE_LIMIT = timedelta(minutes=30)
 #: The text of what an issuer's refusal says, by reason.
 _REASONS = {"unavailable": "EM-548", "access": "EM-549", "data": "EM-550"}
 _DATA = "data"
+logger = logging.getLogger(__name__)
 #: Why an attempt given up ended: SUNAT said it has no such document, or it could not say (R-E45).
 _NOT_THERE, _UNKNOWN = "EM-551", "EM-552"
 
@@ -79,11 +81,16 @@ async def _one(task: TaskContext, settings: ExportsSettings, issuer: Issuer | No
         if (reason := await _refusal(task, conn, settings, issue, operation)) is not None:
             await _not_sent(task, conn, issue, operation.number, reason)
             return True
-        document = issue_codec.decode(issue.kind, issue.series, issue.number, issue.data)
         try:
+            document = issue_codec.decode(issue.kind, issue.series, issue.number, issue.data)
             prepared = issuer.prepare(document)
         except IssueNotSent as error:
             await _not_sent(task, conn, issue, operation.number, error.reason)
+            return True
+        except Exception:
+            # Left alone the attempt would stay waiting and fail again on every run, silently.
+            logger.exception("exports: attempt %s could not be built; ended as not sent", issue.id)
+            await _not_sent(task, conn, issue, operation.number, _DATA)
             return True
         sent_at = await issues.mark_sent(conn, issue.id, prepared.xml)
         await audit_change(conn, _by(task), "issue_sent", operation.number, issues.detail(issue))

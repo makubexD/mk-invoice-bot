@@ -166,6 +166,21 @@ async def test_a_retry_after_drive_failed_makes_no_second_file(
     assert len(set(packing.made("create_spreadsheet"))) == 1
 
 
+async def test_a_retry_after_the_sheet_could_not_be_filled_reuses_that_sheet(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E23: a Sheet made but not filled is the one the retry fills, not an orphan beside a second one."""
+    packing = _List(db_pool, tmp_path)
+    packing.sheets.fail("replace_tab")
+
+    _one(await packing.start(), "EM-064")
+    _one(await packing.press("repdf"), "EM-045")
+
+    assert await packing.names() == ["COT-2027-001_packing_list.pdf"]
+    assert len(packing.made("create_spreadsheet")) == 1
+    assert len(packing.sheets.grid) == 1
+
+
 async def test_a_sent_list_is_kept_and_the_next_is_numbered(db_pool: Pool, tmp_path: Path) -> None:
     """R-E23: what was sent stays as it was."""
     packing = _List(db_pool, tmp_path)

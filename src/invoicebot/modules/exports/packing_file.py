@@ -79,7 +79,10 @@ async def make(
     if sheet_id is None:
         if lines is None:
             raise packing_data.PackingListError("A", _STEM)
-        sheet_id = await seams.folders.create_spreadsheet(folder_id, f"{operation.number}_{_STEM}_datos")
+        name = f"{operation.number}_{_STEM}_datos"
+        # A Sheet made by a run that failed before filling it is filled by this one, not left beside a second.
+        left = await seams.folders.child(folder_id, name)
+        sheet_id = left.id if left is not None else await seams.folders.create_spreadsheet(folder_id, name)
         tab = (await seams.sheets.tabs(sheet_id))[0]
         rows = packing_data.to_rows(await _prefill(ctx, seams, operation, customer, lines))
         await seams.sheets.replace_tab(sheet_id, tab, rows)
