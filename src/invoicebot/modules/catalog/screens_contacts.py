@@ -34,6 +34,7 @@ _PHONE: Final = re.compile(r"[0-9]{6,15}")
 _LISTED: Final = 8
 #: The last row of the role buttons; the others are ``texts_es.CONTACT_ROLES``.
 _OTHER_ROLE: Final = "otro"
+_NO_ROLE: Final = "sincargo"
 #: What a role button's id carries instead of its shown title, in the order of ``texts_es.CONTACT_ROLES``.
 _ROLE_KEYS: Final = ("sales", "dispatch")
 _ROLES: Final = dict(zip(_ROLE_KEYS, texts_es.CONTACT_ROLES, strict=True))
@@ -137,6 +138,7 @@ async def _ask_role(ctx: CatalogContext, party: parties.Party, draft: dict[str, 
     draft = stamped(draft)
     rows = [button(choice_id("conrole", key, draft), role) for key, role in _ROLES.items()]
     rows.append(button(choice_id("conrole", _OTHER_ROLE, draft), ctx.texts[texts_es.OTHER]))
+    rows.append(button(choice_id("conrole", _NO_ROLE, draft), ctx.texts[texts_es.NO_ROLE]))
     await ask(ctx, "con_role", "CA-132", party, draft, rows)
 
 
@@ -150,6 +152,8 @@ async def _picked_role(ctx: CatalogContext, msg: InboundMessage, arg: str) -> No
     role = _ROLES.get(choice) if choice is not None else None
     if role is not None:
         await _ask_reach(ctx, party, {**draft, "role": role}, "CA-134")
+    elif choice == _NO_ROLE:
+        await _ask_reach(ctx, party, {**draft, "role": None}, "CA-134")
     elif choice == _OTHER_ROLE:
         await ask(ctx, "con_role_typed", "CA-133", party, draft)
     else:
@@ -194,7 +198,11 @@ async def _reach(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
         await _save_edit(ctx, party, draft["contact_id"], contact)
     else:
         await parties.add_contact(ctx.conn, party.id, contact, actor=ctx.person, now=ctx.now)
-        await show(ctx, "CA-136", record=party.short_name, name=draft["name"], role=draft["role"].lower())
+        if contact.role is None:
+            await show(ctx, "CA-575", record=party.short_name, name=draft["name"])
+        else:
+            role = contact.role.lower()
+            await show(ctx, "CA-136", record=party.short_name, name=draft["name"], role=role)
     await show_contacts(ctx, party)
 
 

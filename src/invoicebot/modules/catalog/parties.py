@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any, Final
 
 from psycopg import AsyncConnection, sql
+from psycopg.errors import UniqueViolation
 from psycopg.rows import class_row, dict_row
 from psycopg.types.json import Jsonb
 
@@ -352,6 +353,48 @@ async def add_email(
     emails = tuple(row[0])
     if email.lower() not in emails:
         await update_party(conn, party_id, {"emails": (*emails, email.lower())}, actor=actor, now=now)
+
+
+async def remove_email(
+    conn: AsyncConnection[Any], party_id: int, email: str, *, actor: str, now: datetime
+) -> None:
+    """Take an address off a party's list; one not there writes nothing (R-C10).
+
+    The party stays locked until the caller commits.
+
+    Raises:
+        LookupError: there is no such party.
+    """
+    cur = await conn.execute("SELECT emails FROM catalog_parties WHERE id = %s FOR UPDATE", (party_id,))
+    row = await cur.fetchone()
+    if row is None:
+        raise LookupError(f"no party {party_id}")
+    kept = tuple(address for address in row[0] if address.lower() != email.lower())
+    if len(kept) < len(row[0]):
+        await update_party(conn, party_id, {"emails": kept}, actor=actor, now=now)
+
+
+async def make_supplier(
+    conn: AsyncConnection[Any], party_id: int, category_ids: Sequence[int], *, actor: str, now: datetime
+) -> None:
+    """Turn a vendor into a supplier with its categories (R-C6, R-C8).
+
+    Raises:
+        LookupError: there is no such vendor.
+        ValueError: ``category_ids`` is empty.
+    """
+    chosen = _required_categories(category_ids)
+    cur = await conn.execute(
+        # A supplier must say how it was checked; the recheck picks "unverified" up (R-C7).
+        "UPDATE catalog_parties SET kind = 'supplier', verification = COALESCE(verification, 'unverified') "
+        "WHERE id = %s AND kind = 'vendor'",
+        (party_id,),
+    )
+    if not cur.rowcount:
+        raise LookupError(f"no vendor {party_id}")
+    await _link_categories(conn, party_id, chosen)
+    detail = {"kind": "supplier", "category_ids": chosen}
+    await _audit(conn, now, actor, "supplier_edited", subject_of("supplier", party_id), detail)
 
 
 async def list_parties(
@@ -698,6 +741,7 @@ async def add_category(
     Raises:
         psycopg.errors.UniqueViolation: the group already has a category of that name.
     """
+    await _require_free_name(conn, group_id, name)
     cur = await conn.execute(
         "INSERT INTO catalog_categories (group_id, name) VALUES (%s, %s) RETURNING id", (group_id, name)
     )
@@ -717,6 +761,10 @@ async def rename_category(
         LookupError: there is no such category.
         psycopg.errors.UniqueViolation: the group already has a category of that name.
     """
+    cur = await conn.execute("SELECT group_id FROM catalog_categories WHERE id = %s", (category_id,))
+    row = await cur.fetchone()
+    if row is not None:
+        await _require_free_name(conn, row[0], name, own=category_id)
     cur = await conn.execute("UPDATE catalog_categories SET name = %s WHERE id = %s", (name, category_id))
     _require_category(cur.rowcount, category_id)
     subject = subject_of("category", category_id)
@@ -732,6 +780,10 @@ async def move_category(
         LookupError: there is no such category.
         psycopg.errors.UniqueViolation: the new group already has a category of that name.
     """
+    cur = await conn.execute("SELECT name FROM catalog_categories WHERE id = %s", (category_id,))
+    row = await cur.fetchone()
+    if row is not None:
+        await _require_free_name(conn, group_id, row[0], own=category_id)
     cur = await conn.execute(
         "UPDATE catalog_categories SET group_id = %s WHERE id = %s", (group_id, category_id)
     )
@@ -827,6 +879,25 @@ async def _categories(
     async with conn.cursor(row_factory=class_row(Category)) as cur:
         await cur.execute(_SELECT_CATEGORY + clause, params)
         return await cur.fetchall()
+
+
+async def _require_free_name(
+    conn: AsyncConnection[Any], group_id: int, name: str, *, own: int | None = None
+) -> None:
+    """Refuse a name the group already has in any case, hidden categories included (R-C11).
+
+    The group stays locked until the caller commits, so two chats cannot both take a name.
+
+    Raises:
+        psycopg.errors.UniqueViolation: the name is taken.
+    """
+    await conn.execute("SELECT 1 FROM catalog_groups WHERE id = %s FOR UPDATE", (group_id,))
+    cur = await conn.execute(
+        "SELECT name FROM catalog_categories WHERE group_id = %s AND id IS DISTINCT FROM %s",
+        (group_id, own),
+    )
+    if any(taken.casefold() == name.casefold() for (taken,) in await cur.fetchall()):
+        raise UniqueViolation(f"the group {group_id} already has a category of that name")
 
 
 def _require_category(rowcount: int, category_id: int) -> None:

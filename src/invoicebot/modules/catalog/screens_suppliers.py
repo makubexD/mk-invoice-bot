@@ -159,8 +159,27 @@ async def _await_unverified_name(ctx: CatalogContext, text: str) -> None:
 
 
 async def _already_there(ctx: CatalogContext, msg: InboundMessage, party: parties.Party) -> None:
+    if party.kind == "vendor":
+        # No vendor card exists, so the way on is here.
+        await ctx.set_focus("suppliers", focus_state("suppliers"))
+        rows = [
+            button(ids.button_id("mksupplier", record=party.id), ctx.texts[texts_es.MAKE_SUPPLIER]),
+            back(ctx, ids.HOME_BUTTON),
+        ]
+        await show(ctx, "CA-572", rows, short_name=party.short_name)
+        return
     await show(ctx, "CA-006", short_name=party.short_name, since=_since(ctx, party))
     await ctx.open(party.kind, msg, str(party.id))
+
+
+@screen("mksupplier", "add_supplier")
+async def _make_supplier(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    """Ask a vendor's categories; a supplier needs at least one (R-C8)."""
+    party = await parties.get_party(ctx.conn, int(arg)) if arg.isdecimal() else None
+    if party is None or party.kind != "vendor":
+        await ctx.open("suppliers", msg)
+        return
+    await _choose_categories(ctx, {"vendor_id": party.id, "short_name": party.short_name})
 
 
 async def _warn(ctx: CatalogContext, draft: dict[str, Any]) -> None:
@@ -354,6 +373,9 @@ async def _finish(
     if not chosen:
         await _show_categories(ctx, "CA-114", draft, available, page=page)
         return
+    if "vendor_id" in draft:
+        await _convert(ctx, msg, draft["vendor_id"], chosen)
+        return
     if "party_id" in draft:
         await _save_categories(ctx, draft["party_id"], chosen, available)
         return
@@ -364,6 +386,18 @@ async def _finish(
         await _already_there(ctx, msg, existing)
         return
     await _save(ctx, draft, chosen)
+
+
+async def _convert(
+    ctx: CatalogContext, msg: InboundMessage, party_id: int, chosen: Sequence[parties.Category]
+) -> None:
+    party = await parties.get_party(ctx.conn, party_id)
+    if party is None or party.kind != "vendor":
+        # Made a supplier from another chat while this one was choosing.
+        await ctx.open("suppliers", msg)
+        return
+    await parties.make_supplier(ctx.conn, party_id, [c.id for c in chosen], actor=ctx.person, now=ctx.now)
+    await _saved(ctx, party_id)
 
 
 async def _save(ctx: CatalogContext, draft: dict[str, Any], chosen: Sequence[parties.Category]) -> None:

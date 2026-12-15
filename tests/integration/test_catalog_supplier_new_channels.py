@@ -532,3 +532,24 @@ async def test_an_old_type_another_at_the_unverified_name_opens_the_list(
 
     assert _rules(replies) == ["CA-105"]
     assert await _stored(db_pool, "20000000079") is None
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_gastos_ruc_can_be_made_a_supplier(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C6: a vendor's RUC offers "Hacer proveedor", which asks the categories and converts it."""
+    category = await _category(db_pool)
+    new = parties.NewVendor(short_name="Gasto Ejemplo", ruc="20000000010")
+    async with db_pool.connection() as conn:
+        vendor = await parties.add_vendor(conn, new, actor=OWNER, now=NOW)
+
+    [offer] = await _start(chat, "20000000010")
+    categories = await chat.press(f"cat_mksupplier_{vendor.id}")
+    await _mark_and_finish(chat, categories, category)
+
+    assert offer.rule_id == "CA-572"
+    assert "Hacer proveedor" in [b.title for b in offer.buttons]
+    stored = await _stored(db_pool, "20000000010")
+    assert stored is not None
+    assert (stored.id, stored.kind) == (vendor.id, "supplier")
+    async with db_pool.connection() as conn:
+        assert [c.id for c in await parties.party_categories(conn, vendor.id)] == [category]

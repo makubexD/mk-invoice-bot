@@ -614,3 +614,18 @@ async def test_branch_offers_the_anexos_as_admin_has_them(chat: CatalogChat, db_
     assert [button_id.rsplit("_", 1)[0] for button_id in offered] == ["cat_branexo_0007"]
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM k_settings")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_contact_can_have_no_role(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: "Sin cargo" saves the contact without a role and says so."""
+    party_id = await _supplier(db_pool)
+    await chat.press(f"cat_newcontact_{party_id}")
+    await chat.send("Jorge")
+    await chat.choose("cat_conrole_sincargo")
+
+    saved = await chat.send("no")
+
+    assert saved[0].rule_id == "CA-575"
+    assert "Contacto Jorge guardado." in saved[0].text
+    assert await _contacts(db_pool, party_id) == [("Jorge", None, None, None)]
