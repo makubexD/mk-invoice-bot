@@ -12,7 +12,7 @@ from typing import Any, Final, Literal
 
 from psycopg import AsyncConnection
 
-from invoicebot.kernel.registry import DailyTime, ModuleTask, TaskContext
+from invoicebot.kernel.registry import DailyTime, ModuleTask, TaskContext, TaskDegraded
 from invoicebot.kernel.store import db_now
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.catalog.parties import Party
@@ -162,10 +162,14 @@ async def _recheck(port: SunatPort, ctx: TaskContext) -> None:
     """Ask SUNAT about each unverified supplier, until it stops answering.
 
     No transaction is open during a port call; each verified supplier commits on its own.
+
+    Raises:
+        TaskDegraded: SUNAT stopped answering, so the third such run in a row alerts the admins (BR-O08).
     """
     async with ctx.transaction() as conn:
         suppliers = await parties.unverified_suppliers(conn)
     not_in_padron = 0
+    stopped = False
     for supplier in suppliers:
         if supplier.ruc is None:
             continue
@@ -179,11 +183,14 @@ async def _recheck(port: SunatPort, ctx: TaskContext) -> None:
             # The class and its typed detail only: never the error text (R-9.12).
             detail = err.kind if isinstance(err, SunatBlocked) else err.retry_after
             logger.warning("supplier recheck stopped, retrying tomorrow: %s %s", type(err).__name__, detail)
+            stopped = True
             break
         else:
             await _verify(ctx, supplier, taxpayer)
     if not_in_padron:
         logger.info("supplier recheck: not in the padrón yet", extra={"count": not_in_padron})
+    if stopped:
+        raise TaskDegraded("SUNAT stopped answering; the unverified suppliers wait")
 
 
 async def _verify(ctx: TaskContext, supplier: Party, taxpayer: Taxpayer) -> None:
