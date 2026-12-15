@@ -12,7 +12,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 1     | People          | Add Telegram to a WhatsApp person, contact cards  | Approve the mock-ups       |
 | 2     | Gastos          | "A document is missing" screens                   | Build as drawn             |
 | 3     | Embarques       | "Resultado" button on the card                    | Once sailed                |
-| 4     | Recibos         | Answer to a plain "hola"                          | Once a day                 |
+| 4     | Recibos         | Answer to a plain "hola"                          | Decided: once a day, built |
 | **B** |                 | **A fix or a spec correction waits for you**      |                            |
 | 5     | Captura         | Reply when a file cannot be downloaded            | New short text             |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                 |
@@ -101,20 +101,10 @@ Embarques · RK-2026-012
 
 ### 4. Recibos: a person writes "hola"
 
-With Recibos on, the bot says nothing to a receipt user's plain text, so it looks down.
+**Decided 2026-12-14: C**, answer once a day. Built (receipts spec E-D504). The answer is the one `/ayuda`
+gives and does not newly name `/reembolsos`.
 
-- **A.** Stay silent.
-- **B.** Answer every time.
-- **C.** Answer once a day.
-
-```text
-Asistente:  hola
-Bot:        Envíame la foto o el PDF de tu comprobante a nombre de la empresa.
-```
-
-- **Recommended:** C. They get an answer without the same line filling the chat. **4D, yes or no:** should it also name `/reembolsos`?
-- **Blocks:** this change only.
-- **Source:** [mockups-receipt-plain-text.md](mockups-receipt-plain-text.md), "Question".
+- **Source:** [mockups-receipt-plain-text.md](mockups-receipt-plain-text.md).
 
 ## B. A fix or a spec correction waits for you
 
