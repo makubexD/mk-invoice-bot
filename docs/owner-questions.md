@@ -1005,9 +1005,53 @@ comprobante" and is read as an invoice. Only the kinds with no answer screen (Bo
 next file (`screens_files.take`, R-E10). The spec says a file sent while no step is open is handled as today, so this
 matches it; a two-page ticket or BL sent as two photos still ends in capture. Nothing is changed.
 
-| Options                                                                                                                     | Recommended and why                                                           |
-| --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Options                                                                                                                    | Recommended and why                                                            |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | A. Keep the step open for a short while after a filing, so the next file is refused with a hint / B. As today / C. Take it | A: nothing reaches capture by mistake, and the person is told to send one file |
 
 - **Blocks:** a small brief in `exports/screens_files.py` with a test; A needs one new text (copy question).
 - **Source:** walk 3 of exports (chat-input screens).
+
+### 70. Embarques: the BL comparison stays "Conforme" after the ticket weight is corrected
+
+The BL comparison rows (`bl_checks`) and the button argument (`draft_arg`, `<op>_<file>_<reseals>`) change only with a seal
+change (E-D470, R-E29). A corrected ticket weight, a new agreed version, or pallets, tare or container typed again clear a
+BL approval and mark the list stale, but keep `bl_checks`. An old "Conforme" button of the comparison made against the old
+weight still matches and approves the BL. R-E27 says cargo weight and tare are checked, E-D470 retires the buttons for
+seals only. Nothing is changed.
+
+| Options                                                                                             | Recommended and why                                                                  |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| A. Any change of a compared value retires the BL buttons (like a seal) / B. As today / C. Warn only | A: the approval then always matches what was compared; the fix is one `reseals` bump |
+
+- **Blocks:** a small brief in `exports/screens_ticket.py`, `screens_version.py` and `screens_unit.py` with tests.
+- **Source:** brief 1215-1753 (edge review 13, exports).
+
+### 71. Embarques: a ticket with no readable weight erases the old weight at once
+
+`screens_ticket._save_weight` is called with `weight=None` when the ticket's "Peso Neto" cannot be read. It sets
+`ticket_kg` to nothing and `ticket_at` to now before the person has typed the weight asked in EM-040. A packing list already
+made is marked undone and a BL approval is cleared; the step "ticket" is not done while "Zarpó" is already offered. If the
+person never answers, the old weight is lost. Nothing is changed.
+
+| Options                                                                                  | Recommended and why                                                           |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| A. Keep the old weight until a weight is typed (hold the file in the step) / B. As today | A: nothing is destroyed before its replacement is known; the same as `checks` |
+
+- **Blocks:** a small brief in `exports/screens_ticket.py` with a test.
+- **Source:** brief 1215-1753 (edge review 13, exports).
+
+### 72. Embarques: a stale "Ya la hice en SOL" or "Cambiar peso" on an operation that went to the port
+
+`screens_guide.gross` and `screens_guide.sol` do not refuse a port operation (`load_mode` is not `branch`), as `_guide`
+does. After "Cambiar carga" → "Va al puerto", an old EM-024 button "Ya la hice en SOL" sets `guide_done_at` on an operation
+that has no guide and writes an audit row; an old "Cambiar peso" opens the full guide questionnaire after the weight. No
+test pins this. Also, the seal-differs buttons (`sealticket`, `sealnoted`) stay silent on a second tap by design (pinned by
+`test_exports_ticket_chat.py`), unlike the other stale presses, which show the card. Nothing is changed.
+
+| Options                                                                                                 | Recommended and why                                                |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| A. Both guide buttons show the card on a port operation, and the seal answers show it too / B. As today | A: no press ends in silence; two small guards and two test changes |
+
+- **Blocks:** a small brief in `exports/screens_guide.py` and `screens_ticket.py`.
+- **Source:** brief 1215-1753 (edge review 13, exports).
