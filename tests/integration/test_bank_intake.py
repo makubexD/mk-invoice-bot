@@ -318,6 +318,7 @@ async def test_account_switched_on_in_admin_gets_its_password(db_pool: Pool, tmp
     assert [r.rule_id for r in replies] == ["BA-002"]
 
 
+@pytest.mark.usefixtures("empty_settings")
 async def test_account_switched_on_keeps_its_password_after_a_restart(db_pool: Pool, tmp_path: Path) -> None:
     """R-A27, E-D302: the stored "Activar" counts at start, though the file says the account is off."""
     bank = await _off_bank(db_pool, tmp_path)
