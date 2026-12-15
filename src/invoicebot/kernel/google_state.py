@@ -12,21 +12,25 @@ from invoicebot.sinks.google_api import GoogleError, GoogleTransient
 logger = logging.getLogger(__name__)
 
 
-async def account_state(tokens: GoogleTokens, needed: Sequence[str]) -> GoogleState:
-    """Ask Google whether ``tokens``' grant works and covers the ``needed`` scopes (R-K44)."""
+async def account_state(tokens: GoogleTokens, needed: Sequence[str]) -> tuple[GoogleState, tuple[str, ...]]:
+    """Ask Google whether ``tokens``' grant works and covers the ``needed`` scopes (R-K44).
+
+    Returns the state and, when it is MISSING, the names of the scopes it lacks; only names are
+    compared, never a token.
+    """
     if not tokens.is_signed_in():
-        return GoogleState.SIGNED_OUT
+        return GoogleState.SIGNED_OUT, ()
     try:
         await tokens.check()
     except AuthRequired:
-        return GoogleState.SIGNED_OUT
+        return GoogleState.SIGNED_OUT, ()
     except (GoogleTransient, GoogleError) as err:
         logger.warning("Google permission check was inconclusive (%s)", type(err).__name__)
-        return GoogleState.UNKNOWN
+        return GoogleState.UNKNOWN, ()
     granted = tokens.granted_scopes
     if granted is None:  # Google listed none, so there is nothing to compare
-        return GoogleState.OK
+        return GoogleState.OK, ()
     missing = set(needed) - set(IDENTITY_SCOPES) - granted
     if DRIVE_SCOPE in granted:  # the whole Drive covers its narrower scopes
         missing -= {DRIVE_FILE_SCOPE, DRIVE_READ_SCOPE}
-    return GoogleState.MISSING if missing else GoogleState.OK
+    return (GoogleState.MISSING, tuple(sorted(missing))) if missing else (GoogleState.OK, ())

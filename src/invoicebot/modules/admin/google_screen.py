@@ -4,10 +4,19 @@ The screen only reads and asks; Google is reached through :class:`ModuleControl`
 comes back on the public callback, never through the chat.
 """
 
+from invoicebot.auth.providers import (
+    DRIVE_FILE_SCOPE,
+    DRIVE_READ_SCOPE,
+    DRIVE_SCOPE,
+    GMAIL_COMPOSE_SCOPE,
+    GMAIL_READ_SCOPE,
+    SHEETS_SCOPE,
+)
 from invoicebot.channels.base import Link
 from invoicebot.kernel.module_control import (
     CONNECT_LABEL,
     CONNECT_PREFIX,
+    GoogleAccount,
     GoogleState,
     ModuleControl,
     connect_button,
@@ -23,6 +32,15 @@ _LINES = {
     GoogleState.MISSING: "AD-811",
     GoogleState.SIGNED_OUT: "AD-812",
     GoogleState.UNKNOWN: "AD-815",
+}
+#: The words for the scopes the bot asks for.
+_SCOPE_WORDS = {
+    DRIVE_SCOPE: "AD-817",
+    DRIVE_FILE_SCOPE: "AD-817",
+    DRIVE_READ_SCOPE: "AD-817",
+    SHEETS_SCOPE: "AD-818",
+    GMAIL_READ_SCOPE: "AD-819",
+    GMAIL_COMPOSE_SCOPE: "AD-820",
 }
 
 
@@ -40,15 +58,22 @@ async def _list(ctx: ModuleContext, control: ModuleControl | None) -> None:
     if states is None:
         await ctx.reply("AD-814", buttons=(screens.back(ctx),))
         return
-    lines = "\n".join(
-        "• " + ctx.texts[_LINES[one.state]].format(google=one.name, mailbox=one.mailbox) for one in states
-    )
+    lines = "\n".join("• " + _line(ctx, one) for one in states)
     connect = tuple(
         connect_button(one.name, ctx.texts[CONNECT_LABEL].format(google=one.name))
         for one in states
         if one.state in (GoogleState.MISSING, GoogleState.SIGNED_OUT)
     )
     await ctx.reply("AD-800", buttons=(*connect, screens.back(ctx)), accounts=lines)
+
+
+def _line(ctx: ModuleContext, one: GoogleAccount) -> str:
+    """One account's line; a missing grant names what it lacks (a scope with no word shows its tail)."""
+    missing = ", ".join(
+        ctx.texts[_SCOPE_WORDS[scope]] if scope in _SCOPE_WORDS else scope.rsplit("/", 1)[-1]
+        for scope in one.missing
+    )
+    return ctx.texts[_LINES[one.state]].format(google=one.name, mailbox=one.mailbox, missing=missing)
 
 
 async def _send_link(ctx: ModuleContext, account: str, control: ModuleControl) -> None:

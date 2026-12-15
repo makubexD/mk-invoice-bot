@@ -70,6 +70,8 @@ class GoogleAccount:
     name: str
     mailbox: str
     state: GoogleState
+    #: The scopes the stored grant lacks, as Google names them; empty unless ``state`` is MISSING.
+    missing: tuple[str, ...] = ()
 
 
 def cannot_start(name: str, off_after: Mapping[str, ModuleProblem]) -> ModuleProblem | None:

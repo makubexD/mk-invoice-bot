@@ -17,7 +17,13 @@ from integration.settings_shop import EXAMPLE_CONFIG
 from invoicebot import app
 from invoicebot.auth.google_consent import pkce_challenge
 from invoicebot.auth.google_oauth import GoogleTokens, OAuthClient, OAuthClients, save_refresh_token
-from invoicebot.auth.providers import DRIVE_FILE_SCOPE, DRIVE_SCOPE, google_token_path
+from invoicebot.auth.providers import (
+    DRIVE_FILE_SCOPE,
+    DRIVE_SCOPE,
+    GMAIL_COMPOSE_SCOPE,
+    SHEETS_SCOPE,
+    google_token_path,
+)
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.erp_seams import LateSeams
@@ -38,7 +44,12 @@ class _Control:
     def __init__(self) -> None:
         self.states: list[GoogleAccount] | None = [
             GoogleAccount("invoices_a", "invoices@example.com", GoogleState.OK),
-            GoogleAccount("owner", "owner@example.com", GoogleState.MISSING),
+            GoogleAccount(
+                "owner",
+                "owner@example.com",
+                GoogleState.MISSING,
+                (GMAIL_COMPOSE_SCOPE, SHEETS_SCOPE, "https://www.googleapis.com/auth/other"),
+            ),
         ]
         self.asked: list[tuple[str, str, str]] = []
 
@@ -91,7 +102,10 @@ async def test_google_screen_lists_accounts_with_a_button_only_where_needed(chat
 
     assert screen.rule_id == "AD-800"
     assert "invoices_a (invoices@example.com): conectada, permisos al día" in screen.text
-    assert "owner (owner@example.com): falta un permiso" in screen.text
+    assert (
+        "owner (owner@example.com): falta permiso para redactar correos, Hojas de cálculo, other"
+        in screen.text
+    )
     assert titles(screen) == ["Conectar owner", "Volver"]
 
 
@@ -245,3 +259,7 @@ async def test_google_states_reads_the_grant_of_an_account(
     used = {one.name for one in states if DRIVE_FILE_SCOPE in scopes_of(one.name)}
     assert used
     assert {one.state for one in states if one.name in used} == {expected}
+    lacking = {one.missing for one in states if one.name in used}
+    assert (lacking == {()}) is (expected is not GoogleState.MISSING)
+    if expected is GoogleState.MISSING:
+        assert all(DRIVE_FILE_SCOPE in one for one in lacking)
