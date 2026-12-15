@@ -359,6 +359,11 @@ EXPORTS = Catalog(
             "Hoy ya llegaron {count} avisos de correos sin verificar. No muestro más hasta mañana: "
             "revisa Gmail."
         ),
+        "EM-601": "Color mail membrete",
+        "EM-602": "Color mail partes",
+        "EM-603": "Verde azulado",
+        "EM-604": "Azul",
+        "EM-605": "Negro",
         "EM-590": ("Muestra con datos inventados, con tu membrete, tus imágenes y el diseño actual."),
         "EM-591": "Imágenes de marca",
         "EM-592": "Imágenes de marca:\n{lines}\nLos PDF nuevos usan lo cargado.",
@@ -564,6 +569,11 @@ EXPORTS = Catalog(
                 "EM-587",
                 "EM-588",
                 "EM-589",
+                "EM-601",
+                "EM-602",
+                "EM-603",
+                "EM-604",
+                "EM-605",
             ),
             VALUE_WORD,
         ),

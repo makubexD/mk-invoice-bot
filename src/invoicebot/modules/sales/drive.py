@@ -142,7 +142,7 @@ async def save_pdf(files: Files, quote_id: int) -> Pdf:
         if version.frozen and version.pdf_file_id is not None:
             raise LookupError(f"{quote.number} v{version.version} is frozen")
         data = await files.sheets.export_tab_pdf(version.file_id, files.settings.proforma_tab)
-        name = f"{proforma.file_name(quote.number, version.version)}.pdf"
+        name = f"{proforma.file_name(files.settings.proforma_name, quote.number, version.version)}.pdf"
         folder_id = await files.folders.ensure_folder(quote.folder_id, numbers.QUOTE_FOLDER)
         # Found by id, never by name: a person's upload of that name is kept (R-G10).
         if version.pdf_file_id and await _still_there(files.folders, version.pdf_file_id):
@@ -198,7 +198,7 @@ async def _copy(
     templates = files.settings.proforma_templates
     source = earlier or templates.get(version.language) or templates[DEFAULT_LANGUAGE]
     inside = await files.folders.ensure_folder(folder_id, numbers.QUOTE_FOLDER)
-    name = proforma.file_name(quote.number, version.version)
+    name = proforma.file_name(files.settings.proforma_name, quote.number, version.version)
     if version.language != DEFAULT_LANGUAGE:  # a copy of its own: same-named files are kept (E-D278)
         name = f"{name}_{version.language}"
     return await files.folders.copy_file(source, inside, name)

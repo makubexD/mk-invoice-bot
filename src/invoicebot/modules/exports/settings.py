@@ -16,6 +16,7 @@ from invoicebot.modules.exports.packing_pdf import (
     FontChoice,
     LogoSide,
     LogoSize,
+    Shade,
     SignaturePlace,
     SignatureSize,
     TextSize,
@@ -84,6 +85,8 @@ class ExportsSettings(BaseModel):
     packing_logo_side: LogoSide = "left"
     packing_signature_size: SignatureSize = "normal"
     packing_signature_place: SignaturePlace = "same"
+    packing_accent: Shade = "teal"
+    packing_link: Shade = "blue"
     #: The forwarder's addresses, comma separated: one text in /admin, a list or text in the host file.
     forwarder_emails: str = Field("", max_length=FORWARDERS_MAX_CHARS)
     #: The offers all unverified forwarder mails may raise in a day (question 40).
@@ -138,6 +141,8 @@ class ExportsSettings(BaseModel):
             self.packing_logo_side,
             self.packing_signature_size,
             self.packing_signature_place,
+            self.packing_accent,
+            self.packing_link,
         )
 
     @property
