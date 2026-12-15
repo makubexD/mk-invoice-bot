@@ -50,6 +50,9 @@ _FULL_MONTHS = {name: number for number, name in enumerate(MONTHS, start=1)} | {
 _IN_LABELS = ("total abonos", "total depositos", "abonos", "depositos", "entradas", "creditos")
 _OUT_LABELS = ("total cargos", "total retiros", "cargos", "retiros", "salidas", "debitos")
 _CLOSING_LABELS = ("saldo final", "saldo al cierre")
+_FIRST_FIGURE = re.compile(r"[0-9][0-9.,]*")
+#: Another label with a figure of its own: the line holds two totals side by side.
+_OTHER_LABEL = re.compile(r"\b(?:" + "|".join((*_IN_LABELS, *_OUT_LABELS, *_CLOSING_LABELS)) + r")\b\D*[0-9]")
 
 
 @dataclass(frozen=True)
@@ -199,7 +202,11 @@ def _read_total(lines: Sequence[str], labels: tuple[str, ...], *, signed: bool =
     folded = [fold(line) for line in lines]
     for label in labels:
         for line, text in zip(lines, folded, strict=True):
-            if " ".join(text.split()).startswith(label):
+            squeezed = " ".join(text.split())
+            if squeezed.startswith(label):
+                first = _FIRST_FIGURE.search(squeezed, len(label))
+                if first is not None and _OTHER_LABEL.search(squeezed, first.end()):
+                    return None  # two labelled figures on one line: the last would belong to the other label
                 return _read_amount(line, signed=signed)  # the label's first line decides, as before
     return None
 

@@ -17,7 +17,11 @@ from invoicebot.kernel.amounts import plain
 from invoicebot.modules.exports import checks
 
 # shortcut: the usual English and Spanish wording with dot decimals; no real BL draft was at hand.
-_NUMBER = r"(?<![A-Z0-9.,])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?![0-9])"
+# "18.450" and "18.450,00" are Peruvian thousands, not 18.45 kilos: no reading is better than a wrong one.
+_NUMBER = (
+    r"(?<![A-Z0-9.,])(?![1-9][0-9]{0,2}\.[0-9]{3}(?![0-9]))(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
+    r"(?![0-9])(?![.,][0-9])"
+)
 _CASES = re.compile(rf"({_NUMBER}) ?(?:CASES?|BOXES|BOX|CARTONS?|CTNS|CAJAS?)\b")
 _PALLETS = re.compile(rf"({_NUMBER}) ?(?:PALLETS?|PALETS?|PALETAS?|PLTS?)\b")
 _KILOS = re.compile(rf"({_NUMBER}) ?(?:KGS?|KGM|KILOS?)\b")
