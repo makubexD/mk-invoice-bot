@@ -202,7 +202,10 @@ def typed_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"] | None] | No
 
 
 def typed_date(text: str, today: date) -> date | None:
-    """Return a typed ``dd/mm/yyyy``, or ``dd/mm`` as its last past one; None when not a past day."""
+    """Return a typed ``dd/mm/yyyy``, or ``dd/mm`` as its last past one; None when not a past day.
+
+    A ``dd/mm`` looks back up to ``_DAY_MONTH_YEARS_BACK`` years, so ``29/02`` finds the last leap year.
+    """
     bare = text.strip()
     if not _DAY_MONTH.fullmatch(bare):
         day = parse_date_text(bare)

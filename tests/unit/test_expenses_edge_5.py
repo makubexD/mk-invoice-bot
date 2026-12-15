@@ -62,7 +62,7 @@ def test_typed_amount_refuses_empty_and_foreign_forms(text: str) -> None:
     assert reading.typed_amount(text) is None
 
 
-@pytest.mark.parametrize("text", ["", "ayer", "yesterday", "31/02/2026", "00/01/2026", "1/13/2026", "29/02"])
+@pytest.mark.parametrize("text", ["", "ayer", "yesterday", "31/02/2026", "00/01/2026", "1/13/2026", "31/04"])
 def test_typed_date_refuses_words_and_impossible_days(text: str) -> None:
     """R-G4: words in any language and days that do not exist are asked again."""
     assert reading.typed_date(text, TODAY) is None

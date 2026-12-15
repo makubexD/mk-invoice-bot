@@ -225,9 +225,18 @@ def test_read_proof_skips_a_future_date_for_a_later_past_one(text: str, expected
         ("29/02", date(2026, 11, 30), date(2024, 2, 29)),
         ("29/02", date(2025, 1, 10), date(2024, 2, 29)),
         ("29/02", date(2028, 1, 10), date(2024, 2, 29)),
+        ("29/02", date(2028, 2, 29), date(2028, 2, 29)),
         ("31/04", date(2026, 11, 30), None),
     ],
-    ids=["leap", "after a leap", "two after", "early in a year", "leap, not yet", "no such day"],
+    ids=[
+        "leap",
+        "after a leap",
+        "two after",
+        "early in a year",
+        "leap, not yet",
+        "leap day itself",
+        "no such day",
+    ],
 )
 def test_typed_date_without_a_year_finds_the_last_past_day(
     text: str, today: date, expected: date | None
