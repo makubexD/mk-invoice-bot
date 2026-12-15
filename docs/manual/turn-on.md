@@ -456,7 +456,7 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
    ```
 
    In `config.yaml`:
-   - Keep `env: development` and `mail.send_enabled: false`, so no mail leaves.
+   - Keep `env: development` and `mail.send_enabled: false`. That stops the invoice (flow B) mail only.
    - Delete the `whatsapp_cloud` channel, set `enabled: true` on `telegram`, set `preferred_channel: telegram`, and put
      your id in your profile's `telegram_user_id`.
    - Set `google.accounts.owner` to the Gmail address you sign in with, and remove `invoices_a` (or set it too).
@@ -465,7 +465,9 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
    - Do not add `microsoft_*` or `sunat_*` secrets to the trial store: without them it cannot reach OneDrive (backups
      included), Outlook or SOL.
 
-   In `erp.yaml`, turn on the module under test and use only the trial copies' ids.
+   In `erp.yaml`, turn on the module under test and use only the trial copies' ids. Never start from the live `erp.yaml`.
+   **Leave `mail:` out.** The ERP mailbox ignores `send_enabled`: with it, a send from the trial is a real email from
+   the account you signed in. To rehearse mail, sign in a separate test Google account.
 
 3. The example also needs `google_client_secret` and `github_app_private_key` to start. Add them to the master store,
    then publish it to the containers (Enter keeps the token). A made-up text such as `ensayo` is enough for GitHub:
@@ -503,9 +505,13 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
    the default one, and could point the real bot at the trial.
 
    ```sh
+   $C exec app invoicebot telegram webhook --info      # must show no URL yet
    cloudflared tunnel --url http://127.0.0.1:8081 --metrics 127.0.0.1:20299      # leave it open
    $C exec app invoicebot telegram webhook --url https://<the printed host>/webhook/telegram
    ```
+
+   If `--info` already shows a URL on a new test bot, stop: it is probably the real bot's token. Run step 1 again with
+   the test bot's.
 
 **Stop it:** `$C down` keeps its data; `$C down -v` deletes the trial database and files only.
 
