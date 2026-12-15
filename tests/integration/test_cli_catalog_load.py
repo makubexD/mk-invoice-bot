@@ -1,6 +1,7 @@
 """Integration tests for ``invoicebot catalog-load`` (R-C23, R-C24, E-D069)."""
 
 import asyncio
+import base64
 import json
 import shutil
 from datetime import UTC, datetime
@@ -32,6 +33,8 @@ ROOT_ID = "root-folder-id"
 FOLDER_ID = "folder-facturas"
 FILE_ID = "file-id-0001"
 CLOSED_ID = "folder-cerrada"
+PRICES_ID = "folder-precios"
+GOOGLE_SHEET = "application/vnd.google-apps.spreadsheet"
 NAMESPACES = (
     'xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" '
     'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" '
@@ -50,6 +53,16 @@ INVOICE = (
     "</Invoice>"
 ).encode()
 SOURCE = {"name": "facturas", "path": "Facturas", "kind": "invoice_xml"}
+SHEET_SOURCE = {
+    "name": "precios",
+    "path": "Precios",
+    "kind": "sheet",
+    "columns": {"description": "Producto", "amount": "Precio"},
+}
+PASSING_HEADERS = [
+    {"name": "Authentication-Results", "value": "mx.google.com; dmarc=pass header.from=proveedor.example"},
+    {"name": "From", "value": "ventas@proveedor.example"},
+]
 CLIENT_SECRET_KEY = "google_client_secret"  # noqa: S105  # the store key's name, not a value
 
 
@@ -87,6 +100,44 @@ def _drive(
     return httpx.MockTransport(handler)
 
 
+def _cut_mail(path: str, step: str) -> httpx.Response:
+    """A mailbox with one message holding one invoice XML; ``step`` answers 401."""
+    if path.endswith("/messages"):
+        asked, body = "mail list", {"messages": [{"id": "m1"}]}
+    elif path.endswith("/messages/m1"):
+        part = {"filename": "c.xml", "body": {"attachmentId": "att1", "size": len(INVOICE)}}
+        asked, body = "mail message", {"payload": {"headers": PASSING_HEADERS, "parts": [part]}}
+    else:
+        asked, body = "mail attachment", {"data": base64.urlsafe_b64encode(INVOICE).decode()}
+    return httpx.Response(401) if step == asked else httpx.Response(200, json=body)
+
+
+def _cut_google(step: str) -> httpx.MockTransport:
+    """The Drive of ``_drive`` with a mailbox, or with a Google Sheet whose export answers 401."""
+    drive = _drive()
+    folder = "application/vnd.google-apps.folder"
+    listings = {
+        ROOT_ID: [
+            {"id": i, "name": n, "mimeType": folder}
+            for i, n in ((FOLDER_ID, "Facturas"), (PRICES_ID, "Precios"))
+        ],
+        PRICES_ID: [{"id": "sheet-id-0001", "name": "precios", "mimeType": GOOGLE_SHEET}],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if "/gmail/" in path:
+            return _cut_mail(path, step)
+        if path.endswith("/export"):
+            return httpx.Response(401)
+        parent = request.url.params.get("q", "").partition("'")[2].partition("'")[0]
+        if step == "sheet export" and parent in listings:
+            return httpx.Response(200, json={"files": listings[parent]})
+        return drive.handle_request(request)
+
+    return httpx.MockTransport(handler)
+
+
 def _settings(
     pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, load: dict[str, Any] | None
 ) -> Settings:
@@ -119,7 +170,9 @@ async def clean(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
     """Start each test with an empty catalog and no load report in the outbox."""
     async with db_pool.connection() as conn:
         await clear_catalog(conn)
-        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = %s", (REPORT_RULE_ID,))
+        await conn.execute(
+            "DELETE FROM outbox WHERE payload_json->>'rule_id' IN (%s, 'CA-578')", (REPORT_RULE_ID,)
+        )
 
 
 async def _run(settings: Settings, transport: httpx.MockTransport, *flags: str) -> tuple[int, list[str]]:
@@ -204,9 +257,31 @@ async def test_a_401_after_the_first_file_reports_what_was_saved(
             "SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' IN ('CA-030', 'CA-578')"
         )
         rows = await cur.fetchall()
-        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'CA-578'")
     assert [row[0]["rule_id"] for row in rows] == ["CA-578"]
     assert "se cortó antes de terminar" in rows[0][0]["text"]
+
+
+@pytest.mark.parametrize("step", ["sheet export", "mail list", "mail message", "mail attachment"])
+@pytest.mark.usefixtures("clean")
+async def test_a_401_in_a_later_step_reports_what_was_saved(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, step: str
+) -> None:
+    """R-C23: a sign-in lost at a Sheets export or in Gmail keeps the Drive invoice and sends CA-578."""
+    load: dict[str, Any] = (
+        {**LOAD, "sources": [SOURCE, SHEET_SOURCE]}
+        if step == "sheet export"
+        else {**LOAD, "mail_query": "filename:xml"}
+    )
+    settings = _settings(db_pool, tmp_path, load)
+
+    code, shown = await _run(settings, _cut_google(step))
+
+    assert code == 1
+    assert "archivos leídos: 1" in shown
+    assert shown[-1] == "catalog-load: the load stopped early (AuthRequired); only what was read is counted"
+    assert await _count(db_pool, "SELECT count(*) FROM catalog_products") == 1
+    assert await _count(db_pool, "SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = 'CA-578'") == 1
+    assert await _count(db_pool, "SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = 'CA-030'") == 0
 
 
 @pytest.mark.usefixtures("clean")
