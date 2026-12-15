@@ -31,6 +31,18 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 19    | All modules     | Alert when a job fails after the reply was sent   | Add the alert                |
 | 22    | Captura         | Razón social beside the buyer's RUC               | Build as drawn               |
 | 23    | Captura         | An approved portal link that stops working        | Keep it                      |
+| 25    | Captura         | Shop name for a portal you taught                 | Padrón name, else RUC        |
+| 26    | Captura         | SUNAT line on your own company's invoice          | Leave it out                 |
+| 27    | Captura         | A filing failure before the mail                  | Keep it                      |
+| 28    | Captura         | "I will add the PDF later"                        | Change the text              |
+| 29    | Captura         | What the queue limit counts                       | Invoices with work due       |
+| 30    | Captura         | Pause between requests to one portal              | Drop the sentence            |
+| 31    | Captura         | Second Microsoft sign-in method                   | Change the requirement       |
+| 32    | Catálogo        | Two names that differ only by an accent           | Same name                    |
+| 33    | Ventas          | Money in favour when the mail bounces             | Keep it                      |
+| 34    | Ventas          | Only some addresses bounce                        | Keep it                      |
+| 35    | Embarques       | Typed invoice total waiting for the admin         | Resultados shows proforma    |
+| 36    | Ventas          | "Corregir correo" keeps the old address           | Remove the bounced one       |
 | **C** |                 | **Later or on hold**                              |                              |
 | 17    | Impuestos       | Tax trail, five points                            | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)          | Decided: stay public         |
@@ -321,6 +333,153 @@ waiting. A developer adding the portal to the bot's own list helps only new invo
   developer adds the portal.
 - **Recommended:** B until it happens once.
 - **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-F03, D157".
+
+### 25. Captura: the shop name for a portal you taught
+
+When the RUC is not in the store list, the captcha question names the portal by its internal key.
+
+```
+Bot:  🔐 El portal de learned-20000000002 pide un captcha. Escríbeme las letras de la imagen (tienes 2 min).
+```
+
+- **A.** The razón social from the padrón, else "RUC 20000000002". **B.** Always "RUC 20000000002".
+- **Recommended:** A.
+- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-F18, D208(4)".
+
+### 26. Captura: the SUNAT line on your own company's invoice
+
+Your company's invoice flow no longer downloads from SUNAT SOL, so its "could not get the PDF" message says this even when the
+invoice is your company's own.
+
+```
+Bot:  • SUNAT: no aplica (solo para facturas de tu empresa)
+```
+
+- **A.** Leave the SUNAT line out when the invoice is your company's. **B.** Say "• SUNAT: sin acceso SOL configurado".
+- **Recommended:** A.
+- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-F01, D153".
+
+### 27. Captura: a filing failure before the mail
+
+If the folder or the Excel cannot be written, the bot answers with its general failure text and tells the admins. The
+spec's row for "the email can't be prepared" may or may not include that step.
+
+```
+Bot:  ❌ No pude terminar el comprobante #12 por un error técnico. Ya avisé al administrador; puedes reintentar
+      con /reprocesar 12.
+```
+
+- **A.** Keep it: the spec says that row is about the mail only. **B.** Treat filing failures like mail failures.
+- **Recommended:** A.
+- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-D03".
+
+### 28. Captura: "I will add the PDF later"
+
+The bot promises this when it files an invoice without its PDF. Nothing adds one afterwards.
+
+```
+Bot:  ⚠️ Guardado F001-123 de COMERCIAL EJEMPLO S.A.C., S/ 118.00, pero aún sin PDF; lo agrego cuando llegue.
+```
+
+- **A.** Change the text to "…pero sin PDF." **B.** Build it: a PDF that arrives later is added to the filed invoice.
+- **Recommended:** A.
+- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-D17".
+
+### 29. Captura: what the queue limit counts
+
+The limit counts the bot's pending tasks, retries due hours later included, and the text calls them invoices.
+
+```
+Bot:  Estoy procesando 20 comprobantes tuyos. Envíame este de nuevo cuando te avise que terminé.
+```
+
+(Ten invoices with two pending tasks each can show 20 while nothing is running.)
+
+- **A.** Count each invoice once, and only if it has work due now. **B.** Keep it.
+- **Recommended:** A.
+- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-S01", and specs/03, §8.
+
+### 30. Captura: pause between requests to one portal
+
+The design asks for at least 10 seconds between requests to the same portal and a realistic browser name. Neither is
+built: queued downloads run one right after another.
+
+- **A.** Drop the sentence until a portal blocks the bot. **B.** Build both now.
+- **Recommended:** A.
+- **Source:** [spec-gaps.md](spec-gaps.md), specs/03, §9.
+
+### 31. Captura: the second Microsoft sign-in method
+
+The requirement asks for a browser sign-in as a fallback. Only the device-code sign-in exists, and the work account it
+was meant for is out of scope.
+
+- **A.** Change the requirement to device code only. **B.** Build the fallback.
+- **Recommended:** A.
+- **Source:** R-7.9.
+
+### 32. Catálogo: two names that differ only by an accent
+
+```
+You:  Aceités                  (a new category; "Aceites" already exists in the group)
+Bot:  (creates it)
+```
+
+- **A.** Treat it as the same name and refuse it; "ñ" stays a different letter. **B.** Keep accents apart.
+- **Recommended:** A. Names already saved are not touched.
+- **Source:** R-C11.
+
+### 33. Ventas: money in favour when the mail bounces
+
+Sending a quotation uses the customer's money in favour. If that mail bounces, the money stays used on it.
+
+```
+Bot:  ❗ No se pudo entregar a compras@ejemplo.com: la dirección no existe. La cotización sigue en Borrador.
+```
+
+- **A.** Keep it: you fix the address and send again. **B.** Give the money back until a send gets through.
+- **Recommended:** A.
+- **Source:** [turn-on.md](manual/turn-on.md), "Decide before turning on", 1.
+
+### 34. Ventas: only some addresses bounce
+
+```
+Bot:  ⚠️ COT-0001: no se pudo entregar a compras@ejemplo.com. Las otras direcciones del cliente no fallaron, así
+      que sigue Enviada. Revisa el correo en su ficha.
+```
+
+- **A.** Keep it. **B.** Put it back to Borrador, as when every address bounces.
+- **Recommended:** A.
+- **Source:** VE-108, [turn-on.md](manual/turn-on.md), "Decide before turning on", 3.
+
+### 35. Embarques: a typed invoice total waiting for the admin
+
+A number or total typed by someone else does not close the step until the admin confirms it (built). Resultados
+already counts the typed total meanwhile.
+
+```
+Bot:  Con lo escrito a mano, facturas menos notas dan USD 10,000.00, como la proforma.
+      Factura F001-123: USD 10,000.00
+      Falta que el administrador lo confirme.
+```
+
+- **A.** Keep the wait, and Resultados shows the proforma amount, marked "(proforma)", until confirmed. **B.** Keep
+  the wait, and Resultados counts the typed total at once (today). **C.** No wait at all.
+- **Recommended:** A.
+- **Source:** [turn-on.md](manual/turn-on.md), "Decide" under `exports`; E-D472.
+
+### 36. Ventas: "Corregir correo" keeps the old address
+
+It adds the new address to the customer. The one that bounced stays, so the next send goes to both. You can remove it
+on the customer card.
+
+```
+Bot:  Escribe el correo correcto de Fresh Foods.
+You:  compras@ejemplo.com
+```
+
+- **A.** Remove the bounced address when you give the new one. **B.** Keep both: you remove the old one yourself.
+- **Recommended:** A, only when one address was on the card.
+- **Source:** [turn-on.md](manual/turn-on.md), "Decide before turning on", 2.
 
 ## C. Later or on hold
 
