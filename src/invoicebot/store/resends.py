@@ -46,3 +46,11 @@ async def release_resends(conn: AsyncConnection[Any], provider: str, account: st
         {"key": RESEND_AUTH_KEY, "account": pending_auth_key(provider, account)},
     )
     return [(int(row[0]), str(row[1])) for row in await cur.fetchall()]
+
+
+async def drop_resend(conn: AsyncConnection[Any], invoice_id: int) -> None:
+    """Forget the invoice's waiting resend: the sender settled the mail another way. Does not commit."""
+    await conn.execute(
+        "UPDATE invoices SET flow_data_json = flow_data_json - %s::text WHERE id = %s",
+        (RESEND_AUTH_KEY, invoice_id),
+    )

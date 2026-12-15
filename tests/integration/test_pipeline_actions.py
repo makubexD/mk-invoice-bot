@@ -62,6 +62,7 @@ from invoicebot.store.invoices import (
     set_state,
 )
 from invoicebot.store.mail_jobs import add_mail_job
+from invoicebot.store.resends import hold_resend_for_auth, release_resends
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -2371,6 +2372,29 @@ async def test_invalid_ok_on_br_v02_sets_fetching_docs_with_a_fetch_job(
     assert invoice == (FETCHING_DOCS, RULE_ANNULLED)
     assert jobs == ["fetch"]
     assert texts == []
+
+
+async def test_arrived_drops_a_resend_held_for_sign_in(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-D01: [Ya llegó] settles the mail, so a later sign-in does not send it again."""
+    profile_id = _profile()
+    account = f"acct-{uuid4().hex}"
+    invoice_id = await _done_invoice(db_pool, profile_id, batch_state="sent")
+    async with db_pool.connection() as conn, conn.transaction():
+        await hold_resend_for_auth(conn, invoice_id, "resend_laptop", "microsoft", account)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, ARRIVED_ACTION, profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        released = await release_resends(conn, "microsoft", account)
+
+    assert released == []
 
 
 async def test_invalid_ok_queues_the_progress_note_with_the_fetch(

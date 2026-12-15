@@ -14,6 +14,7 @@ from invoicebot.sinks.mailer import MAIL_DIRECTORY
 from invoicebot.states import BATCHED, TERMINAL
 from invoicebot.store.db import Pool
 from invoicebot.store.forget import ForgetTarget, cancel_held, lock_target, purge, release_key
+from invoicebot.store.resends import drop_resend
 
 #: The dry-run line for an invoice whose mail waits for [Enviar] (D204).
 HELD_LINE = "state: BATCHED, mail held for review; will be cancelled"
@@ -227,6 +228,7 @@ async def _finish(pool: Pool, data_dir: Path, request: ForgetRequest, drive_line
             await cancel_held(conn, request.invoice_id)
         if not request.purge:
             await release_key(conn, request.invoice_id)
+            await drop_resend(conn, request.invoice_id)
             return [*lines, "files: kept", "database: key released"]
         files = _plan_files(data_dir, target)
         scan = await asyncio.to_thread(_scan, files)

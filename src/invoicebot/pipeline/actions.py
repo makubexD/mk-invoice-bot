@@ -148,6 +148,7 @@ from invoicebot.store.invoices import (
     set_state,
     start_fetch_round,
 )
+from invoicebot.store.resends import drop_resend
 from invoicebot.sunat.verdict import RULE_ANNULLED, RULE_NOT_AUTHORIZED
 
 #: The button action only this module applies; questions own the ones they show (R-3.5).
@@ -462,6 +463,8 @@ async def _invalid_ok(
 ) -> tuple[Path, ...]:
     """Accept an annulled or unauthorized comprobante and fetch its documents (BR-V02, BR-V06, D125).
 
+    BR-F17's slow-fetch note is queued with the fetch when ``progress_after_s`` is given (D206).
+
     The asking rule stays on the invoice, so its record names the SUNAT verdict the
     sender accepted.
     """
@@ -671,6 +674,7 @@ async def _sent(
     if flow_id is None or batch_state not in (PREPARED_BATCH_STATE, BOUNCED_BATCH_STATE):
         await send_stale(conn, msg, invoice_id)
         return ()
+    await drop_resend(conn, invoice_id)
     batch_id = await open_batch(conn, invoice_id, flow_id, PREPARED_BATCH_STATE)
     await set_batch_state(conn, batch_id, SENT_BATCH_STATE)
     await enqueue(conn, invoice_id, FOLDER_STATUS_STEP)
@@ -758,6 +762,7 @@ async def _arrived(
     press's transaction, and its photo files are returned for deletion (R-9.7); a batch
     already sent only gets BR-D10's text.
     """
+    await drop_resend(conn, invoice_id)
     photos: tuple[Path, ...] = ()
     if await get_batch_state(conn, invoice_id) == PREPARED_BATCH_STATE:
         flow_id = await load_flow(conn, invoice_id)
@@ -796,6 +801,7 @@ async def _via_laptop(
     if not offers_laptop or not await _asks_not_confirmed(conn, invoice_id):
         await send_stale(conn, msg, invoice_id)
         return ()
+    await drop_resend(conn, invoice_id)  # the new choice replaces a held resend
     await enqueue(conn, invoice_id, RESEND_LAPTOP_STEP)
     return ()
 
@@ -815,6 +821,7 @@ async def _self_send(
     if not await _asks_not_confirmed(conn, invoice_id):
         await send_stale(conn, msg, invoice_id)
         return ()
+    await drop_resend(conn, invoice_id)  # the new choice replaces a held resend
     await enqueue(conn, invoice_id, RESEND_EML_STEP)
     return ()
 

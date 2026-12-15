@@ -23,7 +23,8 @@ a ``review`` batch, BR-D19 and the attachments as documents, nothing sent (D194)
 an invoice that was already delivered, rebuild its delivery with the saved folder and
 sequence (D88) and leave its state and batch alone. ``resend_laptop`` writes a new laptop
 job, guarded by a ``resending`` marker so a crash never writes a second one; ``resend_eml``
-rewrites the draft and answers BR-D07 (R-7.8, R-7.14, D109).
+rewrites the draft and answers BR-D07 (R-7.8, R-7.14, D109). A resend that needs a sign-in
+is held and queued again after it (BR-D01).
 """
 
 from __future__ import annotations
