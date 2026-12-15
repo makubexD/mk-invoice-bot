@@ -14,7 +14,8 @@ webhook secret is a throwaway value generated in-process (``secrets.token_hex``)
 from the environment or the secret store.
 
 The script prints one JSON object with ``peak_mb`` (own max RSS plus the largest helper's),
-``steady_mb`` (own RSS after the last summary, capture pipeline only), ``ack_s_max``,
+``steady_mb`` (own RSS after the last summary: the capture pipeline running, with the whole app and
+every ERP module imported but not started; see ``erp_modules``), ``ack_s_max``,
 ``summary_s_max`` and ``invoices``. It exits 1 when the peak exceeds 800 MB, the steady state
 exceeds 350 MB, an acknowledgement takes 5 s or more, a summary takes 60 s or more, or an invoice ends with
 no summary. When ``GITHUB_STEP_SUMMARY`` is set it appends a Markdown table there.
@@ -47,6 +48,7 @@ import numpy as np
 from fastapi import FastAPI
 from psycopg import AsyncConnection
 
+import invoicebot.app  # noqa: F401  imported for its memory: the live process always holds the whole app
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.webhook import WebhookDeps, make_router
 from invoicebot.channels.base import Attachment, InboundMessage
@@ -54,6 +56,7 @@ from invoicebot.channels.fake import FakeChannel
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, RoutingRule, StoreDirectory
+from invoicebot.modules import AVAILABLE as ERP_MODULES
 from invoicebot.pipeline.extract import ROUTE_STEP, ExtractInputs, flows_by_profile, make_extract_handler
 from invoicebot.pipeline.fetch import FETCH_STEP
 from invoicebot.pipeline.gaps import GapContext
@@ -135,6 +138,7 @@ class _Report:
     summary_s_max: float
     invoices: int
     missing: int
+    erp_modules: int = len(ERP_MODULES)
 
     @property
     def ok(self) -> bool:
@@ -509,8 +513,10 @@ def _peak_mb() -> float:
 def _steady_mb() -> float:
     """Return own current RSS in megabytes (R-9.1).
 
-    One reading after the last summary. It covers the capture pipeline and this harness only,
-    not the ERP modules or the rest of the app. Helpers are one-shot and have exited by then.
+    One reading after the last summary. It covers the capture pipeline running and this harness, with
+    the whole app and every ERP module imported; the modules are not started (their factories need
+    their own settings and seams), so their runtime state is not in it. Helpers are one-shot and have
+    exited by then.
     """
     return round(_status_kb("VmRSS") / _KILOBYTES_PER_MEGABYTE, 1)
 
@@ -529,6 +535,7 @@ def _print_report(report: _Report) -> None:
         "ack_s_max": round(report.ack_s_max, 2),
         "summary_s_max": round(report.summary_s_max, 2),
         "invoices": report.invoices,
+        "erp_modules": report.erp_modules,
     }
     print(json.dumps(payload))
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -548,6 +555,7 @@ def _markdown(report: _Report) -> str:
         f"| Ack max (s, limit {ACK_LIMIT_S:g}) | {report.ack_s_max:.2f} |\n"
         f"| Summary max (s, limit {SUMMARY_LIMIT_S:g}) | {report.summary_s_max:.2f} |\n"
         f"| Invoices | {report.invoices} |\n"
+        f"| ERP modules imported | {report.erp_modules} |\n"
         f"| Missing summaries | {report.missing} |\n"
         f"| Result | {result} |\n"
     )
