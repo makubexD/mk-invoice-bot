@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from decimal import Decimal
 
 import pytest
@@ -123,6 +124,8 @@ def test_match_a_long_reference_number_does_not_hide_the_amount() -> None:
 def test_two_labelled_figures_on_one_line_read_as_unreadable() -> None:
     assert st._read_total(["Total abonos 1,234.50 Total cargos 2,000.00"], st._IN_LABELS) is None
     assert st._read_total(["Total abonos 1,234.50 Saldo final 99.00"], st._IN_LABELS) is None
+    far = "abonos 1,000.00 cargos por comisiones de mantenimiento de cuenta s/ 5.00"
+    assert st._read_total([far], st._IN_LABELS) is None
     one = ["Total cargos 1,234.50 (12 operaciones 3.00%)"]
     assert st._read_total(one, st._OUT_LABELS) == Decimal("1234.50")
 
@@ -152,3 +155,15 @@ def test_a_label_word_without_its_own_figure_does_not_spoil_the_total(
 )
 def test_a_first_figure_in_another_shape_never_lends_the_next_labels_amount(line: str) -> None:
     assert st._read_total([line], st._IN_LABELS) is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["abonos " + "1" * 200_000, "total abonos 1 " + "cargos " * 30_000],
+    ids=["long-digit-run", "repeated-label-word"],
+)
+def test_a_very_long_line_is_read_in_linear_time(line: str) -> None:
+    """A stranger's PDF line of 200k characters must not hold the whole bot (the GIL) for minutes."""
+    start = time.monotonic()
+    match(HEAD + NOVEMBER + line + "\n", [PEN])
+    assert time.monotonic() - start < 10.0
