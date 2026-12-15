@@ -14,8 +14,9 @@ from psycopg.types.json import Jsonb
 
 from invoicebot.kernel import numbers
 from invoicebot.kernel.files import kind_of
+from invoicebot.kernel.log import error_where
 from invoicebot.kernel.mail import CompanyMail
-from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.shown import file_name
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
@@ -78,10 +79,16 @@ async def file_waiting(
     """Save every reply file not yet in Drive; one that fails is told once and tried again.
 
     A refusal, or ``_MAX_ATTEMPTS`` failures, gives the files up and tells the creator and the
-    ``admins``. A lost sign-in counts as no failure.
+    ``admins``. A lost sign-in counts as no failure, but it does not pass unseen.
+
+    Raises:
+        TaskDegraded: a sign-in is lost, or a reply failed in a way that is not storage, after the
+            others were tried; the supervisor then alerts the admins when it goes on.
     """
     async with task.transaction() as conn:
         waiting = await (await conn.execute(_WAITING_SQL)).fetchall()
+    signed_out = False
+    broken = 0
     for event_id, quote_id, message_id, attachments in waiting:
         try:
             await _file(files, mail, (event_id, quote_id, message_id), attachments)
@@ -89,7 +96,9 @@ async def file_waiting(
             logger.warning("sales reply %d: files not saved: %s", event_id, type(err).__name__)
             tries = max(file.get("tries", 0) for file in attachments)
             final = False
-            if not isinstance(err, SignInNeeded):
+            if isinstance(err, SignInNeeded):
+                signed_out = True
+            else:
                 tries += 1
                 final = isinstance(err, StorageRefused) or tries >= _MAX_ATTEMPTS
             async with task.transaction() as conn:
@@ -97,6 +106,17 @@ async def file_waiting(
                     await _give_up(task, conn, (event_id, quote_id), attachments, admins)
                 else:
                     await _tell(task, conn, (event_id, quote_id), attachments, tries)
+        except Exception as err:
+            # The job runner's boundary: one bad reply must not stop the ones behind it.
+            broken += 1
+            logger.error(
+                "sales reply %d: files not filed: %s at %s", event_id, type(err).__name__, error_where(err)
+            )
+    if signed_out or broken:
+        reasons = ["Drive or the mailbox needs signing in"] * signed_out + [
+            f"{broken} reply(ies) cannot be filed"
+        ] * bool(broken)
+        raise TaskDegraded("; ".join(reasons))
 
 
 async def _file(
