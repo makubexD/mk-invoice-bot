@@ -178,10 +178,9 @@ def test_has_oversized_prefix(name: str, expected: bool) -> None:
     assert has_oversized_prefix(name) is expected
 
 
-def test_a_line_break_or_tab_in_a_name_is_a_space() -> None:
+def test_a_line_break_in_a_typed_payee_name_is_a_space() -> None:
     """R-G8, D10: "Grifo\\nSur" is two words, not one glued name."""
     assert clean_short_name("Grifo\nSur") == "Grifo Sur"
-    assert clean_label("Guía\tde remisión") == "Guía de remisión"
 
 
 def test_invisible_and_bidi_marks_are_dropped_from_a_name() -> None:

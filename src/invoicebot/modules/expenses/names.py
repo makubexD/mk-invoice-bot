@@ -77,10 +77,9 @@ def has_oversized_prefix(name: str) -> bool:
 
 
 def _clean(text: str, limit: int) -> str:
-    """Make line breaks spaces, drop control and invisible characters, collapse spaces, cut to ``limit``."""
-    visible = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")  # zero-width and bidi marks
-    words = " ".join(visible.split())  # line breaks and tabs are spaces
-    spaced = " ".join(_CONTROL.sub("", words).split())  # the rest of the control characters go
+    """Remove control and invisible characters (zero-width, bidi), collapse spaces, cut to ``limit``."""
+    visible = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    spaced = " ".join(_CONTROL.sub("", visible).split())
     return spaced[:limit].rstrip()
 
 
@@ -89,7 +88,7 @@ def clean_short_name(text: str) -> str | None:
 
     Parentheses are refused so the book concept ``(NN_name)`` reads back to the same name (R-G17).
     """
-    cleaned = _clean(text, _SHORT_NAME_MAX)
+    cleaned = _clean(" ".join(text.split()), _SHORT_NAME_MAX)  # a typed line break parts two words
     if not cleaned or "(" in cleaned or ")" in cleaned:
         return None
     return cleaned
