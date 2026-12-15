@@ -148,7 +148,7 @@ async def _refusal(
         return _DATA
     if issue.kind == "guide" and operation.load_mode == "port":
         return _DATA
-    if issue.kind == "invoice" and settings.payment_terms != issue_rules.PAYMENT_TERMS:
+    if issue.kind == "invoice" and not issue_rules.is_cash(settings.payment_terms):
         return _DATA
     sale = await sales_api.sale(conn, operation.quote_id)
     if sale is None or sale.state == "cancelled":

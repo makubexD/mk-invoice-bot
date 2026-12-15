@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import date, time
 from functools import partial
 from zoneinfo import ZoneInfo
@@ -76,6 +77,8 @@ def load_time(text: str) -> time | None:
 
 def _read(ctx: ModuleContext, fact: str, text: str) -> object:
     """The typed ``text`` as the value of ``fact``, or None when it is not one."""
+    if fact in ("date", "hour", "booking"):
+        text = unicodedata.normalize("NFKC", text)  # full-width digits and slash
     if fact == "date":
         return load_day(text, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
     if fact == "hour":

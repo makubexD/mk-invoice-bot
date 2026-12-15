@@ -27,6 +27,7 @@ _RANGE = re.compile(
 )
 #: A 20xx year, as ``first_month``: 0206 or 1999 is not a statement year.
 _YEAR = re.compile(r"\b(20\d{2})\b")
+_YEAR_FROM, _YEAR_TO = 2000, 2099
 _WORD = re.compile(r"[a-z]+")
 #: A figure with its sign marks (``-250.00``, ``(250.00)``, ``250.00-``); bounded, so a long run stays linear.
 _MINUS = frozenset({"-", "−"})
@@ -53,7 +54,10 @@ _OUT_LABELS = ("total cargos", "total retiros", "cargos", "retiros", "salidas", 
 _CLOSING_LABELS = ("saldo final", "saldo al cierre")
 _FIRST_FIGURE = re.compile(r"[0-9][0-9.,]*")
 #: Another label with a figure of its own: the line holds two totals side by side.
-_LABEL_WORD = re.compile(r"\b(?:" + "|".join((*_IN_LABELS, *_OUT_LABELS, *_CLOSING_LABELS)) + r")\b")
+#: A bare "saldo" counts too: "total abonos 1,234.50 saldo actual 900.00" has a figure not the total's.
+_LABEL_WORD = re.compile(
+    r"\b(?:" + "|".join((*_IN_LABELS, *_OUT_LABELS, *_CLOSING_LABELS, "saldos?")) + r")\b"
+)
 _DIGIT = re.compile(r"[0-9]")
 
 
@@ -153,6 +157,8 @@ def _range_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
         if found is None or not ("periodo" in folded or re.search(r"\bdel\b", folded)):
             continue
         d1, m1, y1, d2, m2, y2 = (int(part) for part in found.groups())
+        if not _YEAR_FROM <= y1 <= _YEAR_TO:
+            continue  # 0206 or 1999 is not a statement year, as for a month format
         try:
             start, end = date(y1, m1, d1), date(y2, m2, d2)
         except ValueError:
@@ -169,9 +175,15 @@ def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
         folded = fold(line)
         if not re.search(r"\bmes\b|periodo", folded):
             continue
-        months = {_FULL_MONTHS[word] for word in _WORD.findall(folded) if word in _FULL_MONTHS}
-        year = _YEAR.search(line)
-        if not months or year is None:
+        named = [
+            (w.end(), _FULL_MONTHS[w.group()]) for w in _WORD.finditer(folded) if w.group() in _FULL_MONTHS
+        ]
+        if not named:
+            continue
+        months = {number for _, number in named}
+        # The year after the month: an issue date written before the period is not the statement's year.
+        year = _YEAR.search(folded, named[0][0]) or _YEAR.search(folded)
+        if year is None:
             continue
         # Built from what was read, never the line itself: BA-007 sends it back and the outbox keeps it.
         words = f"{' y '.join(month_name(number) for number in sorted(months))} {year.group(1)}"

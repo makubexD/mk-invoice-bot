@@ -15,6 +15,7 @@ from invoicebot.modules.expenses.screens_card import may, row_id, show_card
 from invoicebot.modules.expenses.screens_new import categories, category_page
 from invoicebot.modules.expenses.screens_proof import (
     FLOWS,
+    REASK,
     Draft,
     Flow,
     advance,
@@ -120,7 +121,12 @@ async def _record_payment(ctx: ModuleContext, seams: Seams, draft: Draft) -> Non
     await show_card(ctx, expense.id, expense.number)
 
 
+async def _reask_payment(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    await ctx.reply("GA-011", record=draft["number"])
+
+
 FLOWS["pay"] = Flow(fields_done=choose_account, account_done=_record_payment)
+REASK[PAY_STEP] = _reask_payment
 
 
 # --- "Cambiar categoría" (R-G12) ---
@@ -135,6 +141,14 @@ async def _start_category(ctx: ModuleContext, _seams: Seams, _msg: InboundMessag
     await ctx.set_focus(_CATEGORY_STEP, {"expense_id": expense.id, "number": expense.number, "ask": token})
     rows = await category_page(ctx, 0, token, "setcat", "recats")
     await ctx.reply("GA-007", buttons=rows, record=expense.number)
+
+
+async def _reask_category(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    rows = await category_page(ctx, 0, draft["ask"], "setcat", "recats")
+    await ctx.reply("GA-007", buttons=rows, record=draft["number"])
+
+
+REASK[_CATEGORY_STEP] = _reask_category
 
 
 @screen("recats")
@@ -175,16 +189,26 @@ async def _unpaid(ctx: ModuleContext, expense_id: int | None) -> Expense | None:
 
 @screen("void")
 async def _ask_void(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    expense = await _unpaid(ctx, row_id(arg))
+    await _ask_void_of(ctx, row_id(arg), new_token())
+
+
+async def _reask_void(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    await _ask_void_of(ctx, draft["expense_id"], draft["ask"])
+
+
+async def _ask_void_of(ctx: ModuleContext, expense_id: int | None, token: int) -> None:
+    expense = await _unpaid(ctx, expense_id)
     if expense is None:
         return
-    token = new_token()
     await ctx.set_focus(_VOID_STEP, {"expense_id": expense.id, "number": expense.number, "ask": token})
     rows = (
         choice("voidok", "si", token, ctx.texts[PIECES["cancel"]]),
         button(f"card_{expense.id}", ctx.texts[PIECES["back"]]),
     )
     await ctx.reply("GA-016", buttons=rows, record=expense.number, number=expense.number)
+
+
+REASK[_VOID_STEP] = _reask_void
 
 
 @screen("voidok")

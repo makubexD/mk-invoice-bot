@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from invoicebot.modules.exports.unit import code
+from invoicebot.modules.exports.unit import DASHES, code
 
 Mark = Literal["✓", "✗", "?"]
 #: A document's number as a person may type it.
@@ -22,7 +22,7 @@ def doc_number(text: str) -> str | None:
 
     One spelling, so the same document typed and read is one document (R-E24, R-E25).
     """
-    spaced = " ".join(text.upper().split())
+    spaced = " ".join(unicodedata.normalize("NFKC", text).translate(DASHES).upper().split())
     if DOC_NUMBER.fullmatch(spaced) is None:
         return None
     found = _SERIE_NUMBER.fullmatch(spaced)

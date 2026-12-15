@@ -309,4 +309,13 @@ async def _no_invoice(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, ar
     await _confirm(ctx, expense, "GA-024", concept=concept)
 
 
+async def _reask(ctx: ModuleContext, _seams: Seams, state: State) -> None:
+    """A button of an older question: ask again what is open, the file once a kind is chosen (R-C22)."""
+    if "kind" in state:
+        await _ask_file(ctx, state)
+    else:
+        await _ask_kind(ctx, state)
+
+
 REASK[_NUMBER_STEP] = REASK[_TOTAL_STEP] = _invoice
+REASK[ATTACH_STEP] = _reask

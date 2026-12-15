@@ -41,6 +41,16 @@ def _fitted(lines: Sequence[str], room: int) -> str:
     return "\n".join([*kept, f"… +{len(lines) - len(kept)}"])
 
 
+def _rows_fitting(lines: Sequence[str], room: int) -> int:
+    """How many of the first ``lines`` fit ``room`` characters, at least one: each has a button to press."""
+    used = 0
+    for count, line in enumerate(lines):
+        used += len(line) + 1
+        if count and used > room:
+            return count
+    return len(lines)
+
+
 def _fits_id(text: str) -> bool:
     return text.isdecimal() and len(text) <= _DIGITS_MAX
 
@@ -120,18 +130,20 @@ async def _pick(
 ) -> None:
     """One page of gastos to press; ``kind`` is the press, the page screen and the text."""
     press, page, text_id = kind
-    shown = offered[:_PAGE]
     [container] = await gather.containers(ctx.conn, [sold])
     found = amounts.container_result(container)
-    lines = "\n".join(f"{n}. {_line(ctx, one, found)}" for n, one in enumerate(shown, start=1))
+    numbered = [f"{n}. {_line(ctx, one, found)}" for n, one in enumerate(offered[:_PAGE], start=1)]
+    shown = _rows_fitting(numbered, _LISTS_ROOM)
     buttons = [
         screens.button(press, str(n), f"{sold.quote_id}_{one.expense_id}")
-        for n, one in enumerate(shown, start=1)
+        for n, one in enumerate(offered[:shown], start=1)
     ]
-    if len(offered) > _PAGE:
-        buttons.append(screens.button(page, ctx.texts["RS-106"], f"{sold.quote_id}_{offset + _PAGE}"))
+    if len(offered) > shown:
+        buttons.append(screens.button(page, ctx.texts["RS-106"], f"{sold.quote_id}_{offset + shown}"))
     buttons.append(_back(ctx, sold))
-    await ctx.reply(text_id, record=_record(ctx, sold), buttons=tuple(buttons), lines=lines)
+    await ctx.reply(
+        text_id, record=_record(ctx, sold), buttons=tuple(buttons), lines="\n".join(numbered[:shown])
+    )
 
 
 @screens.screen("costs")

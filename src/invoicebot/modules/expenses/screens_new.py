@@ -54,6 +54,13 @@ async def _start(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: 
     await ctx.reply("GA-002")
 
 
+async def _reask_proof(ctx: ModuleContext, _seams: Seams, _draft: Draft) -> None:
+    await ctx.reply("GA-002")
+
+
+REASK[PROOF_STEP] = _reask_proof
+
+
 @step(PROOF_STEP)
 async def _proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     """Take the proof, or the typed payee of an expense not yet paid."""
