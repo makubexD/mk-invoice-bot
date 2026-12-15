@@ -639,6 +639,14 @@ _REFUSED = "mx.google.com; dkim=pass header.i=@example.com; dmarc=fail header.fr
         (("mx.google.com; dkim=pass header.i=@mail.example.com",), False),
         (("mx.google.com; dkim=fail header.i=@example.com",), False),
         (("mx.google.com; spf=pass (x; dkim=pass header.i=@example.com )",), False),
+        (("mx.google.com; dmarc=fail header.from=example.com; dmarc=pass header.from=example.com",), False),
+        (("mx.google.com; dmarc=pass header.from=example.com; dmarc=fail header.from=example.com",), False),
+        (
+            (
+                "mx.google.com; dkim=pass header.i=@example.com; dmarc=none; dmarc=pass header.from=example.com",
+            ),
+            False,
+        ),
         ((), False),
     ],
     ids=[
@@ -652,6 +660,9 @@ _REFUSED = "mx.google.com; dkim=pass header.i=@example.com; dmarc=fail header.fr
         "dkim of a subdomain",
         "dkim fail",
         "inside a comment",
+        "dmarc fail then pass in one verdict",
+        "dmarc pass then fail in one verdict",
+        "two dmarc results, a dkim pass",
         "no verdict",
     ],
 )

@@ -319,12 +319,14 @@ def _dkim_pass(results: list[list[str]], domain: str) -> bool:
 
 
 def _verified(message: Message, sender: str) -> bool:
-    """Whether DMARC, or DKIM for the sender's domain, passed (R-E31)."""
+    """Whether DMARC, or DKIM for the sender's domain, passed (R-E31); a DMARC fail or two never verify."""
     domain = sender.rpartition("@")[2]
     if not domain or len(_raw_headers(message, "from")) != 1:
         return False
     results = _verdict(message)
-    if _dmarc(results)[:1] == ["dmarc=fail"]:
+    dmarc_results = [words for words in results if words[0].startswith("dmarc=")]
+    # Fail closed: a failed DMARC, or more than one DMARC result, never lets a DKIM pass vouch.
+    if len(dmarc_results) > 1 or any(words[0] == "dmarc=fail" for words in dmarc_results):
         return False
     return _dmarc_pass(results, domain) or _dkim_pass(results, domain)
 
