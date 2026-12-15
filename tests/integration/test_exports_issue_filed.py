@@ -154,6 +154,9 @@ async def test_a_drive_failure_between_the_files_leaves_no_orphan_or_second_set(
     assert len(_names(folders)) == 3
     assert not any("_2." in name for name in _names(folders))
     assert {name.rsplit(".", 1)[1] for name in _names(folders)} == {"xml", "zip", "pdf"}
+    [file] = [each for each in await _files(db_pool, _operation_id) if each.kind == "invoice"]
+    assert file.name.endswith(".pdf")
+    assert len(await sent(db_pool, "EM-092")) == 1
 
 
 async def test_a_drive_failure_while_filing_is_logged_by_class(

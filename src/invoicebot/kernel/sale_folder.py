@@ -60,7 +60,9 @@ async def save(
     made = await subfolders(folders, root_id, filing.number, filing.folder_id, filing.customer)
     folder_id = made[filing.subfolder]
     taken = {item.name: item for item in await folders.children(folder_id)}
-    checksum = hashlib.md5(data, usedforsecurity=False).hexdigest()  # what Drive reports
+    checksum = (
+        hashlib.md5(data, usedforsecurity=False).hexdigest() if reuse_same else None
+    )  # as Drive reports
     stem = f"{filing.number}_{filing.word.replace(' ', '_')}"
     if filing.document is not None and _DOCUMENT.fullmatch(filing.document):
         stem = f"{stem}_{filing.document}"
