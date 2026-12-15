@@ -36,14 +36,8 @@ type RejectionReason = Literal[
 ]
 
 #: What reading a broken, encrypted or unsupported zip member raises; ``check_zip`` does not see these.
-ZIP_READ_ERRORS = (
-    zipfile.BadZipFile,
-    zlib.error,
-    lzma.LZMAError,
-    EOFError,
-    NotImplementedError,
-    RuntimeError,
-)
+#: ``OSError`` is bzip2's; ``RuntimeError`` covers encrypted and unsupported members.
+ZIP_READ_ERRORS = (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, OSError, RuntimeError)
 
 #: The eight bytes every PNG file starts with (D228 checks an asked captcha with it).
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
