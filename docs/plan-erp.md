@@ -82,3 +82,27 @@ Waves (lanes side by side within a wave):
 4. Admin A1 to A4, then E5a; admin A5 and A6, then E5b; then E5c.
 5. E6 and E7 together.
 6. E8, then E9; E10 last.
+
+## Status 2026-12-15
+
+Baseline for the ETA (none was recorded before): the roadmap started 2026-11-30; every build phase E0 to E8 and A1 to A6
+was merged by 2026-12-08 (9 days). Since then the lanes have hardened it (input audits, edge reviews, observability,
+owner rounds 1 to 49) and live runs `813eda2e3a52` (deployed 2026-12-15). Catalog is on in live; the other eight
+modules are built, tested and off.
+
+| Phase                              | State                                                                                              |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------- |
+| E0 to E8, A1 to A6                 | built and merged, deployed; modules except catalog off                                             |
+| E3b catalog load                   | done; catalog on                                                                                   |
+| E4c bank sheet switch              | waits for the owner's answer (E-D041) and live data                                                |
+| E6d issuing through `mk-sunat-api` | open; SUNAT never blocks (above); tag `v0.3.0` (exchange rate) exists, no issuing release          |
+| E9 closing                         | open: turn-on of the eight modules, WhatsApp live run of every interface, repo private and renamed |
+| E10 tax trail                      | open, lowest priority                                                                              |
+
+Remaining critical path (owner-bound, no code left on it): turn the eight modules on in live /admin one at a time with
+`docs/manual/turn-on.md` (expenses, bank, sales, purchases, exports, inbox, results, mail), then the E9 live run, then
+the rename. Proforma logo (Q49 = A): the TRIAL copy and PDF picture check is still to do.
+
+ETA: E0 to E9 live, without E6d and E10, about 2026-12-31 to 2027-01-10 if the owner turns on one module every one to
+two days and the live run takes two to three days. E6d and E10 have no date: they wait on an issuing release and on
+the owner's priority. The date moves with the owner's turn-on pace, not with lane capacity.
