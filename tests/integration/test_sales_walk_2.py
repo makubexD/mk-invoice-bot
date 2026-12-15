@@ -82,7 +82,9 @@ async def test_draft_walk_with_wrong_turns(db_pool: Pool, tmp_path: Path) -> Non
     assert _ids(await chat.send("30 días")) == ["VE-031", "VE-032"]
     assert _ids(await chat.press(f"ven_keep_{quote_id}")) == ["VE-031", "VE-032"]
     assert _ids(await chat.press(f"ven_send_{quote_id}")) == ["VE-038"]
-    assert await chat.press(f"ven_send_{quote_id}") == []
+    assert _ids(await chat.press(f"ven_send_{quote_id}")) == [
+        "VE-051"
+    ]  # R-Q38: a second press shows the card
     assert len(desk.mail.sent) == 1
     assert await desk.sql("SELECT state, current_version FROM sales_quotes") == [("sent", 1)]
 

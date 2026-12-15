@@ -277,7 +277,7 @@ async def test_a_frozen_version_is_not_edited(db_pool: Pool, tmp_path: Path) -> 
     said = await chat.press(f"ven_pdf_{quote_id}")
     card = await chat.press(f"ven_open_{quote_id}")
 
-    assert said == []
+    assert [r.rule_id for r in said] == ["VE-051"]  # R-Q38: answered with the card
     assert "newver" in _buttons(card)
     assert "edit" not in _buttons(card)
 
@@ -332,7 +332,7 @@ async def test_sending_a_held_version_keeps_it_accepted(
     card = await chat.press(f"ven_open_{quote_id}")
 
     assert len(mail.sent) == 1
-    assert again == []
+    assert [r.rule_id for r in again] == ["VE-051"]  # R-Q38: answered with the card
     assert "newver" in _buttons(card)
     assert await rows(db_pool, _VERSION_2_SQL, (quote_id,)) == [(True, OWNER)]
     assert await rows(db_pool, _STATE_SQL, (quote_id,)) == [("accepted", "paid", 2)]

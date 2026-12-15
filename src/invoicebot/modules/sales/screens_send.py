@@ -70,33 +70,33 @@ def edit_choices(ctx: ModuleContext, seams: Seams, quote: records.Quote) -> tupl
 
 @screen("keep")
 async def _keep(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (quote := await _draft(ctx, arg)) is not None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is not None:
         _preview(ctx, seams, msg, quote, _ready)
 
 
 @screen("card")
 async def _back(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (quote := await _draft(ctx, arg)) is not None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is not None:
         await ctx.close_focus()
         _preview(ctx, seams, msg, quote, _card)
 
 
 @screen("pdf")
 async def _pdf(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (quote := await _draft(ctx, arg)) is not None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is not None:
         _preview(ctx, seams, msg, quote, _link)
 
 
 @screen("edit")
-async def _edit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    if (quote := await _draft(ctx, arg)) is None:
+async def _edit(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     await ctx.reply("VE-033", buttons=edit_choices(ctx, seams, quote))
 
 
 @screen("terms")
-async def _change_terms(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    if (quote := await _draft(ctx, arg)) is None:
+async def _change_terms(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     await ctx.set_focus(TERMS, {"quote": quote.id})
     await ctx.reply("VE-030")
@@ -104,7 +104,7 @@ async def _change_terms(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage,
 
 @step(TERMS)
 async def _typed_terms(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    if (quote := await _focused(ctx)) is None:
+    if (quote := await drafts.focused(ctx, seams, msg)) is None:
         return
     terms = ("\n".join(msg.text_lines) or text).strip()
     if not terms or len(terms) > _TERMS_MAX:
@@ -116,8 +116,8 @@ async def _typed_terms(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
 
 
 @screen("validity")
-async def _change_validity(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    if (quote := await _draft(ctx, arg)) is None:
+async def _change_validity(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     await ctx.set_focus(VALIDITY, {"quote": quote.id})
     await _ask_days(ctx, quote)
@@ -125,7 +125,7 @@ async def _change_validity(ctx: ModuleContext, _seams: Seams, _msg: InboundMessa
 
 @step(VALIDITY)
 async def _typed_days(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    if (quote := await _focused(ctx)) is None:
+    if (quote := await drafts.focused(ctx, seams, msg)) is None:
         return
     typed = text.strip()
     if not (typed.isdecimal() and 1 <= int(typed) <= VALIDITY_MAX):
@@ -137,8 +137,8 @@ async def _typed_days(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
 
 
 @screen("qty")
-async def _change_lines(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    if (quote := await _draft(ctx, arg)) is None:
+async def _change_lines(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     await ctx.set_focus(QUANTITIES, {"quote": quote.id})
     await ctx.reply("VE-036")
@@ -147,7 +147,7 @@ async def _change_lines(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage,
 @step(QUANTITIES)
 async def _typed_lines(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     """Replace the lines; a product that stays keeps its price and cost."""
-    if (quote := await _focused(ctx)) is None:
+    if (quote := await drafts.focused(ctx, seams, msg)) is None:
         return
     typed = typed_lines.parse("\n".join(msg.text_lines) or text)
     if typed.over:
@@ -181,7 +181,7 @@ def _carried(line: records.Line, old: Mapping[int, records.Line]) -> records.Lin
 async def _remove(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Quitar línea" of the line ``<quote>_<token>`` names (R-Q29)."""
     quote_id, _, token = arg.partition("_")
-    if (quote := await _draft(ctx, quote_id)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, quote_id)) is None:
         return
     kept = await drafts.lines_of(ctx, quote)
     rest = [line for line in kept if str(drafts.token(line)) != token]
@@ -191,9 +191,9 @@ async def _remove(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
 
 
 @screen("lang")
-async def _ask_language(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _ask_language(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     templates = seams.settings.current.proforma_templates
-    if (quote := await _draft(ctx, arg)) is None or len(templates) < 2:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None or len(templates) < 2:
         return
     rows = tuple(
         button("inlang", _language_title(ctx, code), f"{quote.id}_{code}") for code in sorted(templates)
@@ -210,7 +210,7 @@ def _language_title(ctx: ModuleContext, code: str) -> str:
 async def _in_language(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     quote_id, _, code = arg.partition("_")
     offered = code in seams.settings.current.proforma_templates
-    if not offered or (quote := await _draft(ctx, quote_id)) is None:
+    if not offered or (quote := await drafts.draft_or_card(ctx, seams, msg, quote_id)) is None:
         return
 
     async def switch(task: TaskContext) -> None:
@@ -226,14 +226,6 @@ async def _in_language(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
         await _export(task, seams, msg, quote, _card)
 
     ctx.after_commit(switch)
-
-
-async def _draft(ctx: ModuleContext, arg: str) -> records.Quote | None:
-    return await drafts.draft(ctx, int(arg)) if arg.isdecimal() else None
-
-
-async def _focused(ctx: ModuleContext) -> records.Quote | None:
-    return None if ctx.focus is None else await _draft(ctx, str(ctx.focus.state.get("quote")))
 
 
 async def _ask_days(ctx: ModuleContext, quote: records.Quote) -> None:

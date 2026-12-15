@@ -166,10 +166,10 @@ async def test_the_sale_mail_greets_who_asked_by_mail(desk: Desk, asked_by: str,
 
 
 async def test_send_twice_sends_one_mail(desk: Desk) -> None:
-    """R-Q9, R-Q33: a second press of a sent version does nothing."""
+    """R-Q9, R-Q33: a second press of a sent version sends nothing; it shows the card (R-Q38)."""
     await desk.press()
 
-    assert await desk.press() == []
+    assert [r.rule_id for r in await desk.press()] == ["VE-051"]
     assert len(desk.mail.sent) == 1
 
 

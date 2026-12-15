@@ -65,13 +65,13 @@ def _titles(message: Any) -> list[str]:
 
 
 async def test_send_answers_and_mails_once(watched: Watched) -> None:
-    """R-Q19, R-Q33: VE-038 and one mail; a second press is silent."""
+    """R-Q19, R-Q33: VE-038 and one mail; a second press shows the card (R-Q38)."""
     desk, _watch = watched
 
     replies = await desk.press()
 
     assert [reply.rule_id for reply in replies] == ["VE-038"]
-    assert await desk.press() == []
+    assert [r.rule_id for r in await desk.press()] == ["VE-051"]
     assert [mail.to for mail in desk.mail.sent] == [(_BUYER,)]
 
 
