@@ -109,7 +109,7 @@ async def test_the_thread_wins_over_the_address_for_the_suggestion(db_pool: Pool
 
 
 async def test_ignoring_a_forged_mail_keeps_the_genuine_ones(db_pool: Pool) -> None:
-    """R-I9: ignored from an unverified mail, only unverified mail of that address is hidden."""
+    """R-I9, E-D648: ignored from an unverified mail, only unverified mail of that address is hidden."""
     async with db_pool.connection() as conn:
         await records.keep(conn, _mail("real"))
         await records.keep(conn, _mail("forged", verified=False))
@@ -121,7 +121,7 @@ async def test_ignoring_a_forged_mail_keeps_the_genuine_ones(db_pool: Pool) -> N
 
 
 async def test_a_stale_filing_loses_its_hold(db_pool: Pool) -> None:
-    """R-I10: after 10 minutes the mail is listed again, and the first filing can change nothing."""
+    """R-I10, E-D649: after 10 minutes the mail is listed again, and the first filing can change nothing."""
     async with db_pool.connection() as conn:
         await records.keep(conn, _mail("a"))
         (entry,), _ = await records.page(conn, 0, 5)
