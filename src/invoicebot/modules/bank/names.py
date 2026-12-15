@@ -37,7 +37,7 @@ _TITLE_NAME_MAX = 14
 _LIST_NAME_MAX = 20
 _RUN_MIN = 4
 _CENTURY = 2000
-_STANDARD = re.compile(r"(\d{4})-(\d{2})_([A-Z0-9-]+)_(PEN|USD)_(\d{4})\.pdf", re.IGNORECASE)
+_STANDARD = re.compile(r"(\d{4})-(\d{2})_([A-Z0-9-]+)_(PEN|USD)_(\d{4})\.pdf", re.IGNORECASE | re.ASCII)
 _MONEY_PREFIX = {"PEN": "S/ ", "USD": "USD "}
 
 

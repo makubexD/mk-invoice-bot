@@ -59,7 +59,9 @@ _HOUR = re.compile(
     r"|(?P<hours>\d{2})\s*horas\b)"
 )
 _INSPECTION = re.compile(r"\b(?:inspeccion\w*|aforo fisico|canal rojo)\b")
-_NO_INSPECTION = re.compile(r"\b(?:sin|no)\b[^.;]{0,30}\b(?:inspeccion\w*|aforo|canal rojo)\b")
+#: A denial stops at the clause: "sin novedad, hay inspeccion" announces one.
+_CLAUSE = re.compile(r"[,;]")
+_NO_INSPECTION = re.compile(r"\b(?:sin|no|ni)\b[^.;]{0,30}\b(?:inspeccion\w*|aforo|canal rojo)\b")
 
 #: A document's own words, in the order they are tried: a BL names its booking, a DAM its BL.
 _DOCUMENTS = (
@@ -159,10 +161,8 @@ def unit_facts(text: str) -> dict[str, unit.Value]:
 
 def inspection(text: str) -> bool:
     """Whether a line announces an inspection, not that there is none."""
-    return any(
-        _INSPECTION.search(words) and not _NO_INSPECTION.search(words)
-        for words in map(_plain, text.splitlines())
-    )
+    clauses = (clause for line in map(_plain, text.splitlines()) for clause in _CLAUSE.split(line))
+    return any(_INSPECTION.search(words) and not _NO_INSPECTION.search(words) for words in clauses)
 
 
 def document_kind(text: str) -> str | None:
