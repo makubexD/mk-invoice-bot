@@ -44,12 +44,18 @@ async def signed(conn: AsyncConnection[Any], texts: LiveTexts, person: str, text
 
 
 async def addressed(
-    mailbox: CompanyMail, thread_id: str, company: str, ours: Collection[str]
+    mailbox: CompanyMail,
+    thread_id: str,
+    company: str,
+    ours: Collection[str],
+    forwarders: Collection[str],
 ) -> Addressed | None:
     """The sender and recipients of the thread's last message from outside, less the company.
 
     ``ours`` are the Personas e-mails: a message from one of them, such as a reply to the copy the
     sender gets (R-Q14), is not from outside, and they are not addressed.
+
+    ``forwarders`` are the addresses the admin listed: known without the company having written to them.
 
     None when the thread has no message from outside.
 
@@ -69,10 +75,10 @@ async def addressed(
         if a and a != company and a.lower() not in ours
     )
     earlier = mails[: outside[-1]]
-    # A forged message must not make an address look known.
-    known = (mail for mail in earlier if mail.sent or mail.verified)
-    seen = {a for mail in known for a in (mail.sender, *mail.recipients)}
-    return Addressed(to, frozenset(to) - seen if earlier else frozenset(), last.verified)
+    # Only what the company wrote makes an address known: a verified mail proves who wrote it, not trust.
+    known = (mail for mail in earlier if mail.sent)
+    seen = {a for mail in known for a in (mail.sender, *mail.recipients)} | set(forwarders)
+    return Addressed(to, frozenset(to) - seen, last.verified)
 
 
 def record_of(operation_id: int, kind: str, carried: int) -> str:

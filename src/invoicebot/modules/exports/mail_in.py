@@ -44,6 +44,8 @@ _ROWS_MAX = 9
 #: The unanswered questions about one unverified sender: anyone can write a forwarder's address.
 _UNVERIFIED_MAX = 3
 _SUBJECT_MAX = 60
+#: The offers one unverified forwarder mail may raise (question 40); the day's limit is a setting.
+_UNVERIFIED_OFFERS_PER_MAIL = 2
 #: A loading day and hour as a button carries them.
 DAY_ARG = "%Y%m%d"
 HOUR_ARG = "%H%M"
@@ -152,8 +154,34 @@ async def _unit_offer(
     return "EM-019", buttons, {"unit": shown}
 
 
+async def _within_limits(
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    operation: records.Operation,
+    mail: ReadMail,
+    found: list[Offer],
+    daily_cap: int,
+) -> list[Offer]:
+    """What an unverified mail may offer: a few, and the day's few (question 40); a verified one all."""
+    if mail.verified:
+        return found
+    left = max(daily_cap - await records.offers_today(conn, task.timezone), 0)
+    kept = found[: min(_UNVERIFIED_OFFERS_PER_MAIL, left)]
+    await records.count_offers(conn, mail.id, len(kept))
+    if len(kept) < len(found):
+        logger.warning("exports mail %s: %d of %d offers kept, unverified", mail.id, len(kept), len(found))
+    if kept and len(kept) == left:
+        for person in sorted(await task.holders(conn, ids.AREA)):
+            await task.notify(conn, person, "EM-614", record=operation.number, count=daily_cap)
+    return kept
+
+
 async def offer(
-    task: TaskContext, conn: AsyncConnection[Any], operation: records.Operation, mail: ReadMail
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    operation: records.Operation,
+    mail: ReadMail,
+    daily_cap: int,
 ) -> None:
     """Tell what the forwarder's mail says; nothing changes until a tap (R-E34)."""
     text = news(mail)
@@ -167,7 +195,9 @@ async def offer(
             button("open", task.texts["EM-156"], operation.id),
         )
         offers.append(("EM-074", seals, {}))
-    found = [offer for offer in offers if offer is not None]
+    found = await _within_limits(
+        task, conn, operation, mail, [offer for offer in offers if offer is not None], daily_cap
+    )
     if not found:
         return
     for person in sorted(await task.holders(conn, ids.AREA)):
@@ -224,7 +254,7 @@ class ExportsMail:
         """Offer what the forwarder's text says now; its files are read after the commit."""
         kind: Literal["files", "linked"] = "files" if _has_files(mail) else "linked"
         await records.add_mail(conn, records.MailRow(mail.id, mail.thread_id, kind, operation.id))
-        await offer(task, conn, operation, mail)
+        await offer(task, conn, operation, mail, self.settings.current.unverified_offers_per_day)
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """A reply left (R-E32)."""

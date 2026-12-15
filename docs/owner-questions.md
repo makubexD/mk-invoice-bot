@@ -550,6 +550,7 @@ and the offer still goes out (`mail_in.py`, `mail_files.py`).
 - **A.** Keep it: the warning is enough. **B.** An unverified mail saves the file but offers no "Registrar pago" until an
   admin confirms. **C.** An unverified mail is not read for payments at all.
 - **Recommended:** B: the file is not lost and nobody registers money from a forged mail.
+- **Decided (2026-12-15): B, built.** An unverified customer mail saves its file and warns (EM-081), but offers "Es del cliente" to the admin instead of "Registrar pago"; the tap shows the payment button (EM-610, EM-611).
 - **Source:** R-E34, R-E35; EM-081.
 
 ### 40. Embarques: an unverified forwarder in a linked thread
@@ -560,6 +561,7 @@ are saved and read, and the number of offers it can raise has no limit (`mail_in
 - **A.** Keep it. **B.** Read it, but at most a few offers per mail and per day. **C.** Read it only when verified.
 - **Recommended:** B: a forged forwarder cannot fill the chat, and a real one is not blocked by a mail provider that
   does not verify.
+- **Decided (2026-12-15): B, built.** An unverified forwarder mail raises at most 2 offers, and all unverified mails at most the /admin setting "Avisos al día de correos sin verificar" a day (default 20; migration 0063); the embarques people and the admin are told once when the day's limit is reached (EM-614).
 - **Source:** `exports/mail_in.py`.
 
 ### 41. Compras: a buyer refused the expense still sees "Pagar"
@@ -615,6 +617,7 @@ document.
 
 - **A.** Make it wait too. **B.** Keep it.
 - **Recommended:** A, with #35.
+- **Decided (2026-12-15): A, built.** A number typed after every check passed by someone without the admin's rights waits like a typed total: the invoice step reopens, EM-068 and "Confirmar importes" follow; Resultados shows the proforma until then.
 - **Source:** PR #191, point 3; E-D472.
 
 ### 47. Embarques: what makes an address "known"
@@ -624,6 +627,7 @@ company (`mail_out.py`, PR #192).
 
 - **A.** Keep it. **B.** Only after the company has written to it.
 - **Recommended:** B: a verified mail proves who wrote it, not that you trust them.
+- **Decided (2026-12-15): B, built.** Only an address the company has written to is known (or one on the forwarder list in /admin).
 - **Source:** PR #192.
 
 ### 48. Captura: choose what each flow downloads

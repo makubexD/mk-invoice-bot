@@ -42,6 +42,7 @@ LogoSize = Literal["normal", "small", "medium"]
 LogoSide = Literal["left", "right"]
 SignatureSize = Literal["normal", "small", "large"]
 SignaturePlace = Literal["same", "left", "right", "up", "down"]
+Shade = Literal["teal", "blue", "black"]
 #: The font each role takes when the whole page is one family; "mixed" keeps each role's own.
 _FAMILIES: Mapping[str, Mapping[str, str]] = {
     "mixed": {},
@@ -69,7 +70,8 @@ _WIDTH, _HEIGHT = 612.0, 792.0
 _SMALL, _MEDIUM, _LARGE = 8.04, 9.96, 11.04
 #: Text too wide for its place shrinks, down to this.
 _SMALLEST = 4.0
-_BLACK, _BLUE, _TEAL = (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.32, 0.6, 0.56)
+_BLACK = (0.0, 0.0, 0.0)
+_SHADES = {"teal": (0.32, 0.6, 0.56), "blue": (0.0, 0.0, 1.0), "black": _BLACK}
 _LEFT, _MIDDLE, _RIGHT = 40.6, 354.1, 558.9
 _COLUMNS = (_LEFT, 78.0, _MIDDLE, 407.4, 454.4, 505.9, _RIGHT)
 #: Where the totals' values end, and the most they and a total's label take.
@@ -112,6 +114,9 @@ class Design:
     logo_side: LogoSide = "left"
     signature_size: SignatureSize = "normal"
     signature_place: SignaturePlace = "same"
+    #: The letterhead's mail line, and the mail lines of the two parties.
+    accent: Shade = "teal"
+    link: Shade = "blue"
 
 
 class FontMissing(RuntimeError):
@@ -227,7 +232,7 @@ def _letterhead(page: _Page, data: PackingList, images: Images) -> None:
     # With the logo on the right the lines start at the left margin instead of ending at the right one.
     x, align = (_WIDTH - 571, 0.0) if mirrored else (571.0, 1.0)
     for index, line in enumerate(data.letterhead.splitlines()):
-        style = _Style(_SANS, _MEDIUM, _TEAL if "@" in line else _BLACK)
+        style = _Style(_SANS, _MEDIUM, _SHADES[page.design.accent] if "@" in line else _BLACK)
         page.text(x, 41 + index * 13.2, line, style, align=align, fit=390)
     page.across(94.8, 40, 576)
 
@@ -241,7 +246,7 @@ def _parties(page: _Page, data: PackingList) -> None:
     ):
         page.text(x, 155.5, heading, fit=width)
         for index, line in enumerate(block.splitlines()):
-            style = _Style(color=_BLUE) if "@" in line else _PLAIN
+            style = _Style(color=_SHADES[page.design.link]) if "@" in line else _PLAIN
             page.text(x, 170 + index * 14.5, line, style, fit=width)
     for left, right, text in (
         (_LEFT, _MIDDLE, f"{words['EM-306']} {data.origin}"),

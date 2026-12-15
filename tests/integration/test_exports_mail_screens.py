@@ -18,6 +18,7 @@ from integration.exports_chat import (
     clean_exports,  # noqa: F401  autouse once imported
     sent,
 )
+from integration.mail_rig import FakeMail
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.task_context import task_context
 from integration.test_exports_mail_send import Reply
@@ -52,15 +53,15 @@ async def _note(reply: Reply, **facts: object) -> None:
         await documents.save(conn, by, reply.operation, facts)
 
 
-async def _proforma(reply: Reply, version: int = 1) -> None:
+async def _proforma(reply: Reply, version: int = 1, name: str | None = None) -> None:
     """Give the agreed version a PDF, and number it ``version``."""
     quote_id = reply.operation.quote_id
     stored = (await _documents_file(reply)).file_id  # any PDF the fake Drive holds
     async with reply.rig.pool.connection() as conn:
         await conn.execute(
-            "UPDATE sales_versions SET version = %s, pdf_file_id = %s, pdf_name = 'p.pdf',"
+            "UPDATE sales_versions SET version = %s, pdf_file_id = %s, pdf_name = %s,"
             " pdf_stale = false WHERE quote_id = %s",
-            (version, stored, quote_id),
+            (version, stored, name or f"{reply.operation.number}_proforma_v{version}.pdf", quote_id),
         )
         await conn.execute(
             "UPDATE sales_quotes SET agreed_version = %s, current_version = %s WHERE id = %s",
@@ -156,6 +157,13 @@ async def test_a_new_version_and_the_loading_confirmation_attach_the_proforma(re
     assert version.body.startswith("Estimados, adjuntamos la proforma v2")
     assert load.body.startswith("Confirmamos carga el 05/03/2027 a las 19:00 en Av. Ejemplo 1.")
     assert [f.name for f in (*version.files, *load.files)] == ["COT-2027-001_proforma_v2.pdf"] * 2
+
+
+async def test_the_proforma_is_attached_under_the_name_it_was_stored_with(reply: Reply) -> None:
+    """R-E32: the name is the stored one, so a changed ``proforma_name`` never renames an earlier PDF."""
+    await _proforma(reply, version=2, name="custom.pdf")
+
+    assert [f.name for f in (await _send(reply, "version")).files] == ["custom.pdf"]
 
 
 async def test_a_credit_note_and_new_invoice_go_together(reply: Reply) -> None:
@@ -349,6 +357,30 @@ async def test_a_forged_message_leaves_the_address_marked_and_warns(reply: Reply
     assert f"⚠ {added}" in text
     assert "spam@mal.example" not in text
     assert await sent(reply.rig.pool, "EM-081")
+
+
+async def test_a_verified_mail_alone_does_not_make_an_address_known(reply: Reply) -> None:
+    """R-E32, question 47: only the company having written to an address makes it known."""
+    added = "otro@agencia.example"
+    await reply.rig.arrives("t1", "Re", recipients=(added,))
+    await reply.rig.arrives("t1", "Re", recipients=(added,))
+
+    await reply.rig.chat.press(reply.open_button)
+
+    text, _ = await reply.screen()
+    assert f"⚠ {added}" in text
+
+
+async def test_the_first_outside_mail_does_not_make_its_addresses_known(reply: Reply) -> None:
+    """R-E32, question 47: the only outside mail marks the address it copies; a forwarder is known."""
+    stranger = "extrano@otro.example"
+    mail = FakeMail()
+    mail.add("t9", subject="Booking", sender=sending.FORWARDER, recipients=(sending.COMPANY, stranger))
+
+    found = await mail_out.addressed(mail, "t9", sending.COMPANY, (), (sending.FORWARDER,))
+
+    assert found is not None
+    assert found.new == frozenset({stranger})
 
 
 async def test_mail_after_a_question_is_held_for_its_answer(reply: Reply) -> None:
