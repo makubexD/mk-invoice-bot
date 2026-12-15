@@ -125,7 +125,7 @@ async def _store_ask(
 
 
 async def _caption(conn: AsyncConnection[Any], ctx: AskContext, invoice: AskedInvoice, rule_id: str) -> str:
-    """Return the BR-F18 or BR-F20 text; BR-F18 names the shop: comercio, else padrón name, else RUC (BR-F18)."""
+    """Return the BR-F18 or BR-F20 text; BR-F18 names the comercio, else padrón name, else RUC."""
     if rule_id == RULE_ASK_AGAIN:
         return MESSAGES[RULE_ASK_AGAIN]
     store = ctx.directory.stores.get(invoice.ruc_emisor)

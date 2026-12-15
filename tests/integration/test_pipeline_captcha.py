@@ -381,14 +381,13 @@ async def test_portal_without_a_captcha_fetches_as_before(
     assert not (tmp_path / "captchas").exists()
 
 
-@pytest.mark.parametrize(("in_padron", "shown"), [(True, "TIENDA TAUGHT SAC"), (False, "RUC 20000000002")])
+@pytest.mark.parametrize(("in_padron", "shown"), [(True, "TIENDA TAUGHT SAC"), (False, None)])
 async def test_taught_portal_is_named_by_padron_name_else_ruc(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], in_padron: bool, shown: str
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], in_padron: bool, shown: str | None
 ) -> None:
     """BR-F18, D208: a RUC outside the store list is named by its padrón razón social, else "RUC <n>"."""
-    unknown_ruc = "20000000002"
+    unknown_ruc = str(20_000_000_000 + uuid4().int % 1_000_000_000)
     async with db_pool.connection() as conn, conn.transaction():
-        await conn.execute("DELETE FROM padron WHERE ruc = %s", (int(unknown_ruc),))
         if in_padron:
             await conn.execute(
                 "INSERT INTO padron (ruc, razon_social, estado, condicion) VALUES (%s, %s, %s, %s)",
@@ -397,5 +396,6 @@ async def test_taught_portal_is_named_by_padron_name_else_ruc(
         context = AskContext(Path(), _directory(), 120.0, Addressee("whatsapp", "p"))
         text = await _caption(conn, context, AskedInvoice(1, unknown_ruc, after_wrong=False), "BR-F18")
 
-    assert text == MESSAGES["BR-F18"].format(portal=shown, minutes=TIMEOUT_MINUTES)
+    portal = shown or f"RUC {unknown_ruc}"
+    assert text == MESSAGES["BR-F18"].format(portal=portal, minutes=TIMEOUT_MINUTES)
     assert "learned-" not in text

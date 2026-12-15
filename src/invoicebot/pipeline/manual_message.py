@@ -53,7 +53,7 @@ _REASON_RULES: dict[FetchReason, str] = {
 
 @dataclass(frozen=True)
 class StoreFacts:
-    """What the bullets know about the issuer's store (BR-F07, BR-F13, D208)."""
+    """What the bullets know about the issuer's store and the buyer (BR-F07, BR-F13, D208)."""
 
     directory: StoreDirectory
     #: The issuer has an approved taught link (D208).
@@ -76,6 +76,7 @@ def manual_message(
     With ``facts.portal_broken``, the portal fetcher's technical failure bullet is
     BR-F03's line instead of the plain technical one (BR-F03). With
     ``facts.taught_portal``, a missing portal reads as taught but unsupported (D208).
+    With ``facts.own_company``, BR-F01's SUNAT line is left out (D153).
     """
     store = _store_for(reading, facts.directory)
     lines = fetcher_lines(attempts, store, facts)
