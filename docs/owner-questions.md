@@ -882,3 +882,16 @@ After "La haré en SOL" the attempt stops blocking, and for 24 h a late acceptan
 
 - **Blocks:** a build brief in `exports/issue_filed.py` `_record`.
 - **Source:** edge review 9.
+
+### 61. WhatsApp: a second id for a profile that already has one
+
+A message whose phone number matches a profile makes the bot learn the new WhatsApp user id and delete every other id of
+that profile, a code-linked one included, with no notice. If the carrier gives a staff number to someone else, that
+person takes over the profile. Mock-up: [mockups-whatsapp-rebind.md](mockups-whatsapp-rebind.md).
+
+| Options                                                                                                                         | Recommended and why                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| A. Hold the message, tell the owner once, replace the ids on a button / B. Hold and approve with the invite code only / C. Keep | A: nobody takes over a profile unseen; a button is the least work for the owner |
+
+- **Blocks:** a build brief (hold, notice, approve and reject buttons, tests); the new copy goes through `docs/copy-questions.md`.
+- **Source:** `docs/security-notes.md` Note row on `_identify` and `bind`; the row stays until this is built.
