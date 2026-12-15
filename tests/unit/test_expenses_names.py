@@ -186,4 +186,4 @@ def test_a_line_break_or_tab_in_a_name_is_a_space() -> None:
 
 def test_invisible_and_bidi_marks_are_dropped_from_a_name() -> None:
     """R-G8, D10: zero-width and right-to-left override marks never reach a folder name."""
-    assert clean_short_name("Grifo​Sur‮") == "GrifoSur"
+    assert clean_short_name("Grifo\u200bSur\u202e") == "GrifoSur"
