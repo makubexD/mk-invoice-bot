@@ -145,7 +145,8 @@ Bot:  Los envíos de correo están
 
 - **A.** The ERP follows that switch. **B.** The ERP gets its own switch in `erp.yaml`, off unless set. **C.** Keep it
   as it is and leave `mail:` out of a trial.
-- **Recommended:** A: one switch, and the trial already has it off.
+- **Recommended:** A: one switch, and the trial already has it off. A trial then cannot send ERP mail at all; to
+  rehearse real sends from a test account, take B.
 - **Source:** [turn-on.md](manual/turn-on.md), trial section.
 
 ## B. A fix or a spec correction waits for you
