@@ -244,6 +244,11 @@ def back(ctx: ModuleContext, to: str = HOME) -> Button:
     return Button(id=to, title=ctx.texts["AD-104"])
 
 
+def back_to_group(ctx: ModuleContext, setting: Setting) -> Button:
+    """The "Volver" button of ``setting``'s card: to its group."""
+    return back(ctx, f"{_GROUP}{setting.group}")
+
+
 def found(ctx: ModuleContext, key: str) -> tuple[LiveSection[Any], Setting] | None:
     """The setting called ``key`` and its section, or None when no module declares it now."""
     section = ctx.settings.section(key)
@@ -352,7 +357,7 @@ async def card(ctx: ModuleContext, key: str, page: int = 0, saved: StoredSetting
         buttons.append(Button(id=f"{PREFIX}orig_{key}", title=ctx.texts["AD-111"]))
     await ctx.reply(
         "AD-066",
-        buttons=(*buttons, back(ctx, f"{_GROUP}{setting.group}")),
+        buttons=(*buttons, back_to_group(ctx, setting)),
         setting=title(ctx, setting),
         state=state,
         value=value,

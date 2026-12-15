@@ -6,7 +6,7 @@ It is no operation's document: nothing goes to Drive and no record changes.
 from __future__ import annotations
 
 import asyncio
-import hashlib
+import secrets
 from collections.abc import Mapping
 from decimal import Decimal
 from functools import partial
@@ -15,7 +15,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Document
+from invoicebot.channels.base import SAMPLES_DIRECTORY, Document
 from invoicebot.kernel.live_settings import Sample, SampleRefused
 from invoicebot.modules.exports import images, packing_data, packing_pdf
 from invoicebot.modules.exports.packing_file import printed
@@ -23,8 +23,6 @@ from invoicebot.modules.exports.settings import ExportsSettings
 
 _CAPTION = "EM-590"
 _FILE_NAME = "packing-muestra.pdf"
-#: Where the samples are written, under the data folder; one file per person, replaced each time.
-_FOLDER = "exports-samples"
 #: Invented lines with six-digit totals, the widest a list is likely to print.
 _LINES = (
     packing_data.Line(Decimal(8000), "Producto de muestra A", Decimal(10), Decimal(82000)),
@@ -67,7 +65,7 @@ async def _make(
     conn: AsyncConnection[Any],
     settings: ExportsSettings,
     texts: Mapping[str, str],
-    person: str,
+    person: str,  # noqa: ARG001 - Sample.make's signature
 ) -> Document:
     try:
         # Through the Sheet's rows and back: a text a real list refuses is refused here the same way.
@@ -76,7 +74,8 @@ async def _make(
         raise SampleRefused("EM-083", cell=error.cell, field=error.name) from error
     pictures = await images.pictures(conn)
     pdf = await asyncio.to_thread(packing_pdf.draw, data, pictures, settings.design)
-    path = (data_dir / _FOLDER / f"{hashlib.sha256(person.encode()).hexdigest()[:16]}.pdf").resolve()
+    # One file per press: a sample still waiting in the outbox keeps its own bytes and size.
+    path = (data_dir / SAMPLES_DIRECTORY / f"{secrets.token_hex(16)}.pdf").resolve()
     await asyncio.to_thread(_write, path, pdf)
     return Document(path=str(path), filename=_FILE_NAME, mime="application/pdf", size=len(pdf))
 

@@ -12,6 +12,7 @@ import httpx
 from psycopg import AsyncConnection
 
 from invoicebot.auth.msal_cache import AuthRequired
+from invoicebot.channels.base import SAMPLES_DIRECTORY
 from invoicebot.logging import error_where
 from invoicebot.pipeline.captcha import CAPTCHA_DIRECTORY
 from invoicebot.pipeline.chat_docs import DOCS_DIRECTORY
@@ -33,7 +34,7 @@ from invoicebot.store.reset import ResetBusy, ResetCounts, count, wipe
 logger = logging.getLogger(__name__)
 
 #: Host folders whose entries a reset removes; the folders themselves stay.
-HOST_FOLDERS = (TMP_DIRECTORY, CAPTCHA_DIRECTORY, MAIL_DIRECTORY, DOCS_DIRECTORY)
+HOST_FOLDERS = (TMP_DIRECTORY, CAPTCHA_DIRECTORY, MAIL_DIRECTORY, DOCS_DIRECTORY, SAMPLES_DIRECTORY)
 
 _DRY_RUN_LINE = "dry run: nothing changed"
 _NO_DRIVE_LINE = "drive: none configured"

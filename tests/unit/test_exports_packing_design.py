@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 from decimal import Decimal
+from typing import get_args
 
 import pypdfium2
 import pytest
 
+from invoicebot.modules.exports.module import _DESIGN
 from invoicebot.modules.exports.packing_data import Line
 from invoicebot.modules.exports.packing_pdf import Design, Images, draw
+from invoicebot.modules.exports.settings import ExportsSettings
 from unit.test_exports_packing_pdf import _list, _png
 
 #: 3.5 mm in points.
@@ -137,3 +140,11 @@ def test_six_digit_weight_totals_never_touch_their_labels(font: str, size: str) 
 
     assert net_label[2] < net[0]
     assert all(label[2] < gross[0] for label in gross_label if abs(label[1] - gross[1]) < 4)
+
+
+def test_every_choice_admin_offers_is_one_the_settings_accept() -> None:
+    """R-E49: /admin's values, the settings' types and the originals agree."""
+    for field, _, values in _DESIGN:
+        allowed = get_args(ExportsSettings.model_fields[field].annotation)
+        assert sorted(value for value, _ in values) == sorted(allowed)
+    assert ExportsSettings().design == Design()

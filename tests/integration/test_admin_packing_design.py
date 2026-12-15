@@ -68,7 +68,7 @@ async def test_a_saved_choice_says_it_and_offers_the_sample(db_pool: Pool, tmp_p
 
 
 async def test_ver_pdf_sends_a_sample_in_the_look_in_use(db_pool: Pool, tmp_path: Path) -> None:
-    """R-E49: the file, then the card again; nothing is written but the file."""
+    """R-E49: the file, then the card again."""
     chat = _chat(db_pool, tmp_path)
     await _choose_times(chat)
 
@@ -90,3 +90,16 @@ async def test_a_letterhead_too_long_gets_the_answer_of_a_real_list(db_pool: Poo
     replies = await _chat(db_pool, tmp_path).press(f"{_PREFIX}pdf_{_KEY}")
 
     assert [(reply.rule_id, reply.document) for reply in replies] == [("EM-083", None)]
+    assert [button.id for button in replies[0].buttons] == [_GROUP]
+
+
+async def test_each_press_writes_its_own_file(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E49: a sample still waiting to send keeps its bytes."""
+    chat = _chat(db_pool, tmp_path)
+
+    first = await chat.press(f"{_PREFIX}pdf_{_KEY}")
+    second = await chat.press(f"{_PREFIX}pdf_{_KEY}")
+
+    assert first[0].document is not None
+    assert second[0].document is not None
+    assert first[0].document.path != second[0].document.path

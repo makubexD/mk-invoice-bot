@@ -467,10 +467,12 @@ async def _sample(ctx: ModuleContext, key: str) -> None:
     if setting.sample is None:  # an old button of a module that no longer offers one
         await screens.card(ctx, key)
         return
+    if await screens.owner_only_refused(ctx, setting):
+        return
     try:
         document = await setting.sample.make(ctx.conn, section.current, ctx.texts, ctx.person)
     except SampleRefused as refused:
-        await ctx.reply(refused.text_id, buttons=(screens.back(ctx),), **refused.values)
+        await ctx.reply(refused.text_id, buttons=(screens.back_to_group(ctx, setting),), **refused.values)
         return
     await ctx.reply_file(setting.sample.caption, document)
     await screens.card(ctx, key)

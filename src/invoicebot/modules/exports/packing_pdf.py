@@ -260,7 +260,7 @@ def _titles(page: _Page, words: Mapping[str, str], shift: float) -> None:
     for number, (left, right) in enumerate(pairwise(_COLUMNS)):
         room, size = right - left - 3, _SMALL
         parts = simpleSplit(words[f"EM-{308 + number}"], page.font(_TEXT), page.size(size), room)
-        while len(parts) * pitch > bottom - top and size > _SMALLEST:
+        while len(parts) * pitch > bottom - top and page.size(size) > _SMALLEST:
             size -= 0.4
             parts = simpleSplit(words[f"EM-{308 + number}"], page.font(_TEXT), page.size(size), room)
         first = (top + bottom) / 2 - len(parts) * pitch / 2 + pitch
@@ -333,9 +333,8 @@ def _totals(page: _Page, data: PackingList, shift: float) -> None:
     # The gross total's label takes two rows when it does not fit one.
     parts = simpleSplit(words["EM-323"], page.font(_TEXT), page.size(_MEDIUM), 95)
     rows = (558.0,) if len(parts) < 2 else (545.8, 558.0)
-    taken = page.size(_width(gross, page.font(_BOLD), _MEDIUM))
     for bottom, part in zip(rows, [parts[:1], parts[1:]], strict=False):
-        room = _label_room(min(taken, _SUM_ROOM)) if bottom == 558.0 else _LABEL_ROOM
+        room = _label_room(taken) if bottom == 558.0 else _LABEL_ROOM
         page.text(_LABEL_LEFT, bottom + shift, " ".join(part), _LABEL, fit=room)
 
 

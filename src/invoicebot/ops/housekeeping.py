@@ -19,11 +19,13 @@ daily loop schedules this; the module never runs on its own.
 import asyncio
 import logging
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import SAMPLES_DIRECTORY
 from invoicebot.fetchers.perunio import PAID_DIRECTORY
 from invoicebot.pipeline.captcha import CAPTCHA_DIRECTORY
 from invoicebot.pipeline.chat_docs import DOCS_DIRECTORY
@@ -63,6 +65,7 @@ async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> Non
     docs_dirs = await _remove_stale(
         pool, data_dir / DOCS_DIRECTORY, "docs", RULE_SENT, min_age_days=docs_retention_days
     )
+    sample_files = await asyncio.to_thread(_remove_old_samples, data_dir / SAMPLES_DIRECTORY)
     logger.info(
         "housekeeping done",
         extra={
@@ -71,8 +74,24 @@ async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> Non
             "captcha_dirs": captcha_dirs,
             "mail_dirs": mail_dirs,
             "docs_dirs": docs_dirs,
+            "sample_files": sample_files,
         },
     )
+
+
+#: A sample is sent at once; this leaves room for the outbox to retry it.
+_SAMPLE_SECONDS = 2 * 24 * 3600
+
+
+def _remove_old_samples(root: Path) -> int:
+    """Delete the samples "Ver PDF" wrote more than two days ago (R-E49) and return how many."""
+    if not root.is_dir() or root.is_symlink():
+        return 0
+    limit = time.time() - _SAMPLE_SECONDS
+    old = [path for path in root.iterdir() if path.lstat().st_mtime < limit]
+    for path in old:
+        path.unlink(missing_ok=True)
+    return len(old)
 
 
 #: The largest invoice id Postgres can hold (``bigint``); a longer name is not an invoice's folder.
