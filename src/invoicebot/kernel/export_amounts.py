@@ -49,7 +49,10 @@ def _key(doc: str) -> str:
 def net_of(filed: Iterable[tuple[str, str, Decimal]]) -> Decimal:
     """Invoices less credit notes, from ``(kind, number, total)``, oldest first.
 
-    A document filed twice counts once, with what its newest file says.
+    A document filed twice counts once, with what its newest file says. A document with no number yet
+    (``doc`` empty) has nothing to match on, so each such file counts on its own.
     """
-    newest = {(kind, _key(doc)): total for kind, doc, total in filed}
+    newest: dict[tuple[str, str | int], Decimal] = {}
+    for position, (kind, doc, total) in enumerate(filed):
+        newest[(kind, _key(doc) if doc else position)] = total
     return sum((-total if kind == NOTE else total for (kind, _), total in newest.items()), Decimal(0))
