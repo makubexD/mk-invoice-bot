@@ -82,16 +82,18 @@ def _plain(text: str) -> str:
 async def _find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     """Take the one payee of that name, list the others that match, or offer to add it (GA-006)."""
     text = draft["payee"]
-    found = await catalog.search(
-        ctx.conn, ctx.areas, text, limit=_PAYEE_SEARCH
-    )  # the exact may rank past nine
+    # The exact one may rank past the first nine, so search wide and show nine.
+    found = await catalog.search(ctx.conn, ctx.areas, text, limit=_PAYEE_SEARCH)
     hits = [hit for hit in found if hit.kind in _PAYEE_KINDS]
     exact = [hit for hit in hits if _plain(hit.title) == _plain(text)]
     if len(exact) == 1:
         await _take_party(ctx, seams, draft, exact[0].id, exact[0].title)
     elif hits:
         await ctx.set_focus(PAYEE_STEP, draft)
-        rows = tuple(choice("payee", hit.id, draft["ask"], cut(hit.title)) for hit in hits[:_PAYEE_SHOWN])
+        shown = [*exact, *(hit for hit in hits if hit not in exact)][
+            :_PAYEE_SHOWN
+        ]  # an exact one is never cut
+        rows = tuple(choice("payee", hit.id, draft["ask"], cut(hit.title)) for hit in shown)
         await ctx.reply("GA-029", buttons=rows, text=text)
     else:
         await _offer_new(ctx, draft)

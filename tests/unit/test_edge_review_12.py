@@ -37,7 +37,7 @@ def test_european_weight_is_not_read_as_decimals(text: str) -> None:
     ("text", "kg"),
     [("GROSS WEIGHT 18,450.00 KGS", 18450), ("PESO BRUTO: 18450 KG", 18450), ("0.450 KG", Decimal("0.45"))],
 )
-def test_plain_weights_still_read(text: str, kg: Decimal) -> None:
+def test_plain_weights_still_read(text: str, kg: Decimal | int) -> None:
     assert set(bl._cargo_weights([text])) == {Decimal(kg)}
 
 
@@ -60,12 +60,14 @@ def test_label_keeps_words_apart_across_a_line_break() -> None:
 )
 def test_document_number_next_to_an_underscore(name: str, found: tuple[str, str] | None) -> None:
     got = reading.doc_from_name(name)
-    assert (got is None) == (found is None)
-    if found is not None:
-        assert got is not None
-        assert got[1] == found[1]
+    assert got == found
 
 
 def test_pending_word_inside_a_payee_name_stays() -> None:
     assert month_check._key("14_Pendientes del Sur") == (14, "pendientes del sur")
     assert month_check._key("14_Grifo -- FACTURA PENDIENTE") == (14, "grifo")
+
+
+def test_pending_trim_is_anchored_to_the_whole_word() -> None:
+    assert month_check._key("14_Club Independiente") == (14, "club independiente")
+    assert month_check._key("14_Grifo (PENDIENTE)") == (14, "grifo")
