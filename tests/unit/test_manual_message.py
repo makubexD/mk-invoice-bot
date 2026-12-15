@@ -114,6 +114,7 @@ def _bullets(
         (FetchReason.NO_WEBSITE, MESSAGES["BR-F11"]),
         (FetchReason.PORTAL_INACTIVE, FETCH_PORTAL_TODO_LINE),
         (FetchReason.CAPTCHA_UNSOLVABLE, MESSAGES["BR-F04"]),
+        (FetchReason.CAPTCHA_TIMEOUT, MESSAGES["BR-F29"]),
         (FetchReason.TECHNICAL, FETCH_TECHNICAL_LINE),
         (FetchReason.TIMEOUT, FETCH_TECHNICAL_LINE),
         (FetchReason.GUARD_BLOCKED, MESSAGES["BR-F08"]),

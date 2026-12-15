@@ -15,7 +15,11 @@ from invoicebot.pipeline.outgoing import safe_links
 from invoicebot.rules.messages_es import LINK_OPEN_PORTAL, MESSAGES, TIPO_DESC
 
 #: The portal fetcher's last reasons for which the portal is known but not queried (D208 (2)).
-_KNOWN_PORTAL_REASONS = (FetchReason.CAPTCHA_UNSOLVABLE, FetchReason.PORTAL_INACTIVE)
+_KNOWN_PORTAL_REASONS = (
+    FetchReason.CAPTCHA_UNSOLVABLE,
+    FetchReason.CAPTCHA_TIMEOUT,
+    FetchReason.PORTAL_INACTIVE,
+)
 
 
 def _last_portal_reason(attempts: Sequence[Attempt]) -> FetchReason | None:
