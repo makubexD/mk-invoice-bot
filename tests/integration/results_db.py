@@ -166,13 +166,14 @@ async def embarque(
 
 
 async def export_file(
-    conn: Conn, operation_id: int, kind: str, total: str | None, doc: str = "E001-1"
+    conn: Conn, operation_id: int, kind: str, total: str | None, doc: str = "E001-1", *, typed: bool = False
 ) -> None:
-    """One file of an embarque, with the number and amount read from it."""
+    """One file of an embarque, with the number and amount read from it (``typed``: by hand, unconfirmed)."""
     await conn.execute(
-        "INSERT INTO exports_files (operation_id, kind, doc, total, file_id, name, added_by) "
-        "VALUES (%s, %s, %s, %s, 'f', 'f.pdf', 'yo')",
-        (operation_id, kind, doc, None if total is None else Decimal(total)),
+        "INSERT INTO exports_files "
+        "(operation_id, kind, doc, total, typed_unconfirmed, file_id, name, added_by) "
+        "VALUES (%s, %s, %s, %s, %s, 'f', 'f.pdf', 'yo')",
+        (operation_id, kind, doc, None if total is None else Decimal(total), typed),
     )
 
 

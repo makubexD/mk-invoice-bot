@@ -29,6 +29,13 @@ def test_captcha_unsolvable_links_the_portal_url() -> None:
     assert (link.title, link.url) == (LINK_OPEN_PORTAL, PORTAL_URL)
 
 
+def test_captcha_timeout_links_the_portal_url() -> None:
+    """BR-F29, D208: a captcha the sender did not answer in time links the portal's https URL."""
+    link = open_portal_link([_attempt(FetchReason.CAPTCHA_TIMEOUT)], _portal(), None)
+    assert link is not None
+    assert (link.title, link.url) == (LINK_OPEN_PORTAL, PORTAL_URL)
+
+
 def test_portal_inactive_links_the_portal_url() -> None:
     """D208: an inactive portal links its https URL."""
     link = open_portal_link([_attempt(FetchReason.PORTAL_INACTIVE)], _portal(), None)

@@ -10,12 +10,9 @@ from invoicebot.config.models import Portal
 from invoicebot.extract.fields import Reading
 from invoicebot.fetchers.base import FetchReason
 from invoicebot.fetchers.chain import Attempt
-from invoicebot.pipeline.manual_message import PORTAL_FETCHER
+from invoicebot.pipeline.manual_message import PORTAL_FETCHER, PORTAL_REASON_RULES
 from invoicebot.pipeline.outgoing import safe_links
 from invoicebot.rules.messages_es import LINK_OPEN_PORTAL, MESSAGES, TIPO_DESC
-
-#: The portal fetcher's last reasons for which the portal is known but not queried (D208 (2)).
-_KNOWN_PORTAL_REASONS = (FetchReason.CAPTCHA_UNSOLVABLE, FetchReason.PORTAL_INACTIVE)
 
 
 def _last_portal_reason(attempts: Sequence[Attempt]) -> FetchReason | None:
@@ -26,7 +23,7 @@ def _last_portal_reason(attempts: Sequence[Attempt]) -> FetchReason | None:
 
 def _candidate_urls(reason: FetchReason | None, portal: Portal | None, taught_url: str | None) -> list[str]:
     """Return the URLs D208 (2) may offer for this reason, the preferred one first."""
-    if reason in _KNOWN_PORTAL_REASONS:
+    if reason in PORTAL_REASON_RULES:  # the portal is known but not queried (D208 (2))
         candidates = [portal.url if portal is not None else None, taught_url]
     elif reason is FetchReason.NO_PORTAL:
         candidates = [taught_url]
