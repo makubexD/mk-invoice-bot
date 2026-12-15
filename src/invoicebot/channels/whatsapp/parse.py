@@ -371,7 +371,7 @@ def _reply_id(interactive: object, key: str) -> str | None:
     if not isinstance(interactive, dict):
         return None
     reply_id = _str_field(interactive.get(key), "id")
-    return reply_id if reply_id is not None and len(reply_id) <= BUTTON_ID_MAX_CHARS else None
+    return reply_id if reply_id is not None and 0 < len(reply_id) <= BUTTON_ID_MAX_CHARS else None
 
 
 def _reply_to(raw: dict[str, Any]) -> str | None:

@@ -133,7 +133,7 @@ def parse_receipt(data: bytes, key: bytes) -> Receipt:
         raise ValueError("receipt is not UTF-8") from err
     try:
         payload = json.loads(text)
-    except (json.JSONDecodeError, RecursionError) as err:
+    except json.JSONDecodeError as err:
         raise ValueError("receipt is not JSON") from err
     if not isinstance(payload, dict):
         raise ValueError("receipt is not a JSON object")
