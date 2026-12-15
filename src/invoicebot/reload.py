@@ -11,7 +11,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from invoicebot.logging import error_where
-from invoicebot.runtime_config import ConfigRejected, RuntimeConfig
+from invoicebot.runtime_config import REASON_CHECK_CRASHED, ConfigRejected, RuntimeConfig
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ async def reload_config(
     except Exception as err:
         # A check that crashed leaves the old config running; the admins must hear it too (BR-O05).
         logger.error("config reload check crashed: %s at %s", type(err).__name__, error_where(err))
-        await on_rejected("check_crashed")
+        await on_rejected(REASON_CHECK_CRASHED)
         return False
     logger.info("config reload accepted")
     restart()
