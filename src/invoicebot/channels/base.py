@@ -277,8 +277,8 @@ class MediaSource(Protocol):
 JOIN_NAME_MAX_CHARS = 40
 
 
-#: An ``@``, or a dot, slash or colon inside a word: what a name needs to read as a link.
-_LINK_MARKS = re.compile(r"@|(?<=\w)[./:\u3002\uff0e\uff61](?=\w)")
+#: An ``@``, a ``://``, or a dot, slash or colon inside a word: what a name needs to read as a link.
+_LINK_MARKS = re.compile(r"@|://|(?<=\w)[./:\u3002\uff0e\uff61](?=\w)")
 
 
 @dataclass(frozen=True)

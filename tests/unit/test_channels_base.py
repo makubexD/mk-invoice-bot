@@ -274,7 +274,7 @@ def test_a_stored_attachment_without_a_name_loads_and_stores_as_before() -> None
     ("raw", "kept"),
     [
         ("Soporte bcp-verifica.xyz/a", "Soporte bcp-verifica xyz a"),
-        ("https://bcp.pe @soporte", "https:// bcp pe soporte"),
+        ("https://bcp.pe @soporte", "https bcp pe soporte"),
         ("José A. Pérez", "José A. Pérez"),
     ],
 )
