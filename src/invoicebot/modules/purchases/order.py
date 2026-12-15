@@ -87,7 +87,7 @@ async def _offer(ctx: ModuleContext, request: records.Request, version: records.
         "CP-033",
         buttons=buttons,
         record=f"{request.number} · {name}",
-        reference=version.reference or ctx.texts["CP-523"],
+        reference=version.shown_reference(ctx.texts["CP-523"]),
         net=money(version.total_net, request.currency),
         supplier=name,
     )

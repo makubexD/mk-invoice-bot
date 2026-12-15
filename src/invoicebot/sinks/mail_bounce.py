@@ -11,8 +11,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import email.errors
-import email.parser
-import email.policy
 import logging
 import re
 import urllib.parse
@@ -129,7 +127,7 @@ def _is_delivery_report(message: Message) -> bool:
 
 def _headers_of(raw: bytes) -> Message:
     """Return the top-level headers of ``raw``, the body left unparsed."""
-    return email.parser.BytesHeaderParser(policy=email.policy.default).parsebytes(raw)
+    return bounded_message(raw, headers_only=True)
 
 
 def _headers_say_report(head: bytes) -> bool:

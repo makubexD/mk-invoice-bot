@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from invoicebot.kernel import numbers, store
 from invoicebot.kernel.files import InvoiceLine
+from invoicebot.kernel.shown import file_name
 from invoicebot.modules.purchases import money
 from invoicebot.modules.purchases.audit import By, audit_change
 
@@ -40,6 +41,10 @@ class Request:
     expense_id: int | None
 
 
+#: Characters of a quotation reference kept and shown (it is a stranger's file name).
+REFERENCE_CHARS = 60
+
+
 @dataclass(frozen=True, slots=True)
 class Version:
     """One version of a request, without its lines; version 0 is what was asked."""
@@ -52,6 +57,10 @@ class Version:
     total_net: Decimal | None
     total_gross: Decimal | None
     state: str
+
+    def shown_reference(self, missing: str) -> str:
+        """The reference a chat may show (a supplier's file name, no clickable domain), else ``missing``."""
+        return file_name(self.reference, REFERENCE_CHARS) if self.reference else missing
 
 
 @dataclass(frozen=True, slots=True)

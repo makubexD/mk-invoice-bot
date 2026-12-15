@@ -23,7 +23,7 @@ async def _record(ctx: ModuleContext, request: records.Request) -> str:
 
 
 def _reference(ctx: ModuleContext, version: records.Version) -> str:
-    return version.reference or ctx.texts["CP-523"]
+    return version.shown_reference(ctx.texts["CP-523"])
 
 
 async def show(ctx: ModuleContext, request: records.Request) -> None:

@@ -66,6 +66,10 @@ async def _history(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     if not record.isdecimal():
         await ctx.open(ids.HOME, msg)
         return
+    # A payee's history is for those who may see payees (R-C18), as ``_found`` checks for one version.
+    if kind == "vendor" and not allowed(ctx.areas, "view_payees"):
+        await ctx.open(ids.HOME, msg)
+        return
     versions = await history.latest(ctx.conn, kind, int(record), _HISTORY_ROWS)
     if not versions:
         await show(ctx, "CA-560", [back(ctx, ids.HOME_BUTTON)])

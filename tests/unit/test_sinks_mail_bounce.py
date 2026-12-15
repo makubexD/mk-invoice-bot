@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import time
 from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, datetime
 
@@ -18,6 +19,8 @@ from invoicebot.sinks.mail_bounce import (
     MAX_REPORT_BYTES,
     Bounce,
     DraftUnavailable,
+    _headers_say_report,
+    _original_id,
     draft_from_sent,
     find_bounce,
     parse_bounce,
@@ -169,6 +172,16 @@ def test_parse_bounce_survives_a_deeply_nested_rfc822() -> None:
 def test_parse_bounce_survives_a_malformed_header(header: bytes) -> None:
     """D207: a malformed top-level header gives None and never raises."""
     assert parse_bounce(header + b"\r\n\r\nbody\r\n", BOT_ID) is None
+
+
+def test_a_header_of_many_encoded_words_is_refused_by_the_cap_not_parsed() -> None:
+    """D207, input audit: a Content-Type of thousands of encoded words meets the header cap, quickly."""
+    type_header = b"Content-Type: text/plain; x=" + b"=?utf-8?q?a?= " * 4300
+    raw = type_header + b"\r\nX-Microsoft-Original-Message-ID: <id>\r\n\r\n"
+    started = time.monotonic()
+    assert _original_id(raw) == ""
+    assert _headers_say_report(raw) is False
+    assert time.monotonic() - started < 0.2
 
 
 class ChunkStream(httpx.AsyncByteStream):

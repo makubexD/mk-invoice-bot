@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.context import heading
+from invoicebot.kernel.shown import file_name
 from invoicebot.kernel.store import person_names
 from invoicebot.modules.catalog import ids, parties, prices, products, texts_es
 from invoicebot.modules.catalog import search as catalog_search
@@ -122,7 +123,8 @@ def _history_line(ctx: CatalogContext, price: prices.Price, names: dict[str, str
             day=day(price.corrected_at.astimezone(ZoneInfo(ctx.timezone)).date()),
         )
     source = ctx.texts[texts_es.PRICE_SOURCES[price.source]].format(
-        ref=price.source_ref or texts_es.FORMATS["empty"], name=_name(names, price.created_by)
+        ref=file_name(price.source_ref, 60) if price.source_ref else texts_es.FORMATS["empty"],
+        name=_name(names, price.created_by),
     )
     return texts_es.FORMATS["history_price"].format(amount=amount, month=when, source=source)
 
