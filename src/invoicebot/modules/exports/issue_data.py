@@ -78,7 +78,7 @@ def observation(cases: Decimal, incoterm: str, port: str) -> str:
 
 
 def _blank(value: object) -> bool:
-    return value is None or value == ""
+    return value is None or (isinstance(value, str) and not value.strip())
 
 
 def _cases(quantity: Decimal) -> int | None:

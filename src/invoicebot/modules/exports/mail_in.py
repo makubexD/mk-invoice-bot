@@ -10,7 +10,7 @@ import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import time
+from datetime import date, time
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -50,6 +50,7 @@ _UNVERIFIED_OFFERS_PER_MAIL = 2
 #: A loading day and hour as a button carries them.
 DAY_ARG = "%Y%m%d"
 HOUR_ARG = "%H%M"
+DATE_MARK_PREFIX = "m"
 
 #: A text to send about a mail: its id, buttons and values.
 type Offer = tuple[str, tuple[Button, ...], dict[str, object]]
@@ -115,6 +116,7 @@ async def _loading_offer(
     if day == old and found.hour in (None, kept):
         return None
     arg = f"{operation.id}_{day:{DAY_ARG}}" + (f"_{found.hour:{HOUR_ARG}}" if found.hour else "")
+    arg += f"_{DATE_MARK_PREFIX}{date_mark(old, kept)}"
     words = task.texts
     buttons: tuple[Button, ...]
     if old is None or (day == old and kept is None):
@@ -130,6 +132,11 @@ async def _loading_offer(
     was = f"{shown_date(task.settings, old)}{_at(kept)}"
     now = f"{shown_date(task.settings, day)}{_at(found.hour or kept)}"
     return "EM-073", buttons, {"old": was, "new": now}
+
+
+def date_mark(day: date | None, hour: time | None) -> str:
+    """Of the load date as noted, so an offer's "Confirmar" or "Actualizar" resets nothing set after it."""
+    return mark(f"{day}_{hour}")
 
 
 def unit_mark(noted: records.Unit | None) -> str:

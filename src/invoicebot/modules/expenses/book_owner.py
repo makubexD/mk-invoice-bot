@@ -108,7 +108,7 @@ async def read_money(sheets: SheetValues, book: BookSettings) -> list[SheetMoney
     """Return the money of every row of the tab, storing nothing (R-G38)."""
     found = []
     for row in await _read_sheet(sheets, book):
-        in_pen, out_pen, in_usd, out_usd = (_amount(cell) for cell in row.cells[3:_BOT_COLUMNS])
+        in_pen, out_pen, in_usd, out_usd = (amount_of(cell) for cell in row.cells[3:_BOT_COLUMNS])
         row_date = names.parse_date_text(_plain(row.cells[1]))
         found.append(SheetMoney(_plain(row.cells[0]), row_date, in_pen, out_pen, in_usd, out_usd))
     return found
@@ -245,7 +245,7 @@ def to_cents(value: Decimal) -> Decimal:
     return value.quantize(_CENT, ROUND_HALF_UP)
 
 
-def _amount(cell: Cell) -> Decimal | None:
+def amount_of(cell: Cell) -> Decimal | None:
     """Return the cell as the column stores it, rounded as ``numeric`` rounds, or None."""
     if not isinstance(cell, Decimal) or abs(cell) >= _AMOUNT_LIMIT:
         return None
@@ -257,7 +257,7 @@ def _amount(cell: Cell) -> Decimal | None:
 def _readable(found: _SheetRow) -> bool:
     amounts = found.cells[3:_BOT_COLUMNS]
     return names.parse_date_text(_plain(found.cells[1])) is not None and all(
-        _plain(cell) == "" or _amount(cell) is not None for cell in amounts
+        _plain(cell) == "" or amount_of(cell) is not None for cell in amounts
     )
 
 
@@ -282,7 +282,7 @@ async def _insert_owner_row(
             row_date,
             text[1],
             text[2],
-            *(_amount(cell) for cell in cells[3:_BOT_COLUMNS]),
+            *(amount_of(cell) for cell in cells[3:_BOT_COLUMNS]),
             text[_TAG_INDEX] or None,
             occurrence,
             found.number,

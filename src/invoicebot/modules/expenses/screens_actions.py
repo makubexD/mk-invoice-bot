@@ -89,7 +89,14 @@ async def _record_payment(ctx: ModuleContext, seams: Seams, draft: Draft) -> Non
     if expense is None:
         return
     env = seams.env(ctx.timezone)
-    payment, proof = await payment_of(seams, with_currency(seams, draft))
+    kept = await payment_of(seams, with_currency(seams, draft))
+    if kept is None:  # the proof expired: ask for it again
+        await ctx.set_focus(
+            PAY_STEP, {**new_draft("pay"), "expense_id": expense.id, "number": expense.number}
+        )
+        await ctx.reply("GA-011", record=expense.number)
+        return
+    payment, proof = kept
     _, staged = await api.add_payment(
         ctx.conn,
         ctx.areas,

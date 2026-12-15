@@ -146,4 +146,4 @@ async def _total_cell(sheets: SheetValues, book: BookSettings, cell: str) -> Dec
     column = cell.rstrip("0123456789")
     row = int(cell.removeprefix(column))
     [[value]] = await sheets.read(book.spreadsheet_id, book.tab, row, row, column, column)
-    return book_owner.to_cents(value) if isinstance(value, Decimal) else None
+    return book_owner.amount_of(value)
