@@ -102,3 +102,18 @@ async def test_otra_cuenta_pages_and_a_later_account_can_be_picked(db_pool: Pool
 
     assert "Banco 13" not in _titles(first)
     assert [sent.rule_id for sent in picked] == ["CP-051"]
+
+
+async def test_the_usual_account_is_the_first_active_pen_one_when_none_is_chosen(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q64, §3: with no purchases.default_account a dollar account listed first is not offered first."""
+    chat = Paying(db_pool, tmp_path).chat()
+    dollars = {"code": "D01", "name": "Banco Dolares", "currency": "USD", "sheet_code": "D01", "active": True}
+    chat.erp_modules = {**chat.erp_modules, "bank": {"accounts": [dollars, *_accounts(2)["accounts"]]}}
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_pay_{request}")
+
+    offered = await chat.send("10")
+
+    assert _titles(offered)[0] == "Banco 00"

@@ -29,7 +29,7 @@ from invoicebot.sunat.port import SunatPortError
 logger = logging.getLogger(__name__)
 
 #: The focus steps: margin and rate, all the prices, and the price of one line.
-ADJUST, PRICES, ONE = "price_adjust", "price_all", "price_one"
+ADJUST, RATE, PRICES, ONE = "price_adjust", "price_rate", "price_all", "price_one"
 _TYPED_PRICE = re.compile(r"(.*\S)\s+a\s+([0-9][0-9.,]*)", re.IGNORECASE)
 _MARGIN_MAX = Decimal(1000)
 _RATE_MAX = Decimal(1000)
@@ -71,6 +71,21 @@ async def _adjusted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text:
     if margin is None or margin > _MARGIN_MAX or len(typed) > 2 or bad_rate:
         await ctx.reply("VE-022" if quote.currency == _SOLES else "VE-021")
         return
+    _suggest_after_commit(ctx, seams, msg, quote, _Terms(margin, rate))
+
+
+@step(RATE)
+async def _rated(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    """VE-020 asked for the T.C.: one typed number is the rate, the margin stays as it was (R-Q27)."""
+    quote = await _focused(ctx)
+    if quote is None:
+        return
+    rate = typed_lines.number(text.strip())
+    if rate is None or not 0 < rate < _RATE_MAX:
+        await ctx.reply("VE-020")
+        return
+    state = ctx.focus.state if ctx.focus else {}
+    margin = Decimal(str(state.get("margin", seams.settings.current.margin_pct)))
     _suggest_after_commit(ctx, seams, msg, quote, _Terms(margin, rate))
 
 
@@ -307,7 +322,7 @@ async def _show(
     typed = button("typed", ctx.texts["VE-125"], quote.id)
     soles = quote.currency == _SOLES
     if not soles and terms.rate is None:
-        await ctx.set_focus(ADJUST, {"quote": quote.id})
+        await ctx.set_focus(RATE, {"quote": quote.id, "margin": str(terms.margin_pct)})
         await ctx.reply("VE-020", buttons=(button("adjust", ctx.texts["VE-127"], quote.id), typed))
         return
     buttons: tuple[Button, ...] = (
