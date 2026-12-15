@@ -84,3 +84,17 @@ def test_takes_button_passes_only_the_listed_commands(button_id: str, taken: boo
     )
 
     assert receipts.takes(msg) is taken
+
+
+def test_takes_passes_a_refused_file_to_capture() -> None:
+    """BR-E07: a receipt user's unsupported document gets capture's refusal."""
+    msg = InboundMessage(
+        channel="telegram",
+        external_id="e",
+        profile_id="p-1",
+        sender_role="sender",
+        refused_file=True,
+        received_at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+
+    assert receipts.takes(msg)

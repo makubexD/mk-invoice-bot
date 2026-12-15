@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Final
 
 from invoicebot.catalog_load.invoice_xml import NotAnInvoice, invoice_rows
-from invoicebot.channels.media_limits import MediaRejected, check_zip
+from invoicebot.channels.media_limits import ZIP_READ_ERRORS, MediaRejected, check_zip
 from invoicebot.extract.ubl import MAX_XML_BYTES, XmlRejected
 from invoicebot.modules.catalog.api import LoadFile
 
@@ -39,7 +39,7 @@ async def xml_files(
         return [xml_file(data, source=source, ref=ref, name=name, name_is_claimed=name_is_claimed)]
     try:
         members = await asyncio.to_thread(_unzip, data)
-    except (MediaRejected, zipfile.BadZipFile, ValueError, RuntimeError) as err:
+    except (MediaRejected, ValueError, *ZIP_READ_ERRORS) as err:
         return [LoadFile(source, ref, name, (), problem=type(err).__name__)]
     return [
         xml_file(content, source=source, ref=f"{ref}/{member}", name=name, name_is_claimed=name_is_claimed)

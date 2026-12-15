@@ -8,6 +8,7 @@ carry the HTTP status only, never a URL, an address or a body (R-9.16).
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import email.errors
 import email.parser
@@ -23,6 +24,7 @@ from email.message import Message
 import httpx
 
 from invoicebot.fetchers.graph_mail import encoded_graph_id
+from invoicebot.mime import bounded_message
 from invoicebot.sinks.base import TokenSource
 from invoicebot.sinks.onedrive import (
     GRAPH_BASE_URL,
@@ -152,7 +154,7 @@ def parse_bounce(raw: bytes, message_id: str) -> Bounce | None:
 
 def _parse_report(raw: bytes, message_id: str) -> Bounce | None:
     """Return the bounce of ``message_id`` in ``raw``; may raise on a crafted MIME."""
-    report = email.parser.BytesParser(policy=email.policy.default).parsebytes(raw)
+    report = bounded_message(raw)
     if not _is_delivery_report(report):
         return None
     original = _original_part(report, message_id)
@@ -311,7 +313,8 @@ async def find_bounce(
         if raw is None:
             oversize += 1
             continue
-        found = parse_bounce(raw, message_id) if raw else None
+        # Off the loop: the parse of a mail anyone can send costs seconds at the size cap.
+        found = await asyncio.to_thread(parse_bounce, raw, message_id) if raw else None
         if found is not None:
             break
     if oversize:

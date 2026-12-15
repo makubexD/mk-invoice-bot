@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 
 from lxml import etree
 
+from invoicebot.channels.media_limits import ZIP_READ_ERRORS
 from invoicebot.sinks.xlsx_formula import UnsupportedFormula, parse, range_refs
 from invoicebot.text import escape_formula
 from invoicebot.xml_parser import hardened_parser
@@ -81,8 +82,11 @@ def _read_package(data: bytes) -> list[tuple[zipfile.ZipInfo, bytes]]:
 
 def _read_entry(package: zipfile.ZipFile, info: zipfile.ZipInfo, budget: int) -> bytes:
     """Read one entry, refusing to expand past the remaining ``budget`` bytes."""
-    with package.open(info) as stream:
-        content = stream.read(budget + 1)
+    try:
+        with package.open(info) as stream:
+            content = stream.read(budget + 1)
+    except ZIP_READ_ERRORS as err:
+        raise TemplateError("the workbook has a part that cannot be read") from err
     if len(content) > budget:
         raise TemplateError(f"the template expands past {_MAX_UNCOMPRESSED_BYTES} bytes")
     return content
