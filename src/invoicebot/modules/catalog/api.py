@@ -74,7 +74,7 @@ from invoicebot.modules.catalog.load import (
 )
 from invoicebot.modules.catalog.match import Match, match
 from invoicebot.modules.catalog.normalize import Dictionary, load_dictionary, normalize
-from invoicebot.modules.catalog.parties import Branch, NewVendor, Party
+from invoicebot.modules.catalog.parties import Branch, NewVendor, Party, category_key
 from invoicebot.modules.catalog.prices import NewPrice, Price
 from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
@@ -147,6 +147,7 @@ __all__ = [
     "add_price",
     "build",
     "categories",
+    "category_key",
     "cost_prices",
     "cost_supplier",
     "create_product",

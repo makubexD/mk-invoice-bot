@@ -251,6 +251,56 @@ async def test_hidden_category_is_refused_and_nothing_is_added(conn: Conn) -> No
     assert await cur.fetchone() == (1,)
 
 
+async def test_category_that_differs_only_by_accents_is_the_same_one(conn: Conn) -> None:
+    """R-C11: a load naming "Por clasificár" finds "Por clasificar", and a hidden one is still refused."""
+    first = await _loader(conn).load_category("Por clasificar")
+
+    assert await _loader(conn).load_category("Por clasificár") == first
+    await conn.execute("UPDATE catalog_categories SET hidden_at = %s WHERE id = %s", (NOW, first))
+    with pytest.raises(LoadError, match="oculta"):
+        await _loader(conn).load_category("POR CLASIFICÁR")
+
+
+async def test_an_exact_name_wins_over_one_that_differs_only_by_accents(conn: Conn) -> None:
+    """R-C11: categories saved as a pair before accents were ignored; a load takes the exact name."""
+    group = next(g.id for g in await parties.groups(conn, "catalog") if g.name == SEEDED_GROUPS[0])
+    await conn.execute("INSERT INTO catalog_categories (group_id, name) VALUES (%s, 'Aceites')", (group,))
+    accented = await conn.execute(
+        "INSERT INTO catalog_categories (group_id, name) VALUES (%s, 'Aceités') RETURNING id", (group,)
+    )
+    [accented_id] = await accented.fetchone() or (0,)
+
+    assert await _loader(conn).load_category("Aceités") == accented_id
+
+
+async def _pair(conn: Conn, hidden: str) -> dict[str, int]:
+    """Save "Aceites" and "Aceités" in the load's group, hide the one named ``hidden``; return their ids."""
+    group = next(g.id for g in await parties.groups(conn, "catalog") if g.name == SEEDED_GROUPS[0])
+    ids: dict[str, int] = {}
+    for name in ("Aceites", "Aceités"):
+        cur = await conn.execute(
+            "INSERT INTO catalog_categories (group_id, name, hidden_at) VALUES (%s, %s, %s) RETURNING id",
+            (group, name, NOW if name == hidden else None),
+        )
+        [ids[name]] = await cur.fetchone() or (0,)
+    return ids
+
+
+async def test_a_hidden_exact_name_is_refused_though_a_near_one_is_visible(conn: Conn) -> None:
+    """R-C11: the file names the hidden category, so the load never files its rows in a look-alike."""
+    await _pair(conn, hidden="Aceites")
+
+    with pytest.raises(LoadError, match="oculta"):
+        await _loader(conn).load_category("Aceites")
+
+
+async def test_a_visible_exact_name_wins_over_a_hidden_near_one(conn: Conn) -> None:
+    """R-C11: a hidden look-alike does not stop a load that names a visible category exactly."""
+    ids = await _pair(conn, hidden="Aceités")
+
+    assert await _loader(conn).load_category("Aceites") == ids["Aceites"]
+
+
 @pytest.mark.parametrize(
     ("text", "limit", "expected"),
     [("corto", 10, "corto"), ("uno dos tres", 8, "uno dos"), ("abcdefghij", 4, "abcd")],

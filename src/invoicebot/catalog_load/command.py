@@ -34,6 +34,7 @@ from invoicebot.modules.catalog.api import (
     LoadError,
     LoadFile,
     LoadReport,
+    category_key,
     first_load,
     load_dictionary,
     report_message,
@@ -150,9 +151,9 @@ def report_lines(report: LoadReport, *, dry_run: bool) -> list[str]:
 
 def _refusal_lines(error: LoadError, category_places: Mapping[str, tuple[str, ...]]) -> list[str]:
     """Return what the terminal shows for a refused load; a file's own category is named by place."""
-    # The load matches a category whatever its case, so every spelling of it names the same place.
-    asked = (error.category or "").casefold()
-    places = [p for name, named in category_places.items() if name.casefold() == asked for p in named]
+    # The load matches a category whatever its case or accents, so every spelling of it names the same place.
+    asked = category_key(error.category or "")
+    places = [p for name, named in category_places.items() if category_key(name) == asked for p in named]
     if not places:
         return [str(error)]
     return [f"{place}: hidden" for place in places] + ["muéstrala otra vez en Categorías antes de cargar"]
