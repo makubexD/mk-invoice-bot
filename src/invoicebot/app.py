@@ -54,7 +54,7 @@ from invoicebot.channels.base import (
     Button,
     MediaSource,
 )
-from invoicebot.config.checks import Problem
+from invoicebot.config.checks import UNUSED_OPTION_CODES, Problem
 from invoicebot.config.models import (
     DEFAULT_RETRY_SCHEDULE,
     EMAIL_INBOX_FETCHER,
@@ -1136,11 +1136,12 @@ async def _tell_config_warnings(pool: Pool, cfg: Config, warnings: tuple[Problem
 
     Paths name keys, never values (R-9.6). A database error is logged: capture still starts.
     """
-    if not warnings:
+    unused = [problem for problem in warnings if problem.code in UNUSED_OPTION_CODES]
+    if not unused:
         return
-    for problem in warnings:
+    for problem in unused:
         logger.warning("config option has no effect: %s at %s", problem.code, problem.path)
-    paths = ", ".join(sorted(problem.path for problem in warnings))
+    paths = ", ".join(sorted(problem.path for problem in unused))
     every = timedelta(hours=cfg.ops.self_alerts.realert_hours)
     try:
         async with pool.connection() as conn, conn.transaction():

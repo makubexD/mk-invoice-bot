@@ -95,11 +95,15 @@ async def test_a_name_no_module_has_is_told_as_unknown(db_pool: Pool) -> None:
 async def test_options_with_no_effect_are_told_once_by_their_keys(db_pool: Pool) -> None:
     """R-9.6, BR-E08: each admin gets AD-816 naming the keys; a restart inside the window adds none."""
     cfg = load_config(EXAMPLE_CONFIG)
-    warnings = (Problem("LLM_FALLBACK_NOT_BUILT", "llm_fallback.flows.personal_google", "x", blocking=False),)
+    off_on_purpose = Problem("PORTAL_NOT_ACTIVE", "portals/x.yaml:status", "x", blocking=False)
+    warnings = (
+        Problem("LLM_FALLBACK_NOT_BUILT", "llm_fallback.flows.personal_google", "x", blocking=False),
+        off_on_purpose,
+    )
 
     await bot._tell_config_warnings(db_pool, cfg, warnings)
     await bot._tell_config_warnings(db_pool, cfg, warnings)
-    await bot._tell_config_warnings(db_pool, cfg, ())
+    await bot._tell_config_warnings(db_pool, cfg, (off_on_purpose,))
 
     async with db_pool.connection() as conn:
         cur = await conn.execute(
