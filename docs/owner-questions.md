@@ -660,6 +660,26 @@ list (R-E50). Mock-up and costs: [mockups-proforma-logo.md](mockups-proforma-log
 - **Recommended:** A. Before relying on it, put the logo in the TRIAL template and check that a copy and its PDF keep it.
 - **Source:** PR #418 (R-E50).
 
+### 50. Ventas: a proforma price of 0
+
+A line whose price cell reads `0` passes the "missing price" check (VE-027), so a proforma can go out with a line
+at 0.00. Ventas has no rule for a 0 price (Compras refuses a typed price that is not above zero, E-D288).
+
+- **A.** Treat 0 as missing: VE-027 stops the send, as for an empty cell.
+- **B.** Allow 0 (a free sample line) and send as it is.
+- **Recommended:** A now; a free line can be written as a discount line later.
+- **Source:** edge review 7 (#446), `sales/proforma.py`.
+
+### 51. Gastos: two Drive folders with the same month name
+
+The month check takes the first folder named like the month (`2026`, `12`, `Compras - Pagos`) and ignores a second
+one with the same name, so invoices filed in the second never count.
+
+- **A.** Read every folder with that name and merge their files.
+- **B.** Keep the first and tell the owner that there are two (a notice).
+- **Recommended:** B: two folders usually mean a mistake the owner should fix by hand.
+- **Source:** edge review 7 (#446), `expenses/month_check.py`.
+
 ## C. Later or on hold
 
 ### 17. Impuestos (tax trail, lowest priority)
