@@ -559,6 +559,7 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
         # The person's rights and the request may have changed while SUNAT answered.
         request = await visible_request(ctx, str(request_id), lock=True)
         if request is None or request.state != "accepted" or not may_pay(ctx):
+            # shortcut: the pair stays, paid for, for a new search of the same document; nothing purges it.
             if request is not None and request.state == "cancelled":
                 await ctx.reply("CP-188", record=await _record(ctx, request))
             return
@@ -578,8 +579,8 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
         # The PDF is the document that is filed, as R-G20 files a pair; the XML gives what it says.
         found = replace(read, data=pdf, mime="application/pdf", ext="pdf")
         env, person = seams.expenses_env(ctx), ctx.person
-        said, _ = await _filed(ctx, seams, env, request, found, "CP-181")
-        if said is not None:
+        said, done = await _filed(ctx, seams, env, request, found, "CP-181")
+        if done:  # filed, or refused for good; only a failed save keeps the pair
             await records.drop_fetched(conn, *named)
     if said is not None and env is not None:
         await expenses_api.sync(env, said.expense_id, person=person)(task)

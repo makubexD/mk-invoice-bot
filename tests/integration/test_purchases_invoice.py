@@ -29,6 +29,7 @@ from integration.test_purchases_prices import _draft, _rows
 from integration.test_purchases_supplier import _press, _ruc, _seed, _titles
 from invoicebot.kernel.files import FileText, InvoiceLine, MediaFile
 from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.purchases import invoice
 from invoicebot.store.db import Pool
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import (
@@ -274,6 +275,26 @@ async def test_a_fetched_pair_survives_a_failed_filing(db_pool: Pool, tmp_path: 
 
     assert [sent.rule_id for sent in replies] == ["CP-060"]
     assert [call for call, _ in sunat.calls] == ["fetch"]
+    assert await _rows(db_pool, "SELECT 1 FROM purchases_fetched") == []
+
+
+async def test_a_fetched_pair_is_dropped_when_the_filing_is_refused_for_good(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-Q67: a search that meets an invoice filed meanwhile (CP-179) does not keep its pair."""
+
+    async def refuse(*_args: object) -> None:
+        raise invoice.AlreadyFiled("1")
+
+    monkeypatch.setattr(invoice, "file", refuse)
+    sunat = FakeSunat({}, {f"{_ruc(1)}-01-F001-123": {"pdf": b"%PDF", "xml": _XML}})
+    chat = _world(db_pool, tmp_path, sunat=sunat).chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invsunat_{request}")
+
+    replies = await chat.send("F001-123")
+
+    assert [sent.rule_id for sent in replies] == ["CP-179"]
     assert await _rows(db_pool, "SELECT 1 FROM purchases_fetched") == []
 
 
