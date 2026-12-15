@@ -44,6 +44,13 @@ def bounded_message(raw: bytes, *, headers_only: bool = False) -> Message:
                     raise TooManyParts("MIME headers are too long")
             return super().header_source_parse(sourcelines)
 
+        def header_fetch_parse(self, name: str, value: str) -> str:
+            """Refuse a header too long to parse when the code reads it with ``.get()``, whatever its name."""
+            if len(value) > MAX_ONE_HEADER_BYTES:
+                raise TooManyParts("MIME headers are too long")
+            parsed: str = super().header_fetch_parse(name, value)
+            return parsed
+
     def new_part(policy: Policy) -> EmailMessage:
         nonlocal parts
         parts += 1
