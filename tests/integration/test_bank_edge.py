@@ -64,13 +64,13 @@ async def test_a_file_the_channel_refuses_is_not_a_statement(bank: _Bank) -> Non
 
 
 async def test_a_file_the_channel_cannot_give_now_is_answered_and_sent_again(bank: _Bank) -> None:
-    """R-K14, D10, E-D505: MediaUnavailable is K-001 and K-033 to the admin; sending it again files it."""
+    """R-K14, D10: MediaUnavailable is answered K-001 with nothing kept; sending it again files it."""
     bank.media.fail()
 
     failed = await bank.send(_pen())
     again = await bank.send(_pen())
 
-    assert [r.rule_id for r in failed] == ["K-001", "K-033"]
+    assert [r.rule_id for r in failed] == ["K-001"]
     assert [r.rule_id for r in again] == ["BA-002"]
     assert list(await bank.rows()) == ["BA-PEN"]
 

@@ -6,7 +6,7 @@ import asyncio
 import io
 import logging
 from collections.abc import AsyncIterator, Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,7 @@ from invoicebot.modules.bank import store as bank_store
 from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.queue.worker import HEAVY
+from invoicebot.store.ops_state import claim
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -224,6 +225,9 @@ async def bank(db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture) 
     caplog.set_level("DEBUG")
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
+        # K-033 goes out once a day per module (E-D505), so which test failed first would decide who
+        # sees it. Taking the window here keeps it out of every bank test; the kernel tests cover it.
+        await claim(conn, "K-033:bank", timedelta(days=1))
     chat = _Bank(db_pool, tmp_path)
     await chat.open()
     yield chat
