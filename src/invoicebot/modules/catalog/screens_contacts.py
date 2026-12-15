@@ -174,7 +174,8 @@ async def _typed_role(ctx: CatalogContext, msg: InboundMessage, text: str) -> No
     if not 1 <= len(text) <= _NAME_MAX:
         await ask(ctx, "con_role_typed", "CA-133", party, draft)
         return
-    await _ask_reach(ctx, party, {**draft, "role": text}, "CA-134")
+    role = None if text.lower() == texts_es.NO_ANSWER else text
+    await _ask_reach(ctx, party, {**draft, "role": role}, "CA-134")
 
 
 async def _ask_reach(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any], text_id: str) -> None:

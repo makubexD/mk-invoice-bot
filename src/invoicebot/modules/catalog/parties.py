@@ -357,8 +357,8 @@ async def add_email(
 
 async def remove_email(
     conn: AsyncConnection[Any], party_id: int, email: str, *, actor: str, now: datetime
-) -> None:
-    """Take an address off a party's list; one not there writes nothing (R-C10).
+) -> bool:
+    """Take an address off a party's list and say whether it was there (R-C10).
 
     The party stays locked until the caller commits.
 
@@ -370,8 +370,10 @@ async def remove_email(
     if row is None:
         raise LookupError(f"no party {party_id}")
     kept = tuple(address for address in row[0] if address.lower() != email.lower())
-    if len(kept) < len(row[0]):
-        await update_party(conn, party_id, {"emails": kept}, actor=actor, now=now)
+    if len(kept) == len(row[0]):
+        return False
+    await update_party(conn, party_id, {"emails": kept}, actor=actor, now=now)
+    return True
 
 
 async def make_supplier(
@@ -741,7 +743,7 @@ async def add_category(
     Raises:
         psycopg.errors.UniqueViolation: the group already has a category of that name.
     """
-    await _require_free_name(conn, group_id, name)
+    await require_free_name(conn, group_id, name)
     cur = await conn.execute(
         "INSERT INTO catalog_categories (group_id, name) VALUES (%s, %s) RETURNING id", (group_id, name)
     )
@@ -764,7 +766,7 @@ async def rename_category(
     cur = await conn.execute("SELECT group_id FROM catalog_categories WHERE id = %s", (category_id,))
     row = await cur.fetchone()
     if row is not None:
-        await _require_free_name(conn, row[0], name, own=category_id)
+        await require_free_name(conn, row[0], name, own=category_id)
     cur = await conn.execute("UPDATE catalog_categories SET name = %s WHERE id = %s", (name, category_id))
     _require_category(cur.rowcount, category_id)
     subject = subject_of("category", category_id)
@@ -783,7 +785,7 @@ async def move_category(
     cur = await conn.execute("SELECT name FROM catalog_categories WHERE id = %s", (category_id,))
     row = await cur.fetchone()
     if row is not None:
-        await _require_free_name(conn, group_id, row[0], own=category_id)
+        await require_free_name(conn, group_id, row[0], own=category_id)
     cur = await conn.execute(
         "UPDATE catalog_categories SET group_id = %s WHERE id = %s", (group_id, category_id)
     )
@@ -881,7 +883,7 @@ async def _categories(
         return await cur.fetchall()
 
 
-async def _require_free_name(
+async def require_free_name(
     conn: AsyncConnection[Any], group_id: int, name: str, *, own: int | None = None
 ) -> None:
     """Refuse a name the group already has in any case, hidden categories included (R-C11).

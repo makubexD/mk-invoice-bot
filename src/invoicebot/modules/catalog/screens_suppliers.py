@@ -179,7 +179,13 @@ async def _make_supplier(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     if party is None or party.kind != "vendor":
         await ctx.open("suppliers", msg)
         return
-    await _choose_categories(ctx, {"vendor_id": party.id, "short_name": party.short_name})
+    draft: dict[str, Any] = {"vendor_id": party.id, "short_name": party.short_name}
+    estado, condicion = party.sunat_estado, party.sunat_condicion
+    if estado and condicion and flagged(estado, condicion) is not None:
+        legal_name = party.legal_name or party.short_name
+        await _warn(ctx, {**draft, "legal_name": legal_name, "estado": estado, "condicion": condicion})
+        return
+    await _choose_categories(ctx, draft)
 
 
 async def _warn(ctx: CatalogContext, draft: dict[str, Any]) -> None:
@@ -231,7 +237,12 @@ async def _warning_answered(ctx: CatalogContext, msg: InboundMessage, arg: str) 
 @screen("supkeep", "add_supplier")
 async def _keep_anyway(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     draft = await _warning_answered(ctx, msg, arg)
-    if draft is not None:
+    if draft is None:
+        return
+    if "vendor_id" in draft:
+        # A vendor already has its name.
+        await _choose_categories(ctx, draft)
+    else:
         await _ask_name(ctx, draft)
 
 

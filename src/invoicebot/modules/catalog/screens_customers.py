@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
 from invoicebot.kernel.store import list_people
 from invoicebot.modules.catalog import ids, parties, texts_es
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
@@ -375,7 +375,9 @@ async def _ask_which_email(ctx: CatalogContext, party: parties.Party) -> None:
     draft = stamped({"shown": list(party.emails[:_LISTED])})
     # The description keeps the address in sight when the title cuts it.
     rows = [
-        button(choice_id("cusdel", str(place), draft), email).model_copy(update={"description": clip(email)})
+        button(choice_id("cusdel", str(place), draft), email).model_copy(
+            update={"description": email[:BUTTON_DESCRIPTION_MAX]}
+        )
         for place, email in enumerate(draft["shown"])
     ]
     rows.append(back(ctx, ids.button_id("cusemails", record=party.id)))
@@ -404,8 +406,8 @@ async def _remove_email(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
         await _ask_which_email(ctx, party)
         return
     email = shown[int(choice)]
-    await parties.remove_email(ctx.conn, party.id, email, actor=ctx.person, now=ctx.now)
-    await show(ctx, "CA-577", email=clip(email))
+    if await parties.remove_email(ctx.conn, party.id, email, actor=ctx.person, now=ctx.now):
+        await show(ctx, "CA-577", email=clip(email))
     party = await _customer(ctx, party.id)
     if party is not None:
         await _show_card(ctx, party)

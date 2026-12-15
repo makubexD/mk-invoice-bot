@@ -629,3 +629,17 @@ async def test_a_contact_can_have_no_role(chat: CatalogChat, db_pool: Pool) -> N
     assert saved[0].rule_id == "CA-575"
     assert "Contacto Jorge guardado." in saved[0].text
     assert await _contacts(db_pool, party_id) == [("Jorge", None, None, None)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_no_typed_as_another_role_leaves_the_role_empty(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: "no" after "Otro" is no role, not a role called "no"."""
+    party_id = await _supplier(db_pool)
+    await chat.press(f"cat_newcontact_{party_id}")
+    await chat.send("Jorge")
+    await chat.choose("cat_conrole_otro")
+    await chat.send("no")
+
+    await chat.send("no")
+
+    assert await _contacts(db_pool, party_id) == [("Jorge", None, None, None)]
