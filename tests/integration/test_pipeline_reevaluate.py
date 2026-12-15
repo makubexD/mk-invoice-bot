@@ -257,9 +257,10 @@ def _learned(url: str) -> Portal:
     [
         ("https://new.example.com/", learned_portals.APPROVED, "https://old.example.com/", "fixed"),
         ("https://new.example.com/", learned_portals.WORKED, "https://old.example.com/", "fixed"),
+        ("https://new.example.com/", learned_portals.TRIAL, "https://old.example.com/", "fixed"),
         ("https://old.example.com/", learned_portals.APPROVED, "https://old.example.com/", "open"),
         ("https://new.example.com/", learned_portals.REJECTED, "https://old.example.com/", "open"),
-        ("https://new.example.com/", learned_portals.APPROVED, None, "open"),
+        ("https://new.example.com/", learned_portals.APPROVED, None, "fixed"),
     ],
 )
 async def test_a_learned_portal_broken_gap_fixes_only_once_the_entry_changed(
@@ -269,7 +270,10 @@ async def test_a_learned_portal_broken_gap_fixes_only_once_the_entry_changed(
     raised_on: str | None,
     gap_state: str,
 ) -> None:
-    """BR-F03, D157: a changed, not rejected learned entry fixes the gap and queues the fetch."""
+    """BR-F03, D157: a changed, not rejected learned entry fixes the gap and queues the fetch.
+
+    A gap raised with no digest counts as changed, as for a directory portal.
+    """
     invoice_id = await _manual_invoice(db_pool, f"reeval-{uuid4().hex}")
     digest = None if raised_on is None else config_digest(_learned(raised_on))
     async with db_pool.connection() as conn, conn.transaction():
@@ -281,7 +285,7 @@ async def test_a_learned_portal_broken_gap_fixes_only_once_the_entry_changed(
 
     async with db_pool.connection() as conn:
         assert await _gap_state(conn, LEARNED_BROKEN_FP) == gap_state
-        assert await _job_count(conn, invoice_id, FETCH_STEP) == (gap_state == "fixed")
+        assert await _job_count(conn, invoice_id, FETCH_STEP) == (1 if gap_state == "fixed" else 0)
 
 
 async def test_template_invalid_with_a_changed_sink_resumes_delivery(

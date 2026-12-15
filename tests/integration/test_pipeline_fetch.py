@@ -2004,7 +2004,6 @@ async def test_broken_learned_portal_gets_the_br_f03_line(
     async with db_pool.connection() as conn:
         outbox = await _outbox(conn, profile_id)
         gap = await get_gap(conn, fingerprint("PORTAL_BROKEN", entry.key))
-        await conn.execute("DELETE FROM learned_portals WHERE ruc_emisor = %s", (int(UNKNOWN_RUC),))
     assert [rule_id for _text, rule_id in outbox] == ["BR-F07"]
     assert MESSAGES["BR-F03"].format(portal=STORE_FALLBACK_OF) in outbox[0][0]
     assert gap is not None

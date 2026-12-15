@@ -105,12 +105,8 @@ _RESUME: Mapping[str, tuple[str, Resume]] = {
 
 
 async def _with_learned(conn: AsyncConnection[Any], gap: GapRow, directory: StoreDirectory) -> StoreDirectory:
-    """Return ``directory`` plus the learned entry a broken-portal gap names (D157, D219).
-
-    A gap with no digest stays as it is: nothing says the entry changed. Its next
-    sighting records one.
-    """
-    if gap.kind != _PORTAL_BROKEN or gap.raised_with is None:
+    """Return ``directory`` plus the learned entry a broken-portal gap names (D157, D219)."""
+    if gap.kind != _PORTAL_BROKEN:
         return directory
     key = _fingerprint_parts(gap)[0]
     ruc = learned_ruc(key)

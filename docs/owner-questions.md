@@ -288,8 +288,8 @@ Bot:  ⚙️ No terminé un trabajo pendiente de {módulo}. Mira el registro del
 
 ### 22. Captura: an approved portal link that stops working
 
-A link you approved cannot be taught again, so when its portal keeps failing, the bot keeps saying "portal con
-fallas" until someone adds that portal to the bot's own list.
+A link you approved cannot be taught again. When its portal keeps failing, the invoices that waited for it stay
+waiting. A developer adding the portal to the bot's own list helps only new invoices.
 
 - **A.** Let a newer link from the sender replace a broken approved one (you approve it again). **B.** Keep it: a
   developer adds the portal.
