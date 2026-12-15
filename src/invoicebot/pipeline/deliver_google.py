@@ -39,7 +39,7 @@ from invoicebot.pipeline.pending_auth import GOOGLE, park_for_auth
 from invoicebot.pipeline.questions import DOCS_ACTION
 from invoicebot.pipeline.route import natural_key
 from invoicebot.pipeline.steps import DELIVER_STEP
-from invoicebot.pipeline.values import invoice_values
+from invoicebot.pipeline.values import invoice_values, xml_amounts_line
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import BUTTON_DOCS, LINK_TITLE_FOLDER, LINK_TITLE_ROW, MESSAGES
@@ -95,6 +95,8 @@ class _Invoice:
     flow: Flow
     files: DriveInput
     base: dict[str, object]
+    #: The completion message's line about the XML's amounts, "" when none differs (R-2.7).
+    xml_amounts: str
     pdf_path: Path | None
     xml_path: Path | None
 
@@ -171,6 +173,7 @@ async def _load(context: GoogleDeliverContext, job: Job) -> _Invoice | None:
         flow=flow,
         files=DriveInput(photos=photos, pdf=pdf, xml=xml),
         base=invoice_values(reading, xml_reading, sunat_status),
+        xml_amounts=xml_amounts_line(reading, xml_reading),
         pdf_path=None if pdf_path is None else Path(pdf_path),
         xml_path=None if xml_path is None else Path(xml_path),
     )
@@ -256,6 +259,7 @@ async def _complete(
         razon_social=values["razon_social"],
         total=values["total"],
     )
+    text += invoice.xml_amounts
     kept = await _keep_chat_documents(context, invoice, values, sinks)
     buttons = [Button(id=button_id(invoice.job.invoice_id, DOCS_ACTION), title=BUTTON_DOCS)] if kept else []
     pairs = [(LINK_TITLE_ROW, values[LINK_ROW]), (LINK_TITLE_FOLDER, values.get(LINK_FOLDER, ""))]

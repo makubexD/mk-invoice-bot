@@ -22,3 +22,5 @@
 # A made-up invoice RUC in the bank statement matcher test (R-G33).
 20123456786
 10000000006
+# A RUC the fake SUNAT refuses in the Gastos tests (R-G5).
+20000000052

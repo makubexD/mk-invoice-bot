@@ -25,6 +25,9 @@ MAIL_TO_KEY = "mail_to"
 #: The flow-data key that holds the [serie, numero] the mail was built from, XML gaps filled (R-7.4).
 MAIL_INVOICE_KEY = "mail_invoice"
 
+#: The flow-data key that holds the line about the XML's differing amounts, "" for none (R-2.7).
+XML_AMOUNTS_KEY = "xml_amounts"
+
 
 async def done_text(conn: AsyncConnection[Any], invoice_id: int) -> str:
     """Return BR-D10 for the invoice: its serie-numero, folder and the mail's recipients.
@@ -41,7 +44,8 @@ async def done_text(conn: AsyncConnection[Any], invoice_id: int) -> str:
     else:
         to = DONE_RECIPIENT_UNKNOWN
     serie, numero = _serie_numero(flow_data.get(MAIL_INVOICE_KEY), reading)
-    return MESSAGES[RULE_DONE].format(serie=serie, numero=numero, folder=flow_data["folder"], to=to)
+    text = MESSAGES[RULE_DONE].format(serie=serie, numero=numero, folder=flow_data["folder"], to=to)
+    return text + str(flow_data.get(XML_AMOUNTS_KEY, ""))
 
 
 def _serie_numero(saved: object, reading: Reading) -> tuple[str | None, str | None]:

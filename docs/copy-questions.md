@@ -184,3 +184,5 @@ and the ¿? pairs.
 28. **Fixed pages and books.** The Google sign-in pages (`api/google_callback.py`) and the accountants' book headers
     (`modules/expenses/generated.py`) are written in the code.
     - Proposed: keep them fixed.
+29. **Step times in `/estado`.** R-9.5 asks `/estado` to show where time went; today it shows the state only.
+    - Proposed: the block in [the mock-up](mockups-estado-step-timings.md), for admins only.

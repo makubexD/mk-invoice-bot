@@ -1,6 +1,6 @@
 # People on both channels: chat mock-ups
 
-Draft for the owner, 2026-12-09. Spec additions are in `specs/erp/mvp0/spec.md` (R-K36 to R-K40, AD-700 to AD-713 (AD-706 unused),
+Draft for the owner, 2026-12-09. Spec additions are in `specs/erp/mvp0/spec.md` (R-K36 to R-K40, AD-750 to AD-763 (AD-756 unused),
 E-D680 to E-D687). No code until you approve. Every name and number here is invented. `[ ]` is a button.
 
 **Cast.** Tú (admin, on either channel). Rosa Ejemplo (a person who arrived through WhatsApp). Luis Ejemplo (a person
@@ -37,19 +37,19 @@ read and the rest of the card is dropped at once and never stored (R-K38).
 
 ```text
 Tú:   [contacto: Luis Ejemplo, 1 número: 987 654 321]      (saved with no country code)
-Bot:  AD-707  Esa tarjeta no trae un número con código de país. Escribe el número, por ejemplo 51987654321.
+Bot:  AD-757  Esa tarjeta no trae un número con código de país. Escribe el número, por ejemplo 51987654321.
 
 Tú:   [contacto: Luis, contacto: Rosa]                       (two cards)
-Bot:  AD-713  Esa tarjeta no sirve. Comparte un solo contacto o escribe el número.
+Bot:  AD-763  Esa tarjeta no sirve. Comparte un solo contacto o escribe el número.
 
 Tú:   [contacto: Luis Ejemplo, 2 números: +51 987 654 321 / +51 912 345 678]
-Bot:  AD-708  Esa tarjeta tiene varios números. ¿Cuál es el WhatsApp de Luis Ejemplo?
+Bot:  AD-758  Esa tarjeta tiene varios números. ¿Cuál es el WhatsApp de Luis Ejemplo?
       [+51987654321] [+51912345678]
 Tú:   (tap) [+51987654321]
 Bot:  AD-016  Listo: Luis Ejemplo ya puede escribir al bot desde 51987654321.
 ```
 
-A card with more than 3 numbers is answered with AD-707's typed fallback. A number already in the bot gets AD-015 as
+A card with more than 3 numbers is answered with AD-757's typed fallback. A number already in the bot gets AD-015 as
 when typed; a typed number keeps working as the fallback everywhere.
 
 ## 2. "Vincular Telegram" for a person who arrived through WhatsApp
@@ -63,7 +63,7 @@ Bot:            AD-004  Rosa Ejemplo tiene: Ventas y Compras.
                         [Dar Embarques] [Quitar Ventas] [Quitar Compras]
                         [Cambiar e-mail] [Vincular Telegram] [Dar de baja] [Volver]
 Tú:             (tap) [Vincular Telegram]
-Bot:            AD-702  Pide a Rosa Ejemplo que abra este enlace en su Telegram y toque Iniciar.
+Bot:            AD-752  Pide a Rosa Ejemplo que abra este enlace en su Telegram y toque Iniciar.
                         Sirve una vez y vence en 24 h:
                         https://t.me/ejemplo_bot?start=inv-K7M3QX2P
 ```
@@ -73,7 +73,7 @@ You forward the link to Rosa. She opens it in Telegram and presses Iniciar (Tele
 ```text
 Rosa (Telegram):  /start inv-K7M3QX2P
 Bot → Rosa:       K-007  Hola, Rosa Ejemplo. Ya puedes usar el bot: /ventas, /compras.
-Bot → Tú:         AD-703  Rosa Ejemplo ya puede escribir al bot desde su Telegram.
+Bot → Tú:         AD-753  Rosa Ejemplo ya puede escribir al bot desde su Telegram.
 ```
 
 Her Telegram Menú is published after the link is saved (R-K24). From now on her card reads
@@ -86,7 +86,7 @@ forward from WhatsApp.
 
 ```text
 Rosa (a Telegram that already belongs to another person):  /start inv-K7M3QX2P
-Bot → Rosa:   AD-705  Ese Telegram ya está en el bot.         (the code stays valid; fix it and use it again)
+Bot → Rosa:   AD-755  Ese Telegram ya está en el bot.         (the code stays valid; fix it and use it again)
 
 Anyone, a used, expired or wrong code:  /start inv-ZZZZZZZZ
 Bot:          K-003   Este enlace ya no sirve. Pide uno nuevo al administrador.   (once; 5 wrong in 24 h are ignored, R-K28)
@@ -105,7 +105,7 @@ Bot:   AD-004  Rosa Ejemplo tiene: Ventas y Compras.
                [Dar Embarques] [Quitar Ventas] [Quitar Compras]
                [Cambiar e-mail] [Desvincular Telegram] [Dar de baja] [Volver]
 Tú:    (tap) [Desvincular Telegram]
-Bot:   AD-704  Listo: Rosa Ejemplo ya no puede escribir desde ese Telegram.
+Bot:   AD-754  Listo: Rosa Ejemplo ya no puede escribir desde ese Telegram.
 ```
 
 If that Telegram writes afterwards it is an unknown sender: it may ask to join (R-K30), as an unlinked WhatsApp does today.

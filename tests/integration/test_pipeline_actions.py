@@ -385,6 +385,8 @@ async def test_continue_stores_the_cap_answer_and_reroutes(
     """BR-D06: [Continuar] stores cap_ok, sets ROUTING and queues a route job."""
     profile_id = _profile()
     invoice_id = await _waiting_invoice(db_pool, profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, _reading())
     msg = _press(invoice_id, "continue", profile_id)
 
     async with db_pool.connection() as conn:
@@ -399,6 +401,9 @@ async def test_continue_stores_the_cap_answer_and_reroutes(
     assert result.status == "stored"
     assert result.invoice_id == invoice_id
     assert flow_data["answers"]["cap_ok"] is True
+    assert flow_data["answers"]["cap_total"] == _reading().value(
+        "total"
+    )  # R-7.13: the total the sender accepted
     assert invoice == (ROUTING, RULE_CAP)
     assert jobs == ["route"]
     assert texts == []

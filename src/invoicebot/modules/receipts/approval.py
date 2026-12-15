@@ -64,6 +64,18 @@ async def _close_question(ctx: ModuleContext, claim_id: int) -> None:
         await ctx.close_focus()
 
 
+async def _approving(ctx: ModuleContext, seams: Seams, claim_id: str) -> claims.Claim | None:
+    """Return the pending claim of an approval button, ending its open rejection question.
+
+    The press is a change of mind, so a typed line must not reject the claim, whatever the
+    button then answers (R-U13, R-U14).
+    """
+    claim = await _pending(ctx, seams, claim_id)
+    if claim is not None:
+        await _close_question(ctx, claim.id)
+    return claim
+
+
 async def _approved_before(ctx: ModuleContext, claim: claims.Claim) -> bool:
     others = await claims.others(ctx.conn, claim)
     return any(other.state in (claims.APPROVED, claims.CLOSED) for other in others)
@@ -89,7 +101,7 @@ async def _ask_category(ctx: ModuleContext, claim_id: int, start: int) -> bool:
 
 @TABLE.screen("ok")
 async def _approve(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    claim = await _pending(ctx, seams, arg)
+    claim = await _approving(ctx, seams, arg)
     if claim is None:
         await ctx.reply(t.SETTLED)
     elif await _approved_before(ctx, claim):
@@ -101,7 +113,7 @@ async def _approve(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
 @TABLE.screen("more")
 async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     claim_id, _, start = arg.partition("_")
-    claim = await _pending(ctx, seams, claim_id)
+    claim = await _approving(ctx, seams, claim_id)
     if claim is None or not start.isdecimal() or not await _ask_category(ctx, claim.id, int(start)):
         await ctx.reply(t.SETTLED)
 
@@ -163,7 +175,7 @@ async def _file_expense(
 @TABLE.screen("cat")
 async def _category(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     claim_id, _, category = arg.partition("_")
-    claim = await _pending(ctx, seams, claim_id)
+    claim = await _approving(ctx, seams, claim_id)
     category_id = next((i for i, _, _ in await _categories(ctx) if str(i) == category), None)
     if claim is None or category_id is None:
         await ctx.reply(t.SETTLED)
@@ -193,7 +205,6 @@ async def _category(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
     except StorageUnavailable:
         await ctx.reply(t.NOT_SAVED)
         return
-    await _close_question(ctx, claim.id)
     await ctx.audit("receipt_approved", f"claim:{claim.id}", {"expense": expense.number})
     ctx.after_commit(expenses_api.sync(env, expense.id, person=ctx.person))
     paid = bool(claim.paid_by_sender)

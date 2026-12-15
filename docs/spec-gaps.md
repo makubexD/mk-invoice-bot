@@ -26,8 +26,6 @@ has no acceptance section; its scope rows (E2a, E2b) and the runbook line (`docs
 
 | Id    | Gap                                                                                                                                                                                                                                                                        |
 | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-S12 | "Te envío el PDF" pins no invoice: with a second invoice open, a PDF sent without quoting gets BR-D14, which asks to reply to "la foto del comprobante" (a key invoice has none). Quoting the bot's question works. Owner call: pin it, or reword the clause and the text. |
-| R-S14 | A date older than `max_invoice_age_days` still shows ⚠️ Revisa when the official PDF's text gave it (`pipeline/summary.py` `review_fields`, D80). Owner call: keep the age warning, or drop it as the clause says.                                                         |
 
 Fixed in the same change: with downloads switched off, or no Perunio key, a skip flag left by an earlier block no longer answers "Perunio: parado" instead of BR-K05's downloads-off line (E-D660).
 
@@ -81,11 +79,9 @@ Covered: requirements `R-E1` to `R-E48`, the settings and tables of sections 3 a
 decisions `E-D400` to `E-D610`, against `src/invoicebot/modules/exports/`, `migrations/` and `tests/`, by reading the
 code. E6d's real issuer is not built (it waits for an issuing `mk-sunat-api`), so it is not listed below.
 
-| Id           | Gap                                                                                                                                                                                               |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-E26, R-E28 | EM-059 and EM-054 go to the owner only (`reminders.py`), not to every configured admin as R-E4 asks for the confirmation. Owner call.                                                             |
-| E-D610       | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them.                                            |
-| R-E1         | The audit rows of "unit" and "remember" keep the driver's licence and DNI. No rule of this spec forbids it (R-C19 covers the catalog only). Owner call: drop the values from both, or leave them. |
+| Id     | Gap                                                                                                                                                    |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| E-D610 | /admin lists four secret names (certificate, its password, SOL user and password); the API credentials have no name until `mk-sunat-api` defines them. |
 
 Fixed in the same change: new seals undo the BL approval and remake the list from every path (E-D470); a new version
 keeps an accepted invoice only when its total is the same (E-D469); unit facts are read from an HTML table (R-E34); a
@@ -131,7 +127,6 @@ tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug foun
 | R-K38 | Contact cards are not read on either channel (`E-D680` to `E-D682`): a card sent at the number question still answers `AD-014`.                                                                              |
 | R-K39 | The person card has no "Canales:" line, and the new `AD-004` and `AD-013` wording is not applied.                                                                                                            |
 | R-K40 | The `AD-016` reply has no "Vincular Telegram" button (`E-D685`).                                                                                                                                             |
-| R-K36 | The proposed texts `AD-700` to `AD-713` are taken by the Historial texts (`R-A40`): they need other ids before this is built.                                                                                |
 
 Fixed in the same change: tests that cited `R-K9` (reserved), and two store tests that cited `R-K2`, for other behavior
 now cite `R-K12`, `R-K6` and spec section 3.
@@ -141,31 +136,48 @@ now cite `R-K12`, `R-K6` and spec section 3.
 Covered: requirements `R-G1` to `R-G40` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
 by reading the code; decisions only where a finding touched them. `R-G39` (the switch) is left unbuilt by `E-D266`.
 
-| Where         | Gap                                                                                                                                                            |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller.                                             |
-| R-G5, E-D046  | A RUC the catalog refuses shows GA-006 again with no reason (`screens_new.py` `_add_vendor`). Owner: should Gastos say why, as Catálogo does (CA-003, CA-005)? |
+| Where         | Gap                                                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller. |
 
 Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
 an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).
 Also fixed: an account switched on in /admin gets its statement password (R-A27, E-D302). R-G33 now says the month
 must have ended, as the code does; the BA-007 text stays.
 
+## specs/03-design.md (checked 2026-12-14)
+
+Covered: sections 1 to 16 against `src/`, `migrations/`, `deploy/` and `.github/`; no test or deploy script of the live
+host was run. Checked by name only: the table and column list. Sampled only: the Drive, Sheets, Excel and OneDrive sink
+behavior, OCR crop details and regexes, per-adapter secret scoping, the gap and GitHub flows, the golden set and memory
+profile, and the laptop agent's checks. Stale statements were corrected in the design.
+
+| Id     | Gap                                                                                                                                                                                                                                                                                                                                                       |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §15    | A live deploy ships no `stores/`, `portals/` or `sunat_sol.yaml`: the bot reads them beside the live `config.yaml` and nothing copies them there, so a merged change never reaches it. The live `portals/pebsa.yaml` already lacks D228's `captcha.life_s`. Owner call: copy them on each deploy (overwrites edits made on the host), or keep it by hand. |
+| §4     | [Corregir] and the field buttons answer BR-S02 while a captcha is pending, though the summary with those buttons is already sent (`states.EDITABLE`, D97, leaves `WAITING_CAPTCHA` out; D209 came later). The design says any state before `DELIVERING`. Owner call.                                                                                      |
+| §8     | BR-S01 counts every job not parked, retries due hours later included, so a person with 10 invoices each holding two scheduled retries is told "Estoy procesando 20 comprobantes" while the worker is idle. Owner call: what to count.                                                                                                                     |
+| §5     | `llm_fallback.flows.<flow>: true` and `adapter: python:...` are accepted by the config and do nothing.                                                                                                                                                                                                                                                    |
+| §4     | An invoice that failed to read is not closed when the person sends a better photo, so it stays in `/pendientes`.                                                                                                                                                                                                                                          |
+| §9     | No 10 s spacing between requests to one portal and no User-Agent setting; queued fetches run back to back. Owner call: build it or drop the sentence.                                                                                                                                                                                                     |
+| R-7.9  | Microsoft sign-in has the device code only, not the auth-code + PKCE fallback; the work tenant is out of scope (D91). Owner call: amend the requirement.                                                                                                                                                                                                  |
+| R-10.2 | A learned portal is used before the owner approves it (D219, R-11.13); R-10.2 still says only after approval. Owner call: amend R-10.2.                                                                                                                                                                                                                   |
+
 ## Observability (checked 2026-12-14)
 
 Covered: worker, jobs, outbox, sweeps, self-check, daily tasks, supervisor, `/health`, config reload, webhook watch and
 every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and reset had only a log-call grep.
 
-| Where          | Gap                                                                                  |
-| -------------- | ------------------------------------------------------------------------------------ |
-| BR-O01         | A dead outbox row alerts nobody; it is a log line only.                              |
-| BR-O07         | A job has no timeout of its own; a hung one shows only as overdue jobs.              |
-| Google sign-in | Days of inconclusive token checks alert nobody.                                      |
-| Microsoft      | No daily token check, unlike Google's.                                               |
-| After commit   | A lost after-commit job alerts nobody.                                               |
-| Modules        | A module that failed to start is shown in /admin but not sent to the admins.         |
-| Webhook watch  | Its script sends no notice from its `EXIT` trap when it dies.                        |
-| Laptop sweep   | A receipt that fails on every sweep is a log line only.                              |
+| Where          | Gap                                                                          |
+| -------------- | ---------------------------------------------------------------------------- |
+| BR-O01         | A dead outbox row alerts nobody; it is a log line only.                      |
+| BR-O07         | A job has no timeout of its own; a hung one shows only as overdue jobs.      |
+| Google sign-in | Days of inconclusive token checks alert nobody.                              |
+| Microsoft      | No daily token check, unlike Google's.                                       |
+| After commit   | A lost after-commit job alerts nobody.                                       |
+| Modules        | A module that failed to start is shown in /admin but not sent to the admins. |
+| Webhook watch  | Its script sends no notice from its `EXIT` trap when it dies.                |
+| Laptop sweep   | A receipt that fails on every sweep is a log line only.                      |
 
 ## specs/02-requirements (checked 2026-12-14)
 
@@ -177,20 +189,16 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 | Where         | Gap                                                                                                                                                                                                                   |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | R-1.11, R-8.2 | An upload whose media is unusable (expired, ill-formed ref) is logged and skipped, with no reply. A refused one (BR-E07) is now answered. Owner: what should the sender read?                                         |
-| R-2.7         | XML and photo differences are reported only for a portal or QR fetch (D202); a mailbox or uploaded XML files its base and IGV with no notice.                                                                         |
 | R-3.1         | A routing rule cannot match on the sender profile (`RoutingField` has no such field).                                                                                                                                 |
 | R-5.8         | A portal URL template such as `{ruc_emisor}` is refused by the config check (marked `shortcut:` there).                                                                                                               |
 | R-6.6         | The ERP's Sheets writes send RAW without the `'` escape the flow A sink adds. Nothing is evaluated on write; owner: does the escape cover them too?                                                                   |
-| R-7.1         | Stale sentence: an issuer with no store file raises `PORTAL_MISSING` only through BR-F07, not at delivery.                                                                                                            |
 | R-7.2, R-7.7  | `forward_to_self` and `eml_draft` cannot be configured; no caller yet. Spec 03 still lists them.                                                                                                                      |
-| R-7.13        | The cap question (BR-D06) uses the total read before the fetch; a higher XML total raises no warning.                                                                                                                 |
 | R-8.2, BR-S03 | The sender's text does not say which step failed (the admin alert does). It matches spec 06, so the two specs disagree.                                                                                               |
-| R-9.1         | The 350 MB steady-state limit is never measured; `scripts/memprofile.py` checks only the peak.                                                                                                                        |
+| R-9.1         | Measured over synthetic invoices, capture pipeline only (no ERP modules): 2026-12-14, 10 invoices, dev machine, steady 117.8 MB (limit 350), peak 234.2 MB. No live-host number.                                      |
 | R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                                                       |
-| R-9.5         | `/estado` shows no step timings, and a step that raised logs no duration.                                                                                                                                             |
+| R-9.5         | `/estado` shows no step timings: the text waits for the owner ([mock-up](mockups-estado-step-timings.md), copy question 29) and durations are only logged.                                                            |
 | R-9.7         | Flow B keeps a chat-sent PDF and the XML after the send (only photos go). Deleting them would break a resend (R-7.8), which attaches the local files. Owner: keep them, or fetch them back from the folder to resend? |
 | R-9.17        | Owner: fork runs need approval only for first-time contributors (repository setting). The spec says `pip-audit` and bandit run on every push and PR; they are path-gated, so a docs-only PR skips them.               |
-| R-10.2        | Any admin can approve a taught link; the spec says the owner.                                                                                                                                                         |
 
 Fixed in the same change: a refused manual upload got no reply (R-1.11); an unreadable Telegram message was not logged
 (R-1.2); an edit kept the earlier "Confirmar" (D126); BR-D10 after a laptop receipt or "Ya llegó" had no folder link

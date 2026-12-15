@@ -169,3 +169,25 @@ async def test_a_remembered_value_is_audited_when_it_changes(conn: Conn) -> None
         await records.remember(conn, _ANA, operation, "driver", "Q00000000", value)
 
     assert await _audited(conn, operation.number) == ["confirm", "remember", "remember"]
+
+
+async def test_the_history_keeps_no_driver_licence_or_dni(conn: Conn) -> None:
+    """R-E1: the rows of "unit" and "remember" name a driver's fields and hold neither value."""
+    operation = await _operation(conn)
+    unit = {"driver_name": "Juan Ejemplo", "driver_dni": "00000001", "driver_licence": "Q00000001"}
+
+    await records.save_unit(conn, _ANA, operation, unit)
+    await records.remember(conn, _ANA, operation, "driver", "Q00000001", "00000001")
+    await records.save_unit(conn, _ANA, operation, {"driver_dni": None})
+
+    cur = await conn.execute(
+        "SELECT detail FROM k_audit WHERE module = 'exports' AND subject = %s"
+        " AND action IN ('unit', 'remember') ORDER BY id",
+        (f"export:{operation.number}",),
+    )
+    assert [row[0] for row in await cur.fetchall()] == [
+        {"driver_name": "Juan Ejemplo", "driver_dni": "(no se guarda)", "driver_licence": "(no se guarda)"},
+        {"kind": "driver", "driver_dni": "(no se guarda)", "driver_licence": "(no se guarda)"},
+        {"driver_dni": None},
+    ]
+    assert await records.remembered(conn, "driver", "Q00000001") == "00000001"

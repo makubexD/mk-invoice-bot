@@ -337,8 +337,15 @@ update_config() {
     local check_dir rc=0
     check_dir="$(mktemp -d)"
     chmod 755 "$check_dir"
+    # The app reads these beside config.yaml, and some checks span both (D47).
+    local beside
+    for beside in stores portals sunat_sol.yaml; do
+        if [[ -e "$CONFIG_DIR/$beside" ]]; then
+            cp -r "$CONFIG_DIR/$beside" "$check_dir/"
+        fi
+    done
     cp "$candidate" "$check_dir/config.yaml"
-    chmod 644 "$check_dir/config.yaml"
+    chmod -R a+rX "$check_dir"
     log "validating $candidate with $image"
     "$ENGINE" run --rm -v "$check_dir:/candidate:ro" "$image" \
         python scripts/check_config.py /candidate/config.yaml >&2 || rc=$?

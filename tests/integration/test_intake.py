@@ -338,7 +338,8 @@ def _teach_roles(profile_id: str) -> IntakeRoles:
         profile_id: cfg.profiles["asistente"],
     }
     return IntakeRoles(
-        reprocess_min_interval_s=0, teach=TeachSetup(profiles=profiles, resolver=FakeResolver())
+        reprocess_min_interval_s=0,
+        teach=TeachSetup(profiles=profiles, owner_profile="yo", resolver=FakeResolver()),
     )
 
 
@@ -1008,7 +1009,7 @@ async def test_new_total_in_fetching_docs_still_reroutes(
         "FETCHING_DOCS",
         _reading(await _today(db_pool)),
         rule_id="BR-R03",
-        answers={"flow": WORK_FLOW, "cap_ok": True},
+        answers={"flow": WORK_FLOW, "cap_ok": True, "cap_total": "49.90", "cap_asked": "55.00"},
     )
     msg = _message(profile_id, external_id=_external_id(), text="total=10.00")
 
@@ -1019,10 +1020,12 @@ async def test_new_total_in_fetching_docs_still_reroutes(
         state_rule = await _state_rule(conn, invoice_id)
         jobs = await _jobs(conn, invoice_id)
         total = await _field(conn, invoice_id, "total")
+        stored = (await _flow_data(conn, invoice_id)).get("answers")
 
     assert state_rule == ("ROUTING", None)
     assert jobs == ["route"]
     assert total == ("10.00", "user")
+    assert stored == {"flow": WORK_FLOW}
 
 
 async def test_same_buyer_ruc_keeps_buyer_ok_and_flow(

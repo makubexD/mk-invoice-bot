@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +70,10 @@ RULE_REPROCESS = "REPROCESS_STARTED"
 RULE_BUYER = "BR-R04"
 RULE_BRAND = "BR-R09"
 RULE_CAP = "BR-D06"
+#: The stored answers of BR-D06: the total the sender accepted, and the total asked about
+#: at delivery, whose [Continuar] goes back to delivery (R-7.13).
+CAP_TOTAL_KEY = "cap_total"
+CAP_ASKED_KEY = "cap_asked"
 #: The confirmation question's rule when BR-E03's date check did not ask it (D126).
 RULE_CONFIRM = "BR-S10"
 #: The sources whose field was read from the printed document (D189): a required field
@@ -151,11 +156,10 @@ def brand_question(invoice_id: int, store: Store, menu: int) -> tuple[str, list[
     return MESSAGES[RULE_BRAND].format(razon_social=store.razon_social), buttons
 
 
-def cap_question(reading: Reading, flow: Flow, invoice_id: int) -> tuple[str, list[Button]] | None:
+def cap_question(total: Decimal | None, flow: Flow, invoice_id: int) -> tuple[str, list[Button]] | None:
     """Return BR-D06's question and its two buttons when the total is above the cap (R-7.13)."""
     if flow.reimbursement is None:
         return None
-    total = reading.amount("total")
     if total is None or total <= flow.reimbursement.cap:
         return None
     cap = f"{flow.reimbursement.cap:.2f}"

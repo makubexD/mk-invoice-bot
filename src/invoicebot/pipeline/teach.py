@@ -1,9 +1,9 @@
 """BR-S06: a portal link taught in chat waits for the owner's approval (R-10.2, R-11.4).
 
 :func:`teach` validates the sender's link with the request guard, stores it as
-``proposed`` and asks every admin to approve or reject it. An approved link is
+``proposed`` and asks the owner to approve or reject it. An approved link is
 never replaced, an invalid one repeats BR-F02, and a newer, different link
-replaces the one that waits and asks the admins again, while the same link again
+replaces the one that waits and asks the owner again, while the same link again
 only thanks the sender. :func:`handle_press` applies the owner's [Aprobar] or
 [Rechazar] decision and puts an approved link on the gap's issue (D118); a press
 on a replaced proposal answers BR-S06_stale (D192).
@@ -28,7 +28,6 @@ from invoicebot.pipeline.failed import RULE_DEAD
 from invoicebot.pipeline.outgoing import (
     RULE_STALE_BUTTON,
     Addressee,
-    queue_admin_alert,
     queue_message,
 )
 from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_REPROCESS
@@ -96,13 +95,14 @@ _PRESS_PATTERN = (
 
 @dataclass(frozen=True)
 class TeachSetup:
-    """What teaching a link needs from the runtime: admin profiles, the resolver and the ops repo.
+    """What teaching a link needs from the runtime: the profiles, the owner, the resolver and the ops repo.
 
     ``github_repo`` is the issue tracker an approved link is commented onto; None means
     GitHub is disabled, so the link only reaches a pending ``create_issue`` row.
     """
 
     profiles: Mapping[str, Profile]
+    owner_profile: str
     resolver: Resolver
     github_repo: str | None = None
 
@@ -112,6 +112,7 @@ class TeachContext:
     """Who teaches, who decides and how a taught link is validated."""
 
     profiles: Mapping[str, Profile]
+    owner_profile: str
     sender: Addressee
     resolver: Resolver
 
@@ -130,7 +131,7 @@ async def teach(
     """Propose a taught portal link and ask the owner to approve it (BR-S06).
 
     An approved link only thanks the sender; an invalid one raises ``TaughtUrlError``.
-    A newer, different link replaces the one waiting for the owner and asks the admins
+    A newer, different link replaces the one waiting for the owner and asks the owner
     again, while the same link again only thanks the sender. The caller owns the
     transaction, so the link and both messages commit together.
     """
@@ -143,13 +144,24 @@ async def teach(
     await queue_message(conn, ctx.sender, MESSAGES[RULE_TEACH], rule_id=RULE_TEACH)
     if proposed is not None:
         await _start_probe(conn, ruc_emisor, proposed)
-        await queue_admin_alert(
+        await _ask_owner(
             conn,
-            ctx.profiles,
-            RULE_TEACH,
+            ctx,
             _owner_text(ctx, razon_social, ruc_emisor, url),
-            buttons=_decision_buttons(ruc_emisor, proposed),
+            _decision_buttons(ruc_emisor, proposed),
         )
+
+
+async def _ask_owner(
+    conn: AsyncConnection[Any], ctx: TeachContext, text: str, buttons: tuple[Button, Button]
+) -> None:
+    """Queue the decision question to the owner alone, admin flag or not (R-10.2)."""
+    owner = ctx.profiles.get(ctx.owner_profile)
+    if owner is None or owner.preferred_channel is None:
+        logger.warning("portal link question skipped: the owner has no preferred_channel")
+        return
+    addressee = Addressee(owner.preferred_channel, ctx.owner_profile)
+    await queue_message(conn, addressee, text, rule_id=RULE_TEACH, buttons=buttons)
 
 
 async def _start_probe(conn: AsyncConnection[Any], ruc_emisor: int, version: int) -> None:
@@ -196,7 +208,7 @@ async def handle_press(
 ) -> None:
     """Decide a proposed portal link from the owner's [Aprobar] or [Rechazar] (BR-S06, D118).
 
-    Only an admin profile's press counts: a malformed id or any other profile is logged
+    Only the owner's press counts (R-10.2): a malformed id or any other profile is logged
     and changes nothing. A press on a proposal a newer link replaced answers
     BR-S06_stale; any other press with no proposed link at its version, such as a
     second press, answers BR-S06_decided and changes nothing (D226). Approval stores the link as the
@@ -207,8 +219,7 @@ async def handle_press(
     channel. The caller owns the transaction.
     """
     match = None if msg.button_id is None else re.fullmatch(_PRESS_PATTERN, msg.button_id)
-    profile = setup.profiles.get(msg.profile_id)
-    if match is None or profile is None or not profile.admin:
+    if match is None or msg.profile_id != setup.owner_profile:
         logger.info("ignored BR-S06 press", extra={"profile_id": msg.profile_id})
         return
     ruc_emisor = int(match.group(1))
