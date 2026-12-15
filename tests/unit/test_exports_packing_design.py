@@ -12,9 +12,9 @@ import pytest
 
 from invoicebot.modules.exports.module import _DESIGN
 from invoicebot.modules.exports.packing_data import Line
-from invoicebot.modules.exports.packing_pdf import Design, Images, draw
+from invoicebot.modules.exports.packing_pdf import Design, Images, Margin, draw
 from invoicebot.modules.exports.settings import ExportsSettings
-from unit.test_exports_packing_pdf import _list, _png
+from unit.test_exports_packing_pdf import _list, _pages, _png
 
 #: 3.5 mm in points.
 _STEP = 3.5 * 72 / 25.4
@@ -185,3 +185,41 @@ def test_the_parties_mail_lines_take_the_link_color() -> None:
     data = replace(_list(), buyer="Cliente Uno SL\ncompras@cliente.test")
     assert set(_mail_colors(draw(data, Images()))) == {(82, 153, 143), (0, 0, 255)}
     assert set(_mail_colors(draw(data, Images(), Design(accent="black", link="black")))) == {(0, 0, 0)}
+
+
+def _across(pdf: bytes, word: str) -> tuple[float, float]:
+    """The left and right edges of the first ``word`` on the first page."""
+    left, _, right, _ = _find(pdf, word)[0]
+    return left, right
+
+
+def test_narrow_margins_spread_the_page_and_wide_margins_pull_it_in() -> None:
+    """R-E51: text at the sheet's sides moves out for narrow margins and in for wide ones."""
+    centre = 612 / 2
+    before = {word: _across(draw(_list(), Images(), Design()), word) for word in ("Callao", "Algeciras")}
+    for margin, outward in (("narrow", True), ("wide", False)):
+        pdf = draw(_list(), Images(), Design(margin=margin))
+        for word, (left, right) in before.items():
+            moved_left, moved_right = _across(pdf, word)
+            assert (abs(moved_left - centre) > abs(left - centre)) is outward
+            assert (abs(moved_right - centre) > abs(right - centre)) is outward
+
+
+def test_the_margins_never_change_how_many_pages_or_lines_there_are() -> None:
+    """R-E51: only across moves, so a list of 30 lines keeps its pages and its text."""
+    lines = tuple(Line(Decimal(10 + n), f"Producto {n}", Decimal("7.2"), Decimal("80")) for n in range(30))
+    data = _list(lines=lines)
+    shapes = {
+        margin: [text.count("Producto") for text in _pages(draw(data, Images(), Design(margin=margin)))]
+        for margin in get_args(Margin)
+    }
+
+    assert len({tuple(counts) for counts in shapes.values()}) == 1
+
+
+def test_the_margin_is_a_setting_with_three_values_and_an_unknown_one_is_refused() -> None:
+    """R-E51: ``packing_margin`` defaults to the page as it was, reaches the design, refuses other values."""
+    assert ExportsSettings().packing_margin == "normal"
+    assert ExportsSettings(packing_margin="wide").design.margin == "wide"
+    with pytest.raises(ValueError, match="packing_margin"):
+        ExportsSettings(packing_margin="huge")

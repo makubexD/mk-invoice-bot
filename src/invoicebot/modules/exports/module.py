@@ -101,6 +101,7 @@ _DESIGN: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
     ),
     ("packing_accent", "EM-601", (("teal", "EM-603"), ("blue", "EM-604"), ("black", "EM-605"))),
     ("packing_link", "EM-602", (("teal", "EM-603"), ("blue", "EM-604"), ("black", "EM-605"))),
+    ("packing_margin", "EM-615", (("narrow", "EM-616"), ("normal", "EM-581"), ("wide", "EM-617"))),
 )
 
 

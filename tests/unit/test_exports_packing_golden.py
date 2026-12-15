@@ -44,7 +44,7 @@ def positions(pdf: bytes) -> list[list[list[float | str]]]:
 
 
 def test_the_golden_file_is_written_on_request() -> None:
-    """R-E49: ``WRITE_PACKING_GOLDEN=1`` rewrites the golden from the current drawing; otherwise it is read."""
+    """R-E49: ``WRITE_PACKING_GOLDEN=1`` rewrites the golden from the current drawing; else it is read."""
     if os.environ.get("WRITE_PACKING_GOLDEN") != "1":
         pytest.skip("only to regenerate the golden")
     drawn = {name: positions(draw(data, Images())) for name, data in _cases().items()}
