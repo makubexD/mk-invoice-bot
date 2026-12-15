@@ -65,6 +65,7 @@ EXPECTED_TABLES = {
     "k_mail_seen",
     "k_mail_sends",
     "k_mail_threads",
+    "k_notice_holds",
     "k_notice_sent",
     "k_numbers",
     "results_rates",

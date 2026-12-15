@@ -76,7 +76,11 @@ async def _names(folders: FakeFolders) -> list[str]:
 
 async def _tick(chat: CatalogChat) -> None:
     """Run the module's own retry once."""
-    (task,) = [loop.args for loop in chat.periodic if getattr(loop, "args", ())[:1] == ("purchases",)]
+    (task,) = [
+        loop.args
+        for loop in chat.periodic
+        if getattr(loop, "args", ())[:1] == ("purchases",) and loop.args[1].key == "quote_files"
+    ]
     await task[1].run(task[2])
 
 
