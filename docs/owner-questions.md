@@ -27,6 +27,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 15    | Catálogo        | Five small card and category fixes                | Decided: yes               |
 | 16    | Catálogo        | Allowed senders for the mail load                 | Leave unbuilt              |
 | 19    | All modules     | Alert when a job fails after the reply was sent   | Add the alert              |
+| 22    | Captura         | Razón social beside the buyer's RUC               | Build as drawn             |
 | **C** |                 | **Later or on hold**                              |                            |
 | 17    | Impuestos       | Tax trail, five points                            | As in the mock-ups         |
 | 18    | Repo            | Make it private and rename it (O1 to O4)          | Wait for Meta verification |
@@ -284,6 +285,21 @@ Bot:  ⚙️ No terminé un trabajo pendiente de {módulo}. Mira el registro del
 
 - **Recommended:** A. You would otherwise believe the file was saved.
 - **Source:** [spec-gaps.md](spec-gaps.md), Observability, "After commit".
+
+### 22. Captura: the razón social beside the buyer's RUC
+
+The spec shows the buyer's company name after the RUC when the bot asks for a flow or refuses an invoice. The bot
+shows the RUC only. The name would come from the padrón the bot already keeps; with no name, the text stays as today.
+
+```
+Bot:  Este comprobante está a nombre del RUC 20000000002 (COMERCIAL EJEMPLO S.A.C.). ¿En qué flujo lo registro?
+```
+
+- **A.** Build as drawn. **B.** Show names for company RUCs only, not RUCs that start with 10 (a person's own name,
+  which would also be kept with the sent message and in the backups).
+- **Recommended:** A, with no name when the bot is unsure it read the RUC right. Then the name shown is the one
+  printed on the invoice the sender just sent.
+- **Source:** [mockups-buyer-name.md](mockups-buyer-name.md).
 
 ## C. Later or on hold
 
