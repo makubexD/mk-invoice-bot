@@ -654,6 +654,7 @@ ADMIN_CATALOG = Catalog(
         "more": ("cuántas más hay, si hay", "\n…y 3 más."),
         "n": ("cuántas esperan", "2"),
         "channel": ("por dónde escribió", "WhatsApp"),
+        "channels": ("por dónde escribe la persona", "solo WhatsApp"),
         "contact": ("su número o usuario", "+51987654321"),
         "module": ("el módulo", "Ventas"),
         "lookups": ("si las búsquedas están encendidas", "encendidas"),
