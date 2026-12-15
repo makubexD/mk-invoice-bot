@@ -25,6 +25,7 @@ from invoicebot.kernel.mail import (
     SentMail,
 )
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.mime import MAX_ONE_HEADER_BYTES
 
 SINCE = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
 CAP = 20_000
@@ -764,6 +765,42 @@ async def test_a_crafted_mime_header_is_refused_fast(
 ) -> None:
     """R-E34: a header that costs the parser time or stack is an oversized mail, not a stuck one."""
     gmail.answers["GET messages/m1"] = raw(_crafted(header), ["INBOX"])
+
+    assert await mail.attachments("m1") == ()
+
+
+async def test_a_crafted_header_makes_the_mail_oversized_on_read(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-E34: read() gives such a mail up as it does a big one: headers only, flagged oversized."""
+    crafted = _crafted('Content-Type: text/plain; name="' + " =?utf-8?q?a?=\n" * 2000 + '"')
+    gmail.answers["GET messages/m1"] = raw(crafted, ["INBOX"])
+    gmail.answers["GET messages/m1 metadata"] = meta("m1", ["INBOX"], From="a@example.com")
+
+    assert (await mail.read("m1")).oversized is True
+
+
+async def test_long_headers_nobody_parses_do_not_refuse_a_mail(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-E34: a To of 900 recipients, and a Content-Type under the cap, are read in full."""
+    many = ", ".join(f"p{n}@x.io" for n in range(900))
+    near = 'Content-Type: text/plain; name="' + "a" * 4000 + '"'
+    gmail.answers["GET messages/m1"] = raw(f"To: {many}\n" + _crafted(near), ["INBOX"])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert read.oversized is False
+
+
+async def test_many_parts_with_long_headers_are_refused_together(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-E34: each header is under the cap, but together they cost too much to parse."""
+    part = 'Content-Type: text/plain; name="' + "a" * (MAX_ONE_HEADER_BYTES - 100) + '"\n\nhi\n--x\n'
+    text = "From: a@example.com\nContent-Type: multipart/mixed; boundary=x\n\n--x\n" + part * 6 + "--x--\n"
+    gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
 
     assert await mail.attachments("m1") == ()
 
