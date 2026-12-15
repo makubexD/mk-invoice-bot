@@ -137,10 +137,15 @@ def _labelled_or_only_money(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] 
 
 #: A year before this is a slip or a misread; "01/01/0001" would not read back from the book.
 _FIRST_YEAR = 2000
+#: How far back a typed ``dd/mm`` looks for a year that has that day: ``29/02`` needs up to four.
+_DAY_MONTH_YEARS_BACK = 4
 
 
 def _read_date(text: str, today: date) -> date | None:
-    """Return the first date of the text from the year 2000 on, None when that one is in the future."""
+    """Return the first past date of the text from the year 2000 on, None when every one is in the future.
+
+    A future date (a due date is common on a proof) is passed over for a later past one.
+    """
     for found in _DATE.finditer(fold(text)):
         day, month, year, day2, name, year2 = found.groups()
         try:
@@ -151,7 +156,8 @@ def _read_date(text: str, today: date) -> date | None:
             continue
         if paid_on.year < _FIRST_YEAR:
             continue  # an old or misread year is no payment date: the next one, or the person, is asked
-        return paid_on if paid_on <= today else None
+        if paid_on <= today:
+            return paid_on
     return None
 
 
@@ -196,15 +202,19 @@ def typed_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"] | None] | No
 
 
 def typed_date(text: str, today: date) -> date | None:
-    """Return a typed ``dd/mm/yyyy``, or ``dd/mm`` as its last past one; None when not a past day."""
+    """Return a typed ``dd/mm/yyyy``, or ``dd/mm`` as its last past one; None when not a past day.
+
+    A ``dd/mm`` looks back up to ``_DAY_MONTH_YEARS_BACK`` years, so ``29/02`` finds the last leap year.
+    """
     bare = text.strip()
     if not _DAY_MONTH.fullmatch(bare):
         day = parse_date_text(bare)
         return day if day is not None and day.year >= _FIRST_YEAR and day <= today else None
-    this_year = parse_date_text(f"{bare}/{today.year}")
-    if this_year is not None and this_year <= today:
-        return this_year
-    return parse_date_text(f"{bare}/{today.year - 1}")
+    for years_back in range(_DAY_MONTH_YEARS_BACK + 1):
+        found = parse_date_text(f"{bare}/{today.year - years_back}")
+        if found is not None and found <= today:
+            return found
+    return None
 
 
 def _doc_in(text: str) -> tuple[Literal["factura", "boleta"], str] | None:

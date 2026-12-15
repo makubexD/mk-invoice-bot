@@ -77,7 +77,7 @@ def test_typed_amount_in_another_form_is_refused(text: str) -> None:
     assert typed_amount(text) is None
 
 
-@pytest.mark.parametrize("text", ["", "ayer", "31/02", "29/02", "0/0", "1/13", "32/12/2026", "31/12/2999"])
+@pytest.mark.parametrize("text", ["", "ayer", "31/02", "31/04", "0/0", "1/13", "32/12/2026", "31/12/2999"])
 def test_typed_date_that_is_no_past_day_is_refused(text: str) -> None:
     """E-D045: not a real date, or one after today."""
     assert typed_date(text, TODAY) is None
