@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
@@ -92,10 +92,15 @@ type Decision = Pass | PassAndCloseFocus | Claim | Swallow | ShowPending
 
 
 def _file_decision(
-    registry: Registry, focus: Focus | None, received_at: datetime, timeout: timedelta
+    msg: InboundMessage, registry: Registry, focus: Focus | None, timeout: timedelta
 ) -> Decision:
-    """Decide a file: a module with file steps claims it under a live focus, else capture takes it (R-G26)."""
-    if focus is None or focus.step == PARKED_STEP or received_at - focus.last_activity_at > timeout:
+    """Decide a file: a module with file steps claims it under a live focus, else capture takes it (R-G26).
+
+    A refused file is always capture's, which answers BR-E07 and leaves the focus open.
+    """
+    if msg.refused_file or focus is None or focus.step == PARKED_STEP:
+        return Pass()
+    if msg.received_at - focus.last_activity_at > timeout:
         return Pass()
     module = next((m for m in registry.modules if m.name == focus.module), None)
     if module is None or module.files is None:
@@ -171,10 +176,10 @@ def decide(
     """
     if msg.button_id is not None:
         return _button_decision(msg, registry, focus, timeout)
-    if msg.attachments:
+    if msg.attachments or msg.refused_file:
         # R-K6, R-G26: a file is capture's, even when its caption starts with a module command, unless a
         # live focus of a module with file steps takes it.
-        return _file_decision(registry, focus, msg.received_at, timeout)
+        return _file_decision(msg, registry, focus, timeout)
     claim = _typed_answer(msg, registry, focus, timeout) or _command_claim(msg, registry)
     if claim is not None:
         return claim

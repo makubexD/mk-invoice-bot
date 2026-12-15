@@ -117,8 +117,8 @@ Covered: all 40 requirements (`R-K1` to `R-K41`, `R-K9` being reserved), the 33 
 `E-D214`, `E-D215`, `E-D221` to `E-D225`, `E-D440` to `E-D443` and `E-D680` to `E-D687`, and the 81 texts in the
 tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug found.
 
-| Id    | Gap                                                                                                                                                                                                          |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Id  | Gap |
+| --- | --- |
 
 Fixed in the same change: tests that cited `R-K9` (reserved), and two store tests that cited `R-K2`, for other behavior
 now cite `R-K12`, `R-K6` and spec section 3.
@@ -197,7 +197,7 @@ post-MVP (D57).
 | BR-F18, D208(4) | A RUC unknown to the store directory shows the portal key (`learned-<ruc>`) instead of a comercio name. Owner: which name?                                                                                                                                                                        |
 | BR-F07, D208    | After a captcha timeout the bullet says the portal had no comprobante, and no portal link is offered. No bullet is specified for this case.                                                                                                                                                       |
 | BR-F01, D153    | Flow A no longer lists `sunat_sol`, so the owner's own company invoice reads "SUNAT: no aplica (solo para facturas de tu empresa)". Owner.                                                                                                                                                        |
-| BR-E07          | Audio, video and stickers reach intake as empty messages: no refusal.                                                                                                                                                                                                                             |
+| BR-E07          | Closed: audio, video and stickers are refused with BR-E07; WhatsApp reactions and system events are dropped.                                                                                                                                                                                      |
 | BR-E08          | The LLM fallback is not built: `llm_fallback` flags and `monthly_cap_usd` are accepted and do nothing.                                                                                                                                                                                            |
 | BR-R03, BR-R07  | The text shows the RUC without the razón social. Mock-up first.                                                                                                                                                                                                                                   |
 | BR-D02          | A resend that meets an invalid Excel template tells no sender: BR-D02 promises a retry a resend does not get (owner question 20).                                                                                                                                                                 |

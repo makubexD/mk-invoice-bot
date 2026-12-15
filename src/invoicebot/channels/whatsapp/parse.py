@@ -93,6 +93,8 @@ class _Senders:
     names: Mapping[str, str]
 
 
+#: Events about the chat, never answered.
+_SERVICE_EVENTS = frozenset({"reaction", "system"})
 #: Events that are no one writing to the bot.
 _NOT_AN_ASK = frozenset({"reaction", "system", "unsupported"})
 #: Message types that are a press on a button the bot sent.
@@ -159,6 +161,8 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
         else:
             start = CodeStart(code, user_id, number, external_id, received_at, digest)
             parsed.code_starts.append(start)
+        return
+    if message_type in _SERVICE_EVENTS:
         return
     content = _content(message_type, raw)
     if content is None or len(content.text) > INBOUND_TEXT_MAX_CHARS:
@@ -274,6 +278,11 @@ def _text_content(message: dict[str, Any]) -> _Content | None:
     return _Content(text=body)
 
 
+def _refused_content(_message: dict[str, Any]) -> _Content:
+    """Refuse audio, video and stickers; their fields are never read (BR-E07)."""
+    return _Content(refused_file=True)
+
+
 def _image_content(message: dict[str, Any]) -> _Content | None:
     image = message.get("image")
     fields = _media_fields(image)
@@ -374,6 +383,9 @@ def _contacts_content(message: dict[str, Any]) -> _Content | None:
 
 
 _BUILDERS: dict[str, _Builder] = {
+    "audio": _refused_content,
+    "video": _refused_content,
+    "sticker": _refused_content,
     "contacts": _contacts_content,
     "text": _text_content,
     "image": _image_content,
