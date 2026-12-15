@@ -74,7 +74,8 @@ def build(
 ) -> Module:
     """Return the expenses module (R-G1); ``containers`` lists what a gasto may belong to (R-W6).
 
-    ``goods`` lists the gastos Compras opened, which no container takes (R-W8).
+    ``goods`` lists the gastos Compras opened, which no container takes (R-W8); left out, nothing is
+    refused, so wire it wherever ``containers`` is.
 
     Raises:
         ValueError: a seam the module needs is not wired, or ``modules.expenses`` is missing or bad.

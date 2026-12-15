@@ -159,7 +159,7 @@ async def _link(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str
     if done:
         await expenses_api.containers.release(ctx.conn, expense_id, dropped, actor=ctx.person, now=ctx.now)
         done = await expenses_api.containers.link(
-            ctx.conn, expense_id, sold.quote_id, sold.number, By(ctx.person, ctx.now)
+            ctx.conn, expense_id, sold.quote_id, sold.number, By(ctx.person, ctx.now), skip=goods
         )
     if not done:
         await ctx.reply("RS-018")
