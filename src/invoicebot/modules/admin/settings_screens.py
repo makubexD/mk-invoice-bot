@@ -325,7 +325,7 @@ async def owner_only_refused(ctx: ModuleContext, setting: Setting) -> bool:
     """Say AD-156 and return True when only the owner may change ``setting`` (R-W5)."""
     if not setting.owner_only or ctx.role == "owner":
         return False
-    await ctx.reply("AD-156", buttons=(back(ctx),), setting=ctx.texts[setting.label])
+    await ctx.reply("AD-156", buttons=(back_to_group(ctx, setting),), setting=ctx.texts[setting.label])
     return True
 
 

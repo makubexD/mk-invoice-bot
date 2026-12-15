@@ -94,10 +94,22 @@ def _remove_old_samples(root: Path) -> int:
     if not root.is_dir() or root.is_symlink():
         return 0
     limit = time.time() - _SAMPLE_SECONDS
-    old = [path for path in root.iterdir() if path.lstat().st_mtime < limit]
-    for path in old:
-        path.unlink(missing_ok=True)
-    return len(old)
+    removed = failed = 0
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        logger.warning("folders not removed", extra={"root": "samples", "dirs": 1})
+        return 0
+    for path in entries:
+        try:
+            if path.lstat().st_mtime < limit:
+                path.unlink(missing_ok=True)
+                removed += 1
+        except OSError:
+            failed += 1
+    if failed:
+        logger.warning("folders not removed", extra={"root": "samples", "dirs": failed})
+    return removed
 
 
 #: The largest invoice id Postgres can hold (``bigint``); a longer name is not an invoice's folder.

@@ -327,14 +327,15 @@ def _totals(page: _Page, data: PackingList, shift: float) -> None:
         (532.8, words["EM-322"], net, words["EM-324"]),
         (558.0, "", gross, words["EM-324"]),
     ):
-        taken = page.text(_NET_END, bottom + shift, value, _VALUE, align=1, fit=_SUM_ROOM)
-        page.text(_LABEL_LEFT, bottom + shift, label, _LABEL, fit=_label_room(taken))
+        value_width = page.text(_NET_END, bottom + shift, value, _VALUE, align=1, fit=_SUM_ROOM)
+        page.text(_LABEL_LEFT, bottom + shift, label, _LABEL, fit=_label_room(value_width))
         page.text(511.5, bottom + shift, unit, _VALUE, fit=46)
+    gross_width = value_width  # the last row is the gross total
     # The gross total's label takes two rows when it does not fit one.
     parts = simpleSplit(words["EM-323"], page.font(_TEXT), page.size(_MEDIUM), 95)
     rows = (558.0,) if len(parts) < 2 else (545.8, 558.0)
     for bottom, part in zip(rows, [parts[:1], parts[1:]], strict=False):
-        room = _label_room(taken) if bottom == 558.0 else _LABEL_ROOM
+        room = _label_room(gross_width) if bottom == 558.0 else _LABEL_ROOM
         page.text(_LABEL_LEFT, bottom + shift, " ".join(part), _LABEL, fit=room)
 
 

@@ -213,12 +213,12 @@ class SampleRefused(Exception):
 class Sample:
     """A file that shows what a setting changes, with invented data (R-E49).
 
-    ``make`` gets the module's settings in use, the texts and who asks; it only reads through the
+    ``make`` gets the module's settings in use and the texts; it only reads through the
     caller's connection, returns the file and raises ``SampleRefused``. ``caption`` is its text id.
     """
 
     caption: str
-    make: Callable[[AsyncConnection[Any], Any, Mapping[str, str], str], Awaitable[Document]]
+    make: Callable[[AsyncConnection[Any], Any, Mapping[str, str]], Awaitable[Document]]
 
 
 @dataclass(frozen=True)

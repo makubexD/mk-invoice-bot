@@ -65,7 +65,6 @@ async def _make(
     conn: AsyncConnection[Any],
     settings: ExportsSettings,
     texts: Mapping[str, str],
-    person: str,  # noqa: ARG001 - Sample.make's signature
 ) -> Document:
     try:
         # Through the Sheet's rows and back: a text a real list refuses is refused here the same way.
