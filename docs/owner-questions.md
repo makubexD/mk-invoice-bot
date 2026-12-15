@@ -56,6 +56,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 47    | Embarques       | "Known address" means verified or sent (#192)      | Sent only                    |
 | 48    | Captura         | Choose what each flow downloads (PDF, XML, both)   | Build as drawn               |
 | 49    | Ventas          | Company logo on the proforma                       | Keep it in your template     |
+| 52    | All modules     | Cap the replies to one person                      | Waiting                      |
 | **C** |                 | **Later or on hold**                               |                              |
 | 17    | Impuestos       | Tax trail, five points                             | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public         |
@@ -767,3 +768,15 @@ nothing about this case. See the [mock-up](mockups-e8-results.md), section 7b.
 | A. Count each file, name the missing numbers / B. Proforma until every note has one | B: never shows a wrong sale; the cost is a provisional result for longer |
 
 - **Source:** [spec](../specs/erp/results/spec.md) R-W9, `docs/spec-gaps.md`.
+
+### 52. All modules: a limit on the replies to one person
+
+A guest-area customer or a receipt user who sends thousands of texts gets an answer to each, and the outbox sends one row
+at a time for everyone, so staff notices can wait behind them. A cap needs a choice: which answers count (the "no
+access" and "help" kinds, or every answer), how many per hour, and what the person sees past it.
+
+| Options                                                                         | Recommended and why                                                    |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| A. Leave it: three or four known people, so nothing to cap / B. Cap per person  | A now: no case yet; B when a guest-area customer is let in at scale    |
+
+- **Source:** [security notes](security-notes.md), the "no per-person limit on replies" row.
