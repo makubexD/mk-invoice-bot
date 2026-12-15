@@ -105,3 +105,18 @@ async def test_original_removes_the_choice_and_the_file_applies_again(chat: Chat
     async with db_pool.connection() as conn:
         flow = await effective_flow(conn, _GOOGLE, _CFG.flows[_GOOGLE])
     assert flow.required_docs == _CFG.flows[_GOOGLE].required_docs
+
+
+@_ASYNC
+async def test_an_admin_who_is_not_the_owner_cannot_change_a_choice(chat: Chat, db_pool: Pool) -> None:
+    """R-A35, R-A41: a choice press from an admin says AD-156 and stores and audits nothing."""
+    card = await _card(chat, _GOOGLE)
+    chat.role = "admin"
+
+    [refused] = await chat.press(card, "Solo el XML")
+
+    assert refused.rule_id == "AD-156"
+    assert await _stored(db_pool) == {}
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_audit WHERE action = 'capture_docs_changed'")
+        assert await cur.fetchone() == (0,)

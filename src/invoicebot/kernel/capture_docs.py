@@ -14,7 +14,6 @@ from invoicebot.config.models import (
     DOCS_CHOICES,
     Config,
     Flow,
-    GoogleDriveSink,
     MailerSink,
     OneDriveFolderSink,
     docs_choice_of,
@@ -59,15 +58,13 @@ class CaptureFlow:
 
 
 def _sink_expects(flow: Flow) -> frozenset[str]:
-    """The pdf/xml kinds the flow's sinks expect: a OneDrive folder, a mail's attachments, a Drive upload."""
+    """The pdf/xml kinds the sinks expect: a OneDrive folder, a mail's attachments (Drive takes an XML if it comes)."""
     expected: set[str] = set()
     for sink in flow.sinks:
         if isinstance(sink, OneDriveFolderSink):
             expected |= {"pdf", "xml"}
         elif isinstance(sink, MailerSink):
             expected |= set(sink.attach)
-        elif isinstance(sink, GoogleDriveSink):
-            expected |= set(sink.upload)
     return frozenset(expected & set(DOCS_KINDS))
 
 

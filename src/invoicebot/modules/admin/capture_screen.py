@@ -109,6 +109,9 @@ async def _save(ctx: ModuleContext, flow: CaptureFlow, wanted: str) -> None:
     """Store the choice with its audit row; capture reads it at its next fetch."""
     await lock_settings(ctx.conn)
     before = await stored_choice(ctx.conn, flow.name)
+    if before == wanted:  # done since the card was shown
+        await _card(ctx, flow)
+        return
     await save_setting(ctx.conn, StoredSetting(docs_key(flow.name), wanted, ctx.person, ctx.now))
     await history.record(
         ctx, "capture_docs_changed", docs_key(flow.name), {"before": before, "after": wanted}
