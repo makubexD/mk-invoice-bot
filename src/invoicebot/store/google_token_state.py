@@ -2,8 +2,8 @@
 
 ``ops_state`` stamps per account, all on the database clock: the last time its refresh token was
 accepted, the last time the admins were told it was refused, and, for checks that reach no answer,
-when they began and when the admins were told. The admins are told once per break: a later success
-is newer than the telling, which re-arms it.
+when a run of them began, the latest one and when the admins were told. The admins are told once
+per break: a later success is newer than the telling, which re-arms it.
 """
 
 from dataclasses import dataclass
@@ -18,6 +18,9 @@ _OK_PREFIX = "google_token_ok:"
 _TOLD_PREFIX = "google_token_told:"
 _UNSURE_PREFIX = "google_token_unsure_since:"
 _UNSURE_TOLD_PREFIX = "google_token_unsure_told:"
+_UNSURE_LAST_PREFIX = "google_token_unsure_last:"
+#: Past this between two checks with no answer they are not in a row: the bot was off.
+_UNSURE_GAP = timedelta(hours=36)
 #: The daily checks in a row with no answer before the admins are told.
 _UNSURE_CHECKS = 3
 
@@ -48,7 +51,7 @@ async def record_refused(conn: AsyncConnection[Any], account: str) -> bool:
 
 
 async def record_inconclusive(conn: AsyncConnection[Any], account: str) -> int | None:
-    """Note a check with no answer; return how many days it has gone on when that is to be told.
+    """Note a check with no answer; return how many daily checks in a row when that is to be told.
 
     None before the third day, once told, and while a refusal already stands. Does not commit.
     """
@@ -56,15 +59,18 @@ async def record_inconclusive(conn: AsyncConnection[Any], account: str) -> int |
     if state.needs_reauthorization:
         return None
     since = await last(conn, _UNSURE_PREFIX + account)
-    if since is None or (state.checked_ok_at is not None and state.checked_ok_at > since):
+    previous = await last(conn, _UNSURE_LAST_PREFIX + account)
+    await stamp(conn, _UNSURE_LAST_PREFIX + account)
+    row = await (await conn.execute("SELECT now()")).fetchone()
+    if row is None:
+        raise RuntimeError("SELECT now() yielded no row")
+    answered = since is not None and state.checked_ok_at is not None and state.checked_ok_at > since
+    if since is None or previous is None or answered or row[0] - previous > _UNSURE_GAP:
         await stamp(conn, _UNSURE_PREFIX + account)
         return None
     told_at = await last(conn, _UNSURE_TOLD_PREFIX + account)
     if told_at is not None and told_at > since:
         return None
-    row = await (await conn.execute("SELECT now()")).fetchone()
-    if row is None:
-        raise RuntimeError("SELECT now() yielded no row")
     # Rounded: a daily run a few seconds early is still the next day's check.
     days: int = round((row[0] - since) / timedelta(days=1)) + 1
     if days < _UNSURE_CHECKS:

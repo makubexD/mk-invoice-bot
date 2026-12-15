@@ -14,6 +14,7 @@ error ends the probe as ``technical`` and releases the issue.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
 import time
@@ -26,7 +27,14 @@ from typing import Any, Protocol
 from psycopg import AsyncConnection
 
 from invoicebot.channels.media_limits import DIRECTORY_MODE
-from invoicebot.config.models import Config, Flow, Portal, PortalCaptcha
+from invoicebot.config.models import (
+    JOB_LEASE_MARGIN_S,
+    JOB_LEASE_S,
+    Config,
+    Flow,
+    Portal,
+    PortalCaptcha,
+)
 from invoicebot.fetchers.base import FetchedFile, FetchInvoice
 from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome, ProbeReport
 from invoicebot.fetchers.portal_draft import draft_portal
@@ -135,7 +143,9 @@ def make_portal_probe_handler(deps: ProbeDeps) -> Handler:
         if queued is None:
             return
         try:
-            await _run(deps, job, queued)
+            # Ended here, short of the lease: the worker's own cut would fail the job and the invoice.
+            async with asyncio.timeout(JOB_LEASE_S - JOB_LEASE_MARGIN_S):
+                await _run(deps, job, queued)
         # The probe is a side job: whatever breaks it ends the probe, never the invoice (D193, BR-S03).
         except Exception as err:
             logger.error(

@@ -382,11 +382,17 @@ async def test_a_handler_that_outlives_its_lease_is_a_failed_attempt(db_pool: Po
     async def handler(job: Job) -> None:
         await asyncio.sleep(30)
 
-    worker = Worker(db_pool, {"step_hangs": handler}, on_dead=_ignore_dead, lease_s=1)
+    async def quick(job: Job) -> None:
+        return
+
+    handlers = {"step_hangs": handler, "step_quick": quick}
+    worker = Worker(db_pool, handlers, on_dead=_ignore_dead, lease_s=1)
     task = asyncio.create_task(worker.run())
     try:
         job_id = await _enqueue(db_pool, invoice_id, "step_hangs")
         attempts, last_error = await _wait_for_failure(db_pool, job_id, deadline_s=5.0)
+        next_id = await _enqueue(db_pool, invoice_id, "step_quick")
+        await _wait_for_count(db_pool, next_id, 0)
     finally:
         await _stop(task)
 

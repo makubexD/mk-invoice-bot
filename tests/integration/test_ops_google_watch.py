@@ -1,7 +1,6 @@
 """Integration tests for the daily Google token check (R-6.7, BR-D28)."""
 
 from collections.abc import AsyncIterator, Callable
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -140,7 +139,7 @@ async def test_a_good_check_stamps_the_time_and_rearms_the_message(
         httpx.ConnectError("no route"),
     ],
 )
-async def test_an_inconclusive_check_says_nothing_and_stamps_nothing(
+async def test_an_inconclusive_check_asks_for_no_sign_in(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, answer: httpx.Response | Exception
 ) -> None:
     """R-6.7: 5xx, no network or another refusal is not a reason to re-authorize."""
@@ -231,19 +230,36 @@ async def test_the_refusal_alert_offers_the_sign_in_only_when_the_chat_can_do_it
     assert "refresh" not in str(payload)
 
 
-@pytest.mark.parametrize(("days", "told"), [(1, 0), (2, 1)], ids=["second-day", "third-day"])
-async def test_days_without_an_answer_tell_the_admins_once(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, days: int, told: int
-) -> None:
-    """BR-O08: the third daily check in a row with no answer alerts, once."""
-    google = _Google()
-    google.answers["owner"] = httpx.Response(503)
+DOWN = httpx.Response(503)
 
-    await _run(db_pool, google, tmp_path, ("owner",))
-    async with db_pool.connection() as conn:
-        await conn.execute("UPDATE ops_state SET last_at = now() - %s", (timedelta(days=days),))
-    await _run(db_pool, google, tmp_path, ("owner",))
-    await _run(db_pool, google, tmp_path, ("owner",))
+
+@pytest.mark.parametrize(
+    ("days", "told"),
+    [
+        ([DOWN, DOWN], 0),
+        ([DOWN, DOWN, DOWN, DOWN], 1),
+        ([DOWN, DOWN, DOWN, OK, DOWN, DOWN, DOWN], 2),
+        ([DOWN, "off", "off", DOWN, DOWN], 0),
+        ([REVOKED, DOWN, DOWN, DOWN], 0),
+    ],
+    ids=["second-day", "once", "again-after-an-answer", "bot-off-between", "already-refused"],
+)
+async def test_three_daily_checks_without_an_answer_tell_the_admins(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    days: list[httpx.Response | str],
+    told: int,
+) -> None:
+    """BR-O08: the third daily check in a row with no answer alerts, once per break."""
+    google = _Google()
+
+    for answer in days:
+        if answer != "off":
+            assert isinstance(answer, httpx.Response)
+            google.answers["owner"] = answer
+            await _run(db_pool, google, tmp_path, ("owner",))
+        async with db_pool.connection() as conn:
+            await conn.execute("UPDATE ops_state SET last_at = last_at - interval '1 day'")
 
     async with db_pool.connection() as conn:
         cur = await conn.execute(

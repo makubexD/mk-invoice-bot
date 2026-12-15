@@ -18,7 +18,7 @@ from invoicebot.config.models import Config, Profile
 from invoicebot.ops.backup import BACKUP_OK_KEY, BackupError, BackupSizes
 from invoicebot.ops.selfcheck import DAILY_STALE_AFTER, Watch, check
 from invoicebot.queue import outbox
-from invoicebot.queue.held import AREA_LOST
+from invoicebot.queue.held import AREA_LOST, OVERFLOWED
 from invoicebot.queue.outbox import OutboxRow, OutboxSender, OutsideWindow
 from invoicebot.store import kv, ops_state
 from invoicebot.store.padron import RUC_LOADED_KEY
@@ -433,7 +433,7 @@ async def test_a_failure_told_lately_keeps_the_stopped_backup_alert_quiet(
     [
         ("PermanentSendError", 1, timedelta(), 1),
         (AREA_LOST, 1, timedelta(), 0),
-        ("held too long", 0, timedelta(), 0),
+        (OVERFLOWED, 0, timedelta(), 0),
         ("PermanentSendError", 1, timedelta(days=2), 0),
     ],
     ids=["given-up", "area-lost", "never-tried", "long-ago"],

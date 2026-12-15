@@ -565,7 +565,7 @@ class OutboxSender:
                 """
                 UPDATE outbox
                 SET attempts = %(attempts)s, last_error = %(error)s, state = 'dead',
-                    run_after = now()  -- when it was given up (BR-O01)
+                    run_after = clock_timestamp()  -- when it was given up (BR-O01)
                 WHERE id = %(id)s
                 """,
                 {"attempts": attempts, "error": failure.error, "id": row.id},
