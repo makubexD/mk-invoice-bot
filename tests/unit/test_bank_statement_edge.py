@@ -6,6 +6,7 @@ from decimal import Decimal
 
 import pytest
 
+from invoicebot.modules.bank import statement as st
 from invoicebot.modules.bank.settings import BankAccount
 from invoicebot.modules.bank.statement import Matched, NotOneMonth, NotStatement, match
 
@@ -117,3 +118,10 @@ def test_match_a_long_reference_number_does_not_hide_the_amount() -> None:
 
     assert isinstance(found, Matched)
     assert (found.total_in, found.total_out) == (Decimal("3.00"), Decimal("1234.50"))
+
+
+def test_two_labelled_figures_on_one_line_read_as_unreadable() -> None:
+    assert st._read_total(["Total abonos 1,234.50 Total cargos 2,000.00"], st._IN_LABELS) is None
+    assert st._read_total(["Total abonos 1,234.50 Saldo final 99.00"], st._IN_LABELS) is None
+    one = ["Total cargos 1,234.50 (12 operaciones 3.00%)"]
+    assert st._read_total(one, st._OUT_LABELS) == Decimal("1234.50")
