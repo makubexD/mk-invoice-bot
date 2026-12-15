@@ -31,6 +31,7 @@ ACCOUNT = "owner"
 ROOT_ID = "root-folder-id"
 FOLDER_ID = "folder-facturas"
 FILE_ID = "file-id-0001"
+CLOSED_ID = "folder-cerrada"
 NAMESPACES = (
     'xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" '
     'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" '
@@ -52,10 +53,13 @@ SOURCE = {"name": "facturas", "path": "Facturas", "kind": "invoice_xml"}
 CLIENT_SECRET_KEY = "google_client_secret"  # noqa: S105  # the store key's name, not a value
 
 
-def _drive(*, root_status: int = httpx.codes.OK) -> httpx.MockTransport:
-    """A scripted Google: the token endpoint and a Drive with one folder holding one invoice XML."""
+def _drive() -> httpx.MockTransport:
+    """A scripted Google: a folder holding one invoice XML, and ``Cerrada``, which it refuses to list."""
     tree = {
-        ROOT_ID: [{"id": FOLDER_ID, "name": "Facturas", "mimeType": "application/vnd.google-apps.folder"}],
+        ROOT_ID: [
+            {"id": folder_id, "name": name, "mimeType": "application/vnd.google-apps.folder"}
+            for folder_id, name in ((FOLDER_ID, "Facturas"), (CLOSED_ID, "Cerrada"))
+        ],
         FOLDER_ID: [{"id": FILE_ID, "name": "a.xml", "mimeType": "application/xml", "size": "900"}],
     }
 
@@ -64,8 +68,8 @@ def _drive(*, root_status: int = httpx.codes.OK) -> httpx.MockTransport:
             return httpx.Response(200, json={"access_token": "a", "expires_in": 3600})
         if "q" in request.url.params:
             parent = request.url.params["q"].split("'")[1]
-            if parent == ROOT_ID and root_status != httpx.codes.OK:
-                return httpx.Response(root_status)
+            if parent not in tree:
+                return httpx.Response(403)
             return httpx.Response(200, json={"files": tree[parent]})
         return httpx.Response(200, content=INVOICE)
 
@@ -203,21 +207,25 @@ async def test_no_load_account_exits_two_with_its_message(
 
 
 @pytest.mark.usefixtures("clean")
-async def test_root_403_exits_one_and_writes_nothing(
+async def test_a_source_that_cannot_be_listed_still_queues_the_report(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """R-9.16: a refused root exits 1 without data in the message, and saves and queues nothing."""
-    code, shown = await _run(_settings(db_pool, tmp_path, LOAD), _drive(root_status=403))
+    """R-C23: a refused listing is named and counted; the other source is saved and reported."""
+    refused = {"name": "cerrada", "path": "Cerrada", "kind": "invoice_xml"}
+    load = {"account": ACCOUNT, "sources": [SOURCE, refused]}
 
-    assert code == 1
-    assert shown == ["catalog-load: the sources could not be read (GoogleError)"]
-    assert await _count(db_pool, "SELECT count(*) FROM catalog_products") == 0
-    assert (
-        await _count(
-            db_pool, "SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = %s", REPORT_RULE_ID
+    code, shown = await _run(_settings(db_pool, tmp_path, load), _drive())
+
+    assert code == 0
+    assert "Cerrada: GoogleError" in shown
+    assert await _count(db_pool, "SELECT count(*) FROM catalog_products") == 1
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' = %s", (REPORT_RULE_ID,)
         )
-        == 0
-    )
+        rows = await cur.fetchall()
+    assert len(rows) == 1
+    assert "Archivos que no pude leer: 1" in json.dumps(rows[0][0], ensure_ascii=False)
 
 
 @pytest.mark.usefixtures("clean", "empty_settings")

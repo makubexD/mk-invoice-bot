@@ -81,8 +81,6 @@ async def google_files(
 
     Raises:
         AuthRequired: the load account has no usable refresh token.
-        GoogleError: Google refused a listing, such as a 403 on the root.
-        httpx.HTTPError: a request never reached Google.
     """
     load = catalog.load
     account = load.account
