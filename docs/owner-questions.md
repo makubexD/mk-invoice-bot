@@ -38,7 +38,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 28    | Captura         | "I will add the PDF later"                         | Decided: A, built            |
 | 29    | Captura         | What the queue limit counts                        | Decided: A, built            |
 | 30    | Captura         | Pause between requests to one portal               | Decided: A, done             |
-| 31    | Captura         | Second Microsoft sign-in method                    | Change the requirement       |
+| 31    | Captura         | Second Microsoft sign-in method                    | Decided: A, done             |
 | 32    | Catálogo        | Two names that differ only by an accent            | Decided: A                   |
 | 33    | Ventas          | Money in favour when the mail bounces              | Decided: A, kept             |
 | 34    | Ventas          | Only some addresses bounce                         | Decided: A, kept             |
@@ -427,6 +427,8 @@ built: queued downloads run one right after another.
 **Decided 2026-12-15: A.** The sentence is dropped from specs/03, §9.
 
 ### 31. Captura: the second Microsoft sign-in method
+
+**Decided 2026-12-15: A.** R-7.9 now says device code only; the work tenant is out of scope (D91).
 
 The requirement asks for a browser sign-in as a fallback. Only the device-code sign-in exists, and the work account it
 was meant for is out of scope.

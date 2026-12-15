@@ -142,8 +142,6 @@ profile, and the laptop agent's checks. Stale statements were corrected in the d
 | Id     | Gap                                                                                                                                                                    |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | §4     | A better photo closes the invoice that failed to read only when it quotes it (question 21).                                                                            |
-| R-7.9  | Microsoft sign-in has the device code only, not the auth-code + PKCE fallback; the work tenant is out of scope (D91). Owner call: amend the requirement. (question 31) |
-| R-10.2 | A learned portal is used before the owner approves it (D219, R-11.13); R-10.2 still says only after approval. Decided by D219 (owner); R-10.2 is not amended yet.      |
 
 ## Observability (checked 2026-12-14)
 
