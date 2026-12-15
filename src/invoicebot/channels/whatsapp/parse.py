@@ -189,7 +189,7 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
     if content is None or len(content.text) > INBOUND_TEXT_MAX_CHARS:
         parsed.unreadable.append(digest)
         return
-    # A known sender can send a code meant for someone else; the code is never stored (as on Telegram).
+    # A known sender can send a code meant for someone else; the code is never stored (Telegram also answers it; here it only goes unstored).
     if _code(raw, senders.index) is not None:
         content = replace(content, text="/start")
     parsed.messages.append(
@@ -280,7 +280,7 @@ def _learn(binding: Binding, senders: _Senders, parsed: ParsedWebhook) -> None:
 
 
 def _code(raw: dict[str, Any], index: ProfileIndex) -> str | None:
-    """Return the code an unknown sender's whole text is, or ``None`` (E-D215)."""
+    """Return the invite code the message's whole text is, or ``None`` (E-D215)."""
     if index.invite_pattern is None:
         return None
     match = index.invite_pattern.fullmatch((_str_field(raw.get("text"), "body") or "").strip())
