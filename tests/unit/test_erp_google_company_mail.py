@@ -642,9 +642,7 @@ _REFUSED = "mx.google.com; dkim=pass header.i=@example.com; dmarc=fail header.fr
         (("mx.google.com; dmarc=fail header.from=example.com; dmarc=pass header.from=example.com",), False),
         (("mx.google.com; dmarc=pass header.from=example.com; dmarc=fail header.from=example.com",), False),
         (
-            (
-                "mx.google.com; dkim=pass header.i=@example.com; dmarc=none; dmarc=pass header.from=example.com",
-            ),
+            ("mx.google.com; dkim=pass header.i=@example.com; dmarc=none; dmarc=pass header.from=x.test",),
             False,
         ),
         ((), False),
