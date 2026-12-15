@@ -38,7 +38,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 28    | Captura         | "I will add the PDF later"                         | Decided: A, built            |
 | 29    | Captura         | What the queue limit counts                        | Decided: A, built            |
 | 30    | Captura         | Pause between requests to one portal               | Decided: A, done             |
-| 31    | Captura         | Second Microsoft sign-in method                    | Change the requirement       |
+| 31    | Captura         | Second Microsoft sign-in method                    | Decided: A, done             |
 | 32    | Catálogo        | Two names that differ only by an accent            | Decided: A                   |
 | 33    | Ventas          | Money in favour when the mail bounces              | Decided: A, kept             |
 | 34    | Ventas          | Only some addresses bounce                         | Decided: A, kept             |

@@ -341,7 +341,7 @@ Anything bigger gets split before work starts.
   - "no sé" is accepted.
   - `/portal <ruc> <url>` does the same thing.
   - `printed_urls` are offered as a suggestion.
-  - A taught link is stored as `proposed` and used only after the owner taps [Aprobar] (BR-S06).
+  - A taught link is stored as `proposed`, probed at once, and a learned entry is used until the owner taps [Rechazar] (BR-S06, D219).
 
 **S8.3 · GitHub issue in the ops repo (idempotent; a natural person's gap per outbox row, D236)** · M · Reqs R-11.5, R-11.10 · Rules BR-D05 · Deps S1.5, S8.1, S0.10 · Phase 6e (D112; D116, D117)
 - **AC:**
