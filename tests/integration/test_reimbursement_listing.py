@@ -104,6 +104,32 @@ async def test_the_admin_sees_what_waits_and_opens_the_expense_to_pay(db_pool: P
     assert [sent.rule_id for sent in card] == ["RC-037", "RC-009"]
 
 
+async def test_the_to_repay_view_carries_no_link_from_the_reason_or_the_vendor(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I5: the sender's reason and the file's vendor are shown to the admin without links."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE receipts_claims SET vendor = 'CAJAS www.evil.example SAC',"
+            " reason = 'cinta https://evil.example/x ok' WHERE id = %s",
+            (claim_id,),
+        )
+    await world.approve(claim_id)
+
+    [owed] = await world.chat.press(f"rc_show_{claim_id}")
+
+    assert owed.rule_id == "RC-032"
+    assert "evil" not in owed.text
+    assert "CAJAS" in owed.text
+    assert "cinta" in owed.text
+
+    # The vendor name the catalog keeps, and every screen shows later, holds no link either.
+    [(name,)] = await world.rows("SELECT short_name FROM catalog_parties WHERE short_name LIKE 'CAJAS%'")
+    assert "evil" not in name
+
+
 async def test_a_sender_sees_only_their_own(db_pool: Pool, tmp_path: Path) -> None:
     """R-U6, R-U10: another person's claim is neither listed nor opened; an unanswered one asks again."""
     world = _World(db_pool, tmp_path, sender=DB_CHATTER)

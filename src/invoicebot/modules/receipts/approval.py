@@ -10,7 +10,7 @@ from pathlib import PurePath
 from typing import Literal
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.kernel import store
+from invoicebot.kernel import shown, store
 from invoicebot.kernel.registry import RECEIPTS_FOLDER, ModuleContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
@@ -120,7 +120,7 @@ async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 
 async def _vendor(ctx: ModuleContext, seams: Seams, claim: claims.Claim) -> catalog_api.Party:
     """Return the vendor with the document's RUC, adding it when it is new (R-U13)."""
-    name = claim.vendor[: catalog_api.NAME_MAX].strip()
+    name = shown.line(claim.vendor, catalog_api.NAME_MAX)  # the catalog name reaches all staff (R-I5)
     for ruc in (claim.ruc, None):  # a RUC the catalog refuses leaves a vendor with only its name
         request = catalog_api.VendorRequest(name, ruc)
         result = await catalog_api.create_vendor(
