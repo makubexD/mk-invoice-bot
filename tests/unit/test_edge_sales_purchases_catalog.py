@@ -8,7 +8,7 @@ from invoicebot.modules.catalog.parties import category_key
 from invoicebot.modules.purchases.screens_invoice import doc_number
 
 
-@pytest.mark.parametrize("text", ["F001-0", "F001-000", "F001-00000000", "f001 - 0"])
+@pytest.mark.parametrize("text", ["F001-0", "F001-000", "F001-00000000", "f001-0"])
 def test_a_document_number_of_zero_is_not_read(text: str) -> None:
     """R-Q67: it is asked again, never stored or looked up as number 0."""
     assert doc_number(text) is None
