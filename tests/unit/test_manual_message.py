@@ -141,6 +141,18 @@ def test_br_f01_is_added_when_the_flow_lacks_sunat_sol() -> None:
     assert bullets[-1] == MESSAGES["BR-F01"]
 
 
+def test_br_f01_is_absent_on_the_owners_own_company_invoice() -> None:
+    """BR-F01, D153: an invoice of the owner's own company never gets the "no aplica" SUNAT line."""
+    text = manual_message(
+        _reading(),
+        _flow((PORTAL_FETCHER,)),
+        [Attempt(PORTAL_FETCHER, FetchReason.NOT_FOUND)],
+        StoreFacts(_with_store(), taught_portal=False, own_company=True),
+    )
+
+    assert MESSAGES["BR-F01"] not in text
+
+
 def test_br_f01_is_absent_when_the_flow_has_sunat_sol() -> None:
     """BR-F07 (S7.4): a flow with sunat_sol does not add BR-F01's bullet."""
     bullets = _bullets(FetchReason.NOT_FOUND)
