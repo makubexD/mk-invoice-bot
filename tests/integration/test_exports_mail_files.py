@@ -188,6 +188,27 @@ async def test_the_customers_file_asks_whether_it_is_a_payment(files: Files) -> 
     assert [b.title for b in question.buttons] == ["Registrar pago", "No es un pago"]
 
 
+async def test_a_forged_customer_mail_offers_no_payment_until_the_admin_vouches(files: Files) -> None:
+    """R-E35, question 39: unverified, the file is saved; "Registrar pago" waits for "Es del cliente"."""
+    async with files.rig.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE catalog_parties SET emails = ARRAY[%s] WHERE kind = 'customer'", (CUSTOMER,)
+        )
+    await files.arrives()
+    await files.arrives(("pago.pdf", PDF), sender=CUSTOMER, verified=False)
+    await files.run()
+
+    [question] = await sent(files.rig.pool, "EM-076")
+    assert [b.title for b in question.buttons] == ["Es del cliente", "No es un pago"]
+    assert len(await sent(files.rig.pool, "EM-081")) >= 1
+    assert [kind for kind, _ in await files.saved()] == ["mail"]
+
+    await files.rig.chat.press(question.buttons[0].id)
+
+    [vouched] = await sent(files.rig.pool, "EM-611")
+    assert [b.title for b in vouched.buttons] == ["Registrar pago", "No es un pago"]
+
+
 @pytest.mark.parametrize("sender", [FORWARDER, CUSTOMER])
 async def test_a_mail_too_big_to_read_is_told_once(files: Files, sender: str) -> None:
     """R-E34, R-E35: its files cannot be saved, so a person is told to open it."""

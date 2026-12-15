@@ -351,6 +351,14 @@ EXPORTS = Catalog(
         "EM-587": "En su lugar",
         "EM-588": "Arriba",
         "EM-589": "Abajo",
+        "EM-610": "Es del cliente",
+        "EM-611": "Confirmaste el remitente. Si el archivo es un comprobante de pago, puedes registrarlo.",
+        "EM-612": "Avisos al día de correos sin verificar",
+        "EM-613": "Escribe cuántos avisos al día puede dar un correo de agencia que no pude verificar.",
+        "EM-614": (
+            "Hoy ya llegaron {count} avisos de correos sin verificar. No muestro más hasta mañana: "
+            "revisa Gmail."
+        ),
         "EM-601": "Color mail membrete",
         "EM-602": "Color mail partes",
         "EM-603": "Verde azulado",
@@ -475,6 +483,7 @@ EXPORTS = Catalog(
                 "EM-533",
                 "EM-535",
                 "EM-536",
+                "EM-610",
                 "EM-540",
                 "EM-543",
                 "EM-544",

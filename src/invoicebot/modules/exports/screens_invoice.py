@@ -431,5 +431,12 @@ async def _typed_doc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, tex
     if checks.DOC_NUMBER.fullmatch(doc := text.upper()) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-065"])
         return
-    await records.set_read(ctx.conn, By(ctx.person, ctx.now), int(state["file"]), doc, None)
+    unconfirmed = not rights.allowed(ctx.areas, "accept")  # like a typed total (question 46)
+    await records.set_read(
+        ctx.conn, By(ctx.person, ctx.now), int(state["file"]), doc, None, unconfirmed=unconfirmed
+    )
+    if unconfirmed:
+        await _unaccept(ctx, operation)  # even when _settle asks about an earlier file first
+        await _settle(ctx, operation)  # the admin confirms it, and the invoice step waits until then
+        return
     await _accepted(ctx, operation, doc)

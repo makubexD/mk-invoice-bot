@@ -149,7 +149,11 @@ async def _addressed_now(
         return None
     try:
         addressed = await mail_out.addressed(
-            seams.mail, thread_id, seams.company_address, await store.people_emails(ctx.conn)
+            seams.mail,
+            thread_id,
+            seams.company_address,
+            await store.people_emails(ctx.conn),
+            seams.settings.current.forwarders,
         )
     except StorageUnavailable:
         addressed = None

@@ -20,7 +20,7 @@ from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.sale_folder import MAX_BYTES
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import drive, ids, mail_in, mail_text, records
+from invoicebot.modules.exports import drive, ids, mail_in, mail_text, records, rights
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button
 from invoicebot.modules.exports.screens_files import KINDS
@@ -87,7 +87,7 @@ async def _read_mail(task: TaskContext, seams: Seams, mailbox: CompanyMail, row:
     forwarder = mail.sender in seams.settings.current.forwarders
     if row.kind == "unread" and forwarder:
         async with task.transaction() as conn:
-            await mail_in.offer(task, conn, operation, mail)
+            await mail_in.offer(task, conn, operation, mail, seams.settings.current.unverified_offers_per_day)
             await records.set_mail_kind(conn, row.message_id, "files")
     if mail.oversized and (theirs or forwarder):
         await _give_up(task, operation, row.message_id, "EM-087", sender=mail.sender)
@@ -159,7 +159,7 @@ async def _keep(
             for person in sorted(await task.holders(conn, ids.AREA)):
                 await task.notify(conn, person, "EM-081")
         if theirs:
-            await _ask_payment(task, conn, operation, mail.sender, file_url(file_id))
+            await _ask_payment(task, conn, operation, mail, file_url(file_id))
         else:
             kind = None if words is None else mail_text.document_kind(words)
             await _announce(task, conn, operation, added, file.name[:_NAME_SHOWN], kind)
@@ -203,18 +203,25 @@ async def _ask_payment(
     task: TaskContext,
     conn: AsyncConnection[Any],
     operation: records.Operation,
-    sender: str,
+    mail: ReadMail,
     link: str,
 ) -> None:
-    """EM-076; "Registrar pago" only for who may change the quotation (R-E35)."""
+    """EM-076; "Registrar pago" only for who may change the quotation, and only for a verified sender.
+
+    An unverified sender's mail may be forged: it offers "Es del cliente" to the admin instead, whose tap
+    gives the payment button (R-E35, question 39).
+    """
     sellers = frozenset(await task.holders(conn, "ventas"))
     admins = frozenset(await task.holders(conn, "admin"))
     for person in sorted(await task.holders(conn, ids.AREA)):
         areas = frozenset(a for a, held in (("ventas", sellers), ("admin", admins)) if person in held)
         buttons: tuple[Button, ...] = (button("open", task.texts["EM-153"], operation.id),)
-        if await sales_api.may_change(conn, person, areas, task.now(), operation.quote_id):
+        if not mail.verified:
+            if rights.allowed(areas, "accept"):
+                buttons = (button("mpay", task.texts["EM-610"], operation.id), *buttons)
+        elif await sales_api.may_change(conn, person, areas, task.now(), operation.quote_id):
             pay = sales_api.payment_button(operation.quote_id, task.texts["EM-152"])
             buttons = (pay, *buttons)
         await task.notify(
-            conn, person, "EM-076", record=operation.number, buttons=buttons, sender=sender, link=link
+            conn, person, "EM-076", record=operation.number, buttons=buttons, sender=mail.sender, link=link
         )

@@ -232,6 +232,12 @@ _UNVERIFIED_ASKS_SQL = """
 SELECT count(*) FROM exports_mail
 WHERE unverified_from = %s AND kind = 'ask' AND answered_at IS NULL
 """
+_OFFERS_TODAY_SQL = (
+    "SELECT coalesce(sum(offers), 0) FROM exports_mail"
+    " WHERE taken_at >= date_trunc('day', now() AT TIME ZONE %s) AT TIME ZONE %s"
+)
+# The day an offer is raised counts, not the day its mail was stored.
+_COUNT_OFFERS_SQL = "UPDATE exports_mail SET offers = offers + %s, taken_at = now() WHERE message_id = %s"
 _ASKED_MAIL_SQL = """
 SELECT thread_id, booking FROM exports_mail
 WHERE message_id = %s AND kind = 'ask' AND answered_at IS NULL FOR UPDATE
@@ -309,6 +315,21 @@ async def unverified_asks(conn: AsyncConnection[Any], sender: str) -> int:
     """How many questions about this unverified sender wait for an answer."""
     row = await (await conn.execute(_UNVERIFIED_ASKS_SQL, (sender,))).fetchone()
     return 0 if row is None else int(row[0])
+
+
+async def offers_today(conn: AsyncConnection[Any], timezone: str) -> int:
+    """The offers raised today (in ``timezone``) by mails nobody vouched for (question 40).
+
+    Concurrent readers wait for each other, so the limit is not overshot.
+    """
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtext('exports_offers'))")
+    row = await (await conn.execute(_OFFERS_TODAY_SQL, (timezone, timezone))).fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def count_offers(conn: AsyncConnection[Any], message_id: str, count: int) -> None:
+    """Add ``count`` offers to the mail's, for the day's limit."""
+    await conn.execute(_COUNT_OFFERS_SQL, (count, message_id))
 
 
 async def asked_mail(conn: AsyncConnection[Any], message_id: str) -> MailRow | None:

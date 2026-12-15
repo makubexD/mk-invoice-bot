@@ -166,6 +166,7 @@ def _live(
         Setting("exports.collected_visible_to", EXPORTS, "EM-525", ChoiceKind(_collected_choices)),
         *_design_settings(media, slots, data_dir),
         Setting("exports.forwarder_emails", EXPORTS, "EM-540", TextKind(FORWARDERS_MAX_CHARS), "EM-541"),
+        Setting("exports.unverified_offers_per_day", EXPORTS, "EM-612", NumberKind(), "EM-613"),
         *(
             Setting(f"exports.{SERIES_FIELDS[kind]}", EXPORTS, label, series, "EM-559")
             for kind, label in _SERIES_LABELS.items()

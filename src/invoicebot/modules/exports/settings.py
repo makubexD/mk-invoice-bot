@@ -89,6 +89,8 @@ class ExportsSettings(BaseModel):
     packing_link: Shade = "blue"
     #: The forwarder's addresses, comma separated: one text in /admin, a list or text in the host file.
     forwarder_emails: str = Field("", max_length=FORWARDERS_MAX_CHARS)
+    #: The offers all unverified forwarder mails may raise in a day (question 40).
+    unverified_offers_per_day: int = Field(20, ge=1, le=1000)
     company_anexos: tuple[catalog_api.CompanyAnexo, ...] = ()
     #: The switch is the host file's alone: no /admin item or stored row reaches it (R-E40, E-D602).
     issuing: IssuingConfig = IssuingConfig()
