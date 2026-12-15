@@ -5,9 +5,9 @@
 Open findings (2026-12-14, chat, mail, files, admin, web routes and CLI). A row
 leaves when it is fixed.
 
-| Severity | Finding | Why it is still open |
-| -------- | ------- | -------------------- |
-| Low | The `email_inbox` fetcher (`fetchers/email_inbox.py`) takes the XML and PDF of any mail that matches the search, with no sender check, and a message's only PDF even when its name does not match. Someone who knows an invoice's RUC, series, number and total can mail a matching XML with another PDF. | Needs DMARC or DKIM verdicts for Gmail and Graph as company mail reads them, and a decision on the only-PDF fallback, which real suppliers may rely on. |
+| Severity | Finding                                                                                                                                                                                                                                                                                                   | Why it is still open                                                                                                                                    |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Low      | The `email_inbox` fetcher (`fetchers/email_inbox.py`) takes the XML and PDF of any mail that matches the search, with no sender check, and a message's only PDF even when its name does not match. Someone who knows an invoice's RUC, series, number and total can mail a matching XML with another PDF. | Needs DMARC or DKIM verdicts for Gmail and Graph as company mail reads them, and a decision on the only-PDF fallback, which real suppliers may rely on. |
 
 ## Dependency updates not yet applied
 
@@ -25,3 +25,6 @@ PyPI advisory requires them; each needs its own change.
 
 Other minor updates with no advisory: cyclonedx-python-lib, filelock 4.6.1, grimp, idna, librt,
 platformdirs, pytest-xdist, stevedore. `pyee` 14 to 16 is major and follows the Playwright pin.
+
+Rechecked 2026-12-15: `pip-audit` on the exported lock finds nothing; `urllib3` 2.8.0 to 2.8.1 (patch) applied. The
+other open minors above are unchanged, and `requires-python` and the image's Python (3.12.16) are the same.
