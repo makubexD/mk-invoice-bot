@@ -175,14 +175,6 @@ every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and rese
 | Webhook watch | Its script sends no notice from its `EXIT` trap when it dies.                |
 | Laptop sweep  | A receipt that fails on every sweep is a log line only.                      |
 
-## Copy review (2026-12-14): spec and code disagree
-
-| Id                     | Gap                                                                                                                                          |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| VE-202, VE-203, VE-205 | The greeting always uses the customer's short name; the spec says the contact who wrote, else the short name.                                |
-| VE-083, VE-048         | The sentences are filled with button titles; VE-514 to VE-518, which the spec gives for them, are not used.                                  |
-| VE-513, CP-520         | A bounced mail always gives "el servidor … lo rechazó" (VE-512 and CP-519 go unused) as the reason, also for an address that does not exist. |
-
 ## specs/02-requirements (checked 2026-12-14)
 
 Covered: `R-1` to `R-12` against `src/`, `migrations/`, `deploy/` and `tests/`, by reading the code; no live or deploy

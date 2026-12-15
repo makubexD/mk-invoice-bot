@@ -35,11 +35,11 @@ async def _sent_request(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, FakeMa
     return chat, mail, request
 
 
-def _report(mail: FakeMail, *failed_to: str) -> None:
+def _report(mail: FakeMail, *failed_to: str, unknown: bool = False) -> None:
     """A delivery report about the first mail that left."""
     header = next(iter(mail.message_ids))
     thread = next(m.thread_id for m in mail.messages.values() if m.sent)
-    mail.add(thread, report=True, bounced_id=header, failed_to=failed_to)
+    mail.add(thread, report=True, bounced_id=header, failed_to=failed_to, address_unknown=unknown)
 
 
 async def _bounces(pool: Pool) -> list[OutboundMessage]:
@@ -47,6 +47,16 @@ async def _bounces(pool: Pool) -> list[OutboundMessage]:
         cur = await conn.execute("SELECT payload_json FROM outbox ORDER BY id")
         queued = [OutboundMessage.model_validate(row[0]) for row in await cur.fetchall()]
     return [message for message in queued if message.rule_id == "CP-085"]
+
+
+async def test_a_bounce_of_an_unknown_address_says_so(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q76: CP-085 {reason} is CP-519 for an address that does not exist."""
+    chat, mail, _ = await _sent_request(db_pool, tmp_path)
+
+    _report(mail, unknown=True)
+    await mail_tick(chat)
+
+    assert "ventas@example.com: la dirección no existe" in (await _bounces(db_pool))[0].text
 
 
 async def test_a_bounce_puts_the_request_back_and_tells_sender_and_creator(

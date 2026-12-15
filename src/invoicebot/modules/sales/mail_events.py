@@ -183,6 +183,7 @@ async def _undelivered(
     fix = (button("readdr", task.texts["VE-173"], quote.id),) if editable else ()
     buttons = (*fix, button("open", task.texts["VE-174"], quote.id), button("exit", task.texts["VE-175"]))
     text_id = "VE-179" if quote.state == "accepted" else "VE-086"
+    reason = task.texts["VE-512" if send.address_unknown else "VE-513"]
     for person in dict.fromkeys((send.sent_by, quote.created_by)):
         await task.notify(
             conn,
@@ -191,7 +192,7 @@ async def _undelivered(
             record=quote.number,
             buttons=buttons,
             to=to,
-            reason=task.texts["VE-513"],
+            reason=reason,
         )
 
 

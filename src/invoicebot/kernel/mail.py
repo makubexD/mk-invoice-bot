@@ -100,6 +100,8 @@ class ReadMail:
     bounced_id: str = ""
     #: The addresses the report with a ``bounced_id`` says delivery failed for, lower-cased.
     failed_to: tuple[str, ...] = ()
+    #: The report says every failed address does not exist.
+    address_unknown: bool = False
     #: The plain text, cut; lines end in "\n". A mail with no plain-text part has none.
     body: str = ""
     #: The HTML part as text, cut, a table row on one line; a mail with no HTML part has none.
