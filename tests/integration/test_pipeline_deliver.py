@@ -2021,7 +2021,7 @@ async def test_a_resend_needing_sign_in_alerts_and_runs_again_after_it(
 async def test_a_resend_with_an_invalid_template_raises_the_gap_and_keeps_the_state(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """BR-D02, R-11.2: a resend that cannot fill the template tells the admins through the gap."""
+    """BR-D29, R-11.2: a resend that cannot fill the template tells the sender and raises the gap."""
     profile_id = f"deliver-{uuid4().hex}"
     cfg = _config_with_bad_template(_config(tmp_path, profile_id))
     invoice_id = await _delivered_invoice(db_pool, tmp_path, profile_id)
@@ -2035,8 +2035,11 @@ async def test_a_resend_with_an_invalid_template_raises_the_gap_and_keeps_the_st
     async with db_pool.connection() as conn:
         invoice = await _invoice_state(conn, invoice_id)
         links = await _gap_links(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
     assert invoice[0] == "DONE"
     assert links == [f"template_invalid:{FLOW}:excel_template"]
+    assert "BR-D29" in str(outbox)
+    assert "la plantilla de Excel está mal configurada" in str(outbox)
 
 
 async def test_resend_eml_on_a_sent_batch_writes_the_draft_without_the_button(

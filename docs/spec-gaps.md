@@ -104,7 +104,6 @@ sections, and the 532 texts of section 5 (compared character for character with 
 | Id    | Gap                                                                                                                                                                                                                                                                                                          |
 | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | R-Q15 | The spec asks for SUNAT's USD selling rate for a day. `sunat/mk_adapter.py` `exchange_rate` always raises `SunatUnavailable` (marked `shortcut:`, the library reads none yet), so no price is suggested in production, a USD supplier price gives no cost, and CP-038 marks no "la menor" across currencies. |
-| R-Q37 | "Nueva versión" of a lapsed quotation "with today's prices": `modules/sales/versions.py` copies the old version's prices, costs, margins and rate; VE-050 asks to check them. Needs an owner call.                                                                                                           |
 
 Fixed in the same change: the request card offers "Confirmar pedido" (R-Q74), so a request whose rival never answered
 can be ordered; the quotation card offers "Enviar" and "Ver hilo" (R-Q48); "Otra cosa", a lapsed reply's "Nueva
@@ -163,9 +162,9 @@ profile, and the laptop agent's checks. Stale statements were corrected in the d
 Covered: worker, jobs, outbox, sweeps, self-check, daily tasks, supervisor, `/health`, config reload, webhook watch and
 every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and reset had only a log-call grep.
 
-| Where        | Gap                                                                          |
-| ------------ | ---------------------------------------------------------------------------- |
-| After commit | A lost after-commit job alerts nobody: no rule words it (owner question 19). |
+| Where        | Gap                                                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| After commit | A restart that cuts an after-commit job off alerts nobody: unfinished jobs are not recorded (a failed one sends K-033). |
 
 ## specs/02-requirements (checked 2026-12-14)
 
@@ -176,7 +175,6 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 
 | Where         | Gap                                                                                                                                                                                                                   |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-1.11, R-8.2 | An upload whose media is unusable (expired, ill-formed ref) is logged and skipped, with no reply. A refused one (BR-E07) is now answered. Owner: what should the sender read?                                         |
 | R-3.1         | A routing rule cannot match on the sender profile (`RoutingField` has no such field).                                                                                                                                 |
 | R-5.8         | A portal URL template such as `{ruc_emisor}` is refused by the config check (marked `shortcut:` there).                                                                                                               |
 | R-6.6         | The ERP's Sheets writes send RAW without the `'` escape the flow A sink adds. Nothing is evaluated on write; owner: does the escape cover them too?                                                                   |
@@ -209,7 +207,6 @@ post-MVP (D57).
 | BR-E07          | Audio, video and stickers reach intake as empty messages: no refusal.                                                                                                                               |
 | BR-E08          | The LLM fallback is not built: `llm_fallback` flags and `monthly_cap_usd` are accepted and do nothing.                                                                                              |
 | BR-R03, BR-R07  | The text shows the RUC without the razón social. Mock-up first.                                                                                                                                     |
-| BR-D02          | A resend that meets an invalid Excel template tells no sender: BR-D02 promises a retry a resend does not get (owner question 20).                                                                   |
 | BR-D03          | A folder or Excel failure before the mail exists ends in BR-S03 with no batch. Owner: does "prepared" cover filing?                                                                                 |
 | BR-D17          | The text promises "lo agrego cuando llegue"; nothing adds a PDF after `DONE` (R-5.9 is a MAY). Owner: build it or change the text.                                                                  |
 | BR-D22          | `/revisar` also accepts a `review` batch, to post a lost BR-D19 again; the row names only `prepared`.                                                                                               |

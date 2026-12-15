@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 type AfterJob = Callable[[TaskContext], Awaitable[None]]
 
+_JOB_FAILED = "K-033"
+
 
 class AfterCommit:
     """Starts a module's after-commit jobs in the background and lets a caller wait for them."""
@@ -57,8 +59,11 @@ class AfterCommit:
         while running := [task for task in self._running if not task.done()]:
             await asyncio.gather(*running)
 
-    async def _run(self, module: Module, context: TaskContext, jobs: tuple[AfterJob, ...]) -> None:
-        """Run each job; log the module and the error type only, since an error can echo row values."""
+    async def _run(self, module: Module, context: KernelTaskContext, jobs: tuple[AfterJob, ...]) -> None:
+        """Run each job; a failed one is logged and told to the admins (K-033).
+
+        The log carries the module and the error type only, since an error can echo row values.
+        """
         for job in jobs:
             try:
                 await job(context)
@@ -73,3 +78,18 @@ class AfterCommit:
                         "where": error_where(exc),
                     },
                 )
+                await self._tell_admins(module, context)
+
+    async def _tell_admins(self, module: Module, context: KernelTaskContext) -> None:
+        """Queue K-033 to the owner and the admins: the sender already got their reply."""
+        try:
+            async with context.transaction() as conn:
+                for admin in sorted({context.owner, *context.admins}):
+                    await context.notify(conn, admin, _JOB_FAILED, module=module.title)
+        # D5: the same boundary as the job's; a failed alert must not stop the next job.
+        except Exception as exc:
+            logger.error(
+                "ERP module %s after-commit alert failed",
+                module.name,
+                extra={"erp_module": module.name, "error_type": type(exc).__name__},
+            )

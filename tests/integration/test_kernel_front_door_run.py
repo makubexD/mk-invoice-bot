@@ -627,8 +627,13 @@ async def test_a_failing_job_does_not_stop_the_next_and_is_logged_once(
             assert await door(conn, _msg("/toy"))
             await door.settle()
         actions = await _actions(conn)
+        payloads = await _outbox(conn)
 
     assert "job-ran" in actions
+    alerts = [p for p in payloads if p["rule_id"] == "K-033"]
+    assert alerts
+    assert all("No terminé un trabajo pendiente de" in p["text"] for p in alerts)
+    assert "secret" not in str(payloads)
     [record] = [r for r in caplog.records if r.name == "invoicebot.kernel.after"]
     assert (record.erp_module, record.error_type) == ("toy", "RuntimeError")
     assert "test_kernel_front_door_run.py:" in record.where

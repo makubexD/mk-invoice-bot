@@ -14,24 +14,24 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 3     | Embarques       | "Resultado" button on the card                    | Once sailed                |
 | 4     | Recibos         | Answer to a plain "hola"                          | Once a day                 |
 | **B** |                 | **A fix or a spec correction waits for you**      |                            |
-| 5     | Captura         | Reply when a file cannot be downloaded            | New short text             |
+| 5     | Captura         | Reply when a file cannot be downloaded            | Decided: A, built          |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                 |
 | 7     | Captura         | Old-date warning with the official PDF            | Decided: A                 |
 | 8     | Captura         | Who approves a portal link                        | Decided: A                 |
 | 9     | Captura         | Promised in the spec, not in the bot              | a built; drop three        |
 | 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub      | See entry                  |
-| 11    | Ventas          | Prices in a new version of a lapsed quotation     | Old prices, you check      |
+| 11    | Ventas          | Prices in a new version of a lapsed quotation     | Decided: A, built          |
 | 12    | Ventas, Compras | Names and sentences in mails and notices          | Decided: yes               |
 | 13    | Embarques       | Who gets the reminders; DNI in the history        | Decided: all, remove       |
 | 14    | Gastos          | Say why a RUC was refused                         | Decided: yes               |
 | 15    | Catálogo        | Five small card and category fixes                | Decided: yes               |
 | 16    | Catálogo        | Allowed senders for the mail load                 | Leave unbuilt              |
-| 19    | All modules     | Alert when a job fails after the reply was sent   | Add the alert              |
+| 19    | All modules     | Alert when a job fails after the reply was sent   | Decided: A, built          |
 | 22    | Captura         | Razón social beside the buyer's RUC               | Build as drawn             |
 | **C** |                 | **Later or on hold**                              |                            |
 | 17    | Impuestos       | Tax trail, five points                            | As in the mock-ups         |
 | 18    | Repo            | Make it private and rename it (O1 to O4)          | Wait for Meta verification |
-| 20    | Captura         | Sender text when a resend meets a broken template | New short text             |
+| 20    | Captura         | Sender text when a resend meets a broken template | Decided: A, built          |
 | 21    | Captura         | A retaken photo that does not quote the old one   | Keep it open               |
 
 ## A. Blocking: a build waits for you
@@ -119,13 +119,7 @@ Bot:        Envíame la foto o el PDF de tu comprobante a nombre de la empresa.
 
 ### 5. Captura: a file the bot cannot download
 
-An expired or broken upload gets no reply. What should the sender read?
-
-- **A.** `No pude descargar tu archivo. Envíamelo otra vez.` (new)
-- **B.** Reuse the "No puedo procesar este archivo" message.
-- **C.** Nothing.
-- **Recommended:** A. It says what happened and what to do.
-- **Blocks:** the reply. **Source:** spec-gaps row R-1.11, R-8.2.
+**Decided 2026-12-14: A.** Built (BR-E11): `No pude descargar tu archivo. Envíamelo otra vez.`
 
 ### 6. Captura: SUNAT key, then "Te envío el PDF"
 
@@ -174,11 +168,11 @@ The spec says the owner. The bot lets any admin.
 
 ### 10. Captura and safety: three small calls
 
-| Question                                                                                                              | Options                                | Recommended and why                                   | Row    |
-| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------- | ------ |
-| a. ERP sheet rows skip the leading `'` that invoice rows get (both are written as plain text, so nothing is run)      | add it / leave and correct the spec    | Leave: the mark may show in the cells                 | R-6.6  |
-| b. Flow B (work meal) PDF and XML stay on the server after sending                                                    | keep / delete and fetch back on resend | Keep and correct the spec: resend needs them          | R-9.7  |
-| c. GitHub approval for outside pull requests is asked only the first time                                             | all outside runs / first time only     | All outside runs: the repo is public                  | R-9.17 |
+| Question                                                                                                         | Options                                | Recommended and why                          | Row    |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------- | ------ |
+| a. ERP sheet rows skip the leading `'` that invoice rows get (both are written as plain text, so nothing is run) | add it / leave and correct the spec    | Leave: the mark may show in the cells        | R-6.6  |
+| b. Flow B (work meal) PDF and XML stay on the server after sending                                               | keep / delete and fetch back on resend | Keep and correct the spec: resend needs them | R-9.7  |
+| c. GitHub approval for outside pull requests is asked only the first time                                        | all outside runs / first time only     | All outside runs: the repo is public         | R-9.17 |
 
 **10d**, spec against spec: a failed job does not tell the sender which step failed (R-8.2), and BR-S03 gives that
 detail only to the admin. **Recommended:** keep the bot as it is and correct R-8.2, because the sender cannot act on it.
@@ -187,16 +181,7 @@ detail only to the admin. **Recommended:** keep the bot as it is and correct R-8
 
 ### 11. Ventas: new version of a lapsed quotation
 
-On 2026-12-07 you said a new version takes today's prices. The bot copies the old prices and asks you to check them.
-
-- **A.** Keep the copy, correct the spec and reword VE-045, which promises "precios de hoy". **B.** Build today's suggested prices.
-- **Recommended:** A for now. There is no automatic SUNAT dollar rate yet (R-Q15), so suggestions would be incomplete.
-
-```text
-Bot:  Copié la v1 como borrador, válida 15 días desde que se envíe. Revisa los precios.
-```
-
-- **Blocks:** R-Q37. **Source:** spec-gaps row R-Q37.
+**Decided 2026-12-14: A**, the old prices are kept for you to check. R-Q37 and VE-045 are corrected.
 
 ### 12. Ventas and Compras: the spec and the bot say different things
 
@@ -274,17 +259,8 @@ Should the first catalog load read mail only from senders you list (E-D697)?
 
 ### 19. All modules: a job that fails after the reply
 
-After answering you, the bot saves files to Drive and Sheets. If that job fails, or a restart cuts it off, only the
-server log says so. No rule words an alert for it.
-
-- **A.** Alert the admins with a new text. **B.** Keep the log line only.
-
-```
-Bot:  ⚙️ No terminé un trabajo pendiente de {módulo}. Mira el registro del bot.
-```
-
-- **Recommended:** A. You would otherwise believe the file was saved.
-- **Source:** [spec-gaps.md](spec-gaps.md), Observability, "After commit".
+**Decided 2026-12-14: A.** Built (K-033). A job cut off by a restart still only shows in the log: the bot keeps
+no record of the jobs it has not finished.
 
 ### 22. Captura: the razón social beside the buyer's RUC
 
@@ -341,17 +317,7 @@ before the switch.
 
 ### 20. Captura: a resend that meets a broken Excel template
 
-You press a resend button and the Excel template of the flow is wrong. The bot raises the template gap, but tells
-you nothing: the existing text promises an automatic retry, and a resend is not retried.
-
-> Borrador: No pude reenviar {serie}-{numero}: la plantilla de Excel está mal configurada. Vuelve a intentar cuando
-> la corrijan.
-
-| Options                            | Recommended and why               |
-| ---------------------------------- | --------------------------------- |
-| A. New short text / B. Stay silent | A: a pressed button should answer |
-
-- **Source:** spec-gaps row BR-D02 (resend).
+**Decided 2026-12-14: A.** Built (BR-D29): the sender is told that the resend failed.
 
 ### 21. Captura: a better photo sent without quoting
 
