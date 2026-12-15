@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from decimal import Decimal
 
@@ -128,3 +129,18 @@ def test_compare_fact_never_noted_is_not_checked() -> None:
     wanted = replace(_WANTED, destination_port=None, pallets=None, weight_kg=None, tare_kg=None)
 
     assert not {"destination_port", "pallets", "weight", "tare"} & set(_marks(_DRAFT, wanted))
+
+
+def test_compare_weight_label_is_read_from_the_digit_before_each_weight() -> None:
+    """A TARE label ends at the digit before the next number: the cargo weight after it still counts."""
+    text = "TARE 3,900 KGS GROSS 24,500 KGS"
+    assert _marks(text, replace(_WANTED, tare_kg=None))["weight"] == "✓"
+    assert _marks("TARE 24,500 KGS", replace(_WANTED, tare_kg=None))["weight"] == "?"
+
+
+def test_compare_one_very_long_row_of_weights_is_read_at_once() -> None:
+    """A PDF text with no line breaks must not make each weight rescan the whole row."""
+    started = time.monotonic()
+    marks = _marks("1 KGS " * 20000 + "GROSS WEIGHT 24,500 KGS")
+    assert marks["weight"] == "✓"
+    assert time.monotonic() - started < 3
