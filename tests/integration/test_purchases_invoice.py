@@ -326,6 +326,31 @@ async def test_without_gastos_nothing_is_filed(db_pool: Pool, tmp_path: Path) ->
     assert "Ver gasto" not in _titles(replies)
 
 
+async def test_the_card_hides_pay_for_a_buyer_who_may_not_change_the_expense(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D301: the card of an expense this buyer may not change offers no "Pagar"; the owner's still does."""
+    world = _world(db_pool, tmp_path)
+    owner = world.chat()
+    request = await ordered(owner, db_pool)
+    await pay(owner, request, "10")
+    chat = world.chat(sender="daniel")
+    await chat.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET created_by = 'daniel'")
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by, granted_at)"
+            " VALUES ('daniel', 'gastos', 'o', now()) ON CONFLICT DO NOTHING"
+        )
+
+    refused = await chat.press(f"com_card_{request}")
+    allowed = await owner.press(f"com_card_{request}")
+
+    assert refused[-1].rule_id == "CP-093"
+    assert "Pagar" not in _titles(refused)
+    assert "Pagar" in _titles(allowed)
+
+
 @pytest.mark.parametrize("press", ["com_pay", "com_invhave"])
 async def test_an_expense_of_someone_else_is_said_before_any_question(
     db_pool: Pool, tmp_path: Path, press: str
