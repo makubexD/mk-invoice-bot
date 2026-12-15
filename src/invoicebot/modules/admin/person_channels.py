@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel import store
-from invoicebot.kernel.people import new_invite_code
+from invoicebot.kernel.people import new_invite_code, telegram_link_text
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.admin import history
 from invoicebot.modules.admin import texts_es as texts
@@ -48,7 +48,9 @@ async def link(ctx: ModuleContext, person: store.Person, bot_username: str) -> b
         return False
     code = new_invite_code()
     stored = store.LinkCode(person.profile_id, ctx.person, "telegram")
-    await store.create_link_code(ctx.conn, ctx.hash_code(code), stored, ctx.now, ctx.now + INVITE_TTL)
+    await store.create_link_code(
+        ctx.conn, ctx.hash_code(telegram_link_text(code)), stored, ctx.now, ctx.now + INVITE_TTL
+    )
     await history.record(ctx, "telegram_link_created", person.profile_id, {})
     await ctx.close_focus()
     url = f"https://t.me/{bot_username}?start=inv-{code}"

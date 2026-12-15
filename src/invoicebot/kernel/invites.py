@@ -23,7 +23,7 @@ from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.context import KernelServices, fit, queue_welcome
-from invoicebot.kernel.people import hash_code
+from invoicebot.kernel.people import hash_code, telegram_link_text
 from invoicebot.kernel.registry import AREA_TITLES, Registry
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
@@ -104,17 +104,18 @@ async def redeem(
     """
     sender_id = start.telegram_user_id
     code_hash = hash_code(services.code_key, start.code)
+    link_hash = hash_code(services.code_key, telegram_link_text(start.code))
     known = await store.person_by_telegram(conn, sender_id)
     if known is not None or services.address_taken(_TELEGRAM, str(sender_id)):
         # The code is left unused and no failure is counted: they may open it from the right Telegram.
-        live = await store.live_link_code(conn, code_hash, start.received_at, _TELEGRAM)
+        live = await store.live_link_code(conn, link_hash, start.received_at, _TELEGRAM)
         return Refused(registry.texts[_TAKEN_REFUSAL]) if live else None
     sender_key = sender_hash(services.code_key, str(sender_id))
     if not await _may_try(conn, sender_key):
         return None
     invite = await store.take_invite(conn, code_hash, start.received_at)
     if invite is None:
-        link = await store.take_link_code(conn, code_hash, start.received_at, _TELEGRAM)
+        link = await store.take_link_code(conn, link_hash, start.received_at, _TELEGRAM)
         if link is not None:
             return await _link_telegram(conn, start, link, services=services, registry=registry, roles=roles)
         await store.add_code_failure(conn, sender_key)

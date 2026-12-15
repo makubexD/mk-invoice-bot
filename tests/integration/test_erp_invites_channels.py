@@ -45,7 +45,13 @@ from invoicebot.channels.whatsapp.parse import parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, TelegramChannel
 from invoicebot.kernel import store
-from invoicebot.kernel.people import INVITE_ALPHABET, INVITE_CODE_LENGTH, INVITE_PATTERN, hash_code
+from invoicebot.kernel.people import (
+    INVITE_ALPHABET,
+    INVITE_CODE_LENGTH,
+    INVITE_PATTERN,
+    hash_code,
+    telegram_link_text,
+)
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ErpWiring, erp_wiring
 from invoicebot.modules import AVAILABLE
@@ -641,6 +647,7 @@ async def test_a_telegram_code_does_not_link_a_whatsapp(world: _World) -> None:
     now = datetime.now(UTC)
 
     async with world.pool.connection() as conn, conn.transaction():
-        digest = hash_code(CODE_KEY, code)
+        digest = hash_code(CODE_KEY, telegram_link_text(code))
+        assert await store.take_link_code(conn, hash_code(CODE_KEY, code), now, "telegram") is None
         assert await store.take_link_code(conn, digest, now) is None
         assert await store.take_link_code(conn, digest, now, "telegram") is not None

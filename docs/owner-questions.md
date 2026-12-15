@@ -42,6 +42,16 @@ Answer with the number and the letter, for example "1C, 2 yes".
 code is proposed as `+51` only for a 9-digit mobile, and confirmed before any access; "Vincular Telegram" is on the
 confirmation; "Desvincular Telegram" only while a WhatsApp stays.
 
+### 1b. People on both channels: who may add a Telegram
+
+Built as the spec says (E-D215, E-D684): any admin may link a Telegram to a database person, also one who holds
+areas that admin does not, and could open the link from a second account and act as them. Only the admin is told.
+
+| Question                                            | Options                        | Recommended and why                              |
+| --------------------------------------------------- | ------------------------------ | ------------------------------------------------ |
+| a. Who may link a Telegram                          | any admin / only the owner     | Only the owner, or an admin holding all their areas |
+| b. Tell the person on WhatsApp that it was linked   | yes, new text / no             | Yes: their messages move to that Telegram        |
+
 ### 2. Gastos: marking a missing document
 
 Today an expense only expects its invoice. Add a way to say a guía or another paper is still missing?
