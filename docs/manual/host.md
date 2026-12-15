@@ -222,7 +222,8 @@ plain words. Task failure lines hold only the error class and place (`where`). A
   - A periodic task's failure line carries `where` (file and line of the error) as a log field; the text of the error is
     never logged.
   - `after-commit job failed` (a module's follow-up, such as filing or a notice, lost after its message was saved).
-    Look for these when something is missing and no alert came.
+    It also tells the owner and the admins (K-033), at most once a day per module; the startup line
+    `had after-commit jobs cut off by a restart` does the same for jobs a restart cut off.
 - **A task that ends "degraded".** A periodic task that left work undone for a lasting reason (Drive refused or down,
   a mailbox that needs signing in, a mail that keeps failing, a claim or a summary that fails) ends its run with
   `TaskDegraded`, so the log says `periodic task <name> failed: TaskDegraded (n in a row)` and the third in a row sends
@@ -235,7 +236,7 @@ plain words. Task failure lines hold only the error class and place (`where`). A
   five checks is logged as `given up after`; the alert comes earlier, from the third held check.
   The count is of runs, not of time: a task that runs every few seconds alerts within a minute. A cause that no retry
   fixes (a deleted staged file, a refused folder or mail) alerts again every `realert_hours` until someone fixes it.
-- **The padrón** refresh logs its own download and import failures (`padron refresh failed`) as a warning; only a file over 9 days old alerts (BR-O10).
+- **The padrón** refresh logs its own download and import failures (`padron refresh failed`) as a warning and then fails the daily run, so BR-O06 tells the admins the same day; a file over 9 days old alerts as well (BR-O10).
 
 - **A backup that failed** logs `backup stage failed` (the stage, the error class and where) or, when `pg_dump`
   itself failed, `backup dump failed` with its exit code and a `cause` of `auth`, `unreachable`, `missing`, `version`,
