@@ -612,15 +612,15 @@ refused. It is off until you turn it on.
 The template is the owner's own Google Sheet, shared with the bot's Google account. It needs these named ranges
 (Data, Named ranges). The bot writes plain values into them; it never writes a cost, a margin or an exchange rate.
 
-| Named range    | Size        | Holds                                                     |
-| -------------- | ----------- | --------------------------------------------------------- |
-| `quote_number` | 1 cell      | the number, such as `COT-2027-007`                        |
-| `quote_date`   | 1 cell      | the day it was written, in the date format of /admin → Ajustes → Empresa → Formato de fecha (default `dd/mm/yyyy`)                      |
-| `customer`     | 1 cell      | the customer's name                                       |
-| `lines`        | 30 rows × 5 | quantity, unit, product, price, amount; unused rows empty |
-| `total`        | 1 cell      | the total                                                 |
-| `terms`        | 1 cell      | the payment terms                                         |
-| `valid_until`  | 1 cell      | the last day it is valid, in that same date format                    |
+| Named range    | Size        | Holds                                                                                                              |
+| -------------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| `quote_number` | 1 cell      | the number, such as `COT-2027-007`                                                                                 |
+| `quote_date`   | 1 cell      | the day it was written, in the date format of /admin → Ajustes → Empresa → Formato de fecha (default `dd/mm/yyyy`) |
+| `customer`     | 1 cell      | the customer's name                                                                                                |
+| `lines`        | 30 rows × 5 | quantity, unit, product, price, amount; unused rows empty                                                          |
+| `total`        | 1 cell      | the total                                                                                                          |
+| `terms`        | 1 cell      | the payment terms                                                                                                  |
+| `valid_until`  | 1 cell      | the last day it is valid, in that same date format                                                                 |
 
 `modules.sales.proforma_tab` names the one tab the PDF is made from. Do not put formulas inside these ranges: the bot
 overwrites them. A person may edit `lines`, `total` and `terms` by hand; the bot then takes what the file says.

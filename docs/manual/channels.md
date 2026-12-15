@@ -50,7 +50,6 @@ roadmap's "T2 owner setup" (`docs/plan-telegram.md`) has the reasons for each st
 patterned cloth or other papers around it make OCR harder. In Telegram a photo sent as a file (📎 → File) keeps its
 full size, while a normal photo is resized to about 1080 px, which can leave the QR too small to read.
 
-
 ## 23. WhatsApp: the webhook and a new Business Account (D237)
 
 The webhook watch (`deploy/README.md` § 5) keeps the Meta app's callback on the current tunnel, so there is nothing to

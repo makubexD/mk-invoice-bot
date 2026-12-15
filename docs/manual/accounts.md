@@ -20,7 +20,7 @@ The bot asks for this with BR-D01: a revoked or expired token parks the invoice 
 **Google** (loopback sign-in, which the container cannot receive; recipe from `specs/spikes/host.md`):
 
 1. Make a staging dir: `mkdir -m 700 /tmp/gauth`.
-2. On the host, point the CLI at the live config (its defaults are the container's paths) and the dev database (the
+2. On the host, point the CLI at the live config (its defaults are the container's paths, except the secrets and identity paths, which have none) and the dev database (the
    live one has no published port; it is used only for the resume query):
 
    ```sh
@@ -86,8 +86,10 @@ It does the same for every Microsoft account a flow uses.
   after you re-authorize, the next daily check that succeeds clears the mark (up to a day later) and arms the message
   again. There is no command to run the check sooner.
 - **An account with no token file** was never signed in: it is not checked and nothing is said.
-- **A check Google did not answer** (5xx, no network) or refused for another reason (a wrong client secret) says
-  nothing and stamps nothing; the log line `Google token check of <account> was inconclusive` names the account.
+- **A check the provider did not answer** (5xx, no network) or refused for another reason (a wrong client secret)
+  asks for no new sign-in and sends no "Conectar" button; the log line `Google token check of <account> was
+inconclusive` names the account. After the third daily check in a row with no answer, the admins get BR-O08 once;
+  an accepted check re-arms it.
 - **On the card:** `/admin` → Módulos → a module → Datos shows the module's Google account as "puesto · Google bien el
   dd-mm" (last good check) or "puesto · Google: reautorizar".
 

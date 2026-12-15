@@ -156,14 +156,14 @@ mail:
   for the person who pressed "Enviar" is not checked). Without the list, `send_enabled: true` sends to anyone, so never
   turn it on without the list.
 - `scripts/check_erp_config.py` refuses an entry that is not a plain address, naming the key and not the value.
-- The policy is read when the app starts: after changing either key, restart the app (a config reload does not change
-  it). Held mails leave their drafts in Gmail; send them by hand only if you mean to.
+- The policy is read when the app starts: after changing either key, restart the app (a config reload restarts it
+  too). Held mails leave their drafts in Gmail; send them by hand only if you mean to.
 - To stop test mail: set `send_enabled: false` again and restart. The list is removed only when real customers are
   meant to get mail, on the owner's word.
 
 Only the owner changes "Módulos" and "Datos" (modules on or off, which mailbox is read and which account sends, the
 folders and sheets); others with "Admin" can look. Still give "Admin" only to trusted people: in "Ajustes" they can
-change, over what "Datos" holds, the "Carpeta de facturas", the bank statements folder, the Gastos book and its first row, the
+change, over what "Datos" holds, the "Carpeta Facturas", the bank statements folder, the Gastos book and its first row, the
 accountants' copy and an account's name, book code or on/off.
 
 ## 1. Real SUNAT lookups (a setting, not a module)
@@ -517,7 +517,7 @@ can read it.
 ## Optional: WhatsApp notices outside the 24-hour window
 
 Leave `notices.whatsapp_template` (in `erp.yaml`) unset: each template message is paid. If ever wanted, it needs a template approved by
-Meta (**[server]**) and "Ajustes" → "WhatsApp" → "Pagar plantillas" (owner only).
+Meta (**[server]**) and "Ajustes" → "WhatsApp" → "Pago de WhatsApp" → "Pagar plantillas" (owner only).
 
 ## Optional and unused: the trial stack
 
@@ -588,8 +588,8 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
    The live `erp.yaml` keeps `send_enabled` off until you turn ERP mail on for real. The check
    (`scripts/check_erp_config.py`) refuses a `send_only_to` entry that is not a plain address, naming the key and not
    the value.
-   The policy is read when the app starts: after you change either key, `$C restart app` (a config reload does not
-   change it). Held mails leave their drafts in Gmail; send them by hand only if you mean to.
+   The policy is read when the app starts: after you change either key, `$C restart app` (a config reload restarts it
+   too). Held mails leave their drafts in Gmail; send them by hand only if you mean to.
 
 3. The example also needs `google_client_secret` and `github_app_private_key` to start. Add them to the master store,
    then publish it to the containers (Enter keeps the token). A made-up text such as `ensayo` is enough for GitHub:

@@ -227,7 +227,8 @@ Telegram and WhatsApp reach their webhooks through one of two tunnels, and the
 watch below swaps them when one fails:
 
 - `funnel`: Tailscale Funnel, a fixed `https://<machine>.<tailnet>.ts.net`
-  URL, exposing only `/health`, `/webhook/telegram` and `/webhook/whatsapp`.
+  URL, exposing only `/health`, `/webhook/telegram`, `/webhook/whatsapp` and `/google/callback` (the chat
+  Google sign-in's redirect).
 - `cloudflare`: a Cloudflare quick tunnel in the user unit
   `invoicebot-cftunnel`. Its `https://<words>.trycloudflare.com` URL changes on
   every start, and it forwards every path of the app's port.
