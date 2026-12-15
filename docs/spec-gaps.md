@@ -127,9 +127,9 @@ Re-checked 2026-12-15 (R-Q1 to R-Q79, three read-only passes per half). Fixed in
 for paying a supplier is the first active PEN account when `purchases.default_account` is unset or off (§3, R-Q64),
 and a single number typed after VE-020 is the T.C., not the margin (R-Q27). The spec text that lagged the code was edited the same day (R-Q3, R-Q18, R-Q31, R-Q50, R-Q57, R-Q58, R-Q68, R-Q78). Not fixed:
 
-- R-Q50 has no test tag.
-- Low, not fixed: "Es la factura" on a thread file that is neither .pdf nor .xml answers CP-178 instead of CP-199; "Registrar merma"
-  says nothing when the difference no longer holds; a button pressed after the quotation went back to draft is silent.
+- Checked 2026-12-15 and not bugs: "Es la factura" is offered only on a `.pdf` or `.xml` file of a reply
+  (`mail_events.py`), so a file of another kind never reaches CP-178; "Registrar merma" after the difference was
+  settled answers with the card (CP-093, tested); a stale button on a sale gone back to draft is #539.
 
 ## specs/erp/mvp0 (checked 2026-12-14)
 
