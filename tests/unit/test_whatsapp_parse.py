@@ -22,6 +22,7 @@ from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.whatsapp.client import WhatsAppClient
 from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
 from invoicebot.channels.whatsapp.parse import ParsedWebhook, for_number, parse_webhook
+from invoicebot.channels.whatsapp.payloads import BUTTON_ID_MAX_CHARS
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaLimits, MediaMaxBytes
 from invoicebot.kernel.files import ChannelMedia
@@ -175,6 +176,15 @@ def test_interactive_reply_sets_button_id(
     assert message.button_id == button_id
     assert message.attachments == []
     assert message.text == ""
+
+
+def test_interactive_reply_id_over_the_button_cap_sets_no_button(index: ProfileIndex) -> None:
+    """R-1.9: a reply id longer than a button id can be is not taken as a button press."""
+    interactive = {"button_reply": {"id": "x" * (BUTTON_ID_MAX_CHARS + 1), "title": "Sí"}}
+    parsed = _parse(_payload(_message(message_type="interactive", interactive=interactive)), index)
+
+    assert parsed.messages == []
+    assert len(parsed.unreadable) == 1
 
 
 def test_quoted_message_sets_reply_to_external_id(index: ProfileIndex) -> None:

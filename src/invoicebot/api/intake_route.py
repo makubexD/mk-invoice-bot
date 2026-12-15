@@ -72,7 +72,7 @@ def parse_json(body: bytes) -> dict[str, Any] | None:
     """Decode a webhook body, or return ``None`` when it is not a JSON object."""
     try:
         payload = json.loads(body)
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+    except (ValueError, RecursionError):  # not JSON, not UTF-8, or an integer over the digit limit
         return None
     return payload if isinstance(payload, dict) else None
 
