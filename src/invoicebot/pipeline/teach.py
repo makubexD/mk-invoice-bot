@@ -21,6 +21,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.config.models import Profile
+from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome
 from invoicebot.gaps.kinds import portal_gap_fingerprint
 from invoicebot.net.guard import Resolver
 from invoicebot.net.taught_url import check_taught_url, without_session
@@ -265,7 +266,8 @@ async def _apply_decision(
         await outbox.release_issue(conn, portal_gap_fingerprint(ruc_emisor))
         return RULE_REJECTED
     await _record_hint(conn, setup, ruc_emisor, link.url)
-    await _approve_learned_entry(conn, setup, link)
+    await _approve_learned_entry(conn, link)
+    await _post_probe_report(conn, setup, link)
     invoice_id = await newest_waiting_invoice(conn, ruc_emisor)
     if invoice_id is None:
         await outbox.release_issue(conn, portal_gap_fingerprint(ruc_emisor))
@@ -373,21 +375,42 @@ async def _add_issue_row(
     )
 
 
-async def _approve_learned_entry(conn: AsyncConnection[Any], setup: TeachSetup, link: TaughtLink) -> None:
-    """Approve the learned entry at the link's version and put its YAML on the issue (D219).
+async def _approve_learned_entry(conn: AsyncConnection[Any], link: TaughtLink) -> None:
+    """Approve the learned entry at the link's version (D219).
 
     A ``trial`` entry is approved too: the owner vouches for it. A row at another version, or
-    already approved or rejected, is left as it is and posts nothing. The YAML goes out as the
-    probe's own ``probe_report``, which the transport renders from the stored report.
+    already approved or rejected, is left as it is.
     """
-    moved = await learned_portals.set_state(
+    await learned_portals.set_state(
         conn, link.ruc_emisor, link.version, _DECIDABLE_STATES, learned_portals.APPROVED
     )
-    probe = await portal_probes.get(conn, link.ruc_emisor) if moved else None
-    if probe is None or probe.link_version != link.version or probe.report is None:
+
+
+async def _post_probe_report(conn: AsyncConnection[Any], setup: TeachSetup, link: TaughtLink) -> None:
+    """Queue the report a finished probe of this version held back until approval (§3, D193).
+
+    A probe still running queues its own. A ``technical`` end has nothing to report. Without
+    a gap yet, the report waits for the issue the gap opens later. The transport finds the
+    issue by fingerprint, waiting while it is still being created.
+    """
+    probe = await portal_probes.get(conn, link.ruc_emisor)
+    if (
+        probe is None
+        or probe.link_version != link.version
+        or probe.report is None
+        or probe.outcome == ProbeOutcome.TECHNICAL.value
+    ):
         return
-    payload = {"op": "probe_report", "url": without_session(link.url), "report": probe.report}
-    await _add_issue_row(conn, setup, portal_gap_fingerprint(link.ruc_emisor), payload)
+    issue_key = portal_gap_fingerprint(link.ruc_emisor)
+    if setup.github_repo is None or await get_gap(conn, issue_key) is None:
+        return
+    payload = {
+        "op": "probe_report",
+        "fingerprint": issue_key,
+        "url": without_session(link.url),
+        "report": probe.report,
+    }
+    await outbox.add(conn, "github", setup.github_repo, payload)
 
 
 def _owner_text(

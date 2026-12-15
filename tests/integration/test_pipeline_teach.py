@@ -1504,9 +1504,31 @@ async def test_press_approve_approves_a_worked_entry_and_puts_its_yaml_on_the_is
 
     assert state == learned_portals.APPROVED
     assert [row["op"] for row in rows] == ["comment", "probe_report"]
-    assert rows[1]["issue_url"] == ISSUE_URL
     assert rows[1]["url"] == GOOD_URL
     assert rows[1]["report"] == report
+
+
+@pytest.mark.parametrize(
+    ("outcome", "ops"),
+    [
+        (ProbeOutcome.NOT_FOUND, ["probe_report"]),
+        (ProbeOutcome.TECHNICAL, []),
+    ],
+)
+async def test_press_approve_posts_the_report_held_until_then(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], outcome: ProbeOutcome, ops: list[str]
+) -> None:
+    """D219: [Aprobar] posts a finished probe's report, even before the issue exists, unless technical."""
+    report = ProbeReport(outcome=outcome).model_dump(mode="json")
+    async with db_pool.connection() as conn:
+        assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
+        await _insert_gap(conn)
+        await portal_probes.start(conn, ISSUER_RUC, 1, None)
+        await portal_probes.finish(conn, ISSUER_RUC, 1, outcome.value, report)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup(github_repo=GITHUB_REPO))
+        rows = await _github_rows(conn)
+
+    assert [row["op"] for row in rows] == ops
 
 
 async def test_press_approve_leaves_a_row_at_an_older_version(

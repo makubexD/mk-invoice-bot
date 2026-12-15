@@ -247,12 +247,16 @@ async def _conclude(
         await _retry_later(conn, job, current)
         return False
     ruc = current.ruc_emisor
+    # Before any outbox row: [Aprobar] must either be seen here or find the finished probe (D219).
+    await taught_links.hold(conn, ruc)
     stored_report = report.model_copy(update={"files": ()}).model_dump(mode="json")
     if not await portal_probes.finish(conn, ruc, current.link_version, report.outcome.value, stored_report):
         return False
     issue_key = portal_gap_fingerprint(ruc)
     await outbox.release_issue(conn, issue_key)
-    posted = await _queue_report(conn, deps.cfg, issue_key, target.url, stored_report)
+    # The URL reaches GitHub only once the owner approved it; [Aprobar] posts a waiting report (§3).
+    approved = await taught_links.approved_url(conn, ruc, current.link_version) is not None
+    posted = approved and await _queue_report(conn, deps.cfg, issue_key, target.url, stored_report)
     if (
         report.outcome is ProbeOutcome.CAPTCHA
         and waiting_state is not None

@@ -31,7 +31,12 @@ from invoicebot.pipeline.steps import DELIVER_STEP, PORTAL_PROBE_STEP
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
-from invoicebot.rules.messages_es import MESSAGES, PROBE_LEARNED_APPROVED, PROBE_LEARNED_WORKED
+from invoicebot.rules.messages_es import (
+    MESSAGES,
+    PROBE_DRAFT_KEPT,
+    PROBE_LEARNED_APPROVED,
+    PROBE_LEARNED_WORKED,
+)
 from invoicebot.states import CANCELLED, DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
 from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.gaps import upsert_gap
@@ -392,6 +397,37 @@ async def test_the_answer_says_what_stopped_the_probe(
         assert await _github_ops(conn) == ["create_issue", "probe_report"]
 
 
+async def test_probe_on_a_proposed_link_posts_no_report_and_keeps_the_draft(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a proposed link's URL stays out of GitHub; the report waits in portal_probes."""
+    invoice_id = await _world(db_pool, approved=False)
+    await _handler(db_pool, FakeProber(ProbeOutcome.CAPTCHA, ()), tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        assert await _github_ops(conn) == ["create_issue"]
+        assert not await _issue_held(conn)
+        assert PROBE_DRAFT_KEPT in (await _texts(conn))[0]
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+    assert probe is not None
+    assert probe.report is not None
+
+
+async def test_approval_in_flight_when_the_probe_ends_still_posts_the_report(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: the probe's end waits for an uncommitted [Aprobar] instead of dropping its report."""
+    invoice_id = await _world(db_pool, approved=False)
+    handler = _handler(db_pool, FakeProber(), tmp_path)
+    async with db_pool.connection() as conn:
+        async with conn.transaction():
+            await taught_links.decide(conn, ISSUER_RUC, 1, True)
+            ending = asyncio.create_task(handler(_job(invoice_id)))
+            done, _ = await asyncio.wait({ending}, timeout=1)
+            assert not done
+        await ending
+        assert await _github_ops(conn) == ["create_issue", "probe_report"]
+
+
 async def test_without_an_issue_the_answer_keeps_the_draft(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
@@ -739,7 +775,7 @@ async def test_image_captcha_probe_saves_a_trial_entry_and_refetches(
         assert await _state(conn, invoice_id) == FETCHING_DOCS
         assert len(await _jobs(conn, invoice_id, FETCH_STEP)) == 1
         assert await _rules(conn) == []
-        assert await _github_ops(conn) == ["create_issue", "probe_report"]
+        assert await _github_ops(conn) == ["create_issue"]
         assert not await _issue_held(conn)
         probe = await portal_probes.get(conn, ISSUER_RUC)
     assert probe is not None
