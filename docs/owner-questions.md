@@ -27,7 +27,8 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 15    | Catálogo        | Five small card and category fixes                | Decided: yes               |
 | 16    | Catálogo        | Allowed senders for the mail load                 | Leave unbuilt              |
 | 19    | All modules     | Alert when a job fails after the reply was sent   | Add the alert              |
-| 22    | Captura         | An approved portal link that stops working        | Keep it                    |
+| 22    | Captura         | Razón social beside the buyer's RUC               | Build as drawn             |
+| 23    | Captura         | An approved portal link that stops working        | Keep it                    |
 | **C** |                 | **Later or on hold**                              |                            |
 | 17    | Impuestos       | Tax trail, five points                            | As in the mock-ups         |
 | 18    | Repo            | Make it private and rename it (O1 to O4)          | Wait for Meta verification |
@@ -174,11 +175,11 @@ The spec says the owner. The bot lets any admin.
 
 ### 10. Captura and safety: three small calls
 
-| Question                                                                                                              | Options                                | Recommended and why                                   | Row    |
-| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------- | ------ |
-| a. ERP sheet rows skip the leading `'` that invoice rows get (both are written as plain text, so nothing is run)      | add it / leave and correct the spec    | Leave: the mark may show in the cells                 | R-6.6  |
-| b. Flow B (work meal) PDF and XML stay on the server after sending                                                    | keep / delete and fetch back on resend | Keep and correct the spec: resend needs them          | R-9.7  |
-| c. GitHub approval for outside pull requests is asked only the first time; two security checks skip docs-only changes | all outside runs / first time only     | All outside runs: the repo is public. Accept the skip | R-9.17 |
+| Question                                                                                                         | Options                                | Recommended and why                          | Row    |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------- | ------ |
+| a. ERP sheet rows skip the leading `'` that invoice rows get (both are written as plain text, so nothing is run) | add it / leave and correct the spec    | Leave: the mark may show in the cells        | R-6.6  |
+| b. Flow B (work meal) PDF and XML stay on the server after sending                                               | keep / delete and fetch back on resend | Keep and correct the spec: resend needs them | R-9.7  |
+| c. GitHub approval for outside pull requests is asked only the first time                                        | all outside runs / first time only     | All outside runs: the repo is public         | R-9.17 |
 
 **10d**, spec against spec: a failed job does not tell the sender which step failed (R-8.2), and BR-S03 gives that
 detail only to the admin. **Recommended:** keep the bot as it is and correct R-8.2, because the sender cannot act on it.
@@ -286,7 +287,22 @@ Bot:  ⚙️ No terminé un trabajo pendiente de {módulo}. Mira el registro del
 - **Recommended:** A. You would otherwise believe the file was saved.
 - **Source:** [spec-gaps.md](spec-gaps.md), Observability, "After commit".
 
-### 22. Captura: an approved portal link that stops working
+### 22. Captura: the razón social beside the buyer's RUC
+
+The spec shows the buyer's company name after the RUC when the bot asks for a flow or refuses an invoice. The bot
+shows the RUC only. The name would come from the padrón the bot already keeps; with no name, the text stays as today.
+
+```
+Bot:  Este comprobante está a nombre del RUC 20000000002 (COMERCIAL EJEMPLO S.A.C.). ¿En qué flujo lo registro?
+```
+
+- **A.** Build as drawn. **B.** Show names for company RUCs only, not RUCs that start with 10 (a person's own name,
+  which would also be kept with the sent message and in the backups).
+- **Recommended:** A, with no name when the bot is unsure it read the RUC right. Then the name shown is the one
+  printed on the invoice the sender just sent.
+- **Source:** [mockups-buyer-name.md](mockups-buyer-name.md).
+
+### 23. Captura: an approved portal link that stops working
 
 A link you approved cannot be taught again. When its portal keeps failing, the invoices that waited for it stay
 waiting. A developer adding the portal to the bot's own list helps only new invoices.

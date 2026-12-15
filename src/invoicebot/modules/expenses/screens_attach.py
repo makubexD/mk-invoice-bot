@@ -34,6 +34,8 @@ _KINDS: Final = (
 )
 _EXTENSION_OF: Final = {mime: ext for ext, mime in drive.EXTENSIONS.items()}
 _DEFAULT_CURRENCY: Final = "PEN"
+#: What a file's reading, or the sender about that file, adds to the draft.
+_DOCUMENT_KEYS: Final = frozenset({"doc", "doc_kind", "total", "currency"})
 
 type State = dict[str, Any]
 
@@ -80,6 +82,8 @@ async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
     """Keep the file and ask its kind, or take it as the kind already chosen."""
     state = draft_of(ctx)
     if msg.attachments:
+        if "file" in state:  # a replacement: what was read or typed belongs to the file it replaces
+            state = _without_document(state)
         attachment = msg.attachments[0].model_dump(mode="json")
         state = {**state, "file": {"channel": msg.channel, "attachment": attachment}}
     if "kind" not in state:
@@ -102,6 +106,10 @@ async def _read(seams: Seams, state: State) -> MediaFile | None:
 
 def _without_file(state: State) -> State:
     return {key: value for key, value in state.items() if key != "file"}
+
+
+def _without_document(state: State) -> State:
+    return {key: value for key, value in state.items() if key not in _DOCUMENT_KEYS}
 
 
 async def _take(ctx: ModuleContext, seams: Seams, state: State) -> None:
@@ -236,7 +244,7 @@ async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
     async with seams.slots.hold():
         file = await _read(seams, state)
     if file is None:
-        await _ask_file(ctx, _without_file(state))
+        await _ask_file(ctx, _without_document(_without_file(state)))
         return
     currency = state.get("currency") or await typed_currency(ctx, expense.id)
     invoice = (state["doc_kind"], state["doc"], Decimal(state["total"]), currency)

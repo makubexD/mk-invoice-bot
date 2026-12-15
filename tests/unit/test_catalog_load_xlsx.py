@@ -154,3 +154,15 @@ def test_only_a_number_cell_is_marked() -> None:
 
     assert isinstance(number, NumberText)
     assert not isinstance(formula, NumberText)
+
+
+def test_a_part_that_cannot_be_inflated_is_a_template_error() -> None:
+    """R-C23: a corrupt workbook is refused, not an unhandled zlib error."""
+    data = bytearray(_book('<row r="1"><c r="A1"><v>1</v></c></row>'))
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        first = package.infolist()[0]
+    start = first.header_offset + 30 + len(first.filename)
+    data[start : start + 4] = b"\xff\xff\xff\xff"
+
+    with pytest.raises(TemplateError):
+        first_sheet(bytes(data))
