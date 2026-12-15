@@ -78,6 +78,9 @@ def test_match_an_amount_with_more_digits_than_the_column_holds_is_unread_not_cu
     [
         ("month", "PERIODO\nNOVIEMBRE 2026", "05/11 PAGO ALQUILER MES OCTUBRE 2026 500.00"),
         ("range", "Periodo\n01/11/2026 al 30/11/2026", "05/11 CUOTA DEL 01/09/2026 AL 30/09/2026 5.00"),
+        ("month", "PERIODO\nNOVIEMBRE 2026", "05NOV 05NOV PAGO ALQUILER MES OCTUBRE 2026 500.00"),
+        ("month", "PERIODO\nNOVIEMBRE 2026", "05 Nov PAGO ALQUILER MES OCTUBRE 2026 500.00"),
+        ("month", "PERIODO\nNOVIEMBRE 2026", "2026-11-05 PAGO ALQUILER MES OCTUBRE 2026 500.00"),
     ],
 )
 def test_match_a_movement_never_names_the_period(fmt: str, period: str, movement: str) -> None:

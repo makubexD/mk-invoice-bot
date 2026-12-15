@@ -31,7 +31,10 @@ _AMOUNT = re.compile(r"\d[\d,]{0,17}\.\d{2}")  # bounded: a long digit run must 
 _AMOUNT_LIMIT = Decimal(10**12)  # what bank_statements' numeric(14,2) columns hold
 _PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/|\bPEN\b")
 _USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
-_MOVEMENT = re.compile(r"\s*\d{2}[/-]\d{2}")
+#: A movement's first column: 05/11, 05-11, 2026-11-05 or 05NOV.
+_MONTH_ABBR = "ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SET|SEP|OCT|NOV|DIC"
+_MOVEMENT_DATE = rf"\d{{2}}[/-]\d{{2}}|\d{{4}}-\d{{2}}-\d{{2}}|\d{{2}} ?(?:{_MONTH_ABBR})\b"
+_MOVEMENT = re.compile(rf"\s*(?:{_MOVEMENT_DATE})", re.IGNORECASE)
 _FULL_MONTHS = {name: number for number, name in enumerate(MONTHS, start=1)} | {"septiembre": 9}
 
 _IN_LABELS = ("total abonos", "abonos", "total depositos", "depositos", "entradas", "creditos")
