@@ -98,6 +98,7 @@ def _remove_old_samples(root: Path) -> int:
     try:
         entries = list(root.iterdir())
     except OSError:
+        logger.warning("folders not removed", extra={"root": "samples", "dirs": 1})
         return 0
     for path in entries:
         try:
