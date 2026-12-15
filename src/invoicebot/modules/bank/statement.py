@@ -31,6 +31,7 @@ _AMOUNT = re.compile(r"\d[\d,]{0,17}\.\d{2}")  # bounded: a long digit run must 
 _AMOUNT_LIMIT = Decimal(10**12)  # what bank_statements' numeric(14,2) columns hold
 _PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/|\bPEN\b")
 _USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
+_MOVEMENT = re.compile(r"\s*\d{2}[/-]\d{2}")
 _FULL_MONTHS = {name: number for number, name in enumerate(MONTHS, start=1)} | {"septiembre": 9}
 
 _IN_LABELS = ("total abonos", "abonos", "total depositos", "depositos", "entradas", "creditos")
@@ -115,6 +116,11 @@ def _read_currency(lines: Sequence[str]) -> Currency | None:
     return None
 
 
+def _header(lines: Sequence[str]) -> list[str]:
+    """The top lines that can name the period: a line that starts with a date is a movement."""
+    return [line for line in lines[:_HEAD_LINES] if not _MOVEMENT.match(line)]
+
+
 def _range_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, None, str] | None:
     """``(year, month, text)`` for one calendar month, ``(None, None, text)`` for another range."""
     for line in lines:
@@ -173,7 +179,8 @@ def match(text: str, accounts: Sequence[BankAccount]) -> Result:
     if len(same_currency) > 1:
         return NotStatement()  # two accounts named in the header: filing under either could be wrong
     account = same_currency[0]
-    period = _range_period(lines) if account.format == "range" else _month_period(lines)
+    header = _header(lines)
+    period = _range_period(header) if account.format == "range" else _month_period(header)
     if period is None:
         return NotStatement()
     year, month, period_text = period

@@ -96,7 +96,9 @@ async def download_media(
         raise _neutral_error(err) from err
     except MediaChecksumMismatch as err:
         raise MediaUnusable("checksum_mismatch") from err
-    return DownloadedMedia(path=path, sha256=sha256, size=size, mime=info.mime)
+    # Meta labels some XML text/xml; every reader expects the one name Telegram already gives it.
+    mime = "application/xml" if kind == "xml" else info.mime
+    return DownloadedMedia(path=path, sha256=sha256, size=size, mime=mime)
 
 
 def _retryable(exc: WhatsAppError) -> bool:

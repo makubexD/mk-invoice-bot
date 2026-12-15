@@ -71,3 +71,22 @@ def test_match_an_amount_with_more_digits_than_the_column_holds_is_unread_not_cu
 
     assert isinstance(found, Matched)
     assert (found.total_in, found.total_out) == (None, Decimal("5.00"))
+
+
+@pytest.mark.parametrize(
+    ("fmt", "period", "movement"),
+    [
+        ("month", "PERIODO\nNOVIEMBRE 2026", "05/11 PAGO ALQUILER MES OCTUBRE 2026 500.00"),
+        ("range", "Periodo\n01/11/2026 al 30/11/2026", "05/11 CUOTA DEL 01/09/2026 AL 30/09/2026 5.00"),
+    ],
+)
+def test_match_a_movement_never_names_the_period(fmt: str, period: str, movement: str) -> None:
+    """R-G33: the header gives the period, so a split header is refused, not read from a movement."""
+    account = PEN.model_copy(update={"format": fmt})
+
+    assert match(f"{HEAD}{period}\n{movement}", [account]) == NotStatement()
+
+
+def test_match_a_period_below_the_header_lines_is_not_read() -> None:
+    """R-G33: text far down the page is not the header."""
+    assert match(HEAD + "x\n" * 15 + NOVEMBER, [PEN]) == NotStatement()

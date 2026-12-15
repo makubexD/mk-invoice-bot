@@ -266,3 +266,18 @@ async def test_presses_search_the_mailbox_one_at_a_time(db_pool: Pool, tmp_path:
     )
 
     assert most == 1
+
+
+async def test_a_total_typed_for_an_invoice_filed_meanwhile_is_answered(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G20: the card answers, and the next message is not swallowed by the old question."""
+    asked = await _asked(db_pool, tmp_path, "telegram")
+    asked.mail.deliver()
+    await asked.chat.press(asked.button(name="invt"))
+    await asked.chat.press(asked.button())
+
+    sent = list(await asked.chat.send("1200"))
+
+    assert sent
+    assert "F001-5" in sent[0].text

@@ -72,6 +72,8 @@ def test_unknown_key_is_rejected() -> None:
         {"currency": "EUR"},
         {"format": "week"},
         {"first_month": "2026-13"},
+        {"first_month": "0206-01"},
+        {"first_month": "2206-01"},
         {"bank_folder": "A/B"},
         {"currency_folder": ""},
         {"password_secret": "sol_clave"},
