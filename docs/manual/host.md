@@ -193,8 +193,9 @@ plain words. Task failure lines hold only the error class and place (`where`). A
   uptime monitor alerts. No chat alert is sent for this, since the outbox may be the task that is failing. An admin
   types `/salud` in the chat to read which tasks; if the outbox is the one looping, that reply never arrives, so a 503
   with no `/salud` answer means the outbox (check the journal). The record
-  is in memory (a restart of the app clears it) and an hour without an end clears it. Module tasks are logged as
-  `erp-<module>_<task key>` (the mail watcher as `erp-mail_watch`, the summary as `erp-periodic-N`).
+  is in memory (a restart of the app clears it) and an hour without an end clears it. In `background task` lines module tasks are named
+  `erp-<module>_<task key>` (the mail watcher `erp-mail_watch`, the summary `erp-periodic-N`); in `periodic task` lines the
+  name has no `erp-` prefix (`<module>_<task key>`, `mail_watch`).
 - **A daily job stopped without failing.** The self-check sends BR-O09 when a daily key's last run is over 26 hours
   old, or when it has not run once in 26 hours, both only after the app has been up 26 hours, once per self-alert window for each task. If the self-check
   itself keeps failing, `/health` says so (above).
@@ -245,5 +246,6 @@ plain words. Task failure lines hold only the error class and place (`where`). A
 The park and laptop sweeps are periodic tasks too (`periodic task park`, `periodic task laptop`), first run one
 interval after a start.
 
-The backup has its own alert (BR-O04), also sent when no backup has uploaded for over 30 hours after one once did
-(no `backup uploaded` in the log), the disk BR-O02 and a bad config BR-O05.
+The backup has its own alert (BR-O04), also sent when the last upload is over 30 hours old and a backup run
+started after it never finished (the app was killed mid-backup); a night the host was simply off alerts nobody, so a missing
+`backup uploaded` line alone is not proof. The disk is BR-O02 and a bad config BR-O05.
