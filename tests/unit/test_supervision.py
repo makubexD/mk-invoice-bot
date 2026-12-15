@@ -62,7 +62,7 @@ def test_only_critical_tasks_are_reported() -> None:
 
 @pytest.mark.parametrize("name", ["reevaluate", "menus", "worker"])
 def test_a_restarting_gap_check_menu_loop_or_worker_is_reported(name: str) -> None:
-    """R-9.14: the gap check, the Menú loop and the queue worker restart every 5 s unseen; /health names them."""
+    """R-9.14: the gap check, Menú loop and worker restart every 5 s unseen; /health names them."""
     seen = Supervision(_Clock())
     for _ in range(LOOP_AFTER):
         seen.ended(name)
