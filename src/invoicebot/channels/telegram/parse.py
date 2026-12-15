@@ -24,8 +24,11 @@ from invoicebot.channels.base import (
     InboundMessage,
     JoinAsk,
     Link,
+    SharedCard,
+    card_phone,
     clean_file_name,
     clean_name,
+    shared_card,
     split_lines,
 )
 from invoicebot.channels.media_limits import document_kind
@@ -92,6 +95,7 @@ class _Content:
     text: str = ""
     attachments: list[Attachment] = field(default_factory=list)
     refused_file: bool = False
+    shared_card: SharedCard | None = None
 
 
 def parse_update(
@@ -159,6 +163,10 @@ def _parse_message(
     text = "" if content is None else _command_text(replace_unsafe_chars(content.text))
     if content is None or len(text) > INBOUND_TEXT_MAX_CHARS:
         return _unreadable(sender_hash(sender_hash_key, str(sender_id)))
+    # A known sender can open a link code meant for someone else (AD-755); the code is never stored.
+    invite = _invite_start(message, index, f"{chat_id}:{message_id}", sender_id, received_at)
+    if invite is not None:
+        text = "/start"
     return ParsedUpdate(
         messages=[
             InboundMessage(
@@ -170,6 +178,7 @@ def _parse_message(
                 text_lines=split_lines(content.text),
                 attachments=content.attachments,
                 refused_file=content.refused_file,
+                shared_card=content.shared_card,
                 reply_to_external_id=_reply_to(message, chat_id),
                 received_at=received_at,
             )
@@ -177,6 +186,7 @@ def _parse_message(
         unknown_senders=[],
         callback_query_ids=[],
         settled=[],
+        invite_starts=[] if invite is None else [invite],
     )
 
 
@@ -268,6 +278,10 @@ def _is_link(title: str, url: str) -> bool:
 def _content(message: dict[str, Any]) -> _Content | None:
     """Return the text and attachment a message carries, or ``None`` when its media is malformed."""
     text = _text(message)
+    contact = message.get("contact")
+    if isinstance(contact, dict):
+        # The number only: the name, the vcard and ``user_id`` never leave this function (R-K38).
+        return _Content(shared_card=shared_card([card_phone(contact.get("phone_number"))]))
     photo = message.get("photo")
     if photo is not None:
         attachment = _photo_attachment(photo)

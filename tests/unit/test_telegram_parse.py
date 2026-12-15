@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, InboundMessage
+from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, InboundMessage, SharedCard
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.telegram.client import GETFILE_MAX_BYTES, TelegramClient
@@ -448,11 +448,11 @@ def test_unknown_sender_other_text_is_an_unknown_sender(invite_index: ProfileInd
 
 
 def test_known_sender_invite_start_is_a_normal_message(invite_index: ProfileIndex) -> None:
-    """E-D011: a known sender's ``/start inv-<code>`` is an ordinary message."""
+    """E-D011, E-D700: a known sender's ``/start inv-<code>`` is a message without the code, and a start."""
     parsed = _parse(_update(_message(text=INVITE_TEXT)), invite_index)
 
-    assert _only(parsed).text == INVITE_TEXT
-    assert parsed.invite_starts == []
+    assert _only(parsed).text == "/start"
+    assert [start.code for start in parsed.invite_starts] == [INVITE_TEXT.removeprefix("/start inv-")]
 
 
 def test_unknown_sender_press_is_reported_as_stale_and_asks_nothing(index: ProfileIndex) -> None:
@@ -487,3 +487,18 @@ async def test_a_documents_own_name_reaches_the_media_file(index: ProfileIndex, 
         file = await media.read("telegram", msg.attachments[0])
 
     assert (file.name, file.data) == ("F001-123.pdf", body)
+
+
+@pytest.mark.parametrize(
+    ("written", "phone"),
+    [("+51 987 654 321", "+51987654321"), ("987654321", "987654321")],
+)
+def test_a_telegram_contact_gives_only_its_number(written: str, phone: str, index: ProfileIndex) -> None:
+    """R-K38, E-D682: the card's name, vcard and ``user_id`` are dropped at the adapter."""
+    contact = {"phone_number": written, "first_name": "Persona", "user_id": 42, "vcard": "BEGIN:VCARD"}
+
+    (message,) = _parse(_update(_message(contact=contact)), index).messages
+
+    assert message.shared_card == SharedCard((phone,))
+    assert message.text == ""
+    assert "Persona" not in repr(message)

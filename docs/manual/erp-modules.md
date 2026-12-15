@@ -67,8 +67,10 @@ The ERP modules sit in front of capture; capture works the same with every modul
    tap **Listo**, then pick the channel:
    - **Telegram:** the bot answers with a link. Send it to the person yourself; it works once, for 24 hours. When
      they open it the bot greets them, tells you, and publishes their Menú.
-   - **WhatsApp:** type their number with the country code (`51987654321`; a `+` and spaces are fine). The person
-     exists at once, but the bot does not write to them first: outside WhatsApp's 24-hour window it holds what it
+   - **WhatsApp:** share their contact card, or type their number with the country code (`51987654321`; a `+` and
+     spaces are fine). A 9-digit mobile without the code is shown back as `+51…` and added only when you confirm
+     it. From the confirmation, or their card under **Permisos**, **Vincular Telegram** adds that channel too. The
+     person exists at once, but the bot does not write to them first: outside WhatsApp's 24-hour window it holds what it
      has to say (E-D220). Tell them to send the bot any message; from then on it answers them.
      Or tap **No tengo el número**: with `whatsapp_bot_number: '51999999999'` (the bot's own number) in
      `erp.yaml` you get a `wa.me` link to forward, and they only press send; without it you get a code they type.

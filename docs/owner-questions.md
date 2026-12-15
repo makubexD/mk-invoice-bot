@@ -14,6 +14,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 2     | Gastos          | "A document is missing" screens                   | Decided: built               |
 | 3     | Embarques       | "Resultado" button on the card                    | Once sailed                  |
 | 4     | Recibos         | Answer to a plain "hola"                          | Decided: once a day, built   |
+| 24    | Embarques       | Font, sizes and positions of the packing list     | Approve the mock-ups         |
 | **B** |                 | **A fix or a spec correction waits for you**      |                              |
 | 5     | Captura         | Reply when a file cannot be downloaded            | New short text               |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                   |
@@ -40,24 +41,20 @@ Answer with the number and the letter, for example "1C, 2 yes".
 
 ### 1. People on both channels
 
-Approve [the mock-ups](mockups-people-channels.md) and answer four points?
+**Decided 2026-12-14 and built** (E-D700): a card with several numbers shows a choice; a number without a country
+code is proposed as `+51` only for a 9-digit mobile, and confirmed before any access; "Vincular Telegram" is on the
+confirmation; "Desvincular Telegram" only while a WhatsApp stays.
 
-| Point                                | Options                                  | Recommended and why                              |
-| ------------------------------------ | ---------------------------------------- | ------------------------------------------------ |
-| a. Contact card with 2 or 3 numbers  | show a choice / ask to type              | Show the choice: no typing mistakes              |
-| b. Contact card with no country code | refuse / read it as Peruvian             | Refuse: a guess could let in a stranger          |
-| c. "Vincular Telegram" after adding  | on the confirmation / only in "Permisos" | On the confirmation: one tap                     |
-| d. "Desvincular Telegram"            | only if WhatsApp stays / always          | Only if it stays: nobody is left with no channel |
+### 1b. People on both channels: who may add a Telegram
 
-```text
-Bot:  ¿Cuál es el WhatsApp de PERSONA DE EJEMPLO? Comparte su contacto o escribe el número con código de país.
-Tú:   [contacto]
-Bot:  Listo: PERSONA DE EJEMPLO ya puede escribir al bot desde 51XXXXXXXXX.
-      [Vincular Telegram]
-```
+Built as the spec says (E-D215, E-D684): any admin may link a Telegram to a database person, also one who holds
+areas that admin does not, and could open the link from a second account and act as them. Only the admin is told.
 
-- **Blocks:** R-K36 to R-K40 (nothing built). The drafted texts are AD-750 to AD-763.
-- **Source:** [mockups-people-channels.md](mockups-people-channels.md) section 7; [spec-gaps.md](spec-gaps.md) rows R-K36 to R-K40.
+| Question                                          | Options                    | Recommended and why                                 |
+| ------------------------------------------------- | -------------------------- | --------------------------------------------------- |
+| a. Who may link a Telegram                        | any admin / only the owner | Only the owner, or an admin holding all their areas |
+| b. Tell the person on WhatsApp that it was linked | yes, new text / no         | Yes: their messages move to that Telegram           |
+| c. A Telegram card number with a code but no `+`  | ask to type it / take it   | Check one live card first; today it asks (AD-757)   |
 
 ### 2. Gastos: marking a missing document
 
@@ -107,6 +104,20 @@ Embarques · RK-2026-012
 gives and does not newly name `/reembolsos`.
 
 - **Source:** [mockups-receipt-plain-text.md](mockups-receipt-plain-text.md).
+
+### 24. Embarques: font and sizes of the packing list
+
+Approve [the mock-ups](mockups-export-layout.md): a "Diseño del packing" group in Ajustes with a few fixed choices
+and a sample PDF? The logo, header art and signature settings move there from Embarques (R-E39 changes). Nothing is
+built until you answer.
+
+| Point                          | Options                              | Recommended and why                                  |
+| ------------------------------ | ------------------------------------ | ---------------------------------------------------- |
+| a. Choices of font             | the four drawn / others              | The four drawn: already on the server                |
+| b. A logo bigger than today's  | no / yes, the line and page move too | No: check the real logo in the sample first          |
+| c. Signature size and position | as drawn (it can cover text) / less  | As drawn: the sample PDF shows it before a real list |
+
+- **Source:** your request of 2026-12-14; spec R-E38, R-E39.
 
 ## B. A fix or a spec correction waits for you
 
