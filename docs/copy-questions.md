@@ -217,3 +217,8 @@ library), BR-S06_decided, GA-047, RC-031. Left for the owner:
     - Guide to port: "una guía no va para una carga «Va al puerto». No salió nada a SUNAT."
     - Proposed: add four texts (one per line above), keep EM-550 only for a real refusal of the data by the issuer.
       Nothing is built until you choose the wording.
+37. **A refused typed amount or date (Gastos, `screens_proof._typed`).** A typed `15,50`, `S/ 15,5`, a future date or
+    `29/02/2026` brings back GA-004 "No pude leer {field} en la constancia", which blames the proof. Mock-up in
+    `docs/mockups-typed-hint.md`: a new text after a refused value, "No entendí «{texto}». Escríbelo como 15.50" for the
+    amount and "No entendí «{texto}». Escríbela como dd/mm/aaaa, una fecha que exista y que no sea futura." for the date.
+    - Proposed: both texts as above; the focus stays on the same field. Nothing is built until you choose the wording.
