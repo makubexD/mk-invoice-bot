@@ -154,8 +154,17 @@ _READERS: Mapping[str, Callable[[str], Value]] = {
 }
 
 
+#: The facts made of digits and codes: full-width forms are read as plain ones.
+_CODES = frozenset(
+    {"dam", "container", "tare_kg", "carrier_ruc", "terminal_ruc", "driver_dni", "driver_licence"}
+    | {"plate_tractor", "plate_trailer"}
+)
+
+
 def read(name: str, value: str) -> Value:
     """``value`` as the fact ``name`` is kept, or None when it fails that fact's check or is only dashes."""
+    if name in _CODES:
+        value = unicodedata.normalize("NFKC", value)
     if not value.strip(_BLANK_MARKS):
         return None
     return _READERS.get(name, _plain)(value)
@@ -169,7 +178,7 @@ def parse(text: str) -> dict[str, Value]:
     """
     found: dict[str, Value] = {}
     for line in text.splitlines()[:_LINES_MAX]:
-        before, colon, after = line.partition(":")
+        before, colon, after = line.replace("\uff1a", ":").partition(":")  # a full-width colon
         value = " ".join(after.strip(" \t*_").split())
         if not colon or not value:
             continue

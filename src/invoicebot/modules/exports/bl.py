@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -26,6 +27,7 @@ _TARE = re.compile(rf"\b(?:TARE|TARA)\b[^0-9\n]{{0,20}}({_NUMBER})")
 _NOT_CARGO = re.compile(r"\b(?:TARE|TARA|NET|NETO|VGM)\b")
 #: Weights closer than this are the same: a draft may round the kilos.
 _ROUNDING_KG = Decimal(1)
+_DIGITS = frozenset("0123456789")
 #: How many rows above or below its description a line's cases may be written.
 _NEAR_ROWS = 2
 
@@ -134,8 +136,10 @@ def _line(field: str, cases: Decimal, at: set[int], rows: Sequence[str]) -> chec
 def _cargo_weights(rows: Sequence[str]) -> list[Decimal]:
     found = []
     for row in rows:
+        digits = [at for at, char in enumerate(row) if char in _DIGITS]  # a row is cut once, not per weight
         for match in _KILOS.finditer(row):
-            label = re.split(r"[0-9]", row[: match.start()])[-1]
+            before = bisect_left(digits, match.start())
+            label = row[(digits[before - 1] + 1 if before else 0) : match.start()]
             if not _NOT_CARGO.search(label):
                 found.append(_number(match[1]))
         found += _counts(_GROSS, row)

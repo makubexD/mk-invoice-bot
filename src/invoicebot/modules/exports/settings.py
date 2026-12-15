@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import time
 from typing import Annotated, Any, Literal
 
@@ -42,7 +43,7 @@ FORWARDERS_MAX_CHARS = 300
 IssuingKind = Literal["guide", "invoice", "credit_note"]
 #: The series of each kind: ``F`` and 3 characters, or ``T`` and 3 digits for a guide (R-E40).
 SERIES_FORMATS: dict[IssuingKind, str] = {
-    "guide": r"^T\d{3}$",
+    "guide": r"^T[0-9]{3}$",
     "invoice": r"^F[A-Z0-9]{3}$",
     "credit_note": r"^F[A-Z0-9]{3}$",
 }
@@ -106,7 +107,7 @@ class ExportsSettings(BaseModel):
     )
     @classmethod
     def _series_upper(cls, value: object) -> object:
-        return value.strip().upper() if isinstance(value, str) else value
+        return unicodedata.normalize("NFKC", value).strip().upper() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def _series_fit(self) -> ExportsSettings:

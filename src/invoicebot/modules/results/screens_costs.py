@@ -21,6 +21,26 @@ _PAGE = 6
 _DIGITS_MAX = 18
 
 
+#: What the lists of RS-004 may use of the 1024 characters a message with buttons holds (R-3.2), after the
+#: heading and the two titles; more lines would be cut mid-line by the channel, unseen and uncounted.
+_LISTS_ROOM = 900
+_GOODS_ROOM = 400
+
+
+def _fitted(lines: Sequence[str], room: int) -> str:
+    """The lines that fit ``room`` characters, then "… +N" for the N left out."""
+    if sum(len(line) + 1 for line in lines) <= room:
+        return "\n".join(lines)
+    kept: list[str] = []
+    used = len("… +99") + 1
+    for line in lines:
+        if kept and used + len(line) + 1 > room:
+            break
+        kept.append(line)
+        used += len(line) + 1
+    return "\n".join([*kept, f"… +{len(lines) - len(kept)}"])
+
+
 def _fits_id(text: str) -> bool:
     return text.isdecimal() and len(text) <= _DIGITS_MAX
 
@@ -80,8 +100,9 @@ async def _costs(ctx: ModuleContext, sold: sales_api.figures.Sold) -> None:
     [container] = await gather.containers(ctx.conn, [sold])
     found = amounts.container_result(container)
     nothing = ctx.texts[texts_es.NOTHING]
-    goods = "\n".join(_goods(ctx, one) for one in container.goods) or nothing
-    gastos = "\n".join(_line(ctx, one, found) for one in container.gastos) or nothing
+    goods = _fitted([_goods(ctx, one) for one in container.goods], _GOODS_ROOM) or nothing
+    lines = [_line(ctx, one, found) for one in container.gastos]
+    gastos = _fitted(lines, _LISTS_ROOM - len(goods)) or nothing
     buttons = (
         screens.button("add", ctx.texts["RS-103"], sold.quote_id),
         screens.button("drop", ctx.texts["RS-104"], sold.quote_id),
