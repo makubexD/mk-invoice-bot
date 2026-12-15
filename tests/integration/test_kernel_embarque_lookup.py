@@ -73,3 +73,15 @@ async def test_a_document_filed_twice_counts_once(conn: Conn) -> None:
     found = await embarque_lookup.shipped(conn, [1])
 
     assert found[1].invoiced == Decimal(90)
+
+
+@pytest.mark.parametrize(("typed", "invoiced"), [(True, None), (False, "15000.00")])
+async def test_a_typed_total_counts_once_confirmed(conn: Conn, typed: bool, invoiced: str | None) -> None:
+    """R-W9, E-D472: a total or number typed by someone else does not count until the admin confirms it."""
+    operation = await embarque(conn, 1, "RK-2026-001", None)
+    await export_file(conn, operation, "invoice", "15400")
+    await export_file(conn, operation, "credit_note", "400", "E001-2", typed=typed)
+
+    found = await embarque_lookup.shipped(conn, [1])
+
+    assert found[1].invoiced == (None if invoiced is None else Decimal(invoiced))

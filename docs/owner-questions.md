@@ -42,7 +42,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 32    | Catálogo        | Two names that differ only by an accent            | Decided: A                   |
 | 33    | Ventas          | Money in favour when the mail bounces              | Keep it                      |
 | 34    | Ventas          | Only some addresses bounce                         | Keep it                      |
-| 35    | Embarques       | Typed invoice total waiting for the admin          | Resultados shows proforma    |
+| 35    | Embarques       | Typed invoice total waiting for the admin          | Decided: A, built            |
 | 36    | Ventas          | "Corregir correo" keeps the old address            | Remove the bounced one       |
 | 37    | Captura         | What BR-F07 says after a captcha timeout           | Say so, offer the link       |
 | 39    | Embarques       | A forged customer mail adds a payment file         | Warn, and ask first          |
@@ -458,8 +458,8 @@ Bot:  ⚠️ COT-0001: no se pudo entregar a compras@ejemplo.com. Las otras dire
 
 ### 35. Embarques: a typed invoice total waiting for the admin
 
-A number or total typed by someone else does not close the step until the admin confirms it (built). Resultados
-already counts the typed total meanwhile.
+**Decided 2026-12-15: A, built.** A number or total typed by someone else does not close the step until the admin
+confirms it. Resultados shows the proforma, marked "(proforma)", and does not count the typed total until then.
 
 ```
 Bot:  Con lo escrito a mano, facturas menos notas dan USD 10,000.00, como la proforma.
