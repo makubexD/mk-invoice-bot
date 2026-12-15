@@ -14,7 +14,7 @@ Mark = Literal["✓", "✗", "?"]
 #: A document's number as a person may type it.
 DOC_NUMBER = re.compile(r"[A-Z0-9][A-Z0-9 -]{2,19}")
 
-_SERIE_NUMBER = re.compile(r"([A-Z0-9]{4}) ?-? ?([0-9]{1,8})")
+_SERIE_NUMBER = re.compile(r"([A-Z0-9]{4})(?: ?- ?| )([0-9]{1,8})")
 
 
 def doc_number(text: str) -> str | None:

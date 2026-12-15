@@ -79,7 +79,8 @@ def has_oversized_prefix(name: str) -> bool:
 def _clean(text: str, limit: int) -> str:
     """Make line breaks spaces, drop control and invisible characters, collapse spaces, cut to ``limit``."""
     visible = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")  # zero-width and bidi marks
-    spaced = " ".join(_CONTROL.sub("", " ".join(visible.split())).split())
+    words = " ".join(visible.split())  # line breaks and tabs are spaces
+    spaced = " ".join(_CONTROL.sub("", words).split())  # the rest of the control characters go
     return spaced[:limit].rstrip()
 
 
