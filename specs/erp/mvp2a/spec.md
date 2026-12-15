@@ -246,6 +246,12 @@ Out of scope:
 | CA-576 | ¿Qué correo quito?                                                                                                                                                                                                                                                                                                           |
 | CA-577 | Quité {email}.                                                                                                                                                                                                                                                                                                               |
 
+A load cut short after its first file (R-C23) says so in place of CA-030, with the same buttons:
+
+| ID     | Text                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| CA-578 | La carga de tu Drive se cortó antes de terminar ({period}). Vuelve a correrla para leer el resto. Esto es lo que quedó guardado:\n· Proveedores: {suppliers} (verificados en SUNAT: {verified})\n· Descripciones: {descriptions} → productos: {products}\n· Precios con su origen: {prices}\n· Dudas (¿son el mismo producto?): {doubts}\n· Archivos que no pude leer: {skipped}\n· PDF o imágenes (no los leo): {scans} |
+
 Field prompts, button labels and card layouts are the mock-up page's, part A; the plan's inline copy steps take them
 from there. CA-141's `{lines}` are the setting's anexos, one `{code} · {address}` per line (R-C9).
 
