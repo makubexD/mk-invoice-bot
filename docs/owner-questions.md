@@ -752,3 +752,15 @@ with "Más" for the older ones. The spec said "recent" but gave no age or count,
 | A. All of them, paged / B. Only those of the last N days or months | A now: an old gasto is still reachable and the list stays short |
 
 - **Source:** [spec](../specs/erp/results/spec.md) R-W7, [mock-up](mockups-e8-results.md).
+
+### 51. Resultados: a credit note with no readable number
+
+An export invoice's credit note whose number the bot cannot read is counted once per file. If the same note is filed
+twice, the sale is too low until its number is typed (EM-065 asks); two different notes count right. The spec says
+nothing about this case. See the [mock-up](mockups-e8-results.md), section 7b.
+
+| Options                                                                             | Recommended and why                                                      |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| A. Count each file, name the missing numbers / B. Proforma until every note has one | B: never shows a wrong sale; the cost is a provisional result for longer |
+
+- **Source:** [spec](../specs/erp/results/spec.md) R-W9, `docs/spec-gaps.md`.
