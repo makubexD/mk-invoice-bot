@@ -86,6 +86,22 @@ def test_buyer_desc_names_an_unread_factura_buyer(
     assert buyer_desc(tipo, tipo_doc, num_doc) == expected
 
 
+@pytest.mark.parametrize(
+    ("tipo_doc", "name", "expected"),
+    [
+        ("6", "COMERCIAL EJEMPLO S.A.C.", "del RUC 20000000002 (COMERCIAL EJEMPLO S.A.C.)"),
+        ("6", None, "del RUC 20000000002"),
+        ("6", "  ", "del RUC 20000000002"),
+        ("1", "COMERCIAL EJEMPLO S.A.C.", "del DNI 20000000002"),
+        ("4", "COMERCIAL EJEMPLO S.A.C.", "del documento 20000000002"),
+    ],
+    ids=["ruc with name", "ruc no name", "ruc blank name", "dni never", "other never"],
+)
+def test_buyer_desc_adds_the_name_after_a_ruc_only(tipo_doc: str, name: str | None, expected: str) -> None:
+    """BR-R03, BR-R07: the razón social follows a RUC; never empty parentheses, never a DNI's."""
+    assert buyer_desc("01", tipo_doc, "20000000002", name) == expected
+
+
 def test_fields_values_desc_one_pair() -> None:
     """D215: one pair reads as its name and value; a missing value shows ``?``."""
     assert fields_values_desc([("total", "45.50")]) == "total 45.50"

@@ -2,7 +2,7 @@
 
 Spec 06 §1 writes `{buyer_desc}` for a RUC as `del RUC 20… (Razón social)`. The bot shows the RUC only
 (`buyer_desc` in `rules/messages_es.py`). This page shows both texts before anyone builds it. All names and
-numbers are invented. No code changes with this page.
+numbers are invented. Built 2026-12-15 (question 22, A).
 
 ## BR-R03: which flow?
 

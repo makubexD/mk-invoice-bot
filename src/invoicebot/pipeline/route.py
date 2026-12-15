@@ -70,6 +70,7 @@ from invoicebot.rules.messages_es import (
     DEFAULT_BUYER_DOC_LABEL,
     KIND_SUBJECT,
     MESSAGES,
+    RUC_DOC,
     SUMMARY_DATE_FORMAT,
     buyer_desc,
     tipo_phrase,
@@ -77,6 +78,7 @@ from invoicebot.rules.messages_es import (
 )
 from invoicebot.sinks.folders import comercio_for
 from invoicebot.states import CANCELLED, CONFIRMING, ROUTING, VALIDATING
+from invoicebot.store import padron
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
 from invoicebot.store.flow_b import load_flow_data, merge_flow_data
@@ -145,6 +147,8 @@ class _Decision:
     today: date
     menu: int
     official_pdf: bool
+    #: The padrón's razón social for a buyer RUC read with confidence, shown beside it (BR-R03, BR-R07).
+    buyer_name: str | None = None
 
 
 def make_route_handler(
@@ -169,6 +173,7 @@ def make_route_handler(
             flow_data = await load_flow_data(conn, job.invoice_id)
             today = await owner_today(conn, cfg.owner.timezone)
             official_pdf = await has_official_pdf(conn, job.invoice_id)
+            buyer_name = await _buyer_name(conn, reading, cfg.extraction.review_threshold)
         if reading is None:
             raise RuntimeError(f"invoice {job.invoice_id} has no reading")
         profile = cfg.profiles.get(invoice.profile_id)
@@ -199,6 +204,7 @@ def make_route_handler(
                         today=today,
                         menu=menu,
                         official_pdf=official_pdf,
+                        buyer_name=buyer_name,
                     )
                 )
                 await _write(conn, invoice, job.invoice_id, step)
@@ -298,12 +304,16 @@ def _resolve_flow(decision: _Decision) -> _Resolved | _Step:
     )
     if result.rule in REFUSALS:
         refused_flow = None if result.flow is None else decision.cfg.flows[result.flow]
-        return _Step("cancel", result.rule, _refusal(result.rule, reading, refused_flow))
+        return _Step("cancel", result.rule, _refusal(result.rule, reading, refused_flow, decision.buyer_name))
     if result.rule == RULE_ASK:
         candidates = candidate_flows(decision.profile.flows, decision.cfg.flows, reading.value("tipo") or "")
         if not candidates:
-            return _Step("cancel", RULE_UNMATCHED, _refusal(RULE_UNMATCHED, reading, None))
-        text, buttons = flow_question(decision.invoice_id, reading, candidates, decision.menu)
+            return _Step(
+                "cancel", RULE_UNMATCHED, _refusal(RULE_UNMATCHED, reading, None, decision.buyer_name)
+            )
+        text, buttons = flow_question(
+            decision.invoice_id, reading, candidates, decision.menu, decision.buyer_name
+        )
         return _Step(
             "ask",
             RULE_ASK,
@@ -333,7 +343,9 @@ def _buyer_check(decision: _Decision, resolved: _Resolved) -> _Step | None:
         candidates = candidate_flows(
             decision.profile.flows, decision.cfg.flows, decision.reading.value("tipo") or ""
         )
-        text, buttons = flow_question(decision.invoice_id, decision.reading, candidates, decision.menu)
+        text, buttons = flow_question(
+            decision.invoice_id, decision.reading, candidates, decision.menu, decision.buyer_name
+        )
         return _Step(
             "ask",
             RULE_ASK,
@@ -578,7 +590,7 @@ async def _routed(conn: AsyncConnection[Any], invoice_id: int, rule_id: str) -> 
     await enqueue(conn, invoice_id, VALIDATE_STEP)
 
 
-def _refusal(rule_id: str, reading: Reading, flow: Flow | None) -> str:
+def _refusal(rule_id: str, reading: Reading, flow: Flow | None, buyer_name: str | None = None) -> str:
     """Return the message of a refusing rule, its placeholders filled (spec 06 §1)."""
     if rule_id == RULE_NOT_ALLOWED and flow is not None:
         return MESSAGES[rule_id].format(flow=flow)
@@ -589,7 +601,10 @@ def _refusal(rule_id: str, reading: Reading, flow: Flow | None) -> str:
             accepted_desc=tipos_desc(flow.accepted_tipos),
         )
     buyer = buyer_desc(
-        reading.value("tipo") or "", reading.value("tipo_doc_adq") or "", reading.value("num_doc_adq") or ""
+        reading.value("tipo") or "",
+        reading.value("tipo_doc_adq") or "",
+        reading.value("num_doc_adq") or "",
+        buyer_name,
     )
     return MESSAGES[RULE_UNMATCHED].format(buyer_desc=buyer)
 
@@ -599,6 +614,19 @@ def _refusal(rule_id: str, reading: Reading, flow: Flow | None) -> str:
 #: Digits in a RUC; any other buyer number is a DNI (R-11.12).
 _RUC_LENGTH = 11
 _INFERRING_SOURCES = frozenset({"ocr", "pdf", "qr"})
+
+
+async def _buyer_name(conn: AsyncConnection[Any], reading: Reading | None, threshold: float) -> str | None:
+    """Return the padrón's razón social for the buyer's RUC, or None (BR-R03, BR-R07).
+
+    Only a RUC the bot is sure it read: a doubtful one could name another company.
+    """
+    if reading is None:
+        return None
+    ruc = reading.value("num_doc_adq")
+    if not ruc or reading.value("tipo_doc_adq") != RUC_DOC or _doubtful_buyer(reading, threshold):
+        return None
+    return (await padron.names(conn, [ruc])).get(ruc) or None
 
 
 def _sighted_buyer(reading: Reading) -> str | None:

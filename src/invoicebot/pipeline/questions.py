@@ -108,14 +108,23 @@ def candidate_flows(
 
 
 def flow_question(
-    invoice_id: int, reading: Reading, candidates: Sequence[tuple[str, Flow]], menu: int
+    invoice_id: int,
+    reading: Reading,
+    candidates: Sequence[tuple[str, Flow]],
+    menu: int,
+    buyer_name: str | None = None,
 ) -> tuple[str, list[Button]]:
     """Return BR-R03's question, one [pick] button per candidate flow, then [Cancelar].
+
+    ``buyer_name`` is the padrón's razón social for the buyer's RUC, when it is known.
 
     Menu number ``menu`` tells a press on this question apart from one on an older ask (R-3.5).
     """
     buyer = buyer_desc(
-        reading.value("tipo") or "", reading.value("tipo_doc_adq") or "", reading.value("num_doc_adq") or ""
+        reading.value("tipo") or "",
+        reading.value("tipo_doc_adq") or "",
+        reading.value("num_doc_adq") or "",
+        buyer_name,
     )
     buttons = [
         Button(id=button_id(invoice_id, PICK_ACTION, choice, menu), title=flow.label)
