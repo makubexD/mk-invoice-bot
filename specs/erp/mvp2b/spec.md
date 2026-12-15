@@ -244,45 +244,47 @@ COT-2027-007 v2`, `Compras · COT-2027-007 · Bebidas Alfa`, `Admin · Avisos`, 
 
 ### Kernel and Admin (E5a)
 
-| Id     | Text                                |
-| ------ | ----------------------------------- |
-| K-012  | Resumen · {weekday} {date}\n{lines} |
-| K-013  | {area}: {parts}                     |
-| K-014  | Facturas guardadas ayer: {n}.       |
-| K-015  | Pendientes:                         |
-| K-016  | Ya no hay nada pendiente.           |
-| K-101  | Ver pendientes                      |
-| K-102  | Cotización enviada                  |
-| K-103  | Respuesta recibida                  |
-| K-104  | Pedido por pagar                    |
-| K-105  | Pago registrado                     |
-| K-106  | Merma                               |
-| K-107  | Venció sin respuesta                |
-| K-108  | Gastos pendientes                   |
-| K-109  | Al momento                          |
-| K-110  | En el resumen                       |
-| K-111  | Silencio                            |
-| K-501  | lunes                               |
-| K-502  | martes                              |
-| K-503  | miércoles                           |
-| K-504  | jueves                              |
-| K-505  | viernes                             |
-| K-506  | sábado                              |
-| K-507  | domingo                             |
-| K-508  | al momento                          |
-| K-509  | en el resumen                       |
-| K-510  | silencio                            |
-| K-516  | Hora del resumen                    |
-| K-517  | IGV                                 |
-| K-518  | El IGV va de 0 a 99 %.              |
-| K-520  | Minutos entre avisos                |
-| AD-030 | ¿Qué aviso cambio?                  |
-| AD-031 | {type}: {route}. ¿Cómo lo quieres?  |
-| AD-032 | Listo: {type}, {route}.             |
-| AD-101 | Avisos                              |
-| AD-104 | Volver                              |
-| GA-039 | {n} gastos sin documento.           |
-| GA-040 | 1 gasto sin documento.              |
+| Id     | Text                                                                                                                  |
+| ------ | --------------------------------------------------------------------------------------------------------------------- |
+| K-012  | Resumen · {weekday} {date}\n{lines}                                                                                   |
+| K-013  | {area}: {parts}                                                                                                       |
+| K-014  | Facturas guardadas ayer: {n}.                                                                                         |
+| K-015  | Pendientes:                                                                                                           |
+| K-016  | Ya no hay nada pendiente.                                                                                             |
+| K-101  | Ver pendientes                                                                                                        |
+| K-102  | Cotización enviada                                                                                                    |
+| K-103  | Respuesta recibida                                                                                                    |
+| K-104  | Pedido por pagar                                                                                                      |
+| K-105  | Pago registrado                                                                                                       |
+| K-106  | Merma                                                                                                                 |
+| K-107  | Venció sin respuesta                                                                                                  |
+| K-108  | Gastos pendientes                                                                                                     |
+| K-109  | Al momento                                                                                                            |
+| K-110  | En el resumen                                                                                                         |
+| K-111  | Silencio                                                                                                              |
+| K-501  | lunes                                                                                                                 |
+| K-502  | martes                                                                                                                |
+| K-503  | miércoles                                                                                                             |
+| K-504  | jueves                                                                                                                |
+| K-505  | viernes                                                                                                               |
+| K-506  | sábado                                                                                                                |
+| K-507  | domingo                                                                                                               |
+| K-508  | al momento                                                                                                            |
+| K-509  | en el resumen                                                                                                         |
+| K-510  | silencio                                                                                                              |
+| K-516  | Hora del resumen                                                                                                      |
+| K-517  | IGV                                                                                                                   |
+| K-518  | El IGV va de 0 a 99 %.                                                                                                |
+| K-519  | Los envíos de correo están apagados: no salió nada. Quedó como borrador en Gmail.                                     |
+| K-520  | Los envíos de correo solo salen a las direcciones de la lista de prueba: no salió nada. Quedó como borrador en Gmail. |
+| K-521  | Minutos entre avisos                                                                                                  |
+| AD-030 | ¿Qué aviso cambio?                                                                                                    |
+| AD-031 | {type}: {route}. ¿Cómo lo quieres?                                                                                    |
+| AD-032 | Listo: {type}, {route}.                                                                                               |
+| AD-101 | Avisos                                                                                                                |
+| AD-104 | Volver                                                                                                                |
+| GA-039 | {n} gastos sin documento.                                                                                             |
+| GA-040 | 1 gasto sin documento.                                                                                                |
 
 `{weekday}` is K-501 to K-507, `{date}` `dd/mm`. `{area}` is the area title. `{parts}` are the area's summary lines joined by a space. `{route}` is K-508 to K-510.
 The template of R-Q8 is not a text of this table (E-D131).
@@ -949,6 +951,6 @@ CP-522 or the typed note. CP-079 `{text}` is the mail it will send (CP-209 or CP
 | E-D711 | 2026-12-15. A pair fetched from SUNAT is committed to `purchases_fetched` before the filing; a repeat search of the same document files it without asking SUNAT. It is dropped once filed, refused for good (CP-179, CP-172, CP-173) or when its XML is unreadable; it stays after a failed save and after a request cancelled or a right lost while SUNAT answered. No deadline and no purge: a deadline would drop a paid result.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | E-D694 | 2026-12-14. Extends E-D310 to the reply (R-Q38): VE-044 offers "Aceptó y pagó" only while "Registrar pago" would be offered. A press of an older one that can register nothing (`expenses` off, already paid, a line with no price) sends VE-044 again with the answers that are left, so the reply can still be answered.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | E-D701 | 2026-12-15. A customer's reply files (R-Q38) are tried 10 times, a minute longer apart after each failure, once when Drive or Gmail refuses; then VE-190 to the creator and the admin, whatever the notice route, and they are left. A lost sign-in counts as no try. A reply over 8 MB names no files: VE-189 follows a trusted customer notice, and CP-217 replaces CP-020 for a supplier.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| E-D720 | 2026-12-15. Reply notices are limited per request (question 42, R-Q3). The first reply of a request is told at once; the ones that follow within `notices.reply_gap_minutes` (K-520, 60 by default, 1 to 1440) are only counted in `k_notice_holds`. When the window has passed, a periodic task of each module (every 5 minutes) sends one notice, CP-541 in Compras or VE-538 in Ventas, with how many came; it starts a new window. A reply after the window with some still held is counted too, so nothing is lost. The reply itself is always stored. A route other than `now` sends nothing, as before. A warning about another sender (CP-193, VE-527) is never held. CP-541 carries "Ver hilo", VE-538 "Ver hilo" (VE-150).                                                                                                                                                                                                                                                                                                                                                                                   |
+| E-D720 | 2026-12-15. Reply notices are limited per request (question 42, R-Q3). The first reply of a request is told at once; the ones that follow within `notices.reply_gap_minutes` (K-521, 60 by default, 1 to 1440) are only counted in `k_notice_holds`. When the window has passed, a periodic task of each module (every 5 minutes) sends one notice, CP-541 in Compras or VE-538 in Ventas, with how many came; it starts a new window. A reply after the window with some still held is counted too, so nothing is lost. The reply itself is always stored. A route other than `now` sends nothing, as before. A warning about another sender (CP-193, VE-527) is never held. CP-541 carries "Ver hilo", VE-538 "Ver hilo" (VE-150).                                                                                                                                                                                                                                                                                                                                                                                   |
 | E-D721 | 2026-12-15. Question 41, amends E-D301: the card of a request offers no "Pagar" (CP-130) to a buyer who may not change the request's expense. Only "Pagar" is hidden; the tap keeps its check, so a stale card is still refused with CP-173.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | E-D722 | 2026-12-15. The owner confirmed E-D295 (the credit-note arithmetic, question 44) and E-D384 (the difference mail names the order, not the supplier, question 45) as built.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |

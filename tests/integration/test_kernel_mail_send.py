@@ -15,8 +15,9 @@ from mail_rig import FakeMail, Records, clear_mail_tables, sales_task
 from invoicebot.kernel.daily import KernelTaskContext
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import DraftGone, MailDraft
-from invoicebot.kernel.mail_send import MAX_ATTEMPTS, MailSender, is_sending
+from invoicebot.kernel.mail_send import MAX_ATTEMPTS, MailSender, SendPolicy, is_sending
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.texts_es import SEND_NOT_LISTED, SEND_OFF
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -29,12 +30,12 @@ DRAFT = MailDraft(
 
 
 class Rig:
-    def __init__(self, pool: Pool) -> None:
+    def __init__(self, pool: Pool, policy: SendPolicy | None = None) -> None:
         self.pool = pool
         self.mail = FakeMail()
         self.handler = Records()
         self.task: KernelTaskContext = sales_task(pool, self.handler)
-        self.sender = MailSender(self.mail, {"sales": self.handler})
+        self.sender = MailSender(self.mail, {"sales": self.handler}, policy or SendPolicy.everyone())
 
     async def send(self, record: str = "C-1", draft: MailDraft = DRAFT) -> str | None:
         return await self.sender.send(self.task, "sales", record, draft, SELLER)
@@ -409,7 +410,7 @@ async def test_send_over_a_saved_draft_sends_once_or_fails(rig: Rig, gone: bool)
     if gone:
         mail.drafts.clear()
 
-    await MailSender(mail, {"sales": handler}).send(
+    await MailSender(mail, {"sales": handler}, SendPolicy.everyone()).send(
         sales_task(rig.pool, handler), "sales", "1:1", replace(draft, replaces=saved.id), "p"
     )
 
@@ -452,3 +453,68 @@ async def test_a_failed_look_up_logs_its_class_and_not_its_text(
     assert [r.levelno for r in caplog.records if "looked up" in r.getMessage()] == [logging.WARNING]
     assert "+51999888777" not in caplog.text
     assert all(r.exc_info is None for r in caplog.records if r.name == "invoicebot.kernel.mail_send")
+
+
+LISTED = "cliente@example.com"
+
+
+async def test_with_sends_off_the_mail_stays_a_draft_and_is_not_tried_again(rig: Rig) -> None:
+    """Q38: the draft is saved in Gmail, nothing leaves, and the module hears K-519 once."""
+    off = Rig(rig.pool, SendPolicy(enabled=False))
+
+    await off.send()
+    await off.sweep()
+
+    assert off.mail.sent == []
+    assert len(off.mail.drafts) == 1
+    assert off.handler.calls == [("failed", "C-1", SELLER)]
+    assert off.handler.held == [SEND_OFF]
+    assert await off.states() == ["failed"]
+
+
+async def test_a_listed_recipient_leaves_when_sends_are_on(rig: Rig) -> None:
+    """Q38: with the switch on and a list, a mail to listed addresses (any case) leaves."""
+    on = Rig(rig.pool, SendPolicy(True, frozenset({LISTED})))
+
+    await on.send(draft=replace(DRAFT, to=("Cliente@Example.com",)))
+
+    assert len(on.mail.sent) == 1
+    assert on.handler.calls == [("sent", "C-1", SELLER)]
+
+
+@pytest.mark.parametrize("field", ["to", "cc"])
+async def test_one_unlisted_recipient_holds_the_whole_mail(rig: Rig, field: str) -> None:
+    """Q38: an address off the list, in To or CC, holds the mail: no part of it leaves."""
+    on = Rig(rig.pool, SendPolicy(True, frozenset({LISTED})))
+    both = (LISTED, "real@example.com")
+    draft = replace(DRAFT, to=both) if field == "to" else replace(DRAFT, to=(LISTED,), cc=both)
+
+    await on.send(draft=draft)
+
+    assert on.mail.sent == []
+    assert len(on.mail.drafts) == 1
+    assert on.handler.held == [SEND_NOT_LISTED]
+
+
+async def test_the_senders_own_copy_is_not_checked_against_the_list(rig: Rig) -> None:
+    """Q38: the copy to whoever pressed send (R-Q14) is internal; the list is for who the mail is to."""
+    await rig.execute(
+        "INSERT INTO k_people (profile_id, display_name, source, email, created_at) "
+        "VALUES (%s, 'Seller', 'config', 'seller@example.com', now()) "
+        "ON CONFLICT (profile_id) DO UPDATE SET email = EXCLUDED.email",
+        SELLER,
+    )
+    on = Rig(rig.pool, SendPolicy(True, frozenset({LISTED})))
+
+    await on.send(draft=replace(DRAFT, to=(LISTED,)))
+
+    assert [d.cc for d in on.mail.sent] == [("seller@example.com",)]
+
+
+async def test_sends_on_without_a_list_send_to_anyone(rig: Rig) -> None:
+    """Q38: with no list the switch is plain on."""
+    on = Rig(rig.pool, SendPolicy(True))
+
+    await on.send()
+
+    assert len(on.mail.sent) == 1

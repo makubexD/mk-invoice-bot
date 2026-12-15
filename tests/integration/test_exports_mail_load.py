@@ -28,7 +28,7 @@ from integration.purchases_chat import clean_purchases  # noqa: F401  autouse on
 from integration.sales_chat import sales_deps, with_data_dir
 from integration.task_context import task_context
 from integration.test_exports_mail_link import FORWARDER, Rig
-from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.modules.exports import records
 from invoicebot.store.db import Pool
@@ -54,7 +54,9 @@ async def rig(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Rig]:
     assert exports.mail is not None
     task = replace(task_context(db_pool, exports, datetime.now(UTC)), owner=OWNER)
     handlers = {"exports": exports.mail}
-    watch = MailWatch(mail, MailSender(mail, handlers), "company", {"exports": task}, handlers)
+    watch = MailWatch(
+        mail, MailSender(mail, handlers, SendPolicy.everyone()), "company", {"exports": task}, handlers
+    )
     await watch.tick()  # the first look
     yield Rig(db_pool, chat, mail, watch)
     await clear_mail_tables(db_pool)

@@ -12,6 +12,7 @@ from typing import Any, Literal, cast
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -442,6 +443,68 @@ async def test_unknown_buyer_is_asked_which_flow(
     assert row == ("CONFIRMING", "BR-R03", None)
     assert texts == [
         f"Este comprobante está a nombre del RUC {UNKNOWN_BUYER_RUC}. ¿En qué flujo lo registro?"
+    ]
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _padron_without_the_unknown_buyer(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """Other modules' tests leave this RUC in the padrón; these texts assume it is not there."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM padron WHERE ruc = %s", (int(UNKNOWN_BUYER_RUC),))
+
+
+async def _named_in_padron(db_pool: AsyncConnectionPool[AsyncConnection[Any]], name: str) -> None:
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO padron (ruc, razon_social, estado, condicion) VALUES (%s, %s, 'ACTIVO', 'HABIDO')",
+            (int(UNKNOWN_BUYER_RUC), name),
+        )
+
+
+def _inferred_buyer_reading(fecha: date) -> Reading:
+    """Build a reading whose buyer OCR inferred (D212): doubtful at any confidence."""
+    reading = _reading(fecha, buyer=UNKNOWN_BUYER_RUC)
+    fields = dict(reading.fields)
+    fields["num_doc_adq"] = _field(UNKNOWN_BUYER_RUC, source="ocr", confidence=1.0, flag="inferred")
+    return Reading(fields=fields, document_url=None)
+
+
+@pytest.mark.parametrize(
+    ("kind", "named"),
+    [("sure", True), ("ocr below threshold", False), ("inferred", False)],
+)
+async def test_the_flow_question_names_a_buyer_the_padron_knows(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], kind: str, named: bool
+) -> None:
+    """BR-R03: the padrón's razón social follows a RUC read with confidence, never a doubtful one."""
+    await _named_in_padron(db_pool, "COMERCIAL EJEMPLO S.A.C.")
+    today = await _today(db_pool)
+    readings = {
+        "sure": _reading(today, buyer=UNKNOWN_BUYER_RUC),
+        "ocr below threshold": _ocr_buyer_reading(today, buyer=UNKNOWN_BUYER_RUC),
+        "inferred": _inferred_buyer_reading(today),
+    }
+
+    _, texts = await _route_one(db_pool, readings[kind])
+
+    assert ("(COMERCIAL EJEMPLO S.A.C.)" in texts[0]) is named
+    assert f"del RUC {UNKNOWN_BUYER_RUC}" in texts[0]
+
+
+async def test_the_refusal_names_a_buyer_the_padron_knows(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R07: the refusal also shows the razón social, as the question does."""
+    await _named_in_padron(db_pool, "COMERCIAL EJEMPLO S.A.C.")
+
+    row, texts = await _route_one(
+        db_pool, _reading(await _today(db_pool), buyer=UNKNOWN_BUYER_RUC, tipo="07")
+    )
+
+    assert row == ("CANCELLED", "BR-R07", None)
+    assert texts == [
+        f"Este comprobante está a nombre del RUC {UNKNOWN_BUYER_RUC} (COMERCIAL EJEMPLO S.A.C.), "
+        "que no corresponde a ninguno de tus flujos, así que no lo proceso."
     ]
 
 

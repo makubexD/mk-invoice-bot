@@ -427,6 +427,9 @@ class MailSend:
     failed_to: tuple[str, ...] = ()
     #: On a bounce, the report says every failed address does not exist.
     address_unknown: bool = False
+    #: On ``failed``, the kernel text that says why when the mail was held back on purpose (the
+    #: send switch, the recipient list): it stays a Gmail draft and is not tried again.
+    held_text: str | None = None
 
 
 class MailHandler(Protocol):

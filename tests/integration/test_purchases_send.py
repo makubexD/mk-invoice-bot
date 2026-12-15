@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -25,6 +26,7 @@ from integration.sales_chat import sales_deps
 from integration.test_catalog_api import NOW
 from integration.test_purchases_supplier import _seed, _titles
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.purchases import mail_records, records
 from invoicebot.modules.purchases.audit import By
@@ -43,9 +45,16 @@ async def asking(
     product: str = "Gaseosa A",
 ) -> tuple[CatalogChat, FakeMail, int, int]:
     """A chat, its mailbox, a supplier and a draft request of the sender's to it."""
-    (alfa,), (soda,) = await _seed(pool, ["Bebidas Alfa"], [product])
     deps = sales_deps()
     chat = purchases_chat(pool, tmp_path, channel, sender, deps)
+    return await draft_request(pool, chat, deps, address, product)
+
+
+async def draft_request(
+    pool: Pool, chat: CatalogChat, deps: ModuleDeps, address: str | None, product: str
+) -> tuple[CatalogChat, FakeMail, int, int]:
+    """A supplier and a draft request of the chat's person to it."""
+    (alfa,), (soda,) = await _seed(pool, ["Bebidas Alfa"], [product])
     me = await chat.ready()
     line = records.Line(soda, soda, Decimal(10), "caja")
     async with pool.connection() as conn:
@@ -281,3 +290,24 @@ async def test_the_request_mail_says_how_many_a_unit_holds_and_the_place_to_agre
     assert "<td>x 24</td>" in draft.html
     assert "el lugar que coordinemos" in draft.body
     assert "el lugar que coordinemos" in draft.html
+
+
+@pytest.mark.parametrize(
+    ("policy", "held"),
+    [({}, "K-519"), ({"send_enabled": True, "send_only_to": ["otro@example.com"]}, "K-520")],
+)
+async def test_a_send_held_by_the_mail_switch_says_so_and_keeps_only_the_card(
+    db_pool: Pool, tmp_path: Path, policy: dict[str, Any], held: str
+) -> None:
+    """Q38: K-519 or K-520, nothing leaves, the request stays a draft, and there is no retry button."""
+    deps = sales_deps()
+    chat = purchases_chat(db_pool, tmp_path, "telegram", OWNER, deps)
+    chat.erp_keys["mail"] = {"account": "ejemplo", **policy}
+    chat, mail, request, _ = await draft_request(db_pool, chat, deps, "ventas@example.com", "Gaseosa A")
+
+    (told,) = await chat.press(f"com_send_{request}")
+
+    assert told.rule_id == held
+    assert not mail.sent
+    assert await state_of(db_pool, request) == "draft"
+    assert [button.id for button in told.buttons] == [f"com_card_{request}"]

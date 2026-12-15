@@ -15,7 +15,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 3     | Embarques       | "Resultado" button on the card                     | Decided: A                   |
 | 4     | Recibos         | Answer to a plain "hola"                           | Decided: once a day, built   |
 | 24    | Embarques       | Font, sizes and positions of the packing list      | Decided: yes, built          |
-| 38    | All modules     | ERP mail while the send switch is off              | ERP follows the switch       |
+| 38    | All modules     | ERP mail while the send switch is off              | Decided: B, built            |
 | **B** |                 | **A fix or a spec correction waits for you**       |                              |
 | 5     | Captura         | Reply when a file cannot be downloaded             | Decided: A, built            |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open         | Decided: A                   |
@@ -30,8 +30,8 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 15    | Catálogo        | Five small card and category fixes                 | Decided: yes                 |
 | 16    | Catálogo        | Allowed senders for the mail load                  | Decided: unbuilt             |
 | 19    | All modules     | Alert when a job fails after the reply was sent    | Decided: A, built            |
-| 22    | Captura         | Razón social beside the buyer's RUC                | Build as drawn               |
-| 23    | Captura         | An approved portal link that stops working         | Keep it                      |
+| 22    | Captura         | Razón social beside the buyer's RUC                | Decided: A, built            |
+| 23    | Captura         | An approved portal link that stops working         | Decided: B, keep             |
 | 25    | Captura         | Shop name for a portal you taught                  | Decided: A, built            |
 | 26    | Captura         | SUNAT line on your own company's invoice           | Decided: A, built            |
 | 27    | Captura         | A filing failure before the mail                   | Keep it                      |
@@ -59,7 +59,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 17    | Impuestos       | Tax trail, five points                             | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public         |
 | 20    | Captura         | Sender text when a resend meets a broken template  | Decided: A, built            |
-| 21    | Captura         | A retaken photo that does not quote the old one    | Keep it open                 |
+| 21    | Captura         | A retaken photo that does not quote the old one    | Decided: A, keep open        |
 
 ## A. Blocking: a build waits for you
 
@@ -159,6 +159,8 @@ Bot:  Los envíos de correo están
 - **Recommended:** A: one switch, and the trial already has it off. A trial then cannot send ERP mail at all; to
   rehearse real sends from a test account, take B.
 - **Source:** [turn-on.md](manual/turn-on.md), trial section.
+
+**Decided 2026-12-15: B, with a recipient list.** Built (K-519, K-520): `mail.send_enabled` and `mail.send_only_to` in `erp.yaml`, off unless set; one address off the list holds the whole mail as a Gmail draft.
 
 ## B. A fix or a spec correction waits for you
 
@@ -316,6 +318,8 @@ no record of the jobs it has not finished.
 
 ### 22. Captura: the razón social beside the buyer's RUC
 
+**Decided 2026-12-15: A, built.** The name is the padrón's, shown only beside a RUC the bot is sure it read.
+
 The spec shows the buyer's company name after the RUC when the bot asks for a flow or refuses an invoice. The bot
 shows the RUC only. The name would come from the padrón the bot already keeps; with no name, the text stays as today.
 
@@ -330,6 +334,8 @@ Bot:  Este comprobante está a nombre del RUC 20000000002 (COMERCIAL EJEMPLO S.A
 - **Source:** [mockups-buyer-name.md](mockups-buyer-name.md).
 
 ### 23. Captura: an approved portal link that stops working
+
+**Decided 2026-12-15: B.** Kept as built; a developer adds the portal.
 
 A link you approved cannot be taught again. When its portal keeps failing, the invoices that waited for it stay
 waiting. A developer adding the portal to the bot's own list helps only new invoices.
@@ -683,6 +689,8 @@ before the switch.
 **Decided 2026-12-14: A.** Built (BR-D29): the sender is told that the resend failed.
 
 ### 21. Captura: a better photo sent without quoting
+
+**Decided 2026-12-15: A.** Kept open as built.
 
 The bot could not read a photo, and you send a better one. If your new photo quotes the old one or the bot's
 question, the old invoice closes (built). If it does not, the old one stays in `/pendientes`, because the new

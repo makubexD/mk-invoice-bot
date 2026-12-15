@@ -32,7 +32,7 @@ from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.held import HeldNotice
 from invoicebot.kernel.mail import CompanyMail, MailSearch
-from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.module_control import ModuleControl
@@ -222,7 +222,7 @@ async def erp_wiring(
             if m.name in handlers
         }
         if handlers:
-            sender = MailSender(deps.company_mail, handlers)
+            sender = MailSender(deps.company_mail, handlers, SendPolicy.from_config(erp.mail))
             deps.mail_sender.held = sender
             watch = MailWatch(deps.company_mail, sender, erp.mail.account, tasks, handlers)
             every = timedelta(minutes=erp.mail.poll_minutes)

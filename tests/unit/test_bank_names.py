@@ -154,3 +154,62 @@ def test_parse_legacy_superscript_digit_is_no_match() -> None:
     account = _account(legacy_pattern=r"EECC (?P<month>\w+)-(?P<year>\w+)\.pdf")
     assert parse_file_name("EECC ²-2026.pdf", [account]) is None
     assert parse_file_name("EECC 11-²⁶.pdf", [account]) is None
+
+
+@pytest.mark.parametrize(
+    ("code", "currency", "last4", "pattern", "names"),
+    [
+        (
+            "IBK-USD",
+            "USD",
+            "1111",
+            r"(?P<year>\d{4})_EC_IBK_1111_(?P<month>\d{2})_\d{6}_DOL\.pdf",
+            {"2026_EC_IBK_1111_04_042026_DOL.pdf": 4, "2026_EC_IBK_1111_06_062026_DOL.pdf": 6},
+        ),
+        (
+            "IBK-PEN",
+            "PEN",
+            "2222",
+            r"(?P<year>\d{4})_EC_IBK_2222_(?P<month>\d{2})_\d{6}_SOL\.pdf",
+            {"2026_EC_IBK_2222_04_042026_SOL.pdf": 4, "2026_EC_IBK_2222_06_062026_SOL.pdf": 6},
+        ),
+        (
+            "BCP-PEN",
+            "PEN",
+            "3333",
+            r"(?P<year>\d{4})_EECC_BCP_(?P<month>\d{2})_SOL\.pdf",
+            {"2026_EECC_BCP_05_SOL.pdf": 5, "2026_EECC_BCP_07_SOL.pdf": 7},
+        ),
+    ],
+    ids=["IBK dólares", "IBK soles", "BCP soles"],
+)
+def test_the_eecc_folders_legacy_names_read_as_their_account_and_month(
+    code: str, currency: str, last4: str, pattern: str, names: dict[str, int]
+) -> None:
+    """R-G33, E-D047: each legacy name pattern found in the EECC folder reads as its account and month."""
+    account = _account(code=code, currency=currency, last4=last4, legacy_pattern=pattern)
+
+    found = {name: parse_file_name(name, [account]) for name in names}
+
+    assert found == {name: (code, 2026, month) for name, month in names.items()}
+    assert parse_file_name(next(iter(names)).replace("2026", "x"), [account]) is None
+
+
+def test_a_legacy_name_is_never_read_as_its_sibling_account() -> None:
+    """R-G33, E-D047: the dólares and soles patterns of one bank each read only their own account's names."""
+    dollars = _account(
+        code="IBK-USD",
+        currency="USD",
+        last4="1111",
+        legacy_pattern=r"(?P<year>\d{4})_EC_IBK_1111_(?P<month>\d{2})_\d{6}_DOL\.pdf",
+    )
+    soles = _account(
+        code="IBK-PEN",
+        currency="PEN",
+        last4="2222",
+        legacy_pattern=r"(?P<year>\d{4})_EC_IBK_2222_(?P<month>\d{2})_\d{6}_SOL\.pdf",
+    )
+
+    assert parse_file_name("2026_EC_IBK_1111_04_042026_DOL.pdf", [soles, dollars]) == ("IBK-USD", 2026, 4)
+    assert parse_file_name("2026_EC_IBK_2222_04_042026_SOL.pdf", [dollars, soles]) == ("IBK-PEN", 2026, 4)
+    assert parse_file_name("2026_EC_IBK_1111_04_042026_DOL.pdf", [soles]) is None

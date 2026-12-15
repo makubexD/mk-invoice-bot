@@ -30,7 +30,7 @@ def purchases_chat(
     deps = with_data_dir(deps or sales_deps(), tmp_path)
     chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
     chat.erp_modules = {"sales": SALES_SECTION}
-    chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo"}}
+    chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo", "send_enabled": True}}
     return chat
 
 
@@ -91,7 +91,10 @@ class Paying:
         factories = {**FACTORIES, "expenses": AVAILABLE["expenses"]}
         chat = CatalogChat(self.pool, self.tmp_path, channel, factories=factories, deps=deps, sender=sender)
         chat.erp_modules = {"sales": SALES_SECTION, "expenses": SETTINGS, "bank": BANK}
-        chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo"}}
+        chat.erp_keys = {
+            "operations_folder_id": OPERATIONS,
+            "mail": {"account": "ejemplo", "send_enabled": True},
+        }
         self.folders.add_top_folder(SETTINGS["facturas_folder_id"])
         return chat
 

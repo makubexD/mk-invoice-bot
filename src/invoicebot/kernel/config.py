@@ -7,9 +7,18 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+)
 
 from invoicebot.config.models import GOOGLE_DRIVE_ROOT_ID, GOOGLE_ID_PATTERN
+from invoicebot.kernel.mail_address import is_mail_address
 
 ERP_CONFIG_FILE = "erp.yaml"
 #: The modules whose Drive account is the expenses one (E-D120, E-D269).
@@ -50,6 +59,19 @@ class MailConfig(BaseModel):
 
     account: str = Field(min_length=1)
     poll_minutes: int = Field(default=5, ge=1)
+    #: Off unless set: with it off, every ERP send stops at a Gmail draft (question 38). The
+    #: invoice mail has its own switch, ``mail.send_enabled`` of the main config.
+    send_enabled: bool = False
+    #: With the switch on, the only addresses a mail may go to; empty means no limit.
+    send_only_to: tuple[str, ...] = ()
+
+    @field_validator("send_only_to")
+    @classmethod
+    def _addresses(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        bad = [address for address in value if not is_mail_address(address)]
+        if bad:
+            raise ValueError(f"send_only_to has {len(bad)} entry(ies) that are not a plain address")
+        return tuple(address.lower() for address in value)
 
 
 class NoticeTemplate(BaseModel):

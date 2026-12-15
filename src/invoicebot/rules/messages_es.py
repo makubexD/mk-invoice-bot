@@ -565,9 +565,11 @@ FIELD_DESC: dict[str, str] = {
     "num_doc_adq": "documento del cliente",
 }
 
+#: SUNAT's buyer document type for a RUC (catálogo 06).
+RUC_DOC = "6"
 #: ``{buyer_desc}`` per SUNAT buyer document type (catálogo 06: 6 = RUC, 1 = DNI).
 BUYER_DESC: dict[str, str] = {
-    "6": "del RUC {num}",
+    RUC_DOC: "del RUC {num}",
     "1": "del DNI {num}",
 }
 _OTHER_BUYER_DESC = "del documento {num}"
@@ -603,16 +605,19 @@ def fields_values_desc(pairs: Sequence[tuple[str, str | None]]) -> str:
     )
 
 
-def buyer_desc(tipo: str, tipo_doc: str, num_doc: str) -> str:
+def buyer_desc(tipo: str, tipo_doc: str, num_doc: str, name: str | None = None) -> str:
     """Return ``{buyer_desc}`` for BR-R03 and BR-R07; a factura with no buyer was misread (D213).
 
-    shortcut: the spec adds the buyer's razón social after a RUC; that needs the padrón,
-    which arrives in ``read-more``.
+    ``name`` is the razón social the padrón gives the buyer's RUC; it follows a RUC only, and a blank
+    one is left out (BR-R03, BR-R07).
     """
     if not num_doc:
         return _UNREAD_BUYER_DESC if tipo == _FACTURA_TIPO else _NO_BUYER_DESC
     template = BUYER_DESC.get(tipo_doc, _OTHER_BUYER_DESC)
-    return template.format(num=num_doc)
+    described = template.format(num=num_doc)
+    if tipo_doc == RUC_DOC and name and name.strip():
+        return f"{described} ({name.strip()})"
+    return described
 
 
 # --- Fetch texts (docs/archive/plan-mvp-fetch.md step 14) ------------------------------------------
