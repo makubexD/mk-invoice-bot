@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, Document, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
-from invoicebot.kernel import store
+from invoicebot.kernel import shown, store
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import RECEIPTS_FOLDER, ModuleContext, TaskContext, TaskDegraded
 from invoicebot.kernel.texts import LiveTexts
@@ -28,6 +28,7 @@ PREFIX = "rc_"
 #: The focus step at which the next typed line is "¿Para qué fue?".
 REASON_STEP = "reason"
 REASON_MAX = 200
+VENDOR_SHOWN_MAX = 100
 #: How often the unasked claims are looked for.
 ASK_EVERY = timedelta(seconds=5)
 _KINDS = {"01": "Factura", "03": "Boleta"}
@@ -63,6 +64,15 @@ def values_of(claim: claims.Claim) -> dict[str, Any]:
         "documento": document_of(claim),
         "proveedor": claim.vendor,
         "total": money(claim.total, claim.currency),
+    }
+
+
+def admin_values(claim: claims.Claim) -> dict[str, Any]:
+    """The placeholders of an admin's card: the reason and the vendor lose their links (R-I5)."""
+    return {
+        **values_of(claim),
+        "proveedor": shown.line(claim.vendor, VENDOR_SHOWN_MAX),
+        "motivo": shown.line(claim.reason or "", REASON_MAX),
     }
 
 
@@ -193,7 +203,6 @@ async def send_card(ctx: ModuleContext, seams: Seams, claim: claims.Claim, to: t
             t.CARD if claim.paid_by_sender is not False else t.CARD_NOT_PAID,
             buttons=buttons,
             persona=names.get(claim.sender, claim.sender),
-            motivo=claim.reason,
             aviso=warning,
-            **values_of(claim),
+            **admin_values(claim),
         )

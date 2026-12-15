@@ -77,7 +77,13 @@ async def _chat(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, str]:
 
 
 async def _claim(
-    pool: Pool, tmp_path: Path, sender: str, invoice_id: int, *, numero: str = "", seen: bool = False
+    pool: Pool,
+    tmp_path: Path,
+    sender: str,
+    invoice_id: int,
+    *,
+    numero: str = "",
+    seen: bool = False,
 ) -> int:
     name = f"{invoice_id}.jpg"
     (tmp_path / "receipts").mkdir(exist_ok=True)
@@ -167,6 +173,29 @@ async def test_the_line_sends_the_admin_the_file_then_the_card(
     assert "Ojo" not in message.text
     assert [b.id for b in message.buttons] == [f"rc_ok_{claim_id}", f"rc_no_{claim_id}"]
     assert await _state(db_pool, claim_id) == ("pending", paid, "Cinta para el taller")
+
+
+@pytest.mark.parametrize("hostile", ["https://evil.example/x", "www.evil.example", "a@evil.com"])
+async def test_the_card_carries_no_link_from_the_reason_or_the_vendor(
+    db_pool: Pool, tmp_path: Path, hostile: str
+) -> None:
+    """R-I5: the sender's reason and the file's vendor reach the admins without links."""
+    chat, person = await _chat(db_pool, tmp_path)
+    claim_id = await _claim(db_pool, tmp_path, person, 1)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE receipts_claims SET vendor = %s WHERE id = %s", (f"FERRETERIA {hostile} SAC", claim_id)
+        )
+    await chat.press(f"rc_paid_{claim_id}")
+
+    await chat.send(f"Cinta {hostile} para el taller")
+
+    [message] = await _sent(db_pool, "RC-009")
+    assert "://" not in message.text
+    assert "www." not in message.text
+    assert "a@evil.com" not in message.text
+    assert "FERRETERIA" in message.text
+    assert "para el taller" in message.text
 
 
 @pytest.mark.parametrize("line", ["   ", "x" * 201])
