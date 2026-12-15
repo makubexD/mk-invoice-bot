@@ -105,6 +105,7 @@ def build(
     every = timedelta(minutes=settings.current.copy_delay_minutes)
     return Module(
         name=NAME,
+        reads_date_format=True,
         area=rights.AREA,
         title=AREA_TITLES[rights.AREA],
         commands=(MenuEntry(handler.COMMAND, PIECES["menu_title"]), guides.entry(guides.EXPENSES)),

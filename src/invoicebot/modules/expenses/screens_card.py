@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.report_format import date_format
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import changes, expenses, names, queries, rights
 from invoicebot.modules.expenses.format import invoice_text, missing_text, payment_state, payments_text
@@ -127,7 +128,7 @@ async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> N
         record=expense.number,
         vendor=vendor,
         category=category,
-        payments=payments_text(paid, await _state(ctx, expense), ctx.texts),
+        payments=payments_text(paid, await _state(ctx, expense), ctx.texts, date_format(ctx.settings)),
         invoice=invoice_text(expense, ctx.texts),
         missing="\n" + ctx.texts[PIECES["cancelled"]]
         if expense.state == "cancelled"

@@ -278,6 +278,8 @@ COT-2027-007 v2`, `Compras · COT-2027-007 · Bebidas Alfa`, `Admin · Avisos`, 
 | K-519  | Los envíos de correo están apagados: no salió nada. Quedó como borrador en Gmail.                                     |
 | K-520  | Los envíos de correo solo salen a las direcciones de la lista de prueba: no salió nada. Quedó como borrador en Gmail. |
 | K-521  | Minutos entre avisos                                                                                                  |
+| K-522  | Formato de fecha                                                                                                      |
+| K-523  | Elige uno de los formatos de la lista.                                                                                |
 | AD-030 | ¿Qué aviso cambio?                                                                                                    |
 | AD-031 | {type}: {route}. ¿Cómo lo quieres?                                                                                    |
 | AD-032 | Listo: {type}, {route}.                                                                                               |

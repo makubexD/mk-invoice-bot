@@ -69,13 +69,13 @@ def _payment(amount: str, day: int) -> Payment:
 
 def test_payments_text_without_payments_is_ninguno() -> None:
     """R-G14, D9: no payment, no state."""
-    assert fmt.payments_text([], "pagado", EXPENSES.entries) == "ninguno"
+    assert fmt.payments_text([], "pagado", EXPENSES.entries, "%d/%m/%Y") == "ninguno"
 
 
 def test_payments_text_joins_the_payments_and_adds_the_state() -> None:
     """R-G14, D9: amounts and days joined, then the state in parentheses."""
     text = fmt.payments_text(
-        [_payment("1200.00", 14), _payment("5.50", 15)], "pago parcial", EXPENSES.entries
+        [_payment("1200.00", 14), _payment("5.50", 15)], "pago parcial", EXPENSES.entries, "%d/%m/%Y"
     )
     assert text == "S/ 1,200.00 · 14/11/2026, S/ 5.50 · 15/11/2026 (pago parcial)"
 
@@ -159,3 +159,8 @@ def test_each_label_and_fragment_equals_its_spec_row(text_id: str) -> None:
 def test_a_missing_document_is_called_as_the_admin_says(name: str, said: str) -> None:
     """R-A3: our own document words follow the admin; a label a person typed stays."""
     assert fmt.document_word(name, {**EXPENSES.entries, "GA-530": "remisión"}) == said
+
+
+def test_payments_text_follows_the_date_format() -> None:
+    text = fmt.payments_text([_payment("5.50", 15)], "pagado", EXPENSES.entries, "%Y-%m-%d")
+    assert text == "S/ 5.50 · 2026-11-15 (pagado)"

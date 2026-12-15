@@ -19,6 +19,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel import numbers
 from invoicebot.kernel.drive_links import file_url
+from invoicebot.kernel.report_format import DEFAULT_DATE_FORMAT
 from invoicebot.kernel.storage import Folders, SheetValues, StorageRefused
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import ids, proforma, records
@@ -56,6 +57,8 @@ class Files:
     turns: Turns = field(default_factory=Turns)
     #: How a line typed into the file finds its product (R-Q31); None matches nothing.
     matching: catalog_api.Matching | None = None
+    #: How the date of the file is written (``report.date_format``).
+    date_format: str = DEFAULT_DATE_FORMAT
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +114,7 @@ async def _bring_up_to_date(
         await _remember(files, record, folder_id, file_id, pending)
     today = by.at.astimezone(ZoneInfo(files.timezone)).date()
     heading = proforma.Heading(quote.number, customer.name, today, valid_until(version, today))
-    await proforma.write(files.sheets, file_id, heading, content)
+    await proforma.write(files.sheets, file_id, heading, content, files.date_format)
     await _remember(files, record, folder_id, file_id, proforma.digest(content))
     return None
 

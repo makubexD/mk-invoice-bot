@@ -26,6 +26,8 @@ SUMMARY_AT_LABEL = "K-516"
 REPLY_GAP_LABEL = "K-521"
 IGV_LABEL = "K-517"
 IGV_REFUSED = "K-518"
+DATE_FORMAT_LABEL = "K-522"
+DATE_FORMAT_REFUSED = "K-523"
 #: Question 38: an ERP mail held as a Gmail draft, because sends are off or the address is not listed.
 SEND_OFF = "K-519"
 SEND_NOT_LISTED = "K-520"
@@ -200,6 +202,8 @@ KERNEL = Catalog(
         REPLY_GAP_LABEL: "Minutos entre avisos",
         IGV_LABEL: "IGV",
         IGV_REFUSED: "El IGV va de 0 a 99 %.",
+        DATE_FORMAT_LABEL: "Formato de fecha",
+        DATE_FORMAT_REFUSED: "Elige uno de los formatos de la lista.",
         SEND_OFF: "Los envíos de correo están apagados: no salió nada. Quedó como borrador en Gmail.",
         SEND_NOT_LISTED: (
             "Los envíos de correo solo salen a las direcciones de la lista de prueba: no salió nada. "
@@ -228,6 +232,7 @@ KERNEL = Catalog(
                 SUMMARY_AT_LABEL,
                 REPLY_GAP_LABEL,
                 IGV_LABEL,
+                DATE_FORMAT_LABEL,
             ),
             LABEL,
         ),

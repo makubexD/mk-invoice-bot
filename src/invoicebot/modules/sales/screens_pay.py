@@ -21,6 +21,7 @@ from invoicebot.channels.base import (
 from invoicebot.kernel import notices
 from invoicebot.kernel.files import MediaFile, MediaRefused, kind_of
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.report_format import shown_date
 from invoicebot.kernel.screens import today
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
@@ -149,7 +150,7 @@ async def ask_amount(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> 
         "VE-075",
         record=quote.number,
         amount=drafts.money(quote.currency, Decimal(amount)),
-        date=f"{date.fromisoformat(day):%d/%m/%Y}",
+        date=shown_date(ctx.settings, date.fromisoformat(day)),
         currency=quote.currency,
     )
 
@@ -368,7 +369,7 @@ async def show(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Dr
         record=quote.number,
         buttons=_confirm_buttons(ctx, draft),
         amount=amount,
-        date=f"{date.fromisoformat(draft['on']):%d/%m/%Y}",
+        date=shown_date(ctx.settings, date.fromisoformat(draft["on"])),
         account=account.name,
         file=draft["proof"]["name"],
     )

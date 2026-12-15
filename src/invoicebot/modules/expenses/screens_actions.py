@@ -6,6 +6,7 @@ from typing import Final
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
+from invoicebot.kernel.report_format import shown_date
 from invoicebot.modules.expenses import after, api, changes, drive, expenses, names, queries, rights
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import Expense
@@ -107,7 +108,7 @@ async def _record_payment(ctx: ModuleContext, seams: Seams, draft: Draft) -> Non
         record=expense.number,
         amount=names.money(payment.amount, payment.currency),
         account=account_title(payment.account),
-        date=names.date_text(payment.paid_on),
+        date=shown_date(ctx.settings, payment.paid_on),
     )
     await show_card(ctx, expense.id, expense.number)
 

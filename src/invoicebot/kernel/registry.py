@@ -18,6 +18,7 @@ from invoicebot.kernel.igv import igv_section
 from invoicebot.kernel.live_settings import LiveSection, LiveSettings
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.notices import notice_section
+from invoicebot.kernel.report_format import report_section
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import Catalog, LiveTexts
@@ -498,6 +499,8 @@ class Module:
     before_summary: Callable[[AsyncConnection[Any], datetime], Awaitable[None]] | None = None
     #: It works with the IGV rate, so the kernel offers that setting (E-D268).
     reads_igv: bool = False
+    #: Writes dates in its documents or notices: the kernel declares the date format setting for it.
+    reads_date_format: bool = False
     #: What holders of a guest area may use of it; None refuses them everything (R-E5).
     guest: GuestAccess | None = None
     #: Records what capture read from a receipt user's document, in the caller's transaction (R-U9).
@@ -660,6 +663,8 @@ class Registry:
             own.append(notice_section())
         if any(module.reads_igv for module in self.modules):
             own.append(igv_section())
+        if any(module.reads_date_format for module in self.modules):
+            own.append(report_section())
         return LiveSettings(own)
 
     def by_name(self, name: str) -> Module:

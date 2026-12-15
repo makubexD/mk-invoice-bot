@@ -51,7 +51,7 @@ class _Sheets:
 def _written(lines: Sequence[Line] = RECORD) -> tuple[_Sheets, proforma.Content]:
     sheets = _Sheets()
     content = proforma.content_of(lines, Decimal("150.00"), TERMS)
-    asyncio.run(proforma.write(sheets, "file", HEADING, content))
+    asyncio.run(proforma.write(sheets, "file", HEADING, content, "%d/%m/%Y"))
     return sheets, content
 
 
@@ -196,7 +196,7 @@ def test_an_edit_of_the_terms_keeps_a_total_set_by_hand() -> None:
     """R-Q31, E-D280: a total that is not the sum of the lines survives another edit."""
     sheets, _ = _written()
     content = proforma.content_of(RECORD, Decimal("80.00"), TERMS)
-    asyncio.run(proforma.write(sheets, "file", HEADING, content))
+    asyncio.run(proforma.write(sheets, "file", HEADING, content, "%d/%m/%Y"))
     sheets.named["terms"] = [["A 30 días"]]
 
     assert _edit(sheets, content).total == Decimal("80.00")
@@ -226,3 +226,11 @@ def test_more_lines_than_the_range_holds_are_refused() -> None:
     """R-Q30: VE-091's case."""
     with pytest.raises(proforma.TooManyLines):
         proforma.content_of(RECORD * 16, Decimal(0), TERMS)
+
+
+def test_the_dates_of_the_file_follow_the_date_format() -> None:
+    sheets = _Sheets()
+    content = proforma.content_of(RECORD, Decimal("150.00"), TERMS)
+    asyncio.run(proforma.write(sheets, "file", HEADING, content, "%Y-%m-%d"))
+    assert sheets.named[proforma.DATE] == [["2027-01-14"]]
+    assert sheets.named[proforma.VALID_UNTIL] == [["2027-01-16"]]

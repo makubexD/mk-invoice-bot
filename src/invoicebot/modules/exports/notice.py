@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.report_format import shown_date
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import records
 from invoicebot.modules.exports.screens import Seams, button, mark
@@ -65,7 +66,7 @@ async def due_notice(ctx: ModuleContext, operation: records.Operation) -> Notice
     supplier = await catalog_api.get_supplier(ctx.conn, ctx.areas, branch.party_id)
     text = ctx.texts["EM-201"].format(
         contact=contact.name,
-        date=f"{day:%d/%m/%Y}",
+        date=shown_date(ctx.settings, day),
         time=f"{hour:%H:%M}",
         place=branch.address,
         type=operation.container_type or "—",
