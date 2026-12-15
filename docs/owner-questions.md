@@ -719,3 +719,14 @@ photo may be a different invoice.
 | A. Keep it open / B. Close it when the new reading has its RUC, serie, número | A now: a failed read often lacks all three |
 
 - **Source:** spec 03 §4.
+
+### 50. Resultados: how far back the gastos without an embarque go
+
+The question "¿Qué gasto añado a este embarque?" lists every gasto that has no embarque, newest first, 6 to a page,
+with "Más" for the older ones. The spec said "recent" but gave no age or count, so nothing is cut.
+
+| Options                                                            | Recommended and why                                             |
+| ------------------------------------------------------------------ | --------------------------------------------------------------- |
+| A. All of them, paged / B. Only those of the last N days or months | A now: an old gasto is still reachable and the list stays short |
+
+- **Source:** [spec](../specs/erp/results/spec.md) R-W7, [mock-up](mockups-e8-results.md).

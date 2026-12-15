@@ -90,6 +90,17 @@ Gastos recientes sin embarque:
 [1] [2] [Más] [Volver]
 ```
 
+The list is not cut by age: newest first, 6 to a page. "Más" shows the next page, so an old gasto is still reachable (question 50).
+
+```text
+RS-005 (after "Más")
+Resultados · RK-2026-013
+Gastos recientes sin embarque:
+1. G-2026-11-18 · Movilidad · S/ 45.00
+2. G-2026-11-04 · Fumigación · S/ 236.00
+[1] [2] [Más] [Volver]
+```
+
 ## 3. Saying which container a gasto belongs to
 
 One extra question (E-D033) when a gasto is registered in `/gastos`, only for categories marked as container costs
