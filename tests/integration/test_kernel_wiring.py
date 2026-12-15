@@ -27,6 +27,7 @@ from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE as SHIPPED_MODULES
+from invoicebot.store import ops_state
 from invoicebot.sunat.fake import FakeSunat
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -334,3 +335,28 @@ async def test_the_mail_is_watched_only_for_a_module_that_has_a_handler(
         cast(partial[Any], loop) for loop in erp.periodic if getattr(loop, "args", ("",))[0] == "mail_watch"
     ]
     assert all(watch.args[3] is not None for watch in watches)  # BR-O08: the watch needs its stuck hook
+
+
+async def test_wiring_alerts_a_job_an_earlier_run_never_finished(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D5, K-033: a marker found while wiring becomes one alert and is removed."""
+    (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
+    deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'K-033'")
+        await conn.execute("DELETE FROM ops_state WHERE key = 'K-033:admin'")
+        await ops_state.stamp(conn, "after_running:admin:left")
+
+    erp = await erp_wiring(
+        db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps, code_key=CODE_KEY
+    )
+
+    assert erp is not None
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = 'K-033'")
+        row = await cur.fetchone()
+        assert row is not None
+        assert row[0] > 0
+        assert await ops_state.last(conn, "after_running:admin:left") is None
+        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'K-033'")

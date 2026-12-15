@@ -147,9 +147,7 @@ profile, and the laptop agent's checks. Stale statements were corrected in the d
 Covered: worker, jobs, outbox, sweeps, self-check, daily tasks, supervisor, `/health`, config reload, webhook watch and
 every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and reset had only a log-call grep.
 
-| Where        | Gap                                                                                                                     |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| After commit | A restart that cuts an after-commit job off alerts nobody: unfinished jobs are not recorded (a failed one sends K-033). |
+No gap open.
 
 ## specs/02-requirements (checked 2026-12-14)
 

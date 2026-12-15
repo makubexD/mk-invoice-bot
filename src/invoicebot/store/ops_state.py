@@ -83,3 +83,14 @@ async def not_claimed_since(
     )
     seen = {str(row[0]): bool(row[1]) for row in await cur.fetchall()}
     return [k for k in keys if seen.get(k)], [k for k in keys if k not in seen]
+
+
+async def delete(conn: AsyncConnection[Any], key: str) -> None:
+    """Remove ``key`` (R-K05). Does not commit."""
+    await conn.execute("DELETE FROM ops_state WHERE key = %s", (key,))
+
+
+async def take(conn: AsyncConnection[Any], prefix: str) -> bool:
+    """Remove every key starting with ``prefix`` and say whether there was one. Does not commit."""
+    cur = await conn.execute("DELETE FROM ops_state WHERE starts_with(key, %s) RETURNING key", (prefix,))
+    return await cur.fetchone() is not None

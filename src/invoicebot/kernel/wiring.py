@@ -206,6 +206,8 @@ async def erp_wiring(
     focus_timeout = timedelta(minutes=erp.focus_timeout_minutes)
     settings = DailySettings(cfg.owner.profile, _utc_now, focus_timeout, admin_profiles(cfg))
     after = AfterCommit(pool, services, texts, settings)
+    # Before any message is taken, so every marker found is from an earlier run.
+    await after.report_unfinished(registry.modules)
     front_door = FrontDoor(registry, focus_timeout, texts, services, after, cfg.limits.held_notices)
     daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
     on_stuck = stuck_alert(pool, cfg.profiles, timedelta(hours=cfg.ops.self_alerts.realert_hours))
