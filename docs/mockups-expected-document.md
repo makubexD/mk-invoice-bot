@@ -1,6 +1,6 @@
 # Expected documents: chat mock-ups (R-G11, E-D063)
 
-Draft for the owner, 2026-12-14. Nothing is built. Every name, number and amount here is invented.
+Decided by the owner 2026-12-14 and built with the recommended options (E-D699). Every name, number and amount here is invented.
 
 Today an expense expects only its invoice. `changes.expect_document` can record a guía or a named document as
 expected, but no screen calls it. These screens add that.
@@ -36,7 +36,7 @@ Factura: falta
 [Volver]
 ```
 
-Seven rows at most, so WhatsApp shows one list.
+Eight rows at most with "Ya no falta", so WhatsApp shows one list.
 
 ## 2. What is missing
 

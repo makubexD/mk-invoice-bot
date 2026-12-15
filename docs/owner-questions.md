@@ -10,7 +10,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | ----- | --------------- | ------------------------------------------------- | -------------------------- |
 | **A** |                 | **Blocking: a build waits for you**               |                            |
 | 1     | People          | Add Telegram to a WhatsApp person, contact cards  | Approve the mock-ups       |
-| 2     | Gastos          | "A document is missing" screens                   | Build as drawn             |
+| 2     | Gastos          | "A document is missing" screens                   | Decided: built             |
 | 3     | Embarques       | "Resultado" button on the card                    | Once sailed                |
 | 4     | Recibos         | Answer to a plain "hola"                          | Decided: once a day, built |
 | **B** |                 | **A fix or a spec correction waits for you**      |                            |
@@ -60,6 +60,8 @@ Bot:  Listo: PERSONA DE EJEMPLO ya puede escribir al bot desde 51XXXXXXXXX.
 
 ### 2. Gastos: marking a missing document
 
+**Decided** 2026-12-14: build as drawn, with the recommended option of every point (E-D699). Built.
+
 Today an expense only expects its invoice. Add a way to say a guía or another paper is still missing?
 
 ```text
@@ -79,8 +81,7 @@ Bot:  Anotado: falta guía.
 | e. Words "Falta un documento", "Ya no falta"                                           | accept / change          | Accept: short and clear                                       |
 | f. A mailed file clears a paper by its name; a mailed guía does not clear "falta guía" | leave / change           | Leave until the screens are used                              |
 
-- **Blocks:** R-G11 (the screens).
-- **Source:** [mockups-expected-document.md](mockups-expected-document.md), "Open points"; spec-gaps row R-G11, mvp4a E-D063.
+- **Source:** [mockups-expected-document.md](mockups-expected-document.md), "Open points"; mvp4a E-D063, E-D699.
 
 ### 3. Embarques: "Resultado" button on the card
 

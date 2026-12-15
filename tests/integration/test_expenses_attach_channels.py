@@ -142,7 +142,14 @@ async def test_an_invoice_named_by_its_file_asks_only_the_total(
     done = await chat.send("1200")
     card = await chat.press(f"gas_card_{expense.id}")
 
-    assert _titles(kinds) == ["Factura", "Guía", "Cotización", "Constancia de pago", "Otro documento"]
+    assert _titles(kinds) == [
+        "Factura",
+        "Guía",
+        "Cotización",
+        "Constancia de pago",
+        "Otro documento",
+        "Volver",
+    ]
     assert [r.rule_id for r in (*asked, *total, *done)] == ["GA-011", "GA-013", "GA-014"]
     assert done[0].text.endswith("(01_Grifo Sur) -- F001-123")
     assert "Factura: F001-123 · S/ 1,200.00" in card[0].text
