@@ -87,9 +87,14 @@ async def _one(task: TaskContext, settings: ExportsSettings, issuer: Issuer | No
         except IssueNotSent as error:
             await _not_sent(task, conn, issue, operation.number, error.reason)
             return True
-        except Exception:
+        except Exception as error:
             # Left alone it would fail every run and hold up every attempt behind it. "data" is approximate.
-            logger.exception("exports: attempt %s could not be built; ended as not sent", issue.id)
+            # The class only: the error text can hold the document's values (R-9.16).
+            logger.error(
+                "exports: attempt %s could not be built; ended as not sent",
+                issue.id,
+                extra={"error_type": type(error).__name__},
+            )
             await _not_sent(task, conn, issue, operation.number, _DATA)
             return True
         sent_at = await issues.mark_sent(conn, issue.id, prepared.xml)
