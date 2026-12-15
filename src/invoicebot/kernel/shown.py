@@ -10,9 +10,15 @@ _LINK = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*://|www\.)\S*", re.IGNORECASE)
 #: What WhatsApp or Telegram would format or turn into a link, mention or command.
 #: A slash or a dot becomes a look-alike, so "S/ 10" and "a.pdf" still read; the other dots link too.
 _ACTIVE = str.maketrans({**dict.fromkeys("*~`_@", " "), "/": "∕", **dict.fromkeys(".。．｡", "․")})
-#: An address keeps its ``_``, ``@`` and dots; it is matched raw and only shown changed.
-_ADDRESS = str.maketrans({**dict.fromkeys("*~`", " "), "/": "∕"})
+#: An address keeps its ``_`` and ``@``, and its dots as look-alikes; it is matched raw, only shown changed.
+_ADDRESS = str.maketrans({**dict.fromkeys("*~`#$&'{|}^", " "), "/": "∕", **dict.fromkeys(".。．｡", "․")})
 _ADDRESS_MAX = 64
+#: A domain (``evil.com``, ``a.pe/x``) with no scheme, which a client may link all the same.
+_DOMAIN = re.compile(
+    r"\w[\w-]*(?:[.。．｡][\w-]+)*[.。．｡](?:com|net|org|edu|gov|info|biz|app|dev|xyz|top|site|online|shop|link|me|tv|"
+    r"io|co|pe|us|es|mx|ar|br|cl|cn|ru|uk|de|fr|ly|cc|ws|to)(?![\w-])",
+    re.IGNORECASE,
+)
 
 
 def line(text: str, limit: int, *, strip_links: bool = True) -> str:
@@ -32,6 +38,12 @@ def file_name(text: str, limit: int) -> str:
     whole = line(text, _READ_MAX, strip_links=False)
     tail = 8
     return whole if len(whole) <= limit else f"{whole[: limit - tail - 1].rstrip()}…{whole[-tail:]}"
+
+
+def has_link(text: str) -> bool:
+    """Whether ``text`` holds a web address, a domain or a mail address a chat may turn into a link."""
+    head = text[:_READ_MAX]
+    return bool(_LINK.search(head) or _DOMAIN.search(head) or "@" in head)
 
 
 def address(text: str) -> str:

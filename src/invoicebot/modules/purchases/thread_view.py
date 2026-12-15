@@ -6,7 +6,7 @@ import asyncio
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.kernel import store
+from invoicebot.kernel import shown, store
 from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
@@ -37,8 +37,8 @@ async def _thread(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     def entry(mail: ReadMail, zone: ZoneInfo) -> str:
         """Marked unless it left from our mailbox, or its sender is vouched for and known."""
         known = mail.sender in ours or thread_mail.is_suppliers(mail.sender, address)
-        shown = _entry(mail, zone)
-        return shown if mail.sent or (mail.verified and known) else f"{mark}\n{shown}"
+        text = _entry(mail, zone)
+        return text if mail.sent or (mail.verified and known) else f"{mark}\n{text}"
 
     async def show(task: TaskContext) -> None:
         try:
@@ -71,8 +71,6 @@ async def _last(mailbox: CompanyMail, thread_id: str) -> list[ReadMail]:
 
 def _entry(mail: ReadMail, zone: ZoneInfo) -> str:
     """Date, who and the start of the text; the last two are the writer's, so both are cut."""
-    sender = " ".join(mail.sender.split())[:_SENDER_CHARS]
-    text = " ".join((mail.body or mail.snippet).split())
-    if len(text) > _TEXT_CHARS:
-        text = f"{text[:_TEXT_CHARS]}…"
+    sender = shown.address(mail.sender)[:_SENDER_CHARS]
+    text = shown.line(mail.body or mail.snippet, _TEXT_CHARS + 1)  # the cut adds the "…"
     return f"{mail.received.astimezone(zone):%d/%m} {sender}\n{text}"

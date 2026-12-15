@@ -312,3 +312,14 @@ async def test_unusable_files_do_not_use_up_the_five(files: Files) -> None:
 
     assert len(await files.saved()) == 5
     assert await sent(files.rig.pool, "EM-100") == []
+
+
+async def test_a_file_name_from_a_stranger_is_not_a_link(files: Files) -> None:
+    """EM-075: the name a mail gave the file is shown with no clickable link."""
+    await files.arrives(("www.x.example.pdf", b"%PDF-1.7 other"))
+
+    await files.run()
+
+    [told] = await sent(files.rig.pool, "EM-075")
+    assert "www.x.example" not in told.text
+    assert "x․example" in told.text

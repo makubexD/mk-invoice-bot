@@ -23,6 +23,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.report_format import shown_date
+from invoicebot.kernel.shown import line as unlinked
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drafts, drive, ids, records, reply_files
 from invoicebot.modules.sales.audit import By, audit_change
@@ -123,7 +124,7 @@ async def arrived(
     name = "" if customer is None else customer.short_name
     until = await lapsed(conn, quote, task.now().astimezone(ZoneInfo(task.timezone)).date())
     shown = _named(task.texts, files)
-    values: dict[str, object] = {"customer": name, "snippet": mail.snippet[:_SNIPPET_MAX]}
+    values: dict[str, object] = {"customer": name, "snippet": unlinked(mail.snippet, _SNIPPET_MAX)}
     if until is None:
         values["files"] = shown
     else:
@@ -196,7 +197,7 @@ async def _said(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> dict[
     row = await cursor.fetchone()
     return {
         "customer": "" if customer is None else customer.short_name,
-        "snippet": ("" if row is None else row[0] or "")[:_SNIPPET_MAX],
+        "snippet": unlinked("" if row is None else row[0] or "", _SNIPPET_MAX),
     }
 
 

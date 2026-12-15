@@ -100,7 +100,7 @@ async def test_a_subject_in_any_language_is_listed_and_opened(
     card = await chat.press(buttons(listed)["1"])
 
     assert "(1)" in said(listed)
-    assert BANK in said(card)
+    assert BANK.replace(".", "․") in said(card)
     assert "\x00" not in said(card)
 
 
