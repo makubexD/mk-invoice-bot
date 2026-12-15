@@ -173,13 +173,13 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 `R-5.4`, `R-5.7`, `R-7.14`, `R-7.16`, `R-8.1`, `R-9.4`, `R-9.10`, `R-9.14` to `R-9.16`, `R-11.1`, `R-11.6`,
 `R-11.13` and the `/pagado`, `/gaps` and `/gap` commands. `R-12.1` to `R-12.6` and `R-12.8` are v1.1.
 
-| Where         | Gap                                                                                                                                                                                  |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| R-1.11, R-8.2 | An upload whose media is unusable (expired, ill-formed ref) is logged and skipped, with no reply. A refused one (BR-E07) is now answered. Owner: what should the sender read?        |
-| R-9.1         | Measured over synthetic invoices, capture pipeline only (no ERP modules): 2026-12-14, 10 invoices, dev machine, steady 117.8 MB (limit 350), peak 234.2 MB. No live-host number.     |
-| R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                      |
-| R-9.5         | `/estado` shows no step timings: the text waits for the owner ([mock-up](mockups-estado-step-timings.md), copy question 29) and durations are only logged.                           |
-| R-7.8         | A resend reads the local PDF and XML, which the daily housekeeping removes once the invoice is `DONE`; after that a resend finds no file. Found by reading the code, not reproduced. |
+| Where         | Gap                                                                                                                                                                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-1.11, R-8.2 | An upload whose media is unusable (expired, ill-formed ref) is logged and skipped, with no reply. A refused one (BR-E07) is now answered. Owner: what should the sender read?                                                                 |
+| R-9.1         | Measured over synthetic invoices, capture pipeline only (no ERP modules): 2026-12-14, 10 invoices, dev machine, steady 117.8 MB (limit 350), peak 234.2 MB. No live-host number.                                                              |
+| R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                                                                               |
+| R-9.5         | `/estado` shows no step timings: the text waits for the owner ([mock-up](mockups-estado-step-timings.md), copy question 29) and durations are only logged.                                                                                    |
+| R-7.8         | A resend reads the local PDF and XML, which the daily housekeeping removes once the invoice is `DONE`; after that the resend job fails, only the admins are alerted and the sender gets no answer. Found by reading the code, not reproduced. |
 
 Fixed in the same change: a refused manual upload got no reply (R-1.11); an unreadable Telegram message was not logged
 (R-1.2); an edit kept the earlier "Confirmar" (D126); BR-D10 after a laptop receipt or "Ya llegó" had no folder link
