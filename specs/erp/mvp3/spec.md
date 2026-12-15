@@ -519,6 +519,8 @@ Added with the colours of the packing list's header and links (R-E49): EM-601 "C
 
 Added with the margins (R-E51): EM-615 "Margen de la hoja" (the name of the choice), EM-616 "Angosto" and EM-617 "Ancho" (its values; "Normal" is EM-581).
 
+Added with the reminder windows: EM-618 "El inicio debe ser antes del fin de ese horario. Cambia primero el otro extremo y vuelve a intentarlo." (the refusal of a guide or BL window whose start is not before its end).
+
 ## 6. Decisions
 
 | Id     | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |

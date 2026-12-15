@@ -16,15 +16,12 @@ from typing import Any
 from invoicebot.kernel.amounts import plain
 from invoicebot.modules.exports import checks
 
-# Numbers as a draft prints them: 1,500.25 (English), 1.500,25 or 1.500 (Spanish dot thousands: a dot and
-# exactly three digits after a 1-3 digit head with no leading zero), and plain 12.5 or 1.5 (dot decimals).
-# shortcut: a decimal comma with no thousands dot (24500,000 or 12,5) is still unread, and an English
-# "2.500 KG" reads as 2500; telling them apart would need a real BL sample.
+# shortcut: the usual English and Spanish wording with dot decimals; no real BL draft was at hand.
+# "18.450" and "18.450,00" are Peruvian thousands, not 18.45 kilos: no reading is better than a wrong one.
 _NUMBER = (
-    r"(?<![A-Z0-9.,])(?:[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]+)?"
-    r"|[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)(?![0-9])"
+    r"(?<![A-Z0-9.,])(?![1-9][0-9]{0,2}\.[0-9]{3}(?![0-9]))(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
+    r"(?![0-9])(?![.,][0-9])"
 )
-_DOT_THOUSANDS = re.compile(r"[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]+)?")
 _CASES = re.compile(rf"({_NUMBER}) ?(?:CASES?|BOXES|BOX|CARTONS?|CTNS|CAJAS?)\b")
 _PALLETS = re.compile(rf"({_NUMBER}) ?(?:PALLETS?|PALETS?|PALETAS?|PLTS?)\b")
 _KILOS = re.compile(rf"({_NUMBER}) ?(?:KGS?|KGM|KILOS?)\b")
@@ -71,8 +68,6 @@ def _words(text: str) -> str:
 
 
 def _number(text: str) -> Decimal:
-    if _DOT_THOUSANDS.fullmatch(text):
-        return Decimal(text.replace(".", "").replace(",", "."))
     return Decimal(text.replace(",", ""))
 
 

@@ -15,6 +15,7 @@ from typing import Protocol
 from invoicebot.auth.msal_cache import AuthRequired, CheckInconclusive
 from invoicebot.channels.base import Button
 from invoicebot.config.models import Profile
+from invoicebot.logging import error_where
 from invoicebot.pipeline.outgoing import queue_admin_alert
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.sinks.google_api import GoogleError, GoogleTransient
@@ -22,6 +23,11 @@ from invoicebot.store.db import Pool
 from invoicebot.store.token_checks import Provider, record_inconclusive, record_ok, record_refused
 
 logger = logging.getLogger(__name__)
+
+
+class TokenChecksFailed(RuntimeError):
+    """At least one account's check raised something unexpected; the other accounts were still checked."""
+
 
 #: The rule of the admins' message (BR-D28).
 RULE_GRANT_REFUSED = "BR-D28"
@@ -54,9 +60,12 @@ async def watch_tokens(
     """Check every signed-in account's token; trouble with one never stops the next (R-6.7).
 
     A database failure ends the day's run: the daily claim stays and ``run_due`` logs it.
+    An unexpected failure of one account is logged, the others are still checked, and the run then raises
+    :class:`TokenChecksFailed` so ``run_due`` tells the admins (BR-O06).
     ``connect`` builds the account's "Conectar" button (R-K42); None when there is no chat sign-in.
     """
     name = provider.capitalize()
+    failed = 0
     for account, account_tokens in tokens.items():
         if not account_tokens.is_signed_in():
             logger.debug("%s token check skipped for %s: never signed in", name, account)
@@ -69,9 +78,16 @@ async def watch_tokens(
             cause = err.cause if isinstance(err, CheckInconclusive) else type(err).__name__
             logger.warning("%s token check of %s was inconclusive (%s)", name, account, cause)
             await _tell_stuck(pool, profiles, provider, account)
+        except Exception as err:  # an unexpected failure of one account must not skip the next (R-6.7)
+            logger.error(
+                "%s token check of %s failed: %s at %s", name, account, type(err).__name__, error_where(err)
+            )
+            failed += 1
         else:
             async with pool.connection() as conn, conn.transaction():
                 await record_ok(conn, account, provider)
+    if failed:
+        raise TokenChecksFailed(f"{failed} {name} token checks failed")
 
 
 async def _tell_once(

@@ -57,6 +57,8 @@ FOCUS_START = "start"
 _FOCUS_REASONS = frozenset({"focus", "file_question", "file_press"})
 _NO_ACCESS = "K-002"
 _DB_PERSON_COMMANDS = "K-005"
+#: The welcome that lists a receipt user's commands when they have another module's too (R-U8).
+_WELCOME_COMMANDS = "K-007"
 _DB_PERSON_NO_AREAS = "K-006"
 _DB_PERSON_NO_COMMANDS = "K-009"
 
@@ -332,12 +334,12 @@ class FrontDoor:
     async def _help_once_a_day(self, conn: AsyncConnection[Any], msg: InboundMessage) -> None:
         """Answer a plain text capture left unread as ``/ayuda``, once a day per person (E-D504).
 
-        A K-018 or K-005 already queued that day, to ``/ayuda`` or as a welcome, counts. Capture has
+        A K-018, K-005 or K-007 already queued that day, to ``/ayuda`` or as a welcome, counts. Capture has
         stored the message and holds the sender's lock, so two texts cannot both be answered.
         """
         granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
         text_id, text = self._db_person_text(granted)
-        help_ids = (texts_es.RECEIPTS_HELP, _DB_PERSON_COMMANDS)
+        help_ids = (texts_es.RECEIPTS_HELP, _DB_PERSON_COMMANDS, _WELCOME_COMMANDS)
         if not await outbox.queued_today(conn, msg.profile_id, help_ids, self.services.timezone):
             await queue_message(conn, Addressee(msg.channel, msg.profile_id), fit(text), rule_id=text_id)
 

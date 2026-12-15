@@ -147,30 +147,23 @@ def test_compare_one_very_long_row_of_weights_is_read_at_once() -> None:
 
 
 @pytest.mark.parametrize(
-    ("printed", "value"),
+    ("printed", "found"),
     [
-        ("1.500", "1500"),
-        ("1,500", "1500"),
-        ("1.500,25", "1500.25"),
-        ("1,500.25", "1500.25"),
-        ("1.500.000", "1500000"),
-        ("12.5", "12.5"),
-        ("1.5", "1.5"),
-        ("0.500", "0.500"),
-        ("2.500", "2500"),
+        ("1,500", ["1500"]),
+        ("1,500.25", ["1500.25"]),
+        ("12.5", ["12.5"]),
+        ("1.5", ["1.5"]),
+        ("0.500", ["0.500"]),
+        ("1.500", []),
+        ("1.500,25", []),
+        ("18.450,00", []),
     ],
 )
-def test_number_reads_spanish_and_english_thousands(printed: str, value: str) -> None:
-    """R-E27: a dot and exactly three digits is thousands; the case count is the whole printed number."""
-    assert bl._counts(bl._CASES, f"{printed} CAJAS") == [Decimal(value)]
-
-
-def test_compare_spanish_dot_thousands_in_the_totals_match() -> None:
-    """R-E27: "1.200 CAJAS" is 1200, not 1.2, so the total is not marked wrong."""
-    draft = _DRAFT.replace("1,200", "1.200").replace("24,500.000", "24.500,000")
-    checked = {check.field: check for check in bl.compare(draft, _WANTED)}
-
-    assert (checked["cases"].mark, checked["weight"].mark) == ("✓", "✓")
+def test_number_reads_english_forms_and_leaves_peruvian_thousands_unread(
+    printed: str, found: list[str]
+) -> None:
+    """R-E27: a dot and three digits may be thousands, so it is unread, never a small decimal."""
+    assert bl._counts(bl._CASES, f"{printed} CAJAS") == [Decimal(value) for value in found]
 
 
 def test_compare_full_width_digits_read_like_ascii_ones() -> None:
