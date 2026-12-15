@@ -105,3 +105,10 @@ def test_every_amount_field_has_a_spanish_name() -> None:
 
     assert names <= FIELD_DESC.keys()
     assert fields_values_desc([("discounts", "0.00")]) == "descuentos 0.00"
+
+
+def test_done_without_pdf_promises_nothing_later() -> None:
+    """BR-D17: nothing adds a PDF after DONE, so the text says it is missing and promises no more."""
+    text = MESSAGES["BR-D17"].format(serie="F001", numero="123", razon_social="ACME", total="118.00")
+
+    assert text == "⚠️ Guardado F001-123 de ACME, S/ 118.00, pero sin PDF."

@@ -35,9 +35,9 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 25    | Captura         | Shop name for a portal you taught                  | Decided: A, built            |
 | 26    | Captura         | SUNAT line on your own company's invoice           | Decided: A, built            |
 | 27    | Captura         | A filing failure before the mail                   | Keep it                      |
-| 28    | Captura         | "I will add the PDF later"                         | Change the text              |
-| 29    | Captura         | What the queue limit counts                        | Invoices with work due       |
-| 30    | Captura         | Pause between requests to one portal               | Drop the sentence            |
+| 28    | Captura         | "I will add the PDF later"                         | Decided: A, built            |
+| 29    | Captura         | What the queue limit counts                        | Decided: A, built            |
+| 30    | Captura         | Pause between requests to one portal               | Decided: A, done             |
 | 31    | Captura         | Second Microsoft sign-in method                    | Change the requirement       |
 | 32    | Catálogo        | Two names that differ only by an accent            | Decided: A                   |
 | 33    | Ventas          | Money in favour when the mail bounces              | Keep it                      |
@@ -389,6 +389,8 @@ Bot:  ⚠️ Guardado F001-123 de COMERCIAL EJEMPLO S.A.C., S/ 118.00, pero aún
 - **Recommended:** A.
 - **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-D17".
 
+**Decided 2026-12-15: A.** Built: the text ends "…pero sin PDF."; no late-PDF build.
+
 ### 29. Captura: what the queue limit counts
 
 The limit counts the bot's pending tasks, retries due hours later included, and the text calls them invoices.
@@ -403,6 +405,8 @@ Bot:  Estoy procesando 20 comprobantes tuyos. Envíame este de nuevo cuando te a
 - **Recommended:** A.
 - **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-S01", and specs/03, §8.
 
+**Decided 2026-12-15: A.** Built (BR-S01): the limit counts each invoice once, only with work due now.
+
 ### 30. Captura: pause between requests to one portal
 
 The design asks for at least 10 seconds between requests to the same portal and a realistic browser name. Neither is
@@ -411,6 +415,8 @@ built: queued downloads run one right after another.
 - **A.** Drop the sentence until a portal blocks the bot. **B.** Build both now.
 - **Recommended:** A.
 - **Source:** [spec-gaps.md](spec-gaps.md), specs/03, §9.
+
+**Decided 2026-12-15: A.** The sentence is dropped from specs/03, §9.
 
 ### 31. Captura: the second Microsoft sign-in method
 
