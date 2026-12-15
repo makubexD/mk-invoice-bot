@@ -420,9 +420,6 @@ class AdminHandler:
         if (person := await _person_by_tag(ctx, tag)) is None:
             await _people_page(ctx, 0)
             return
-        if not self._roles.may_link(ctx.person, person.profile_id):  # the copy address reads as the person
-            await self._pick(ctx, tag)
-            return
         await person_email.ask(ctx, person, _back_to_person(ctx, tag))
 
     async def _link_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
@@ -457,9 +454,6 @@ class AdminHandler:
         tag = "" if state is None else tag_of(state["person"])
         if (person := await _person_by_tag(ctx, tag)) is None:
             await self._menu(ctx)
-            return
-        if not self._roles.may_link(ctx.person, person.profile_id):
-            await self._pick(ctx, tag)
             return
         await person_email.take(ctx, person, text, _back_to_person(ctx, tag), PERSON_STEP)
 

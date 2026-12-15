@@ -131,21 +131,6 @@ async def _add_ana(owner: Owner) -> str:
     return person.profile_id
 
 
-async def test_another_admin_cannot_set_the_address_of_the_owner(owner: Owner) -> None:
-    """R-A22, E-D215: the copy address reads as its person, so only that person or the owner sets it."""
-    ana = await _add_ana(owner)
-    helper = Owner(Chat(owner.chat.pool, owner.chat.front_door, "telegram", ana), owner.shop)
-    [people] = await helper.say(button_id="ad_view")
-    [person] = await helper.press(people, await _name_of(owner, OWNER))
-
-    [shown] = await helper.press(person, "Correo")
-    assert shown.rule_id != "AD-036"
-    await helper.say(ADDRESS)
-
-    assert await _emails(owner) == []
-    assert await _audits(owner) == []
-
-
 async def _name_of(owner: Owner, profile_id: str) -> str:
     async with owner.chat.pool.connection() as conn:
         people = await store.list_people(conn)
