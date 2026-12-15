@@ -44,6 +44,10 @@ Fixed in the same change: "Ignorar remitente" left on the list a mail whose fili
 
 ## specs/erp/mvp2a (checked 2026-12-14)
 
+Re-checked 2026-12-15 for the catalog changes since: ids of the spec found in `src/` and `tests/` (`R-C29` is
+"Not built" by the owner's decision). No bug. R-C18 lagged the code (cards drop the buttons a role may not press, #547);
+now brought up to the code.
+
 Covered: requirements `R-C1` to `R-C24` and `R-C27` to `R-C29`, the tables of section 3, the decisions of section 5 and
 the 165 `CA-` texts of section 4 (all equal to the code's, compared by script; the code holds further `CA-` texts from
 the part plans, which were not checked), against `src/`, `migrations/` and `tests/`, by reading the code. `R-C9` to
