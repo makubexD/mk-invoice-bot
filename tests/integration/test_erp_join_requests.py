@@ -1,5 +1,6 @@
 """Requests to join through the real webhooks of both channels (R-K30 to R-K33)."""
 
+import asyncio
 import hashlib
 import hmac
 import itertools
@@ -120,11 +121,12 @@ class _Bot:
         kind: str = "text",
         name: str = "Eva Ejemplo",
         text: str = MESSAGE,
+        message_id: str | None = None,
     ) -> None:
-        """Deliver one WhatsApp message."""
+        """Deliver one WhatsApp message; the same ``message_id`` twice is a Meta redelivery."""
         sender = {"from": number, "from_user_id": user_id}
         message = {
-            "id": f"wamid.join{next(_IDS)}",
+            "id": message_id or f"wamid.join{next(_IDS)}",
             "timestamp": str(int(datetime.now(UTC).timestamp())),
             "type": kind,
             "text": {"body": text},
@@ -180,6 +182,8 @@ async def _forget(pool: Pool) -> None:
             "k_held_messages",
             "outbox",
             "k_join_requests",
+            "k_join_approved",
+            "k_answered_presses",
             "k_grants",
             "k_audit",
             "k_focus",
@@ -692,6 +696,70 @@ async def test_an_unknown_whatsapp_press_is_answered_and_files_nothing(bot: _Bot
     assert answer["to"] == STRANGER_NUMBER
     assert await bot.rows("SELECT 1 FROM k_join_requests") == []
     assert await bot.queued() == []
+
+
+async def test_a_redelivered_whatsapp_press_is_answered_once(bot: _Bot) -> None:
+    """R-K35: Meta sends the same message id again; the unknown presser gets one text, a new press another."""
+    await bot.whatsapp(kind="interactive", message_id="wamid.press1")
+    await bot.whatsapp(kind="interactive", message_id="wamid.press1")
+    assert len(bot.answers()) == 1
+
+    await bot.whatsapp(kind="interactive", message_id="wamid.press2")
+    assert len(bot.answers()) == 2
+
+
+async def test_an_answered_press_is_forgotten_after_a_day(bot: _Bot) -> None:
+    """R-K35: the daily purge erases the ids of presses over 24 hours old, and keeps a fresh one."""
+    async with bot.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_answered_presses (press_key, created_at) VALUES"
+            " ('old', now() - interval '25 hours'), ('fresh', now())"
+        )
+        await join_requests.purge_expired(conn)
+    assert await bot.rows("SELECT press_key FROM k_answered_presses") == [("fresh",)]
+
+
+async def test_a_sender_whose_request_expired_may_ask_again_before_the_purge(bot: _Bot) -> None:
+    """R-K30: an expired request not yet erased does not silence its sender."""
+    await bot.telegram()
+    async with bot.pool.connection() as conn:
+        await conn.execute("UPDATE k_join_requests SET expires_at = now()")
+    await bot.telegram()
+
+    assert len(bot.answers()) == 2
+    assert len(await bot.rows("SELECT 1 FROM k_join_requests")) == 1
+    assert len(await bot.queued()) == 2
+
+
+async def test_two_first_messages_of_one_sender_file_one_request(bot: _Bot) -> None:
+    """R-K30: the check repeated under the lock keeps one request per sender."""
+    async with asyncio.TaskGroup() as group:
+        group.create_task(bot.telegram())
+        group.create_task(bot.telegram())
+
+    assert len(bot.answers()) == 1
+    assert len(await bot.rows("SELECT 1 FROM k_join_requests")) == 1
+
+
+@pytest.mark.parametrize("erp_yaml", ["enabled: [admin]\njoin_requests: {max_per_day: 1}\n"], indirect=True)
+async def test_a_sender_refused_by_a_limit_takes_no_lock(bot: _Bot) -> None:
+    """R-K32: past the daily limit a burst never queues behind the global lock."""
+    await bot.telegram()
+    async with bot.pool.connection() as holder, holder.transaction():
+        await holder.execute(join_requests._LOCK_SQL)
+        async with asyncio.timeout(5):
+            await bot.telegram(STRANGER + 1)
+    assert len(bot.answers()) == 1
+
+
+async def test_a_sender_already_asked_takes_neither_the_lock_nor_the_purge(bot: _Bot) -> None:
+    """R-K30: the cheap already-asked check comes first, so a burst never waits on the global lock."""
+    await bot.telegram()
+    async with bot.pool.connection() as holder, holder.transaction():
+        await holder.execute(join_requests._LOCK_SQL)  # another request holds the lock
+        async with asyncio.timeout(5):
+            await bot.telegram()  # the same sender again: answered at once, never queued behind it
+    assert len(bot.answers()) == 1
 
 
 @pytest.mark.parametrize("erp_yaml", ["enabled: [catalog]\n"], indirect=True)

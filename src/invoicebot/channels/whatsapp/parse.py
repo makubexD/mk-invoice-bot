@@ -52,12 +52,20 @@ class CodeStart:
 
 
 @dataclass(frozen=True)
+class StalePress:
+    """An unknown sender's button press: who pressed, and the message id that dedupes a redelivery."""
+
+    address: str = field(repr=False)
+    external_id: str
+
+
+@dataclass(frozen=True)
 class ParsedWebhook:
     """What one webhook call holds.
 
     ``unreadable`` has one entry per message that could not be read: the sender's digest,
     or None when it names no sender. ``learned`` are the bindings its messages teach.
-    ``stale_presses`` are the addresses of unknown senders who pressed a button (R-K35).
+    ``stale_presses`` are the unknown senders who pressed a button (R-K35).
     """
 
     messages: list[InboundMessage] = field(default_factory=list)
@@ -66,7 +74,7 @@ class ParsedWebhook:
     learned: list[Binding] = field(default_factory=list)
     code_starts: list[CodeStart] = field(default_factory=list)
     join_asks: list[JoinAsk] = field(default_factory=list)
-    stale_presses: list[str] = field(default_factory=list, repr=False)
+    stale_presses: list[StalePress] = field(default_factory=list, repr=False)
 
 
 @dataclass(frozen=True)
@@ -178,7 +186,7 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
         code = _code(raw, senders.index)
         if code is None:
             parsed.unknown_senders.append(digest)
-            _unknown(message_type, (number, user_id), senders, parsed)
+            _unknown(message_type, (number, user_id), external_id, senders, parsed)
         else:
             start = CodeStart(code, user_id, number, external_id, received_at, digest)
             parsed.code_starts.append(start)
@@ -211,7 +219,11 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
 
 
 def _unknown(
-    message_type: str, sender: tuple[str | None, str | None], senders: _Senders, parsed: ParsedWebhook
+    message_type: str,
+    sender: tuple[str | None, str | None],
+    external_id: str,
+    senders: _Senders,
+    parsed: ParsedWebhook,
 ) -> None:
     """Note what an unknown ``(number, user id)`` calls for: a press never asks to join (R-K30, R-K35)."""
     number, user_id = sender
@@ -220,7 +232,7 @@ def _unknown(
     if message_type not in _PRESSES:
         parsed.join_asks.append(_join_ask(number, user_id, senders.names))
     elif address := number or user_id:
-        parsed.stale_presses.append(address)
+        parsed.stale_presses.append(StalePress(address, external_id))
 
 
 def _join_ask(number: str | None, user_id: str | None, names: Mapping[str, str]) -> JoinAsk:
