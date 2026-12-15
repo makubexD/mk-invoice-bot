@@ -13,7 +13,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 from uuid import uuid4
 
 import httpx
@@ -123,7 +123,7 @@ async def test_read_body_gives_up_on_a_body_that_never_ends(monkeypatch: pytest.
     monkeypatch.setattr(intake_route, "BODY_READ_SECONDS", 0.05)
 
     class _Stalled:
-        headers: dict[str, str] = {}
+        headers: ClassVar[dict[str, str]] = {}
 
         async def stream(self) -> AsyncIterator[bytes]:
             yield b"x"
