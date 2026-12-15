@@ -47,6 +47,7 @@ _ROWS_MAX = 9
 _UNVERIFIED_MAX = 3
 _SUBJECT_MAX = 60
 _FACT_MAX = 120
+_FREE_TEXT = frozenset({"carrier_name", "driver_name", "terminal_name", "terminal_address"})
 #: The offers one unverified forwarder mail may raise (question 40); the day's limit is a setting.
 _UNVERIFIED_OFFERS_PER_MAIL = 2
 #: A loading day and hour as a button carries them.
@@ -146,6 +147,13 @@ def unit_mark(noted: records.Unit | None) -> str:
     return mark(repr([getattr(noted, name, None) for name in unit.names() if name not in unit.EXTRAS]))
 
 
+def _fact(name: str, value: unit.Value) -> str:
+    """One fact for chat; a free-text one (a name, an address) loses its links, a coded one is as read."""
+    if name in _FREE_TEXT and isinstance(value, str):
+        value = unlinked(value, _FACT_MAX)
+    return unit.line(name, value)
+
+
 async def _unit_offer(
     task: TaskContext,
     conn: AsyncConnection[Any],
@@ -157,9 +165,7 @@ async def _unit_offer(
     noted = await records.get_unit(conn, operation.id)
     if all(name in unit.EXTRAS or getattr(noted, name, None) == value for name, value in read.items()):
         return None
-    shown = "\n".join(
-        unlinked(unit.line(name, read[name]), _FACT_MAX) for name in unit.names() if name in read
-    )
+    shown = "\n".join(_fact(name, read[name]) for name in unit.names() if name in read)
     buttons = (
         button("munit", task.texts["EM-123"], f"{operation.id}_{mail.id}_{unit_mark(noted)}"),
         button("unit", task.texts["EM-124"], operation.id),

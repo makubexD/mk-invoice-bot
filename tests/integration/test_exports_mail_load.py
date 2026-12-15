@@ -147,7 +147,9 @@ async def test_a_free_text_fact_from_a_mail_shows_no_link(rig: Rig) -> None:
     await rig.arrives(
         "t1",
         "ABC123456",
-        html_text="Contenedor: ABCU1234567\nPlaca: ABC-123\nTransportista: Ver https://x.example/a www.x.example",
+        html_text=(
+            "Contenedor: ABCU1234567\nPlaca: ABC-123\nTransportista: Ver https://x.example/a www.x.example"
+        ),
     )
 
     [offer] = await sent(rig.pool, "EM-019")

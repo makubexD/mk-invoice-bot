@@ -16,6 +16,7 @@ from invoicebot.kernel import notice_holds, notices, store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import MailSend, TaskContext
+from invoicebot.kernel.shown import address as address_shown
 from invoicebot.kernel.shown import file_name
 from invoicebot.kernel.shown import line as unlinked
 from invoicebot.modules.catalog import api as catalog_api
@@ -222,7 +223,7 @@ class PurchasesMail:
         address = await mail_records.address_of(conn, request.id, current)
         if not thread_mail.is_suppliers(mail.sender, address):
             shown = 0 < len(mail.sender) <= _ADDRESS_CHARS
-            writer = mail.sender if shown else task.texts["CP-525"]
+            writer = address_shown(mail.sender) if shown else task.texts["CP-525"]
             await self._tell_reply(task, conn, about, [("CP-193", {"writer": writer}, ())], held=False)
             return
         names = [_base_name(name) for name in mail.attachment_names[:_NAMES_KEPT]]

@@ -390,3 +390,16 @@ async def test_a_reply_text_and_file_name_show_no_link(db_pool: Pool, tmp_path: 
     for message in (text, told[-1]):
         assert "https" not in message.text
         assert "www.x.example" not in message.text
+
+
+async def test_ver_correo_shows_no_link_either(db_pool: Pool, tmp_path: Path) -> None:
+    """CP-114: the stored snippet is shown again by "Ver correo", still with no link."""
+    chat, mail, _ = await _sent_request(db_pool, tmp_path)
+    (text, _) = await _answered(db_pool, chat, mail, snippet="Mire https://x.example/a o www.x.example")
+
+    (shown,) = await chat.press(_ids(text)[2])
+
+    assert shown.rule_id == "CP-010"
+    assert "Mire" in shown.text
+    assert "https" not in shown.text
+    assert "x.example" not in shown.text

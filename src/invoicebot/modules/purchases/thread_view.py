@@ -71,6 +71,6 @@ async def _last(mailbox: CompanyMail, thread_id: str) -> list[ReadMail]:
 
 def _entry(mail: ReadMail, zone: ZoneInfo) -> str:
     """Date, who and the start of the text; the last two are the writer's, so both are cut."""
-    sender = " ".join(mail.sender.split())[:_SENDER_CHARS]
+    sender = shown.address(mail.sender)[:_SENDER_CHARS]
     text = shown.line(mail.body or mail.snippet, _TEXT_CHARS + 1)  # the cut adds the "…"
     return f"{mail.received.astimezone(zone):%d/%m} {sender}\n{text}"

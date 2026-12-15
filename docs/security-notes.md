@@ -41,3 +41,4 @@ Rechecked 2026-12-15: `pip-audit` on the exported lock finds nothing; `urllib3` 
 `opencv-python-headless` 5.0 to 5.1 applied (QR decode and OCR preprocessing compared by hash on the 6 sample photos:
 same result before and after). The other open minors above are unchanged, and `requires-python` and the image's
 Python (3.12.16) are the same.
+| Low      | Stranger's mail text still shown with links, after the strip of subjects, snippets and file names: sales file names (`sales/replies.py` VE-523, `sales/reply_files.py` VE-098 and VE-190, `sales/screens_pay.py`), `sales/mail_events.py` VE-037 `reply_subject`, and `exports/screens_send.py` EM-077 reply-all addresses and file names. Senders are verified customers or thread addresses. | Run them through `kernel/shown` (`file_name`, `line`, `address`). `address` keeps dots and `#`: whether a chat links `www.x.com#@b.co` is untested. |
