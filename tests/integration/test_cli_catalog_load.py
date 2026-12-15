@@ -54,7 +54,10 @@ CLIENT_SECRET_KEY = "google_client_secret"  # noqa: S105  # the store key's name
 
 
 def _drive(
-    *, token_status: int = httpx.codes.OK, listing_status: int = httpx.codes.OK
+    *,
+    token_status: int = httpx.codes.OK,
+    listing_status: int = httpx.codes.OK,
+    second_download: int | None = None,
 ) -> httpx.MockTransport:
     """A scripted Google: a folder holding one invoice XML, and ``Cerrada``, which it refuses to list."""
     tree = {
@@ -64,6 +67,8 @@ def _drive(
         ],
         FOLDER_ID: [{"id": FILE_ID, "name": "a.xml", "mimeType": "application/xml", "size": "900"}],
     }
+    if second_download is not None:
+        tree[FOLDER_ID].append({**tree[FOLDER_ID][0], "id": "file-id-0002", "name": "b.xml"})
 
     def handler(request: httpx.Request) -> httpx.Response:
         if str(request.url) == TOKEN_URL:
@@ -75,6 +80,8 @@ def _drive(
             if parent not in tree:
                 return httpx.Response(403)
             return httpx.Response(200, json={"files": tree[parent]})
+        if second_download is not None and request.url.path.endswith("file-id-0002"):
+            return httpx.Response(second_download)
         return httpx.Response(200, content=INVOICE)
 
     return httpx.MockTransport(handler)
@@ -177,6 +184,47 @@ async def test_real_run_saves_and_queues_one_report_with_three_buttons(
         rows = await cur.fetchall()
     assert len(rows) == 1
     assert len(rows[0][0]["buttons"]) == 3
+
+
+@pytest.mark.usefixtures("clean")
+async def test_a_401_after_the_first_file_reports_what_was_saved(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-C23: a sign-in lost in the middle keeps what was read and tells the owner it stopped (CA-578)."""
+    settings = _settings(db_pool, tmp_path, LOAD)
+
+    code, shown = await _run(settings, _drive(second_download=401))
+
+    assert code == 1
+    assert "archivos leídos: 1" in shown
+    assert shown[-1] == "catalog-load: the load stopped early (AuthRequired); only what was read is counted"
+    assert await _count(db_pool, "SELECT count(*) FROM catalog_products") == 1
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' IN ('CA-030', 'CA-578')"
+        )
+        rows = await cur.fetchall()
+        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'CA-578'")
+    assert [row[0]["rule_id"] for row in rows] == ["CA-578"]
+    assert "se cortó antes de terminar" in rows[0][0]["text"]
+
+
+@pytest.mark.usefixtures("clean")
+async def test_a_dry_run_cut_short_says_so_and_queues_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-C23, E-D069: a dry run that loses the sign-in shows its counts and saves and queues nothing."""
+    settings = _settings(db_pool, tmp_path, LOAD)
+
+    code, shown = await _run(settings, _drive(second_download=401), "--dry-run")
+
+    assert code == 1
+    assert shown[-2:] == [
+        DRY_RUN_LINE,
+        "catalog-load: the load stopped early (AuthRequired); only what was read is counted",
+    ]
+    assert await _count(db_pool, "SELECT count(*) FROM catalog_products") == 0
+    assert await _count(db_pool, "SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = 'CA-578'") == 0
 
 
 @pytest.mark.usefixtures("clean")

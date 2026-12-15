@@ -47,11 +47,9 @@ the 165 `CA-` texts of section 4 (all equal to the code's, compared by script; t
 the part plans, which were not checked), against `src/`, `migrations/` and `tests/`, by reading the code. `R-C9` to
 `R-C12` and `R-C22` were checked clause by clause on 2026-12-14; part of the decisions were only sampled.
 
-| Id    | Gap                                                                                                                                                                            |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| R-C23 | A 401 after the load has started still ends it: what was saved stays and no report is queued (`catalog_load/command.py`). Left because the token is renewed before it expires. |
-| R-C11 | CA-171 and CA-191 do not say which category was picked. New copy.                                                                                                              |
-| R-C11 | "Unique within the group" still tells accents apart: "Aceités" is created next to "Aceites". Owner call.                                                                       |
+| Id    | Gap                                                                                                      |
+| ----- | -------------------------------------------------------------------------------------------------------- |
+| R-C11 | "Unique within the group" still tells accents apart: "Aceités" is created next to "Aceites". Owner call. |
 
 Fixed in the same change: typing a vendor's name on the catalog home failed (R-C4), and restoring a supplier's or
 vendor's version wrote back the legal name and address SUNAT had since filled (R-C27, E-D690).
@@ -116,8 +114,8 @@ Covered: all 40 requirements (`R-K1` to `R-K41`, `R-K9` being reserved), the 33 
 `E-D214`, `E-D215`, `E-D221` to `E-D225`, `E-D440` to `E-D443` and `E-D680` to `E-D687`, and the 81 texts in the
 tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug found.
 
-| Id    | Gap                                                                                                                                                                                                          |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Id  | Gap |
+| --- | --- |
 
 Fixed in the same change: tests that cited `R-K9` (reserved), and two store tests that cited `R-K2`, for other behavior
 now cite `R-K12`, `R-K6` and spec section 3.
