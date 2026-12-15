@@ -159,6 +159,8 @@ async def _restore(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     except LookupError:
         await ctx.open(ids.HOME, msg)
         return
+    # The question is answered: a second "Sí" asks again and does not write the version a second time.
+    await ctx.set_focus(ids.HOME, focus_state(ids.HOME))
     rows = [button(ids.button_id("history", version.kind, version.record_id), ctx.texts[texts_es.HISTORY])]
     await show(
         ctx,
