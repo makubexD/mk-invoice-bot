@@ -79,7 +79,7 @@ def has_oversized_prefix(name: str) -> bool:
 def _clean(text: str, limit: int) -> str:
     """Remove control and invisible characters (zero-width, bidi), collapse spaces, cut to ``limit``."""
     visible = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
-    spaced = " ".join(_CONTROL.sub(" ", visible).split())
+    spaced = " ".join(_CONTROL.sub("", visible).split())
     return spaced[:limit].rstrip()
 
 

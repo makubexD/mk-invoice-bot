@@ -41,11 +41,9 @@ def test_plain_weights_still_read(text: str, kg: Decimal | int) -> None:
     assert set(bl._cargo_weights([text])) == {Decimal(kg)}
 
 
-def test_label_keeps_words_apart_across_a_line_break() -> None:
-    assert names.clean_label("Guía\nde remisión") == "Guía de remisión"
-    assert names.clean_label("Guía\r\nremisión") == "Guía remisión"
-    assert names.clean_label("a\tb") == "a b"
-    assert names.clean_label("a​b") == "ab"
+def test_label_of_a_file_name_still_drops_control_characters() -> None:
+    assert names.clean_label("fa\x00ct\nura") == "factura"
+    assert names.clean_label("a\u200bb") == "ab"
     assert names.clean_label("\n\n") == ""
 
 

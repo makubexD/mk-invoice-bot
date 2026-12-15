@@ -84,7 +84,7 @@ async def _ask_name(ctx: ModuleContext, state: State) -> None:
 
 @step(_NAME_STEP)
 async def _typed_name(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
-    name = names.clean_label(text)
+    name = names.clean_label(" ".join(text.split()))  # a typed line break parts two words
     ours = {reading.fold(ctx.texts[PIECES[word]]) for word in _OUR_WORDS}
     if not name or reading.fold(name) in ours:
         await _ask_name(ctx, draft_of(ctx))
