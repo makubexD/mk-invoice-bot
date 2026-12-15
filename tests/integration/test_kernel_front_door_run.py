@@ -1,5 +1,6 @@
 """Integration tests for running a claimed message (R-K7, R-K8, R-K10, R-K12, R-K14)."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
@@ -584,6 +585,74 @@ async def _count_audits(ctx: TaskContext) -> None:
 
 async def _boom(_ctx: TaskContext) -> None:
     raise RuntimeError("job bug with secret row values")
+
+
+_MARKERS = "SELECT count(*) FROM ops_state WHERE starts_with(key, 'after_running:toy:')"
+_CLEAR_TOY = "DELETE FROM ops_state WHERE key = 'K-033:toy' OR starts_with(key, 'after_running:toy:')"
+
+
+async def _clear_toy(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """Drop an earlier run's K-033 window and markers, and its alerts."""
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute(_CLEAR_TOY)
+        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'K-033'")
+
+
+async def _markers(conn: AsyncConnection[Any]) -> int:
+    cur = await conn.execute(_MARKERS)
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def _alerts(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> int:
+    async with pool.connection() as conn:
+        return len([p for p in await _outbox(conn) if p["rule_id"] == "K-033"])
+
+
+async def test_a_finished_or_failed_job_leaves_no_marker(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D5, K-033: once its jobs have run, raising ones included, nothing is left to report."""
+    await _clear_toy(db_pool)
+    door = _job_door(db_pool, JobHandler(_boom, _write_and_notify))
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("/toy", external_id="fd-mark-done"))
+        await door.settle()
+        assert await _markers(conn) == 0
+
+
+async def test_a_cut_off_job_is_alerted_once_at_the_next_start(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D5, K-033, E-D123: two cancelled jobs leave markers that the next start turns into one alert."""
+    await _clear_toy(db_pool)
+    started = asyncio.Event()
+
+    async def hang(_ctx: TaskContext) -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    door = _job_door(db_pool, JobHandler(hang))
+    for external_id in ("fd-mark-cut-1", "fd-mark-cut-2"):
+        started.clear()
+        async with db_pool.connection() as conn:
+            assert await door(conn, _msg("/toy", external_id=external_id))
+        await started.wait()
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.05):
+                await door.settle()
+    assert await _alerts(db_pool) == 0
+    assert door.after is not None
+
+    await door.after.report_unfinished(door.registry.modules)
+    first = await _alerts(db_pool)
+    await door.after.report_unfinished(door.registry.modules)
+
+    assert first > 0
+    assert await _alerts(db_pool) == first
+    async with db_pool.connection() as conn:
+        assert await _markers(conn) == 0
 
 
 def _job_door(pool: AsyncConnectionPool[AsyncConnection[Any]], handler: JobHandler) -> FrontDoor:
