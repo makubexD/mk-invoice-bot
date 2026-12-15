@@ -1,4 +1,4 @@
-"""A very long cell in the owner's book must not stop the sync (the concept column is indexed)."""
+"""A very long cell in the owner's book must not stop the sync (the book index hashes the concept)."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
