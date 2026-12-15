@@ -29,7 +29,7 @@ type Month = tuple[int, int]
 #: A folder's number and its folded short name: what a book concept and a folder are matched by.
 type Key = tuple[int, str]
 
-_PENDING = re.compile(r"[\s\-_(]*(?:FACTURA\s+)?PENDIENTE\)?", re.IGNORECASE)
+_PENDING = re.compile(r"[\s\-_(]*(?:FACTURA\s+)?PENDIENTE(?!\w)\)?", re.IGNORECASE)
 
 
 @dataclass(frozen=True)

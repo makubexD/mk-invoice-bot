@@ -41,6 +41,8 @@ _RUC_STEP: Final = "nuevo_ruc"
 _NAME_STEP: Final = "nuevo_nombre"
 _CATEGORY_STEP: Final = "nuevo_categoria"
 _PAYEE_KINDS: Final = frozenset({"supplier", "vendor"})
+_PAYEE_SEARCH: Final = 50
+_PAYEE_SHOWN: Final = 9
 _PAGE: Final = 9
 _PURPOSES: Final = ("catalog", "expenses")
 
@@ -80,14 +82,16 @@ def _plain(text: str) -> str:
 async def _find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     """Take the one payee of that name, list the others that match, or offer to add it (GA-006)."""
     text = draft["payee"]
-    found = await catalog.search(ctx.conn, ctx.areas, text)
+    found = await catalog.search(
+        ctx.conn, ctx.areas, text, limit=_PAYEE_SEARCH
+    )  # the exact may rank past nine
     hits = [hit for hit in found if hit.kind in _PAYEE_KINDS]
     exact = [hit for hit in hits if _plain(hit.title) == _plain(text)]
     if len(exact) == 1:
         await _take_party(ctx, seams, draft, exact[0].id, exact[0].title)
     elif hits:
         await ctx.set_focus(PAYEE_STEP, draft)
-        rows = tuple(choice("payee", hit.id, draft["ask"], cut(hit.title)) for hit in hits)
+        rows = tuple(choice("payee", hit.id, draft["ask"], cut(hit.title)) for hit in hits[:_PAYEE_SHOWN])
         await ctx.reply("GA-029", buttons=rows, text=text)
     else:
         await _offer_new(ctx, draft)

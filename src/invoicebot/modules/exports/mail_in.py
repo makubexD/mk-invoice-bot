@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 #: A booking number written after the word: letters, digits and hyphens, with four digits or more.
 _NAMED = re.compile(
-    r"\bbooking\b[\s:#.]*(?:(?:n|nro|no|number)(?![A-Za-z0-9])[\s:#.°º]*)?([A-Z0-9][A-Z0-9-]{4,24}[A-Z0-9])(?![A-Z0-9])",
+    r"\bbooking\b(?:[\s:#.°º]|(?:confirmation|confirmed|number|nro|no|n|for|ref(?:erence)?|reservation|details?)(?![A-Za-z0-9]))*([A-Z0-9][A-Z0-9-]{4,24}[A-Z0-9])(?![A-Z0-9])",
     re.IGNORECASE,
 )
 _NAMED_DIGITS = 4
