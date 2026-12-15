@@ -195,6 +195,8 @@ _RUN_TIME_IDS = frozenset(
         "modules.exports.screens_card: ctx.texts[found[1]]",
         "modules.exports.screens_files: ctx.texts[label]",
         "modules.exports.screens_load: ctx.texts[label]",
+        # The text the caller read (exports' EM-565, "Resultado").
+        "modules.results.api: title",
         "modules.sales.screens_attach: ctx.texts[label]",
         "modules.sales.screens_send: ctx.texts[title]",
     }
