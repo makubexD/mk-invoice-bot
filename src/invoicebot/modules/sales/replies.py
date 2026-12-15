@@ -187,7 +187,7 @@ async def offer_without_payment(ctx: ModuleContext, quote: records.Quote, reply:
 
 def _named(texts: Mapping[str, str], files: list[reply_files.File]) -> str:
     """VE-523 per file, each on a new line."""
-    return "".join("\n" + texts["VE-523"].format(name=file["name"]) for file in files)
+    return "".join("\n" + texts["VE-523"].format(name=reply_files.shown_name(file)) for file in files)
 
 
 async def _said(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> dict[str, str]:

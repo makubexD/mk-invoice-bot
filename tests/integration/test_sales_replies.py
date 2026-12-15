@@ -133,7 +133,9 @@ async def test_a_reply_is_told_with_its_files_and_three_answers(sent: Sent) -> N
 
     assert notice.rule_id == "VE-044"
     assert "Conforme, gracias" in (notice.text or "")
-    assert "voucher.pdf, guardado en Drive." in (notice.text or "")
+    assert "voucher․pdf, guardado en Drive." in (
+        notice.text or ""
+    )  # the dot is a look-alike, so a name never links (R-I5)
     assert "cosas" not in (notice.text or "")
     assert _titles(notice) == _ALL
 
@@ -418,7 +420,7 @@ async def test_an_old_paid_press_with_expenses_off_offers_the_other_answers(
 
     assert again.rule_id == "VE-044"
     assert "Conforme, gracias" in again.text
-    assert "voucher.pdf" in again.text
+    assert "voucher․pdf" in again.text
     assert _titles(again) == ["Aceptó, sin pago", "Otra cosa"]
     assert await _answers(desk) == [(None, None)]
     replies = await desk.chat.press(_button(again, "Aceptó, sin pago"))
