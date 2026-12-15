@@ -26,6 +26,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 14    | Gastos          | Say why a RUC was refused                        | Decided: yes               |
 | 15    | Catálogo        | Five small card and category fixes               | Do them                    |
 | 16    | Catálogo        | Allowed senders for the mail load                | Leave unbuilt              |
+| 19    | All modules     | Alert when a job fails after the reply was sent  | Add the alert              |
 | **C** |                 | **Later or on hold**                             |                            |
 | 17    | Impuestos       | Tax trail, five points                           | As in the mock-ups         |
 | 18    | Repo            | Make it private and rename it (O1 to O4)         | Wait for Meta verification |
@@ -265,6 +266,20 @@ Should the first catalog load read mail only from senders you list (E-D697)?
 - **Recommended:** C. The bulk now comes from the reviewed file (E-D691). If you use the mail loader again, choose A:
   today nothing but the search text limits who is read.
 - **Blocks:** R-C29. **Source:** spec-gaps row R-C29.
+
+### 19. All modules: a job that fails after the reply
+
+After answering you, the bot saves files to Drive and Sheets. If that job fails, or a restart cuts it off, only the
+server log says so. No rule words an alert for it.
+
+- **A.** Alert the admins with a new text. **B.** Keep the log line only.
+
+```
+Bot:  ⚙️ No terminé un trabajo pendiente de {módulo}. Mira el registro del bot.
+```
+
+- **Recommended:** A. You would otherwise believe the file was saved.
+- **Source:** [spec-gaps.md](spec-gaps.md), Observability, "After commit".
 
 ## C. Later or on hold
 

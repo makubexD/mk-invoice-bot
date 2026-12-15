@@ -11,6 +11,8 @@
 # However the Telegram part ends, WhatsApp's callback is then compared with the
 # current tunnel and re-pointed when it differs. A WhatsApp failure is logged
 # and notified, and never changes the Telegram repair or the exit status.
+# A run that dies on a failed command is notified too, since nothing else
+# watches this script; a missing app container is not.
 #
 # Exit: 0 ok or recovered, 1 stuck after every repair or Telegram unreachable,
 # other = a command failed (for example 125 when the app container is missing).
@@ -27,6 +29,9 @@ WHATSAPP_PATH="/webhook/whatsapp"
 STUCK=3          # exit code of --check when updates are stuck
 CHANNEL_OFF=4    # exit code of `whatsapp webhook` with no WhatsApp channel
 NO_CONTAINER=125 # exit code of podman exec when the app container is missing
+
+# 1 once main has chosen its own exit status, so any other non-zero is a death.
+deliberate=0
 
 log() {
     printf 'webhook-watch: %s\n' "$*"
@@ -131,7 +136,7 @@ notify_owner() {
 }
 
 main() {
-    local name base registered rc=0 other
+    local name base info registered rc=0 other
 
     name="$("$TUNNEL" current)"
     if ! base="$("$TUNNEL" url)"; then
@@ -139,7 +144,14 @@ main() {
         base="$("$TUNNEL" up "$name")"
     fi
 
-    registered="$(cli --info | sed -n 's/^url: //p')"
+    info="$(cli --info)" || rc=$?
+    if ((rc != 0)); then
+        log "info failed with exit $rc, nothing touched"
+        # Exit 1 is Telegram unreachable, quiet here as at --check; others are a death.
+        ((rc != 1)) || deliberate=1
+        return "$rc"
+    fi
+    registered="$(sed -n 's/^url: //p' <<<"$info")"
     if [[ "$registered" != "$base$WEBHOOK_PATH" ]]; then
         log "re-pointing webhook to $name"
         point "$base"
@@ -151,6 +163,7 @@ main() {
         return 0
     elif ((rc != STUCK)); then
         log "check failed with exit $rc, nothing touched"
+        deliberate=1
         return "$rc"
     fi
 
@@ -162,6 +175,7 @@ main() {
         return 0
     elif ((rc != STUCK)); then
         log "check failed with exit $rc, nothing touched"
+        deliberate=1
         return "$rc"
     fi
 
@@ -172,12 +186,26 @@ main() {
         return 0
     elif ((rc != STUCK)); then
         log "check failed with exit $rc, nothing touched"
+        deliberate=1
         return "$rc"
     fi
 
     notify_owner "$name" "$other"
+    deliberate=1
     return 1
 }
 
-trap 'sync_whatsapp || true' EXIT
+# Say that a command failed before main could finish, then sync WhatsApp.
+on_exit() {
+    local status=$?
+    if ((status != 0 && status != NO_CONTAINER && !deliberate)); then
+        log "died with exit $status, notifying"
+        "$NOTIFY" "invoicebot: webhook watch failed" \
+            "Check: journalctl --user -u invoicebot-webhook-watch" ||
+            log "notify failed"
+    fi
+    sync_whatsapp || true
+}
+
+trap on_exit EXIT
 main "$@"
