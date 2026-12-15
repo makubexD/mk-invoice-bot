@@ -46,3 +46,17 @@ def test_as_png_takes_the_longest_side_allowed() -> None:
 def test_as_png_refuses_anything_else(data: bytes) -> None:
     """R-E39: refused, never a crash."""
     assert images.as_png(data) is None
+
+
+@pytest.mark.parametrize(
+    ("data", "why"),
+    [
+        (_picture("PNG") + bytes(IMAGE_MAX_BYTES), images.TOO_BIG),
+        (_picture("PNG", (4001, 1)), images.TOO_WIDE),
+        (b"%PDF-1.4 synthetic", images.NOT_A_PICTURE),
+    ],
+    ids=["over 3 MB", "too wide", "not a picture"],
+)
+def test_check_png_says_why_a_picture_is_refused(data: bytes, why: str) -> None:
+    """R-E50: the same refusals as R-E39, each with its reason."""
+    assert images.check_png(data) == why

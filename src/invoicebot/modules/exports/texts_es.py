@@ -4,6 +4,7 @@ from invoicebot.kernel.text_check import (
     EMAIL_BODY,
     LABEL,
     MENU_DESCRIPTION,
+    ROW_DESCRIPTION,
     SIGNATURE,
     SUMMARY_LINE,
     VALUE_WORD,
@@ -359,6 +360,16 @@ EXPORTS = Catalog(
             "revisa Gmail."
         ),
         "EM-590": ("Muestra con datos inventados, con tu membrete, tus imágenes y el diseño actual."),
+        "EM-591": "Imágenes de marca",
+        "EM-592": "Imágenes de marca:\n{lines}\nLos PDF nuevos usan lo cargado.",
+        "EM-593": "✓ {name}: cargada.",
+        "EM-594": "– {name}: no encontré {file}; queda la imagen actual.",
+        "EM-595": "✗ {name}: {file} no sirve, {why}. Queda la imagen actual.",
+        "EM-596": "pesa más de 3 MB",
+        "EM-597": "tiene un lado de más de 4000 píxeles",
+        "EM-598": "no es una imagen PNG o JPG",
+        "EM-600": "Ahora hay otras imágenes en proceso. Vuelve a pulsar en un momento.",
+        "EM-599": "Lee logo.png, header.png y signature.png de la carpeta «brand»",
     },
     kinds={
         **dict.fromkeys(
@@ -463,6 +474,7 @@ EXPORTS = Catalog(
                 "EM-530",
                 "EM-531",
                 "EM-532",
+                "EM-591",
                 "EM-533",
                 "EM-535",
                 "EM-536",
@@ -526,7 +538,9 @@ EXPORTS = Catalog(
             ),
             VALUE_WORD,
         ),
-        **dict.fromkeys(("EM-547",), VALUE_WORD),
+        **dict.fromkeys(("EM-547", "EM-596", "EM-597", "EM-598"), VALUE_WORD),
+        **dict.fromkeys(("EM-593", "EM-594", "EM-595"), SUMMARY_LINE),
+        "EM-599": ROW_DESCRIPTION,
         **dict.fromkeys(
             (
                 "EM-570",
@@ -599,6 +613,8 @@ EXPORTS = Catalog(
         "old": ("el día anterior", "12/01/2027"),
         "new": ("el día nuevo", "15/01/2027"),
         "file": ("el archivo", "ticket.pdf"),
+        "name": ("el nombre de la imagen", "Logo del packing"),
+        "why": ("el motivo", "pesa más de 3 MB"),
         "link": ("el enlace", "https://mail.google.com/mail/#all/abc"),
         "recipients": ("a quiénes va", "booking@agencia.example"),
         "note": ("la nota de crédito", "E001-3"),

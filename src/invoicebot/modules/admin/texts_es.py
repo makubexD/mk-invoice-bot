@@ -32,6 +32,8 @@ PURCHASES_GROUP = "AD-131"
 EXPENSES_GROUP = "AD-132"
 EXPORTS_GROUP = "AD-155"
 PACKING_DESIGN_GROUP = "AD-830"
+RUN = "AD-833"
+ACTION = "AD-834"
 MESSAGING_GROUP = "AD-150"
 PAID_TEMPLATES = "AD-151"
 PAID_NO = "AD-152"
@@ -557,6 +559,8 @@ ADMIN_CATALOG = Catalog(
         ),
         "AD-831": "Listo: {setting} queda en {value}. Vale para los PDF nuevos.",
         "AD-832": "Ver PDF",
+        "AD-833": "Cargar ahora",
+        "AD-834": "se hace al pulsar",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -574,6 +578,7 @@ ADMIN_CATALOG = Catalog(
                 "AD-113",
                 "AD-114",
                 "AD-832",
+                "AD-833",
             ),
             LABEL,
         ),
@@ -650,7 +655,7 @@ ADMIN_CATALOG = Catalog(
             (MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET, GRANT_OK, GRANT_REFUSED, READY),
             VALUE_WORD,
         ),
-        **dict.fromkeys((OPENS_WITHOUT, FORMAT_RANGE, FORMAT_MONTH), VALUE_WORD),
+        **dict.fromkeys((OPENS_WITHOUT, FORMAT_RANGE, FORMAT_MONTH, ACTION), VALUE_WORD),
         NO_CONTACT: VALUE_WORD,
         DOWNLOADS_ON: VALUE_WORD,
         DOWNLOADS_OFF: VALUE_WORD,

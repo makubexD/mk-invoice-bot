@@ -365,6 +365,20 @@ fake, and `production` stays off until the real one is built and its live check 
    the packing list.
 7. Clean up the test: "Anular embarque", then "Anular" the quotation in Ventas.
 
+**Brand pictures (logo, header, signature), all at once (R-E50).** One by one still works: "Ajustes" → "Diseño del
+packing" → the picture → "Cambiar". To load the three together:
+
+1. Put the files in the `brand` folder inside the bot's data directory (the folder next to `config.yaml`; create
+   it if it is not there). The names are exact: `logo.png`, `header.png`, `signature.png`. Each may hold a PNG or a
+   JPEG, up to 3 MB and 4000 pixels a side. Never commit them.
+2. "Ajustes" → "Diseño del packing" → "Imágenes de marca" → "Cargar ahora".
+3. The bot lists each one: loaded (✓), missing (–, what it had stays, the placeholder too) or refused (✗, with the
+   reason; nothing changes). Fix the refused ones and press the button again; a loaded one is written again.
+4. Press "Ver PDF" on any picture to see a sample page. The packing lists made from now on use the pictures.
+
+The proforma does not use these files: it is the Google Sheet made from your template, so its logo lives in that
+template.
+
 ## 9. `purchases` (Compras)
 
 **Before:** `catalog`, `bank` and `expenses` on; `sales` set up as in step 6; the book up to date.

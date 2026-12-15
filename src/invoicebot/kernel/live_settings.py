@@ -183,6 +183,31 @@ class StatusKind:
     put: Callable[[], bool]
 
 
+@dataclass(frozen=True)
+class ActionDone:
+    """What an :class:`ActionKind` did: the text that tells it, and the settings it changed.
+
+    ``changed`` maps each changed setting's key to the detail the history keeps.
+    """
+
+    text_id: str
+    values: Mapping[str, str]
+    changed: Mapping[str, Mapping[str, Any]]
+
+
+@dataclass(frozen=True)
+class ActionKind:
+    """A row that does one job when its button is pressed and keeps no value (R-E50).
+
+    ``describe`` is the text id that says what the job reads. ``run`` is called with the caller's
+    connection, the person who pressed and the texts; it changes only what it reports in
+    ``ActionDone.changed``.
+    """
+
+    describe: str
+    run: Callable[[AsyncConnection[Any], str, Mapping[str, str]], Awaitable[ActionDone]]
+
+
 type SettingKind = (
     FolderKind
     | SheetKind
@@ -198,6 +223,7 @@ type SettingKind = (
     | AnexoKind
     | ImageKind
     | StatusKind
+    | ActionKind
 )
 
 
