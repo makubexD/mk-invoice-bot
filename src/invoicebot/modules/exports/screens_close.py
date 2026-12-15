@@ -25,7 +25,7 @@ _SAILING_LINES = 3
 
 
 async def _sailed(ctx: ModuleContext, operation: records.Operation) -> bool:
-    """Whether the vessel has sailed: a seal changes at the port, so it cannot change after that."""
+    """Whether the sailing is noted (R-E30); a seal changes at the port, so not after it (R-E29)."""
     return (await documents.get(ctx.conn, operation.id)).sailed_on is not None
 
 
@@ -144,7 +144,7 @@ async def _dam(ctx: ModuleContext, seams: Seams, operation: records.Operation, u
 
     Before that the file is only kept: the numbered DAM exists from loading day.
     """
-    if (await documents.get(ctx.conn, operation.id)).sailed_on is None:
+    if not await _sailed(ctx, operation):
         await card(ctx, seams, operation.id)
         return
     await ctx.close_focus()

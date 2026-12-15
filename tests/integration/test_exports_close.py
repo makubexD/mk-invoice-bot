@@ -119,8 +119,27 @@ async def test_a_seal_change_after_the_sailing_only_shows_the_card(db_pool: Pool
     chosen = await made.chat.press(f"emb_sealof_{operation_id}_seal_line")
     typed = await made.chat.send("NEW222")
 
-    assert "EM-062" not in [r.rule_id for r in (*asked, *chosen)]
+    _one(asked, "EM-011")
+    _one(chosen, "EM-011")
     assert "EM-063" not in [r.rule_id for r in typed]
+    assert made.row("Precinto línea")[1] != "NEW222"
+
+
+async def test_a_seal_typed_after_the_sailing_is_not_taken(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E29: the seal step opened before another admin noted the sailing shows the card and closes."""
+    made, operation_id = await _sailed_list(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE exports_documents SET sailed_on = NULL WHERE operation_id = %s", (operation_id,)
+        )
+    await made.chat.press(f"emb_sealof_{operation_id}_seal_line")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE exports_documents SET sailed_on = '2027-01-14' WHERE operation_id = %s", (operation_id,)
+        )
+
+    _one(await made.chat.send("NEW222"), "EM-011")
+
     assert made.row("Precinto línea")[1] != "NEW222"
 
 
@@ -129,6 +148,7 @@ async def test_a_second_typed_sailing_does_not_overwrite_the_first(db_pool: Pool
     chat = exports_chat(db_pool, tmp_path, "telegram")
     operation_id, quote_id = await _operation(db_pool, chat)
     await _documents_done(db_pool, operation_id, quote_id)
+    chat.at(SAILING_DAY)
     await chat.press(f"emb_sail_{operation_id}")
     async with db_pool.connection() as conn:
         await conn.execute(
@@ -137,7 +157,7 @@ async def test_a_second_typed_sailing_does_not_overwrite_the_first(db_pool: Pool
             (operation_id,),
         )
 
-    await chat.send("15/01\nBuque Dos\n25/01")
+    _one(await chat.send("15/01\nBuque Dos\n25/01"), "EM-011")
 
     noted = await _noted(db_pool, operation_id)
     assert noted.vessel == "Buque Uno"
