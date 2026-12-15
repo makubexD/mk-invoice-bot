@@ -35,11 +35,9 @@ PyPI advisory requires them; each needs its own change.
 | Update                          | Why it matters                                                                  | What to check first                        |
 | ------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------ |
 | ~~playwright 1.64.1 to 1.66.0~~ | Done 2026-12-15 (pin and lock bumped; `pyee` is no longer a dependency of 1.66) | The live portal fetch is the owner's check |
-| fastapi 0.168, uvicorn 0.57     | Minor releases, no advisory                                                     | Changelogs                                 |
-| setup-uv v10.4.2 (CI only)      | Minor release, no advisory                                                      | A green CI run                             |
+| ~~msal 1.40~~                   | Done 2026-12-15                                                                 |                                            |
 
-Other minor updates with no advisory: cyclonedx-python-lib, filelock 4.6.1, grimp, idna, librt,
-platformdirs, pytest-xdist, stevedore. `pyee` left the lock with the Playwright 1.66 bump.
+Minor updates applied 2026-12-15 (changelogs read: fastapi 0.167 to 0.168.1 add features only, uvicorn 0.57 adds the opt-in `--timeout-lame-duck`): fastapi 0.168.1, uvicorn 0.57.0, setup-uv v10.4.2 (CI), cyclonedx-python-lib, filelock, grimp, idna, librt, platformdirs, pytest-xdist, stevedore.
 
 Rechecked 2026-12-15: `pip-audit` on the exported lock finds nothing; `urllib3` 2.8.0 to 2.8.1 (patch) and
 `opencv-python-headless` 5.0 to 5.1 applied (QR decode and OCR preprocessing compared by hash on the 6 sample photos:
