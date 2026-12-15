@@ -113,3 +113,24 @@ def test_a_text_fact_holding_a_link_is_not_read(name: str, value: str) -> None:
 
 def test_a_text_fact_with_dots_and_numbers_is_read() -> None:
     assert unit.read("carrier_name", "Transportes S.A.C. 3.800") == "Transportes S.A.C. 3.800"
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["N° Contenedor", "Nº Contenedor", "N°Contenedor", "No. Contenedor", "Nro. contenedor", "NRO CONTENEDOR"],
+)
+def test_a_label_with_a_number_mark_is_read(label: str) -> None:
+    """R-E13: "N°", "Nº" and "No." before a label are not part of its name."""
+    assert unit.parse(f"{label}: ABCU 123456-7") == {"container": "ABCU1234567"}
+
+
+def test_a_seal_in_full_width_digits_is_read_as_plain_digits() -> None:
+    """R-E13: the seal is kept in ASCII, so it can be compared with a document."""
+    assert unit.parse("Precinto aduana: １２３４５６") == {"seal_customs": "123456"}
+    assert unit.read_seals("１２３４５６ XY99887") == {"seal_customs": "123456", "seal_line": "XY99887"}
+
+
+def test_a_seal_in_other_non_ascii_digits_is_refused_not_kept() -> None:
+    """R-E13: such a seal fails its check (None), so it never replaces the saved one."""
+    assert unit.parse("Precinto aduana: ١٢٣٤٥٦") == {"seal_customs": None}
+    assert unit.read_seals("١٢٣٤٥٦ XY99887") == {}

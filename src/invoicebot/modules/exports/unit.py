@@ -53,10 +53,16 @@ _DAM = re.compile(r"([0-9]{3})[- ]?(20[0-9]{2})[- ]?([0-9]{2})[- ]?([0-9]{1,6})"
 _KG = re.compile(r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,5})(\.[0-9]{1,2})?(?: ?kgs?)?", re.IGNORECASE)
 
 
+#: The "N°", "Nº" or "No." a label may start with; the mark is not part of the name.
+_NUMBER_MARK = re.compile(r"^n(?:o|ro)? (?=\S)")
+
+
 def _words(label: str) -> str:
     """``label`` as it is compared: no accents, capitals, dots, bullets or bold marks."""
-    plain = unicodedata.normalize("NFKD", label).encode("ascii", "ignore").decode()
-    return " ".join(plain.casefold().replace(".", "").strip(" \t*_-•").split())
+    marked = label.replace("°", " ").replace("º", " ")  # "N° Contenedor", "Nº DAM"
+    plain = unicodedata.normalize("NFKD", marked).encode("ascii", "ignore").decode()
+    words = " ".join(plain.casefold().replace(".", "").strip(" \t*_-•").split())
+    return _NUMBER_MARK.sub("", words)
 
 
 _BY_LABEL = {_words(label): name for name, labels in _FIELDS.items() for label in labels}
@@ -115,6 +121,12 @@ def _kg(text: str) -> Decimal | None:
     return weight if 0 < weight < 100_000 else None
 
 
+def _seal(text: str) -> str | None:
+    """A seal as ASCII: full-width characters become plain; other non-ASCII text is refused, never kept."""
+    plain = unicodedata.normalize("NFKC", text)
+    return _plain(plain) if plain.isascii() else None
+
+
 def _plain(text: str) -> str | None:
     """A short text with no link: a stranger's mail fills these, so what is shown is what is saved."""
     return text if len(text) <= _TEXT_MAX and not has_link(text) else None
@@ -126,6 +138,9 @@ _READERS: Mapping[str, Callable[[str], Value]] = {
     "tare_kg": _kg,
     "carrier_ruc": _ruc,
     "driver_licence": lambda text: _plain(code(text)),
+    "seal_customs": _seal,
+    "seal_line": _seal,
+    "seal_extra": _seal,
     "plate_tractor": _plate,
     "plate_trailer": _plate,
     "terminal_ruc": _ruc,

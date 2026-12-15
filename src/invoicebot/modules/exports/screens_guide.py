@@ -290,7 +290,7 @@ async def _done(ctx: ModuleContext, operation: records.Operation, doc: str | Non
 
 @step("doc")
 async def _typed_doc(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
-    if (operation := await _focused(ctx)) is None or ctx.focus is None:
+    if (operation := await _focused(ctx)) is None or ctx.focus is None or await waits(ctx, operation, GUIDE):
         return
     if checks.DOC_NUMBER.fullmatch(doc := text.upper()) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-065"])

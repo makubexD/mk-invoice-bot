@@ -76,9 +76,12 @@ def _written(mail: ReadMail) -> str:
 
 def _mentions(text: str, booking: str) -> bool:
     """Whether ``booking`` is written as a whole token, not inside a longer one."""
-    if len(booking) < _LINKABLE_CHARS:
+    chars = [c for c in booking if c.isalnum()]
+    if len(chars) < _LINKABLE_CHARS:
         return False
-    whole = rf"(?<![A-Za-z0-9]){re.escape(booking)}(?![A-Za-z0-9])"
+    # A space or hyphen between two characters is optional on both sides: "MAEU 123-456" is "MAEU123456".
+    written = "[ -]?".join(re.escape(c) for c in chars)
+    whole = rf"(?<![A-Za-z0-9]){written}(?![A-Za-z0-9])"
     return re.search(whole, text, re.IGNORECASE) is not None
 
 
