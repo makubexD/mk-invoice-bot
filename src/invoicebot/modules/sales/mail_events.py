@@ -100,7 +100,7 @@ class SalesMail:
         quote_id, version = _version_of(send.record)
         await records.get_quote(conn, quote_id, lock=True)
         if await mail_records.release(conn, quote_id, version):
-            await task.notify(conn, send.sent_by, "VE-041")
+            await task.notify(conn, send.sent_by, send.held_text or "VE-041")
 
     async def message(
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail

@@ -78,3 +78,26 @@ def test_check_unreadable_database_fails_without_naming_it(
     assert said.out == "database: what /admin stored could not be read (OperationalError)\n"
     assert "127.0.0.1" not in said.err + caplog.text
     assert "someone" not in said.err + caplog.text
+
+
+def test_check_a_bad_send_address_is_refused_by_key_without_its_value(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Q38: a bad ``mail.send_only_to`` address fails the check, names the key and never echoes the value."""
+    text = (
+        "mail:\n  account: company\n  send_enabled: true\n"
+        "  send_only_to: [cliente@example.com, not-an-address]\n"
+    )
+
+    code, lines = _check(tmp_path, capsys, text)
+
+    assert code == 1
+    assert [line.split(":")[0] for line in lines] == ["mail.send_only_to"]
+    assert "not-an-address" not in "\n".join(lines)
+
+
+def test_check_good_send_keys_are_accepted(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Q38: ``send_enabled`` and a list of plain addresses pass."""
+    text = "mail:\n  account: company\n  send_enabled: true\n  send_only_to: [cliente@example.com]\n"
+
+    assert _check(tmp_path, capsys, text) == (0, ["ok"])

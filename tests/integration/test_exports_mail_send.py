@@ -25,7 +25,7 @@ from integration.sales_chat import OPERATIONS, sales_deps, with_data_dir
 from integration.task_context import task_context
 from integration.test_exports_card import _worker
 from integration.test_exports_mail_link import FORWARDER, Rig
-from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.storage import StorageRefused
 from invoicebot.modules.exports import documents, records
@@ -58,12 +58,15 @@ class Reply:
 
 
 @pytest_asyncio.fixture(loop_scope="session")
-async def reply(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Reply]:
+async def reply(db_pool: Pool, tmp_path: Path, request: pytest.FixtureRequest) -> AsyncIterator[Reply]:
+    """A reply rig; an indirect parameter replaces the mail policy of erp.yaml."""
     await clear_mail_tables(db_pool)
     mail = FakeMail()
     deps = replace(with_data_dir(sales_deps(mail=mail), tmp_path), company_address=COMPANY)
     chat = exports_chat(db_pool, tmp_path, "telegram", deps=deps)
     chat.erp_modules = {**chat.erp_modules, "exports": {"forwarder_emails": [FORWARDER]}}
+    if (policy := getattr(request, "param", None)) is not None:
+        chat.erp_keys["mail"] = {"account": "ejemplo", **policy}
     await chat.send("/embarques")
     door = chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
     assert door is not None
@@ -72,7 +75,9 @@ async def reply(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Reply]:
     assert exports.mail is not None
     task = replace(task_context(db_pool, exports, datetime.now(UTC)), owner=OWNER)
     handlers = {"exports": exports.mail}
-    watch = MailWatch(mail, MailSender(mail, handlers), "company", {"exports": task}, handlers)
+    watch = MailWatch(
+        mail, MailSender(mail, handlers, SendPolicy.everyone()), "company", {"exports": task}, handlers
+    )
     await watch.tick()  # the first look
     rig = Rig(db_pool, chat, mail, watch)
     operation = await rig.operation("COT-2027-001", "ABC123456")
@@ -157,5 +162,24 @@ async def test_a_refused_send_says_so_and_marks_nothing(reply: Reply) -> None:
     await reply.rig.chat.press(buttons[0])
 
     assert len(await sent(reply.rig.pool, "EM-079")) == 1
+    async with reply.rig.pool.connection() as conn:
+        assert (await documents.get(conn, reply.operation.id)).sent_at is None
+
+
+@pytest.mark.parametrize(
+    ("reply", "held"),
+    [({}, "K-519"), ({"send_enabled": True, "send_only_to": ["otro@example.com"]}, "K-520")],
+    indirect=["reply"],
+)
+async def test_a_send_held_by_the_mail_switch_says_so_and_marks_nothing(reply: Reply, held: str) -> None:
+    """Q38: K-519 or K-520 instead of EM-079; nothing leaves and the documents stay unsent."""
+    await reply.rig.chat.press(reply.open_button)
+    _, buttons = await reply.screen()
+
+    await reply.rig.chat.press(buttons[0])
+
+    assert len(await sent(reply.rig.pool, held)) == 1
+    assert not await sent(reply.rig.pool, "EM-079")
+    assert reply.rig.mail.sent == []
     async with reply.rig.pool.connection() as conn:
         assert (await documents.get(conn, reply.operation.id)).sent_at is None

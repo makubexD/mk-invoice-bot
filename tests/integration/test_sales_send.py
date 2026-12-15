@@ -52,7 +52,13 @@ class Desk:
         self.chat: CatalogChat
         self.quote_id = 0
 
-    async def open(self, tmp_path: Path, emails: list[str], channel: Channel = "telegram") -> None:
+    async def open(
+        self,
+        tmp_path: Path,
+        emails: list[str],
+        channel: Channel = "telegram",
+        mail_policy: dict[str, Any] | None = None,
+    ) -> None:
         category = await add_category(self.pool)
         await add_product(self.pool, "Agua Ejemplo 1 L", category)
         await self.sql(
@@ -63,6 +69,8 @@ class Desk:
         deps = sales_deps(self.folders, self.sheet, self.mail)
         self.channel = channel
         self.chat = sales_chat(self.pool, tmp_path, channel, deps=deps)
+        if mail_policy is not None:
+            self.chat.erp_keys["mail"] = {"account": "ejemplo", **mail_policy}
         await self.chat.send("/ventas")
         await self.chat.press("ven_new")
         replies = await self.chat.send("uno")
@@ -290,4 +298,20 @@ async def test_send_job_over_its_deadline_frees_the_version(
     desk.sheet.export_tab_pdf = never  # type: ignore[method-assign]  # a Drive that never answers
 
     assert _ids(await desk.press()) == ["VE-041"]
+    assert await desk.state() == ("draft", True, None, False)
+
+
+@pytest.mark.parametrize(
+    ("policy", "held"),
+    [({}, "K-519"), ({"send_enabled": True, "send_only_to": ["otro@example.com"]}, "K-520")],
+)
+async def test_send_held_by_the_mail_switch_stays_a_draft(
+    db_pool: Pool, tmp_path: Path, policy: dict[str, Any], held: str
+) -> None:
+    """Q38: a switch that is off, or a list without the customer, says K-519 or K-520; nothing leaves."""
+    desk = Desk(db_pool)
+    await desk.open(tmp_path, [_BUYER], mail_policy=policy)
+
+    assert _ids(await desk.press()) == [held]
+    assert desk.mail.sent == []
     assert await desk.state() == ("draft", True, None, False)

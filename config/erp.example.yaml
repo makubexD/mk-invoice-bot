@@ -29,6 +29,8 @@ focus_timeout_minutes: 120
 # mail:
 #   account: example-google-account
 #   poll_minutes: 5  # how often the mailbox is read; at least 1
+#   send_enabled: false  # off unless true: with it off every "Enviar" stops at a Gmail draft (question 38)
+#   send_only_to: [cliente@example.com]  # with the switch on, the only addresses a mail may go to
 
 # The Drive folder holding one folder per quotation and purchase (R-Q2). Invented id.
 # operations_folder_id: "example-operations-folder-id"

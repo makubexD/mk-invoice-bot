@@ -69,7 +69,7 @@ def exports_chat(
         deps = replace(deps, issuer=issuer)
     chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
     chat.erp_modules = {"sales": SALES_SECTION} | ({"exports": exports_section} if exports_section else {})
-    chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo"}}
+    chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo", "send_enabled": True}}
     return chat
 
 

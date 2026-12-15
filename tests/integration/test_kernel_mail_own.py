@@ -10,7 +10,7 @@ import pytest_asyncio
 from mail_rig import FakeMail, Records, clear_mail_tables, sales_task
 
 from invoicebot.kernel.mail import MailDraft, ReadMail
-from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.store.db import Pool
@@ -28,7 +28,7 @@ class Rig:
         self.handler = Records()
         self.task = sales_task(pool, self.handler)
         handlers = {"sales": self.handler}
-        self.sender = MailSender(self.mail, handlers)
+        self.sender = MailSender(self.mail, handlers, SendPolicy.everyone())
         self.watch = MailWatch(self.mail, self.sender, "company", {"sales": self.task}, handlers)
 
     async def send(self) -> str:

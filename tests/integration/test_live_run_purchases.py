@@ -317,7 +317,7 @@ async def test_the_module_off(db_pool: Pool, tmp_path: Path) -> None:
     factories = {name: factory for name, factory in FACTORIES.items() if name != "purchases"}
     chat = CatalogChat(db_pool, tmp_path, "telegram", factories=factories, deps=sales_deps(), sender=SENDER)
     chat.erp_modules = {"sales": SALES_SECTION}
-    chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo"}}
+    chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo", "send_enabled": True}}
 
     answer = await chat.send("/compras")
 

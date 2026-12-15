@@ -15,7 +15,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 3     | Embarques       | "Resultado" button on the card                     | Decided: A                   |
 | 4     | Recibos         | Answer to a plain "hola"                           | Decided: once a day, built   |
 | 24    | Embarques       | Font, sizes and positions of the packing list      | Decided: yes, built          |
-| 38    | All modules     | ERP mail while the send switch is off              | ERP follows the switch       |
+| 38    | All modules     | ERP mail while the send switch is off              | Decided: B, built            |
 | **B** |                 | **A fix or a spec correction waits for you**       |                              |
 | 5     | Captura         | Reply when a file cannot be downloaded             | Decided: A, built            |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open         | Decided: A                   |
@@ -159,6 +159,8 @@ Bot:  Los envíos de correo están
 - **Recommended:** A: one switch, and the trial already has it off. A trial then cannot send ERP mail at all; to
   rehearse real sends from a test account, take B.
 - **Source:** [turn-on.md](manual/turn-on.md), trial section.
+
+**Decided 2026-12-15: B, with a recipient list.** Built (K-519, K-520): `mail.send_enabled` and `mail.send_only_to` in `erp.yaml`, off unless set; one address off the list holds the whole mail as a Gmail draft.
 
 ## B. A fix or a spec correction waits for you
 

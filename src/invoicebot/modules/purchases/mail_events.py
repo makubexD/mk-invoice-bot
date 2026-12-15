@@ -182,6 +182,8 @@ class PurchasesMail:
         elif kind == thread_mail.ORDER:
             text_id = "CP-536"
             buttons = (button("reorder", task.texts["CP-115"], about.request.id), *buttons)
+        if send.held_text is not None:  # held back on purpose: no retry button, the card stays
+            text_id, buttons = send.held_text, buttons[-1:]
         await task.notify(
             conn,
             send.sent_by,

@@ -19,10 +19,12 @@ from uuid import uuid4
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from invoicebot.kernel.config import MailConfig
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import CompanyMail, DraftGone, MailDraft, SentMail
 from invoicebot.kernel.registry import MailHandler, MailSend, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.texts_es import SEND_NOT_LISTED, SEND_OFF
 from invoicebot.logging import error_where
 from invoicebot.queue.retry import backoff_minutes
 
@@ -151,12 +153,45 @@ async def has_failed(conn: AsyncConnection[Any], module: str, record: str) -> bo
     return await (await conn.execute(_FAILED_SQL, (module, record))).fetchone() is not None
 
 
+@dataclass(frozen=True)
+class SendPolicy:
+    """Whether a mail may leave and to whom (question 38): ``erp.yaml``'s ``mail.send_enabled`` and
+    ``mail.send_only_to``. A mail it refuses stays a Gmail draft.
+    """
+
+    enabled: bool
+    #: Lower-case addresses; empty means any address.
+    only_to: frozenset[str] = frozenset()
+
+    @classmethod
+    def from_config(cls, mail: MailConfig) -> SendPolicy:
+        """The policy of the ERP's ``mail`` section; off unless the file turns it on."""
+        return cls(mail.send_enabled, frozenset(mail.send_only_to))
+
+    @classmethod
+    def everyone(cls) -> SendPolicy:
+        """Every mail leaves: for tests that exercise the send itself."""
+        return cls(True)
+
+    def refusal(self, addresses: Sequence[str] | None) -> str | None:
+        """The kernel text that says why a mail to ``addresses`` is held, or None when it may leave.
+
+        ``None`` addresses are unknown: with a list to keep, they are held too.
+        """
+        if not self.enabled:
+            return SEND_OFF
+        if self.only_to and (addresses is None or any(a.lower() not in self.only_to for a in addresses)):
+            return SEND_NOT_LISTED
+        return None
+
+
 class MailSender:
     """The one way a module's mail leaves. Long-lived: the mailbox and each module's mail handler."""
 
-    def __init__(self, mail: CompanyMail, handlers: Mapping[str, MailHandler]) -> None:
+    def __init__(self, mail: CompanyMail, handlers: Mapping[str, MailHandler], policy: SendPolicy) -> None:
         self._mail = mail
         self._handlers = handlers
+        self._policy = policy
 
     async def send(
         self,
@@ -260,10 +295,13 @@ class MailSender:
         await register_thread(conn, sent.thread_id, module, record)
         await self._handlers[module].sent(tasks[module], conn, MailSend(send_id, record, sent_by))
 
-    async def _with_copy(self, conn: AsyncConnection[Any], draft: MailDraft, sent_by: str) -> MailDraft:
+    async def _copy_address(self, conn: AsyncConnection[Any], sent_by: str) -> str | None:
         cur = await conn.execute("SELECT email FROM k_people WHERE profile_id = %s AND active", (sent_by,))
         row = await cur.fetchone()
-        email = None if row is None else row[0]
+        return None if row is None else row[0]
+
+    async def _with_copy(self, conn: AsyncConnection[Any], draft: MailDraft, sent_by: str) -> MailDraft:
+        email = await self._copy_address(conn, sent_by)
         if not email or email.lower() in {a.lower() for a in (*draft.to, *draft.cc)}:
             return draft
         return replace(draft, cc=(*draft.cc, email))
@@ -305,8 +343,28 @@ class MailSender:
             if cur.rowcount == 0:
                 return
             draft_id = saved.id
+        if (refusal := await self._refusal(task, row)) is not None:
+            await self._give_up(task, row, refusal)
+            return
         sent = await self._mail.send_draft(draft_id)
         await self._record(task, row, sent)
+
+    async def _refusal(self, task: TaskContext, row: _Row) -> str | None:
+        """The text that says why the policy holds this mail back, or None when it may leave."""
+        if self._policy.enabled and self._policy.only_to:
+            addresses = await self._recipients(task, row)
+        else:
+            addresses = None
+        return self._policy.refusal(addresses)
+
+    async def _recipients(self, task: TaskContext, row: _Row) -> list[str] | None:
+        """The addresses the person who pressed send wrote to, without the copy that goes to them (R-Q14)."""
+        if row.mail is None:
+            return None
+        async with task.transaction() as conn:
+            copy = await self._copy_address(conn, row.sent_by)
+        found = [*row.mail.get("to", ()), *row.mail.get("cc", ())]
+        return [a for a in found if copy is None or a.lower() != copy.lower()]
 
     async def _already_left(self, task: TaskContext, row: _Row) -> bool:
         """Whether this mail is already in Sent: this send, or before it drafts, an earlier failed one."""
@@ -351,13 +409,16 @@ class MailSender:
         else:
             await self._record(task, row, sent)
 
-    async def _give_up(self, task: TaskContext, row: _Row) -> None:
+    async def _give_up(self, task: TaskContext, row: _Row, held_text: str | None = None) -> None:
+        """End the send; ``held_text`` says it was held back on purpose: not an error, and not tried again."""
         async with task.transaction() as conn:
             given_up = await (await conn.execute(_GIVE_UP_SQL, (row.send_id,))).fetchone()
             if given_up is not None:
-                send = MailSend(row.send_id, row.record, row.sent_by)
+                send = MailSend(row.send_id, row.record, row.sent_by, held_text=held_text)
                 await self._handlers[row.module].failed(task, conn, send)
-        if given_up is not None:  # after the commit: a failing handler rolls the give-up back
+        if given_up is not None and held_text is not None:
+            logger.info("mail send %s held as a draft (%s)", row.send_id, row.module)
+        elif given_up is not None:  # after the commit: a failing handler rolls the give-up back
             logger.error(
                 "mail send %s given up after %d attempts (%s)", row.send_id, row.attempts, row.module
             )

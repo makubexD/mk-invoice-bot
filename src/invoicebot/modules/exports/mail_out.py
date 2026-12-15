@@ -158,4 +158,4 @@ async def _unsend(conn: AsyncConnection[Any], by: By, operation: records.Operati
 async def not_delivered(task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
     """EM-079 to who pressed "Enviar": the send failed or came back."""
     if (operation := await records.get_operation(conn, operation_of(send.record))) is not None:
-        await task.notify(conn, send.sent_by, "EM-079", record=operation.number)
+        await task.notify(conn, send.sent_by, send.held_text or "EM-079", record=operation.number)

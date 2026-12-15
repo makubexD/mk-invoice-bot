@@ -35,7 +35,7 @@ from integration.mail_rig import FakeMail, clear_mail_tables
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.sales_chat import OPERATIONS, sales_deps, with_data_dir
 from integration.task_context import task_context
-from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.modules.exports import gate, records
 from invoicebot.modules.exports.audit import By
@@ -377,7 +377,9 @@ async def rig(db_pool: Pool, tmp_path: Path) -> AsyncIterator[_Rig]:
     task = replace(task_context(db_pool, exports, datetime.now(UTC)), owner=OWNER)
     mail = FakeMail()
     handlers = {"exports": exports.mail}
-    watch = MailWatch(mail, MailSender(mail, handlers), "company", {"exports": task}, handlers)
+    watch = MailWatch(
+        mail, MailSender(mail, handlers, SendPolicy.everyone()), "company", {"exports": task}, handlers
+    )
     await watch.tick()
     yield _Rig(db_pool, chat, mail, watch)
     await clear_mail_tables(db_pool)
