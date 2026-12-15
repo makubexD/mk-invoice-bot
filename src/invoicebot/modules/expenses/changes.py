@@ -61,24 +61,57 @@ async def add_payment(
     return await expenses.record_payment(conn, expense, payment, actor=actor, now=now)
 
 
+def waiting(documents: Iterable[Document]) -> list[Document]:
+    """Return the documents still expected, the invoice aside, in the order given (R-G13)."""
+    return [d for d in documents if d.kind != "invoice" and d.expected and d.file_id is None]
+
+
 async def expect_document(
     conn: Conn, expense_id: int, kind: str, label: str | None, *, actor: str, now: datetime
-) -> None:
-    """Expect a document that is not filed yet: a ``guia`` or an ``other`` (R-G13)."""
+) -> bool:
+    """Expect a ``guia`` or an ``other`` document; False when it is already expected (R-G13).
+
+    Names are compared without regard to capitals.
+    """
+    await expenses.lock_for_naming(conn, expense_id)  # two presses must not both add it
     expense = await _open(conn, expense_id)
     if kind not in _EXPECTABLE:
         raise ValueError(f"a {kind} document cannot be expected this way")
+    name = (label or "").casefold()
+    for document in waiting(await expenses.documents(conn, expense_id)):
+        if document.kind == kind and (document.label or "").casefold() == name:
+            return False
     await expenses.insert_document(
         conn, NewDocument(expense.id, kind, expected=True, label=label), actor=actor, now=now
     )
     await audit_change(conn, now, actor, "document_expected", expense.number, {"kind": kind, "label": label})
+    return True
+
+
+async def drop_expected(conn: Conn, expense_id: int, document_id: int, *, actor: str, now: datetime) -> bool:
+    """Stop expecting a document that has no file; False when nothing matched (R-G13)."""
+    await expenses.lock_for_naming(conn, expense_id)
+    expense = await _open(conn, expense_id)
+    # The row goes: one left behind would count when the next file of its kind is numbered.
+    cur = await conn.execute(
+        "DELETE FROM expenses_documents WHERE id = %s AND expense_id = %s AND kind <> 'invoice' "
+        "AND expected AND file_id IS NULL RETURNING kind, label",
+        (document_id, expense.id),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        return False
+    detail = {"kind": row[0], "label": row[1]}
+    await audit_change(conn, now, actor, "document_no_longer_expected", expense.number, detail)
+    return True
 
 
 async def _oldest_expected(conn: Conn, expense_id: int, kind: str, label: str | None) -> int | None:
     """Return the id of the oldest expected, unfiled document of the kind (and label, for ``other``)."""
     cur = await conn.execute(
         "SELECT id FROM expenses_documents WHERE expense_id = %s AND kind = %s AND expected "
-        "AND file_id IS NULL AND (kind <> 'other' OR label IS NOT DISTINCT FROM %s) ORDER BY id LIMIT 1",
+        "AND file_id IS NULL AND (kind <> 'other' OR lower(label) IS NOT DISTINCT FROM lower(%s::text)) "
+        "ORDER BY id LIMIT 1",
         (expense_id, kind, label),
     )
     row = await cur.fetchone()
@@ -212,11 +245,8 @@ def lacking(expense: Expense, documents: Iterable[Document]) -> tuple[str, ...]:
     if expense.state == "cancelled":
         return ()
     found = ["factura"] if expense.invoice_state == "missing" else []
-    for document in documents:
-        if document.kind != "invoice" and document.expected and document.file_id is None:
-            found.append(
-                (document.label or "") if document.kind == "other" else _MISSING_LABELS[document.kind]
-            )
+    for document in waiting(documents):
+        found.append((document.label or "") if document.kind == "other" else _MISSING_LABELS[document.kind])
     return tuple(found)
 
 
