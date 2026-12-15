@@ -1246,7 +1246,9 @@ async def _resend_template_gap(
         serie=prepared.values["serie"], numero=prepared.values["numero"]
     )
     async with context.pool.connection() as conn, conn.transaction():
-        await _notify(conn, invoice.head, invoice.job.invoice_id, _Reply(RULE_RESEND_TEMPLATE, text, []))
+        # Not tied to the invoice: it must not become its newest message, or BR-D11's buttons go stale.
+        sender = Addressee(invoice.head.origin_channel, invoice.head.profile_id)
+        await queue_message(conn, sender, text, rule_id=RULE_RESEND_TEMPLATE)
         await _raise_template_gap(context, conn, invoice, sink_name)
 
 

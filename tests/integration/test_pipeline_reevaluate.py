@@ -18,6 +18,7 @@ from invoicebot.pipeline.reevaluate import reevaluate
 from invoicebot.pipeline.steps import DELIVER_STEP, FETCH_STEP
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import DELIVERING, DONE, FETCHING_DOCS, MANUAL_REQUIRED
+from invoicebot.store import learned_portals
 from invoicebot.store.invoices import create_invoice, set_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -33,6 +34,8 @@ ISSUE_URL = "https://github.com/owner/mk-invoice-bot-ops/issues/7"
 PORTAL_MISSING_FP = fingerprint("PORTAL_MISSING", ISSUER_RUC)
 PORTAL_BROKEN_FP = fingerprint("PORTAL_BROKEN", PORTAL_KEY)
 TEMPLATE_INVALID_FP = fingerprint("TEMPLATE_INVALID", FLOW, SINK)
+LEARNED_KEY = f"learned-{ISSUER_RUC}"
+LEARNED_BROKEN_FP = fingerprint("PORTAL_BROKEN", LEARNED_KEY)
 PARSER_MISS_FP = fingerprint("PARSER_MISS", ISSUER_RUC)
 UNROUTED_FP = fingerprint("UNROUTED_BUYER", "buyer-a")
 
@@ -46,6 +49,7 @@ async def _clean_reevaluate_state(
         await conn.execute("DELETE FROM invoice_gaps")
         await conn.execute("DELETE FROM gaps")
         await conn.execute("DELETE FROM outbox")
+        await conn.execute("DELETE FROM learned_portals")
     yield
 
 
@@ -241,6 +245,47 @@ async def test_portal_broken_fixes_only_once_the_portal_changed(
         assert await _sender_outbox(conn, profile_id) == [
             ("BR-F12", MESSAGES["BR-F12"].format(id=invoice_id), "whatsapp")
         ]
+
+
+def _learned(url: str) -> Portal:
+    """Return the learned entry of the synthetic RUC, pointing at ``url``."""
+    return Portal(key=LEARNED_KEY, adapter="generic_form", url=url, status="active")
+
+
+@pytest.mark.parametrize(
+    ("url", "state", "raised_on", "gap_state"),
+    [
+        ("https://new.example.com/", learned_portals.APPROVED, "https://old.example.com/", "fixed"),
+        ("https://new.example.com/", learned_portals.WORKED, "https://old.example.com/", "fixed"),
+        ("https://new.example.com/", learned_portals.TRIAL, "https://old.example.com/", "fixed"),
+        ("https://old.example.com/", learned_portals.APPROVED, "https://old.example.com/", "open"),
+        ("https://new.example.com/", learned_portals.REJECTED, "https://old.example.com/", "open"),
+        ("https://new.example.com/", learned_portals.APPROVED, None, "fixed"),
+    ],
+)
+async def test_a_learned_portal_broken_gap_fixes_only_once_the_entry_changed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    url: str,
+    state: str,
+    raised_on: str | None,
+    gap_state: str,
+) -> None:
+    """BR-F03, D157: a changed, not rejected learned entry fixes the gap and queues the fetch.
+
+    A gap raised with no digest counts as changed, as for a directory portal.
+    """
+    invoice_id = await _manual_invoice(db_pool, f"reeval-{uuid4().hex}")
+    digest = None if raised_on is None else config_digest(_learned(raised_on))
+    async with db_pool.connection() as conn, conn.transaction():
+        await learned_portals.save(conn, int(ISSUER_RUC), 1, _learned(url), state)
+        await _seed_gap(conn, "PORTAL_BROKEN", LEARNED_BROKEN_FP, raised_with=digest)
+        await _link(conn, invoice_id, LEARNED_BROKEN_FP)
+
+    await reevaluate(db_pool, _config(), _directory())
+
+    async with db_pool.connection() as conn:
+        assert await _gap_state(conn, LEARNED_BROKEN_FP) == gap_state
+        assert await _job_count(conn, invoice_id, FETCH_STEP) == (1 if gap_state == "fixed" else 0)
 
 
 async def test_template_invalid_with_a_changed_sink_resumes_delivery(

@@ -623,6 +623,8 @@ async def test_a_failing_job_does_not_stop_the_next_and_is_logged_once(
     """D5 a raising job is logged with module and error type only and the next job still runs."""
     door = _job_door(db_pool, JobHandler(_boom, _write_and_notify))
     async with db_pool.connection() as conn:
+        async with conn.transaction():
+            await conn.execute("DELETE FROM ops_state WHERE key = 'K-033:toy'")  # an earlier run's window
         with caplog.at_level(logging.ERROR, logger="invoicebot.kernel.after"):
             assert await door(conn, _msg("/toy"))
             await door.settle()
@@ -632,9 +634,14 @@ async def test_a_failing_job_does_not_stop_the_next_and_is_logged_once(
     assert "job-ran" in actions
     alerts = [p for p in payloads if p["rule_id"] == "K-033"]
     assert alerts
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("/toy", external_id="fd-job-again"))
+        await door.settle()
+        again = [p for p in await _outbox(conn) if p["rule_id"] == "K-033"]
+    assert len(again) == len(alerts)  # E-D505: once a day per module
     assert all("No terminé un trabajo pendiente de" in p["text"] for p in alerts)
     assert "secret" not in str(payloads)
-    [record] = [r for r in caplog.records if r.name == "invoicebot.kernel.after"]
+    [record, *_] = [r for r in caplog.records if r.name == "invoicebot.kernel.after"]
     assert (record.erp_module, record.error_type) == ("toy", "RuntimeError")
     assert "test_kernel_front_door_run.py:" in record.where
     assert "secret" not in caplog.text

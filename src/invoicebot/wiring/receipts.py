@@ -27,7 +27,7 @@ from invoicebot.config.models import (
 )
 from invoicebot.extract.fields import ISSUER_NAME
 from invoicebot.extract.ubl import invoice_currency
-from invoicebot.kernel.context import ReceiptIntake
+from invoicebot.kernel.context import ReceiptIntake, ReceiptTake
 from invoicebot.kernel.menu import RECEIPT_COMMANDS
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import (
@@ -156,12 +156,12 @@ def intake(cfg: Config, registry: Registry, senders: DbSenders) -> ReceiptIntake
     if receipts_module(registry) is None:
         return None
 
-    async def take(conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
+    async def take(conn: AsyncConnection[Any], msg: InboundMessage) -> ReceiptTake:
         person = senders.get(msg.profile_id)
         if person is None or not takes(msg):
-            return False
+            return ReceiptTake.REFUSED
         settings = intake_settings(view(cfg, person))
-        await handle_inbound(
+        result = await handle_inbound(
             conn,
             msg,
             max_queued_per_sender=settings.max_queued_per_sender,
@@ -169,7 +169,7 @@ def intake(cfg: Config, registry: Registry, senders: DbSenders) -> ReceiptIntake
             timezone=settings.timezone,
             roles=settings.roles,
         )
-        return True
+        return ReceiptTake.UNREAD if result.unread else ReceiptTake.TAKEN
 
     return take
 

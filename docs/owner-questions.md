@@ -12,7 +12,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 1     | People          | Add Telegram to a WhatsApp person, contact cards  | Approve the mock-ups       |
 | 2     | Gastos          | "A document is missing" screens                   | Build as drawn             |
 | 3     | Embarques       | "Resultado" button on the card                    | Once sailed                |
-| 4     | Recibos         | Answer to a plain "hola"                          | Once a day                 |
+| 4     | Recibos         | Answer to a plain "hola"                          | Decided: once a day, built |
 | **B** |                 | **A fix or a spec correction waits for you**      |                            |
 | 5     | Captura         | Reply when a file cannot be downloaded            | Decided: A, built          |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                 |
@@ -28,6 +28,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 16    | Catálogo        | Allowed senders for the mail load                 | Leave unbuilt              |
 | 19    | All modules     | Alert when a job fails after the reply was sent   | Decided: A, built          |
 | 22    | Captura         | Razón social beside the buyer's RUC               | Build as drawn             |
+| 23    | Captura         | An approved portal link that stops working        | Keep it                    |
 | **C** |                 | **Later or on hold**                              |                            |
 | 17    | Impuestos       | Tax trail, five points                            | As in the mock-ups         |
 | 18    | Repo            | Make it private and rename it (O1 to O4)          | Wait for Meta verification |
@@ -100,20 +101,10 @@ Embarques · RK-2026-012
 
 ### 4. Recibos: a person writes "hola"
 
-With Recibos on, the bot says nothing to a receipt user's plain text, so it looks down.
+**Decided 2026-12-14: C**, answer once a day. Built (receipts spec E-D504). The answer is the one `/ayuda`
+gives and does not newly name `/reembolsos`.
 
-- **A.** Stay silent.
-- **B.** Answer every time.
-- **C.** Answer once a day.
-
-```text
-Asistente:  hola
-Bot:        Envíame la foto o el PDF de tu comprobante a nombre de la empresa.
-```
-
-- **Recommended:** C. They get an answer without the same line filling the chat. **4D, yes or no:** should it also name `/reembolsos`?
-- **Blocks:** this change only.
-- **Source:** [mockups-receipt-plain-text.md](mockups-receipt-plain-text.md), "Question".
+- **Source:** [mockups-receipt-plain-text.md](mockups-receipt-plain-text.md).
 
 ## B. A fix or a spec correction waits for you
 
@@ -276,6 +267,16 @@ Bot:  Este comprobante está a nombre del RUC 20000000002 (COMERCIAL EJEMPLO S.A
 - **Recommended:** A, with no name when the bot is unsure it read the RUC right. Then the name shown is the one
   printed on the invoice the sender just sent.
 - **Source:** [mockups-buyer-name.md](mockups-buyer-name.md).
+
+### 23. Captura: an approved portal link that stops working
+
+A link you approved cannot be taught again. When its portal keeps failing, the invoices that waited for it stay
+waiting. A developer adding the portal to the bot's own list helps only new invoices.
+
+- **A.** Let a newer link from the sender replace a broken approved one (you approve it again). **B.** Keep it: a
+  developer adds the portal.
+- **Recommended:** B until it happens once.
+- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-F03, D157".
 
 ## C. Later or on hold
 

@@ -44,6 +44,7 @@ from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.resume import resume_waiting
 from invoicebot.pipeline.steps import RESEND_EML_STEP, RESEND_LAPTOP_STEP
 from invoicebot.queue.jobs import Job
+from invoicebot.queue.outbox import last_rule
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import BUTTON_RETRY, BUTTON_VIA_LAPTOP, MESSAGES
 from invoicebot.sinks.base import OutgoingMail
@@ -2040,6 +2041,9 @@ async def test_a_resend_with_an_invalid_template_raises_the_gap_and_keeps_the_st
     assert links == [f"template_invalid:{FLOW}:excel_template"]
     assert "BR-D29" in str(outbox)
     assert "la plantilla de Excel está mal configurada" in str(outbox)
+    async with db_pool.connection() as conn:
+        # BR-D29 is not the invoice's newest message, so BR-D11's buttons still work after the fix.
+        assert await last_rule(conn, invoice_id, ignore="BR-S02") != "BR-D29"
 
 
 async def test_resend_eml_on_a_sent_batch_writes_the_draft_without_the_button(

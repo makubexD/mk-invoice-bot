@@ -17,6 +17,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.config.digest import config_digest
 from invoicebot.config.models import Config, StoreDirectory
+from invoicebot.fetchers.portal_draft import learned_ruc
 from invoicebot.gaps.kinds import GAP_KINDS
 from invoicebot.pipeline.deliver import RULE_TEMPLATE_INVALID
 from invoicebot.pipeline.gaps import close_gap
@@ -25,6 +26,7 @@ from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.resume import resume_delivery, retry_documents
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import MANUAL_REQUIRED
+from invoicebot.store import learned_portals
 from invoicebot.store.db import Pool
 from invoicebot.store.gaps import GapRow, fixable_gaps, mark_fixed, stuck_invoices
 from invoicebot.store.invoices import load_invoice_head
@@ -102,6 +104,18 @@ _RESUME: Mapping[str, tuple[str, Resume]] = {
 }
 
 
+async def _with_learned(conn: AsyncConnection[Any], gap: GapRow, directory: StoreDirectory) -> StoreDirectory:
+    """Return ``directory`` plus the learned entry a broken-portal gap names (D157, D219)."""
+    if gap.kind != _PORTAL_BROKEN:
+        return directory
+    key = _fingerprint_parts(gap)[0]
+    ruc = learned_ruc(key)
+    entry = None if ruc is None else await learned_portals.usable_entry(conn, ruc)
+    if entry is None:
+        return directory
+    return directory.model_copy(update={"portals": {**directory.portals, key: entry}})
+
+
 async def reevaluate(pool: Pool, cfg: Config, directory: StoreDirectory) -> int:
     """Fix the gaps the loaded config resolves and resume their invoices (R-11.9, D157).
 
@@ -115,7 +129,7 @@ async def reevaluate(pool: Pool, cfg: Config, directory: StoreDirectory) -> int:
     resumed = 0
     async with pool.connection() as conn, conn.transaction():
         for gap in await fixable_gaps(conn):
-            if not _FIX_RULES[gap.kind](gap, cfg, directory):
+            if not _FIX_RULES[gap.kind](gap, cfg, await _with_learned(conn, gap, directory)):
                 continue
             await mark_fixed(conn, gap.fingerprint)
             rule_id, resume = _RESUME[gap.kind]

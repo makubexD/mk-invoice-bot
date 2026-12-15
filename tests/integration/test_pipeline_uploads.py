@@ -809,8 +809,9 @@ async def test_second_attach_job_does_not_repeat_an_xml_rejection(
     assert counts[media_ref] == 1
 
 
+@pytest.mark.parametrize("failure", [MediaUnusable("synthetic 404"), ValueError("synthetic bad ref")])
 async def test_media_info_404_is_answered_and_a_valid_pdf_is_stored(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, failure: Exception
 ) -> None:
     """R-1.5, BR-E11: a broken media ref is answered and the valid PDF beside it is still stored."""
     profile_id = f"uploads-{uuid4().hex}"
@@ -835,7 +836,7 @@ async def test_media_info_404_is_answered_and_a_valid_pdf_is_stored(
         tmp_path,
         invoice_id,
         {pdf_ref: (MIME["pdf"], PDF_BYTES)},
-        options=_RunOptions(failures={broken_ref: MediaUnusable("synthetic 404")}),
+        options=_RunOptions(failures={broken_ref: failure}),
     )
 
     async with db_pool.connection() as conn:

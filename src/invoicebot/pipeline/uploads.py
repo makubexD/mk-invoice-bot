@@ -309,16 +309,22 @@ async def _commit(conn: AsyncConnection[Any], inputs: _Inputs, outcome: _Outcome
     if head is None or head.state != MANUAL_REQUIRED:
         return False
     addressee = Addressee(inputs.head.origin_channel, inputs.head.profile_id)
+    told_download_failed = False
     for rejection in outcome.replies:
         recorded = await record_upload_rejection(
             conn, inputs.job.invoice_id, rejection.media_ref, rejection.rule_id
         )
         if not recorded:
             continue  # an overlapping run already answered this upload (D103)
+        failed = rejection.rule_id == RULE_DOWNLOAD_FAILED
+        if failed and told_download_failed:
+            continue  # BR-E11 names no file, so one covers every failed one
+        told_download_failed = told_download_failed or failed
         await queue_message(
             conn,
             addressee,
-            invoice_id=inputs.job.invoice_id,
+            # BR-E11 is a notice: tied to the invoice it would pose as its newest question.
+            invoice_id=None if failed else inputs.job.invoice_id,
             rule_id=rejection.rule_id,
             text=rejection.text,
         )
