@@ -54,15 +54,17 @@ _KG = re.compile(r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,5})(\.[0-9]{1,2})?(?: ?kgs?
 
 
 #: The "N°", "Nº" or "No." a label may start with; the mark is not part of the name.
-_NUMBER_MARK = re.compile(r"^n(?:o|ro)? (?=\S)")
+_NUMBER_MARK = re.compile(r"^n(?:o|ro)?(?:\.\s*|\s+)(?=\S)", re.IGNORECASE)
 
 
 def _words(label: str) -> str:
     """``label`` as it is compared: no accents, capitals, dots, bullets or bold marks."""
     marked = label.replace("°", " ").replace("º", " ")  # "N° Contenedor", "Nº DAM"
     plain = unicodedata.normalize("NFKD", marked).encode("ascii", "ignore").decode()
-    words = " ".join(plain.casefold().replace(".", "").strip(" \t*_-•").split())
-    return _NUMBER_MARK.sub("", words)
+    words = " ".join(
+        _NUMBER_MARK.sub("", " ".join(plain.casefold().split())).replace(".", "").strip(" \t*_-•").split()
+    )
+    return words
 
 
 _BY_LABEL = {_words(label): name for name, labels in _FIELDS.items() for label in labels}
@@ -122,8 +124,10 @@ def _kg(text: str) -> Decimal | None:
 
 
 def _seal(text: str) -> str | None:
-    """A seal as ASCII: full-width characters become plain; other non-ASCII text is refused, never kept."""
-    plain = unicodedata.normalize("NFKC", text)
+    """A seal as ASCII capitals, without a leading "N°": compatibility forms (full-width, superscript) become
+    plain; other non-ASCII text is refused, never kept."""
+    marked = _NUMBER_MARK.sub("", " ".join(text.replace("°", " ").replace("º", " ").split()))
+    plain = unicodedata.normalize("NFKC", marked)
     return _plain(plain) if plain.isascii() else None
 
 

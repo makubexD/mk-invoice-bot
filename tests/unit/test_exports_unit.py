@@ -117,7 +117,16 @@ def test_a_text_fact_with_dots_and_numbers_is_read() -> None:
 
 @pytest.mark.parametrize(
     "label",
-    ["N° Contenedor", "Nº Contenedor", "N°Contenedor", "No. Contenedor", "Nro. contenedor", "NRO CONTENEDOR"],
+    [
+        "N° Contenedor",
+        "Nº Contenedor",
+        "N°Contenedor",
+        "No. Contenedor",
+        "Nro. contenedor",
+        "NRO CONTENEDOR",
+        "No.Contenedor",
+        "Nro.contenedor",
+    ],
 )
 def test_a_label_with_a_number_mark_is_read(label: str) -> None:
     """R-E13: "N°", "Nº" and "No." before a label are not part of its name."""
@@ -134,3 +143,9 @@ def test_a_seal_in_other_non_ascii_digits_is_refused_not_kept() -> None:
     """R-E13: such a seal fails its check (None), so it never replaces the saved one."""
     assert unit.parse("Precinto aduana: ١٢٣٤٥٦") == {"seal_customs": None}
     assert unit.read_seals("١٢٣٤٥٦ XY99887") == {}
+
+
+@pytest.mark.parametrize("typed", ["N° 123456", "Nº 123456", "No. 123456", "123456"])
+def test_a_seal_typed_with_a_number_mark_is_kept_without_it(typed: str) -> None:
+    """R-E13: the mark is not part of the seal, so it compares with a document's."""
+    assert unit.parse(f"Precinto aduana: {typed}") == {"seal_customs": "123456"}

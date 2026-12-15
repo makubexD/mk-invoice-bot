@@ -79,8 +79,8 @@ def _mentions(text: str, booking: str) -> bool:
     chars = [c for c in booking if c.isalnum()]
     if len(chars) < _LINKABLE_CHARS:
         return False
-    # A space or hyphen between two characters is optional on both sides: "MAEU 123-456" is "MAEU123456".
-    written = "[ -]?".join(re.escape(c) for c in chars)
+    # A space, "/" or hyphen between two characters is optional on both sides: "MAEU 123-456" is "MAEU123456".
+    written = "[ /-]?".join(re.escape(c) for c in chars)
     whole = rf"(?<![A-Za-z0-9]){written}(?![A-Za-z0-9])"
     return re.search(whole, text, re.IGNORECASE) is not None
 
