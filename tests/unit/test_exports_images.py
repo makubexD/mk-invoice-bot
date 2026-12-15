@@ -62,11 +62,25 @@ def test_check_png_says_why_a_picture_is_refused(data: bytes, why: str) -> None:
     assert images.check_png(data) == why
 
 
-def test_a_small_jpeg_that_grows_past_the_limit_as_png_is_refused() -> None:
-    """R-E39: the kept PNG is bounded too; a noisy JPEG under the byte limit is not stored 25 times larger."""
+def test_a_small_noisy_jpeg_is_made_smaller_to_fit_the_stored_size() -> None:
+    """R-E39: a photo whose PNG would pass the byte limit is kept smaller, not refused and not stored huge."""
     pixels = bytes((i * 7919 + (i >> 3) * 104729) % 256 for i in range(2000 * 1500 * 3))
     out = BytesIO()
     Image.frombytes("RGB", (2000, 1500), pixels).save(out, format="JPEG", quality=5)
     assert len(out.getvalue()) < IMAGE_MAX_BYTES
 
-    assert images.check_png(out.getvalue()) == images.TOO_BIG
+    kept = images.as_png(out.getvalue())
+
+    assert kept is not None
+    assert len(kept) <= IMAGE_MAX_BYTES
+    with Image.open(BytesIO(kept)) as found:
+        assert max(found.size) < 2000
+
+
+def test_a_big_simple_logo_keeps_its_size() -> None:
+    """R-E39: a picture that already fits is never made smaller."""
+    kept = images.as_png(_picture("PNG", (4000, 4000)))
+
+    assert kept is not None
+    with Image.open(BytesIO(kept)) as found:
+        assert found.size == (4000, 4000)
