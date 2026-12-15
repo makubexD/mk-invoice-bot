@@ -13,6 +13,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 2     | Gastos          | "A document is missing" screens                   | Decided: built             |
 | 3     | Embarques       | "Resultado" button on the card                    | Once sailed                |
 | 4     | Recibos         | Answer to a plain "hola"                          | Decided: once a day, built |
+| 24    | Embarques       | Font, sizes and positions of the packing list     | Approve the mock-ups       |
 | **B** |                 | **A fix or a spec correction waits for you**      |                            |
 | 5     | Captura         | Reply when a file cannot be downloaded            | New short text             |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                 |
@@ -106,6 +107,20 @@ Embarques · RK-2026-012
 gives and does not newly name `/reembolsos`.
 
 - **Source:** [mockups-receipt-plain-text.md](mockups-receipt-plain-text.md).
+
+### 24. Embarques: font and sizes of the packing list
+
+Approve [the mock-ups](mockups-export-layout.md): a "Diseño del packing" group in Ajustes with a few fixed choices
+and a sample PDF? The logo, header art and signature settings move there from Embarques (R-E39 changes). Nothing is
+built until you answer.
+
+| Point                          | Options                              | Recommended and why                                  |
+| ------------------------------ | ------------------------------------ | ---------------------------------------------------- |
+| a. Choices of font             | the four drawn / others              | The four drawn: already on the server                |
+| b. A logo bigger than today's  | no / yes, the line and page move too | No: check the real logo in the sample first          |
+| c. Signature size and position | as drawn (it can cover text) / less  | As drawn: the sample PDF shows it before a real list |
+
+- **Source:** your request of 2026-12-14; spec R-E38, R-E39.
 
 ## B. A fix or a spec correction waits for you
 
