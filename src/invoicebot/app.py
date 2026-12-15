@@ -780,7 +780,8 @@ class _AppModuleControl:
 
         async def one(name: str, mailbox: str) -> GoogleAccount:
             source = self.late.source(name)
-            state, missing = GoogleState.SIGNED_OUT, tuple[str, ...]()
+            state = GoogleState.SIGNED_OUT
+            missing: tuple[str, ...] = ()
             if isinstance(source, GoogleTokens):
                 try:
                     async with asyncio.timeout(GOOGLE_STATE_TIMEOUT_S):

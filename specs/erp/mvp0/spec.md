@@ -232,7 +232,7 @@ name cut to 20 characters.
 | AD-810 | {google} ({mailbox}): conectada, permisos al día                                                              |
 | AD-811 | {google} ({mailbox}): falta permiso para {missing}                                                            |
 | AD-817 | Drive                                                                                                         |
-| AD-818 | Hojas de cálculo                                                                                              |
+| AD-818 | hojas de cálculo                                                                                              |
 | AD-819 | leer el correo                                                                                                |
 | AD-820 | redactar correos                                                                                              |
 | AD-812 | {google} ({mailbox}): sin conectar o vencida                                                                  |

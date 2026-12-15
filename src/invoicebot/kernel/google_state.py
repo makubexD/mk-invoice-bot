@@ -5,11 +5,29 @@ from collections.abc import Sequence
 
 from invoicebot.auth.google_oauth import GoogleTokens
 from invoicebot.auth.msal_cache import AuthRequired
-from invoicebot.auth.providers import DRIVE_FILE_SCOPE, DRIVE_READ_SCOPE, DRIVE_SCOPE, IDENTITY_SCOPES
+from invoicebot.auth.providers import (
+    DRIVE_FILE_SCOPE,
+    DRIVE_READ_SCOPE,
+    DRIVE_SCOPE,
+    GMAIL_COMPOSE_SCOPE,
+    GMAIL_READ_SCOPE,
+    IDENTITY_SCOPES,
+    SHEETS_SCOPE,
+)
 from invoicebot.kernel.module_control import GoogleState
 from invoicebot.sinks.google_api import GoogleError, GoogleTransient
 
 logger = logging.getLogger(__name__)
+
+#: The editable word (a text id of the admin) for each scope the bot asks for.
+SCOPE_WORDS = {
+    DRIVE_SCOPE: "AD-817",
+    DRIVE_FILE_SCOPE: "AD-817",
+    DRIVE_READ_SCOPE: "AD-817",
+    SHEETS_SCOPE: "AD-818",
+    GMAIL_READ_SCOPE: "AD-819",
+    GMAIL_COMPOSE_SCOPE: "AD-820",
+}
 
 
 async def account_state(tokens: GoogleTokens, needed: Sequence[str]) -> tuple[GoogleState, tuple[str, ...]]:

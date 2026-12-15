@@ -103,7 +103,7 @@ async def test_google_screen_lists_accounts_with_a_button_only_where_needed(chat
     assert screen.rule_id == "AD-800"
     assert "invoices_a (invoices@example.com): conectada, permisos al día" in screen.text
     assert (
-        "owner (owner@example.com): falta permiso para redactar correos, Hojas de cálculo, other"
+        "owner (owner@example.com): falta permiso para redactar correos, hojas de cálculo, other"
         in screen.text
     )
     assert titles(screen) == ["Conectar owner", "Volver"]
@@ -262,4 +262,4 @@ async def test_google_states_reads_the_grant_of_an_account(
     lacking = {one.missing for one in states if one.name in used}
     assert (lacking == {()}) is (expected is not GoogleState.MISSING)
     if expected is GoogleState.MISSING:
-        assert all(DRIVE_FILE_SCOPE in one for one in lacking)
+        assert all(DRIVE_FILE_SCOPE in one and one == tuple(sorted(one)) for one in lacking)
