@@ -14,7 +14,7 @@ from typing import Any
 from psycopg import AsyncConnection
 from pydantic import BaseModel
 
-from invoicebot.channels.base import Attachment, ChannelName
+from invoicebot.channels.base import Attachment, ChannelName, Document
 from invoicebot.kernel.module_setup import SUNAT_LOOKUPS, is_choice
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.storage import FileFacts
@@ -37,6 +37,7 @@ SALES = "sales"
 PURCHASES = "purchases"
 EXPENSES = "expenses"
 EXPORTS = "exports"
+PACKING_DESIGN = "packing_design"
 MESSAGING = "messaging"
 
 
@@ -199,6 +200,27 @@ type SettingKind = (
 )
 
 
+class SampleRefused(Exception):
+    """No sample can be made: the text that says why, with its values."""
+
+    def __init__(self, text_id: str, **values: str) -> None:
+        super().__init__(text_id)
+        self.text_id = text_id
+        self.values = values
+
+
+@dataclass(frozen=True)
+class Sample:
+    """A file that shows what a setting changes, with invented data (R-E49).
+
+    ``make`` gets the module's settings in use, the texts and who asks; it only reads through the
+    caller's connection, returns the file and raises ``SampleRefused``. ``caption`` is its text id.
+    """
+
+    caption: str
+    make: Callable[[AsyncConnection[Any], Any, Mapping[str, str], str], Awaitable[Document]]
+
+
 @dataclass(frozen=True)
 class Setting:
     """One setting the admin can change.
@@ -206,7 +228,8 @@ class Setting:
     ``key`` is ``<module>.<path>``, ``label`` the text id of its name and ``refusal`` the text id
     that says what the module's model expects (R-A17). ``code`` fills ``{code}`` of the label when
     a module declares one setting per item. ``owner_value`` is the value only the owner may switch
-    to (E-D226). Only the owner changes an ``owner_only`` setting at all.
+    to (E-D226). Only the owner changes an ``owner_only`` setting at all. ``sample`` gives the
+    card a "Ver PDF" button.
     """
 
     key: str
@@ -217,6 +240,7 @@ class Setting:
     code: str = ""
     owner_value: str | None = None
     owner_only: bool = False
+    sample: Sample | None = None
 
 
 def _at(data: Any, part: str) -> Any:  # JSON

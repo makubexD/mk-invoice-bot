@@ -14,7 +14,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 2     | Gastos          | "A document is missing" screens                   | Decided: built               |
 | 3     | Embarques       | "Resultado" button on the card                    | Decided: A                   |
 | 4     | Recibos         | Answer to a plain "hola"                          | Decided: once a day, built   |
-| 24    | Embarques       | Font, sizes and positions of the packing list     | Approve the mock-ups         |
+| 24    | Embarques       | Font, sizes and positions of the packing list     | Decided: yes, built          |
 | **B** |                 | **A fix or a spec correction waits for you**      |                              |
 | 5     | Captura         | Reply when a file cannot be downloaded            | New short text               |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                   |
@@ -119,9 +119,9 @@ gives and does not newly name `/reembolsos`.
 
 ### 24. Embarques: font and sizes of the packing list
 
-Approve [the mock-ups](mockups-export-layout.md): a "Diseño del packing" group in Ajustes with a few fixed choices
-and a sample PDF? The logo, header art and signature settings move there from Embarques (R-E39 changes). Nothing is
-built until you answer.
+**Decided 2026-12-14 and built** as [drawn](mockups-export-layout.md) (E-D710): the "Diseño del packing" group in
+Ajustes, the three picture settings moved there, the R-E39 change, "Ver PDF" on the cards and the weight totals
+shrinking to fit.
 
 | Point                          | Options                              | Recommended and why                                  |
 | ------------------------------ | ------------------------------------ | ---------------------------------------------------- |

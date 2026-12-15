@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from datetime import timedelta
 from functools import partial
 from operator import contains
+from pathlib import Path
 
 from invoicebot.kernel import guides
 from invoicebot.kernel.access import Roles
@@ -13,6 +14,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import Media, SlowSlots
 from invoicebot.kernel.live_settings import (
     EXPORTS,
+    PACKING_DESIGN,
     ChoiceKind,
     LiveSection,
     NumberKind,
@@ -43,6 +45,7 @@ from invoicebot.modules.exports import (
     mail_files,
     mail_in,
     reminders,
+    sample,
     screens,
     screens_files,
 )
@@ -78,8 +81,53 @@ def _collected_choices(words: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
     return (("admin", words["EM-526"]), (ids.AREA, words["EM-527"]))
 
 
+#: Each setting of the packing list's look (R-E49): field, name, and the text of each value.
+_DESIGN: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "packing_font",
+        "EM-570",
+        (("mixed", "EM-576"), ("carlito", "EM-577"), ("arial", "EM-578"), ("times", "EM-579")),
+    ),
+    ("packing_text_size", "EM-571", (("small", "EM-580"), ("normal", "EM-581"), ("large", "EM-582"))),
+    ("packing_logo_size", "EM-572", (("small", "EM-583"), ("medium", "EM-584"), ("normal", "EM-581"))),
+    ("packing_logo_side", "EM-573", (("left", "EM-585"), ("right", "EM-586"))),
+    ("packing_signature_size", "EM-574", (("small", "EM-580"), ("normal", "EM-581"), ("large", "EM-582"))),
+    (
+        "packing_signature_place",
+        "EM-575",
+        (("same", "EM-587"), ("left", "EM-585"), ("right", "EM-586"), ("up", "EM-588"), ("down", "EM-589")),
+    ),
+)
+
+
+def _titled(values: tuple[tuple[str, str], ...], words: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
+    return tuple((value, words[text_id]) for value, text_id in values)
+
+
+def _design_settings(media: Media, slots: SlowSlots, data_dir: Path | None) -> tuple[Setting, ...]:
+    """The group "Diseño del packing": the three pictures, then the choices; each card shows a sample."""
+    shown = None if data_dir is None else sample.of(data_dir)
+    pictures = (("logo", "EM-530"), ("header", "EM-531"), ("signature", "EM-532"))
+    return (
+        *(
+            Setting(f"exports.{slot}", PACKING_DESIGN, label, images.kind(slot, media, slots), sample=shown)
+            for slot, label in pictures
+        ),
+        *(
+            Setting(
+                f"exports.{field}",
+                PACKING_DESIGN,
+                label,
+                ChoiceKind(partial(_titled, values)),
+                sample=shown,
+            )
+            for field, label, values in _DESIGN
+        ),
+    )
+
+
 def _live(
-    erp: ErpConfig, media: Media, slots: SlowSlots, secrets_held: frozenset[str]
+    erp: ErpConfig, media: Media, slots: SlowSlots, secrets_held: frozenset[str], data_dir: Path | None
 ) -> LiveSection[ExportsSettings]:
     time, word = TimeKind(), TextKind()
     series = TextKind(falta_if_empty=True)
@@ -96,9 +144,7 @@ def _live(
         Setting("exports.bl_from", EXPORTS, "EM-192", time),
         Setting("exports.bl_until", EXPORTS, "EM-193", time),
         Setting("exports.collected_visible_to", EXPORTS, "EM-525", ChoiceKind(_collected_choices)),
-        Setting("exports.logo", EXPORTS, "EM-530", images.kind("logo", media, slots)),
-        Setting("exports.header", EXPORTS, "EM-531", images.kind("header", media, slots)),
-        Setting("exports.signature", EXPORTS, "EM-532", images.kind("signature", media, slots)),
+        *_design_settings(media, slots, data_dir),
         Setting("exports.forwarder_emails", EXPORTS, "EM-540", TextKind(FORWARDERS_MAX_CHARS), "EM-541"),
         *(
             Setting(f"exports.{SERIES_FIELDS[kind]}", EXPORTS, label, series, "EM-559")
@@ -131,7 +177,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("Sheets is not wired")
     if deps.media is None:
         raise ModuleOff("the channels' files are not wired")
-    settings = _live(erp, deps.media, deps.slots, deps.secrets_held)
+    settings = _live(erp, deps.media, deps.slots, deps.secrets_held, deps.data_dir)
     issuer = deps.issuer
     seams = screens.Seams(
         roles,

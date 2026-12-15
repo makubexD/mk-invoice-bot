@@ -23,6 +23,7 @@ from invoicebot.kernel.live_settings import (
     NumberKind,
     PairsKind,
     PercentKind,
+    SampleRefused,
     SettingKind,
     SheetKind,
     StatusKind,
@@ -331,7 +332,8 @@ async def _check_image(key: str, msg: InboundMessage, task: TaskContext) -> _Ans
         }
         await history.record(ctx, "setting_changed", key, detail)
         await ctx.set_focus(screens.VIEW_STEP, {})
-        await ctx.reply("AD-077", buttons=(screens.back(ctx),), setting=screens.title(ctx, setting))
+        buttons = (*screens.sample_buttons(ctx, setting), screens.back(ctx))
+        await ctx.reply("AD-077", buttons=buttons, setting=screens.title(ctx, setting))
 
     return answer
 
@@ -422,8 +424,12 @@ async def _save(ctx: ModuleContext, key: str) -> None:
     original = await step.tried(ctx, key, None)
     row = None if after == original else StoredSetting(key, value, ctx.person, ctx.now)
     await step.store(ctx, key, row, "setting_changed", {"before": section.value(key), "after": after})
-    saved = _applies(setting.kind)[0]
-    await ctx.reply(saved, buttons=(screens.back(ctx),), setting=screens.title(ctx, setting))
+    buttons = (*screens.sample_buttons(ctx, setting), screens.back(ctx))
+    name = screens.title(ctx, setting)
+    if setting.sample is not None and isinstance(setting.kind, ChoiceKind):
+        await ctx.reply("AD-831", buttons=buttons, setting=name, value=screens.shown(ctx, setting, after))
+        return
+    await ctx.reply(_applies(setting.kind)[0], buttons=buttons, setting=name)
 
 
 async def _ask_restore(ctx: ModuleContext, key: str) -> None:
@@ -451,7 +457,23 @@ async def _restore(ctx: ModuleContext, key: str) -> None:
     section, setting = step.of(ctx, key)
     await step.store(ctx, key, None, "setting_restored", {"before": section.value(key), "after": after})
     restored = _applies(setting.kind)[1]
-    await ctx.reply(restored, buttons=(screens.back(ctx),), setting=screens.title(ctx, setting))
+    buttons = (*screens.sample_buttons(ctx, setting), screens.back(ctx))
+    await ctx.reply(restored, buttons=buttons, setting=screens.title(ctx, setting))
+
+
+async def _sample(ctx: ModuleContext, key: str) -> None:
+    """Send the module's sample with the settings in use, then the card again (R-E49)."""
+    section, setting = step.of(ctx, key)
+    if setting.sample is None:  # an old button of a module that no longer offers one
+        await screens.card(ctx, key)
+        return
+    try:
+        document = await setting.sample.make(ctx.conn, section.current, ctx.texts, ctx.person)
+    except SampleRefused as refused:
+        await ctx.reply(refused.text_id, buttons=(screens.back(ctx),), **refused.values)
+        return
+    await ctx.reply_file(setting.sample.caption, document)
+    await screens.card(ctx, key)
 
 
 _ACTIONS: dict[str, Callable[[ModuleContext, str], Awaitable[None]]] = {
@@ -459,6 +481,7 @@ _ACTIONS: dict[str, Callable[[ModuleContext, str], Awaitable[None]]] = {
     "edit": _ask,
     "save": _save,
     "orig": _ask_restore,
+    "pdf": _sample,
     "yes": _restore,
     **pairs.ACTIONS,
     **records.ACTIONS,
