@@ -91,6 +91,7 @@ def test_each_amount_format_reads(text: str, expected: Decimal | None) -> None:
         ("15-01-2026", date(2026, 1, 15)),
         ("15.01.2026", date(2026, 1, 15)),
         ("31-02-2026", None),
+        ("15-01/2026", None),
         ("31/02/2026", None),
         ("pronto", None),
         ("", None),
