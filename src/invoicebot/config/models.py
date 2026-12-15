@@ -329,9 +329,9 @@ class LlmFallback(BaseModel):
     flows: dict[str, bool]
 
 
-#: The reading fields a routing rule may match on (R-3.1); ``route`` compares each
-#: ``when`` key against ``Reading.fields``.
-type RoutingField = Literal["num_doc_adq", "tipo_doc_adq", "ruc_emisor", "tipo"]
+#: What a routing rule may match on (R-3.1): ``profile`` is the sender's profile id, and
+#: ``route`` compares every other ``when`` key against ``Reading.fields``.
+type RoutingField = Literal["num_doc_adq", "tipo_doc_adq", "ruc_emisor", "tipo", "profile"]
 
 
 class RoutingRule(BaseModel):
@@ -1134,11 +1134,16 @@ class Config(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _routing_rules_name_known_flows(self) -> Self:
-        """R-3.1: a routing rule may only send invoices to a configured flow."""
+    def _routing_rules_name_known_flows_and_profiles(self) -> Self:
+        """R-3.1: a routing rule may only name a configured flow and configured profiles."""
         for index, rule in enumerate(self.routing.rules):
             if rule.flow not in self.flows:
                 raise ValueError(f"routing.rules[{index}] ({rule.id}) names unknown flow '{rule.flow}'")
+            for profile_id in rule.when.get("profile", []):
+                if profile_id not in self.profiles:
+                    raise ValueError(
+                        f"routing.rules[{index}] ({rule.id}) names unknown profile '{profile_id}'"
+                    )
         return self
 
     @model_validator(mode="after")

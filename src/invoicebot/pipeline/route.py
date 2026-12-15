@@ -137,6 +137,7 @@ class _Decision:
 
     invoice_id: int
     reading: Reading
+    profile_id: str
     profile: Profile
     cfg: Config
     rules: tuple[CompiledRule, ...]
@@ -191,6 +192,7 @@ def make_route_handler(
                     _Decision(
                         invoice_id=job.invoice_id,
                         reading=reading,
+                        profile_id=invoice.profile_id,
                         profile=profile,
                         cfg=cfg,
                         rules=rules,
@@ -291,6 +293,7 @@ def _resolve_flow(decision: _Decision) -> _Resolved | _Step:
                 return _Resolved(flow_id=flow_id, flow=flow, rule_id=RULE_ASK)
     result = route(
         reading,
+        decision.profile_id,
         decision.profile.flows,
         decision.rules,
         decision.cfg.flows,

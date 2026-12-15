@@ -463,10 +463,11 @@ class CompiledRule:    # compiled once at config load
     id: str            # "BR-R01"
     flow: str
     when: Mapping[str, frozenset[str]]   # field -> allowed values (sets → O(1) membership)
-def route(reading, profile_flows, rules, flows, unmatched) -> RouteResult:   # (flow, rule); first match wins
+def route(reading, profile_id, profile_flows, rules, flows, unmatched) -> RouteResult:   # (flow, rule); first match wins
 ```
 
 - Rules come from the `routing:` section of the config. `{owner.ruc}` and `{work.ruc}` are resolved at load time.
+- A `when` key names a reading field, or `profile`: the sender's profile id, which the config check requires to be a configured profile (R-3.1).
 - Unmatched → `RouteResult(flow=None, rule="BR-R03")` with `unmatched: ask`, or `RouteResult(flow=None, rule="BR-R07")` with `unmatched: reject`. BR-R03's candidates are the sender's profile flows that accept the `tipo` (`pipeline/questions.py`). A matched flow outside the profile is BR-R05; one that doesn't accept the `tipo` is BR-R08.
 - BR-R03 asks with one button per candidate flow plus Cancelar. WhatsApp allows 3 reply buttons, so above that the channel sends a list message (up to 10 rows).
 - The low-confidence check (BR-R04) runs **after** the match, using `fields["num_doc_adq"].confidence`.

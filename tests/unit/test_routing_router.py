@@ -97,9 +97,11 @@ def _route(
     profile_flows: list[str],
     routing: Routing | None = None,
     unmatched: Literal["ask", "reject"] = "ask",
+    profile_id: str = "owner",
 ) -> RouteResult:
     return route(
         reading,
+        profile_id,
         profile_flows,
         compile_rules(routing or _routing()),
         _flows(),
@@ -171,6 +173,32 @@ def test_route_first_matching_rule_wins() -> None:
     assert result == RouteResult(flow=FLOW_A, rule="BR-R01")
 
 
+@pytest.mark.parametrize(
+    ("sender", "expected"),
+    [
+        ("helper", RouteResult(flow=FLOW_C, rule="BR-R10")),
+        ("owner", RouteResult(flow=FLOW_A, rule="BR-R01")),
+    ],
+    ids=["first-rule-wins", "another-profile"],
+)
+def test_route_a_profile_rule_matches_only_its_sender(sender: str, expected: RouteResult) -> None:
+    """R-3.1: a ``profile`` key holds for that sender alone, and the first matching rule wins."""
+    routing = Routing(
+        confirm_mode="auto",
+        unmatched="ask",
+        rules=[
+            RoutingRule(id="BR-R10", when={"profile": ["helper"]}, flow=FLOW_C),
+            RoutingRule(id="BR-R01", when={"num_doc_adq": [OWNER_RUC]}, flow=FLOW_A),
+        ],
+    )
+
+    result = _route(
+        _reading(num_doc_adq=OWNER_RUC), profile_flows=[FLOW_A, FLOW_C], routing=routing, profile_id=sender
+    )
+
+    assert result == expected
+
+
 def test_route_when_key_absent_from_reading_does_not_match() -> None:
     """R-3.1: a when key the reading does not carry cannot match, even when other keys do."""
     routing = Routing(
@@ -222,6 +250,7 @@ def _route_from_example(reading: Reading) -> RouteResult:
     cfg = load_config(EXAMPLE)
     return route(
         reading,
+        "yo",
         cfg.profiles["yo"].flows,
         compile_rules(cfg.routing),
         cfg.flows,

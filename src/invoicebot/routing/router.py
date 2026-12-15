@@ -1,4 +1,4 @@
-"""Routing engine: picks the flow for an invoice from its buyer and the configured rules (R-3.1).
+"""Routing engine: picks an invoice's flow from its reading, its sender and the configured rules (R-3.1).
 
 Flows and rules come only from config (D53): this module knows the rule shapes, never a
 flow name or a RUC value. ``compile_rules`` runs once at startup; ``route`` is pure and is
@@ -91,6 +91,7 @@ def _check_rule(index: int, rule: RoutingRule) -> None:
 
 def route(
     reading: Reading,
+    profile_id: str,
     profile_flows: Collection[str],
     rules: tuple[CompiledRule, ...],
     flows: Mapping[str, Flow],
@@ -98,12 +99,12 @@ def route(
 ) -> RouteResult:
     """Return the flow for ``reading`` and the rule id that decided it (R-3.1).
 
-    The first rule whose every ``when`` key matches wins; a key the reading does not
-    carry never matches. Without a match the result is BR-R03 (``unmatched == "ask"``)
-    or BR-R07. A flow outside the sender's profile is BR-R05, and a flow that does not
-    accept the invoice's ``tipo`` is BR-R08.
+    The first rule whose every ``when`` key matches wins; ``profile`` is compared with the
+    sender's ``profile_id``, and a key the reading does not carry never matches. Without a
+    match the result is BR-R03 (``unmatched == "ask"``) or BR-R07. A flow outside the
+    sender's profile is BR-R05, and one that does not accept the invoice's ``tipo`` is BR-R08.
     """
-    matched = next((rule for rule in rules if _matches(rule, reading)), None)
+    matched = next((rule for rule in rules if _matches(rule, reading, profile_id)), None)
     if matched is None:
         return RouteResult(flow=None, rule=RULE_ASK if unmatched == "ask" else RULE_UNMATCHED)
     if matched.flow not in profile_flows:
@@ -114,9 +115,13 @@ def route(
     return RouteResult(flow=matched.flow, rule=matched.id)
 
 
-def _matches(rule: CompiledRule, reading: Reading) -> bool:
-    """Return whether every ``when`` key of ``rule`` holds for ``reading``."""
+def _matches(rule: CompiledRule, reading: Reading, profile_id: str) -> bool:
+    """Return whether every ``when`` key of ``rule`` holds for ``reading`` and its sender."""
     for key, values in rule.when.items():
+        if key == "profile":
+            if profile_id not in values:
+                return False
+            continue
         field = reading.fields.get(key)
         if field is None or field.value not in values:
             return False

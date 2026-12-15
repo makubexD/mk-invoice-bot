@@ -1765,3 +1765,17 @@ def test_portal_captcha_solver_user_loads() -> None:
     captcha = PortalCaptcha.model_validate({"image": "img", "input": "inp", "solver": ["user"]})
 
     assert captcha.solver == ("user",)
+
+
+@pytest.mark.parametrize(("profile_id", "accepted"), [("yo", True), ("nadie", False)])
+def test_routing_rule_profile_must_be_configured(tmp_path: Path, profile_id: str, accepted: bool) -> None:
+    """R-3.1: a ``profile`` key naming no configured profile is refused at load."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    document["routing"]["rules"][0]["when"] = {"profile": [profile_id]}
+    path = _write_yaml(tmp_path / "example.yaml", document)
+
+    if accepted:
+        assert load_config(path).routing.rules[0].when == {"profile": [profile_id]}
+        return
+    with pytest.raises(ValidationError, match="unknown profile"):
+        load_config(path)

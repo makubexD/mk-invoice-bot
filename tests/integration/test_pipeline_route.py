@@ -1826,3 +1826,30 @@ async def test_the_same_total_typed_with_fewer_decimals_confirms_it(
         stored = await load_reading(conn, invoice_id)
         assert stored is not None
         assert stored.value("total") == "45.50"
+
+
+@pytest.mark.parametrize(
+    ("rule_profile_is_sender", "rule_id", "flow"),
+    [(True, "BR-R02", WORK_FLOW), (False, "BR-R01", OWNER_FLOW)],
+    ids=["own-profile", "another-profile"],
+)
+async def test_a_profile_rule_routes_its_senders_invoice_again_after_an_edit(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], rule_profile_is_sender: bool, rule_id: str, flow: str
+) -> None:
+    """R-3.1, R-3.5: the rule matches the sender who owns the invoice, on the first route and a re-route."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    wanted = profile_id if rule_profile_is_sender else LIMITED_PROFILE
+    profile_rule = CompiledRule(id="BR-R02", flow=WORK_FLOW, when={"profile": frozenset({wanted})})
+    handler = make_route_handler(db_pool, cfg, StoreDirectory(stores={}, portals={}), (profile_rule, *RULES))
+    today = await _today(db_pool)
+    invoice_id: int | None = None
+    rows = []
+    for _ in range(2):
+        reading = _reading(today, buyer=OWNER_RUC)
+        invoice_id = await _routing_invoice(db_pool, profile_id, reading, invoice_id=invoice_id)
+        await handler(_job(1, invoice_id))
+        async with db_pool.connection() as conn:
+            rows.append(await _invoice(conn, invoice_id))
+
+    assert rows == [("VALIDATING", rule_id, flow)] * 2
