@@ -93,8 +93,9 @@ async def test_cancel_with_money(db_pool: Pool, tmp_path: Path, state: str, choi
     done = await chat.press(_button(asked, choice))
     assert done[-1].rule_id == "VE-083"
     assert "400" in done[-1].text
-    assert choice in done[-1].text
-    assert await rows(db_pool, _STATE, (quote_id,)) == [("cancelled", choice, True)]
+    note = {"Devolución": "devolución al cliente", "Queda a favor": "queda a favor del cliente"}[choice]
+    assert note in done[-1].text
+    assert await rows(db_pool, _STATE, (quote_id,)) == [("cancelled", note, True)]
     assert await rows(db_pool, _BOOK_ROWS) == book
 
 
@@ -123,7 +124,7 @@ async def test_second_press(db_pool: Pool, tmp_path: Path) -> None:
     titles = [b.title for b in again[-1].buttons]
     assert "Anular" not in titles
     assert "Registrar pago" not in titles
-    assert await rows(db_pool, _STATE, (quote_id,)) == [("cancelled", "Devolución", True)]
+    assert await rows(db_pool, _STATE, (quote_id,)) == [("cancelled", "devolución al cliente", True)]
     home = await chat.send("/ventas")
     assert "Por cobrar (0)" in [b.title for b in home[-1].buttons]
 

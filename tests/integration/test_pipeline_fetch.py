@@ -66,7 +66,7 @@ from invoicebot.rules.messages_es import (
 )
 from invoicebot.states import StateMoved
 from invoicebot.store import captchas, learned_portals
-from invoicebot.store.fetch_attempts import record_attempt
+from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.invoices import create_invoice, load_reading, save_reading, set_flow, set_state
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import DocKey, doc_key_text
@@ -2409,6 +2409,9 @@ async def test_captcha_second_wrong_answer_tells_the_sender_the_tries_ran_out(
             (profile_id,),
         )
         linked = [row[0] for row in await invoice_ids.fetchall()]
+    async with db_pool.connection() as conn:
+        attempts = await list_attempts(conn, invoice_id)
+    assert attempts[-1][1] == FetchReason.CAPTCHA_UNSOLVABLE
     assert outbox == [(MESSAGES["BR-F23"], "BR-F23")]
     assert linked == [invoice_id]
     assert len(fetch_jobs) == 1

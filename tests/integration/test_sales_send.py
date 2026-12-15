@@ -141,6 +141,22 @@ async def test_the_sale_mail_is_signed_and_says_which_version(desk: Desk) -> Non
         assert body.endswith(f"\n\n{OWNER_NAME}")
 
 
+@pytest.mark.parametrize(("asked_by", "greeted"), [("Ana", "Ana"), ("ana@example.com", "Cliente Uno SL")])
+async def test_the_sale_mail_greets_who_asked_by_mail(desk: Desk, asked_by: str, greeted: str) -> None:
+    """R-Q33: VE-202 {contact} is the contact who wrote, else the short name; an address is no name."""
+    await desk.sql(
+        "INSERT INTO sales_mail_requests (message_id, thread_id, customer_id, contact, lines, asked_to,"
+        " quote_id) SELECT 'asked', 'asked-thread', customer_id, %s, '[]', %s, id FROM sales_quotes",
+        asked_by,
+        OWNER,
+    )
+
+    await desk.press()
+
+    (mail,) = desk.mail.sent
+    assert mail.body.startswith(f"Estimado(a) {greeted}: ")
+
+
 async def test_send_twice_sends_one_mail(desk: Desk) -> None:
     """R-Q9, R-Q33: a second press of a sent version does nothing."""
     await desk.press()

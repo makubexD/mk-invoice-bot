@@ -117,7 +117,9 @@ class Worker:
         started = time.perf_counter()
         succeeded = False
         try:
-            await handler(job)
+            # A hung handler would stop the one worker; past its lease it is a failed attempt (BR-O07).
+            async with asyncio.timeout(self._lease_s):
+                await handler(job)
             succeeded = True
         except asyncio.CancelledError:
             # Keep the lease: the job is re-claimed once it expires (R-1.11).

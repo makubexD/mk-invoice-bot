@@ -87,7 +87,9 @@ async def _remind(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         return
     sender = (await records.people_names(ctx.conn)).get(ctx.person, "")
     body = ctx.texts["VE-205"].format(
-        contact=customer.short_name, owed=drafts.money(quote.currency, still), number=quote.number
+        contact=await records.contact_who_wrote(ctx.conn, quote.id) or customer.short_name,
+        owed=drafts.money(quote.currency, still),
+        number=quote.number,
     )
     draft = MailDraft(
         customer.emails,
