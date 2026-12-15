@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -189,6 +189,9 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
     if content is None or len(content.text) > INBOUND_TEXT_MAX_CHARS:
         parsed.unreadable.append(digest)
         return
+    # A known sender can send a code meant for someone else; the code is never stored (as on Telegram).
+    if _code(raw, senders.index) is not None:
+        content = replace(content, text="/start")
     parsed.messages.append(
         InboundMessage(
             channel="whatsapp",
