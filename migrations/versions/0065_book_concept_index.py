@@ -18,11 +18,11 @@ depends_on: str | None = None
 
 
 def upgrade() -> None:
-    """Replace the index on the concept text with one on its md5."""
+    """Replace the text index with one on the md5 of each text column."""
     op.execute("DROP INDEX expenses_book_rows_concept")
     op.execute(
         "CREATE INDEX expenses_book_rows_concept ON expenses_book_rows "
-        "(md5(sheet_code), date_text, md5(concept))"
+        "(md5(sheet_code), md5(date_text), md5(concept))"
     )
 
 

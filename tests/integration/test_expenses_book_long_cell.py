@@ -44,3 +44,13 @@ async def test_a_5000_character_concept_does_not_stop_the_sync(db_pool: Pool) ->
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT length(concept) FROM expenses_book_rows ORDER BY id")
         assert [r[0] for r in await cur.fetchall()] == [5000, 6]
+
+
+async def test_a_5000_character_date_and_sheet_cell_does_not_stop_the_sync(db_pool: Pool) -> None:
+    sheet = FakeSheet()
+    long_text = "".join(f"{n:04x}" for n in range(1250))
+    sheet.seed(
+        "book-sheet-id", "2026", 7, [long_text, long_text, "Normal", Decimal("10.00"), None, None, None]
+    )
+    synced = await book_owner.sync_owner_rows(db_pool.connection, sheet, BOOK, NOW)
+    assert synced.added == 1
