@@ -23,6 +23,7 @@ from integration.sales_chat import sales_deps, with_data_dir
 from integration.test_exports_guide import _one
 from integration.test_exports_invoice_chat import _PDF, _XML, _noted, _ready, _upload
 from invoicebot.kernel.files import FileText
+from invoicebot.kernel.store import By, db_now
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.exports import records
 from invoicebot.store.db import Pool
@@ -103,6 +104,25 @@ async def test_an_unread_total_is_asked(db_pool: Pool, tmp_path: Path) -> None:
     asked = _one(await chat.send(f"{matching.stated_total:,.2f}"), "EM-051")
 
     assert "0.00" in _one(await chat.press(asked.buttons[1].id), "EM-052").text
+
+
+async def test_a_total_typed_after_the_file_was_read_meanwhile_is_not_applied(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E25: the question is about a file that has its total since; the typed number goes nowhere."""
+    chat, files, operation_id, _ = await _invoiced(db_pool, tmp_path)
+    files[_NOTE] = _note(None)
+    _one(await _correct(chat, operation_id), "EM-067")
+    async with db_pool.connection() as conn:
+        [note] = [f for f in await records.files_of(conn, operation_id) if f.kind != "invoice"]
+        await records.set_read(conn, By("x", await db_now(conn)), note.id, None, Decimal("25.00"))
+
+    replies = await chat.send("999")
+
+    assert "EM-066" not in [sent.rule_id for sent in replies]
+    async with db_pool.connection() as conn:
+        [note] = [f for f in await records.files_of(conn, operation_id) if f.kind != "invoice"]
+    assert note.total == Decimal("25.00")
 
 
 async def test_an_unread_note_asks_its_number_first(db_pool: Pool, tmp_path: Path) -> None:

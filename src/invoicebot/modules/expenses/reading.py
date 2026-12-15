@@ -135,8 +135,12 @@ def _labelled_or_only_money(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] 
     return None
 
 
+#: A year before this is a slip or a misread; "01/01/0001" would not read back from the book.
+_FIRST_YEAR = 2000
+
+
 def _read_date(text: str, today: date) -> date | None:
-    """Return the first date of the text, None when it is in the future."""
+    """Return the first date of the text from the year 2000 on, None when that one is in the future."""
     for found in _DATE.finditer(fold(text)):
         day, month, year, day2, name, year2 = found.groups()
         try:
@@ -145,6 +149,8 @@ def _read_date(text: str, today: date) -> date | None:
             )
         except (KeyError, ValueError):
             continue
+        if paid_on.year < _FIRST_YEAR:
+            continue  # an old or misread year is no payment date: the next one, or the person, is asked
         return paid_on if paid_on <= today else None
     return None
 
@@ -187,10 +193,6 @@ def typed_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"] | None] | No
     if found[1] is None:
         return amount, None
     return amount, "PEN" if found[1].upper().startswith("S/") else "USD"
-
-
-#: A typed year before this is a slip; "01/01/0001" would not read back from the book.
-_FIRST_YEAR = 2000
 
 
 def typed_date(text: str, today: date) -> date | None:

@@ -194,7 +194,7 @@ async def change_seals(
     noted = await records.get_unit(ctx.conn, operation.id)
     old = {name: getattr(noted, name, None) or "" for name in SEALS}
     typed = {name: str(seals[name] or "") for name in SEALS if name in seals}
-    new = {name: value for name, value in typed.items() if value != old[name]}
+    new = {name: value for name, value in typed.items() if value.upper() != old[name].upper()}
     if not new:
         return
     held = await documents.get(ctx.conn, operation.id)

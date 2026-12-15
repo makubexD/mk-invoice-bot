@@ -126,7 +126,7 @@ def _seal(text: str) -> str | None:
     plain; other non-ASCII text is refused, never kept."""
     marked = _NUMBER_MARK.sub("", " ".join(text.replace("°", " ").replace("º", " ").split()))
     plain = unicodedata.normalize("NFKC", marked)
-    return _plain(plain) if plain.isascii() else None
+    return _plain(plain.upper()) if plain.isascii() else None
 
 
 def _plain(text: str) -> str | None:
