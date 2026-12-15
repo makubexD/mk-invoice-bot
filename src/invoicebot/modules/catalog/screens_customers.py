@@ -18,7 +18,7 @@ from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.screens_history import history_row
 from invoicebot.modules.catalog.screens_suppliers import email_of
-from invoicebot.modules.catalog.view import back, button, clip, hide_row, show
+from invoicebot.modules.catalog.view import back, button, card_rows, clip, hide_row, show
 
 # shortcut: only the first addresses are listed, so the message stays under 1024 characters.
 _LISTED: Final = 8
@@ -248,12 +248,18 @@ async def _typed_on_card(ctx: CatalogContext, msg: InboundMessage, _text: str) -
 
 async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
     await ctx.set_focus("cus_card", focus_state("customer", record=party.id))
-    rows = [
-        button(ids.button_id("cusedit", record=party.id), ctx.texts[texts_es.CARD_EDIT]),
-        button(ids.button_id("cusemails", record=party.id), ctx.texts[texts_es.EMAILS]),
-        button(ids.button_id("cusreps", record=party.id), ctx.texts[texts_es.REPRESENTATIVE]),
-        hide_row(ctx, "cushide", party.id, ctx.texts[texts_es.HIDE_CUSTOMER], party.hidden_at),
-    ]
+    rows = card_rows(
+        ctx,
+        party.id,
+        (
+            ("cusedit", texts_es.CARD_EDIT),
+            ("cusemails", texts_es.EMAILS),
+            ("cusreps", texts_es.REPRESENTATIVE),
+        ),
+    )
+    hide = hide_row(ctx, "cushide", party.id, ctx.texts[texts_es.HIDE_CUSTOMER], party.hidden_at)
+    if hide is not None:
+        rows.append(hide)
     history = history_row(ctx, party.kind, party.id)
     if history is not None:
         rows.append(history)
