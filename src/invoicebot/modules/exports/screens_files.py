@@ -163,9 +163,12 @@ async def take(
     file_id, name = await _save(ctx, seams, operation, kind, media, _number(kind, read))
     new = records.NewFile(kind, file_id, name, source_message_id=source)
     added = await records.add_file(ctx.conn, By(ctx.person, ctx.now), operation, new)
+    at_step = ctx.focus is not None and ctx.focus.step == FILE_STEP
     await ctx.close_focus()
     if follow is None:
         await show_files(ctx, operation)
+        if at_step:  # an album's next file belongs here too; it is not capture's (R-E10)
+            await ctx.set_focus(FILE_STEP, {"operation": operation.id, "kind": kind})
         return
     await follow(ctx, seams, operation, Upload(added, read))
 
