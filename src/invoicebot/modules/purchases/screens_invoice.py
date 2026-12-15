@@ -157,8 +157,10 @@ async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
 
 
 def doc_number(text: str) -> tuple[str, int] | None:
+    """The series and number typed as "F001-123", or None; the number is never zero."""
     found = _DOC_NUMBER.fullmatch(text.strip().upper())
-    return None if found is None else (found[1], int(found[2]))
+    # Number zero is no document: "F001-0" and "F001-0000" are typos.
+    return None if found is None or int(found[2]) == 0 else (found[1], int(found[2]))
 
 
 async def _ask_total(ctx: ModuleContext, request: records.Request) -> None:

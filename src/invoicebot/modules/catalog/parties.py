@@ -916,12 +916,13 @@ _TILDE: Final = "\u0303"
 
 
 def category_key(name: str) -> str:
-    """Return the key two category names share when they differ only by case or accents (R-C11).
+    """The key two names share when they differ only by case, accents, width or spacing (R-C11).
 
     The tilde of "ñ" stays, so "n" and "ñ" are different letters.
     """
     kept: list[str] = []
-    for char in unicodedata.normalize("NFD", name.casefold()):
+    folded = " ".join(unicodedata.normalize("NFKC", name).split())
+    for char in unicodedata.normalize("NFD", folded.casefold()):
         if unicodedata.combining(char) and not (char == _TILDE and kept and kept[-1] == "n"):
             continue
         kept.append(char)

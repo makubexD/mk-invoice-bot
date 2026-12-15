@@ -169,6 +169,7 @@ async def _typed_new_name(ctx: CatalogContext, _msg: InboundMessage, text: str) 
     if draft is None:
         await _show_categories(ctx)
         return
+    text = " ".join(text.split())
     if not 1 <= len(text) <= _NAME_MAX_CHARS:
         await _ask_name(ctx, "cat_name", "CA-131", draft)
         return
@@ -290,6 +291,7 @@ async def _typed_rename(ctx: CatalogContext, _msg: InboundMessage, text: str) ->
     if draft is None or category is None:
         await _show_categories(ctx)
         return
+    text = " ".join(text.split())
     if not 1 <= len(text) <= _NAME_MAX_CHARS:
         await _ask_name(ctx, "cat_rename", "CA-171", draft)
         return
