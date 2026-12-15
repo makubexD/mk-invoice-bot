@@ -560,7 +560,7 @@ class GmailCompanyMail:
                 snippet = _line(unescape(str(body.get("snippet", ""))))
                 parsed = await asyncio.to_thread(_parsed, _meta(body), raw)
                 return replace(parsed, snippet=snippet)
-            except _TooLarge:
+            except (_TooLarge, RecursionError):
                 return await self._headers_only(message_id)
             except ValueError as err:
                 raise GoogleError() from err
@@ -576,7 +576,7 @@ class GmailCompanyMail:
                 body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
                 raw = base64.urlsafe_b64decode(_text(body.get("raw")))
                 return await asyncio.to_thread(_attached, raw)
-            except _TooLarge:
+            except (_TooLarge, RecursionError):
                 return ()
             except ValueError as err:
                 raise GoogleError() from err
