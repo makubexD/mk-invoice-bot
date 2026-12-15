@@ -499,16 +499,18 @@ async def test_renaming_only_the_case_of_a_name_is_allowed(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("other", ["Bebidas", "Bebídas"])
 async def test_the_picker_names_the_group_of_two_equal_names(
-    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int], other: str
 ) -> None:
-    """R-C11: only the rows whose name is in two groups say the group."""
+    """R-C11: only the rows whose name is in two groups say the group, accents aside."""
     async with db_pool.connection() as conn:
-        await parties.add_category(conn, seeded[PACKING], "Bebidas", actor=OWNER, now=NOW)
+        await parties.add_category(conn, seeded[PACKING], other, actor=OWNER, now=NOW)
 
     [which] = await chat.press("cat_catact_rename")
 
     titles = [b.title for b in which.buttons]
     assert any(t.startswith("Bebidas · ") for t in titles)
+    assert any(t.startswith(f"{other} · ") for t in titles)
     assert "Bebidas" not in titles
     assert "Panetones y dulces" in titles
