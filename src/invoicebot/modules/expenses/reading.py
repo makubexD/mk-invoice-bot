@@ -17,7 +17,10 @@ _MONEY: Final = re.compile(
     r"(S/\.?|US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(,\d+)?(?!\d)",
     re.IGNORECASE,
 )
-_AMOUNT_LABELS: Final = ("monto", "importe", "total")
+# A whole word: "subtotal" is not the total.
+_AMOUNT_LABEL: Final = re.compile(r"\b(?:monto|importe|total)\b")
+# Thousands set apart by a space ("S/ 1 234.50"): the first group alone is never the amount.
+_SPACED_THOUSANDS: Final = re.compile(r"[ \u00a0\u202f]\d{3}(?!\d)")
 _DATE: Final = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+([a-z]{3})\s+(\d{4})\b")
 _MONTHS: Final = {
     "ene": 1,
@@ -38,13 +41,14 @@ _PAYEE_LABEL: Final = re.compile(
     r"^\s*(?:destinatario|beneficiario|para|enviado a|a nombre de)\b\s*:?\s*(.*)$", re.IGNORECASE
 )
 _PAYEE_MAX: Final = 60
+_GROUP: Final = 3
 # A typed amount: an optional currency, then thousands grouped by commas or not, cents after a point.
 _TYPED_AMOUNT: Final = re.compile(
     r"(S/\.?|US\$|USD|\$)?\s*([0-9]{1,3}(?:,[0-9]{3}){1,2}|[0-9]{1,8})(\.[0-9]{1,2})?", re.IGNORECASE
 )
 _DAY_MONTH: Final = re.compile(r"[0-9]{1,2}/[0-9]{1,2}")
 # A series holds a digit ("F001"), so "fact - 5" or "BANK-2024" is no document; a number is never all zeros.
-_DOC: Final = re.compile(r"\b([FBE](?=[A-Z0-9]{0,2}[0-9])[A-Z0-9]{3})\s*[-‐‑–—−]\s*(?!0+\b)0*(\d{1,8})\b")
+_DOC: Final = re.compile(r"\b([FBE](?=[A-Z0-9]{0,2}[0-9])[A-Z0-9]{3})\s*[-‐‑–—−]\s*(?!0+\b)0*([0-9]{1,8})\b")
 
 
 @dataclass(frozen=True)
@@ -76,7 +80,12 @@ def _money_of(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     found = _MONEY.search(text)
     if found is None:
         return None
-    if found.group(3):
+    spaced = (
+        len(found.group(2)) <= _GROUP
+        and found.group(2).isdigit()
+        and _SPACED_THOUSANDS.match(text, found.end())
+    )
+    if found.group(3) or spaced:
         raise _DecimalComma
     currency: Literal["PEN", "USD"] = "PEN" if found.group(1).upper().startswith("S/") else "USD"
     return Decimal(found.group(2).replace(",", "")), currency
@@ -96,7 +105,7 @@ def _read_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
 def _labelled_or_only_money(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     lines = text.splitlines()
     for index, line in enumerate(lines):
-        if any(label in fold(line) for label in _AMOUNT_LABELS):
+        if _AMOUNT_LABEL.search(fold(line)):
             nearby = _money_of(line) or (_money_of(lines[index + 1]) if index + 1 < len(lines) else None)
             if nearby is not None:
                 return nearby
