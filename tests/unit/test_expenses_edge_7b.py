@@ -90,7 +90,7 @@ def test_digest_tells_two_rows_apart_by_their_cells_not_by_number_format() -> No
 def test_staged_listing_ignores_odd_names_and_a_file_gone_meanwhile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-G9: names that are no document id are skipped, and a file another run deleted does not stop the sweep."""
+    """R-G9: odd names are skipped, and a file another run deleted does not stop the sweep."""
     staging = tmp_path / "expenses" / "staging"
     staging.mkdir(parents=True)
     names = ["7.pdf", "８.pdf", "9" * 40 + ".pdf", "vanishing.pdf", "12.jpg", "notes.txt", "55"]
@@ -121,9 +121,7 @@ def test_total_cell_refuses_anything_but_a_header_cell(cell: str) -> None:
         TotalCells(sheet_code="BCP", currency="PEN", money_in=cell, money_out="E3")
 
 
-@pytest.mark.parametrize(
-    "key", ["month_check_day", "copy_delay_minutes", "invoice_days_before"]
-)
+@pytest.mark.parametrize("key", ["month_check_day", "copy_delay_minutes", "invoice_days_before"])
 @pytest.mark.parametrize("value", [-1, 0.5, "x", None, 10**9])
 def test_numeric_settings_refuse_out_of_range_or_wrong_types(key: str, value: object) -> None:
     """R-G27: a number outside its range or of another type is refused, except where 0 is allowed."""
