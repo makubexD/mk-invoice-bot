@@ -775,8 +775,20 @@ A guest-area customer or a receipt user who sends thousands of texts gets an ans
 at a time for everyone, so staff notices can wait behind them. A cap needs a choice: which answers count (the "no
 access" and "help" kinds, or every answer), how many per hour, and what the person sees past it.
 
-| Options                                                                         | Recommended and why                                                    |
-| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| A. Leave it: three or four known people, so nothing to cap / B. Cap per person  | A now: no case yet; B when a guest-area customer is let in at scale    |
+| Options                                                                        | Recommended and why                                                 |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| A. Leave it: three or four known people, so nothing to cap / B. Cap per person | A now: no case yet; B when a guest-area customer is let in at scale |
 
 - **Source:** [security notes](security-notes.md), the "no per-person limit on replies" row.
+
+### 53. Captura: who may supply an invoice's files through the mailbox
+
+When the portal has no PDF, capture takes the XML and PDF from a mail in the mailbox without checking the sender. The
+XML must match the invoice, so only the PDF can be forged. See the [mock-up](mockups-email-inbox-sender.md).
+
+| Options                                                                                           | Recommended and why                                                        |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| A. Verified sender only / B. Verified, or an XML match and a PDF named like the invoice / C. Keep | B if Outlook gives a verdict for the mail; else C: A would stall suppliers |
+
+- **Blocks:** a build brief; first check that Graph returns `Authentication-Results` for the owner's account.
+- **Source:** `docs/security-notes.md`, input audit, Low row on `email_inbox`.
