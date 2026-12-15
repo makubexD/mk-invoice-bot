@@ -276,9 +276,9 @@ async def test_resultado_is_absent_with_results_off(db_pool: Pool, tmp_path: Pat
 
 @pytest.mark.parametrize("areas", [("embarques",), ("embarques", "admin")])
 async def test_only_the_owner_gets_resultado(db_pool: Pool, tmp_path: Path, areas: tuple[str, ...]) -> None:
-    """R-W2: neither a worker nor another admin sees the button."""
+    """R-W2: neither a worker nor another admin sees the button, and a forged press shows nothing."""
     owner = _with_results(db_pool, tmp_path, "telegram")
-    operation_id, _ = await _operation(db_pool, owner)
+    operation_id, quote_id = await _operation(db_pool, owner)
     other = _with_results(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
     profile_id = await other.ready()
     async with db_pool.connection() as conn:
@@ -293,6 +293,9 @@ async def test_only_the_owner_gets_resultado(db_pool: Pool, tmp_path: Path, area
 
     assert "Resultado" not in _titles(more)
     assert _titles(card) == ["Archivos"]
+    forged = {reply.rule_id for reply in await other.press(f"res_card_{quote_id}")}
+    assert not forged & {"RS-001", "RS-003", "RS-008"}
+    assert ("RS-009" in forged) == ("admin" in areas)
 
 
 async def test_the_longest_mas_after_sailing_fits_a_whatsapp_list(db_pool: Pool, tmp_path: Path) -> None:
