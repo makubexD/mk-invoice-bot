@@ -569,8 +569,8 @@ fifty notices (`purchases/mail_events.py`, `sales/replies.py`).
 
 ### 43. Catálogo: seed fields that are accepted and not stored
 
-The first-load seed accepts a supplier's `trade_names` and `notes`, and a product's `pack`, and keeps none of them
-(`catalog_load/seed.py`).
+**Decided 2026-12-15: B, built.** The first-load seed refuses a supplier's `trade_names` and `notes`, and a product's
+`pack`, which it used to accept and not keep (`catalog_load/seed.py`).
 
 - **A.** Store them: add the fields. **B.** Refuse them in the seed, so nobody believes they were kept. **C.** Keep it.
 - **Recommended:** B now: the catalog has no place for them; A when a screen needs one.
