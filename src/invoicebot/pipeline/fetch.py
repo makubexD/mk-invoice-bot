@@ -768,6 +768,7 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
                 inputs.directory,
                 taught_url is not None,
                 await _portal_is_broken(conn, reading, inputs.directory),
+                reading.value("num_doc_adq") == inputs.cfg.owner.ruc,
             ),
             gap_line=_gap_line(gap),
         )

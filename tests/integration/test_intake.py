@@ -548,7 +548,7 @@ async def test_five_photos_are_claimed_in_arrival_order(
 async def test_back_pressure_replies_and_keeps_the_message(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-S01: a third photo with two active jobs is stored but answered with BR-S01."""
+    """BR-S01: a third photo with two invoices due is stored but answered with BR-S01."""
     profile_id = _profile()
     messages = [_message(profile_id, external_id=_external_id(), attachments=[_photo()]) for _ in range(3)]
 

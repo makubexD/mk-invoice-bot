@@ -71,7 +71,7 @@ from invoicebot.store.invoices import (
     FileRecord,
     add_file,
     claim_natural_key,
-    count_active_jobs,
+    count_invoices_due,
     create_invoice,
     has_file,
     load_invoice_head,
@@ -98,7 +98,7 @@ from invoicebot.sunat.port import (
 
 logger = logging.getLogger(__name__)
 
-#: BR-S01: the sender already has ``max_queued`` active jobs.
+#: BR-S01: the sender already has ``max_queued`` invoices with a job due now.
 RULE_BACK_PRESSURE: Final = "BR-S01"
 #: BR-K01: the key was taken and the document is being looked up.
 RULE_KEY_RECEIVED: Final = "BR-K01"
@@ -149,7 +149,7 @@ async def start_key_fetch(
     answers BR-E04 and leaves no invoice behind: the creation is rolled back with a savepoint.
     """
     addressee = Addressee(msg.channel, msg.profile_id)
-    active = await count_active_jobs(conn, msg.profile_id)
+    active = await count_invoices_due(conn, msg.profile_id)
     if active >= max_queued:
         text = MESSAGES[RULE_BACK_PRESSURE].format(n=active)
         await queue_message(conn, addressee, text, rule_id=RULE_BACK_PRESSURE)

@@ -32,14 +32,14 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 19    | All modules     | Alert when a job fails after the reply was sent    | Decided: A, built            |
 | 22    | Captura         | Razón social beside the buyer's RUC                | Build as drawn               |
 | 23    | Captura         | An approved portal link that stops working         | Keep it                      |
-| 25    | Captura         | Shop name for a portal you taught                  | Padrón name, else RUC        |
-| 26    | Captura         | SUNAT line on your own company's invoice           | Leave it out                 |
+| 25    | Captura         | Shop name for a portal you taught                  | Decided: A, built            |
+| 26    | Captura         | SUNAT line on your own company's invoice           | Decided: A, built            |
 | 27    | Captura         | A filing failure before the mail                   | Keep it                      |
-| 28    | Captura         | "I will add the PDF later"                         | Change the text              |
-| 29    | Captura         | What the queue limit counts                        | Invoices with work due       |
-| 30    | Captura         | Pause between requests to one portal               | Drop the sentence            |
+| 28    | Captura         | "I will add the PDF later"                         | Decided: A, built            |
+| 29    | Captura         | What the queue limit counts                        | Decided: A, built            |
+| 30    | Captura         | Pause between requests to one portal               | Decided: A, done             |
 | 31    | Captura         | Second Microsoft sign-in method                    | Change the requirement       |
-| 32    | Catálogo        | Two names that differ only by an accent            | Same name                    |
+| 32    | Catálogo        | Two names that differ only by an accent            | Decided: A                   |
 | 33    | Ventas          | Money in favour when the mail bounces              | Decided: A, kept             |
 | 34    | Ventas          | Only some addresses bounce                         | Decided: A, kept             |
 | 35    | Embarques       | Typed invoice total waiting for the admin          | Resultados shows proforma    |
@@ -54,6 +54,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 45    | Compras         | Warehouse mail names no supplier (E-D384)          | Keep it                      |
 | 46    | Embarques       | A number asked after a passing check does not wait | Make it wait                 |
 | 47    | Embarques       | "Known address" means verified or sent (#192)      | Sent only                    |
+| 48    | Captura         | Choose what each flow downloads (PDF, XML, both)   | Build as drawn               |
 | **C** |                 | **Later or on hold**                               |                              |
 | 17    | Impuestos       | Tax trail, five points                             | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public         |
@@ -347,8 +348,8 @@ Bot:  🔐 El portal de learned-20000000002 pide un captcha. Escríbeme las letr
 ```
 
 - **A.** The razón social from the padrón, else "RUC 20000000002". **B.** Always "RUC 20000000002".
-- **Recommended:** A.
-- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-F18, D208(4)".
+- **Decided (2026-12-15): A, built.**
+- **Source:** specs/06, "BR-F18, D208(4)".
 
 ### 26. Captura: the SUNAT line on your own company's invoice
 
@@ -360,8 +361,8 @@ Bot:  • SUNAT: no aplica (solo para facturas de tu empresa)
 ```
 
 - **A.** Leave the SUNAT line out when the invoice is your company's. **B.** Say "• SUNAT: sin acceso SOL configurado".
-- **Recommended:** A.
-- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-F01, D153".
+- **Decided (2026-12-15): A, built.**
+- **Source:** specs/06, "BR-F01, D153".
 
 ### 27. Captura: a filing failure before the mail
 
@@ -389,6 +390,8 @@ Bot:  ⚠️ Guardado F001-123 de COMERCIAL EJEMPLO S.A.C., S/ 118.00, pero aún
 - **Recommended:** A.
 - **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-D17".
 
+**Decided 2026-12-15: A.** Built: the text ends "…pero sin PDF."; no late-PDF build.
+
 ### 29. Captura: what the queue limit counts
 
 The limit counts the bot's pending tasks, retries due hours later included, and the text calls them invoices.
@@ -403,6 +406,8 @@ Bot:  Estoy procesando 20 comprobantes tuyos. Envíame este de nuevo cuando te a
 - **Recommended:** A.
 - **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-S01", and specs/03, §8.
 
+**Decided 2026-12-15: A.** Built (BR-S01): the limit counts each invoice once, only with work due now.
+
 ### 30. Captura: pause between requests to one portal
 
 The design asks for at least 10 seconds between requests to the same portal and a realistic browser name. Neither is
@@ -411,6 +416,8 @@ built: queued downloads run one right after another.
 - **A.** Drop the sentence until a portal blocks the bot. **B.** Build both now.
 - **Recommended:** A.
 - **Source:** [spec-gaps.md](spec-gaps.md), specs/03, §9.
+
+**Decided 2026-12-15: A.** The sentence is dropped from specs/03, §9.
 
 ### 31. Captura: the second Microsoft sign-in method
 
@@ -423,14 +430,8 @@ was meant for is out of scope.
 
 ### 32. Catálogo: two names that differ only by an accent
 
-```
-You:  Aceités                  (a new category; "Aceites" already exists in the group)
-Bot:  (creates it)
-```
-
-- **A.** Treat it as the same name and refuse it; "ñ" stays a different letter. **B.** Keep accents apart.
-- **Recommended:** A. Names already saved are not touched.
-- **Source:** R-C11.
+**Decided 2026-12-15: A.** Built (R-C11): a new or renamed category name is refused when the group has one that
+differs only by case or accents; "n" and "ñ" stay different letters. Names already saved are not touched.
 
 ### 33. Ventas: money in favour when the mail bounces
 
@@ -616,6 +617,22 @@ company (`mail_out.py`, PR #192).
 - **A.** Keep it. **B.** Only after the company has written to it.
 - **Recommended:** B: a verified mail proves who wrote it, not that you trust them.
 - **Source:** PR #192.
+
+### 48. Captura: choose what each flow downloads
+
+`required_docs` per flow exists in the config file only. The Google flow is meant to need just the PDF, but /admin
+shows nothing and BR-F07 always says "XML/PDF". Drawn in [mockups-download-choice.md](mockups-download-choice.md).
+
+```
+Bot:  ❗ No pude obtener el PDF de F001-00000123. Intenté: ...
+      Puedes enviarme el PDF aquí y lo completo.
+```
+
+- **A.** Build it: a per-flow row in Ajustes (Solo el PDF / Solo el XML / El PDF y el XML), defaults as today, BR-F07
+  names what the flow needs. Cost: the first capture setting in Ajustes, six readers moved behind one resolver in
+  app wiring. **B.** Only make BR-F07 follow the config's `required_docs`; no row in /admin, edit the file.
+- **Recommended:** A.
+- **Source:** owner request 2026-12-15; [mockups-download-choice.md](mockups-download-choice.md).
 
 ## C. Later or on hold
 

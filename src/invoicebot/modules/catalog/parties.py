@@ -4,6 +4,7 @@ Every function takes the caller's connection and never commits. Every write take
 and ``now`` and writes its audit row in the same transaction (R-C19).
 """
 
+import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -911,10 +912,26 @@ async def _categories(
         return await cur.fetchall()
 
 
+_TILDE: Final = "\u0303"
+
+
+def category_key(name: str) -> str:
+    """Return the key two category names share when they differ only by case or accents (R-C11).
+
+    The tilde of "ñ" stays, so "n" and "ñ" are different letters.
+    """
+    kept: list[str] = []
+    for char in unicodedata.normalize("NFD", name.casefold()):
+        if unicodedata.combining(char) and not (char == _TILDE and kept and kept[-1] == "n"):
+            continue
+        kept.append(char)
+    return "".join(kept)
+
+
 async def require_free_name(
     conn: AsyncConnection[Any], group_id: int, name: str, *, own: int | None = None
 ) -> None:
-    """Refuse a name the group already has in any case, hidden categories included (R-C11).
+    """Refuse a name the group already has in any case or accents, hidden categories included (R-C11).
 
     The group stays locked until the caller commits, so two chats cannot both take a name.
 
@@ -926,7 +943,8 @@ async def require_free_name(
         "SELECT name FROM catalog_categories WHERE group_id = %s AND id IS DISTINCT FROM %s",
         (group_id, own),
     )
-    if any(taken.casefold() == name.casefold() for (taken,) in await cur.fetchall()):
+    wanted = category_key(name)
+    if any(category_key(taken) == wanted for (taken,) in await cur.fetchall()):
         raise UniqueViolation(f"the group {group_id} already has a category of that name")
 
 

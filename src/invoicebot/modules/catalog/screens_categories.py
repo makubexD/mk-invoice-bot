@@ -190,8 +190,8 @@ async def _typed_new_name(ctx: CatalogContext, _msg: InboundMessage, text: str) 
 async def _name_taken(ctx: CatalogContext, name: str, group: str) -> None:
     """Say the group already has the name; the focus stays, so another can be typed or chosen."""
     hidden = await parties.hidden_categories(ctx.conn)
-    wanted = (name.casefold(), group)
-    taken_by_hidden = any((c.name.casefold(), c.group_name) == wanted for c in hidden)
+    wanted = (parties.category_key(name), group)
+    taken_by_hidden = any((parties.category_key(c.name), c.group_name) == wanted for c in hidden)
     note = f" {ctx.texts[texts_es.PIECES['name_hidden']]}" if taken_by_hidden else ""
     rows = [back(ctx, ids.button_id(_SCREEN))]
     await _show(ctx, "CA-193", rows, name=clip(name), group=clip(group), note=note)
@@ -220,12 +220,12 @@ async def _ask_which(ctx: CatalogContext, draft: dict[str, Any], *, page: int) -
     await ctx.set_focus("cat_pick", focus_state(_SCREEN, page=page, draft=draft))
     shown = available[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]
     # The token refuses an earlier picker's row; the action says which list a row is of.
-    repeated = Counter(category.name.casefold() for category in available)
+    repeated = Counter(parties.category_key(category.name) for category in available)
     rows = [
         _pick_row(
             choice_id("catpick", f"{draft['action']}{category.id}", draft),
             category,
-            repeated[category.name.casefold()] > 1,
+            repeated[parties.category_key(category.name)] > 1,
         )
         for category in shown
     ]

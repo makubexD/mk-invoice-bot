@@ -174,7 +174,7 @@ async def test_a_cancelled_holder_gives_the_key_up(
 async def test_a_full_queue_answers_back_pressure_and_creates_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-S01: with max_queued active jobs nothing is created."""
+    """BR-S01: with max_queued invoices due nothing is created."""
     async with db_pool.connection() as conn:
         await _start(conn, "k1")
 

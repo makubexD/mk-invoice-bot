@@ -21,7 +21,7 @@ from invoicebot.pipeline.steps import CAPTCHA_TIMEOUT_STEP
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import FETCHING_DOCS, WAITING_CAPTCHA
-from invoicebot.store import captchas
+from invoicebot.store import captchas, padron
 from invoicebot.store.invoices import set_state
 
 #: The folder under the data directory that holds the captcha images being asked (D209).
@@ -117,19 +117,24 @@ async def _store_ask(
         conn,
         ctx.to,
         document,
-        caption=_caption(ctx, invoice, portal_key, rule_id),
+        caption=await _caption(conn, ctx, invoice, rule_id),
         invoice_id=invoice.invoice_id,
         rule_id=rule_id,
     )
     await enqueue(conn, invoice.invoice_id, CAPTCHA_TIMEOUT_STEP, pending.expires_at)
 
 
-def _caption(ctx: AskContext, invoice: AskedInvoice, portal_key: str, rule_id: str) -> str:
-    """Return the BR-F18 or BR-F20 text; BR-F18 names the store's comercio, else the portal key (BR-F18)."""
+async def _caption(conn: AsyncConnection[Any], ctx: AskContext, invoice: AskedInvoice, rule_id: str) -> str:
+    """Return the BR-F18 or BR-F20 text; BR-F18 names the comercio, else padrón name, else RUC."""
     if rule_id == RULE_ASK_AGAIN:
         return MESSAGES[RULE_ASK_AGAIN]
     store = ctx.directory.stores.get(invoice.ruc_emisor)
-    portal = portal_key if store is None else store.brands[0].comercio
+    if store is not None:
+        portal = store.brands[0].comercio
+    else:
+        portal = (await padron.names(conn, [invoice.ruc_emisor])).get(invoice.ruc_emisor) or (
+            f"RUC {invoice.ruc_emisor}"
+        )
     # shortcut: whole minutes, rounded down, so the sender is never promised more time than the ask has.
     return MESSAGES[RULE_ASK].format(portal=portal, minutes=int(ctx.timeout_s // _SECONDS_PER_MINUTE))
 

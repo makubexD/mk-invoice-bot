@@ -53,13 +53,15 @@ _REASON_RULES: dict[FetchReason, str] = {
 
 @dataclass(frozen=True)
 class StoreFacts:
-    """What the bullets know about the issuer's store (BR-F07, BR-F13, D208)."""
+    """What the bullets know about the issuer's store and the buyer (BR-F07, BR-F13, D208)."""
 
     directory: StoreDirectory
     #: The issuer has an approved taught link (D208).
     taught_portal: bool
     #: The portal is broken: its technical failure bullet is BR-F03's line (BR-F03).
     portal_broken: bool = False
+    #: The invoice is the owner's own company's: the SUNAT line is left out (BR-F01, D153).
+    own_company: bool = False
 
 
 def manual_message(
@@ -74,10 +76,11 @@ def manual_message(
     With ``facts.portal_broken``, the portal fetcher's technical failure bullet is
     BR-F03's line instead of the plain technical one (BR-F03). With
     ``facts.taught_portal``, a missing portal reads as taught but unsupported (D208).
+    With ``facts.own_company``, BR-F01's SUNAT line is left out (D153).
     """
     store = _store_for(reading, facts.directory)
     lines = fetcher_lines(attempts, store, facts)
-    if SUNAT_SOL not in flow.fetchers:
+    if SUNAT_SOL not in flow.fetchers and not facts.own_company:
         lines = "\n".join(line for line in (lines, MESSAGES["BR-F01"]) if line)
     return (
         MESSAGES[RULE_EXHAUSTED]

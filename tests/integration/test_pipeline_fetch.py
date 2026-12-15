@@ -1009,6 +1009,32 @@ async def test_two_runs_of_one_job_use_different_out_dirs(
     assert fetcher.out_dirs[0] != fetcher.out_dirs[1]
 
 
+@pytest.mark.parametrize(("buyer_is_owner", "has_line"), [(True, False), (False, True)])
+async def test_sunat_line_is_left_out_on_the_owners_own_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    *,
+    buyer_is_owner: bool,
+    has_line: bool,
+) -> None:
+    """BR-F01, D153: the SUNAT "no aplica" line is left out when the buyer is the owner's company."""
+    cfg = load_config(EXAMPLE)
+    fields = dict(_reading().fields)
+    fields["tipo_doc_adq"] = _field("6")
+    fields["num_doc_adq"] = _field(cfg.owner.ruc if buyer_is_owner else "20999999991")
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(
+        db_pool, profile_id, reading=Reading(fields=fields, document_url=None)
+    )
+    await _seed_attempts(db_pool, invoice_id, "not_found_yet", 3)
+
+    await _run(db_pool, FakeFetcher(FetchReason.NOT_FOUND_YET), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        text = (await _outbox(conn, profile_id))[0][0]
+    assert (MESSAGES["BR-F01"] in text) is has_line
+
+
 async def test_not_found_yet_past_the_last_retry_ends_manual_required(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
