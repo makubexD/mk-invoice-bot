@@ -49,12 +49,12 @@ async def save(task: TaskContext, seams: Seams, version_id: int, *, tell: bool =
                 logger.warning("a supplier's PDF was given up", extra={"error_type": type(err).__name__})
                 async with task.transaction() as conn:
                     await records.drop_file(conn, waiting.version_id)
-                return await file_in_expenses(task, seams)
-            saved = False
-            logger.warning("a supplier's PDF was not saved", extra={"error_type": type(err).__name__})
-            if tell:
-                async with task.transaction() as conn:
-                    await _say(task, conn, waiting, "CP-196")
+            else:
+                saved = False
+                logger.warning("a supplier's PDF was not saved", extra={"error_type": type(err).__name__})
+                if tell:
+                    async with task.transaction() as conn:
+                        await _say(task, conn, waiting, "CP-196")
     return await file_in_expenses(task, seams) and saved
 
 
@@ -139,7 +139,13 @@ async def save_waiting(seams: Seams, task: TaskContext) -> None:
 
 
 async def _file(task: TaskContext, seams: Seams, waiting: records.WaitingFile) -> None:
-    files = await seams.mailbox.attachments(waiting.message_id)
+    try:
+        files = await seams.mailbox.attachments(waiting.message_id)
+    except SignInNeeded:
+        raise
+    except StorageRefused as err:
+        # A mailbox problem the owner may fix (a scope, say) is not Drive refusing the folder: keep waiting.
+        raise StorageUnavailable("the mailbox refused the attachments") from err
     data = files[waiting.place].data if waiting.place < len(files) else b""
     if not data.startswith(_PDF_START):
         async with task.transaction() as conn:
