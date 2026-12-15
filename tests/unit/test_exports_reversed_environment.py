@@ -31,7 +31,7 @@ def _history() -> list[issues.Issue]:
 
 
 def test_a_test_credit_note_does_not_reverse_the_production_invoice() -> None:
-    """R-E41: the production F001-1 still stands after the test F001-1 was reversed."""
+    """R-E47: the production F001-1 still stands after the test F001-1 was reversed."""
     standing = _standing_invoice(_history(), "production")
 
     assert standing is not None
@@ -39,5 +39,5 @@ def test_a_test_credit_note_does_not_reverse_the_production_invoice() -> None:
 
 
 def test_reversing_names_the_environment_of_each_reversed_invoice() -> None:
-    """R-E41: the reversed set holds environment and document, not the bare number."""
+    """R-E47: the reversed set holds environment and document, not the bare number."""
     assert _reversing(_history()) == {("test", "F001-1")}

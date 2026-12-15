@@ -101,25 +101,26 @@ async def _filed(
     shortcut: a filed document is the bot's when an accepted attempt of its kind has its number; step 10
     files an issued document under that number.
     """
-    accepted = {(issue.kind, _doc(issue)): issue for issue in history if issue.state == "accepted"}
+    accepted = {
+        (issue.kind, issue.environment, _doc(issue)): issue for issue in history if issue.state == "accepted"
+    }
     reversed_docs = _reversing(history)
     filed = []
-    for file in await records.files_of(ctx.conn, operation.id):
+    files = await records.files_of(ctx.conn, operation.id)
+    for file in files:
         if file.kind not in _CODE_OF:
             continue
-        own = accepted.get((file.kind, file.doc or ""))
-        done = (
-            own is not None
-            and file.kind == "invoice"
-            and own is not None
-            and (own.environment, file.doc) in reversed_docs
+        # Both environments number from 1, so a filed document is the production attempt's first.
+        own = accepted.get((file.kind, "production", file.doc or "")) or accepted.get(
+            (file.kind, "test", file.doc or "")
         )
+        done = own is not None and file.kind == "invoice" and (own.environment, _doc(own)) in reversed_docs
         filed.append(issue_rules.Filed(file.kind, own is not None, own.environment if own else None, done))
     # A test document is never filed (R-E47), yet it stands or is reversed like any other (R-E41).
-    on_file = {(file.kind, file.doc or "") for file in await records.files_of(ctx.conn, operation.id)}
-    for (kind, doc), own in accepted.items():
-        if kind == "invoice" and own.environment == "test" and (kind, doc) not in on_file:
-            filed.append(issue_rules.Filed(kind, True, "test", ("test", doc) in reversed_docs))
+    on_file = {(file.kind, file.doc or "") for file in files}
+    for kind, environment, doc in accepted:
+        if kind == "invoice" and environment == "test" and (kind, doc) not in on_file:
+            filed.append(issue_rules.Filed(kind, True, "test", (environment, doc) in reversed_docs))
     return tuple(filed)
 
 
