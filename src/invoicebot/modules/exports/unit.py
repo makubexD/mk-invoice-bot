@@ -46,7 +46,8 @@ _TEXT_MAX = 60
 _ADDRESS_MAX = 120
 
 _CONTAINER = re.compile(r"[A-Z]{3}[UJZ][0-9]{7}")
-_PLATE = re.compile(r"([A-Z0-9]{3})-?([0-9]{3})")
+# a letter in the first three, as the guide check wants (checks._PLATE)
+_PLATE = re.compile(r"((?=[0-9]{0,2}[A-Z])[A-Z0-9]{3})-?([0-9]{3})")
 # shortcut: customs office, year, regime and number; the spec gives no sample of a DAM.
 _DAM = re.compile(r"([0-9]{3})[- ]?(20[0-9]{2})[- ]?([0-9]{2})[- ]?([0-9]{1,6})")
 #: ``3.800`` is 3800 kg to a Peruvian, 3.8 to another: it is not read, it is asked.
