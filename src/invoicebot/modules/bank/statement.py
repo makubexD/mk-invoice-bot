@@ -55,7 +55,9 @@ _CLOSING_LABELS = ("saldo final", "saldo al cierre")
 _FIRST_FIGURE = re.compile(r"[0-9][0-9.,]*")
 #: Another label with a figure of its own: the line holds two totals side by side.
 #: A bare "saldo" counts too: "total abonos 1,234.50 saldo actual 900.00" has a figure not the total's.
-_LABEL_WORD = re.compile(r"\b(?:" + "|".join((*_IN_LABELS, *_OUT_LABELS, *_CLOSING_LABELS, "saldo")) + r")\b")
+_LABEL_WORD = re.compile(
+    r"\b(?:" + "|".join((*_IN_LABELS, *_OUT_LABELS, *_CLOSING_LABELS, "saldos?")) + r")\b"
+)
 _DIGIT = re.compile(r"[0-9]")
 
 

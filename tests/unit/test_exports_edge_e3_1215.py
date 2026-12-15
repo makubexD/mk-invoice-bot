@@ -127,3 +127,15 @@ def test_the_invoice_is_offered_for_lowercase_cash_terms() -> None:
     )
     assert invoice_offered(facts, (), (), payment_terms="contado") is True
     assert invoice_offered(facts, (), (), payment_terms="30 días") is False
+
+
+@pytest.mark.parametrize("text", ["123456 (antes: 654321)", "Nuevo precinto: 123456, anterior: 654321"])
+def test_seal_with_a_second_colon_or_digits_before_it_is_refused(text: str) -> None:
+    """The text before a colon is dropped only when it is a plain lead-in, never a figure."""
+    assert unit.read("seal_customs", text) is None
+
+
+def test_a_seal_with_an_accented_label_and_a_dash_only_seal() -> None:
+    """The bot's own label "Precinto línea" is a lead-in; a lone typographic dash is no seal."""
+    assert unit.read("seal_line", "Precinto línea: 987654") == "987654"
+    assert unit.read("seal_line", "−") is None
