@@ -472,7 +472,7 @@ def _sol_disabled_problems(cfg: Config) -> list[Problem]:
 
 def _url_template_problem(portal: Portal, *, field_prefix: str) -> Problem | None:
     """R-5.8: an active portal must carry a real URL, not a template the fetcher cannot fill."""
-    # shortcut: URL templates such as {ruc_emisor} come with the first portal that needs one.
+    # URL templates such as {ruc_emisor} are not supported (R-5.8).
     if portal.status != "active" or portal.url is None or _URL_TEMPLATE_MARKER not in portal.url:
         return None
     return Problem(
@@ -480,7 +480,7 @@ def _url_template_problem(portal: Portal, *, field_prefix: str) -> Problem | Non
         path=f"{field_prefix}url",
         message=(
             f"portal '{portal.key}' is active but its url is a template; "
-            "URL templates are not supported yet (R-5.8)"
+            "URL templates are not supported (R-5.8)"
         ),
         blocking=True,
     )
