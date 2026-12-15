@@ -221,13 +221,14 @@ async def _draft(ctx: ModuleContext, seams: Seams, operation: records.Operation,
 
 
 def _chunks(lines: list[str]) -> Iterable[str]:
-    """``lines`` in messages of at most ``_DATA_CHARS`` characters."""
+    """``lines`` in messages of at most ``_DATA_CHARS`` characters; a longer line is cut."""
     chunk: list[str] = []
-    for line in lines:
-        if chunk and sum(len(each) + 1 for each in chunk) + len(line) > _DATA_CHARS:
-            yield "\n".join(chunk)
-            chunk = []
-        chunk.append(line)
+    for whole in lines:
+        for line in (whole[at : at + _DATA_CHARS] for at in range(0, max(len(whole), 1), _DATA_CHARS)):
+            if chunk and sum(len(each) + 1 for each in chunk) + len(line) > _DATA_CHARS:
+                yield "\n".join(chunk)
+                chunk = []
+            chunk.append(line)
     if chunk:
         yield "\n".join(chunk)
 
