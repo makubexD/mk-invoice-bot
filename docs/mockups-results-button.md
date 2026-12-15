@@ -1,6 +1,6 @@
 # `[Resultado]` on the embarque card: mock-up (E-D464)
 
-Draft for the owner, 2026-12-14. Nothing is built. Every name, number and amount here is invented.
+Decided by the owner on 2026-12-14 (section 2) and built. Every name, number and amount here is invented.
 
 [mockups-e8-results.md](mockups-e8-results.md) already shows the result screen as opened "from `/resultados`, or
 `[Resultado]` on the embarque card". This page says where that button sits.
@@ -114,6 +114,4 @@ A cancelled embarque has no card. A card whose sale was cancelled in Ventas (EM-
 
 ## Open points
 
-1. Only once sailed, in "Más" and on the closed card (section 2), or a fourth button on the card (section 3)?
-2. Is `Resultado` the label?
-3. No "Volver" from the result to the embarque card: agreed?
+None. The owner chose section 2, the label `Resultado` and no "Volver" back to the card.

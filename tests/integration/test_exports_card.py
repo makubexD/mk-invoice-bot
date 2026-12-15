@@ -22,7 +22,9 @@ from integration.exports_chat import (
 )
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from invoicebot.kernel import store
+from invoicebot.modules import AVAILABLE
 from invoicebot.modules.exports import records
+from invoicebot.modules.exports.audit import By
 from invoicebot.modules.sales import api as sales_api
 from invoicebot.store.db import Pool
 
@@ -212,3 +214,114 @@ async def test_cancelling_asks_once_and_releases_the_quotation(db_pool: Pool, tm
     assert operation is not None
     assert sale is not None
     assert (operation.state, sale.agreed_version) == ("cancelled", None)
+
+
+def _with_results(pool: Pool, tmp_path: Path, channel: Channel, sender: str = OWNER) -> CatalogChat:
+    chat = exports_chat(pool, tmp_path, channel, sender=sender)
+    chat.add_module("results", AVAILABLE["results"])
+    return chat
+
+
+async def _sail(pool: Pool, operation_id: int, state: str = "open") -> None:
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO exports_documents (operation_id, sailed_on) VALUES (%s, current_date) "
+            "ON CONFLICT (operation_id) DO UPDATE SET sailed_on = current_date",
+            (operation_id,),
+        )
+        await conn.execute("UPDATE exports_operations SET state = %s WHERE id = %s", (state, operation_id))
+
+
+async def test_resultado_shows_in_mas_only_once_sailed_and_opens_the_result(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D464: "Más" gains "Resultado" above "Volver" after sailing; it opens that container's result."""
+    chat = _with_results(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+
+    before = _one(await chat.press(f"emb_more_{operation_id}"), "EM-109")
+    await _sail(db_pool, operation_id)
+    after = _one(await chat.press(f"emb_more_{operation_id}"), "EM-109")
+
+    assert "Resultado" not in _titles(before)
+    assert _titles(after)[-2:] == ["Resultado", "Volver"]
+    assert after.buttons[-2].id == f"res_card_{quote_id}"
+    opened = await chat.press(after.buttons[-2].id)
+    assert {reply.rule_id for reply in opened} & {"RS-001", "RS-003", "RS-008"}
+
+
+async def test_the_closed_card_has_archivos_and_resultado(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D464: a closed card carries both buttons."""
+    chat = _with_results(db_pool, tmp_path, "whatsapp")
+    operation_id, _ = await _operation(db_pool, chat)
+    await _sail(db_pool, operation_id, "closed")
+
+    card = _one(await chat.press(f"emb_open_{operation_id}"), "EM-011")
+
+    assert _titles(card) == ["Archivos", "Resultado"]
+
+
+async def test_resultado_is_absent_with_results_off(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W1: with the module off neither "Más" nor the closed card has the button."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, _ = await _operation(db_pool, chat)
+    await _sail(db_pool, operation_id)
+    more = _one(await chat.press(f"emb_more_{operation_id}"), "EM-109")
+    await _sail(db_pool, operation_id, "closed")
+    card = _one(await chat.press(f"emb_open_{operation_id}"), "EM-011")
+
+    assert "Resultado" not in _titles(more)
+    assert _titles(card) == ["Archivos"]
+
+
+@pytest.mark.parametrize("areas", [("embarques",), ("embarques", "admin")])
+async def test_only_the_owner_gets_resultado(db_pool: Pool, tmp_path: Path, areas: tuple[str, ...]) -> None:
+    """R-W2: neither a worker nor another admin sees the button."""
+    owner = _with_results(db_pool, tmp_path, "telegram")
+    operation_id, _ = await _operation(db_pool, owner)
+    other = _with_results(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
+    profile_id = await other.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (profile_id,))
+        for area in areas:
+            await store.grant(conn, profile_id, area, OWNER, await store.db_now(conn))
+    await _sail(db_pool, operation_id)
+
+    more = _one(await other.press(f"emb_more_{operation_id}"), "EM-109")
+    await _sail(db_pool, operation_id, "closed")
+    card = _one(await other.press(f"emb_open_{operation_id}"), "EM-011")
+
+    assert "Resultado" not in _titles(more)
+    assert _titles(card) == ["Archivos"]
+
+
+async def test_the_longest_mas_after_sailing_fits_a_whatsapp_list(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D464: with a newer version, an invoice and a booking thread there are at most 10 rows."""
+    chat = _with_results(db_pool, tmp_path, "whatsapp")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _newer_version(db_pool, quote_id)
+    async with db_pool.connection() as conn:
+        operation = await records.get_operation(conn, operation_id)
+        assert operation is not None
+        by = By(OWNER, await store.db_now(conn))
+        await records.add_file(conn, by, operation, records.NewFile("invoice", "f-1", "E001-1.pdf"))
+        await conn.execute(
+            "INSERT INTO exports_mail (message_id, thread_id, kind, operation_id) "
+            "VALUES ('m1', 't1', 'booking', %s)",
+            (operation_id,),
+        )
+    await _sail(db_pool, operation_id)
+
+    more = _one(await chat.press(f"emb_more_{operation_id}"), "EM-109")
+
+    assert _titles(more) == [
+        "Cambiar proforma",
+        "Descartar versión",
+        "Cambiar carga",
+        "Encargado de carga",
+        "Corregir factura",
+        "Correos",
+        "Anular embarque",
+        "Resultado",
+        "Volver",
+    ]

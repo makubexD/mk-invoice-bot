@@ -11,7 +11,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | **A** |                 | **Blocking: a build waits for you**               |                            |
 | 1     | People          | Add Telegram to a WhatsApp person, contact cards  | Approve the mock-ups       |
 | 2     | Gastos          | "A document is missing" screens                   | Build as drawn             |
-| 3     | Embarques       | "Resultado" button on the card                    | Once sailed                |
+| 3     | Embarques       | "Resultado" button on the card                    | Decided: A                 |
 | 4     | Recibos         | Answer to a plain "hola"                          | Once a day                 |
 | **B** |                 | **A fix or a spec correction waits for you**      |                            |
 | 5     | Captura         | Reply when a file cannot be downloaded            | New short text             |
@@ -95,8 +95,8 @@ Embarques · RK-2026-012
 ```
 
 - **Recommended:** A. With B, WhatsApp hides the next-step button inside a list.
-- **Blocks:** the button (E-D464).
-- **Source:** [mockups-results-button.md](mockups-results-button.md), "Open points"; spec-gaps row E-D464.
+- **Decided 2026-12-14** (owner): A, built.
+- **Source:** [mockups-results-button.md](mockups-results-button.md).
 
 ### 4. Recibos: a person writes "hola"
 
@@ -174,11 +174,11 @@ The spec says the owner. The bot lets any admin.
 
 ### 10. Captura and safety: three small calls
 
-| Question                                                                                                              | Options                                | Recommended and why                                   | Row    |
-| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------- | ------ |
-| a. ERP sheet rows skip the leading `'` that invoice rows get (both are written as plain text, so nothing is run)      | add it / leave and correct the spec    | Leave: the mark may show in the cells                 | R-6.6  |
-| b. Flow B (work meal) PDF and XML stay on the server after sending                                                    | keep / delete and fetch back on resend | Keep and correct the spec: resend needs them          | R-9.7  |
-| c. GitHub approval for outside pull requests is asked only the first time                                             | all outside runs / first time only     | All outside runs: the repo is public                  | R-9.17 |
+| Question                                                                                                         | Options                                | Recommended and why                          | Row    |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------- | ------ |
+| a. ERP sheet rows skip the leading `'` that invoice rows get (both are written as plain text, so nothing is run) | add it / leave and correct the spec    | Leave: the mark may show in the cells        | R-6.6  |
+| b. Flow B (work meal) PDF and XML stay on the server after sending                                               | keep / delete and fetch back on resend | Keep and correct the spec: resend needs them | R-9.7  |
+| c. GitHub approval for outside pull requests is asked only the first time                                        | all outside runs / first time only     | All outside runs: the repo is public         | R-9.17 |
 
 **10d**, spec against spec: a failed job does not tell the sender which step failed (R-8.2), and BR-S03 gives that
 detail only to the admin. **Recommended:** keep the bot as it is and correct R-8.2, because the sender cannot act on it.

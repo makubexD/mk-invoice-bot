@@ -224,6 +224,10 @@ class CatalogChat:
         self._last = Replies()
         self._message: InboundMessage | None = None
 
+    def add_module(self, name: str, factory: ModuleFactory) -> None:
+        """Enable one more module; only before the first message."""
+        self._factories = {**self._factories, name: factory}
+
     async def ready(self) -> str:
         """Build the front door now and return the sender's profile id (``p-<n>`` for ``DB_CHATTER``)."""
         if self._intake is None:
