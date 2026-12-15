@@ -269,7 +269,7 @@ async def _told_while_filing(desk: Desk, runs: int) -> list[str]:
     ((before,),) = await desk.sql("SELECT coalesce(max(id), 0) FROM outbox")
     for _ in range(runs):
         await _wait_is_over(desk)
-        with contextlib.suppress(TaskDegraded):  # a lost sign-in or a broken reply degrades the run
+        with contextlib.suppress(TaskDegraded):  # a lost sign-in degrades the run
             await _file_replies(desk)
     rows = await desk.sql("SELECT payload_json->>'rule_id' FROM outbox WHERE id > %s ORDER BY id", before)
     return [rule for (rule,) in rows]
@@ -378,6 +378,10 @@ async def test_a_reply_that_breaks_does_not_stop_the_ones_behind_it(
         "SELECT quote_id, kind, message_id || 'b', attachments FROM sales_events "
         "WHERE kind = 'reply' RETURNING id"
     )
+    ((mail_id,),) = await desk.sql(
+        "SELECT message_id FROM sales_events WHERE kind = 'reply' AND message_id NOT LIKE '%%b'"
+    )
+    desk.mail.files[mail_id + "b"] = desk.mail.files[mail_id]
     first, *_ = await desk.sql("SELECT id FROM sales_events WHERE kind = 'reply' ORDER BY id")
     real = reply_files._file
     seen: list[int] = []
@@ -394,6 +398,9 @@ async def test_a_reply_that_breaks_does_not_stop_the_ones_behind_it(
         await _file_replies(desk)
 
     assert len(seen) == 2
+    assert _in_drive(desk) == ["voucher.pdf"]
+    ((given_up,),) = await desk.sql("SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = 'VE-190'")
+    assert given_up == 0
 
 
 async def test_a_reply_over_the_size_cap_says_its_files_were_not_read(sent: Sent) -> None:

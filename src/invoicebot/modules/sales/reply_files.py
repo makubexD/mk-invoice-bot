@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from invoicebot.kernel import numbers
 from invoicebot.kernel.files import kind_of
+from invoicebot.kernel.log import error_where
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.shown import file_name
@@ -108,11 +109,14 @@ async def file_waiting(
         except Exception as err:
             # The job runner's boundary: one bad reply must not stop the ones behind it.
             broken += 1
-            logger.error("sales reply %d: files not filed: %s", event_id, type(err).__name__)
-    if signed_out:
-        raise TaskDegraded("Drive or the mailbox needs signing in")
-    if broken:
-        raise TaskDegraded(f"{broken} reply(ies) cannot be filed")
+            logger.error(
+                "sales reply %d: files not filed: %s at %s", event_id, type(err).__name__, error_where(err)
+            )
+    if signed_out or broken:
+        reasons = ["Drive or the mailbox needs signing in"] * signed_out + [
+            f"{broken} reply(ies) cannot be filed"
+        ] * bool(broken)
+        raise TaskDegraded("; ".join(reasons))
 
 
 async def _file(
