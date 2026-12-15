@@ -140,3 +140,15 @@ def test_a_label_word_without_its_own_figure_does_not_spoil_the_total(
     line: str, labels: tuple[str, ...], amount: str
 ) -> None:
     assert st._read_total([line], labels) == Decimal(amount)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Total abonos 1234,50 Saldo final 99.00",
+        "Total abonos 1,234 Saldo final 99.00",
+        "Total abonos 1234 Saldo final 99.00",
+    ],
+)
+def test_a_first_figure_in_another_shape_never_lends_the_next_labels_amount(line: str) -> None:
+    assert st._read_total([line], st._IN_LABELS) is None

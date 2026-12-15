@@ -50,7 +50,7 @@ _FULL_MONTHS = {name: number for number, name in enumerate(MONTHS, start=1)} | {
 _IN_LABELS = ("total abonos", "total depositos", "abonos", "depositos", "entradas", "creditos")
 _OUT_LABELS = ("total cargos", "total retiros", "cargos", "retiros", "salidas", "debitos")
 _CLOSING_LABELS = ("saldo final", "saldo al cierre")
-_FIRST_FIGURE = re.compile(r"[0-9][0-9,]*\.[0-9]{2}")
+_FIRST_FIGURE = re.compile(r"[0-9][0-9.,]*")
 #: Another label with a figure of its own: the line holds two totals side by side.
 _OTHER_LABEL = re.compile(r"\b(?:" + "|".join((*_IN_LABELS, *_OUT_LABELS, *_CLOSING_LABELS)) + r")\b\D*[0-9]")
 
