@@ -571,6 +571,7 @@ BUYER_DESC: dict[str, str] = {
     "1": "del DNI {num}",
 }
 _OTHER_BUYER_DESC = "del documento {num}"
+_RUC_DOC = "6"
 _NO_BUYER_DESC = "de ningún cliente (boleta sin datos)"
 #: A factura always names its buyer, so one without a buyer is a buyer OCR could not read (D213).
 _FACTURA_TIPO = "01"
@@ -603,16 +604,19 @@ def fields_values_desc(pairs: Sequence[tuple[str, str | None]]) -> str:
     )
 
 
-def buyer_desc(tipo: str, tipo_doc: str, num_doc: str) -> str:
+def buyer_desc(tipo: str, tipo_doc: str, num_doc: str, name: str | None = None) -> str:
     """Return ``{buyer_desc}`` for BR-R03 and BR-R07; a factura with no buyer was misread (D213).
 
-    shortcut: the spec adds the buyer's razón social after a RUC; that needs the padrón,
-    which arrives in ``read-more``.
+    ``name`` is the razón social the padrón gives the buyer's RUC; it follows a RUC only, and a blank
+    one is left out (BR-R03, BR-R07).
     """
     if not num_doc:
         return _UNREAD_BUYER_DESC if tipo == _FACTURA_TIPO else _NO_BUYER_DESC
     template = BUYER_DESC.get(tipo_doc, _OTHER_BUYER_DESC)
-    return template.format(num=num_doc)
+    described = template.format(num=num_doc)
+    if tipo_doc == _RUC_DOC and name and name.strip():
+        return f"{described} ({name.strip()})"
+    return described
 
 
 # --- Fetch texts (docs/archive/plan-mvp-fetch.md step 14) ------------------------------------------

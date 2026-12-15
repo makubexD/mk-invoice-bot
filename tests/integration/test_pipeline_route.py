@@ -445,6 +445,35 @@ async def test_unknown_buyer_is_asked_which_flow(
     ]
 
 
+async def _named_in_padron(db_pool: AsyncConnectionPool[AsyncConnection[Any]], name: str) -> None:
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM padron WHERE ruc = %s", (int(UNKNOWN_BUYER_RUC),))
+        await conn.execute(
+            "INSERT INTO padron (ruc, razon_social, estado, condicion) VALUES (%s, %s, 'ACTIVO', 'HABIDO')",
+            (int(UNKNOWN_BUYER_RUC), name),
+        )
+
+
+@pytest.mark.parametrize(
+    ("ocr", "named"), [(False, True), (True, False)], ids=["read with confidence", "doubtful read"]
+)
+async def test_the_flow_question_names_a_buyer_the_padron_knows(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], ocr: bool, named: bool
+) -> None:
+    """BR-R03: the padrón's razón social follows a RUC read with confidence, never a doubtful one."""
+    await _named_in_padron(db_pool, "COMERCIAL EJEMPLO S.A.C.")
+    today = await _today(db_pool)
+    reading = (_ocr_buyer_reading if ocr else _reading)(today, buyer=UNKNOWN_BUYER_RUC)
+    try:
+        _, texts = await _route_one(db_pool, reading)
+    finally:
+        async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM padron WHERE ruc = %s", (int(UNKNOWN_BUYER_RUC),))
+
+    assert ("(COMERCIAL EJEMPLO S.A.C.)" in texts[0]) is named
+    assert f"del RUC {UNKNOWN_BUYER_RUC}" in texts[0]
+
+
 async def test_three_unrouted_invoices_raise_one_unrouted_buyer_gap(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
