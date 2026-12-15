@@ -19,6 +19,7 @@ import psycopg
 from psycopg import AsyncConnection
 from pydantic import SecretStr
 
+from invoicebot.logging import error_where
 from invoicebot.secrets import Secrets
 from invoicebot.store import padron
 from invoicebot.store.db import Pool
@@ -204,7 +205,7 @@ class MkSunatPort:
         except mk_sunat.SunatError as err:
             raise _port_error(err) from None
         except Exception as err:
-            logger.error("sunat: unexpected library failure: %s", type(err).__name__)
+            logger.error("sunat: unexpected library failure: %s at %s", type(err).__name__, error_where(err))
             # v0.2.1 attaches the files already paid for to whatever escapes it
             raise SunatBlocked("changed", may_have_billed=True, paid_files=_paid_files(err)) from None
         return Fetched(

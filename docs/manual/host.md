@@ -206,6 +206,14 @@ plain words. Task failure lines hold only the error class and place (`where`). A
     tells the admins (BR-S03); a job whose worker died twice is parked by `worker X: job N died twice; parking it`.
   - `mail send ... given up after` (a mail the sender could not deliver; the module tells the person in chat) and
     `mail send ... left` (it went). A send stuck before either line is waiting for the next sweep.
+  - `mail send ... held as a draft`: the ERP mail switch (`mail.send_enabled`, `mail.send_only_to`) kept the mail in
+    Gmail on purpose; it is not an error, and the person who pressed send is told in chat.
+  - `exports mail ...: N of M offers kept, unverified`: an unverified forwarder's mail raised more offers than the
+    limit; the area holders get EM-614 when the day's cap is reached.
+  - `sales reply N: files not saved`, `a supplier's PDF was not saved`, `a quotation was not filed` (warnings, retried
+    by the module's periodic task; the person is told once, and the admins when the files are given up).
+  - `perunio credits not recorded`, `perunio block not recorded`, `sunat: unexpected library failure`: each carries
+    the error class and `at file:line`.
   - A periodic task's failure line carries `where` (file and line of the error) as a log field; the text of the error is
     never logged.
   - `after-commit job failed` (a module's follow-up, such as filing or a notice, lost after its message was saved).
