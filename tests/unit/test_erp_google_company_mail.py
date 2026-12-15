@@ -622,6 +622,7 @@ async def test_a_message_over_the_cap_still_names_its_recipients(
     assert (read.recipients, read.verified) == (("b@example.com", "c@example.com"), False)
 
 
+_DKIM_OK = "mx.google.com; dkim=pass header.i=@example.com"
 _VOUCHED = "mx.google.com; dkim=pass header.i=@example.com; dmarc=pass header.from=example.com"
 _REFUSED = "mx.google.com; dkim=pass header.i=@example.com; dmarc=fail header.from=example.com"
 
@@ -639,6 +640,18 @@ _REFUSED = "mx.google.com; dkim=pass header.i=@example.com; dmarc=fail header.fr
         (("mx.google.com; dkim=pass header.i=@mail.example.com",), False),
         (("mx.google.com; dkim=fail header.i=@example.com",), False),
         (("mx.google.com; spf=pass (x; dkim=pass header.i=@example.com )",), False),
+        (
+            (f"{_DKIM_OK}; dmarc=fail header.from=example.com; dmarc=pass header.from=example.com",),
+            False,
+        ),
+        (
+            (f"{_DKIM_OK}; dmarc=pass header.from=example.com; dmarc=fail header.from=example.com",),
+            False,
+        ),
+        (
+            ("mx.google.com; dkim=pass header.i=@example.com; dmarc=none; dmarc=pass header.from=x.test",),
+            False,
+        ),
         ((), False),
     ],
     ids=[
@@ -652,6 +665,9 @@ _REFUSED = "mx.google.com; dkim=pass header.i=@example.com; dmarc=fail header.fr
         "dkim of a subdomain",
         "dkim fail",
         "inside a comment",
+        "dmarc fail then pass in one verdict",
+        "dmarc pass then fail in one verdict",
+        "two dmarc results, a dkim pass",
         "no verdict",
     ],
 )

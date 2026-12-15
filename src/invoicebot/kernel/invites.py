@@ -108,9 +108,7 @@ async def redeem(
     link_hash = hash_code(services.code_key, telegram_link_text(start.code))
     known = await store.person_by_telegram(conn, sender_id)
     if known is not None or services.address_taken(_TELEGRAM, str(sender_id)):
-        # The code is left unused and no failure is counted: they may open it from the right Telegram.
-        live = await store.live_link_code(conn, link_hash, start.received_at, _TELEGRAM)
-        return Refused(registry.texts[_TAKEN_REFUSAL]) if live else None
+        return await _known_sender(conn, start, link_hash, services, registry)
     sender_key = sender_hash(services.code_key, str(sender_id))
     if not await _may_try(conn, sender_key):
         return None
@@ -124,6 +122,27 @@ async def redeem(
         arrival = _Arrival(_TELEGRAM, start.external_id, start.received_at, telegram_user_id=sender_id)
         return await _admit(conn, arrival, invite, code_hash, services, registry)
     return await _refuse_or_ignore(conn, start, code_hash, registry.texts[_REFUSAL])
+
+
+async def _known_sender(
+    conn: AsyncConnection[Any],
+    start: InviteStart,
+    link_hash: str,
+    services: KernelServices,
+    registry: Registry,
+) -> Refused | None:
+    """Answer a start from an address that is already known, under the same tries limit (R-K28).
+
+    A live link code is left unused and not counted: they may open it from the right Telegram. A code
+    that is not live counts as a failure, so a known sender cannot test codes through the AD-755 answer.
+    """
+    sender_key = sender_hash(services.code_key, str(start.telegram_user_id))
+    if not await _may_try(conn, sender_key):
+        return None
+    if await store.live_link_code(conn, link_hash, start.received_at, _TELEGRAM):
+        return Refused(registry.texts[_TAKEN_REFUSAL])
+    await store.add_code_failure(conn, sender_key)
+    return None
 
 
 async def redeem_whatsapp(
