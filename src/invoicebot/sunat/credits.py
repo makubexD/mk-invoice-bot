@@ -17,6 +17,7 @@ from typing import Any
 import psycopg
 from psycopg import AsyncConnection
 
+from invoicebot.logging import error_where
 from invoicebot.store import kv
 from invoicebot.store.db import Pool
 from invoicebot.sunat.perunio_state import (
@@ -154,7 +155,7 @@ class RecordingPort:
     async def _record_success(self, remaining: int | None, fetched_at: datetime) -> None:
         """Record the credits and lift the skip flag, in start order (R-S7, R-S13).
 
-        Never loses a download that is already paid for: any ``Exception`` is logged by type only,
+        Never loses a download that is already paid for: any ``Exception`` is logged by type and place only,
         since raising would retry the job and spend another credit for the same document. Only the
         cancellation passes.
         """
@@ -166,7 +167,7 @@ class RecordingPort:
                     await unskip(conn)
             except Exception as err:
                 # shortcut: the reading is lost until the next download's replaces it
-                logger.warning("perunio credits not recorded: %s", type(err).__name__)
+                logger.warning("perunio credits not recorded: %s at %s", type(err).__name__, error_where(err))
 
     async def _record_block(self, kind: BlockKind) -> None:
         """Set the skip flag and tell the admin, once per event (R-S13, E-D020).
@@ -179,7 +180,7 @@ class RecordingPort:
                     if await skip(conn, kind) and self._notices is not None:
                         await self._notices.notify(conn, PerunioEvent(kind))
             except Exception as err:
-                logger.warning("perunio block not recorded: %s", type(err).__name__)
+                logger.warning("perunio block not recorded: %s at %s", type(err).__name__, error_where(err))
 
     async def _settle_low_notice(self, conn: AsyncConnection[Any], remaining: int) -> None:
         """Send the low-credit notice once per dip and clear it after a recharge (R-S13, BR-F24).
