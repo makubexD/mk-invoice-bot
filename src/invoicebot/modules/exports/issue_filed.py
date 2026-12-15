@@ -97,8 +97,8 @@ async def file_one(task: TaskContext, seams: Seams) -> bool:
                 )
         except StorageUnavailable as err:
             logger.warning("exports issue %s: accepted but not filed: %s", issue.id, type(err).__name__)
-            # Nothing is recorded yet, and filing is the run's last step: the next run tries again and reuses the
-            # files already saved, same name and bytes, so no orphan or ``_2`` set is left (R-E44).
+            # Nothing is recorded yet, and filing is the run's last step: the next run tries again and
+            # reuses the files already saved (same name and bytes), so no ``_2`` set is left (R-E44).
             raise TaskDegraded("an accepted document is not filed") from err
         if not test:
             await _record(conn, by, operation, issue, saved["pdf"] if "pdf" in saved else saved["xml"])
