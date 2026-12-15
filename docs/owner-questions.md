@@ -159,12 +159,12 @@ The spec says the owner. The bot lets any admin.
 
 ### 9. Captura: promised in the spec, missing in the bot
 
-| Item                                                                | Options      | Recommended and why                    | Row          |
-| ------------------------------------------------------------------- | ------------ | -------------------------------------- | ------------ |
-| a. Report XML and photo differences also for mailed or uploaded XML | built        | Decided 2026-12-14: build              | R-2.7        |
-| b. Routing by the sender's profile                                  | build / drop | Drop until a rule needs it             | R-3.1        |
-| c. Portal address templates such as `{ruc_emisor}`                  | build / drop | Drop until a portal needs it           | R-5.8        |
-| d. "Forward to me" and e-mail draft options                         | build / drop | Drop: nothing uses them                | R-7.2, R-7.7 |
+| Item                                                                | Options      | Recommended and why          | Row          |
+| ------------------------------------------------------------------- | ------------ | ---------------------------- | ------------ |
+| a. Report XML and photo differences also for mailed or uploaded XML | built        | Decided 2026-12-14: build    | R-2.7        |
+| b. Routing by the sender's profile                                  | build / drop | Drop until a rule needs it   | R-3.1        |
+| c. Portal address templates such as `{ruc_emisor}`                  | build / drop | Drop until a portal needs it | R-5.8        |
+| d. "Forward to me" and e-mail draft options                         | build / drop | Drop: nothing uses them      | R-7.2, R-7.7 |
 
 - **Blocks:** closing these spec rows. **Source:** [spec-gaps.md](spec-gaps.md), the rows named.
 
