@@ -168,3 +168,19 @@ async def test_a_block_with_other_seals_redoes_the_list_and_the_bl(db_pool: Pool
     assert await bl_approved_at(db_pool, made.id) is None
     async with db_pool.connection() as conn:
         assert (await documents.get(conn, made.id)).packing_list_at is None
+
+
+async def test_correcto_does_not_confirm_data_pasted_since(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E13: the unit changed after EM-019, so it is shown again instead of confirmed."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id = await _operation(db_pool, chat)
+    old = await _paste(chat, operation_id, "Contenedor: ABCU1234567")
+    async with db_pool.connection() as conn:  # another person's paste
+        await conn.execute("UPDATE exports_units SET container = 'ZZZU7654321'")
+
+    again = _one(await chat.press(old.buttons[0].id), "EM-019")
+
+    assert "ZZZU7654321" in again.text
+    assert (await _unit(db_pool, operation_id)).confirmed_at is None
+    await chat.press(again.buttons[0].id)
+    assert (await _unit(db_pool, operation_id)).confirmed_at is not None

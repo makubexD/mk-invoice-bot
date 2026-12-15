@@ -65,6 +65,27 @@ async def _ready(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, int, int]:
     return chat, operation_id, quote_id
 
 
+async def _sent_button(chat: CatalogChat, operation_id: int) -> str:
+    """The "Ya los envié" of EM-053 as it is now."""
+    shown = _one(await chat.press(f"emb_send_{operation_id}"), "EM-053")
+    [found] = [b.id for b in shown.buttons if b.title == "Ya los envié"]
+    return found
+
+
+async def test_an_old_ya_los_envie_marks_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E29, R-E32: a list redone since the button was shown is not the one that was sent."""
+    chat, operation_id, _ = await _ready(db_pool, tmp_path)
+    old = await _sent_button(chat, operation_id)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE exports_documents SET packing_list_at = clock_timestamp()")
+
+    _one(await chat.press(old), "EM-011")
+
+    assert (await _noted(db_pool, operation_id)).sent_at is None
+    await chat.press(await _sent_button(chat, operation_id))
+    assert (await _noted(db_pool, operation_id)).sent_at is not None
+
+
 async def test_ya_los_envie_closes_the_versions(db_pool: Pool, tmp_path: Path) -> None:
     """R-E26, R-E20: EM-053 for the forwarder, then no more versions in either module."""
     chat, operation_id, quote_id = await _ready(db_pool, tmp_path)
@@ -86,6 +107,7 @@ async def test_ya_los_envie_closes_the_versions(db_pool: Pool, tmp_path: Path) -
 async def test_nothing_is_marked_while_a_version_is_on_its_way(db_pool: Pool, tmp_path: Path) -> None:
     """R-E26: EM-039, the versions stay open and nothing is sent."""
     chat, operation_id, quote_id = await _ready(db_pool, tmp_path)
+    button = await _sent_button(chat, operation_id)
     await _draft(db_pool, quote_id)
     async with db_pool.connection() as conn:
         await conn.execute(
@@ -94,7 +116,7 @@ async def test_nothing_is_marked_while_a_version_is_on_its_way(db_pool: Pool, tm
             (quote_id,),
         )
 
-    _one(await chat.press(f"emb_sent_{operation_id}"), "EM-039")
+    _one(await chat.press(button), "EM-039")
 
     assert (await _noted(db_pool, operation_id)).sent_at is None
     assert not (await _sale(db_pool, quote_id)).versions_closed
@@ -171,7 +193,7 @@ async def test_the_reminder_comes_back_each_morning_until_sent(db_pool: Pool, tm
             " WHERE kind = 'documents'"
         )
         assert await cur.fetchall() == [(True, True)]
-    await chat.press(f"emb_sent_{operation_id}")
+    await chat.press(await _sent_button(chat, operation_id))
     async with db_pool.connection() as conn:
         await conn.execute("UPDATE exports_reminders SET due_at = now()")
     await run_gate(chat, db_pool, "reminders")

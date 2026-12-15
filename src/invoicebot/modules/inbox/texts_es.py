@@ -47,6 +47,7 @@ INBOX = Catalog(
         "BZ-035": "No pude guardarlo ahora. El correo sigue en la lista: inténtalo en un rato.",
         "BZ-036": "Ese correo no tiene archivos que pueda guardar.",
         "BZ-037": "Guardé {files} en {number}.{skipped}",
+        "BZ-038": "No pude guardarlo ahora. Ese remitente está ignorado: el correo ya no está en la lista.",
         "BZ-040": "¿Dejo de mostrar los correos de {sender}?",
         "BZ-041": "Remitentes ignorados:\n{lines}\nToca un número para quitarlo.",
         "BZ-042": "Ese correo ya no está en la lista.",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Any
 
 from invoicebot.kernel import screens as kernel_screens
@@ -71,3 +72,8 @@ GATHER: dict[str, Gather] = {}
 #: answers EM-098 and says True while an attempt of one of the kinds is unresolved.
 type Wait = Callable[[ModuleContext, records.Operation, tuple[str, ...]], Awaitable[bool]]
 WAIT: dict[str, Wait] = {}
+
+
+def mark(shown: str) -> str:
+    """A short stamp of what a message showed, so its button answers only that."""
+    return sha256(shown.encode()).hexdigest()[:8]

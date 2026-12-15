@@ -84,6 +84,10 @@ async def _later(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: s
     if sale is None:
         await home(ctx)
         return
+    operation = await records.live_operation(ctx.conn, sale.id)
+    if operation is not None or sale.state == "cancelled":  # answered since the question
+        await refused(ctx, sale.id)
+        return
     await ctx.reply("EM-005", record=sale.number)
 
 

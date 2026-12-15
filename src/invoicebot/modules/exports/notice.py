@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from hashlib import sha256
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import records
-from invoicebot.modules.exports.screens import Seams, button
+from invoicebot.modules.exports.screens import Seams, button, mark
 from invoicebot.modules.exports.screens_card import card
 
 
@@ -24,8 +23,8 @@ class Notice:
 
     @property
     def mark(self) -> str:
-        """Short stamp of the address and text, so "Enviar" sends only what was shown."""
-        return sha256(f"{self.email}\n{self.text}".encode()).hexdigest()[:8]
+        """Of the address and text, so a button answers only the notice that was shown."""
+        return mark(f"{self.email}\n{self.text}")
 
 
 async def offer_notice(ctx: ModuleContext, seams: Seams, operation_id: int) -> None:
@@ -40,8 +39,8 @@ async def offer_notice(ctx: ModuleContext, seams: Seams, operation_id: int) -> N
         return
     contact = notice.contact
     buttons: tuple[Button, ...] = (
-        button("told", ctx.texts["EM-121"], operation.id),
-        button("untold", ctx.texts["EM-122"], operation.id),
+        button("told", ctx.texts["EM-121"], f"{operation.id}_{notice.mark}"),
+        button("untold", ctx.texts["EM-122"], f"{operation.id}_{notice.mark}"),
     )
     can_send = seams.mail_sender is not None and seams.mail_sender.held is not None
     if can_send and notice.email:
