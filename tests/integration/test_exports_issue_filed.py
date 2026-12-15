@@ -27,6 +27,7 @@ from integration.test_exports_issue_chat import (
     clean_series,  # noqa: F401  autouse once imported
 )
 from invoicebot.kernel.registry import TaskDegraded
+from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.exports import records
 from invoicebot.store.db import Pool
 from invoicebot.sunat.fake_issuer import FakeIssuer, Scripted
@@ -127,6 +128,32 @@ async def test_a_drive_failure_is_filed_on_the_next_run_with_one_send(db_pool: P
     assert second.filed_at is not None
     assert len(issuer.sent) == 1
     assert len(await sent(db_pool, "EM-092")) == 1
+
+
+async def test_a_drive_failure_between_the_files_leaves_no_orphan_or_second_set(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-E44: Drive fails after the XML is saved; the retry reuses it and files no ``_2`` set."""
+    chat, _operation_id, _issuer, folders = await _taken(db_pool, tmp_path, _ACCEPTED)
+    real_put = folders.put_file
+    puts: list[str] = []
+
+    async def flaky(folder_id: str, name: str, data: bytes, mime: str) -> str:
+        if len(puts) == 1:  # the XML is saved; the receipt fails once
+            puts.append("failed")
+            raise StorageUnavailable("put_file")
+        puts.append(name)
+        return await real_put(folder_id, name, data, mime)
+
+    monkeypatch.setattr(folders, "put_file", flaky)
+    with pytest.raises(TaskDegraded):
+        await run_gate(chat, db_pool, "issue")
+    assert len(_names(folders)) == 1  # the XML alone, saved before the failure
+    await run_gate(chat, db_pool, "issue")
+
+    assert len(_names(folders)) == 3
+    assert not any("_2." in name for name in _names(folders))
+    assert {name.rsplit(".", 1)[1] for name in _names(folders)} == {"xml", "zip", "pdf"}
 
 
 async def test_a_drive_failure_while_filing_is_logged_by_class(

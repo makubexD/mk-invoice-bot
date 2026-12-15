@@ -39,8 +39,12 @@ async def documents_folder(folders: Folders, root_id: str, sale: sales_api.Sale,
     return made[sale_folder.DOCUMENTS]
 
 
-async def save(folders: Folders, root_id: str, filing: Filing, data: bytes) -> tuple[str, str]:
+async def save(
+    folders: Folders, root_id: str, filing: Filing, data: bytes, *, reuse_same: bool = False
+) -> tuple[str, str]:
     """Save ``data`` under the quotation's folder and return its file id and name.
+
+    ``reuse_same`` returns a file of that name with the same content instead of making a ``_2`` copy.
 
     Raises:
         StorageUnavailable: Drive cannot be used now.
@@ -55,4 +59,4 @@ async def save(folders: Folders, root_id: str, filing: Filing, data: bytes) -> t
         mime=filing.mime,
         document=filing.document,
     )
-    return await sale_folder.save(folders, root_id, placed, data)
+    return await sale_folder.save(folders, root_id, placed, data, reuse_same=reuse_same)
