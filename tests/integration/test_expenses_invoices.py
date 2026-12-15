@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
@@ -456,7 +457,7 @@ async def test_a_mailed_file_that_is_no_pdf_is_not_offered(search: _Search) -> N
 
 
 async def test_an_unreadable_mailbox_leaves_the_search_incomplete(
-    search: _Search, monkeypatch: pytest.MonkeyPatch
+    search: _Search, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """R-G20, BR-O06: the next run searches again, and this one says it left work undone."""
     await search.expense()
@@ -469,3 +470,4 @@ async def test_an_unreadable_mailbox_leaves_the_search_incomplete(
     await search.world.run(search.world.chat(), run)
 
     assert results == [False]
+    assert re.search(r"mailbox could not be read \(StorageUnavailable at \w+\.py:\d+[^)]*\)", caplog.text)

@@ -317,10 +317,14 @@ class MailSender:
             async with asyncio.timeout(_DEADLINE_S):
                 await self._deliver(task, row)
         except (StorageRefused, ValueError) as err:
-            logger.warning("mail send %s refused: %s", row.send_id, type(err).__name__)
+            logger.warning(
+                "mail send %s refused: %s at %s", row.send_id, type(err).__name__, error_where(err)
+            )
             await self._give_up(task, row)
         except (StorageUnavailable, DraftGone, TimeoutError) as err:
-            logger.warning("mail send %s did not go: %s", row.send_id, type(err).__name__)
+            logger.warning(
+                "mail send %s did not go: %s at %s", row.send_id, type(err).__name__, error_where(err)
+            )
             await self._later(task, row)
         # An error nobody foresaw counts as an attempt too, so a send that keeps failing is given up.
         except Exception as err:
@@ -404,7 +408,12 @@ class MailSender:
             sent = await self._find(row)
         # Any failure to look: E-D180, the next "Enviar" looks again before it sends.
         except Exception as err:
-            logger.warning("mail send %s could not be looked up: %s", row.send_id, type(err).__name__)
+            logger.warning(
+                "mail send %s could not be looked up: %s at %s",
+                row.send_id,
+                type(err).__name__,
+                error_where(err),
+            )
             sent = None
         if sent is None:
             await self._give_up(task, row)

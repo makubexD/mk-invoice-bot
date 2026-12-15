@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import date
@@ -207,6 +208,7 @@ async def test_one_refused_folder_does_not_stop_the_rest(
 
     # The run ends with TaskDegraded (a periodic task counts it, BR-O08); as a job here it is logged.
     assert [getattr(record, "error_type", None) for record in caplog.records].count("TaskDegraded") == 1
+    assert re.search(r"refused \(StorageRefused at \w+\.py:\d+[^)]*\)", caplog.text)
     assert _proofs(world, other) == {"Pago_01.jpg": b"other"}
     assert [state for state, _ in await world.book_states()] == ["present", "present"]
     async with world.pool.connection() as conn:
@@ -223,3 +225,4 @@ async def test_a_run_with_drive_down_ends_degraded(world: _World, caplog: pytest
     await synced.run()
 
     assert [getattr(record, "error_type", None) for record in caplog.records].count("TaskDegraded") == 1
+    assert re.search(r"unavailable \(StorageUnavailable at \w+\.py:\d+[^)]*\)", caplog.text)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -278,7 +279,9 @@ async def test_ver_pendientes_of_someone_without_the_area_lists_nothing(db_pool:
     assert answer["rule_id"] == "K-016"
 
 
-async def test_modules_are_brought_up_to_date_before_the_summary(db_pool: Pool) -> None:
+async def test_modules_are_brought_up_to_date_before_the_summary(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
     """R-Q37, E-D150: after the hour, before anyone's lines, and one failure stops no summary."""
     seen: list[datetime] = []
 
@@ -296,6 +299,7 @@ async def test_modules_are_brought_up_to_date_before_the_summary(db_pool: Pool) 
 
     assert len(seen) == 1
     assert len(await _sent(db_pool, OWNER)) == 1
+    assert re.search(r"failed: RuntimeError at \w+\.py:\d+", caplog.text)
 
 
 async def test_a_summary_is_read_under_the_area_the_module_names(db_pool: Pool) -> None:
@@ -311,7 +315,9 @@ async def test_a_summary_is_read_under_the_area_the_module_names(db_pool: Pool) 
     assert "2 gastos" in owner["text"]
 
 
-async def test_one_person_s_failure_leaves_the_others_their_summary(db_pool: Pool) -> None:
+async def test_one_person_s_failure_leaves_the_others_their_summary(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
     """BR-O08: the rest get theirs, then the run says it is degraded."""
 
     class FailsForTheWorker(Expenses):
@@ -327,3 +333,4 @@ async def test_one_person_s_failure_leaves_the_others_their_summary(db_pool: Poo
 
     assert len(await _sent(db_pool, OWNER)) == 1
     assert await _sent(db_pool, WORKER) == []
+    assert re.search(r"daily summary failed: RuntimeError at \w+\.py:\d+", caplog.text)

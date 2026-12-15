@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 from invoicebot.channels.base import Button
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import heading
+from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
@@ -78,8 +79,12 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> bool:
             values = text_values(found, record, task.texts, books_line)
             for person in await task.holders(conn, rights.AREA):
                 await task.notify(conn, person, "GA-023", record=record, buttons=buttons, **values)
-    except StorageUnavailable:
-        logger.warning("expenses month check: Drive or the book could not be read")
+    except StorageUnavailable as err:
+        logger.warning(
+            "expenses month check: Drive or the book could not be read (%s at %s)",
+            type(err).__name__,
+            error_where(err),
+        )
         return False
     return complete
 

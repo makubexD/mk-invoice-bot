@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -112,7 +113,9 @@ async def test_the_button_opens_the_pending_list_without_a_focus(
     assert [button.title for button in listed[0].buttons] == [expense.number]
 
 
-async def test_an_unreadable_book_does_not_stop_the_reminder(db_pool: Pool, tmp_path: Path) -> None:
+async def test_an_unreadable_book_does_not_stop_the_reminder(
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """R-G21: the reminder comes from the database."""
     await _expense(db_pool)
     world = _World(db_pool, tmp_path, FakeFolders("root"), FakeSheet())
@@ -128,6 +131,7 @@ async def test_an_unreadable_book_does_not_stop_the_reminder(db_pool: Pool, tmp_
 
     assert [message.rule_id for message in sent] == ["GA-018"]
     assert outcomes == [daily.DailyRun(read=False, complete=False)]
+    assert re.search(r"could not be read \((StorageRefused|StorageUnavailable) at \w+\.py:\d+", caplog.text)
 
 
 async def test_a_closed_whatsapp_window_changes_no_expense(db_pool: Pool, tmp_path: Path) -> None:

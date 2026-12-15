@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from itertools import count
@@ -166,6 +167,7 @@ async def test_failing_handler_rolls_back_and_sends_k001(
     assert inbound == 1
     [record] = [r for r in caplog.records if r.name == "invoicebot.kernel.front_door"]
     assert (record.erp_module, record.step) == ("admin", "pick")
+    assert re.fullmatch(r"\w+\.py:\d+( < \w+\.py:\d+)*", record.where)
 
 
 async def test_reply_carries_the_text_id_under_the_area_heading(
@@ -530,6 +532,8 @@ async def test_refresher_failure_keeps_the_committed_work(
     assert refresher.calls == [["ana"]]
     assert audits == 1
     assert "Menú refresh failed" in caplog.text
+    [refresh] = [r for r in caplog.records if "Menú refresh failed" in r.getMessage()]
+    assert re.fullmatch(r"\w+\.py:\d+( < \w+\.py:\d+)*", refresh.where)
     assert "telegram down" not in caplog.text
 
 

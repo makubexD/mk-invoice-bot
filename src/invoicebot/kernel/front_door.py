@@ -41,6 +41,7 @@ from invoicebot.kernel.registry import (
 )
 from invoicebot.kernel.summary import answer_pending, is_pending_press
 from invoicebot.kernel.texts import LiveTexts
+from invoicebot.logging import error_where
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.queue import outbox
@@ -293,6 +294,7 @@ class FrontDoor:
                     "erp_module": ctx.module.name,
                     "profile_ids": list(ctx.refresh_ids),
                     "error_type": type(exc).__name__,
+                    "where": error_where(exc),
                 },
             )
 
@@ -473,7 +475,11 @@ async def _guest_may_press(ctx: KernelContext, msg: InboundMessage, claim: Claim
         logger.error(
             "ERP module %s failed to check a guest press",
             claim.module.name,
-            extra={"erp_module": claim.module.name, "error_type": type(exc).__name__},
+            extra={
+                "erp_module": claim.module.name,
+                "error_type": type(exc).__name__,
+                "where": error_where(exc),
+            },
         )
         return False
 
@@ -490,7 +496,12 @@ async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
             "ERP module %s failed at step %s",
             ctx.module.name,
             step,
-            extra={"erp_module": ctx.module.name, "step": step, "error_type": type(exc).__name__},
+            extra={
+                "erp_module": ctx.module.name,
+                "step": step,
+                "error_type": type(exc).__name__,
+                "where": error_where(exc),
+            },
         )
         _undo_after_commit_work(ctx)
         await ctx.reply(K_MODULE_FAILED)

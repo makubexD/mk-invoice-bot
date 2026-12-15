@@ -9,6 +9,7 @@ import logging
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
+from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.expenses import (
@@ -58,9 +59,13 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
             await _rewrite_stale(env, task, refused)
             await _copy_book(env, task, refused)
             await _generate_book(env, task, refused)
-        except StorageUnavailable:
+        except StorageUnavailable as err:
             unavailable = True
-            logger.warning("expenses sync: Drive or the sheet is unavailable; left for the next run")
+            logger.warning(
+                "expenses sync: Drive or the sheet is unavailable (%s at %s); left for the next run",
+                type(err).__name__,
+                error_where(err),
+            )
         await after.report_gone(task)
     if unavailable or refused:
         raise TaskDegraded("storage unavailable" if unavailable else f"{len(refused)} step(s) refused")
@@ -70,9 +75,11 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
 def _skipping_refused(what: str, refused: list[str]) -> Iterator[None]:
     try:
         yield
-    except StorageRefused:
+    except StorageRefused as err:
         refused.append(what)
-        logger.warning("expenses sync: %s refused; skipped", what)
+        logger.warning(
+            "expenses sync: %s refused (%s at %s); skipped", what, type(err).__name__, error_where(err)
+        )
 
 
 async def _file_staged(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:

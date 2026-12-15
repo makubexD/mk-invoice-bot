@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
@@ -163,12 +164,14 @@ async def test_a_retried_send_keeps_its_html(rig: Rig) -> None:
     assert rig.mail.sent == [draft]
 
 
-async def test_a_crash_after_the_draft_sends_that_draft(rig: Rig) -> None:
+async def test_a_crash_after_the_draft_sends_that_draft(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
     """R-Q9: a saved, unsent draft is sent by the sweep, and no second one is made."""
     rig.mail.fail["send_draft"] = [StorageUnavailable()]
     await rig.send()
 
     await rig.sweep()
+
+    assert re.search(r"did not go: StorageUnavailable at \w+\.py:\d+", caplog.text)
 
     assert len(rig.mail.sent) == 1
     assert rig.mail.drafts == {}
@@ -186,12 +189,14 @@ async def test_a_lost_answer_is_found_in_sent_and_not_sent_again(rig: Rig) -> No
     assert await rig.states() == ["sent"]
 
 
-async def test_a_refusal_is_final_and_tells_the_module(rig: Rig) -> None:
-    """R-Q9: Gmail refuses, the row is failed and the module is told."""
+async def test_a_refusal_is_final_and_tells_the_module(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
+    """R-Q9: Gmail refuses, the row is failed and the module is told; the log names the class and place."""
     rig.mail.fail["send_draft"] = [StorageRefused()]
 
     await rig.send()
     await rig.sweep()
+
+    assert re.search(r"refused: StorageRefused at \w+\.py:\d+", caplog.text)
 
     assert (await rig.states(), rig.mail.sent) == (["failed"], [])
     assert rig.handler.calls == [("failed", "C-1", SELLER)]
@@ -449,7 +454,7 @@ async def test_a_failed_look_up_logs_its_class_and_not_its_text(
     for _ in range(MAX_ATTEMPTS - 1):
         await rig.sweep()
 
-    assert "could not be looked up: RuntimeError" in caplog.text
+    assert re.search(r"could not be looked up: RuntimeError at \w+\.py:\d+", caplog.text)
     assert [r.levelno for r in caplog.records if "looked up" in r.getMessage()] == [logging.WARNING]
     assert "+51999888777" not in caplog.text
     assert all(r.exc_info is None for r in caplog.records if r.name == "invoicebot.kernel.mail_send")
