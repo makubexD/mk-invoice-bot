@@ -10,7 +10,8 @@ code (to 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
 - **The chat admin** (`/admin`): people, permissions, invitations, requests to join, covering for someone, removing a
   person, "Ajustes", "Mensajes", "Módulos" with "Datos" (turn a module on and paste its folders and sheets), a "SUNAT"
   switch, a daily check that each Google sign-in still works, and "Ajustes" → "Google" to connect a Google account from the
-  chat (off until the server keeper sets it up, [accounts](accounts.md#connect-google-from-the-chat-r-k42)).
+  chat (set up on the live host on 2026-12-14, a real chat sign-in not tried yet,
+  [accounts](accounts.md#connect-google-from-the-chat-r-k42)).
 - **Catálogo**: suppliers, customers, products, categories, doubts, first load from Drive, import from a reviewed file,
   history with "Restaurar versión".
 - **Estados de cuenta** (bank statements), **Gastos** (the book and the accountants' copy, plus the first load and

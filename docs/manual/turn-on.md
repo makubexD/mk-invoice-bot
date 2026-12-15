@@ -9,7 +9,8 @@ The steps to try by hand once a module is on are listed at the top of [live-run]
 
 ## Where things stand (2026-12-14)
 
-- On: capture, `admin` and `catalog`. `catalog` was turned on on 2026-12-14; its first load has not run (step 2).
+- On: capture, `admin` and `catalog`. `catalog` was turned on on 2026-12-14; its first load has not run (step 2); deploy the R-C23 fix, merged
+  after that day's last deploy, before running it.
 - Off: `receipts`, `bank`, `expenses`, `sales`, `results`, `exports`, `purchases`, `inbox`.
 - The live image was deployed from `main` on 2026-12-14. Deploy again before using anything merged since.
 
