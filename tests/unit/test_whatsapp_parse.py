@@ -604,9 +604,11 @@ def test_message_for_another_number_of_the_app_is_ignored(
     """R-1.2: only messages addressed to the configured phone_number_id are handled."""
     payload = _addressed_to(_payload(_message(text={"body": "hola"})), addressed)
 
-    parsed = _parse(for_number(payload, "111"), index)
+    kept_payload, dropped = for_number(payload, "111")
+    parsed = _parse(kept_payload, index)
 
     assert len(parsed.messages) == kept
+    assert dropped == 1 - kept
     assert parsed.unknown_senders == []
 
 
@@ -618,6 +620,7 @@ def test_for_number_keeps_the_other_changes_and_odd_shapes(index: ProfileIndex) 
     ][0]
     payload = {"entry": [{"changes": [ours, theirs, "junk"]}, "junk"]}
 
-    kept = for_number(payload, "111")
+    kept, dropped = for_number(payload, "111")
 
     assert kept["entry"] == [{"changes": [ours, "junk"]}, "junk"]
+    assert dropped == 1

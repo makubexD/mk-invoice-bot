@@ -124,9 +124,11 @@ async def _unknown_arrivals(deps: WebhookDeps, parsed: ParsedWebhook, stored: Re
 
 
 async def _identified(deps: WebhookDeps, payload: dict[str, Any]) -> ParsedWebhook:
-    """Parse ``payload`` against the stored bindings and store the ones it teaches."""
+    """Parse what ``payload`` holds for our number against the stored bindings, storing those it teaches."""
     if deps.phone_number_id is not None:
-        payload = for_number(payload, deps.phone_number_id)
+        payload, other = for_number(payload, deps.phone_number_id)
+        if other:
+            logger.info("ignored %d changes for another number of the app", other)
     bindings = {}
     if names_a_user_id(payload):
         async with deps.intake_deps.pool.connection() as conn:

@@ -126,13 +126,18 @@ def parse_webhook(
     return parsed
 
 
-def for_number(payload: dict[str, Any], phone_number_id: str) -> dict[str, Any]:
-    """Return ``payload`` without the changes Meta addressed to another number of the app (a test number)."""
+def for_number(payload: dict[str, Any], phone_number_id: str) -> tuple[dict[str, Any], int]:
+    """Return ``payload`` without the changes Meta addressed to another number of the app, and how many went.
+
+    A change is kept unless it names a different ``phone_number_id``; one that names none is ours (R-1.2).
+    """
+    dropped = 0
     entries = []
     for entry in _items(payload, "entry"):
         changes = [c for c in _items(entry, "changes") if not _other_number(c, phone_number_id)]
+        dropped += len(_items(entry, "changes")) - len(changes)
         entries.append({**entry, "changes": changes} if isinstance(entry, dict) else entry)
-    return {**payload, "entry": entries}
+    return {**payload, "entry": entries}, dropped
 
 
 def _other_number(change: Any, phone_number_id: str) -> bool:
