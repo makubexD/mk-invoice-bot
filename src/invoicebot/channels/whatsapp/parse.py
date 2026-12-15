@@ -189,7 +189,7 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
     if content is None or len(content.text) > INBOUND_TEXT_MAX_CHARS:
         parsed.unreadable.append(digest)
         return
-    # A known sender can send a code meant for someone else; the code is never stored (Telegram also answers it; here it only goes unstored).
+    # A known sender can send a code meant for someone else; it is never stored (Telegram also answers it).
     if _code(raw, senders.index) is not None:
         content = replace(content, text="/start")
     parsed.messages.append(
