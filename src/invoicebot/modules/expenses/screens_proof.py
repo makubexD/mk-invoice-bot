@@ -218,12 +218,15 @@ def with_currency(seams: Seams, draft: Draft) -> Draft:
     return {**draft, "currency": account_of(seams, draft["account"]).currency}
 
 
-async def payment_of(seams: Seams, draft: Draft) -> tuple[NewPayment, bytes]:
-    """Return the draft's payment and its proof's bytes, read again."""
+async def payment_of(seams: Seams, draft: Draft) -> tuple[NewPayment, bytes] | None:
+    """Return the draft's payment and proof bytes, read again; None once the channel refuses the file."""
     proof = draft["proof"]
     attachment = Attachment.model_validate(proof["attachment"])
     async with seams.slots.hold():
-        file = await seams.media.read(proof["channel"], attachment)
+        try:
+            file = await seams.media.read(proof["channel"], attachment)
+        except MediaRefused:
+            return None
     payment = NewPayment(
         Decimal(draft["amount"]),
         draft["currency"],

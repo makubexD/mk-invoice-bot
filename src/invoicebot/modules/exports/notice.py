@@ -68,7 +68,7 @@ async def due_notice(ctx: ModuleContext, operation: records.Operation) -> Notice
         contact=contact.name,
         date=shown_date(ctx.settings, day),
         time=f"{hour:%H:%M}",
-        place=branch.address,
+        place=branch.address or branch.name,
         type=operation.container_type or "—",
         booking=operation.booking or "—",
     )

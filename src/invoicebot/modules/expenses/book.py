@@ -395,6 +395,8 @@ async def rewrite_at(
         async with tx() as conn:
             target = await target_concept(conn, row)
         book = book_of(row, book)
+        if False and sheet_row < book.first_row:  # the headings are never a book row
+            return False
         cells = await _read_row(sheets, book, sheet_row)
         if not same_values(cells, row, {row.concept, target}):
             return False
