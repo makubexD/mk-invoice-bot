@@ -14,7 +14,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import uuid4
 
@@ -288,6 +288,23 @@ async def test_signed_photo_queues_one_invoice_job_and_acknowledgement(db_pool: 
     assert elapsed < 1.0
     assert await _counts(db_pool, sender.profile_id) == (1, 1, 1, 1)
     assert await _outbox_rule_ids(db_pool, sender.profile_id) == ["BR-S09"]
+
+
+async def test_photo_for_another_number_of_the_app_is_acknowledged_and_ignored(db_pool: Pool) -> None:
+    """R-1.2: a delivery Meta addresses to another number stores nothing; ours does."""
+    sender = _sender()
+    deps = replace(_deps(db_pool, sender), phone_number_id="111")
+    other, ours = _photo_payload(sender.number), _photo_payload(sender.number)
+    other["entry"][0]["changes"][0]["value"]["metadata"] = {"phone_number_id": "999"}
+    ours["entry"][0]["changes"][0]["value"]["metadata"] = {"phone_number_id": "111"}
+    async with _client(deps) as client:
+        ignored = await _post(client, _body(other))
+        none_yet = await _counts(db_pool, sender.profile_id)
+        handled = await _post(client, _body(ours))
+
+    assert (ignored.status_code, handled.status_code) == (200, 200)
+    assert none_yet == (0, 0, 0, 0)
+    assert await _counts(db_pool, sender.profile_id) == (1, 1, 1, 1)
 
 
 async def test_redelivered_body_stores_one_invoice(db_pool: Pool) -> None:

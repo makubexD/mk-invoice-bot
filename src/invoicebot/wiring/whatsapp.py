@@ -220,10 +220,12 @@ def _webhook_deps(
     index: ProfileIndex, cfg: Config, secrets: Secrets, shared: Secrets, intake_deps: IntakeDeps
 ) -> WebhookDeps:
     """Collect what the webhook routes need from the config and the channel's secrets."""
+    channel = whatsapp_channel(cfg.channels)
     return WebhookDeps(
         intake_deps=intake_deps,
         index=index,
         owner_profile=cfg.owner.profile,
+        phone_number_id=None if channel is None else channel.phone_number_id,
         app_secret=secrets.get("whatsapp_app_secret"),
         verify_token=secrets.get("whatsapp_verify_token"),
         sender_hash_key=shared.get(SENDER_HASH_KEY),

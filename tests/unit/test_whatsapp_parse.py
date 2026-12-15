@@ -21,7 +21,7 @@ from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.whatsapp.client import WhatsAppClient
 from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
-from invoicebot.channels.whatsapp.parse import ParsedWebhook, parse_webhook
+from invoicebot.channels.whatsapp.parse import ParsedWebhook, for_number, parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaLimits, MediaMaxBytes
 from invoicebot.kernel.files import ChannelMedia
@@ -585,3 +585,39 @@ def test_two_cards_give_no_number(index: ProfileIndex) -> None:
     message = _only(_parse(_payload(_message(message_type="contacts", contacts=cards)), index))
 
     assert message.shared_card == SharedCard(cards=2)
+
+
+def _addressed_to(payload: dict[str, Any], number_id: str | None) -> dict[str, Any]:
+    if number_id is not None:
+        payload["entry"][0]["changes"][0]["value"]["metadata"] = {"phone_number_id": number_id}
+    return payload
+
+
+@pytest.mark.parametrize(
+    ("addressed", "kept"),
+    [("111", 1), ("999", 0), (None, 1)],
+    ids=["our number", "another number of the app", "no metadata"],
+)
+def test_message_for_another_number_of_the_app_is_ignored(
+    index: ProfileIndex, addressed: str | None, kept: int
+) -> None:
+    """R-1.2: only messages addressed to the configured phone_number_id are handled."""
+    payload = _addressed_to(_payload(_message(text={"body": "hola"})), addressed)
+
+    parsed = _parse(for_number(payload, "111"), index)
+
+    assert len(parsed.messages) == kept
+    assert parsed.unknown_senders == []
+
+
+def test_for_number_keeps_the_other_changes_and_odd_shapes(index: ProfileIndex) -> None:
+    """R-1.2: only the other number's change goes; malformed entries pass to the parser as before."""
+    ours = _payload(_message(text={"body": "hola"}))["entry"][0]["changes"][0]
+    theirs = _addressed_to(_payload(_message(message_id="wamid.2", text={"body": "x"})), "999")["entry"][0][
+        "changes"
+    ][0]
+    payload = {"entry": [{"changes": [ours, theirs, "junk"]}, "junk"]}
+
+    kept = for_number(payload, "111")
+
+    assert kept["entry"] == [{"changes": [ours, "junk"]}, "junk"]
