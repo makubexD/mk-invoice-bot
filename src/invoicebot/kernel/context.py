@@ -51,9 +51,12 @@ DEFAULT_CHANNEL: ChannelName = "telegram"
 
 
 def heading(area: str, record: str | None = None) -> str:
-    """The first line of a module message: the area title, plus ``· record`` once one is shown (R-K10)."""
+    """The first line of a module message: the area title, plus ``· record`` once one is shown (R-K10).
+
+    An empty record (a purchase request not yet numbered) shows no dangling ``·``.
+    """
     title = AREA_TITLES[area]
-    return title if record is None else f"{title} · {record}"
+    return f"{title} · {record}" if record else title
 
 
 def fit(body: str, buttons: tuple[Button, ...] = ()) -> str:
