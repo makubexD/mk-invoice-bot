@@ -3,6 +3,7 @@
 # the argument sent is the fixture below
 from __future__ import annotations
 
+import contextlib
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +25,7 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import wiring
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail_watch import MailWatch
+from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.sales import reply_files
@@ -267,7 +269,8 @@ async def _told_while_filing(desk: Desk, runs: int) -> list[str]:
     ((before,),) = await desk.sql("SELECT coalesce(max(id), 0) FROM outbox")
     for _ in range(runs):
         await _wait_is_over(desk)
-        await _file_replies(desk)
+        with contextlib.suppress(TaskDegraded):  # a lost sign-in or a broken reply degrades the run
+            await _file_replies(desk)
     rows = await desk.sql("SELECT payload_json->>'rule_id' FROM outbox WHERE id > %s ORDER BY id", before)
     return [rule for (rule,) in rows]
 
@@ -347,6 +350,50 @@ async def test_a_lost_sign_in_uses_up_no_try(sent: Sent) -> None:
 
     assert told == ["VE-098"]
     assert _in_drive(desk) == ["voucher.pdf"]
+
+
+async def test_a_lost_sign_in_degrades_every_run_and_tells_the_creator_once(sent: Sent) -> None:
+    """R-Q3, BR-O08: a reply file waiting on a lost sign-in is a stuck task, not a quiet retry."""
+    desk, watch = sent
+    await _replied(desk, watch, _PDF)
+    desk.mail.fail["attachments"] = [SignInNeeded("gmail")] * 3
+    ((before,),) = await desk.sql("SELECT coalesce(max(id), 0) FROM outbox")
+
+    for _ in range(3):
+        with pytest.raises(TaskDegraded, match="needs signing in"):
+            await _file_replies(desk)
+
+    rows = await desk.sql("SELECT payload_json->>'rule_id' FROM outbox WHERE id > %s", before)
+    assert [rule for (rule,) in rows] == ["VE-098"]
+
+
+async def test_a_reply_that_breaks_does_not_stop_the_ones_behind_it(
+    sent: Sent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-Q3, BR-O08: the first reply raising something that is not storage is counted; the next is filed."""
+    desk, watch = sent
+    await _replied(desk, watch, _PDF)
+    await desk.sql(
+        "INSERT INTO sales_events (quote_id, kind, message_id, attachments) "
+        "SELECT quote_id, kind, message_id || 'b', attachments FROM sales_events "
+        "WHERE kind = 'reply' RETURNING id"
+    )
+    first, *_ = await desk.sql("SELECT id FROM sales_events WHERE kind = 'reply' ORDER BY id")
+    real = reply_files._file
+    seen: list[int] = []
+
+    async def broken_first(files: Any, mail: Any, event: tuple[int, int, str], attachments: Any) -> None:
+        seen.append(event[0])
+        if event[0] == first[0]:
+            raise KeyError("part")
+        await real(files, mail, event, attachments)
+
+    monkeypatch.setattr(reply_files, "_file", broken_first)
+
+    with pytest.raises(TaskDegraded, match="1 reply"):
+        await _file_replies(desk)
+
+    assert len(seen) == 2
 
 
 async def test_a_reply_over_the_size_cap_says_its_files_were_not_read(sent: Sent) -> None:

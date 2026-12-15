@@ -212,7 +212,9 @@ plain words. Task failure lines hold only the error class and place (`where`). A
   - `exports mail ...: N of M offers kept, unverified`: an unverified forwarder's mail raised more offers than the
     limit; the area holders get EM-614 when the day's cap is reached.
   - `sales reply N: files not saved` (warning, retried by the module's periodic task; the person is told once, and the
-    admins when the files are given up).
+    admins when the files are given up). While Drive or the mailbox is signed out the run also fails with "needs signing
+    in" (it counts no try), so three runs in a row raise the stuck-task alert (BR-O08); a reply that fails for another
+    reason logs `sales reply N: files not filed: <error class>` and the ones behind it are still tried.
   - `a supplier's PDF was not saved` and `a quotation was not filed` (warnings, retried by the module's periodic task;
     the person is told CP-196 for the PDF, nobody for the expense filing).
   - `perunio credits not recorded`, `perunio block not recorded`, `sunat: unexpected library failure`: each carries
