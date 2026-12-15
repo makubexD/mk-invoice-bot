@@ -228,8 +228,8 @@ def main(
 def run() -> None:
     """Console-script entry point: exit with the command's status (S10.5).
 
-    Logging goes to stderr through the redaction filter before any command loads
-    secrets; command output stays on stdout (security-notes.md, Note).
+    Logging goes to stderr through the redaction filter (token patterns only; loaded
+    secret values are not registered with it); command output stays on stdout (security-notes.md, Note).
     """
     configure_logging()
     sys.exit(main())

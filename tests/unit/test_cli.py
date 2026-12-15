@@ -413,12 +413,13 @@ def test_run_installs_log_redaction_before_main(
 
     monkeypatch.setattr(cli, "main", fake_main)
     try:
-        with pytest.raises(SystemExit):
+        with pytest.raises(SystemExit) as exit_info:
             cli.run()
     finally:
         root = logging.getLogger()
         root.handlers[:] = saved[0]
         root.setLevel(saved[1])
+    assert exit_info.value.code == 0
     captured = capsys.readouterr()
     assert token not in captured.err
     assert "bot***" in captured.err
