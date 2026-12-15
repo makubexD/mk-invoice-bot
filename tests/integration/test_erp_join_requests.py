@@ -182,6 +182,7 @@ async def _forget(pool: Pool) -> None:
             "k_held_messages",
             "outbox",
             "k_join_requests",
+            "k_join_approved",
             "k_answered_presses",
             "k_grants",
             "k_audit",
@@ -711,11 +712,44 @@ async def test_an_answered_press_is_forgotten_after_a_day(bot: _Bot) -> None:
     """R-K35: the daily purge erases the ids of presses over 24 hours old, and keeps a fresh one."""
     async with bot.pool.connection() as conn:
         await conn.execute(
-            "INSERT INTO k_answered_presses (external_id, created_at) VALUES"
+            "INSERT INTO k_answered_presses (press_key, created_at) VALUES"
             " ('old', now() - interval '25 hours'), ('fresh', now())"
         )
         await join_requests.purge_expired(conn)
-    assert await bot.rows("SELECT external_id FROM k_answered_presses") == [("fresh",)]
+    assert await bot.rows("SELECT press_key FROM k_answered_presses") == [("fresh",)]
+
+
+async def test_a_sender_whose_request_expired_may_ask_again_before_the_purge(bot: _Bot) -> None:
+    """R-K30: an expired request not yet erased does not silence its sender."""
+    await bot.telegram()
+    async with bot.pool.connection() as conn:
+        await conn.execute("UPDATE k_join_requests SET expires_at = now()")
+    await bot.telegram()
+
+    assert len(bot.answers()) == 2
+    assert len(await bot.rows("SELECT 1 FROM k_join_requests")) == 1
+    assert len(await bot.queued()) == 2
+
+
+async def test_two_first_messages_of_one_sender_file_one_request(bot: _Bot) -> None:
+    """R-K30: the check repeated under the lock keeps one request per sender."""
+    async with asyncio.TaskGroup() as group:
+        group.create_task(bot.telegram())
+        group.create_task(bot.telegram())
+
+    assert len(bot.answers()) == 1
+    assert len(await bot.rows("SELECT 1 FROM k_join_requests")) == 1
+
+
+@pytest.mark.parametrize("erp_yaml", ["enabled: [admin]\njoin_requests: {max_per_day: 1}\n"], indirect=True)
+async def test_a_sender_refused_by_a_limit_takes_no_lock(bot: _Bot) -> None:
+    """R-K32: past the daily limit a burst never queues behind the global lock."""
+    await bot.telegram()
+    async with bot.pool.connection() as holder, holder.transaction():
+        await holder.execute(join_requests._LOCK_SQL)
+        async with asyncio.timeout(5):
+            await bot.telegram(STRANGER + 1)
+    assert len(bot.answers()) == 1
 
 
 async def test_a_sender_already_asked_takes_neither_the_lock_nor_the_purge(bot: _Bot) -> None:

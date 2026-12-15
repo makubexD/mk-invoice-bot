@@ -20,7 +20,7 @@ def upgrade() -> None:
     """Make the table; its rows are erased after a day with the approval times."""
     op.execute(
         "CREATE TABLE IF NOT EXISTS k_answered_presses ("
-        "external_id text PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now())"
+        "press_key text PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now())"
     )
 
 

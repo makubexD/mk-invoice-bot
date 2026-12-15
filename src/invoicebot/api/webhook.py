@@ -110,9 +110,21 @@ async def _receive(deps: WebhookDeps, request: Request) -> Response:
     if response.status_code != 200:
         return response
     response = await _unknown_arrivals(deps, parsed, response)
-    if response.status_code == 200 and deps.on_stale_press is not None:
-        for press in dict.fromkeys(parsed.stale_presses):
-            await deps.on_stale_press(press)
+    return await _answer_presses(deps.on_stale_press, parsed.stale_presses, response)
+
+
+async def _answer_presses(
+    on_press: PressHandler | None, presses: list[StalePress], response: Response
+) -> Response:
+    """Answer each unknown presser once; a database error asks Meta to deliver again (R-K35)."""
+    if on_press is None or response.status_code != 200:
+        return response
+    try:
+        for press in dict.fromkeys(presses):
+            await on_press(press)
+    except DATABASE_ERRORS as exc:
+        logger.error("webhook database error", extra={"error_type": type(exc).__name__})
+        return Response(status_code=503)
     return response
 
 

@@ -200,7 +200,7 @@ async def _answer_stale_press(pool: Pool, erp: ErpWiring, client: WhatsAppClient
     if answer is None:
         return
     async with pool.connection() as conn, conn.transaction():
-        first_delivery = await join_requests.claim_press(conn, press.external_id)
+        first_delivery = await join_requests.claim_press(conn, erp.services, press.external_id)
     if first_delivery:
         await _send_direct(client, press.address, answer)
 
