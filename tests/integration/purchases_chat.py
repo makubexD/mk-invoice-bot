@@ -38,7 +38,7 @@ def purchases_chat(
 async def clean_purchases(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
     """Give each test no requests and a number series that starts again."""
     async with db_pool.connection() as conn:
-        await conn.execute("TRUNCATE purchases_requests, sales_quotes, k_numbers CASCADE")
+        await conn.execute("TRUNCATE purchases_requests, purchases_fetched, sales_quotes, k_numbers CASCADE")
     await clear_mail_tables(db_pool)
     yield
 

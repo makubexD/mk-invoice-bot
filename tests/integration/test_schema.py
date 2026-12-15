@@ -107,6 +107,7 @@ EXPECTED_TABLES = {
     "upload_rejections",
     "purchases_credit_notes",
     "purchases_events",
+    "purchases_fetched",
     "purchases_lines",
     "purchases_merma",
     "purchases_payments",
