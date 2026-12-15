@@ -20,6 +20,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.message import Message
+from email.utils import parseaddr
 
 import httpx
 
@@ -51,6 +52,8 @@ MAX_HEADER_BYTES = 64 * 1024
 
 #: How many inbox messages one watch looks at.
 _INBOX_TOP = 50
+#: Who writes the delivery report of a mail Outlook could not deliver; no other sender is trusted.
+_MAIL_SYSTEM = "postmaster@outlook.com"
 
 _STATUS_CODE = re.compile(r"^[245]\.\d{1,3}\.\d{1,3}$")
 _ORIGINAL_ID_HEADER = "X-Microsoft-Original-Message-ID"
@@ -152,10 +155,15 @@ def parse_bounce(raw: bytes, message_id: str) -> Bounce | None:
         return None
 
 
+def _from_mail_system(report: Message) -> bool:
+    """Return True when the report's From address is the Microsoft system sender."""
+    return parseaddr(str(report.get("From", "")))[1].lower() == _MAIL_SYSTEM
+
+
 def _parse_report(raw: bytes, message_id: str) -> Bounce | None:
     """Return the bounce of ``message_id`` in ``raw``; may raise on a crafted MIME."""
     report = bounded_message(raw)
-    if not _is_delivery_report(report):
+    if not _is_delivery_report(report) or not _from_mail_system(report):
         return None
     original = _original_part(report, message_id)
     if original is None:
@@ -297,7 +305,9 @@ async def find_bounce(
         tokens,
         f"{GRAPH_BASE_URL}/me/mailFolders/inbox/messages",
         {
-            "$filter": f"receivedDateTime ge {_odata_utc(since)}",
+            "$filter": (
+                f"receivedDateTime ge {_odata_utc(since)} and from/emailAddress/address eq '{_MAIL_SYSTEM}'"
+            ),
             # The report comes seconds after the send, so the oldest first keeps it on page one.
             "$orderby": "receivedDateTime asc",
             "$select": "id",

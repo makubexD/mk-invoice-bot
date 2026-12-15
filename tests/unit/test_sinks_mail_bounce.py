@@ -44,13 +44,14 @@ NOT_A_REPORT = b"From: someone@example.com\r\nSubject: hello\r\nContent-Type: te
 
 
 def _report(
+    sender: str = "postmaster@outlook.com",
     original_id: str = BOT_ID,
     status: str | None = "5.5.0",
     in_reply_to: str | None = OUTLOOK_ID,
     text: str = "sent",
     content_type: str = REPORT_TYPE,
 ) -> bytes:
-    lines = ["From: Microsoft Outlook <postmaster@example.com>", "To: bot@example.com"]
+    lines = [f"From: Microsoft Outlook <{sender}>", "To: bot@example.com"]
     if in_reply_to is not None:
         lines.append(f"In-Reply-To: {in_reply_to}")
     lines += [
@@ -187,7 +188,9 @@ class ChunkStream(httpx.AsyncByteStream):
 type Body = bytes | ChunkStream
 
 INBOX_PARAMS = {
-    "$filter": "receivedDateTime ge 2026-11-27T00:00:00Z",
+    "$filter": (
+        "receivedDateTime ge 2026-11-27T00:00:00Z and from/emailAddress/address eq 'postmaster@outlook.com'"
+    ),
     "$orderby": "receivedDateTime asc",
     "$select": "id",
     "$top": "50",
@@ -224,6 +227,28 @@ async def _find(transport: httpx.MockTransport) -> Bounce | None:
 async def test_find_bounce_returns_the_matching_report() -> None:
     """D207: find_bounce lists the inbox, reads each message and returns the match."""
     assert await _find(_inbox_handler(_report())) == Bounce("5.5.0", OUTLOOK_ID)
+
+
+def test_parse_bounce_ignores_a_report_from_another_sender() -> None:
+    """R-9.16: a recipient cannot fake a bounce; only the Microsoft system sender counts."""
+    assert parse_bounce(_report(sender="buyer@example.com"), BOT_ID) is None
+
+
+async def test_find_bounce_finds_the_report_behind_sixty_unrelated_mails() -> None:
+    """R-9.16: the search is filtered by sender, so 60 junk mails cannot push the report off page one."""
+    inbox: dict[str, tuple[str, bytes]] = {f"J{n}=": ("junk@example.com", NOT_A_REPORT) for n in range(60)}
+    inbox["AAA="] = ("postmaster@outlook.com", _report())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/inbox/messages"):
+            wanted = request.url.params["$filter"]
+            page = [i for i, (sender, _) in inbox.items() if f"'{sender}'" in wanted]
+            top = int(request.url.params["$top"])
+            return httpx.Response(200, json={"value": [{"id": i} for i in page[:top]]})
+        item_id = request.url.path.removeprefix("/v1.0/me/messages/").removesuffix("/$value")
+        return httpx.Response(200, content=inbox[item_id][1])
+
+    assert await _find(httpx.MockTransport(handler)) == Bounce("5.5.0", OUTLOOK_ID)
 
 
 async def test_find_bounce_skips_an_oversize_report() -> None:
