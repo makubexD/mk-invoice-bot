@@ -117,3 +117,14 @@ def test_a_typographic_dash_in_the_series_number_is_read() -> None:
     """R-G13: a phone keyboard's en dash or em dash still reads as ``F001-123``."""
     assert doc_from_text("F001–123") == ("factura", "F001-123")
     assert doc_from_text("B002—7") == ("boleta", "B002-7")
+
+
+@pytest.mark.parametrize("text", ["01/01/0001", "15/12/0226", "01/01/1999"])
+def test_a_typed_year_before_2000_is_not_a_date(text: str) -> None:
+    """R-G11: a slip such as 0001 would not read back from the book, so it is refused."""
+    assert typed_date(text, TODAY) is None
+
+
+def test_an_eb_series_is_a_boleta() -> None:
+    """R-G13: EB01 is a boleta series, like B001."""
+    assert doc_from_name("Boleta EB01-123.pdf") == ("boleta", "EB01-123")
