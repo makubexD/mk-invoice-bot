@@ -348,6 +348,25 @@ async def test_a_new_payee_is_added_by_ruc(db_pool: Pool, tmp_path: Path, channe
 
 @pytest.mark.parametrize("channel", CHANNELS)
 @pytest.mark.parametrize(
+    "written", [f"RUC {RUC}", f"{RUC[:2]} {RUC[2:10]} {RUC[10]}", f"{RUC[:2]}-{RUC[2:10]}-{RUC[10]}"]
+)
+async def test_a_ruc_written_with_spaces_dashes_or_a_prefix_is_a_ruc(
+    db_pool: Pool, tmp_path: Path, channel: Channel, written: str
+) -> None:
+    """R-G5, E-D046: the payee keeps its name; the RUC is read out of how people write it."""
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await _send_proof(chat)
+    after_ruc = await chat.send(written)
+
+    assert [r.rule_id for r in after_ruc] == ["GA-003"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT short_name FROM catalog_parties WHERE ruc = %s", (RUC,))
+        assert await cur.fetchall() == [("GRIFO SUR",)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize(
     ("ruc", "rule", "said"),
     [
         ("2000000000", "GA-048", "tiene 10 dígitos; debe tener 11"),

@@ -85,8 +85,19 @@ def month_check(
     ``book`` is keyed ``(sheet_code, currency)``; a missing key counts as nothing in and out.
     """
     zero = BookTotals(Decimal(0), Decimal(0))
+    # The book's own SUMIF ignores the case of a code, so the month check does too.
+    by_code: dict[tuple[str, str], BookTotals] = {}
+    for (code, currency), totals in book.items():
+        before = by_code.get((code.casefold(), currency), zero)
+        by_code[(code.casefold(), currency)] = BookTotals(
+            before.total_in + totals.total_in, before.total_out + totals.total_out
+        )
     return tuple(
-        _line(account, statements.get(account.code), book.get((account.sheet_code, account.currency), zero))
+        _line(
+            account,
+            statements.get(account.code),
+            by_code.get((account.sheet_code.casefold(), account.currency), zero),
+        )
         for account in settings.active_accounts
         if account.first <= (year, month)
     )

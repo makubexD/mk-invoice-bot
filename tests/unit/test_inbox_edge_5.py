@@ -455,7 +455,7 @@ def test_a_name_made_only_of_emoji_is_dropped_from_the_files() -> None:
 
 
 def test_a_file_name_with_a_comma_does_not_hide_the_pdf_behind_a_fake_one() -> None:
-    """R-I12: the card's file list is joined with ", ", so a comma in a name becomes a look-alike."""
+    """R-I12: names are joined by ", "; a comma inside one is a look-alike, so the PDF is the whole name."""
     new = entry_of(_mail(attachment_names=("a, b.pdf",)))
 
     assert new.files == "a‚ b․pdf"

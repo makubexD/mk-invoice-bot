@@ -14,6 +14,7 @@ from invoicebot.modules.expenses.reading import (
     read_proof,
     typed_amount,
     typed_date,
+    usable_total,
 )
 
 TODAY = date(2026, 11, 30)
@@ -117,6 +118,18 @@ def test_a_typographic_dash_in_the_series_number_is_read() -> None:
     """R-G13: a phone keyboard's en dash or em dash still reads as ``F001-123``."""
     assert doc_from_text("F001–123") == ("factura", "F001-123")
     assert doc_from_text("B002—7") == ("boleta", "B002-7")
+
+
+@pytest.mark.parametrize("total", ["-5", "10000000000", "1.005", "0"])
+def test_a_file_total_the_column_cannot_hold_counts_as_unread(total: str) -> None:
+    """R-G13: a negative, huge or sub-cent total from a file is asked, never stored."""
+    assert usable_total(Decimal(total)) is None
+
+
+def test_a_file_total_that_fits_is_kept() -> None:
+    """R-G13: a plain total of at most two decimals is used."""
+    assert usable_total(Decimal("1180.50")) == Decimal("1180.50")
+    assert usable_total(None) is None
 
 
 @pytest.mark.parametrize("text", ["01/01/0001", "15/12/0226", "01/01/1999"])

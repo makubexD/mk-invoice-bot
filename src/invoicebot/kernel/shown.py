@@ -35,7 +35,8 @@ def line(text: str, limit: int, *, strip_links: bool = True) -> str:
 
 def file_name(text: str, limit: int) -> str:
     """Like ``line``, but a long name is cut in the middle, so its type still shows."""
-    whole = line(text, _READ_MAX, strip_links=False)
+    # A comma would read as the separator of the stored list of names (screens_link._pdf_name).
+    whole = line(text, _READ_MAX, strip_links=False).replace(",", "‚")
     tail = 8
     return whole if len(whole) <= limit else f"{whole[: limit - tail - 1].rstrip()}…{whole[-tail:]}"
 
