@@ -262,3 +262,15 @@ async def test_the_three_buttons_are_ventas_buttons() -> None:
     built = [api.card_button(7, "Ver"), api.new_version_button(7, "Crear v2"), api.payment_button(7, "Pago")]
 
     assert [b.id for b in built] == ["ven_open_7", "ven_newver_7", "ven_pay_7"]
+
+
+async def test_discard_for_an_older_version_drops_nothing(db_pool: Pool) -> None:
+    """R-E20: ``only`` names the draft the press was for; a newer current version stays."""
+    quote_id = await _accepted(db_pool)
+    async with db_pool.connection() as conn:
+        await api.hold(conn, BY, quote_id)
+    await _add_version(db_pool, quote_id, "1200", pdf="pdf-2")
+
+    async with db_pool.connection() as conn:
+        assert await api.discard(conn, BY, quote_id, only=1) is False
+        assert await api.discard(conn, BY, quote_id, only=2) is True

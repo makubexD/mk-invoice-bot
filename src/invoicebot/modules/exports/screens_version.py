@@ -192,8 +192,6 @@ async def _discard(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
     if (found := await _settled(ctx, seams, operation_id)) is None:
         return
     operation, sale = found
-    if version != str(sale.current_version):
-        await card(ctx, seams, operation.id)
-        return
-    await sales_api.discard(ctx.conn, sales_api.By(ctx.person, ctx.now), sale.id)
+    if version.isdecimal():
+        await sales_api.discard(ctx.conn, sales_api.By(ctx.person, ctx.now), sale.id, only=int(version))
     await card(ctx, seams, operation.id)
