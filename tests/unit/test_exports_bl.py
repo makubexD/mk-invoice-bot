@@ -144,3 +144,30 @@ def test_compare_one_very_long_row_of_weights_is_read_at_once() -> None:
     marks = _marks("1 KGS " * 20000 + "GROSS WEIGHT 24,500 KGS")
     assert marks["weight"] == "✓"
     assert time.monotonic() - started < 15
+
+
+@pytest.mark.parametrize(
+    ("printed", "found"),
+    [
+        ("1,500", ["1500"]),
+        ("1,500.25", ["1500.25"]),
+        ("12.5", ["12.5"]),
+        ("1.5", ["1.5"]),
+        ("0.500", ["0.500"]),
+        ("1.500", []),
+        ("1.500,25", []),
+        ("18.450,00", []),
+    ],
+)
+def test_number_reads_english_forms_and_leaves_peruvian_thousands_unread(
+    printed: str, found: list[str]
+) -> None:
+    """R-E27: a dot and three digits may be thousands, so it is unread, never a small decimal."""
+    assert bl._counts(bl._CASES, f"{printed} CAJAS") == [Decimal(value) for value in found]
+
+
+def test_compare_full_width_digits_read_like_ascii_ones() -> None:
+    """R-E27: a draft typed with full-width digits is read, not left unread."""
+    draft = _DRAFT.replace("20 PALLETS", "２０ PALLETS")
+
+    assert {check.field: check for check in bl.compare(draft, _WANTED)}["pallets"].mark == "✓"

@@ -175,6 +175,7 @@ def draft_arg(operation_id: int, held: Mapping[str, Any]) -> str:
 
 def compare(text: str, wanted: Wanted) -> list[checks.Check]:
     """Check the draft's ``text``; the proforma's lines are ``line_1``, ``line_2`` and so on."""
+    text = unicodedata.normalize("NFKC", text)  # full-width digits and letters become the ASCII ones
     rows = text.upper().splitlines()
     found = [*_named(wanted, text), *checks.compare(text, wanted.codes)]
     if wanted.pallets is not None:
