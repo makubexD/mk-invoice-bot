@@ -253,7 +253,7 @@ async def _mail_invoice(company: _Company, chat: CatalogChat) -> str:
     assert reminder.text.startswith("Gastos\nGastos con documentos pendientes: 1\n")
     assert [b.title for b in reminder.buttons] == ["Ver pendientes"]
     question = next(m for m in sent if m.rule_id == "GA-020")
-    assert "Del correo (revisa quién lo envió):\nF001-5: someone@example.com «Su factura»" in question.text
+    assert "Del correo (revisa quién lo envió):\nF001-5: someone@example․com «Su factura»" in question.text
     picked = await chat.press(next(b.id for b in question.buttons if "F001-5" in b.id))
     assert _rules(picked) == ["GA-019"]
     assert company.concepts()[1].endswith("-- F001-5")
