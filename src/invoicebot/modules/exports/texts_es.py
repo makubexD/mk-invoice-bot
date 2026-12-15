@@ -329,6 +329,7 @@ EXPORTS = Catalog(
         "EM-562": "Usuario SOL",
         "EM-563": "Clave SOL",
         "EM-564": "Emisor real",
+        "EM-565": "Resultado",
     },
     kinds={
         **dict.fromkeys(
@@ -449,6 +450,7 @@ EXPORTS = Catalog(
                 "EM-562",
                 "EM-563",
                 "EM-564",
+                "EM-565",
                 "EM-148",
             ),
             LABEL,

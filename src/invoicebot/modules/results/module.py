@@ -8,6 +8,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.results import (
+    api,
     ids,
     screens,
     screens_costs,  # noqa: F401  registers its screens
@@ -21,7 +22,7 @@ NAME = ids.NAME
 
 async def handle(ctx: ModuleContext, msg: InboundMessage) -> None:
     """Open the pressed screen, or give what was typed to the focus step; else open the home."""
-    if ctx.role != "owner":
+    if not api.sees_results(ctx):
         await ctx.close_focus()
         await ctx.reply("RS-009")
         return

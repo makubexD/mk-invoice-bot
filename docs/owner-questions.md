@@ -12,7 +12,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | **A** |                 | **Blocking: a build waits for you**               |                              |
 | 1     | People          | Add Telegram to a WhatsApp person, contact cards  | Approve the mock-ups         |
 | 2     | Gastos          | "A document is missing" screens                   | Decided: built               |
-| 3     | Embarques       | "Resultado" button on the card                    | Once sailed                  |
+| 3     | Embarques       | "Resultado" button on the card                    | Decided: A                   |
 | 4     | Recibos         | Answer to a plain "hola"                          | Decided: once a day, built   |
 | 24    | Embarques       | Font, sizes and positions of the packing list     | Approve the mock-ups         |
 | **B** |                 | **A fix or a spec correction waits for you**      |                              |
@@ -107,8 +107,8 @@ Embarques · RK-2026-012
 ```
 
 - **Recommended:** A. With B, WhatsApp hides the next-step button inside a list.
-- **Blocks:** the button (E-D464).
-- **Source:** [mockups-results-button.md](mockups-results-button.md), "Open points"; spec-gaps row E-D464.
+- **Decided 2026-12-14** (owner): A, built.
+- **Source:** [mockups-results-button.md](mockups-results-button.md).
 
 ### 4. Recibos: a person writes "hola"
 

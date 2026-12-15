@@ -432,7 +432,7 @@ forbidden_modules =
     invoicebot.modules.purchases
 
 [importlinter:contract:exports-uses-module-apis]
-name = Exports imports only the sales' and catalog's apis (mvp3 changes)
+name = Exports imports only the sales', catalog's and results' apis (E-D464)
 type = forbidden
 allow_indirect_imports = True
 source_modules =
@@ -444,10 +444,12 @@ forbidden_modules =
     invoicebot.modules.expenses
     invoicebot.modules.receipts
     invoicebot.modules.purchases
+    invoicebot.modules.results
     invoicebot.modules.sales
 ignore_imports =
     invoicebot.modules.exports.** -> invoicebot.modules.sales.api
     invoicebot.modules.exports.** -> invoicebot.modules.catalog.api
+    invoicebot.modules.exports.** -> invoicebot.modules.results.api
 unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:exports-private]
@@ -487,7 +489,7 @@ ignore_imports =
     invoicebot.modules.results.** -> invoicebot.modules.sales.api
 
 [importlinter:contract:results-private]
-name = No other ERP module imports results (R-K2)
+name = Of the ERP modules only Embarques imports results, and only its api (R-K2, E-D464)
 type = forbidden
 allow_indirect_imports = True
 source_modules =
@@ -501,6 +503,9 @@ source_modules =
     invoicebot.modules.sales
 forbidden_modules =
     invoicebot.modules.results
+ignore_imports =
+    invoicebot.modules.exports.** -> invoicebot.modules.results.api
+unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:inbox-uses-module-apis]
 name = Inbox reaches other ERP modules only through the expenses api (R-K2, R-I10)
