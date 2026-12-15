@@ -25,7 +25,12 @@ def _plain(loader: yaml.SafeLoader, node: yaml.Node) -> Any:
     return loader.construct_sequence(node)
 
 
+def _reset(loader: yaml.SafeLoader, node: yaml.Node) -> None:
+    return None
+
+
 _Tagged.add_constructor("!override", _plain)
+_Tagged.add_constructor("!reset", _reset)
 
 
 def _script(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
@@ -49,9 +54,23 @@ def test_the_trial_stack_shares_nothing_with_the_live_one() -> None:
     assert "ports: !override" in text
     assert postgres["ports"] == ["127.0.0.1:5433:5432"]
     assert "ports: !reset" not in text
-    assert app["volumes"] == ["${TRIAL_ROOT:?}/config:/app/runtime-config:ro"]
+    assert app["volumes"][0] == "${TRIAL_ROOT:?}/config:/app/runtime-config:ro"
     assert app["restart"] == postgres["restart"] == "no"
     assert app["image"] == "localhost/invoicebot-trial:dev"
+
+
+def test_the_trial_database_password_is_a_mounted_file_never_a_literal() -> None:
+    """R-9.9: no literal password in the trial override; both containers read a file under TRIAL_ROOT/db."""
+    text = (ROOT / "deploy" / "compose.trial.yml").read_text(encoding="utf-8")
+    compose = yaml.load(text, Loader=_Tagged)  # noqa: S506 - _Tagged is a SafeLoader
+    app, postgres = compose["services"]["app"], compose["services"]["postgres"]
+
+    assert "invoicebot:invoicebot" not in text
+    assert "POSTGRES_PASSWORD: !reset null" in text
+    assert postgres["environment"]["POSTGRES_PASSWORD_FILE"] == "/run/invoicebot/postgres-password"  # noqa: S105 - a path
+    assert "${TRIAL_ROOT:?}/db/postgres-password:/run/invoicebot/postgres-password:ro" in postgres["volumes"]
+    assert app["environment"]["DATABASE_URL"].endswith("?passfile=/run/invoicebot/pgpass")
+    assert "${TRIAL_ROOT:?}/db/pgpass:/run/invoicebot/pgpass:ro" in app["volumes"]
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, script: ModuleType, root: Path, typed: str) -> int:
@@ -95,6 +114,27 @@ def test_enter_keeps_the_stored_secrets(monkeypatch: pytest.MonkeyPatch, tmp_pat
 
     assert _run(monkeypatch, script, root, "") == 0
     assert _stored(script, root, root / "config") == first
+
+
+def test_the_database_password_is_made_once_private_and_not_printed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-9.9: db/ is 700, both files 600, pgpass names the password, and a second run keeps it."""
+    script, root = _script(monkeypatch), tmp_path / "trial"
+    assert _run(monkeypatch, script, root, TOKEN) == 0
+    folder = root / "db"
+    password = (folder / "postgres-password").read_text(encoding="utf-8").strip()
+
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    for name in ("postgres-password", "pgpass"):
+        assert stat.S_IMODE((folder / name).stat().st_mode) == 0o600
+    assert len(password) >= 64
+    assert (folder / "pgpass").read_text(encoding="utf-8") == f"*:*:*:invoicebot:{password}\n"
+    out = capsys.readouterr()
+    assert password not in out.out + out.err
+
+    assert _run(monkeypatch, script, root, "") == 0
+    assert (folder / "postgres-password").read_text(encoding="utf-8").strip() == password
 
 
 @pytest.mark.parametrize("typed", ["", "not-a-token-secretvalue"])
