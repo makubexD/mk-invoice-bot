@@ -21,7 +21,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 9     | Captura         | Promised in the spec, not in the bot             | a built; drop three        |
 | 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub     | See entry                  |
 | 11    | Ventas          | Prices in a new version of a lapsed quotation    | Old prices, you check      |
-| 12    | Ventas, Compras | Names and sentences in mails and notices         | Follow the spec            |
+| 12    | Ventas, Compras | Names and sentences in mails and notices         | Decided: yes               |
 | 13    | Embarques       | Who gets the reminders; DNI in the history       | Decided: all, remove       |
 | 14    | Gastos          | Say why a RUC was refused                        | Decided: yes               |
 | 15    | Catálogo        | Five small card and category fixes               | Do them                    |
@@ -196,7 +196,7 @@ Bot:  Copié la v1 como borrador, válida 15 días desde que se envíe. Revisa l
 
 ### 12. Ventas and Compras: the spec and the bot say different things
 
-**Done: built as the spec version (#350).**
+- **Decided (owner, 2026-12-14):** yes, the spec version for a, b and c. Built (#350).
 
 | Question                                    | Spec version (recommended)                                    | Why                          |
 | ------------------------------------------- | ------------------------------------------------------------- | ---------------------------- |
