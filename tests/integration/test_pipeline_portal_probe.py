@@ -428,6 +428,23 @@ async def test_approval_in_flight_when_the_probe_ends_still_posts_the_report(
         assert await _github_ops(conn) == ["create_issue", "probe_report"]
 
 
+async def _until_a_backend_waits_on_a_lock(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """Return once another backend of this database is blocked on a lock."""
+    async with asyncio.timeout(10), pool.connection() as conn:
+        await conn.set_autocommit(True)
+        try:
+            while True:
+                cur = await conn.execute(
+                    "SELECT 1 FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+                if await cur.fetchone() is not None:
+                    return
+                await asyncio.sleep(0.05)
+        finally:
+            await conn.set_autocommit(False)
+
+
 async def test_probe_end_locks_the_link_before_the_invoice(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
@@ -438,8 +455,7 @@ async def test_probe_end_locks_the_link_before_the_invoice(
         async with conn.transaction():
             await taught_links.propose(conn, ISSUER_RUC, f"{LINK_URL}/nuevo", SENDER)
             ending = asyncio.create_task(handler(_job(invoice_id)))
-            done, _ = await asyncio.wait({ending}, timeout=1)
-            assert not done
+            await _until_a_backend_waits_on_a_lock(db_pool)
             await conn.execute("SELECT id FROM invoices WHERE id = %s FOR KEY SHARE NOWAIT", (invoice_id,))
         await ending
 

@@ -218,6 +218,8 @@ async def handle_press(
     Every decision answers the pressing admin with BR-S06_approved or BR-S06_rejected,
     and tells the proposer when someone else pressed and the proposer has a preferred
     channel. The caller owns the transaction.
+
+    An approval also queues the report a finished probe held back (§3).
     """
     match = None if msg.button_id is None else re.fullmatch(_PRESS_PATTERN, msg.button_id)
     if match is None or msg.profile_id != setup.owner_profile:
@@ -253,6 +255,8 @@ async def _apply_decision(
     releases the issue (BR-S06_approved). A probe already at the link's version (started by
     :func:`teach`, D219) is not started again and answers BR-S06_approved; the probe's own
     end releases the issue. The caller owns the transaction.
+
+    An approval also queues the report a finished probe held back (§3).
     """
     ruc_emisor = link.ruc_emisor
     if not approved:
@@ -392,13 +396,15 @@ async def _post_probe_report(conn: AsyncConnection[Any], setup: TeachSetup, link
     A probe still running queues its own. Without a gap yet, the report waits for the issue
     the gap opens later.
     """
+    # shortcut: a gap first raised in a transaction still open here gets no report, as it gets
+    # no hint; the gap normally exists long before the probe ends.
     probe = await portal_probes.get(conn, link.ruc_emisor)
     if probe is None or probe.link_version != link.version or probe.report is None:
         return
     issue_key = portal_gap_fingerprint(link.ruc_emisor)
     if setup.github_repo is None or await get_gap(conn, issue_key) is None:
         return
-    await add_probe_report(conn, setup.github_repo, issue_key, link.url, probe.report)
+    await add_probe_report(conn, setup.github_repo, link.ruc_emisor, link.version, probe.report)
 
 
 def _owner_text(

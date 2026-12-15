@@ -256,9 +256,7 @@ async def _conclude(
         return False
     issue_key = portal_gap_fingerprint(ruc)
     await outbox.release_issue(conn, issue_key)
-    # The URL reaches GitHub only once the owner approved it; [Aprobar] posts a waiting report (§3).
-    approved = await taught_links.approved_url(conn, ruc, current.link_version) is not None
-    posted = approved and await _queue_report(conn, deps.cfg, issue_key, target.url, stored_report)
+    posted = await _queue_report(conn, deps.cfg, current, stored_report)
     if (
         report.outcome is ProbeOutcome.CAPTCHA
         and waiting_state is not None
@@ -356,18 +354,17 @@ async def _retry_later(conn: AsyncConnection[Any], job: Job, current: portal_pro
 async def _queue_report(
     conn: AsyncConnection[Any],
     cfg: Config,
-    gap_fingerprint: str,
-    url: str,
+    current: portal_probes.PortalProbe,
     report: dict[str, Any],
 ) -> bool:
-    """Queue the report as an issue comment when GitHub is on and the gap exists, and say so (D193, R-11.12).
+    """Queue the report when GitHub is on, the gap exists and the link is approved, and say so (D193).
 
-    Otherwise the report waits in ``portal_probes`` for the issue the gap opens later.
+    Otherwise the report waits in ``portal_probes`` for [Aprobar] or for the issue the gap opens later.
     """
-    if not cfg.gaps.github.enabled or await get_gap(conn, gap_fingerprint) is None:
+    ruc = current.ruc_emisor
+    if not cfg.gaps.github.enabled or await get_gap(conn, portal_gap_fingerprint(ruc)) is None:
         return False
-    await add_probe_report(conn, cfg.gaps.github.repo, gap_fingerprint, url, report)
-    return True
+    return await add_probe_report(conn, cfg.gaps.github.repo, ruc, current.link_version, report)
 
 
 def _covers(flow: Flow, files: tuple[FetchedFile, ...]) -> bool:
