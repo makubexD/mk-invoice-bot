@@ -38,7 +38,15 @@ _CHANNEL_NAMES: dict[ChannelName, str] = {"telegram": "Telegram", "whatsapp": "W
 _LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext('k_join_requests'))"
 _PURGE_SQL = "DELETE FROM k_join_requests WHERE rejected_at IS NULL AND expires_at <= now()"
 _PURGE_APPROVED_SQL = "DELETE FROM k_join_approved WHERE created_at <= now() - interval '24 hours'"
-_KNOWN_SQL = "SELECT 1 FROM k_join_requests WHERE sender_keys && %s::text[]"
+_PURGE_PRESSES_SQL = "DELETE FROM k_answered_presses WHERE created_at <= now() - interval '24 hours'"
+_CLAIM_PRESS_SQL = (
+    "INSERT INTO k_answered_presses (external_id) VALUES (%s) ON CONFLICT DO NOTHING RETURNING 1"
+)
+#: A waiting request past its expiry is gone for this purpose even before the purge erases it.
+_KNOWN_SQL = """
+    SELECT 1 FROM k_join_requests
+    WHERE sender_keys && %s::text[] AND (rejected_at IS NOT NULL OR expires_at > now())
+"""
 _COUNTS_SQL = """
     SELECT count(*) FILTER (WHERE rejected_at IS NULL),
         count(*) FILTER (WHERE created_at > now() - interval '24 hours')
@@ -120,10 +128,11 @@ async def request(
         return None
     keys = [sender_hash(services.code_key, _sender(ask.channel, value)) for value in addresses]
     limits = services.join_limits
+    if await _already_asked(conn, keys):  # the cheap check, before the global lock and the purge
+        return None
     await conn.execute(_LOCK_SQL)
     await purge_expired(conn)
-    cur = await conn.execute(_KNOWN_SQL, (keys,))
-    if await cur.fetchone() is not None:
+    if await _already_asked(conn, keys):  # asked again while this one waited for the lock
         return None
     cur = await conn.execute(_COUNTS_SQL)
     waiting, today = await cur.fetchone() or (0, 0)
@@ -137,13 +146,29 @@ async def request(
     return services.registry.texts[_ANSWER]
 
 
+async def claim_press(conn: AsyncConnection[Any], external_id: str) -> bool:
+    """Whether this is the first delivery of an unknown sender's press: only then is it answered (R-K35).
+
+    A Meta redelivery carries the same message id and finds it claimed. Does not commit.
+    """
+    cur = await conn.execute(_CLAIM_PRESS_SQL, (external_id,))
+    return await cur.fetchone() is not None
+
+
+async def _already_asked(conn: AsyncConnection[Any], keys: list[str]) -> bool:
+    cur = await conn.execute(_KNOWN_SQL, (keys,))
+    return await cur.fetchone() is not None
+
+
 async def purge_expired(conn: AsyncConnection[Any]) -> None:
     """Erase every waiting request past its expiry, name and address with it (E-D225).
 
-    Also drops the approval times that no longer count (R-K32). Does not commit.
+    Also drops the approval times that no longer count (R-K32) and the answered presses of
+    over a day ago. Does not commit.
     """
     await conn.execute(_PURGE_SQL)
     await conn.execute(_PURGE_APPROVED_SQL)
+    await conn.execute(_PURGE_PRESSES_SQL)
     await _drop_notices(conn)
 
 

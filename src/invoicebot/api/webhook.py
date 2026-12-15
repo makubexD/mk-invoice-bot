@@ -27,6 +27,7 @@ from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.whatsapp.parse import (
     CodeStart,
     ParsedWebhook,
+    StalePress,
     for_number,
     names_a_user_id,
     parse_webhook,
@@ -42,7 +43,7 @@ logger = logging.getLogger(__name__)
 CodeHandler = Callable[[CodeStart], Awaitable[bool]]
 JoinHandler = Callable[[JoinAsk], Awaitable[None]]
 #: Answers the press of an unknown sender at the given address (R-K35).
-PressHandler = Callable[[str], Awaitable[None]]
+PressHandler = Callable[[StalePress], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -110,8 +111,8 @@ async def _receive(deps: WebhookDeps, request: Request) -> Response:
         return response
     response = await _unknown_arrivals(deps, parsed, response)
     if response.status_code == 200 and deps.on_stale_press is not None:
-        for address in dict.fromkeys(parsed.stale_presses):
-            await deps.on_stale_press(address)
+        for press in dict.fromkeys(parsed.stale_presses):
+            await deps.on_stale_press(press)
     return response
 
 

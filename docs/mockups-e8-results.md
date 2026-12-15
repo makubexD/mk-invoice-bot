@@ -194,7 +194,7 @@ A supplier payment creates a gasto on its own (E5c). That gasto is **not** added
 Also missing: Ventas, Compras, Embarques and Gastos are all switched off, so there is no real data yet. Containers
 from before the system will have no result.
 
-## 7b. A credit note with no readable number (owner question 51)
+## 7b. A credit note with no readable number (owner question 52)
 
 Invented example: the export invoice is USD 15,400.00. The forwarder's mail brought one credit note of USD 1,000.00 whose
 number the bot could not read, and the same PDF was filed twice by mistake.
