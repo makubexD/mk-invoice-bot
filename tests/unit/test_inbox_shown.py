@@ -43,7 +43,7 @@ def test_a_long_file_name_keeps_its_type() -> None:
 def test_a_shown_address_is_cut_and_not_formatted() -> None:
     """R-I5: no formatting or command, and never longer than the cut."""
     assert address("*a*_b@x.example") == " a _b@x․example"
-    assert address("/gastos@bot.example") == "∕gastos@bot.example"
+    assert address("/gastos@bot.example") == "∕gastos@bot․example"
     assert len(address("a" * 200 + "@x.example")) == 64
 
 

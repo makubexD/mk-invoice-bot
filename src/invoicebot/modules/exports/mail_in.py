@@ -47,6 +47,7 @@ _ROWS_MAX = 9
 #: The unanswered questions about one unverified sender: anyone can write a forwarder's address.
 _UNVERIFIED_MAX = 3
 _SUBJECT_MAX = 60
+_FACT_MAX = 120
 #: The offers one unverified forwarder mail may raise (question 40); the day's limit is a setting.
 _UNVERIFIED_OFFERS_PER_MAIL = 2
 #: A loading day and hour as a button carries them.
@@ -147,7 +148,9 @@ def unit_mark(noted: records.Unit | None) -> str:
 
 
 def _fact(name: str, value: unit.Value) -> str:
-    """One fact for chat; ``unit.line`` removes links from every text fact."""
+    """One fact for chat; a text fact is also cleaned of marks and dots (``unit.read`` refused links)."""
+    if isinstance(value, str):
+        value = unlinked(value, _FACT_MAX)
     return unit.line(name, value)
 
 

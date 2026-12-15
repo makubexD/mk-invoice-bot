@@ -14,7 +14,11 @@ _ACTIVE = str.maketrans({**dict.fromkeys("*~`_@", " "), "/": "∕", **dict.fromk
 _ADDRESS = str.maketrans({**dict.fromkeys("*~`#$&'{|}^", " "), "/": "∕", **dict.fromkeys(".。．｡", "․")})
 _ADDRESS_MAX = 64
 #: A domain (``evil.com``, ``a.pe/x``) with no scheme, which a client may link all the same.
-_DOMAIN = re.compile(r"\w(?:[\w-]*\w)?(?:\.\w[\w-]*)*\.[A-Za-z]{2,}", re.IGNORECASE)
+_DOMAIN = re.compile(
+    r"\w[\w-]*(?:[.。．｡][\w-]+)*[.。．｡](?:com|net|org|edu|gov|info|biz|app|dev|xyz|top|site|online|shop|link|me|tv|"
+    r"io|co|pe|us|es|mx|ar|br|cl|cn|ru|uk|de|fr|ly|cc|ws|to)(?![\w-])",
+    re.IGNORECASE,
+)
 
 
 def line(text: str, limit: int, *, strip_links: bool = True) -> str:
@@ -38,7 +42,8 @@ def file_name(text: str, limit: int) -> str:
 
 def has_link(text: str) -> bool:
     """Whether ``text`` holds a web address, a domain or a mail address a chat may turn into a link."""
-    return bool(_LINK.search(text) or _DOMAIN.search(text) or "@" in text)
+    head = text[:_READ_MAX]
+    return bool(_LINK.search(head) or _DOMAIN.search(head) or "@" in head)
 
 
 def address(text: str) -> str:

@@ -154,7 +154,7 @@ async def test_a_free_text_fact_from_a_mail_shows_no_link(rig: Rig) -> None:
     )
 
     [offer] = await sent(rig.pool, "EM-019")
-    assert "Transportista: —" in offer.text
+    assert "Transportista" not in offer.text
     assert "https" not in offer.text
     assert "x.example" not in offer.text
     assert "y.example" not in offer.text
