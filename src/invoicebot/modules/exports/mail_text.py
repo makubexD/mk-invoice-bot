@@ -151,7 +151,7 @@ def loading(text: str) -> Loading | None:
 
 def unit_facts(text: str) -> dict[str, unit.Value]:
     """The unit facts that pass their checks, or none when the text assigns no truck."""
-    labelled = "\n".join(line for line in text.splitlines() if ":" in line)
+    labelled = "\n".join(line for line in text.splitlines() if ":" in line or "\uff1a" in line)
     read = unit.parse(labelled)
     found: dict[str, unit.Value] = {name: value for name, value in read.items() if value is not None}
     if len(found.keys() & _TRUCK) < _TRUCK_MIN:

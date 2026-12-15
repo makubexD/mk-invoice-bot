@@ -191,9 +191,13 @@ def parse(text: str) -> dict[str, Value]:
     return found
 
 
+#: Words that join two typed seals, not seals themselves.
+_SEAL_JOINERS = frozenset({"y", "and"})
+
+
 def read_seals(text: str) -> dict[str, Value]:
-    """Typed seals: customs, line and perhaps a third, apart by spaces, "/", "," or "y"; else empty."""
-    parts = [part for part in re.split(r"[,/;\s]+", text) if part and part.lower() != "y"]
+    """Typed seals: customs, line and perhaps a third, apart by spaces, "/", "," or "y"/"and"; else empty."""
+    parts = [part for part in re.split(r"[,/;\s]+", text) if part and part.lower() not in _SEAL_JOINERS]
     names = ("seal_customs", "seal_line", "seal_extra")
     if not 2 <= len(parts) <= len(names):
         return {}
