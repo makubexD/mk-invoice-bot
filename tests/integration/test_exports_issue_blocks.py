@@ -42,7 +42,7 @@ _ACTIONS: dict[str, tuple[issues.Kind, str]] = {
     "upload an invoice": ("invoice", "emb_kind_{}_invoice"),
     "upload a credit note": ("credit_note", "emb_kind_{}_credit_note"),
     "Usar a version": ("invoice", "emb_adopt_{}_2"),
-    "Descartar a version": ("credit_note", "emb_discard_{}"),
+    "Descartar a version": ("credit_note", "emb_discard_{}_2"),
     "Corregir factura": ("invoice", "emb_correct_{}"),
     "Está bien": ("credit_note", "emb_invoiceok_{}_1"),
     "Confirmar importes": ("invoice", "emb_totals_{}"),

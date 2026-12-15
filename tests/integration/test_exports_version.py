@@ -161,7 +161,7 @@ async def test_discard_keeps_the_agreed_version_and_the_number_is_not_reused(
     await _draft(db_pool, quote_id)
 
     more = _one(await chat.press(f"emb_more_{operation_id}"), "EM-109")
-    card = _one(await chat.press(f"emb_discard_{operation_id}"), "EM-011")
+    card = _one(await chat.press(f"emb_discard_{operation_id}_2"), "EM-011")
     asked = _one(await chat.press(f"emb_change_{operation_id}"), "EM-030")
 
     assert "Descartar versión" in _titles(more)
@@ -233,7 +233,7 @@ async def test_use_names_nine_changed_lines_then_how_many_more(db_pool: Pool, tm
     assert "y 3 más" in shown.text
 
 
-@pytest.mark.parametrize("press", ["adopt_{}_2", "discard_{}"])
+@pytest.mark.parametrize("press", ["adopt_{}_2", "discard_{}_2"])
 async def test_a_version_on_its_way_is_neither_adopted_nor_discarded(
     db_pool: Pool, tmp_path: Path, press: str
 ) -> None:
@@ -314,3 +314,29 @@ async def test_an_older_version_with_a_pdf_is_not_offered_beside_a_newer_draft(
 
     assert (await _sale(db_pool, quote_id)).current_version == 3
     assert not [title for title in _titles(card) if title.startswith("Usar")]
+
+
+async def test_an_old_discard_press_leaves_a_newer_draft(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E20: "Descartar" names the draft it was shown for; after v2 is gone, its press does not drop v3."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _draft(db_pool, quote_id)
+    await chat.press(f"emb_discard_{operation_id}_2")
+    await _draft(db_pool, quote_id)
+
+    replies = await chat.press(f"emb_discard_{operation_id}_2")
+
+    _one(replies, "EM-011")
+    sale = await _sale(db_pool, quote_id)
+    assert (sale.agreed_version, sale.current_version) == (1, 3)
+
+
+async def test_a_discard_press_without_a_version_discards_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E20: a button from before the version was carried is stale, not "the newest"."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _draft(db_pool, quote_id)
+
+    _one(await chat.press(f"emb_discard_{operation_id}"), "EM-011")
+
+    assert (await _sale(db_pool, quote_id)).current_version == 2

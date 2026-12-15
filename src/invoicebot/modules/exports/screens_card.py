@@ -198,7 +198,7 @@ async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
         if sale.agreed_version is not None and sale.current_version > sale.agreed_version:
             # The draft is already there: it is changed in Ventas.
             rows.append(sales_api.card_button(sale.id, ctx.texts["EM-110"]))
-            rows.append(button("discard", ctx.texts["EM-179"], operation.id))
+            rows.append(button("discard", ctx.texts["EM-179"], f"{operation.id}_{sale.current_version}"))
         else:
             rows.append(button("change", ctx.texts["EM-110"], operation.id))
     rows.append(button("reload", ctx.texts["EM-111"], operation.id))
