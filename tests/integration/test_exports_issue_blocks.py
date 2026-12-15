@@ -178,3 +178,15 @@ async def test_a_sale_cancelled_meanwhile_files_an_accepted_document_and_tells_e
 
 async def _ask(chat: CatalogChat, pool: Pool) -> None:
     await run_gate(chat, pool, "issue")
+
+
+async def test_a_second_file_right_after_a_booking_is_filed_too(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E10: an album's second file reaches the same step and is filed, not left to capture."""
+    chat, operation_id, _ = await _ready(db_pool, tmp_path)
+    _one(await chat.press(f"emb_kind_{operation_id}_booking"), "EM-017")
+    await chat.send_file("booking.pdf", "application/pdf", _PDF)
+
+    replies = await chat.send_file("booking2.pdf", "application/pdf", _PDF)
+
+    assert "BR-S09" not in [reply.rule_id for reply in replies]
+    assert await _files(db_pool, operation_id) == 2

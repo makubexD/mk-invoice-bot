@@ -33,7 +33,7 @@ from invoicebot.settings import Settings
 _EXAMPLE_CONFIG = Path(__file__).parents[2] / "config" / "example.yaml"
 _PORT = cast(Any, object())  # the modules only keep the SUNAT port
 _BANK = {
-    "statements_folder_id": "eecc",
+    "statements_folder_id": "eecc-statements-folder",
     "accounts": [
         {
             "code": "BA-PEN",

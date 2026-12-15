@@ -68,7 +68,7 @@ class FakeFolders:
 
     def _new_id(self) -> str:
         self._next += 1
-        return f"id{self._next}"
+        return f"id{self._next:010d}"
 
     def _find(self, parent_id: str, name: str) -> DriveItem | None:
         return next((item for item in self._items.get(parent_id, []) if item.name == name), None)

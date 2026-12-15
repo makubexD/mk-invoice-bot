@@ -95,7 +95,7 @@ modules: {}
   #           date: "Fecha"
   # bank:
   #   # R-G30: the Drive folder `EECC` that holds the statements.
-  #   statements_folder_id: "<id of the EECC folder>"
+  #   statements_folder_id: "example-eecc-folder-id"
   #   # R-G32: the day of the month from which missing statements are asked for (1 to 28).
   #   reminder_day: 1
   #   # Time of day of that reminder. /admin changes both (R-A25).
