@@ -157,7 +157,7 @@ class PadronTables:
 
 
 class MkSunatPort:
-    """A ``SunatPort`` that downloads through Perunio with ``mk_sunat``."""
+    """A ``SunatPort`` that downloads through Perunio and reads SUNAT's public rate file with ``mk_sunat``."""
 
     def __init__(
         self,
@@ -247,7 +247,25 @@ class MkSunatPort:
             fetched_at=found.fetched_at,
         )
 
-    async def exchange_rate(self, day: date) -> Decimal:  # noqa: ARG002  # port signature
-        """Refuse: the library cannot read a rate yet (R-Q15)."""
-        # shortcut: mk-sunat-api has no exchange rate; release it and bump the pin before E5b goes live.
-        raise SunatUnavailable(None)
+    async def exchange_rate(self, day: date) -> Decimal:
+        """Return SUNAT's USD selling rate for ``day``, which can only be today's (R-Q15, E-D725).
+
+        The library reads SUNAT's public file and refuses a ``day`` the file does not list, so a past
+        day costs one read and gives no rate.
+
+        Raises:
+            SunatUnavailable: the file can't be read (within ``lookup_timeout_seconds``, which bounds
+                this fetch too) or doesn't list ``day``.
+        """
+        try:
+            found = await mk_sunat.exchange_rate(self._lookup_cfg, day, client=self._client)
+        except mk_sunat.NotFound as err:  # expected: a past day, or today before SUNAT lists it
+            logger.info("sunat: no exchange rate listed: %s", type(err).__name__)
+            raise SunatUnavailable(None) from None
+        except mk_sunat.SunatError as err:
+            logger.warning("sunat: no exchange rate: %s", type(err).__name__)
+            raise SunatUnavailable(None) from None
+        except Exception as err:  # a failure outside the library's own errors still means "no rate"
+            logger.error("sunat: unexpected rate failure: %s at %s", type(err).__name__, error_where(err))
+            raise SunatUnavailable(None) from None
+        return found.venta

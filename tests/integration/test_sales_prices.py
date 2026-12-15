@@ -271,3 +271,24 @@ async def test_dollars_without_a_rate_ask_for_it(
     )
 
     assert replies[-1].rule_id == "VE-020"
+
+
+@pytest.mark.parametrize("answers", [True, False], ids=["rate", "no-rate"])
+async def test_each_day_is_asked_of_sunat_once(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: bool
+) -> None:
+    """R-Q15: a day is asked once for the whole pricing, whether it gave a rate or not."""
+    asked: list[date] = []
+
+    async def rate(_self: FakeSunat, day: date) -> Decimal:
+        asked.append(day)
+        if not answers:
+            raise SunatUnavailable("down")
+        return Decimal("3.5")
+
+    monkeypatch.setattr(FakeSunat, "exchange_rate", rate)
+
+    await _quoted(db_pool, tmp_path, CHANNELS[0], "USD", "10 gaseosa ejemplo 500 ml", FakeSheet())
+
+    assert asked
+    assert len(asked) == len(set(asked))
