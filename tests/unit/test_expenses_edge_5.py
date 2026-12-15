@@ -102,8 +102,8 @@ def test_a_choice_of_another_question_is_stale(arg: str, token: object, expected
 @pytest.mark.parametrize(
     ("header", "shown"),
     [
-        ('"a@b.com" <x@y.com>', "x@y.com"),
-        ("x@y.com\n", "x@y.com"),
+        ('"a@b.com" <x@y.com>', "x@y․com"),
+        ("x@y.com\n", "x@y․com"),
         ("évil@y.com", ""),
         ("", ""),
         ("<>", ""),

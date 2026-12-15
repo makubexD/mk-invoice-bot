@@ -27,7 +27,7 @@ def test_block_shows_the_address_and_never_the_display_name() -> None:
     """E-D191: the name a sender gives themselves is not what is shown."""
     line = _line('"Grifo Sur" <someone@example.com>', "Su factura")
 
-    assert line == "F001-5: someone@example.com «Su factura»"
+    assert line == "F001-5: someone@example․com «Su factura»"
 
 
 @pytest.mark.parametrize(
@@ -46,7 +46,7 @@ def test_block_shows_the_address_and_never_the_display_name() -> None:
 )
 def test_block_shows_the_subject_on_one_plain_line(subject: str, shown: str) -> None:
     """E-D191: a subject cannot add lines, formatting or a link, and is cut."""
-    assert _line("a@example.com", subject) == f"F001-5: a@example.com «{shown}»"
+    assert _line("a@example.com", subject) == f"F001-5: a@example․com «{shown}»"
 
 
 def test_block_keeps_the_end_of_a_long_address() -> None:
@@ -56,7 +56,8 @@ def test_block_keeps_the_end_of_a_long_address() -> None:
     shown = _line(sender, "s").split()[1]
 
     assert len(shown) == 40
-    assert shown.endswith(".attacker.example")
+    assert shown.endswith("․attacker․example")
+    assert "." not in shown
 
 
 @pytest.mark.parametrize(
@@ -83,7 +84,7 @@ def test_block_with_no_plain_address_says_the_sender_is_unknown(sender: str) -> 
 )
 def test_block_shows_the_address_the_mail_came_from(header: str) -> None:
     """E-D191: an address written as the name is not the sender."""
-    assert _line(header, "s") == "F001-5: x@attacker.example «s»"
+    assert _line(header, "s") == "F001-5: x@attacker․example «s»"
 
 
 def test_block_fits_whatsapp_under_the_longest_admin_text() -> None:

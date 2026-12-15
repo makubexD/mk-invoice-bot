@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from invoicebot.kernel import shown
 from invoicebot.modules.expenses.candidates import Candidate
 from invoicebot.modules.expenses.texts_es import PIECES
 
@@ -52,9 +53,10 @@ def _address(header: str) -> str:
     address = (angle[1] if angle else header).strip()
     if len(header) > _HEADER_MAX or unquoted.count("<") > 1 or not _PLAIN_ADDRESS.fullmatch(address):
         return ""
-    if len(address) <= _ADDRESS_MAX:
-        return address
-    return f"{address[:_ADDRESS_HEAD]}…{address[_ADDRESS_HEAD + 1 - _ADDRESS_MAX :]}"
+    if len(address) > _ADDRESS_MAX:
+        address = f"{address[:_ADDRESS_HEAD]}…{address[_ADDRESS_HEAD + 1 - _ADDRESS_MAX :]}"
+    # The dots become look-alikes so a chat links nothing of a stranger's domain.
+    return shown.address(address)
 
 
 def _subject(text: str) -> str:
