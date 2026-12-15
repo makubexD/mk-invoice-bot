@@ -5,7 +5,6 @@ import time
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
-from zoneinfo import ZoneInfo
 
 import httpx
 import mk_sunat
@@ -343,8 +342,7 @@ async def test_lookup_has_its_own_deadline(monkeypatch: pytest.MonkeyPatch) -> N
     assert time.monotonic() - started < 0.5
 
 
-def _peru_today() -> date:
-    return datetime.now(ZoneInfo("America/Lima")).date()
+LISTED_DAY = date(2026, 12, 15)
 
 
 def _rate_file(body: str) -> httpx.MockTransport:
@@ -353,9 +351,8 @@ def _rate_file(body: str) -> httpx.MockTransport:
 
 async def test_todays_exchange_rate_is_the_selling_one() -> None:
     """R-Q15: the rate is the "venta" SUNAT lists for today."""
-    today = _peru_today()
-    async with httpx.AsyncClient(transport=_rate_file(f"{today:%d/%m/%Y}|3.466|3.471|")) as client:
-        assert await _port(client).exchange_rate(today) == Decimal("3.471")
+    async with httpx.AsyncClient(transport=_rate_file(f"{LISTED_DAY:%d/%m/%Y}|3.466|3.471|")) as client:
+        assert await _port(client).exchange_rate(LISTED_DAY) == Decimal("3.471")
 
 
 @pytest.mark.parametrize("body", ["01/01/2000|3.466|3.471|", "<html>Request Rejected</html>"])
@@ -363,14 +360,22 @@ async def test_a_file_without_todays_rate_is_unavailable(body: str) -> None:
     """R-Q15: another date or another page gives no rate."""
     async with httpx.AsyncClient(transport=_rate_file(body)) as client:
         with pytest.raises(SunatUnavailable):
-            await _port(client).exchange_rate(_peru_today())
+            await _port(client).exchange_rate(LISTED_DAY)
 
 
-async def test_a_past_day_is_unavailable_without_a_request() -> None:
-    """R-Q15: SUNAT's file holds today only, so no other day is asked for."""
-    async with httpx.AsyncClient(transport=httpx.MockTransport(_fail_if_called)) as client:
+async def test_a_day_the_file_does_not_list_is_unavailable() -> None:
+    """R-Q15: SUNAT's file holds one day, so another day gives no rate, never that day's rate."""
+    async with httpx.AsyncClient(transport=_rate_file(f"{LISTED_DAY:%d/%m/%Y}|3.466|3.471|")) as client:
         with pytest.raises(SunatUnavailable):
-            await _port(client).exchange_rate(_peru_today() - timedelta(days=1))
+            await _port(client).exchange_rate(LISTED_DAY - timedelta(days=1))
+
+
+async def test_a_day_not_listed_yet_is_logged_quietly(caplog: pytest.LogCaptureFixture) -> None:
+    """R-Q15: an expected miss is not a warning."""
+    async with httpx.AsyncClient(transport=_rate_file("01/01/2000|3.466|3.471|")) as client:
+        with caplog.at_level("INFO"), pytest.raises(SunatUnavailable):
+            await _port(client).exchange_rate(LISTED_DAY)
+    assert [r.levelname for r in caplog.records if "exchange rate" in r.getMessage()] == ["INFO"]
 
 
 async def test_an_unexpected_failure_reading_the_rate_is_unavailable_not_a_crash() -> None:
@@ -381,4 +386,4 @@ async def test_an_unexpected_failure_reading_the_rate_is_unavailable_not_a_crash
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(broken)) as client:
         with pytest.raises(SunatUnavailable):
-            await _port(client).exchange_rate(_peru_today())
+            await _port(client).exchange_rate(LISTED_DAY)

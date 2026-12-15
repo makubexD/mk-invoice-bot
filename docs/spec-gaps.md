@@ -101,7 +101,7 @@ sections, and the 532 texts of section 5 (compared character for character with 
 
 | Id           | Gap                                                                                                                                                      |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-Q15, R-Q26 | SUNAT's free file holds today's rate only, so a USD supplier price dated before today gives no cost. CP-038 still marks no "la menor" across currencies. |
+| R-Q15, R-Q26 | SUNAT's free file holds today's rate only, so a USD supplier price dated before today gives no cost. When the file rolls over to the next day, and what it lists on a weekend or a holiday, is not measured: today's quotation can show no rate then (VE-020, E-D725). CP-038 still marks no "la menor" across currencies. |
 
 Fixed in the same change: the request card offers "Confirmar pedido" (R-Q74), so a request whose rival never answered
 can be ordered; the quotation card offers "Enviar" and "Ver hilo" (R-Q48); "Otra cosa", a lapsed reply's "Nueva
