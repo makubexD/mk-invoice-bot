@@ -458,7 +458,7 @@ async def test_a_known_sender_under_the_limit_still_gets_the_taken_answer(
     services = _services()
     for wrong in range(4):
         start = _start(CONFIG_USER, code="WRONGCDE", external_id=f"tg-known-{wrong}")
-        await _redeem(db_pool, start, services)
+        assert await _redeem(db_pool, start, services) is None
 
     answer = await _redeem(db_pool, _start(CONFIG_USER), services)
 
