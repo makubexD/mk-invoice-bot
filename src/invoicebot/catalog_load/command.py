@@ -1,8 +1,8 @@
 """The ``invoicebot catalog-load`` command: read the sources, load the catalog, tell the owner (R-C23, R-C24).
 
 The files come from a ``FilesFactory``; the real one reads the configured Drive folders and mailbox with
-the load account's read-only token. A sign-in or network failure after the first file keeps what was
-saved and reports it as cut short (CA-578). A run prints its counts and every skipped file to the
+the load account's read-only token. A lost sign-in after the first file keeps what was saved and
+reports it as cut short (CA-578). A run prints its counts and every skipped file to the
 terminal only (R-9.16: no data in a log). A real run then queues the load report to the owner (CA-030).
 """
 
@@ -52,8 +52,8 @@ CUT_REPORT_RULE_ID = "CA-578"
 DRY_RUN_LINE = "simulación: no se guardó nada"
 #: What the terminal shows when the sources cannot be read; the failure's class name only.
 _UNREADABLE = "catalog-load: the sources could not be read ({kind})"
-_CUT_SHORT = "catalog-load: the load stopped early ({kind}); what was read is saved"
-#: A sign-in, Google or network failure that ends the reading of the sources.
+_CUT_SHORT = "catalog-load: the load stopped early ({kind}); only what was read is counted"
+#: A sign-in, Google or network failure that stops the sources being read at all.
 _SOURCE_ERRORS = (AuthRequired, GoogleError, httpx.HTTPError, ValueError)
 
 #: Builds the load's files from settings, config, the catalog's settings, and the Drive root id.
@@ -158,17 +158,20 @@ def _refusal_lines(error: LoadError, category_places: Mapping[str, tuple[str, ..
     return [f"{place}: hidden" for place in places] + ["muéstrala otra vez en Categorías antes de cargar"]
 
 
-async def _until_cut(files: AsyncGenerator[LoadFile, None], cut: list[Exception]) -> AsyncIterator[LoadFile]:
-    """Yield the files; a source failure after the first one ends them and is noted in ``cut``.
+async def _until_cut(
+    files: AsyncGenerator[LoadFile, None], cut: list[AuthRequired]
+) -> AsyncIterator[LoadFile]:
+    """Yield the files; a sign-in lost after the first one ends them and is noted in ``cut``.
 
-    A failure before the first file is raised: nothing was read, so there is nothing to report.
+    Google and network failures after the first file are counted per file by the sources. A failure
+    before the first file is raised: nothing was read, so there is nothing to report.
     """
     started = False
     try:
         async for file in files:
             started = True
             yield file
-    except _SOURCE_ERRORS as err:
+    except AuthRequired as err:
         if not started:
             raise
         cut.append(err)
@@ -206,7 +209,7 @@ async def run_load(
             cfg.owner.ruc,
             frozenset(run.category_places),
         )
-        cut: list[Exception] = []
+        cut: list[AuthRequired] = []
         try:
             async with (
                 contextlib.aclosing(files(settings, cfg, catalog, run.root_id)) as stream,

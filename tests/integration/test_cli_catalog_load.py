@@ -197,7 +197,7 @@ async def test_a_401_after_the_first_file_reports_what_was_saved(
 
     assert code == 1
     assert "archivos leídos: 1" in shown
-    assert shown[-1] == "catalog-load: the load stopped early (AuthRequired); what was read is saved"
+    assert shown[-1] == "catalog-load: the load stopped early (AuthRequired); only what was read is counted"
     assert await _count(db_pool, "SELECT count(*) FROM catalog_products") == 1
     async with db_pool.connection() as conn:
         cur = await conn.execute(
@@ -207,6 +207,24 @@ async def test_a_401_after_the_first_file_reports_what_was_saved(
         await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'CA-578'")
     assert [row[0]["rule_id"] for row in rows] == ["CA-578"]
     assert "se cortó antes de terminar" in rows[0][0]["text"]
+
+
+@pytest.mark.usefixtures("clean")
+async def test_a_dry_run_cut_short_says_so_and_queues_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-C23, E-D069: a dry run that loses the sign-in shows its counts and saves and queues nothing."""
+    settings = _settings(db_pool, tmp_path, LOAD)
+
+    code, shown = await _run(settings, _drive(second_download=401), "--dry-run")
+
+    assert code == 1
+    assert shown[-2:] == [
+        DRY_RUN_LINE,
+        "catalog-load: the load stopped early (AuthRequired); only what was read is counted",
+    ]
+    assert await _count(db_pool, "SELECT count(*) FROM catalog_products") == 0
+    assert await _count(db_pool, "SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = 'CA-578'") == 0
 
 
 @pytest.mark.usefixtures("clean")

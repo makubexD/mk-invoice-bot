@@ -303,8 +303,8 @@ CATALOG = Catalog(
             "· PDF o imágenes (no los leo): {scans}"
         ),
         "CA-578": (
-            "La carga de tu Drive se cortó antes de terminar ({period}). Vuelve a correrla para leer "
-            "el resto. Esto es lo que quedó guardado:\n"
+            "La carga se cortó antes de terminar ({period}): se perdió el inicio de sesión de Google. "
+            "Inicia sesión otra vez y vuelve a correrla. Esto es lo que quedó guardado:\n"
             "· Proveedores: {suppliers} (verificados en SUNAT: {verified})\n"
             "· Descripciones: {descriptions} → productos: {products}\n"
             "· Precios con su origen: {prices}\n"
