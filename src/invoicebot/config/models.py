@@ -704,6 +704,15 @@ EMAIL_INBOX_FETCHER = "email_inbox"
 #: The paid fetcher that downloads through the SUNAT port, so the fake has nothing for it (R-S4).
 PERUNIO_FETCHER = "perunio"
 
+#: What a flow downloads as the owner picks it (Q48): a stored code and the ``required_docs`` it reads as.
+DOCS_CHOICES: dict[str, list[str]] = {"pdf": ["pdf"], "xml": ["xml"], "both": ["pdf", "xml"]}
+
+
+def docs_choice_of(required_docs: list[str]) -> str | None:
+    """Return the code in :data:`DOCS_CHOICES` that ``required_docs`` reads as, None when none does (Q48)."""
+    return next((code for code, kinds in DOCS_CHOICES.items() if set(kinds) == set(required_docs)), None)
+
+
 #: D206: a document kind a flow keeps for [📎 Ver documentos].
 type ChatDocument = Literal["photo", "pdf", "xml", "excel"]
 

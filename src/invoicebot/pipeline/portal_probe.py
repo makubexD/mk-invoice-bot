@@ -43,6 +43,7 @@ from invoicebot.gaps.kinds import portal_gap_fingerprint
 from invoicebot.logging import error_where
 from invoicebot.net.taught_url import without_session
 from invoicebot.pipeline.fetch import fetch_invoice, run_after_delay
+from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound, safe_links
 from invoicebot.pipeline.portal_link import with_values_line
@@ -116,6 +117,7 @@ class ProbeDeps:
     prober: ProbePort
     pdf_reader: PdfReader
     data_dir: Path
+    flow_resolver: FlowResolver = as_configured
 
 
 @dataclass(frozen=True)
@@ -197,7 +199,12 @@ async def _read_target(deps: ProbeDeps, job: Job, queued: portal_probes.PortalPr
         url = await taught_links.probe_url(conn, queued.ruc_emisor, queued.link_version)
         reading = await load_reading(conn, job.invoice_id)
         flow_name = await load_flow(conn, job.invoice_id)
-    flow = None if flow_name is None else deps.cfg.flows.get(flow_name)
+        configured = None if flow_name is None else deps.cfg.flows.get(flow_name)
+        flow = (
+            None
+            if flow_name is None or configured is None
+            else await deps.flow_resolver(conn, flow_name, configured)
+        )
     if head is None or head.state not in _WAITING or url is None or reading is None or flow is None:
         return None
     return _Target(queued, without_session(url), fetch_invoice(reading, job.invoice_id), flow)

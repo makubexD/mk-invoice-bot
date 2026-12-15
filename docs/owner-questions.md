@@ -639,6 +639,8 @@ Bot:  ❗ No pude obtener el PDF de F001-00000123. Intenté: ...
 - **A.** Build it: a per-flow row in Ajustes (Solo el PDF / Solo el XML / El PDF y el XML), defaults as today, BR-F07
   names what the flow needs. Cost: the first capture setting in Ajustes, six readers moved behind one resolver in
   app wiring. **B.** Only make BR-F07 follow the config's `required_docs`; no row in /admin, edit the file.
+- **Decided 2026-12-15** (owner, "choose the best options"): A, built as drawn (E-D723, R-A41). One change from the
+  drawing: a press on a choice saves it at once, with "Original" to undo, instead of a [Guardar] step.
 - **Recommended:** A.
 - **Source:** owner request 2026-12-15; [mockups-download-choice.md](mockups-download-choice.md).
 

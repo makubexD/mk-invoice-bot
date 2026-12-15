@@ -36,6 +36,7 @@ from invoicebot.config.models import Config, Flow, MediaLimits
 from invoicebot.extract.fields import Reading
 from invoicebot.extract.ubl import XmlRejected, matches_invoice, parse_invoice_xml
 from invoicebot.fetchers.base import is_pdf
+from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.handlers import (
     RULE_MEDIA_REJECTED,
     TMP_DIRECTORY,
@@ -120,6 +121,7 @@ def make_attach_handler(
     media: Mapping[str, MediaSource],
     data_dir: Path,
     limits: MediaLimits,
+    flow_resolver: FlowResolver = as_configured,
 ) -> Handler:
     """Build the handler that attaches a stuck invoice's uploaded files (S7.5).
 
@@ -140,11 +142,16 @@ def make_attach_handler(
                 return
             reading = await load_reading(conn, job.invoice_id)
             flow_name = await load_flow(conn, job.invoice_id)
+            configured = None if flow_name is None else cfg.flows.get(flow_name)
+            flow = (
+                None
+                if configured is None or flow_name is None
+                else await flow_resolver(conn, flow_name, configured)
+            )
         if reading is None:
             raise RuntimeError(f"invoice {job.invoice_id} has no reading")
         if flow_name is None:
             raise RuntimeError(f"invoice {job.invoice_id} was not routed")
-        flow = cfg.flows.get(flow_name)
         if flow is None:
             raise RuntimeError(f"invoice {job.invoice_id} has unknown flow {flow_name!r}")
         serie, numero = _serie_numero(reading, job.invoice_id)

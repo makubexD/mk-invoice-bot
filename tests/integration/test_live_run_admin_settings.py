@@ -110,6 +110,7 @@ async def _ajustes(admin: _Admin) -> None:
         "Gastos",
         "WhatsApp",
         "Google",
+        "Captura",
         "Historial",
         "Volver",
     ]

@@ -15,6 +15,7 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel
 
 from invoicebot.channels.base import Attachment, ChannelName, Document
+from invoicebot.kernel.capture_docs import is_docs_key
 from invoicebot.kernel.module_setup import SUNAT_LOOKUPS, is_choice
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.storage import FileFacts
@@ -411,6 +412,7 @@ class LiveSettings:
             for row in rows
             if not is_choice(row.key)
             and row.key != SUNAT_LOOKUPS
+            and not is_docs_key(row.key)
             and not any(section.reads(row.key) for section in self._all)
         ]
         for section in self._all:

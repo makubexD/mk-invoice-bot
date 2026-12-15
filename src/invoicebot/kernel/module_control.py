@@ -13,6 +13,7 @@ from typing import Any, Protocol
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
+from invoicebot.kernel.capture_docs import CaptureFlow
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import ModuleProblem
 from invoicebot.kernel.setting_store import StoredSetting
@@ -129,6 +130,10 @@ class ModuleControl(Protocol):
 
     async def perunio_credits(self, conn: AsyncConnection[Any]) -> int | None:
         """The Perunio credits the last download left, None when none was recorded (R-S7)."""
+        ...
+
+    def capture_flows(self) -> Sequence[CaptureFlow]:
+        """The flows whose downloads the owner may choose in Ajustes, Captura (Q48)."""
         ...
 
     def password_names(self) -> Sequence[str]:

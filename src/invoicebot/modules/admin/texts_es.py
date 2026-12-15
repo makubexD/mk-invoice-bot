@@ -111,6 +111,13 @@ DOWNLOADS_OFF = "AD-662"
 LOOKUPS_ON = "AD-663"
 LOOKUPS_OFF = "AD-664"
 LOOKUPS_TEST = "AD-665"
+CAPTURE = "AD-870"
+DOCS_PDF = "AD-875"
+DOCS_XML = "AD-876"
+DOCS_BOTH = "AD-877"
+DOCS_UNSET = "AD-874"
+DOCS_SINK_WARNING = "AD-873"
+DOCS_SERVER_ASKS = "AD-881"
 MODULE_TITLES = {
     "receipts": "AD-178",
     "catalog": "AD-179",
@@ -146,6 +153,8 @@ HISTORY_ACTIONS = {
     "module_choice_removed": "AD-711",
     "sunat_switched": "AD-712",
     "sunat_choice_removed": "AD-713",
+    "capture_docs_changed": "AD-879",
+    "capture_docs_removed": "AD-880",
     "module_switched": "AD-714",
     "person_removed": "AD-715",
     "text_changed": "AD-716",
@@ -494,6 +503,18 @@ ADMIN_CATALOG = Catalog(
         "AD-668": "¿Dejo SUNAT como diga el servidor? El bot se reinicia y no contesta por un momento.",
         "AD-669": "¿Dejo SUNAT como diga el servidor? Ahí bajar facturas se paga. El bot se reinicia "
         "y no contesta por un momento.",
+        CAPTURE: "Captura",
+        "AD-871": "Qué baja el bot de cada factura. Elige un flujo.",
+        "AD-872": "{flow}\nQué bajo de cada factura: {docs} ({state}).{flow_notes}",
+        DOCS_SINK_WARNING: "⚠️ Una entrega de este flujo espera {kinds} y con esta opción no se baja.",
+        DOCS_UNSET: "sin elegir",
+        DOCS_PDF: "Solo el PDF",
+        DOCS_XML: "Solo el XML",
+        DOCS_BOTH: "El PDF y el XML",
+        "AD-878": "Listo: de {flow} el bot baja {docs}.",
+        "AD-879": "cambió lo que se baja de las facturas",
+        "AD-880": "volvió lo que se baja de las facturas al original",
+        DOCS_SERVER_ASKS: "El servidor pide {kinds}; vale hasta que elijas una opción.",
         "AD-670": "No puedo volver a lo del servidor: ahí un flujo usa Perunio y falta su clave. "
         "SUNAT sigue como está.",
         "AD-631": "Cuenta nueva. Escribe un código corto para ella, como BCP-S.",
@@ -637,7 +658,8 @@ ADMIN_CATALOG = Catalog(
         "AD-510": VALUE_WORD,
         "AD-511": VALUE_WORD,
         "AD-512": VALUE_WORD,
-        **dict.fromkeys(("AD-808", "AD-809", "AD-813"), LABEL),
+        **dict.fromkeys(("AD-808", "AD-809", "AD-813", CAPTURE, DOCS_PDF, DOCS_XML, DOCS_BOTH), LABEL),
+        DOCS_UNSET: VALUE_WORD,
         MENU_TITLE: MENU_DESCRIPTION,
     },
     samples={
@@ -719,6 +741,10 @@ ADMIN_CATALOG = Catalog(
         "sheet": ("el código del libro", "BCA"),
         "password": ("el nombre de la contraseña", "bank_a"),
         "accounts": ("las cuentas y su estado", "owner (owner@example.com): falta un permiso"),
+        "flow": ("el flujo", "Mi empresa (Google)"),
+        "docs": ("lo que se baja", "Solo el PDF"),
+        "flow_notes": ("los avisos del flujo, si hay", "\n⚠️ Una entrega espera XML."),
+        "kinds": ("los archivos", "XML"),
         "google": ("el nombre de la cuenta de Google", "owner"),
         "mailbox": ("el correo de la cuenta", "owner@example.com"),
     },
