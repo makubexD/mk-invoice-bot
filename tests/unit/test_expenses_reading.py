@@ -232,5 +232,5 @@ def test_read_proof_skips_a_future_date_for_a_later_past_one(text: str, expected
 def test_typed_date_without_a_year_finds_the_last_past_day(
     text: str, today: date, expected: date | None
 ) -> None:
-    """R-G4: ``29/02`` falls back to the last past leap year (up to four years back); ``31/04`` is never a day."""
+    """R-G4: ``29/02`` falls back to the last past leap year, up to four years back; ``31/04`` never."""
     assert typed_date(text, today) == expected
