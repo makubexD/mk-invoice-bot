@@ -206,3 +206,14 @@ library), BR-S06_decided, GA-047, RC-031. Left for the owner:
     - Proposed: "…, la que el bot dejó sin confirmar."
 35. **GA-541** "La primera fila es un número desde 7."
     - Proposed: "Escribe un número desde 7: es la primera fila del libro."
+36. **Send-time refusals of a SUNAT issue (R-E43, `issue_task.py`).** Today every refusal when the task runs (switch
+    off, other environment, operation closed, sale cancelled, the 15-minute wait, a "Va al puerto" guide) tells EM-094
+    with EM-550 "SUNAT no aceptaría esos datos", although nothing reached SUNAT. No text of EM-540..565 fits, so each
+    cause needs its own reason (the existing EM-548..552 all describe an answer or a failure of SUNAT). Mock-ups, each
+    after "No se pudo emitir: " and followed by "Emítela en SOL.":
+    - Switch off or other environment: "la emisión está apagada o en otro ambiente. No salió nada a SUNAT."
+    - Operation closed or sale cancelled: "la operación se cerró o la venta se anuló. No salió nada a SUNAT."
+    - Waited too long: "pasaron más de 15 minutos desde tu confirmación. No salió nada a SUNAT; vuelve a tocar Emitir."
+    - Guide to port: "una guía no va para una carga «Va al puerto». No salió nada a SUNAT."
+    - Proposed: add four texts (one per line above), keep EM-550 only for a real refusal of the data by the issuer.
+      Nothing is built until you choose the wording.
