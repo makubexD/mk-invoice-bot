@@ -76,6 +76,7 @@ from invoicebot.pipeline.done import (
     MAIL_INVOICE_KEY,
     MAIL_TO_KEY,
     RULE_DONE,
+    XML_AMOUNTS_KEY,
     done_text,
 )
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, raise_gap
@@ -126,7 +127,7 @@ from invoicebot.pipeline.steps import (
 )
 from invoicebot.pipeline.steps import DELIVER_STEP as DELIVER_STEP
 from invoicebot.pipeline.summary import review_fields, shown_value
-from invoicebot.pipeline.values import invoice_values
+from invoicebot.pipeline.values import invoice_values, xml_amounts_line
 from invoicebot.queue.jobs import Job, db_now_plus, enqueue
 from invoicebot.queue.outbox import has_pending_document
 from invoicebot.queue.worker import Handler
@@ -285,6 +286,8 @@ class _Delivery:
     seq: int
     mail: OutgoingMail
     files: Mapping[str, Attachment]
+    #: The completion message's line about the XML's amounts, "" when none differs (R-2.7).
+    xml_amounts: str
 
 
 def make_deliver_handler(context: DeliverContext) -> Handler:
@@ -752,6 +755,7 @@ async def _prepare(context: DeliverContext, invoice: _Invoice, sinks: _Sinks, pr
     await context.drive.upload(f"{folder.path}/{sinks.excel.output}", excel)
     files = _attachments(sinks.excel.output, excel, sinks.folder, prepared.values, invoice.pdf, invoice.xml)
     mail = build_mail(sinks.mailer, prepared.values, files)
+    amounts_line = xml_amounts_line(invoice.reading, invoice.xml_reading)
     async with context.pool.connection() as conn, conn.transaction():
         await merge_flow_data(
             conn,
@@ -760,6 +764,7 @@ async def _prepare(context: DeliverContext, invoice: _Invoice, sinks: _Sinks, pr
                 MAIL_TO_KEY: list(mail.to),
                 MAIL_INVOICE_KEY: [prepared.values["serie"], prepared.values["numero"]],
                 CLAIMED_TOTAL_KEY: _filed_total(prepared.values),
+                XML_AMOUNTS_KEY: amounts_line,
             },
         )
     return _Delivery(
@@ -772,6 +777,7 @@ async def _prepare(context: DeliverContext, invoice: _Invoice, sinks: _Sinks, pr
         seq=folder.seq,
         mail=mail,
         files=files,
+        xml_amounts=amounts_line,
     )
 
 
@@ -909,6 +915,7 @@ async def _review(
 def _draft_reply(delivery: _Delivery) -> tuple[str, Button]:
     """Return BR-D07's text and its [Ya lo envié] button for a ready draft (R-8.1)."""
     text = MESSAGES[RULE_BATCHED].format(folder=delivery.folder, modes_desc=modes_desc([DRY_RUN_MODE]))
+    text += delivery.xml_amounts
     button = Button(id=button_id(delivery.invoice_id, SENT_ACTION), title=BUTTON_SENT)
     return text, button
 
@@ -991,7 +998,7 @@ async def _done_reply_text(conn: AsyncConnection[Any], delivery: _Delivery, rule
     """Return the completion text: BR-D10 names the invoice and the To address (D195), the rest the folder."""
     if rule_id == RULE_DONE:
         return await done_text(conn, delivery.invoice_id)
-    return MESSAGES[rule_id].format(folder=delivery.folder)
+    return MESSAGES[rule_id].format(folder=delivery.folder) + delivery.xml_amounts
 
 
 async def _handed_off(
