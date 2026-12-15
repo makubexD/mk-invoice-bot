@@ -21,6 +21,7 @@ from invoicebot.kernel.live_settings import (
     SALES,
     SCHEDULES,
     AccountKind,
+    ActionKind,
     AnexoKind,
     ChoiceKind,
     DayKind,
@@ -119,6 +120,11 @@ def _count(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noq
     return count, count
 
 
+def _action(ctx: ModuleContext, kind: ActionKind, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
+    text = ctx.texts[kind.describe]
+    return text, text
+
+
 def _status(ctx: ModuleContext, kind: StatusKind, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
     word = ctx.texts[texts.VALUE_SET if kind.put() else texts.VALUE_MISSING]
     return word, word
@@ -202,6 +208,7 @@ _SHOWN: dict[type[SettingKind], Callable[[ModuleContext, Any, Any], tuple[str, s
     AccountKind: _account,
     AnexoKind: _anexos,
     StatusKind: _status,
+    ActionKind: _action,
 }
 
 
@@ -226,6 +233,8 @@ def _change_buttons(ctx: ModuleContext, setting: Setting, value: Any) -> list[Bu
         return [button("name", texts.ACCOUNT_NAME), button("code", texts.ACCOUNT_CODE), button(*switch)]
     if isinstance(setting.kind, StatusKind):
         return []  # read only (E-D610)
+    if isinstance(setting.kind, ActionKind):
+        return [button("run", texts.RUN)]
     if isinstance(setting.kind, AnexoKind):
         remove = [button("adel", texts.REMOVE)] if value else []
         return [button("anew", texts.ADD), *remove]
@@ -343,6 +352,9 @@ async def card(ctx: ModuleContext, key: str, page: int = 0, saved: StoredSetting
     state = ctx.texts["AD-501"] if change is None else await origin(ctx, change.changed_by, change.changed_at)
     if isinstance(setting.kind, ImageKind):
         value, state = await _picture(ctx, setting.kind)
+        buttons = _change_buttons(ctx, setting, None)
+    elif isinstance(setting.kind, ActionKind):
+        value, state = ctx.texts[setting.kind.describe], ctx.texts[texts.ACTION]
         buttons = _change_buttons(ctx, setting, None)
     elif isinstance(setting.kind, PairsKind):
         value, buttons = await _pairs_page(ctx, setting, setting.kind, section.value(key), page)

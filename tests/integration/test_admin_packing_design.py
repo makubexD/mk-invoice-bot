@@ -49,11 +49,19 @@ async def _choose_times(chat: CatalogChat) -> Replies:
 
 
 async def test_the_group_lists_the_pictures_and_the_six_choices(db_pool: Pool, tmp_path: Path) -> None:
-    """R-E39, R-E49: nine settings, each choice with its original."""
-    [listed] = await _chat(db_pool, tmp_path).press(_GROUP)
+    """R-E39, R-E49, R-E50: the pictures, their load and the six choices, on two pages."""
+    chat = _chat(db_pool, tmp_path)
+    [listed] = await chat.press(_GROUP)
+    more = next(button.id for button in listed.buttons if button.title == "Más")
+    [second] = await chat.press(more)
 
-    rows = {button.title: button.description for button in listed.buttons}
-    assert [*rows][:3] == ["Logo del packing", "Cabecera del packing", "Firma del packing"]
+    rows = {button.title: button.description for button in (*listed.buttons, *second.buttons)}
+    assert [*rows][:4] == [
+        "Logo del packing",
+        "Cabecera del packing",
+        "Firma del packing",
+        "Imágenes de marca",
+    ]
     assert rows["Tipo de letra"] == "Mixta"
     assert rows["Posición de la firma"] == "En su lugar"
 

@@ -15,6 +15,7 @@ from invoicebot.kernel.drive_links import folder_id, folder_url, spreadsheet_id
 from invoicebot.kernel.files import MediaUnavailable
 from invoicebot.kernel.live_settings import (
     AccountKind,
+    ActionKind,
     AnexoKind,
     ChoiceKind,
     DayKind,
@@ -478,12 +479,25 @@ async def _sample(ctx: ModuleContext, key: str) -> None:
     await screens.card(ctx, key)
 
 
+async def _run(ctx: ModuleContext, key: str) -> None:
+    """Do the job of an action row, record what it changed and tell the result (R-E50)."""
+    _section, setting = step.of(ctx, key)
+    if not isinstance(setting.kind, ActionKind):  # an old button of a row that is not one now
+        await screens.card(ctx, key)
+        return
+    done = await setting.kind.run(ctx.conn, ctx.person, ctx.texts)
+    for changed, detail in done.changed.items():
+        await history.record(ctx, "setting_changed", changed, dict(detail))
+    await ctx.reply(done.text_id, buttons=(screens.back_to_group(ctx, setting),), **done.values)
+
+
 _ACTIONS: dict[str, Callable[[ModuleContext, str], Awaitable[None]]] = {
     "cancel": screens.card,
     "edit": _ask,
     "save": _save,
     "orig": _ask_restore,
     "pdf": _sample,
+    "run": _run,
     "yes": _restore,
     **pairs.ACTIONS,
     **records.ACTIONS,

@@ -351,6 +351,18 @@ EXPORTS = Catalog(
         "EM-588": "Arriba",
         "EM-589": "Abajo",
         "EM-590": ("Muestra con datos inventados, con tu membrete, tus imágenes y el diseño actual."),
+        "EM-591": "Imágenes de marca",
+        "EM-592": "Imágenes de marca:\n{lines}\nLos PDF nuevos usan lo cargado.",
+        "EM-593": "✓ {name}: cargada.",
+        "EM-594": "– {name}: no encontré {file}; queda la imagen que había.",
+        "EM-595": "✗ {name}: {file} no sirve, {why}. Queda la imagen que había.",
+        "EM-596": "pesa más de 3 MB",
+        "EM-597": "tiene un lado de más de 4000 píxeles",
+        "EM-598": "no es una imagen PNG o JPG",
+        "EM-599": (
+            "Cargar imágenes de marca: lee logo.png, header.png y signature.png "
+            "de la carpeta «brand» del servidor."
+        ),
     },
     kinds={
         **dict.fromkeys(
@@ -455,6 +467,7 @@ EXPORTS = Catalog(
                 "EM-530",
                 "EM-531",
                 "EM-532",
+                "EM-591",
                 "EM-533",
                 "EM-535",
                 "EM-536",
@@ -590,6 +603,8 @@ EXPORTS = Catalog(
         "old": ("el día anterior", "12/01/2027"),
         "new": ("el día nuevo", "15/01/2027"),
         "file": ("el archivo", "ticket.pdf"),
+        "name": ("el nombre de la imagen", "Logo del packing"),
+        "why": ("el motivo", "pesa más de 3 MB"),
         "link": ("el enlace", "https://mail.google.com/mail/#all/abc"),
         "recipients": ("a quiénes va", "booking@agencia.example"),
         "note": ("la nota de crédito", "E001-3"),

@@ -15,6 +15,7 @@ from invoicebot.kernel.files import Media, SlowSlots
 from invoicebot.kernel.live_settings import (
     EXPORTS,
     PACKING_DESIGN,
+    ActionKind,
     ChoiceKind,
     LiveSection,
     NumberKind,
@@ -35,6 +36,7 @@ from invoicebot.kernel.registry import (
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import (
+    brand,
     gate,
     handler,
     ids,
@@ -105,14 +107,30 @@ def _titled(values: tuple[tuple[str, str], ...], words: Mapping[str, str]) -> tu
 
 
 def _design_settings(media: Media, slots: SlowSlots, data_dir: Path | None) -> tuple[Setting, ...]:
-    """The group "Diseño del packing": the three pictures, then the choices; each card shows a sample."""
+    """The group "Diseño del packing": the three pictures, their load from a folder, then the choices.
+
+    Each picture and choice card shows a sample.
+    """
     shown = None if data_dir is None else sample.of(data_dir)
     pictures = (("logo", "EM-530"), ("header", "EM-531"), ("signature", "EM-532"))
+    loading = (
+        ()
+        if data_dir is None
+        else (
+            Setting(
+                "exports.brand_files",
+                PACKING_DESIGN,
+                "EM-591",
+                ActionKind("EM-599", partial(brand.load, data_dir / brand.BRAND_DIR)),
+            ),
+        )
+    )
     return (
         *(
             Setting(f"exports.{slot}", PACKING_DESIGN, label, images.kind(slot, media, slots), sample=shown)
             for slot, label in pictures
         ),
+        *loading,
         *(
             Setting(
                 f"exports.{field}",

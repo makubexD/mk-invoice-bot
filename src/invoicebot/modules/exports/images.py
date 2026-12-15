@@ -21,24 +21,34 @@ _FORMATS = ("PNG", "JPEG")
 _MIMES = frozenset({"image/png", "image/jpeg"})
 
 
-def as_png(data: bytes) -> bytes | None:
-    """Return the picture written again as PNG, or None when it is not one the bot keeps.
+#: Why a picture is not kept: its bytes, its sides, or it is not a PNG or JPEG.
+TOO_BIG, TOO_WIDE, NOT_A_PICTURE = "too_big", "too_wide", "not_a_picture"
+
+
+def check_png(data: bytes) -> bytes | str:
+    """The picture written again as PNG, or the reason it is not one the bot keeps.
 
     ``data`` is untrusted: its size is checked before it is read, its sides before its pixels are
     decoded, and nothing but the pixels is carried over. Blocking: call it off the event loop.
     """
     if len(data) > IMAGE_MAX_BYTES:
-        return None
+        return TOO_BIG
     try:
         with Image.open(BytesIO(data), formats=_FORMATS) as sent:
             if max(sent.size) > IMAGE_MAX_SIDE:
-                return None
+                return TOO_WIDE
             picture = ImageOps.exif_transpose(sent).convert("RGBA")
         out = BytesIO()
         Image.frombytes("RGBA", picture.size, picture.tobytes()).save(out, format="PNG")
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):  # what Pillow raises
-        return None
+        return NOT_A_PICTURE
     return out.getvalue()
+
+
+def as_png(data: bytes) -> bytes | None:
+    """The picture written again as PNG, or None when it is not one the bot keeps (see ``check_png``)."""
+    checked = check_png(data)
+    return checked if isinstance(checked, bytes) else None
 
 
 async def _read(media: Media, slots: SlowSlots, channel: ChannelName, sent: Attachment) -> bytes | None:
@@ -52,7 +62,7 @@ async def _read(media: Media, slots: SlowSlots, channel: ChannelName, sent: Atta
         return None
 
 
-async def _save(slot: str, conn: AsyncConnection[Any], data: bytes, person: str) -> None:
+async def save(slot: str, conn: AsyncConnection[Any], data: bytes, person: str) -> None:
     await conn.execute(
         "INSERT INTO exports_images (slot, data, changed_by) VALUES (%s, %s, %s) "
         "ON CONFLICT (slot) DO UPDATE SET data = EXCLUDED.data, changed_by = EXCLUDED.changed_by, "
@@ -61,7 +71,7 @@ async def _save(slot: str, conn: AsyncConnection[Any], data: bytes, person: str)
     )
 
 
-async def _stored(slot: str, conn: AsyncConnection[Any]) -> tuple[str, datetime] | None:
+async def stored(slot: str, conn: AsyncConnection[Any]) -> tuple[str, datetime] | None:
     found = await conn.execute("SELECT changed_by, changed_at FROM exports_images WHERE slot = %s", (slot,))
     row = await found.fetchone()
     return None if row is None else (row[0], row[1])
@@ -82,4 +92,4 @@ async def pictures(conn: AsyncConnection[Any]) -> Images:
 
 def kind(slot: str, media: Media, slots: SlowSlots) -> ImageKind:
     """The setting kind of the picture in ``slot``: ``logo``, ``header`` or ``signature``."""
-    return ImageKind(partial(_read, media, slots), partial(_save, slot), partial(_stored, slot))
+    return ImageKind(partial(_read, media, slots), partial(save, slot), partial(stored, slot))
