@@ -46,7 +46,7 @@ from invoicebot.modules import AVAILABLE
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.handlers import EXTRACT_STEP, MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
-from invoicebot.pipeline.outgoing import Addressee
+from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import DELIVER_STEP, FETCH_STEP
 from invoicebot.pipeline.validate import VALIDATE_STEP
 from invoicebot.queue.jobs import Job, enqueue
@@ -548,6 +548,21 @@ async def test_help_already_sent_today_is_not_repeated_for_plain_text(app: _App)
     await app.send(text="hola")
 
     assert [rule for rule, _ in await app.replies()] == ["K-018"]
+
+
+async def test_a_welcome_with_commands_counts_as_the_days_help(app: _App) -> None:
+    """E-D504: K-007, the welcome of a receipt user who has another module's commands, is that day's help."""
+    async with app.pool.connection() as conn:
+        await queue_message(
+            conn,
+            Addressee("telegram", PERSON_ID),
+            "Hola, Ana. Ya puedes usar el bot: /estado.",
+            rule_id="K-007",
+        )
+
+    await app.send(text="hola")
+
+    assert [rule for rule, _ in await app.replies()] == ["K-007"]
 
 
 @pytest.mark.parametrize("text", ["/estado", "motivo=viaje", "total=10"])
