@@ -227,7 +227,7 @@ async def test_an_unverified_sender_is_warned_and_offered_no_expense(db_pool: Po
     ],
 )
 async def test_a_filing_that_fails_puts_the_mail_back(
-    db_pool: Pool, tmp_path: Path, change: str, reply: str
+    db_pool: Pool, tmp_path: Path, change: str, reply: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """R-I10, BZ-035, BZ-036, BZ-046: whatever goes wrong, the admin is told and the mail is listed again."""
     mail = FakeMail()
@@ -248,10 +248,14 @@ async def test_a_filing_that_fails_puts_the_mail_back(
 
         mail.attachments = cancelled_meanwhile  # type: ignore[method-assign]  # the expense changes mid-job
 
-    done = await chat.press(asked["Es otro documento"])
+    with caplog.at_level("WARNING"):
+        done = await chat.press(asked["Es otro documento"])
 
     assert reply in said(done)
     assert await _state(db_pool) == [("pending", "missing")]
+    if change == "unexpected":
+        assert "a mail was not filed: KeyError at " in caplog.text  # the place, never the error text (R-9.12)
+        assert "boom" not in caplog.text
 
 
 async def test_the_suggested_expense_with_its_invoice_takes_files_unasked(
