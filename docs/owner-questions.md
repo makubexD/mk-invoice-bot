@@ -792,3 +792,16 @@ XML must match the invoice, so only the PDF can be forged. See the [mock-up](moc
 
 - **Blocks:** a build brief; first check that Graph returns `Authentication-Results` for the owner's account.
 - **Source:** `docs/security-notes.md`, input audit, Low row on `email_inbox`.
+
+### 54. Kernel: two files that are not statements, sent in a row while one question waits
+
+The kernel keeps one pending file per focus (`K_FILE`). A second file that is not a statement replaces the first, and
+both buttons share the id `k_fq_cap`, so the first button captures the second file and the first is lost (pinned as a
+strict xfail in `test_bank_walk_1215.py`).
+
+| Options                                                                                                                                                     | Recommended and why                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| A. Keep the first question, answer the second file with a notice ("answer the first") and do not keep it / B. Keep a list of pending files, one button each | A: smallest, loses nothing silently; B needs a new pending-file state |
+
+- **Blocks:** a kernel brief; flips the xfail.
+- **Source:** edge-review #448 M1, #447, `tests/integration/test_bank_walk_1215.py`.

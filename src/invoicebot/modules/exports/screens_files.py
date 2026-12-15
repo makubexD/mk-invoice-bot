@@ -163,7 +163,12 @@ async def take(
     file_id, name = await _save(ctx, seams, operation, kind, media, _number(kind, read))
     new = records.NewFile(kind, file_id, name, source_message_id=source)
     added = await records.add_file(ctx.conn, By(ctx.person, ctx.now), operation, new)
-    at_step = ctx.focus is not None and ctx.focus.step == FILE_STEP
+    at_step = (  # the step opened for this very filing, not another one a mail's "Usar" met
+        ctx.focus is not None
+        and ctx.focus.step == FILE_STEP
+        and ctx.focus.state.get("operation") == operation.id
+        and ctx.focus.state.get("kind") == kind
+    )
     await ctx.close_focus()
     if follow is None:
         await show_files(ctx, operation)
