@@ -144,3 +144,36 @@ def test_compare_one_very_long_row_of_weights_is_read_at_once() -> None:
     marks = _marks("1 KGS " * 20000 + "GROSS WEIGHT 24,500 KGS")
     assert marks["weight"] == "✓"
     assert time.monotonic() - started < 15
+
+
+@pytest.mark.parametrize(
+    ("printed", "value"),
+    [
+        ("1.500", "1500"),
+        ("1,500", "1500"),
+        ("1.500,25", "1500.25"),
+        ("1,500.25", "1500.25"),
+        ("1.500.000", "1500000"),
+        ("12.5", "12.5"),
+        ("1.5", "1.5"),
+        ("0.500", "0.500"),
+    ],
+)
+def test_number_reads_spanish_and_english_thousands(printed: str, value: str) -> None:
+    """R-E27: a dot and exactly three digits is thousands; the case count is the whole printed number."""
+    assert bl._counts(bl._CASES, f"{printed} CAJAS") == [Decimal(value)]
+
+
+def test_compare_spanish_dot_thousands_in_the_totals_match() -> None:
+    """R-E27: "1.200 CAJAS" is 1200, not 1.2, so the total is not marked wrong."""
+    draft = _DRAFT.replace("1,200", "1.200").replace("24,500.000", "24.500,000")
+    checked = {check.field: check for check in bl.compare(draft, _WANTED)}
+
+    assert (checked["cases"].mark, checked["weight"].mark) == ("✓", "✓")
+
+
+def test_compare_full_width_digits_read_like_ascii_ones() -> None:
+    """R-E27: a draft typed with full-width digits is read, not left unread."""
+    draft = _DRAFT.replace("20 PALLETS", "２０ PALLETS")
+
+    assert {check.field: check for check in bl.compare(draft, _WANTED)}["pallets"].mark == "✓"

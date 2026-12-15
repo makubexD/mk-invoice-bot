@@ -15,9 +15,14 @@ from typing import Any
 
 from invoicebot.kernel.amounts import plain
 from invoicebot.modules.exports import checks
-
-# shortcut: the usual English and Spanish wording with dot decimals; no real BL draft was at hand.
-_NUMBER = r"(?<![A-Z0-9.,])(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?![0-9])"
+# Numbers as a draft prints them: 1,500.25 (English), 1.500,25 or 1.500 (Spanish dot thousands: a dot and exactly
+# three digits after a 1-3 digit head with no leading zero), and plain 12.5 or 1.5 (dot decimals).
+# exactly three digits after a 1-3 digit head without a leading zero), and plain 12.5 or 1.5 (dot decimals).
+_NUMBER = (
+    r"(?<![A-Z0-9.,])(?:[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]+)?"
+    r"|[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)(?![0-9])"
+)
+_DOT_THOUSANDS = re.compile(r"[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]+)?")
 _CASES = re.compile(rf"({_NUMBER}) ?(?:CASES?|BOXES|BOX|CARTONS?|CTNS|CAJAS?)\b")
 _PALLETS = re.compile(rf"({_NUMBER}) ?(?:PALLETS?|PALETS?|PALETAS?|PLTS?)\b")
 _KILOS = re.compile(rf"({_NUMBER}) ?(?:KGS?|KGM|KILOS?)\b")
@@ -64,6 +69,8 @@ def _words(text: str) -> str:
 
 
 def _number(text: str) -> Decimal:
+    if _DOT_THOUSANDS.fullmatch(text):
+        return Decimal(text.replace(".", "").replace(",", "."))
     return Decimal(text.replace(",", ""))
 
 
@@ -171,6 +178,7 @@ def draft_arg(operation_id: int, held: Mapping[str, Any]) -> str:
 
 def compare(text: str, wanted: Wanted) -> list[checks.Check]:
     """Check the draft's ``text``; the proforma's lines are ``line_1``, ``line_2`` and so on."""
+    text = unicodedata.normalize("NFKC", text)  # full-width digits and letters become the ASCII ones
     rows = text.upper().splitlines()
     found = [*_named(wanted, text), *checks.compare(text, wanted.codes)]
     if wanted.pallets is not None:
