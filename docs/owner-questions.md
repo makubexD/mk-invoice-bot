@@ -178,7 +178,7 @@ The spec says the owner. The bot lets any admin.
 | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------- | ------ |
 | a. ERP sheet rows skip the leading `'` that invoice rows get (both are written as plain text, so nothing is run)      | add it / leave and correct the spec    | Leave: the mark may show in the cells                 | R-6.6  |
 | b. Flow B (work meal) PDF and XML stay on the server after sending                                                    | keep / delete and fetch back on resend | Keep and correct the spec: resend needs them          | R-9.7  |
-| c. GitHub approval for outside pull requests is asked only the first time; two security checks skip docs-only changes | all outside runs / first time only     | All outside runs: the repo is public. Accept the skip | R-9.17 |
+| c. GitHub approval for outside pull requests is asked only the first time                                             | all outside runs / first time only     | All outside runs: the repo is public                  | R-9.17 |
 
 **10d**, spec against spec: a failed job does not tell the sender which step failed (R-8.2), and BR-S03 gives that
 detail only to the admin. **Recommended:** keep the bot as it is and correct R-8.2, because the sender cannot act on it.

@@ -186,7 +186,7 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 | R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                                                       |
 | R-9.5         | `/estado` shows no step timings: the text waits for the owner ([mock-up](mockups-estado-step-timings.md), copy question 29) and durations are only logged.                                                            |
 | R-9.7         | Flow B keeps a chat-sent PDF and the XML after the send (only photos go). Deleting them would break a resend (R-7.8), which attaches the local files. Owner: keep them, or fetch them back from the folder to resend? |
-| R-9.17        | Owner: fork runs need approval only for first-time contributors (repository setting). The spec says `pip-audit` and bandit run on every push and PR; they are path-gated, so a docs-only PR skips them.               |
+| R-9.17        | Owner: fork runs need approval only for first-time contributors (repository setting).                                                                                                                                 |
 
 Fixed in the same change: a refused manual upload got no reply (R-1.11); an unreadable Telegram message was not logged
 (R-1.2); an edit kept the earlier "Confirmar" (D126); BR-D10 after a laptop receipt or "Ya llegó" had no folder link
