@@ -48,9 +48,9 @@ def _pages(pdf: bytes) -> list[str]:
     return [page.get_textpage().get_text_bounded() for page in document]
 
 
-def _png() -> bytes:
+def _png(size: tuple[int, int] = (40, 30)) -> bytes:
     output = BytesIO()
-    Image.new("RGBA", (40, 30), (120, 30, 30, 255)).save(output, "PNG")
+    Image.new("RGBA", size, (120, 30, 30, 255)).save(output, "PNG")
     return output.getvalue()
 
 

@@ -52,6 +52,9 @@ _MIME = re.compile(r"[\w.+-]+/[\w.+-]+", re.ASCII)
 FILE_NAME_MAX = 100
 _SUFFIX_MAX = 10
 
+#: Where "Ver PDF" samples are written, under the data folder; housekeeping and a reset clear it.
+SAMPLES_DIRECTORY = "samples"
+
 
 def clean_file_name(raw: str | None) -> str | None:
     """Return a sender's file name made safe to show and store (D10), or ``None`` when nothing is left.

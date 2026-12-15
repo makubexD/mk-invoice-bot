@@ -168,16 +168,17 @@ async def ignore(conn: Conn, address: str, by: str, *, verified: bool) -> None:
 
     ``verified`` is the mail the admin ignored from: ignoring a forged one leaves the genuine ones listed.
     """
+    # The update first: once the address is listed, the view hides a stale filing from it.
+    await conn.execute(
+        "UPDATE inbox_open SET state = 'ignored', decided_by = %s, decided_at = now()"
+        " WHERE sender = %s AND (%s OR NOT verified)",
+        (by, address, verified),
+    )
     await conn.execute(
         "INSERT INTO inbox_ignored (address, added_by, hides_verified) VALUES (%s, %s, %s)"
         " ON CONFLICT (address) DO UPDATE"
         " SET hides_verified = inbox_ignored.hides_verified OR excluded.hides_verified",
         (address, by, verified),
-    )
-    await conn.execute(
-        "UPDATE inbox_open SET state = 'ignored', decided_by = %s, decided_at = now()"
-        " WHERE sender = %s AND (%s OR NOT verified)",
-        (by, address, verified),
     )
 
 

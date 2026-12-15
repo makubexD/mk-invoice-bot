@@ -14,7 +14,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 2     | Gastos          | "A document is missing" screens                   | Decided: built               |
 | 3     | Embarques       | "Resultado" button on the card                    | Decided: A                   |
 | 4     | Recibos         | Answer to a plain "hola"                          | Decided: once a day, built   |
-| 24    | Embarques       | Font, sizes and positions of the packing list     | Approve the mock-ups         |
+| 24    | Embarques       | Font, sizes and positions of the packing list     | Decided: yes, built          |
 | 38    | All modules     | ERP mail while the send switch is off             | ERP follows the switch       |
 | **B** |                 | **A fix or a spec correction waits for you**      |                              |
 | 5     | Captura         | Reply when a file cannot be downloaded            | Decided: A, built            |
@@ -44,6 +44,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 34    | Ventas          | Only some addresses bounce                        | Keep it                      |
 | 35    | Embarques       | Typed invoice total waiting for the admin         | Resultados shows proforma    |
 | 36    | Ventas          | "Corregir correo" keeps the old address           | Remove the bounced one       |
+| 37    | Captura         | What BR-F07 says after a captcha timeout          | Say so, offer the link       |
 | **C** |                 | **Later or on hold**                              |                              |
 | 17    | Impuestos       | Tax trail, five points                            | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)          | Decided: stay public         |
@@ -120,9 +121,9 @@ gives and does not newly name `/reembolsos`.
 
 ### 24. Embarques: font and sizes of the packing list
 
-Approve [the mock-ups](mockups-export-layout.md): a "Diseño del packing" group in Ajustes with a few fixed choices
-and a sample PDF? The logo, header art and signature settings move there from Embarques (R-E39 changes). Nothing is
-built until you answer.
+**Decided 2026-12-14 and built** as [drawn](mockups-export-layout.md) (E-D710): the "Diseño del packing" group in
+Ajustes, the three picture settings moved there, the R-E39 change, "Ver PDF" on the cards and the weight totals
+shrinking to fit.
 
 | Point                          | Options                              | Recommended and why                                  |
 | ------------------------------ | ------------------------------------ | ---------------------------------------------------- |
@@ -474,6 +475,46 @@ You:  compras@ejemplo.com
 - **A.** Remove the bounced address when you give the new one. **B.** Keep both: you remove the old one yourself.
 - **Recommended:** A, only when one address was on the card.
 - **Source:** [turn-on.md](manual/turn-on.md), "Decide before turning on", 2.
+
+### 37. Captura: what the message says after a captcha timeout
+
+You do not answer a captcha in time. The bot moves on, and if nothing else works it says the portal had no
+comprobante, which it never got to check, and gives no link to the portal. BR-F13 shows the same bullet.
+
+Today:
+
+```
+Bot:  Se venció el tiempo del captcha;
+      sigo con otras opciones.
+Bot:  ❗ No pude obtener el XML/PDF de
+      F001-123. Intenté:
+      • Portal del comercio: no encontré
+        el comprobante
+      Puedes enviarme el PDF aquí y lo
+      completo.
+```
+
+Proposed (A):
+
+```
+Bot:  Se venció el tiempo del captcha;
+      sigo con otras opciones.
+Bot:  ❗ No pude obtener el XML/PDF de
+      F001-123. Intenté:
+      • Portal de Comercio Demo: pedía un
+        captcha y no recibí la respuesta
+        a tiempo
+      Puedes enviarme el PDF aquí y lo
+      completo.
+      Copia estos datos: RUC 20000000001
+      · Factura F001-123 · 05/01/2026 ·
+      S/ 118.00
+      [🔗 Abrir el portal]
+```
+
+- **A.** The new bullet and the portal link, in BR-F07 and BR-F13. **B.** The new bullet, no link. **C.** Keep it.
+- **Recommended:** A: it says what happened, and you can finish on the portal yourself.
+- **Source:** [spec-gaps.md](spec-gaps.md), BR-F07; D208, D209.
 
 ## C. Later or on hold
 

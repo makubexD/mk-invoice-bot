@@ -142,6 +142,10 @@ class ModuleContext(Protocol):
         """Queue ``document`` to ``profile_id`` with the catalog text as its caption (R-U11)."""
         ...
 
+    async def reply_file(self, text_id: str, document: Document) -> None:
+        """Queue ``document`` to the chat the message came from, with the catalog text as its caption."""
+        ...
+
     async def notify(
         self,
         profile_id: str,

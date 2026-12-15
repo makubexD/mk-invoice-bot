@@ -404,7 +404,7 @@ def _portal_problems(
     template_problem = _url_template_problem(portal, field_prefix=prefix)
     if template_problem is not None:
         problems.append(template_problem)
-    incomplete_problem = _form_incomplete_problem(portal, path=prefix[:-1])
+    incomplete_problem = _form_incomplete_problem(portal, path=prefix[:-1], changed=changed)
     if incomplete_problem is not None:
         problems.append(incomplete_problem)
     return problems
@@ -529,9 +529,13 @@ def _adapter_problem(portal: Portal, *, field_prefix: str) -> Problem | None:
     )
 
 
-def _form_incomplete_problem(portal: Portal, *, path: str) -> Problem | None:
-    """R-5.8: an active generic_form portal must carry every form field it reads."""
-    if portal.adapter != _GENERIC_FORM_ADAPTER or portal.status != "active":
+def _form_incomplete_problem(portal: Portal, *, path: str, changed: bool) -> Problem | None:
+    """R-5.8: an active portal must carry every field the generic form reads.
+
+    No python: adapter is built, so the generic form runs for those portals too. For them the
+    problem blocks only a changed file: a config that loads today keeps starting.
+    """
+    if portal.status != "active":
         return None
     missing = _missing_form_fields(portal)
     if not missing:
@@ -539,8 +543,11 @@ def _form_incomplete_problem(portal: Portal, *, path: str) -> Problem | None:
     return Problem(
         code="PORTAL_FORM_INCOMPLETE",
         path=path,
-        message=f"portal '{portal.key}' is an active generic_form portal but lacks {', '.join(missing)}",
-        blocking=True,
+        message=(
+            f"portal '{portal.key}' is active and is fetched with the generic form, "
+            f"but lacks {', '.join(missing)}"
+        ),
+        blocking=changed or portal.adapter == _GENERIC_FORM_ADAPTER,
     )
 
 

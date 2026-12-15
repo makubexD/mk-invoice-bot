@@ -147,9 +147,7 @@ profile, and the laptop agent's checks. Stale statements were corrected in the d
 Covered: worker, jobs, outbox, sweeps, self-check, daily tasks, supervisor, `/health`, config reload, webhook watch and
 every ERP periodic and after-commit task. Fetchers, sinks, `net`, SUNAT and reset had only a log-call grep.
 
-| Where        | Gap                                                                                                                     |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| After commit | A restart that cuts an after-commit job off alerts nobody: unfinished jobs are not recorded (a failed one sends K-033). |
+No gap open.
 
 ## specs/02-requirements (checked 2026-12-14)
 
@@ -180,7 +178,7 @@ post-MVP (D57).
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BR-F03, D157    | A changed learned entry fixes its `PORTAL_BROKEN` gap only at the next start or reload. An approved link cannot be taught again (BR-S06), so for a broken one the gap and its waiting invoices stay until handled by hand; a directory portal serves only new invoices. Owner call (question 23). |
 | BR-F18, D208(4) | A RUC unknown to the store directory shows the portal key (`learned-<ruc>`) instead of a comercio name. Owner: which name? (question 25)                                                                                                                                                          |
-| BR-F07, D208    | After a captcha timeout the bullet says the portal had no comprobante, and no portal link is offered. No bullet is specified for this case.                                                                                                                                                       |
+| BR-F07, D208    | After a captcha timeout the bullet says the portal had no comprobante, and no portal link is offered. No bullet is specified for this case (question 37).                                                                                                                                         |
 | BR-F01, D153    | Flow A no longer lists `sunat_sol`, so the owner's own company invoice reads "SUNAT: no aplica (solo para facturas de tu empresa)". Owner. (question 26)                                                                                                                                          |
 | BR-E07          | Closed: audio, video and stickers are refused with BR-E07 (an open ERP screen answers it itself; a database person without one gets their usual answer); WhatsApp reactions and system events are dropped.                                                                                        |
 | BR-R03, BR-R07  | The text shows the RUC without the razón social. Mock-up first.                                                                                                                                                                                                                                   |

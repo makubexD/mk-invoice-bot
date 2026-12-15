@@ -317,6 +317,32 @@ def test_python_adapter_on_an_active_portal_is_reported_as_unused() -> None:
     )
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_active_python_portal_lacking_form_fields_is_reported(changed: bool) -> None:
+    """R-5.8: the generic form runs for a python: portal too, so it needs the same fields."""
+    cfg = load_config(EXAMPLE)
+    portal = _portal(adapter="python:invoicebot.fetchers.portals.nubefact:Adapter", url=None, submit=None)
+    changed_portals = frozenset({"nubefact"} if changed else set())
+
+    problems = run_checks(cfg, _directory(portal), changed_portals=changed_portals)
+
+    assert [(p.code, p.blocking) for p in problems] == [
+        ("PORTAL_ADAPTER_UNUSED", False),
+        ("PORTAL_FORM_INCOMPLETE", changed),
+    ]
+    assert "lacks url, submit" in problems[1].message
+
+
+def test_todo_python_portal_lacking_form_fields_is_not_reported() -> None:
+    """R-5.8: only an active portal is fetched from, so only it must be complete."""
+    cfg = load_config(EXAMPLE)
+    portal = _portal(adapter="python:invoicebot.fetchers.portals.nubefact:Adapter", url=None, status="todo")
+
+    problems = run_checks(cfg, _directory(portal), changed_portals=frozenset())
+
+    assert _codes(problems) == ["PORTAL_NOT_ACTIVE"]
+
+
 def test_unknown_portal_adapter_is_blocking() -> None:
     """R-5.8: any adapter other than generic_form or python: is rejected."""
     cfg = load_config(EXAMPLE)

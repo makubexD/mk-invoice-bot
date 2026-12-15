@@ -16,7 +16,7 @@ from invoicebot.kernel import numbers
 from invoicebot.kernel.files import kind_of
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.sales import drive, ids, records
@@ -27,16 +27,22 @@ logger = logging.getLogger(__name__)
 #: The most files of one reply that are kept.
 MAX_FILES: Final = 5
 _NAME_MAX: Final = 80
+#: The failed runs after which a reply's files are given up, as Embarques does.
+_MAX_ATTEMPTS: Final = 10
 _SUFFIXES: Final = frozenset({".pdf", ".jpg", ".jpeg", ".png"})
 
 _WAITING_SQL = """
     SELECT id, quote_id, message_id, attachments FROM sales_events
     WHERE kind = 'reply' AND EXISTS (
-        SELECT 1 FROM jsonb_array_elements(attachments) AS file WHERE file->>'file_id' IS NULL
+        SELECT 1 FROM jsonb_array_elements(attachments) AS file
+        WHERE file->>'file_id' IS NULL AND file->>'given_up' IS NULL
+            AND coalesce((file->>'retry_at')::timestamptz <= now(), true)
     )
     ORDER BY id
 """
 _SET_SQL = "UPDATE sales_events SET attachments = %s WHERE id = %s"
+#: A minute longer after each failure, as Embarques waits: ten tries take about 45 minutes.
+_RETRY_AT_SQL = "SELECT (now() + %s * interval '1 minute')::text"
 
 #: ``part`` is the file's place among the message's files; ``file_id`` is None until it is in Drive.
 type File = dict[str, Any]
@@ -59,8 +65,14 @@ def listed(names: tuple[str, ...]) -> list[File]:
     return found[:MAX_FILES]
 
 
-async def file_waiting(task: TaskContext, files: drive.Files, mail: CompanyMail) -> None:
-    """Save every reply file not yet in Drive; one that fails is told once and tried again."""
+async def file_waiting(
+    task: TaskContext, files: drive.Files, mail: CompanyMail, admins: tuple[str, ...]
+) -> None:
+    """Save every reply file not yet in Drive; one that fails is told once and tried again.
+
+    A refusal, or ``_MAX_ATTEMPTS`` failures, gives the files up and tells the creator and the
+    ``admins``. A lost sign-in counts as no failure.
+    """
     async with task.transaction() as conn:
         waiting = await (await conn.execute(_WAITING_SQL)).fetchall()
     for event_id, quote_id, message_id, attachments in waiting:
@@ -68,8 +80,16 @@ async def file_waiting(task: TaskContext, files: drive.Files, mail: CompanyMail)
             await _file(files, mail, (event_id, quote_id, message_id), attachments)
         except (StorageUnavailable, StorageRefused) as err:
             logger.warning("sales reply %d: files not saved: %s", event_id, type(err).__name__)
+            tries = max(file.get("tries", 0) for file in attachments)
+            final = False
+            if not isinstance(err, SignInNeeded):
+                tries += 1
+                final = isinstance(err, StorageRefused) or tries >= _MAX_ATTEMPTS
             async with task.transaction() as conn:
-                await _tell(task, conn, event_id, quote_id, attachments)
+                if final:
+                    await _give_up(task, conn, (event_id, quote_id), attachments, admins)
+                else:
+                    await _tell(task, conn, (event_id, quote_id), attachments, tries)
 
 
 async def _file(
@@ -91,7 +111,7 @@ async def _file(
         )
         inside = await files.folders.ensure_folder(folder_id, PAYMENTS_FOLDER)
         kept: list[File] = []
-        for file in attachments:
+        for index, file in enumerate(attachments):
             data = found[file["part"]].data if file["part"] < len(found) else b""
             # One that is not what its name says is dropped.
             if file["file_id"] is None:
@@ -101,6 +121,10 @@ async def _file(
                 name = f"{PurePosixPath(file['name']).stem}.{ext}"
                 file_id, _ = await expenses_api.save_once(files.folders, inside, name, data, ext)
                 file = {**file, "name": name, "file_id": file_id}
+                # Recorded at once: a later file that fails must not report this one as unsaved.
+                attachments[index] = file
+                async with files.transaction() as conn:
+                    await conn.execute(_SET_SQL, (Jsonb(attachments), event_id))
             kept.append(file)
         async with files.transaction() as conn:
             await records.set_folder(conn, quote_id, folder_id)
@@ -108,14 +132,46 @@ async def _file(
 
 
 async def _tell(
-    task: TaskContext, conn: AsyncConnection[Any], event_id: int, quote_id: int, attachments: list[File]
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    event: tuple[int, int],
+    attachments: list[File],
+    tries: int,
 ) -> None:
-    """VE-098 to the creator, once for each file that waits."""
-    new = [file for file in attachments if file["file_id"] is None and not file.get("told")]
+    """Record the failures so far; VE-098 to the creator, once for each file that waits."""
+    event_id, quote_id = event
     quote = await records.get_quote(conn, quote_id)
-    if quote is None or not new:
+    if quote is None:
         return
-    for file in new:
-        await task.notify(conn, quote.created_by, "VE-098", record=quote.number, file=file["name"])
-    marked = [{**file, "told": True} for file in attachments]
+    row = await (await conn.execute(_RETRY_AT_SQL, (tries,))).fetchone()
+    retry_at = None if row is None else row[0]
+    marked: list[File] = []
+    for file in attachments:
+        if file["file_id"] is None:
+            if not file.get("told"):
+                await task.notify(conn, quote.created_by, "VE-098", record=quote.number, file=file["name"])
+            file = {**file, "told": True, "tries": tries, "retry_at": retry_at}
+        marked.append(file)
+    await conn.execute(_SET_SQL, (Jsonb(marked), event_id))
+
+
+async def _give_up(
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    event: tuple[int, int],
+    attachments: list[File],
+    admins: tuple[str, ...],
+) -> None:
+    """VE-190 for each file that waits, to the creator and the admins; none is tried again."""
+    event_id, quote_id = event
+    quote = await records.get_quote(conn, quote_id)
+    if quote is None:
+        return
+    marked: list[File] = []
+    for file in attachments:
+        if file["file_id"] is None:
+            for person in dict.fromkeys((quote.created_by, *admins)):
+                await task.notify(conn, person, "VE-190", record=quote.number, file=file["name"])
+            file = {**file, "given_up": True}
+        marked.append(file)
     await conn.execute(_SET_SQL, (Jsonb(marked), event_id))

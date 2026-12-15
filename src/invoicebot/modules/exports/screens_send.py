@@ -135,10 +135,34 @@ async def _may_send(ctx: ModuleContext, operation: records.Operation, kind: str)
     return await may_change_versions(ctx, sale)
 
 
+async def _addressed_now(
+    ctx: ModuleContext, seams: Seams, operation_id: str
+) -> tuple[str, mail_out.Addressed | None] | None:
+    """The booking thread and who a reply on it goes to now (None: unreadable); None without a thread.
+
+    The mailbox is slow, so it is read before :func:`workable` locks the operation.
+    """
+    if seams.mail is None or not operation_id.isdecimal() or not rights.allowed(ctx.areas, "work"):
+        return None
+    thread_id = await records.booking_thread(ctx.conn, int(operation_id))
+    if thread_id is None:
+        return None
+    try:
+        addressed = await mail_out.addressed(
+            seams.mail, thread_id, seams.company_address, await store.people_emails(ctx.conn)
+        )
+    except StorageUnavailable:
+        addressed = None
+    return thread_id, addressed
+
+
 async def _reply_now(ctx: ModuleContext, seams: Seams, arg: str) -> _Ready | None:
     """The reply ``<operation>_<kind>`` names; else answered, and None."""
     operation_id, _, kind = arg.partition("_")
-    if kind not in letters.KINDS or (operation := await workable(ctx, operation_id)) is None:
+    if kind not in letters.KINDS:
+        return None
+    read = await _addressed_now(ctx, seams, operation_id)
+    if (operation := await workable(ctx, operation_id)) is None:
         return None
     if not await _may_send(ctx, operation, kind):
         await home(ctx)
@@ -148,12 +172,8 @@ async def _reply_now(ctx: ModuleContext, seams: Seams, arg: str) -> _Ready | Non
     if letter is None or thread_id is None or seams.mail is None:
         await card(ctx, seams, operation.id)
         return None
-    try:
-        addressed = await mail_out.addressed(
-            seams.mail, thread_id, seams.company_address, await store.people_emails(ctx.conn)
-        )
-    except StorageUnavailable:
-        addressed = None
+    # A thread linked since the read has other people: as unreadable, and the next press reads it.
+    addressed = None if read is None or read[0] != thread_id else read[1]
     if addressed is None:
         await ctx.reply("EM-079", record=operation.number)
         return None

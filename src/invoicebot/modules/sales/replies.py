@@ -140,6 +140,8 @@ async def arrived(
 
     async def tell(profile_id: str) -> None:
         await task.notify(conn, profile_id, text_id, record=quote.number, buttons=buttons, **values)
+        if trusted and mail.oversized:
+            await task.notify(conn, profile_id, "VE-189", record=quote.number)
 
     await notices.send_notice(task.settings, "reply", (quote.created_by, *admins), tell)
 

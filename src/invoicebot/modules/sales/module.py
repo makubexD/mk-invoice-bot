@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from functools import partial
 
-from invoicebot.kernel import guides
+from invoicebot.kernel import guides, notices
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import (
@@ -65,7 +65,8 @@ async def _file_evidence(seams: screens.Seams, task: TaskContext) -> None:
 
 
 async def _file_replies(seams: screens.Seams, task: TaskContext) -> None:
-    await reply_files.file_waiting(task, screens.files_of(task, seams), seams.mail)
+    admins = notices.admins(seams.roles.owner_profile, seams.roles.admin_profiles)
+    await reply_files.file_waiting(task, screens.files_of(task, seams), seams.mail, admins)
 
 
 def _live(erp: ErpConfig) -> LiveSection[SalesSettings]:

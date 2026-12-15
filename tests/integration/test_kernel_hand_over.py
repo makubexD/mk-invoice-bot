@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from code_key import CODE_KEY
+from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import store
@@ -37,7 +38,13 @@ class Started:
     def __init__(self) -> None:
         self.modules: list[str] = []
 
-    def start(self, module: Module, jobs: list[Callable[[TaskContext], Awaitable[None]]]) -> None:
+    async def mark(self, _conn: AsyncConnection[Any], module: Module) -> str:
+        return module.name
+
+    def start(
+        self, module: Module, jobs: list[Callable[[TaskContext], Awaitable[None]]], marker: str
+    ) -> None:
+        assert marker == module.name
         self.modules += [module.name] * len(jobs)
 
 
