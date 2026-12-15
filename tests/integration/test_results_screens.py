@@ -37,6 +37,22 @@ async def test_the_command_shows_the_newest_containers_result(
     assert "provisional" not in card
 
 
+@pytest.mark.parametrize(("typed", "shows_proforma"), [(True, True), (False, False)])
+async def test_a_typed_invoice_total_counts_only_once_confirmed(
+    db_pool: Pool, tmp_path: Path, typed: bool, shows_proforma: bool
+) -> None:
+    """R-E25, E-D472: Resultados shows the proforma until the admin confirms a typed total."""
+    async with db_pool.connection() as conn:
+        quote = await results_db.sale(conn, "RK-2026-015", "12000")
+        operation = await results_db.embarque(conn, quote, "RK-2026-015", None)
+        await results_db.export_file(conn, operation, "invoice", "12000", typed=typed)
+
+    replies = await chat_for(db_pool, tmp_path, CHANNELS[0]).send("/resultados")
+
+    [card] = replies.texts_with("RS-001")
+    assert ("(proforma)" in card) is shows_proforma
+
+
 async def test_a_container_with_nothing_final_says_what_is_missing(db_pool: Pool, tmp_path: Path) -> None:
     """R-W14: provisional, with the missing papers named."""
     async with db_pool.connection() as conn:

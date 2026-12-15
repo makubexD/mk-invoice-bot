@@ -329,8 +329,8 @@ A quotation accepted in the last 7 days is asked about too.
 tried against a fake issuer that signs and sends nothing to SUNAT: issue in SOL. Mail to the forwarder works once
 "Correos de agencia" ("Ajustes" → "Embarques") is set and the mailbox is signed in. Check the first real DAM reading by eye, and a seal made only of digits is never flagged.
 
-**Decide:** should a typed number or invoice total wait for the admin; should results show the proforma amount while a
-typed one waits?
+**Decided (2026-12-15):** a typed number or invoice total waits for the admin, and results show the proforma amount,
+marked "(proforma)", until it is confirmed.
 
 **Turning a kind of document on (R-E40, E6d).** The guide, the invoice and the credit note are separate kinds. Nothing
 here is built for the real SUNAT yet: no real issuer exists (E-D610), so a kind can only be tried in `test` against the
