@@ -20,6 +20,7 @@ from invoicebot.modules.expenses import after, api, expenses
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.records import Expense
 from invoicebot.modules.expenses.screens import PREFIX, Seams, screen
+from invoicebot.modules.expenses.screens_card import row_id
 from invoicebot.modules.expenses.screens_proof import stale
 from invoicebot.modules.expenses.texts_es import PIECES
 
@@ -67,9 +68,10 @@ async def _open_for(conn: AsyncConnection[Any], expense: Expense, person: str) -
 
 
 async def _asked_expense(ctx: ModuleContext, arg: str) -> Expense | None:
-    if not arg.isdecimal() or not ctx.module_on("results"):
+    expense_id = row_id(arg)
+    if expense_id is None or not ctx.module_on("results"):
         return None
-    expense = await api.get_expense(ctx.conn, ctx.areas, person=ctx.person, expense_id=int(arg))
+    expense = await api.get_expense(ctx.conn, ctx.areas, person=ctx.person, expense_id=expense_id)
     if expense is None or not await _open_for(ctx.conn, expense, ctx.person):
         return None
     return expense

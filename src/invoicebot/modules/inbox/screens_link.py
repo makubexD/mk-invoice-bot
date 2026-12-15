@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 #: Expenses read to choose from; far more than are ever open at once.
 _OPEN_MAX = 200
 _NAME_MAX = 40
+#: How a PDF's name ends once made plain: the dot is a look-alike (R-I5).
+_PDF_ENDINGS = ("․pdf", ".pdf")
 
 
 @dataclass(frozen=True)
@@ -43,7 +45,7 @@ def _pair(arg: str) -> tuple[str, int]:
 
 def _pdf_name(entry: records.Entry) -> str | None:
     """The first PDF the mail names; the names are already plain text, with a look-alike dot."""
-    return next((name for name in entry.files.split(", ") if name.lower().endswith("pdf")), None)
+    return next((name for name in entry.files.split(", ") if name.lower().endswith(_PDF_ENDINGS)), None)
 
 
 def _plain(names: tuple[str, ...]) -> str:
