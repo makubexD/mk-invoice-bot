@@ -21,7 +21,7 @@ from integration.purchases_chat import clean_purchases  # noqa: F401  autouse on
 from integration.sales_chat import OPERATIONS, sales_deps, with_data_dir
 from integration.test_exports_guide import _one, _operation
 from invoicebot.kernel import store
-from invoicebot.kernel.storage import Cell
+from invoicebot.kernel.storage import Cell, StorageRefused
 from invoicebot.kernel.text_store import StoredText, delete_text, save_text
 from invoicebot.modules.exports import documents, records
 from invoicebot.store.db import Pool
@@ -124,6 +124,49 @@ async def test_nuevo_pdf_prints_an_edit_made_in_the_sheet(db_pool: Pool, tmp_pat
 
     assert "Carga revisada" in packing.printed()
     assert await packing.names() == ["COT-2027-001_packing_list.pdf"]
+
+
+async def test_nuevo_pdf_after_the_sheet_went_to_the_bin_makes_a_new_sheet(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E37: a Sheet in the Drive bin is not an error; the list is made again from the weights."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+    async with db_pool.connection() as conn:
+        sheet_id = (await documents.get(conn, packing.id)).packing_sheet_id
+    assert sheet_id is not None
+    packing.folders.facts[sheet_id] = None  # the bin: look finds nothing
+
+    shown = _one(await packing.press("repdf"), "EM-045")
+
+    assert len(packing.made("create_spreadsheet")) == 2
+    assert "https://docs.google.com/spreadsheets/d/" in shown.text
+
+
+async def test_nuevo_pdf_after_the_sheet_was_deleted_for_good_makes_a_new_sheet(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E37: Drive refusing the Sheet (emptied bin, access lost) is as gone as a binned one."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+    packing.folders.fail("look", times=2, error=StorageRefused)
+
+    _one(await packing.press("repdf"), "EM-045")
+
+    assert len(packing.made("create_spreadsheet")) == 2
+
+
+async def test_nuevo_pdf_while_drive_cannot_answer_says_so_and_makes_no_sheet(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E23: EM-064, not EM-083; nothing is made until Drive answers."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+    packing.folders.fail("look", times=2)
+
+    _one(await packing.press("repdf"), "EM-064")
+
+    assert len(packing.made("create_spreadsheet")) == 1
 
 
 async def test_a_bad_cell_keeps_the_old_pdf(db_pool: Pool, tmp_path: Path) -> None:
