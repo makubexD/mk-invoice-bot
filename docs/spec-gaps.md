@@ -99,8 +99,8 @@ Covered: the requirements `R-Q1` to `R-Q79`, the decisions `E-D130` to `E-D694` 
 sections, and the 532 texts of section 5 (compared character for character with the catalogs: all equal), against
 `src/`, `migrations/` and `tests/`.
 
-| Id           | Gap                                                                                                                                                      |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Id           | Gap                                                                                                                                                                                                                                                                                                                        |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | R-Q15, R-Q26 | SUNAT's free file holds today's rate only, so a USD supplier price dated before today gives no cost. When the file rolls over to the next day, and what it lists on a weekend or a holiday, is not measured: today's quotation can show no rate then (VE-020, E-D725). CP-038 still marks no "la menor" across currencies. |
 
 Fixed in the same change: the request card offers "Confirmar pedido" (R-Q74), so a request whose rival never answered
@@ -178,7 +178,7 @@ post-MVP (D57).
 | BR-F03, D157   | A changed learned entry fixes its `PORTAL_BROKEN` gap only at the next start or reload. An approved link cannot be taught again (BR-S06), so for a broken one the gap and its waiting invoices stay until handled by hand; a directory portal serves only new invoices. Owner call (question 23). |
 | BR-E07         | Closed: audio, video and stickers are refused with BR-E07 (an open ERP screen answers it itself; a database person without one gets their usual answer); WhatsApp reactions and system events are dropped.                                                                                        |
 | BR-D03         | A folder or Excel failure before the mail exists ends in BR-S03 with no batch. Owner: does "prepared" cover filing? (question 27)                                                                                                                                                                 |
-| BR-F07, BR-F23 | After the captcha tries run out (BR-F23) the portal bullet reads "no encontré el comprobante" and no portal link is offered, as the timeout did before BR-F29. Owner: its own bullet and the link?                                                                                                |
+| BR-F07, BR-F23 | Closed: after the captcha tries run out (BR-F23) the attempt reads as `captcha_unsolvable` (D209 (4)), so BR-F07 shows its own BR-F04 bullet and the portal link (D208 (2)), as the timeout does since BR-F29. No change needed.                                                                  |
 | BR-D04, BR-S05 | Only the message exists: `/enviar` and the write tools are post-MVP.                                                                                                                                                                                                                              |
 
 Fixed in the same change: GitHub gets an issuer name only from the padrón (R-11.12); an edit after [Confirmar] asks
