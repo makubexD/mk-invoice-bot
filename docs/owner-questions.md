@@ -27,6 +27,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 15    | Catálogo        | Five small card and category fixes                | Decided: yes               |
 | 16    | Catálogo        | Allowed senders for the mail load                 | Leave unbuilt              |
 | 19    | All modules     | Alert when a job fails after the reply was sent   | Add the alert              |
+| 22    | Captura         | An approved portal link that stops working        | Keep it                    |
 | **C** |                 | **Later or on hold**                              |                            |
 | 17    | Impuestos       | Tax trail, five points                            | As in the mock-ups         |
 | 18    | Repo            | Make it private and rename it (O1 to O4)          | Wait for Meta verification |
@@ -283,6 +284,16 @@ Bot:  ⚙️ No terminé un trabajo pendiente de {módulo}. Mira el registro del
 
 - **Recommended:** A. You would otherwise believe the file was saved.
 - **Source:** [spec-gaps.md](spec-gaps.md), Observability, "After commit".
+
+### 22. Captura: an approved portal link that stops working
+
+A link you approved cannot be taught again, so when its portal keeps failing, the bot keeps saying "portal con
+fallas" until someone adds that portal to the bot's own list.
+
+- **A.** Let a newer link from the sender replace a broken approved one (you approve it again). **B.** Keep it: a
+  developer adds the portal.
+- **Recommended:** B until it happens once.
+- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-F03, D157".
 
 ## C. Later or on hold
 

@@ -18,6 +18,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.config.digest import config_digest
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import (
     DEFAULT_RETRY_SCHEDULE,
@@ -33,6 +34,7 @@ from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchedFile, Fetcher, FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.browser.protocol import CaptchaForm
 from invoicebot.fetchers.perunio import PerunioFetcher
+from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, Schedule, make_fetch_handler
 from invoicebot.pipeline.manual_message import portal_for
@@ -68,6 +70,7 @@ from invoicebot.rules.messages_es import (
 from invoicebot.states import StateMoved
 from invoicebot.store import captchas, learned_portals
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
+from invoicebot.store.gaps import get_gap
 from invoicebot.store.invoices import create_invoice, load_reading, save_reading, set_flow, set_state
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import DocKey, doc_key_text
@@ -1978,7 +1981,13 @@ async def test_broken_learned_portal_gets_the_br_f03_line(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     tmp_path: Path,
 ) -> None:
-    """BR-F03, D219: a learned portal with an open broken gap is named broken, like a directory one."""
+    """BR-F03, D219: a learned portal with an open broken gap is named broken, like a directory one.
+
+    The gap records the learned entry's digest, so a changed entry can fix it (D157).
+    """
+    entry = Portal(key=f"learned-{UNKNOWN_RUC}", adapter="generic_form", status="active")
+    async with db_pool.connection() as conn:
+        await learned_portals.save(conn, int(UNKNOWN_RUC), 1, entry, learned_portals.WORKED)
     profile_id = f"fetch-{uuid4().hex}"
     reading = Reading(
         fields={**_reading().fields, "ruc_emisor": _field(UNKNOWN_RUC)},
@@ -1994,8 +2003,12 @@ async def test_broken_learned_portal_gets_the_br_f03_line(
 
     async with db_pool.connection() as conn:
         outbox = await _outbox(conn, profile_id)
+        gap = await get_gap(conn, fingerprint("PORTAL_BROKEN", entry.key))
+        await conn.execute("DELETE FROM learned_portals WHERE ruc_emisor = %s", (int(UNKNOWN_RUC),))
     assert [rule_id for _text, rule_id in outbox] == ["BR-F07"]
     assert MESSAGES["BR-F03"].format(portal=STORE_FALLBACK_OF) in outbox[0][0]
+    assert gap is not None
+    assert gap.raised_with == config_digest(entry)
 
 
 @pytest.mark.usefixtures("_clean_fetch_attempts")

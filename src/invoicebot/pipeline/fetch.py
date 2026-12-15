@@ -35,6 +35,7 @@ from invoicebot.config.models import (
     EMAIL_INBOX_FETCHER,
     Config,
     Flow,
+    Portal,
     StoreDirectory,
 )
 from invoicebot.extract.confirm import confirmed_by_xml, confirmed_names
@@ -59,7 +60,7 @@ from invoicebot.fetchers.chain import (
     retry_delay,
     technical_retry_delay,
 )
-from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX
+from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, learned_ruc
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields
@@ -458,14 +459,22 @@ async def _raise_broken_gap(
     if not await technical_streak(conn, result.portal_key, inputs.cfg.gaps.broken_after):
         return False
     ctx = GapContext(profiles=inputs.cfg.profiles, gaps_cfg=inputs.cfg.gaps)
-    gap = await raise_gap(conn, ctx, _broken_sighting(inputs, reading, result.portal_key, result.reason))
+    ruc = learned_ruc(result.portal_key)
+    portal = (
+        inputs.directory.portals.get(result.portal_key)
+        if ruc is None
+        else await learned_portals.usable_entry(conn, ruc)
+    )
+    sighting = _broken_sighting(inputs, reading, result.portal_key, portal, result.reason)
+    gap = await raise_gap(conn, ctx, sighting)
     return gap.state in _BROKEN_GAP_STATES
 
 
-def _broken_sighting(inputs: _Inputs, reading: Reading, portal_key: str, reason: FetchReason) -> GapSighting:
+def _broken_sighting(
+    inputs: _Inputs, reading: Reading, portal_key: str, portal: Portal | None, reason: FetchReason
+) -> GapSighting:
     """Build one PORTAL_BROKEN sighting from the result and the reading (BR-F03, R-11.12, D157)."""
     ruc_emisor = reading.value("ruc_emisor")
-    portal = inputs.directory.portals.get(portal_key)
     return GapSighting(
         kind=PORTAL_BROKEN,
         parts=(portal_key,),
@@ -576,12 +585,10 @@ async def _prove_learned_entry(conn: AsyncConnection[Any], portal_key: str | Non
     An entry in any other state keeps it, and a directory entry has no learned row. The
     caller owns the transaction.
     """
-    if portal_key is None or not portal_key.startswith(LEARNED_KEY_PREFIX):
+    ruc_emisor = None if portal_key is None else learned_ruc(portal_key)
+    if ruc_emisor is None:
         return
-    ruc_emisor = portal_key.removeprefix(LEARNED_KEY_PREFIX)
-    if not ruc_emisor.isdecimal():
-        return
-    row = await learned_portals.get(conn, int(ruc_emisor))
+    row = await learned_portals.get(conn, ruc_emisor)
     if row is not None:
         await learned_portals.set_state(
             conn, row.ruc_emisor, row.link_version, (learned_portals.TRIAL,), learned_portals.WORKED

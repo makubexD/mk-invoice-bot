@@ -75,6 +75,12 @@ def _template(field: ProbedField) -> str:
     return _TEMPLATES[field.value_name or ""]
 
 
+def learned_ruc(portal_key: str) -> int | None:
+    """Return the issuer RUC in a learned entry's key, or None for any other key (D219)."""
+    ruc = portal_key.removeprefix(LEARNED_KEY_PREFIX)
+    return int(ruc) if ruc != portal_key and ruc.isdecimal() else None
+
+
 def draft_portal(report: ProbeReport, url: str, ruc_emisor: str) -> Portal | None:
     """Return the ``generic_form`` entry the report describes, or None when it cannot run.
 
