@@ -273,3 +273,12 @@ def test_a_signed_total_of_movements_is_read_by_its_size(figure: str) -> None:
     result = match(_text([*lines, f"Total cargos {figure}"]), ACCOUNTS)
     assert isinstance(result, Matched)
     assert result.total_out == Decimal("1234.50")
+
+
+@pytest.mark.parametrize("suffix", ["DR", "CR"])
+def test_a_dr_or_cr_suffix_on_a_closing_balance_is_not_a_sign(suffix: str) -> None:
+    """R-G33: no account known prints DR/CR; the figure is read as written, so the spec follows the code."""
+    lines = range_lines("1234", "SOLES", *NOV, closing=None)
+    result = match(_text([*lines, f"Saldo final 1,234.50 {suffix}"]), ACCOUNTS)
+    assert isinstance(result, Matched)
+    assert result.closing == Decimal("1234.50")
