@@ -12,6 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
+    DB_CHATTER,
     OWNER,
     CatalogChat,
     Channel,
@@ -228,3 +229,30 @@ async def test_a_press_for_a_gasto_that_is_not_there_links_nothing(db_pool: Pool
         await chat.press(button_id)
 
     assert await _linked(db_pool) == []
+
+
+async def test_a_person_with_only_gastos_answers_the_question(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D460: the link is Gastos' own, so a person with the gastos grant alone is asked and links."""
+    chat = _chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
+    await chat.ready()
+    done = await _register(db_pool, chat, "Transporte")
+
+    [question] = [r for r in done if r.rule_id == "GA-041"]
+    assert [b.title for b in question.buttons] == ["COT-2026-014", "COT-2026-013", "De ninguno"]
+    answered = await chat.press(_press_of(done, "COT-2026-013"))
+
+    assert "COT-2026-013" in answered.texts_with("GA-042")[0]
+    assert await _linked(db_pool) == ["COT-2026-013"]
+
+
+async def test_the_question_offers_the_eight_newest_containers(db_pool: Pool, tmp_path: Path) -> None:
+    """The code offers the first 8 containers it is given and "De ninguno" (the cap is not in the spec)."""
+    many = [(n, f"COT-2026-{n:03d}") for n in range(20, 0, -1)]
+    chat = _chat(db_pool, tmp_path, "telegram", boxes=many)
+
+    done = await _register(db_pool, chat, "Transporte")
+
+    [question] = [r for r in done if r.rule_id == "GA-041"]
+    assert [b.title for b in question.buttons] == [f"COT-2026-{n:03d}" for n in range(20, 12, -1)] + [
+        "De ninguno"
+    ]
