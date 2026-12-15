@@ -237,7 +237,9 @@ def _unread_buttons(invoice_id: int) -> list[dict[str, str]]:
 
 def _setup() -> TeachSetup:
     """Return a setup with the example config's profiles and a public-address resolver."""
-    return TeachSetup(profiles=dict(load_config(EXAMPLE).profiles), resolver=FakeResolver())
+    return TeachSetup(
+        profiles=dict(load_config(EXAMPLE).profiles), owner_profile="yo", resolver=FakeResolver()
+    )
 
 
 def _button_press(profile_id: str, button_id: str) -> InboundMessage:

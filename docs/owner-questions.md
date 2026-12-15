@@ -15,15 +15,15 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 4     | Recibos         | Answer to a plain "hola"                         | Once a day                 |
 | **B** |                 | **A fix or a spec correction waits for you**     |                            |
 | 5     | Captura         | Reply when a file cannot be downloaded           | New short text             |
-| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open       | Keep it on that invoice    |
-| 7     | Captura         | Old-date warning with the official PDF           | Keep the warning           |
-| 8     | Captura         | Who approves a portal link                       | Owner only                 |
+| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open       | Decided: A                 |
+| 7     | Captura         | Old-date warning with the official PDF           | Decided: A                 |
+| 8     | Captura         | Who approves a portal link                       | Decided: A                 |
 | 9     | Captura         | Promised in the spec, not in the bot             | Build one, drop three      |
 | 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub     | See entry                  |
 | 11    | Ventas          | Prices in a new version of a lapsed quotation    | Old prices, you check      |
 | 12    | Ventas, Compras | Names and sentences in mails and notices         | Follow the spec            |
-| 13    | Embarques       | Who gets the reminders; DNI in the history       | All admins; remove DNI     |
-| 14    | Gastos          | Say why a RUC was refused                        | Yes                        |
+| 13    | Embarques       | Who gets the reminders; DNI in the history       | Decided: all, remove       |
+| 14    | Gastos          | Say why a RUC was refused                        | Decided: yes               |
 | 15    | Catálogo        | Five small card and category fixes               | Do them                    |
 | 16    | Catálogo        | Allowed senders for the mail load                | Leave unbuilt              |
 | **C** |                 | **Later or on hold**                             |                            |
@@ -135,24 +135,27 @@ Tú:   [📎 Te envío el PDF]  (and then the PDF)
 Bot:  (files it on that invoice)
 ```
 
+- **Decided (coordinator, 2026-12-14, the owner may overrule):** A. Built.
 - **Recommended:** A. You already said which invoice by pressing the button.
-- **Blocks:** R-S12. **Source:** spec-gaps row R-S12.
+- **Source:** R-S12.
 
 ### 7. Captura: old invoice read from the official PDF
 
 The spec says no "⚠️ Revisa" when the official PDF gave the data. The bot still shows it for an old date.
 
 - **A.** Keep the age warning and correct the spec. **B.** Remove it.
+- **Decided (coordinator, 2026-12-14, the owner may overrule):** A. Spec corrected.
 - **Recommended:** A. An old invoice needs a look however it was read.
-- **Blocks:** R-S14. **Source:** spec-gaps row R-S14.
+- **Source:** R-S14.
 
 ### 8. Captura: who approves a taught portal link
 
 The spec says the owner. The bot lets any admin.
 
 - **A.** Owner only. **B.** Any admin (correct the spec).
+- **Decided (coordinator, 2026-12-14, the owner may overrule):** A. Built.
 - **Recommended:** A. It decides which websites the bot opens.
-- **Blocks:** R-10.2. **Source:** spec-gaps row R-10.2.
+- **Source:** R-10.2.
 
 ### 9. Captura: promised in the spec, missing in the bot
 
@@ -219,7 +222,8 @@ The spec version of 12b and 12c puts CP-519, VE-512 and VE-514 to VE-518 to use,
 | a. "BL sin aprobar" and "sin packing list" reminders skip the other admins | all admins / owner only | All admins, as R-E4 is built (the load owner keeps EM-054) | R-E26, R-E28 |
 | b. The history keeps the driver's licence and DNI                          | remove values / keep    | Remove: personal data nobody needs there                   | R-E1         |
 
-- **Blocks:** these two fixes. **Source:** spec-gaps rows R-E26, R-E28 and R-E1.
+- **Decided** 2026-12-14 by the coordinator, you may overrule: all admins get both reminders, and the
+  history names the licence and DNI without their values (rows already stored stay as they are).
 
 ### 14. Gastos: a refused RUC
 
@@ -230,7 +234,7 @@ Bot:  SUNAT no tiene el RUC 20XXXXXXXXX. Revísalo y envíamelo de nuevo.
 ```
 
 - **Options:** yes / no. **Recommended:** yes, you can tell a typing mistake from a fault.
-- **Blocks:** this fix. **Source:** spec-gaps row R-G5, E-D046.
+- **Decided 2026-12-14** (coordinator; the owner may overrule): yes, built as GA-048 and GA-049.
 
 ### 15. Catálogo: five small fixes
 
