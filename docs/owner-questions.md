@@ -967,3 +967,17 @@ first load, which exists so people decide such joins (E-D051, E-D058). Nothing i
 
 - **Blocks:** a small brief in `catalog/match.py` with a test.
 - **Source:** brief 1215-1622, point (a); review of #537.
+
+### 67. Compras: the same product on two lines of a sale
+
+A sale may hold one product on two lines (Ventas does not stop it). "Pedir a proveedor" then makes two request lines
+for that product (`suggest.to_buy`, R-Q52). The supplier is asked for it twice, may price the two lines differently,
+and the cost of the sale (`purchases.api.costs`) keeps one price per product, so the later line silently wins. The spec
+(R-Q52, R-Q58) does not say what to do. Nothing is changed.
+
+| Options                                                                                                          | Recommended and why                                                     |
+| ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| A. Join them: one request line per product, quantities added / B. Keep two lines, as today / C. Refuse in Ventas | A: the supplier prices a product once, and the cost is kept per product |
+
+- **Blocks:** a small brief in `purchases/suggest.py` (A) with a test; no new text is needed for A.
+- **Source:** brief 1215-1623; left over from #520.
