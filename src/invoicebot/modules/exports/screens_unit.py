@@ -111,6 +111,15 @@ async def _unit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
         await ask(ctx, operation)
 
 
+def typed_facts(text: str) -> dict[str, unit.Value]:
+    """The facts a pasted block states that pass their checks.
+
+    A value that fails its check (a typo, a tare that may mean two weights) is dropped, so it does not
+    wipe what is noted.
+    """
+    return {name: value for name, value in unit.parse(text).items() if value is not None}
+
+
 @step("unit")
 async def _block(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     """Save what the block holds, over what was noted, and show it (EM-019)."""
@@ -121,9 +130,7 @@ async def _block(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     if await waits(ctx, operation, GUIDE):
         return
     # ``text`` has the lines joined by spaces (E-D273).
-    read = unit.parse("\n".join(msg.text_lines) or text)
-    if read.get("tare_kg") is None:  # one that may mean two weights does not wipe the noted one
-        read.pop("tare_kg", None)
+    read = typed_facts("\n".join(msg.text_lines) or text)
     if not read:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-020"])
         return

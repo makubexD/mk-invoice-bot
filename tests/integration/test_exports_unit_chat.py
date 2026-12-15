@@ -73,7 +73,7 @@ async def test_the_block_is_shown_and_confirmed(db_pool: Pool, tmp_path: Path, c
 
 
 async def test_a_correction_replaces_only_what_it_holds(db_pool: Pool, tmp_path: Path) -> None:
-    """R-E13: "Corregir" takes the block again; the other values stay."""
+    """R-E13: "Corregir" takes the block again; other values stay, and a bad one wipes nothing."""
     chat = exports_chat(db_pool, tmp_path, "telegram")
     operation_id = await _operation(db_pool, chat)
     shown = await _paste(chat, operation_id, "Contenedor: ABCU1234567\nTara: 3900\nPlaca: AAA-111")
@@ -82,7 +82,8 @@ async def test_a_correction_replaces_only_what_it_holds(db_pool: Pool, tmp_path:
     await chat.send("Placa: BBB-222\nContenedor: malo")
 
     noted = await _unit(db_pool, operation_id)
-    assert (noted.plate_tractor, noted.tare_kg, noted.container) == ("BBB-222", Decimal("3900"), None)
+    held = (noted.plate_tractor, noted.tare_kg, noted.container)
+    assert held == ("BBB-222", Decimal("3900"), "ABCU1234567")
 
 
 async def test_a_tare_that_may_be_two_weights_keeps_the_noted_one(db_pool: Pool, tmp_path: Path) -> None:
