@@ -21,7 +21,8 @@ def upgrade() -> None:
     """Replace the index on the concept text with one on its md5."""
     op.execute("DROP INDEX expenses_book_rows_concept")
     op.execute(
-        "CREATE INDEX expenses_book_rows_concept ON expenses_book_rows (md5(sheet_code), date_text, md5(concept))"
+        "CREATE INDEX expenses_book_rows_concept ON expenses_book_rows "
+        "(md5(sheet_code), date_text, md5(concept))"
     )
 
 
