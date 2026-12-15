@@ -143,5 +143,7 @@ async def test_another_admin_cannot_change_an_owner_only_set(db_pool: Pool, tmp_
 
     assert refused.rule_id == "AD-156"
     assert await ana.rows() == {}
+    [group] = await ana.press(refused, "Volver")
+    assert group.rule_id == "AD-065"
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM channel_windows WHERE recipient = 'ana'")

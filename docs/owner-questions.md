@@ -7,49 +7,58 @@ Answer with the number and the letter, for example "1C, 2 yes".
 
 ## Summary
 
-| #     | Area            | Decide                                            | Recommended                  |
-| ----- | --------------- | ------------------------------------------------- | ---------------------------- |
-| **A** |                 | **Blocking: a build waits for you**               |                              |
-| 1     | People          | Add Telegram to a WhatsApp person, contact cards  | Approve the mock-ups         |
-| 2     | Gastos          | "A document is missing" screens                   | Decided: built               |
-| 3     | Embarques       | "Resultado" button on the card                    | Decided: A                   |
-| 4     | Recibos         | Answer to a plain "hola"                          | Decided: once a day, built   |
-| 24    | Embarques       | Font, sizes and positions of the packing list     | Decided: yes, built          |
-| 38    | All modules     | ERP mail while the send switch is off             | ERP follows the switch       |
-| **B** |                 | **A fix or a spec correction waits for you**      |                              |
-| 5     | Captura         | Reply when a file cannot be downloaded            | Decided: A, built            |
-| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                   |
-| 7     | Captura         | Old-date warning with the official PDF            | Decided: A                   |
-| 8     | Captura         | Who approves a portal link                        | Decided: A                   |
-| 9     | Captura         | Promised in the spec, not in the bot              | Decided: a built, drop three |
-| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub      | Decided: keep, fix the spec  |
-| 11    | Ventas          | Prices in a new version of a lapsed quotation     | Decided: A, built            |
-| 12    | Ventas, Compras | Names and sentences in mails and notices          | Decided: yes                 |
-| 13    | Embarques       | Who gets the reminders; DNI in the history        | Decided: all, remove         |
-| 14    | Gastos          | Say why a RUC was refused                         | Decided: yes                 |
-| 15    | Catálogo        | Five small card and category fixes                | Decided: yes                 |
-| 16    | Catálogo        | Allowed senders for the mail load                 | Decided: unbuilt             |
-| 19    | All modules     | Alert when a job fails after the reply was sent   | Decided: A, built            |
-| 22    | Captura         | Razón social beside the buyer's RUC               | Build as drawn               |
-| 23    | Captura         | An approved portal link that stops working        | Keep it                      |
-| 25    | Captura         | Shop name for a portal you taught                 | Padrón name, else RUC        |
-| 26    | Captura         | SUNAT line on your own company's invoice          | Leave it out                 |
-| 27    | Captura         | A filing failure before the mail                  | Keep it                      |
-| 28    | Captura         | "I will add the PDF later"                        | Change the text              |
-| 29    | Captura         | What the queue limit counts                       | Invoices with work due       |
-| 30    | Captura         | Pause between requests to one portal              | Drop the sentence            |
-| 31    | Captura         | Second Microsoft sign-in method                   | Change the requirement       |
-| 32    | Catálogo        | Two names that differ only by an accent           | Decided: A                   |
-| 33    | Ventas          | Money in favour when the mail bounces             | Keep it                      |
-| 34    | Ventas          | Only some addresses bounce                        | Keep it                      |
-| 35    | Embarques       | Typed invoice total waiting for the admin         | Resultados shows proforma    |
-| 36    | Ventas          | "Corregir correo" keeps the old address           | Remove the bounced one       |
-| 37    | Captura         | What BR-F07 says after a captcha timeout          | Say so, offer the link       |
-| **C** |                 | **Later or on hold**                              |                              |
-| 17    | Impuestos       | Tax trail, five points                            | Parked                       |
-| 18    | Repo            | Make it private and rename it (O1 to O4)          | Decided: stay public         |
-| 20    | Captura         | Sender text when a resend meets a broken template | Decided: A, built            |
-| 21    | Captura         | A retaken photo that does not quote the old one   | Keep it open                 |
+| #     | Area            | Decide                                             | Recommended                  |
+| ----- | --------------- | -------------------------------------------------- | ---------------------------- |
+| **A** |                 | **Blocking: a build waits for you**                |                              |
+| 1     | People          | Add Telegram to a WhatsApp person, contact cards   | Approve the mock-ups         |
+| 2     | Gastos          | "A document is missing" screens                    | Decided: built               |
+| 3     | Embarques       | "Resultado" button on the card                     | Decided: A                   |
+| 4     | Recibos         | Answer to a plain "hola"                           | Decided: once a day, built   |
+| 24    | Embarques       | Font, sizes and positions of the packing list      | Decided: yes, built          |
+| 38    | All modules     | ERP mail while the send switch is off              | ERP follows the switch       |
+| **B** |                 | **A fix or a spec correction waits for you**       |                              |
+| 5     | Captura         | Reply when a file cannot be downloaded             | Decided: A, built            |
+| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open         | Decided: A                   |
+| 7     | Captura         | Old-date warning with the official PDF             | Decided: A                   |
+| 8     | Captura         | Who approves a portal link                         | Decided: A                   |
+| 9     | Captura         | Promised in the spec, not in the bot               | Decided: a built, drop three |
+| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub       | Decided: keep, fix the spec  |
+| 11    | Ventas          | Prices in a new version of a lapsed quotation      | Decided: A, built            |
+| 12    | Ventas, Compras | Names and sentences in mails and notices           | Decided: yes                 |
+| 13    | Embarques       | Who gets the reminders; DNI in the history         | Decided: all, remove         |
+| 14    | Gastos          | Say why a RUC was refused                          | Decided: yes                 |
+| 15    | Catálogo        | Five small card and category fixes                 | Decided: yes                 |
+| 16    | Catálogo        | Allowed senders for the mail load                  | Decided: unbuilt             |
+| 19    | All modules     | Alert when a job fails after the reply was sent    | Decided: A, built            |
+| 22    | Captura         | Razón social beside the buyer's RUC                | Build as drawn               |
+| 23    | Captura         | An approved portal link that stops working         | Keep it                      |
+| 25    | Captura         | Shop name for a portal you taught                  | Padrón name, else RUC        |
+| 26    | Captura         | SUNAT line on your own company's invoice           | Leave it out                 |
+| 27    | Captura         | A filing failure before the mail                   | Keep it                      |
+| 28    | Captura         | "I will add the PDF later"                         | Change the text              |
+| 29    | Captura         | What the queue limit counts                        | Invoices with work due       |
+| 30    | Captura         | Pause between requests to one portal               | Drop the sentence            |
+| 31    | Captura         | Second Microsoft sign-in method                    | Change the requirement       |
+| 32    | Catálogo        | Two names that differ only by an accent            | Decided: A                   |
+| 33    | Ventas          | Money in favour when the mail bounces              | Keep it                      |
+| 34    | Ventas          | Only some addresses bounce                         | Keep it                      |
+| 35    | Embarques       | Typed invoice total waiting for the admin          | Resultados shows proforma    |
+| 36    | Ventas          | "Corregir correo" keeps the old address            | Remove the bounced one       |
+| 37    | Captura         | What BR-F07 says after a captcha timeout           | Say so, offer the link       |
+| 39    | Embarques       | A forged customer mail adds a payment file         | Warn, and ask first          |
+| 40    | Embarques       | An unverified forwarder in a linked thread         | Read, but cap the offers     |
+| 41    | Compras         | A buyer refused the expense still sees Pagar       | Hide the button              |
+| 42    | Compras, Ventas | Reply notices have no rate limit                   | Cap per hour                 |
+| 43    | Catálogo        | Seed fields accepted but not stored                | Store them                   |
+| 44    | Compras         | Credit-note arithmetic (E-D295)                    | Keep it                      |
+| 45    | Compras         | Warehouse mail names no supplier (E-D384)          | Keep it                      |
+| 46    | Embarques       | A number asked after a passing check does not wait | Make it wait                 |
+| 47    | Embarques       | "Known address" means verified or sent (#192)      | Sent only                    |
+| **C** |                 | **Later or on hold**                               |                              |
+| 17    | Impuestos       | Tax trail, five points                             | Parked                       |
+| 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public         |
+| 20    | Captura         | Sender text when a resend meets a broken template  | Decided: A, built            |
+| 21    | Captura         | A retaken photo that does not quote the old one    | Keep it open                 |
 
 ## A. Blocking: a build waits for you
 
@@ -509,6 +518,91 @@ Bot:  ❗ No pude obtener el XML/PDF de
 - **A.** The new bullet and the portal link, in BR-F07 and BR-F13. **B.** The new bullet, no link. **C.** Keep it.
 - **Recommended:** A: it says what happened, and you can finish on the portal yourself.
 - **Source:** [spec-gaps.md](spec-gaps.md), BR-F07; D208, D209.
+
+### 39. Embarques: a forged customer mail adds a payment file
+
+A mail in an open booking's thread, from the customer's address, saves its files as a "payment" file and offers
+"Registrar pago". An address can be forged, so an unverified mail only makes the admins get EM-081; the file is saved
+and the offer still goes out (`mail_in.py`, `mail_files.py`).
+
+- **A.** Keep it: the warning is enough. **B.** An unverified mail saves the file but offers no "Registrar pago" until an
+  admin confirms. **C.** An unverified mail is not read for payments at all.
+- **Recommended:** B: the file is not lost and nobody registers money from a forged mail.
+- **Source:** R-E34, R-E35; EM-081.
+
+### 40. Embarques: an unverified forwarder in a linked thread
+
+In a linked thread, a mail from an address on the forwarder list is read even when the mail is not verified. Its files
+are saved and read, and the number of offers it can raise has no limit (`mail_in.py`).
+
+- **A.** Keep it. **B.** Read it, but at most a few offers per mail and per day. **C.** Read it only when verified.
+- **Recommended:** B: a forged forwarder cannot fill the chat, and a real one is not blocked by a mail provider that
+  does not verify.
+- **Source:** `exports/mail_in.py`.
+
+### 41. Compras: a buyer refused the expense still sees "Pagar"
+
+When the buyer may not change the request's expense, filing an invoice says so (CP-173), but the card still shows
+"Pagar" and the next tap says no again (E-D301; `screens_card.py`).
+
+- **A.** Keep it. **B.** Hide "Pagar" for who may not change the expense.
+- **Recommended:** B: a button that always refuses is noise.
+- **Source:** E-D301.
+
+### 42. Compras, Ventas: reply notices have no rate limit
+
+Each supplier or customer reply sends a notice to the creator and the admins. A supplier who replies fifty times sends
+fifty notices (`purchases/mail_events.py`, `sales/replies.py`).
+
+- **A.** Keep it. **B.** At most one notice per request per hour, the rest wait for the next. **C.** One daily summary.
+- **Recommended:** B.
+- **Source:** `purchases/mail_events.py`, `sales/replies.py`.
+
+### 43. Catálogo: seed fields that are accepted and not stored
+
+The first-load seed accepts a supplier's `trade_names` and `notes`, and a product's `pack`, and keeps none of them
+(`catalog_load/seed.py`).
+
+- **A.** Store them: add the fields. **B.** Refuse them in the seed, so nobody believes they were kept. **C.** Keep it.
+- **Recommended:** B now: the catalog has no place for them; A when a screen needs one.
+- **Source:** `catalog_load/seed.py`.
+
+### 44. Compras: the credit-note arithmetic
+
+E-D295: owed is the final total with IGV minus payments plus refunds. A note counts only while the supplier owes money
+back, and brings that balance to zero at most; the excess stays on the note. It was decided in a spec, never shown to
+you.
+
+- **A.** Keep it. **B.** An excess is refunded to the next request of the supplier. **C.** An excess is an error.
+- **Recommended:** A.
+- **Source:** E-D295, R-Q64.
+
+### 45. Compras: the warehouse mail names no supplier
+
+E-D384: the difference mail says "pedido <number>" and not whom the goods were bought from.
+
+- **A.** Keep it. **B.** Name the supplier.
+- **Recommended:** A: the warehouse needs the order, and the price talk stays with you.
+- **Source:** E-D384.
+
+### 46. Embarques: a number asked after a passing check does not wait
+
+PR #191 point 3. A typed total waits for the admin (#35). A number asked after every check passed does not, yet it
+counts each document once in a later correction and in Resultados, so a wrongly typed one can merge or double a
+document.
+
+- **A.** Make it wait too. **B.** Keep it.
+- **Recommended:** A, with #35.
+- **Source:** PR #191, point 3; E-D472.
+
+### 47. Embarques: what makes an address "known"
+
+An address counts as known for the booking mail when an earlier message in the thread was verified or was sent by the
+company (`mail_out.py`, PR #192).
+
+- **A.** Keep it. **B.** Only after the company has written to it.
+- **Recommended:** B: a verified mail proves who wrote it, not that you trust them.
+- **Source:** PR #192.
 
 ## C. Later or on hold
 
