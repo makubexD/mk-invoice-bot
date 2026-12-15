@@ -153,13 +153,13 @@ def _accounts(ctx: ModuleContext, seams: Seams, currency: str) -> list[expenses_
     """The active accounts and, for soles or dollars, cash; the usual one first."""
     settings = seams.expenses_env(ctx).settings
     accounts = [account for account in settings.accounts if account.active]
+    chosen = seams.settings.current.default_account
+    if not any(account.code == chosen for account in accounts):
+        # §3: none chosen, or the chosen one off: the first active PEN bank account is the usual.
+        chosen = next((account.code for account in accounts if account.currency == "PEN"), None)
     if currency in ("PEN", "USD"):
         code = expenses_api.CASH_CODE
         accounts.append(expenses_api.account_of(settings, code, "PEN" if currency == "PEN" else "USD"))
-    chosen = seams.settings.current.default_account
-    if not any(account.code == chosen for account in accounts):
-        # §3: with none chosen, or a chosen one now off, the usual account is the first active PEN one.
-        chosen = next((account.code for account in accounts if account.currency == "PEN"), None)
     return sorted(accounts, key=lambda account: account.code != chosen)
 
 

@@ -84,11 +84,8 @@ async def _rated(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     if rate is None or not 0 < rate < _RATE_MAX:
         await ctx.reply("VE-020")
         return
-    margin = (
-        Decimal(str(ctx.focus.state.get("margin", seams.settings.current.margin_pct)))
-        if ctx.focus
-        else seams.settings.current.margin_pct
-    )
+    state = ctx.focus.state if ctx.focus else {}
+    margin = Decimal(str(state.get("margin", seams.settings.current.margin_pct)))
     _suggest_after_commit(ctx, seams, msg, quote, _Terms(margin, rate))
 
 
