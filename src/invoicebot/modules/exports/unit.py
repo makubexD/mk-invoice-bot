@@ -61,10 +61,8 @@ def _words(label: str) -> str:
     """``label`` as it is compared: no accents, capitals, dots, bullets or bold marks."""
     marked = label.replace("°", " ").replace("º", " ")  # "N° Contenedor", "Nº DAM"
     plain = unicodedata.normalize("NFKD", marked).encode("ascii", "ignore").decode()
-    words = " ".join(
-        _NUMBER_MARK.sub("", " ".join(plain.casefold().split())).replace(".", "").strip(" \t*_-•").split()
-    )
-    return words
+    unmarked = _NUMBER_MARK.sub("", " ".join(plain.casefold().split()))
+    return " ".join(unmarked.replace(".", "").strip(" \t*_-•").split())
 
 
 _BY_LABEL = {_words(label): name for name, labels in _FIELDS.items() for label in labels}
