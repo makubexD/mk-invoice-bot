@@ -640,6 +640,14 @@ class OutboxSender:
                 "id": row.id,
             },
         )
+        logger.warning(
+            "outbox row %d on channel %s failed (%s), attempt %d, retry in %d min",
+            row.id,
+            row.channel,
+            failure.error_class,
+            attempts,
+            backoff_minutes(attempts),
+        )
         return False
 
 

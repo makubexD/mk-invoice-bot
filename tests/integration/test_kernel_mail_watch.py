@@ -144,7 +144,10 @@ async def test_a_failing_handler_holds_the_cursor_then_is_given_up(rig: Rig) -> 
     for _ in range(MAX_ROUTE_ATTEMPTS - 2):
         with pytest.raises(TaskDegraded):  # held: each check counts as a failed run (BR-O08)
             await rig.watch.tick()
-    await rig.watch.tick()  # the last try gives it up and the cursor moves
+    with pytest.raises(
+        TaskDegraded
+    ):  # the last try gives it up and the cursor moves, and the admins hear of it
+        await rig.watch.tick()
 
     assert await rig.seen() == {good.id: "sales", bad.id: None}
     assert await rig.cursor() == "2"
@@ -169,10 +172,10 @@ async def test_a_refused_mail_is_given_up(rig: Rig) -> None:
     rig.mail.add("t1", subject="si")
     rig.mail.fail["read"] = [StorageRefused()] * MAX_ROUTE_ATTEMPTS
 
-    for _ in range(MAX_ROUTE_ATTEMPTS - 1):
+    for _ in range(MAX_ROUTE_ATTEMPTS):
         with pytest.raises(TaskDegraded):
             await rig.watch.tick()
-    await rig.watch.tick()
+    await rig.watch.tick()  # the loss was reported once; the next check is clean
 
     assert await rig.cursor() == "1"
 
