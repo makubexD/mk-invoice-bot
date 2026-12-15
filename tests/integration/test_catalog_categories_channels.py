@@ -152,6 +152,10 @@ async def test_a_category_is_renamed_moved_and_hidden(
     toggles = await _supplier_toggles(chat)
 
     assert (ask_name.rule_id, ask_group.rule_id) == ("CA-171", "CA-191")
+    # R-C11: both say which category was picked.
+    assert ask_name.text.splitlines()[0] == "Catálogo · Snacks (Alimentos y bebidas)"
+    # The move comes after the rename.
+    assert ask_group.text.splitlines()[0] == "Catálogo · Piqueos (Alimentos y bebidas)"
     assert _rules(Replies([renamed, moved, hidden])) == ["CA-121", "CA-121", "CA-221"]
     assert "Panetones y dulces (0), Piqueos (0)" in after_rename.text
     assert await _renames(db_pool) == 1

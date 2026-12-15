@@ -923,8 +923,12 @@ def open_catalog(areas: AbstractSet[str]) -> Button | None:
     return Button(id=OPEN_BUTTON_ID, title=AREA_TITLES[ids.AREA])
 
 
-def report_message(report: LoadReport, stored: Iterable[StoredText]) -> tuple[str, tuple[Button, ...]]:
-    """Return the admin's message about a finished load (CA-030) and its buttons (R-C24).
+def report_message(
+    report: LoadReport, stored: Iterable[StoredText], *, text_id: str = "CA-030"
+) -> tuple[str, tuple[Button, ...]]:
+    """Return the admin's message about a load and its buttons (R-C24).
+
+    ``text_id`` is CA-030 for a finished load, CA-578 for one that stopped early.
 
     ``stored`` are the changed texts: this runs outside the bot's process, so it has no live mapping.
     """
@@ -934,7 +938,7 @@ def report_message(report: LoadReport, stored: Iterable[StoredText]) -> tuple[st
         period = _NO_PERIOD
     else:
         period = f"{month(report.first_date)} \u2013 {month(report.last_date)}"
-    text = texts["CA-030"].format(
+    text = texts[text_id].format(
         period=period,
         suppliers=report.suppliers_new,
         verified=report.suppliers_verified,
