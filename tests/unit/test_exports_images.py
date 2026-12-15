@@ -60,3 +60,27 @@ def test_as_png_refuses_anything_else(data: bytes) -> None:
 def test_check_png_says_why_a_picture_is_refused(data: bytes, why: str) -> None:
     """R-E50: the same refusals as R-E39, each with its reason."""
     assert images.check_png(data) == why
+
+
+def test_a_small_noisy_jpeg_is_made_smaller_to_fit_the_stored_size() -> None:
+    """R-E39: a photo whose PNG would pass the byte limit is kept smaller, not refused and not stored huge."""
+    pixels = bytes((i * 7919 + (i >> 3) * 104729) % 256 for i in range(2000 * 1500 * 3))
+    out = BytesIO()
+    Image.frombytes("RGB", (2000, 1500), pixels).save(out, format="JPEG", quality=5)
+    assert len(out.getvalue()) < IMAGE_MAX_BYTES
+
+    kept = images.as_png(out.getvalue())
+
+    assert kept is not None
+    assert len(kept) <= IMAGE_MAX_BYTES
+    with Image.open(BytesIO(kept)) as found:
+        assert max(found.size) < 2000
+
+
+def test_a_big_simple_logo_keeps_its_size() -> None:
+    """R-E39: a picture that already fits is never made smaller."""
+    kept = images.as_png(_picture("PNG", (4000, 4000)))
+
+    assert kept is not None
+    with Image.open(BytesIO(kept)) as found:
+        assert found.size == (4000, 4000)

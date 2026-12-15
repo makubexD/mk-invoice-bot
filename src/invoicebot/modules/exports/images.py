@@ -38,11 +38,23 @@ def check_png(data: bytes) -> bytes | str:
             if max(sent.size) > IMAGE_MAX_SIDE:
                 return TOO_WIDE
             picture = ImageOps.exif_transpose(sent).convert("RGBA")
-        out = BytesIO()
-        Image.frombytes("RGBA", picture.size, picture.tobytes()).save(out, format="PNG")
+        picture = Image.frombytes("RGBA", picture.size, picture.tobytes())
+        return _fit(picture)
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):  # what Pillow raises
         return NOT_A_PICTURE
-    return out.getvalue()
+
+
+def _fit(picture: Image.Image) -> bytes:
+    """The picture as PNG, made smaller until it fits the stored size (a photo grows as PNG)."""
+    while True:
+        out = BytesIO()
+        picture.save(out, format="PNG")
+        if out.tell() <= IMAGE_MAX_BYTES:
+            return out.getvalue()
+        # PNG size follows the pixel count: aim at the limit with a margin, at least a step smaller.
+        scale = min(0.75, 0.9 * (IMAGE_MAX_BYTES / out.tell()) ** 0.5)
+        side = max(1, int(max(picture.size) * scale))
+        picture.thumbnail((side, side))
 
 
 def as_png(data: bytes) -> bytes | None:
