@@ -24,7 +24,13 @@ from invoicebot.config.models import Mail
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.pipeline.actions import ARRIVED_ACTION, SELF_SEND_ACTION, VIA_LAPTOP_ACTION
 from invoicebot.pipeline.done import MAIL_TO_KEY
-from invoicebot.pipeline.laptop import RECEIPT_MAX_BYTES, check_overdue, poll_receipts
+from invoicebot.pipeline.laptop import (
+    RECEIPT_MAX_BYTES,
+    ReceiptsFailed,
+    check_overdue,
+    poll_receipts,
+    sweep,
+)
 from invoicebot.rules.messages_es import (
     BUTTON_ARRIVED,
     BUTTON_SELF_SEND,
@@ -554,7 +560,7 @@ async def test_check_overdue_runs_after_a_sweep_with_a_failing_receipt(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """R-7.14: a raising receipt is caught, so the same sweep reaches check_overdue."""
+    """BR-O08: a raising receipt fails the sweep, but only after the overdue alerts ran (R-7.14)."""
     profile_id = f"laptop-{uuid4().hex}"
     job_id = uuid4().hex
     invoice_id = await _prepared_invoice_without_flow(db_pool, profile_id, job_id)
@@ -562,9 +568,11 @@ async def test_check_overdue_runs_after_a_sweep_with_a_failing_receipt(
     name = f"{job_id}.json"
     drive = _drive(name, _sent_receipt(job_id))
 
-    with caplog.at_level(logging.ERROR, logger="invoicebot.pipeline.laptop"):
-        await poll_receipts(db_pool, drive, ROOT, KEY, LAPTOP_FLOWS)
-        await check_overdue(db_pool, drive, ROOT, Mail(), LAPTOP_FLOWS)
+    with (
+        caplog.at_level(logging.ERROR, logger="invoicebot.pipeline.laptop"),
+        pytest.raises(ReceiptsFailed, match="1 laptop receipts failed"),
+    ):
+        await sweep(db_pool, drive, ROOT, KEY, Mail(), LAPTOP_FLOWS)
 
     async with db_pool.connection() as conn:
         outbox = await _outbox(conn, profile_id)

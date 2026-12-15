@@ -61,24 +61,45 @@ RECEIPT_MAX_BYTES = MAX_RECEIPT_BYTES
 RULE_STALE = "BR-D12"
 
 
-async def poll_receipts(
-    pool: Pool, drive: Drive, root: str, key: bytes, laptop_flows: frozenset[str]
-) -> None:
+class ReceiptsFailed(RuntimeError):
+    """A laptop sweep that left at least one receipt unapplied (BR-O08)."""
+
+
+async def poll_receipts(pool: Pool, drive: Drive, root: str, key: bytes, laptop_flows: frozenset[str]) -> int:
     """Apply every signed receipt under ``{root}/_outbox/receipts`` (R-7.14).
 
     Each receipt file is downloaded with a :data:`RECEIPT_MAX_BYTES` cap and
     handled in its own transaction. A file that is too large or does not parse
     or whose HMAC does not verify under ``key`` is logged and left in place; a
     file whose application raises is logged by name and also left in place, so
-    one bad receipt never blocks the others and the sweep goes on.
+    one bad receipt never blocks the others and the sweep goes on. Returns how
+    many raised, so the caller can report the sweep as failed (BR-O08).
     ``laptop_flows`` names the flows whose BR-D11 offers [Por la laptop] (D109).
     """
     folder = f"{root}/_outbox/receipts"
+    failed = 0
     for name in await drive.list_names(folder):
         try:
             await _apply_file(pool, drive, f"{folder}/{name}", name, key, laptop_flows)
         except Exception as err:  # one bad receipt must not stop the sweep (R-7.14)
             logger.error("receipt %s failed: %s at %s", name, type(err).__name__, error_where(err))
+            failed += 1
+    return failed
+
+
+async def sweep(
+    pool: Pool, drive: Drive, root: str, key: bytes, mail: Mail, laptop_flows: frozenset[str]
+) -> None:
+    """Apply the receipts, then alert on overdue jobs (R-7.8, R-7.14).
+
+    Raises:
+        ReceiptsFailed: a receipt raised. It is raised after the overdue alerts, which a receipt
+            that always fails must not stop (BR-D11).
+    """
+    failed = await poll_receipts(pool, drive, root, key, laptop_flows)
+    await check_overdue(pool, drive, root, mail, laptop_flows)
+    if failed:
+        raise ReceiptsFailed(f"{failed} laptop receipts failed")
 
 
 async def check_overdue(

@@ -53,8 +53,12 @@ def _state_word(state: ModuleState) -> str:
     return {"on": texts.MODULE_ON, "off": texts.MODULE_OFF}.get(str(state), texts.MODULE_ERROR)
 
 
+def _title(catalog: Mapping[str, str], module: str) -> str:
+    return catalog[texts.MODULE_TITLES[module]] if module in texts.MODULE_TITLES else module
+
+
 def _name(ctx: ModuleContext, module: str) -> str:
-    return ctx.texts[texts.MODULE_TITLES[module]] if module in texts.MODULE_TITLES else module
+    return _title(ctx.texts, module)
 
 
 async def _home(ctx: ModuleContext, states: Mapping[str, ModuleState]) -> None:
@@ -70,18 +74,23 @@ async def _home(ctx: ModuleContext, states: Mapping[str, ModuleState]) -> None:
     await ctx.reply("AD-610", buttons=(*rows, screens.back(ctx, _TO_MENU)))
 
 
-async def _why(ctx: ModuleContext, name: str, problem: ModuleProblem, buttons: tuple[Button, ...]) -> None:
-    """Say why ``name`` does not start, by key and module names, never a value."""
-    module = _name(ctx, name)
+def why_text(catalog: Mapping[str, str], name: str, problem: ModuleProblem) -> tuple[str, dict[str, str]]:
+    """The text id and values saying why ``name`` does not start, by key and module names, never a value."""
+    values = {"module": _title(catalog, name)}
     if problem.kind == "needs":
-        needed = ", ".join(_name(ctx, other) for other in problem.names)
-        await ctx.reply("AD-616", buttons=buttons, module=module, needed=needed)
-        return
+        values["needed"] = ", ".join(_title(catalog, other) for other in problem.names)
+        return "AD-616", values
     text_id = {"missing": "AD-613", "unknown_key": "AD-614", "invalid": "AD-615"}.get(problem.kind)
     if text_id is None:
-        await ctx.reply("AD-617", buttons=buttons, module=module)
-        return
-    await ctx.reply(text_id, buttons=buttons, module=module, keys=", ".join(problem.names))
+        return "AD-617", values
+    values["keys"] = ", ".join(problem.names)
+    return text_id, values
+
+
+async def _why(ctx: ModuleContext, name: str, problem: ModuleProblem, buttons: tuple[Button, ...]) -> None:
+    """Say why ``name`` does not start."""
+    text_id, values = why_text(ctx.texts, name, problem)
+    await ctx.reply(text_id, buttons=buttons, **values)
 
 
 async def _card(ctx: ModuleContext, name: str, state: ModuleState, control: ModuleControl | None) -> None:

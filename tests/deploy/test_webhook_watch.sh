@@ -295,7 +295,7 @@ setup funnel "$FUNNEL_REG" 1 0
 echo funnel >"$UP_FAIL"
 whatsapp "$OLD_WA" 0 0
 run_watch
-expect_wa "case 21: no --url, no notify" 1 "" 0
+expect_wa "case 21: no --url, one notify for the dead run" 1 "" 1
 has_line "case 21: logs it" "whatsapp webhook: no tunnel URL, left as it is"
 
 echo "case 22: Telegram unreachable"
@@ -309,6 +309,13 @@ setup funnel "$FUNNEL_REG" 0 125
 whatsapp "$OLD_WA" 125 0
 run_watch
 expect_wa "case 23: logged only" 125 "" 0
+
+echo "case 24: tunnel current fails"
+setup funnel "$FUNNEL_REG" 0 0
+rm "$CURRENT"
+run_watch
+expect "case 24: the dead run notifies" 1 "" "" 1
+has_line "case 24: logs the death" "died with exit 1, notifying"
 
 echo "case 8: systemd-analyze verify"
 if ! command -v systemd-analyze >/dev/null 2>&1; then

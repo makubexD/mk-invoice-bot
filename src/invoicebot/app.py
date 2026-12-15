@@ -69,7 +69,6 @@ from invoicebot.config.models import (
     FlowInbox,
     GoogleDriveSink,
     GoogleSheetsSink,
-    Mail,
     OneDriveFolderSink,
     Portal,
     StoreDirectory,
@@ -134,6 +133,7 @@ from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging, error_where
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.admin.api import paid_templates_on
+from invoicebot.modules.admin.module_alert import off_lines
 from invoicebot.modules.expenses.api import refuse_copy_tab
 from invoicebot.net.graph_timing import TimingTransport
 from invoicebot.net.guard import SystemResolver
@@ -194,7 +194,7 @@ from invoicebot.pipeline.intake_config import (
     laptop_flow_ids,
     lists_laptop,
 )
-from invoicebot.pipeline.laptop import check_overdue, poll_receipts
+from invoicebot.pipeline.laptop import sweep as laptop_sweep
 from invoicebot.pipeline.manual_message import portal_for
 from invoicebot.pipeline.outgoing import queue_message, queue_rate_limited_alert, queue_token_error_alert
 from invoicebot.pipeline.park import PARK_SWEEP_S, park_stale_questions
@@ -365,6 +365,8 @@ OUTBOX_INTERVAL_S = 2.0
 SANDBOX_CHECK_TIMEOUT_S = 10.0
 #: Pause between two laptop sweeps: receipts first, then the overdue alerts (R-7.8, R-7.14).
 LAPTOP_SWEEP_S = 300.0
+#: The rule id of the admin alert for a module that did not start, and its rate-limit key prefix.
+RULE_MODULE_OFF = "BR-O11"
 #: The longest a shutdown waits for the modules' after-commit jobs; the live container gets more (E-D121).
 ERP_SETTLE_S = 45.0
 #: The longest a shutdown waits for the SUNAT records still being written (E-D124).
@@ -1083,7 +1085,7 @@ async def _erp_for(
     shared = channel_secrets(store)
     if not shared.enabled:
         return None
-    return await erp_wiring(
+    erp = await erp_wiring(
         pool,
         config_dir,
         cfg,
@@ -1091,6 +1093,25 @@ async def _erp_for(
         code_key=shared.get(SENDER_HASH_KEY),
         deps=replace(deps, receipt_intake=partial(receipt_wiring.intake, cfg)),
     )
+    await _tell_modules_off(pool, cfg, deps, erp)
+    return erp
+
+
+async def _tell_modules_off(pool: Pool, cfg: Config, deps: ModuleDeps, erp: ErpWiring | None) -> None:
+    """Queue BR-O11 for each module that did not start; with none running, a dry build says why."""
+    if erp is not None:
+        off = erp.front_door.registry.off
+    elif deps.control is not None:
+        off = deps.control.would_be_off(deps.choices)
+    else:
+        return
+    every = timedelta(hours=cfg.ops.self_alerts.realert_hours)
+    async with pool.connection() as conn, conn.transaction():
+        # Once per window for each module, so the restart of a module switch does not repeat it.
+        for name, line in (await off_lines(conn, off)).items():
+            await queue_rate_limited_alert(
+                conn, cfg.profiles, f"{RULE_MODULE_OFF}:{name}", every, RULE_MODULE_OFF, line
+            )
 
 
 def _load_secrets(settings: Settings) -> SecretStore:
@@ -1353,7 +1374,7 @@ def _deliver_handlers(
             repeat,
             "laptop",
             timedelta(seconds=LAPTOP_SWEEP_S),
-            partial(_laptop_sweep, pool, drive, root, key, cfg.mail, laptop_flows),
+            partial(laptop_sweep, pool, drive, root, key, cfg.mail, laptop_flows),
             stuck_alert(pool, cfg.profiles, timedelta(hours=cfg.ops.self_alerts.realert_hours)),
         )
     modes = mail_modes(
@@ -2102,14 +2123,6 @@ async def _send_forever(sender: OutboxSender) -> None:
 async def _park(pool: Pool, timeout_h: int) -> None:
     """Park unanswered questions once (BR-S08)."""
     await park_stale_questions(pool, timeout_h)
-
-
-async def _laptop_sweep(
-    pool: Pool, drive: Drive, root: str, key: bytes, mail: Mail, laptop_flows: frozenset[str]
-) -> None:
-    """Apply signed receipts and alert on overdue jobs once (R-7.8, R-7.14)."""
-    await poll_receipts(pool, drive, root, key, laptop_flows)
-    await check_overdue(pool, drive, root, mail, laptop_flows)
 
 
 @asynccontextmanager
