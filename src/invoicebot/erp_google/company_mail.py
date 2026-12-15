@@ -297,9 +297,14 @@ def _verdict(message: Message) -> list[list[str]]:
     return [words for result in results if (words := result.lower().split())]
 
 
+def _dmarc_results(results: list[list[str]]) -> list[list[str]]:
+    """Return the DMARC results of a verdict."""
+    return [words for words in results if words[0].startswith("dmarc=")]
+
+
 def _dmarc(results: list[list[str]]) -> list[str]:
     """Return the one DMARC result, or nothing when there is none or more than one."""
-    found = [words for words in results if words[0].startswith("dmarc=")]
+    found = _dmarc_results(results)
     return found[0] if len(found) == 1 else []
 
 
@@ -319,12 +324,15 @@ def _dkim_pass(results: list[list[str]], domain: str) -> bool:
 
 
 def _verified(message: Message, sender: str) -> bool:
-    """Whether DMARC, or DKIM for the sender's domain, passed (R-E31); a DMARC fail or two never verify."""
+    """Whether DMARC, or DKIM for the sender's domain, passed (R-E31).
+
+    A DMARC fail, or more than one DMARC result, never verifies.
+    """
     domain = sender.rpartition("@")[2]
     if not domain or len(_raw_headers(message, "from")) != 1:
         return False
     results = _verdict(message)
-    dmarc_results = [words for words in results if words[0].startswith("dmarc=")]
+    dmarc_results = _dmarc_results(results)
     # Fail closed: a failed DMARC, or more than one DMARC result, never lets a DKIM pass vouch.
     if len(dmarc_results) > 1 or any(words[0] == "dmarc=fail" for words in dmarc_results):
         return False
