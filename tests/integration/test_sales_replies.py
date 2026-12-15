@@ -664,6 +664,20 @@ async def test_a_payment_confirmed_after_a_new_version_was_started_saves_nothing
     assert await _answers(desk) == [(None, None)]
 
 
+async def test_a_new_version_press_on_an_old_notice_answers_nothing_when_one_is_started(sent: Sent) -> None:
+    """R-Q37: the quotation already has a draft; the press shows the card and leaves the reply open."""
+    desk, watch = sent
+    await desk.sql("UPDATE sales_versions SET valid_until = current_date - 2")
+    notice = await _replied(desk, watch)
+    await desk.press("newver")
+    assert (await _quote(desk))[0] == "draft"
+
+    replies = await desk.chat.press(_button(notice, "Nueva versión"))
+
+    assert [r.rule_id for r in replies] == ["VE-051"]
+    assert await _answers(desk) == [(None, None)]
+
+
 async def _second_reply(desk: Desk, watch: MailWatch) -> list[OutboundMessage]:
     ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
     desk.mail.add(thread, sender=_BUYER, snippet="Una más", verified=True)

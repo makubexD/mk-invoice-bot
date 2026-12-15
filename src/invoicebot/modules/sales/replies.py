@@ -309,6 +309,12 @@ async def _new_version(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
     if (found := await open_reply(ctx, seams, msg, arg)) is None:
         return
     reply, quote = found
+    if quote.state not in records.REOPENS or await records.editable(ctx.conn, quote.id):
+        # No version can be made (one is already being written): answer nothing, show the card.
+        await SCREENS["open"](ctx, seams, msg, str(quote.id))
+        return
+    if await drafts.refused_closed(ctx, quote):  # versions are closed by the packing list (R-E20)
+        return
     await ctx.conn.execute(_ANSWER_SQL, ("other", ctx.person, ctx.now, reply.id))
     by = By(ctx.person, ctx.now)
     await audit_change(ctx.conn, by, "reply_other", quote.number, {"event": reply.id})
