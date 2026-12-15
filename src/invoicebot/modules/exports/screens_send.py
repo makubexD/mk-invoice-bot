@@ -297,6 +297,8 @@ async def _send_mail(
 
 async def _attachment(seams: Seams, filed: letters.Attached) -> MediaFile:
     data = await seams.folders.read_file(filed.file_id, MAX_BYTES)
-    if len(data) > MAX_BYTES or (ext := kind_of(data) or filed.name.rpartition(".")[2]) not in _MIMES:
+    # Only an XML has no signature to read; a PDF or photo is told by its bytes, never by its name.
+    ext = kind_of(data) or ("xml" if filed.name.lower().endswith(".xml") else "")
+    if len(data) > MAX_BYTES or ext not in _MIMES:
         raise StorageRefused("not a file that can be attached")
     return MediaFile(data, _MIMES[ext], filed.name)

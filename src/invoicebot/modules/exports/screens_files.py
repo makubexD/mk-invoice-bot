@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.drive_links import file_url
-from invoicebot.kernel.files import FileText, MediaFile, MediaRefused, MediaUnavailable
+from invoicebot.kernel.files import FileText, MediaFile, MediaRefused, MediaUnavailable, kind_of
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.sale_folder import MAX_BYTES, XML_EXTENSIONS
 from invoicebot.kernel.storage import StorageUnavailable
@@ -213,8 +213,11 @@ async def _save(
         MediaRefused: what was read is not a type this kind takes.
         StorageUnavailable: Drive cannot be used now.
     """
-    if (ext := _extensions(kind).get(media.mime)) is None:
-        raise MediaRefused("not a type this kind of file takes")
+    if (ext := _extensions(kind).get(media.mime)) is None or len(media.data) > MAX_BYTES:
+        raise MediaRefused("not a type or size this kind of file takes")
+    # The declared type is the sender's word; the bytes are the proof (an XML has no signature).
+    if ext != "xml" and kind_of(media.data) != ext:
+        raise MediaRefused("the bytes are not the declared type")
     sale = await sales_api.sale(ctx.conn, operation.quote_id)
     if sale is None:
         raise RuntimeError("an operation without its quotation")
