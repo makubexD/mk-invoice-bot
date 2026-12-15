@@ -622,7 +622,8 @@ Bot:  ❗ No pude obtener el PDF de F001-00000123. Intenté: ...
 ```
 
 - **A.** Build it: a per-flow row in Ajustes (Solo el PDF / Solo el XML / El PDF y el XML), defaults as today, BR-F07
-  names what the flow needs. **B.** Only fix the message text from the config; no row in /admin.
+  names what the flow needs. Cost: the first capture setting in Ajustes, six readers moved behind one resolver in
+  app wiring. **B.** Only make BR-F07 follow the config's `required_docs`; no row in /admin, edit the file.
 - **Recommended:** A.
 - **Source:** owner request 2026-12-15; [mockups-download-choice.md](mockups-download-choice.md).
 
