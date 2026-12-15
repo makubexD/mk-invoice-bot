@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from invoicebot.kernel import store
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import TaskContext
+from invoicebot.logging import error_where
 from invoicebot.modules.exports import issue_codec, issue_filed, issue_rules, issues, records
 from invoicebot.modules.exports.audit import By, audit_change
 from invoicebot.modules.exports.screens import Seams, button
@@ -93,7 +94,7 @@ async def _one(task: TaskContext, settings: ExportsSettings, issuer: Issuer | No
             logger.error(
                 "exports: attempt %s could not be built; ended as not sent",
                 issue.id,
-                extra={"error_type": type(error).__name__},
+                extra={"error_type": type(error).__name__, "where": error_where(error)},
             )
             await _not_sent(task, conn, issue, operation.number, _DATA)
             return True
@@ -307,7 +308,14 @@ async def _ask(task: TaskContext, seams: Seams, issue: issues.Issue) -> None:
     if issuer is not None and issue.signed_xml is not None:
         try:
             said = await asyncio.to_thread(issuer.status, _prepared(issue), issue.ticket or "")
-        except IssueError:
+        except IssueError as error:
+            # The class and place only: the error text can hold the document's values (R-9.16).
+            logger.warning(
+                "exports: attempt %s status not read: %s at %s",
+                issue.id,
+                type(error).__name__,
+                error_where(error),
+            )
             said = None
     async with task.transaction() as conn:
         current = await issues.lock(conn, issue.id)

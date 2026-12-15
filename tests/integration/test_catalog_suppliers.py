@@ -19,7 +19,7 @@ from invoicebot.kernel.context import KernelServices, address_taken_for, recipie
 from invoicebot.kernel.daily import KernelTaskContext
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import Module, ModuleContext
+from invoicebot.kernel.registry import Module, ModuleContext, TaskDegraded
 from invoicebot.kernel.store import db_now
 from invoicebot.kernel.texts import Catalog, merge
 from invoicebot.modules.catalog import parties, suppliers
@@ -253,7 +253,8 @@ async def test_recheck_verifies_the_supplier_sunat_now_answers_for(db_pool: Pool
 
     before = await _database_now(db_pool)
 
-    await _run_recheck(db_pool, port)
+    with pytest.raises(TaskDegraded):  # the other supplier gets no answer, so SUNAT counts as stopped
+        await _run_recheck(db_pool, port)
 
     after = await _database_now(db_pool)
     verified = await _stored(db_pool, pallets)
@@ -285,7 +286,8 @@ async def test_recheck_port_unavailable_stops_at_the_first_supplier(db_pool: Poo
     port = catalog_fake_sunat()
     port.fail(PADRON_RUC, SunatUnavailable(None))
 
-    await _run_recheck(db_pool, port)
+    with pytest.raises(TaskDegraded):  # BR-O08: the third stopped run in a row alerts
+        await _run_recheck(db_pool, port)
 
     assert port.calls == [("lookup", PADRON_RUC)]
     assert await _stored(db_pool, first) == first
@@ -308,7 +310,7 @@ async def test_recheck_stop_logs_the_error_class_not_its_text(
     port = catalog_fake_sunat()
     port.fail(PADRON_RUC, _LeakyUnavailable(None))
 
-    with caplog.at_level("WARNING"):
+    with caplog.at_level("WARNING"), pytest.raises(TaskDegraded):
         await _run_recheck(db_pool, port)
 
     assert "_LeakyUnavailable" in caplog.text
@@ -324,7 +326,10 @@ async def test_recheck_ruc_the_port_refuses_as_invalid_is_warned_and_the_next_is
     port = catalog_fake_sunat()
     port.fail(PADRON_RUC, SunatInvalid("bad check digit"))
 
-    with caplog.at_level(logging.WARNING, logger=suppliers.logger.name):
+    with (
+        caplog.at_level(logging.WARNING, logger=suppliers.logger.name),
+        pytest.raises(TaskDegraded),  # the other supplier gets no answer, so SUNAT counts as stopped
+    ):
         await _run_recheck(db_pool, port)
 
     assert port.calls == [("lookup", PADRON_RUC), ("lookup", NO_ANSWER_RUC)]

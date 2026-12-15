@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -142,7 +143,8 @@ async def test_a_failed_save_is_tried_again(files: Files) -> None:
     """R-E34: the mail waits until its files are saved."""
     await files.arrives(("a.pdf", PDF))
     files.rig.mail.fail["read"] = [StorageUnavailable("down")]
-    await files.run()
+    with pytest.raises(TaskDegraded):  # R-E34: an unreachable mailbox fails the run (BR-O08)
+        await files.run()
     await files.run()  # not due yet
     assert await files.saved() == []
 
@@ -235,10 +237,15 @@ async def test_a_mail_that_keeps_failing_is_given_up_and_told(
     await files.arrives(("a.pdf", PDF))
     files.rig.mail.fail["attachments"] = [error] * (runs + 1)
 
+    def degraded() -> AbstractContextManager[object]:
+        return nullcontext() if isinstance(error, StorageRefused) else pytest.raises(TaskDegraded)
+
     for _ in range(runs - 1):
-        await files.run_due()
+        with degraded():
+            await files.run_due()
     assert await sent(files.rig.pool, "EM-088") == []
-    await files.run_due()
+    with degraded():
+        await files.run_due()
     await files.run_due()
 
     assert len(await sent(files.rig.pool, "EM-088")) == 1

@@ -20,6 +20,7 @@ from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.sale_folder import MAX_BYTES
 from invoicebot.kernel.shown import file_name
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
+from invoicebot.logging import error_where
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import drive, ids, mail_in, mail_text, records, rights
 from invoicebot.modules.exports.audit import By
@@ -44,12 +45,13 @@ async def run(task: TaskContext, seams: Seams) -> None:
     """Read every waiting mail; one that fails is tried again until it is given up.
 
     Raises:
-        TaskDegraded: the mailbox needs signing in again, which only the owner can do.
+        TaskDegraded: the mailbox needs signing in, which only the owner can do, or it could not be reached.
     """
     if (mailbox := seams.mail) is None:
         return
     async with task.transaction() as conn:
         waiting = await records.waiting_mail(conn)
+    unreachable = 0
     for row in waiting:
         try:
             await _read_mail(task, seams, mailbox, row)
@@ -57,8 +59,13 @@ async def run(task: TaskContext, seams: Seams) -> None:
             logger.warning("exports mail: not read until the account is signed in again")
             raise TaskDegraded("the mailbox needs signing in") from None
         except (StorageUnavailable, StorageRefused) as err:
-            logger.warning("exports mail %s: not read: %s", row.message_id, type(err).__name__)
+            logger.warning(
+                "exports mail %s: not read: %s at %s", row.message_id, type(err).__name__, error_where(err)
+            )
+            unreachable += isinstance(err, StorageUnavailable) and not isinstance(err, StorageRefused)
             await _failed(task, row, refused=isinstance(err, StorageRefused))
+    if unreachable:
+        raise TaskDegraded("the mailbox could not be reached; the mails wait")
 
 
 async def _failed(task: TaskContext, row: records.MailRow, *, refused: bool) -> None:
