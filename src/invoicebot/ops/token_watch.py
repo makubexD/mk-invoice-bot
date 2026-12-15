@@ -66,7 +66,8 @@ async def watch_tokens(
         except AuthRequired:
             await _tell_once(pool, profiles, provider, account, connect)
         except (GoogleTransient, GoogleError, CheckInconclusive) as err:
-            logger.warning("%s token check of %s was inconclusive (%s)", name, account, type(err).__name__)
+            cause = err.cause if isinstance(err, CheckInconclusive) else type(err).__name__
+            logger.warning("%s token check of %s was inconclusive (%s)", name, account, cause)
             await _tell_stuck(pool, profiles, provider, account)
         else:
             async with pool.connection() as conn, conn.transaction():

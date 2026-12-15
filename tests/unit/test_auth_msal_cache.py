@@ -10,7 +10,7 @@ from typing import Any
 import pyrage
 import pytest
 
-from invoicebot.auth.msal_cache import (
+from invoicebot.auth.msal_cache import MsalHttp, (
     AuthRequired,
     CheckInconclusive,
     PinnedAccount,
@@ -154,7 +154,7 @@ def _id_token(mailbox: str) -> str:
 def _provider(tmp_path: Path, fake: FakeHttpClient) -> tuple[TokenProvider, pyrage.x25519.Identity, Path]:
     identity = pyrage.x25519.Identity.generate()
     cache_path = tmp_path / "owner.msal.age"
-    provider = TokenProvider(CLIENT_ID, PinnedAccount(ACCOUNT, MAILBOX), SCOPES, cache_path, identity, fake)
+    provider = TokenProvider(CLIENT_ID, PinnedAccount(ACCOUNT, MAILBOX), SCOPES, cache_path, identity, MsalHttp(fake))
     return provider, identity, cache_path
 
 
@@ -196,7 +196,7 @@ async def test_offline_access_scope_is_accepted(tmp_path: Path) -> None:
     identity = pyrage.x25519.Identity.generate()
     scopes = ("offline_access", *SCOPES)
     provider = TokenProvider(
-        CLIENT_ID, PinnedAccount(ACCOUNT, MAILBOX), scopes, tmp_path / "owner.msal.age", identity, fake
+        CLIENT_ID, PinnedAccount(ACCOUNT, MAILBOX), scopes, tmp_path / "owner.msal.age", identity, MsalHttp(fake)
     )
     _login(provider)
 
@@ -237,7 +237,7 @@ async def test_sign_in_creates_the_missing_cache_directory(tmp_path: Path) -> No
     identity = pyrage.x25519.Identity.generate()
     token_dir = tmp_path / "tokens"
     provider = TokenProvider(
-        CLIENT_ID, PinnedAccount(ACCOUNT, MAILBOX), SCOPES, token_dir / "x.age", identity, fake
+        CLIENT_ID, PinnedAccount(ACCOUNT, MAILBOX), SCOPES, token_dir / "x.age", identity, MsalHttp(fake)
     )
 
     _login(provider)
@@ -355,7 +355,7 @@ async def test_token_refuses_a_cache_signed_in_as_another_mailbox(tmp_path: Path
     provider, identity, cache_path = _provider(tmp_path, fake)
     fake.mailbox = OTHER_MAILBOX
     elsewhere = TokenProvider(
-        CLIENT_ID, PinnedAccount(ACCOUNT, OTHER_MAILBOX), SCOPES, cache_path, identity, fake
+        CLIENT_ID, PinnedAccount(ACCOUNT, OTHER_MAILBOX), SCOPES, cache_path, identity, MsalHttp(fake)
     )
     _login(elsewhere)
     fake.calls.clear()
@@ -519,3 +519,23 @@ def test_is_signed_in_only_with_a_cache(tmp_path: Path) -> None:
     _login(provider)
 
     assert (before, provider.is_signed_in()) == (False, True)
+
+
+@pytest.mark.parametrize(
+    ("error", "raised"),
+    [
+        ("interaction_required", AuthRequired),
+        ("invalid_client", CheckInconclusive),
+    ],
+)
+async def test_check_sorts_a_refusal_from_another_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: str, raised: type[Exception]
+) -> None:
+    """R-6.7: only an error a new sign-in mends tells the admins to sign in."""
+    fake = FakeHttpClient(ACCOUNT)
+    provider, _, _ = _provider(tmp_path, fake)
+    _login(provider)
+    monkeypatch.setattr(fake, "post", lambda url, **kwargs: FakeResponse(400, {"error": error}))
+
+    with pytest.raises(raised):
+        await provider.check()

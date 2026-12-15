@@ -1535,7 +1535,7 @@ def _google_tokens(
 def _microsoft_tokens(settings: Settings, cfg: Config) -> dict[str, TokenProvider]:
     """Build the daily check's token provider per Microsoft account a flow uses (R-6.7, R-7.9).
 
-    None without an age identity, which no sign-in can exist without.
+    Empty without an age identity, which no sign-in can exist without.
     """
     if settings.age_identity_path is None:
         return {}

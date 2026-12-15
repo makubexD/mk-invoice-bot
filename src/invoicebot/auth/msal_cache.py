@@ -58,7 +58,14 @@ class WrongMailbox(AuthRequired):
 
 
 class CheckInconclusive(Exception):
-    """The daily check got no answer on whether the grant lives (R-6.7)."""
+    """The daily check got no answer on whether the grant lives (R-6.7).
+
+    ``cause`` is an error code or exception type name, never a token.
+    """
+
+    def __init__(self, account: str, cause: str) -> None:
+        super().__init__(f"Microsoft token check of {account} got no answer: {cause}")
+        self.cause = cause
 
 
 @dataclass(frozen=True)
@@ -77,6 +84,14 @@ def _without_reserved(scopes: Sequence[str]) -> list[str]:
 _REFUSED_ERRORS = frozenset({"invalid_grant", "interaction_required"})
 
 
+@dataclass(frozen=True)
+class MsalHttp:
+    """How MSAL reaches the identity platform: ``client`` replaces its own session, for tests."""
+
+    client: object | None = None
+    timeout_s: float | None = None
+
+
 class TokenProvider:
     """One account's encrypted MSAL cache and the tokens it yields (D85).
 
@@ -91,7 +106,7 @@ class TokenProvider:
         scopes: Sequence[str],
         cache_path: Path,
         identity: pyrage.x25519.Identity,
-        http_client: object | None = None,
+        http: MsalHttp | None = None,
     ) -> None:
         self._client_id = client_id
         self._account = account.name
@@ -99,7 +114,7 @@ class TokenProvider:
         self._scopes = _without_reserved(scopes)
         self._cache_path = Path(cache_path)
         self._identity = identity
-        self._http_client = http_client
+        self._http = http or MsalHttp()
 
     async def token(self) -> str:
         """Return a current access token, refreshing it silently if needed.
@@ -131,7 +146,7 @@ class TokenProvider:
     async def check(self) -> None:
         """Spend the refresh token now, whatever access token is cached, to prove the grant lives (R-6.7).
 
-        Only the token endpoint is called.
+        No file or mail is touched: only the identity platform is called.
 
         Raises:
             AuthRequired: as :meth:`token`, the refresh token being refused.
@@ -216,14 +231,14 @@ class TokenProvider:
             )
             self._save_if_changed(cache)
         # MSAL lets the HTTP library's errors through (OSError), raises ValueError on a bad answer
-        # and MsalServiceError on a 5xx.
-        except (OSError, ValueError, msal.exceptions.MsalServiceError) as err:
-            raise CheckInconclusive(self._account) from err
+        # MsalServiceError on a 5xx and KeyError on a discovery answer it cannot use.
+        except (OSError, ValueError, KeyError, msal.exceptions.MsalServiceError) as err:
+            raise CheckInconclusive(self._account, type(err).__name__) from err
         # None means the cache holds no refresh token.
         if result is None or result.get("error") in _REFUSED_ERRORS:
             raise AuthRequired(self._account)
         if "error" in result:
-            raise CheckInconclusive(self._account)
+            raise CheckInconclusive(self._account, str(result["error"]))
 
     def _pinned_account(self, app: msal.PublicClientApplication) -> dict[str, Any]:
         """Return the cache's one account when it is the pinned mailbox, else raise AuthRequired."""
@@ -243,7 +258,9 @@ class TokenProvider:
             self._client_id,
             authority=AUTHORITY,
             token_cache=cache,
-            http_client=self._http_client,
+            http_client=self._http.client,
+            # MSAL's own session waits for ever without this.
+            timeout=self._http.timeout_s,
         )
 
     def _load_cache(self) -> msal.SerializableTokenCache:
