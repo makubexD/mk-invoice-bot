@@ -270,7 +270,7 @@ sign-in, the real proforma sheet and Gmail itself.
 7. Do the first check with the throwaway address, then clean up as above.
 
 **Decided 2026-12-15:** money in favour applied to a send stays applied if that mail bounces. "Corregir correo"
-replaces the address when the customer had only that one, and adds it when there are several. When only some
+replaces the address when it is the customer's only one and it bounced, and adds it otherwise. When only some
 recipients bounce, the quotation stays "Enviada" (VE-108).
 
 ## 7. `results` (Resultados)

@@ -5,7 +5,7 @@ Every function takes the caller's areas and checks their rights before it reads 
 """
 
 import asyncio
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, fields, replace
 from datetime import UTC, date, datetime
@@ -814,26 +814,34 @@ async def add_customer_email(
     await parties.add_email(conn, party_id, email, actor=actor, now=now)
 
 
+@dataclass(frozen=True)
+class AddressFix:
+    """A corrected address, and the addresses that bounced: only one of those is replaced."""
+
+    email: str
+    bounced: Collection[str]
+
+
 async def correct_customer_email(
     conn: AsyncConnection[Any],
     areas: AbstractSet[str],
     party_id: int,
-    email: str,
+    fix: AddressFix,
     *,
     actor: str,
     now: datetime,
 ) -> None:
-    """Give a customer a corrected address: it replaces the only one, else it is added (R-Q46).
+    """Give a customer a corrected address: it replaces its only address if that bounced, else it is added.
 
     Raises:
         CatalogDenied: the areas may not edit customers.
-        ValueError: ``email`` is not one address, or ``party_id`` is not a customer.
+        ValueError: ``fix.email`` is not one address, or ``party_id`` is not a customer.
     """
     require(areas, "edit_customer")
-    _require_address(email)
+    _require_address(fix.email)
     if await _party_of_kind(conn, party_id, "customer") is None:
         raise ValueError(f"party {party_id} is not a customer")
-    await parties.correct_email(conn, party_id, email, actor=actor, now=now)
+    await parties.correct_email(conn, party_id, fix.email, bounced=fix.bounced, actor=actor, now=now)
 
 
 def _require_address(email: str) -> None:

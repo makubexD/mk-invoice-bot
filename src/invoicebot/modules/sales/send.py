@@ -92,7 +92,7 @@ async def _ask_address(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, 
 
 @step(_ADDRESS)
 async def _typed_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    """Replace the customer's only address, or add to its others, and show the send card again."""
+    """Replace the customer's only address if it bounced, else add to the others; show the send card."""
     quote_id = None if ctx.focus is None else ctx.focus.state.get("quote")
     if not isinstance(quote_id, int) or (quote := await drafts.draft(ctx, quote_id)) is None:
         return
@@ -100,8 +100,14 @@ async def _typed_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
         customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
         await ctx.reply("VE-087", customer="" if customer is None else customer.short_name)
         return
+    bounced = await mail_records.last_bounced_to(ctx.conn, quote.id)
     await catalog_api.correct_customer_email(
-        ctx.conn, ctx.areas, quote.customer_id, text, actor=ctx.person, now=ctx.now
+        ctx.conn,
+        ctx.areas,
+        quote.customer_id,
+        catalog_api.AddressFix(text, bounced),
+        actor=ctx.person,
+        now=ctx.now,
     )
     await ctx.close_focus()
     await SCREENS["card"](ctx, seams, msg, str(quote.id))

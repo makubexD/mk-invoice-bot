@@ -477,8 +477,8 @@ Bot:  Con lo escrito a mano, facturas menos notas dan USD 10,000.00, como la pro
 
 ### 36. Ventas: "Corregir correo" keeps the old address
 
-**Decided 2026-12-15: A.** Built: when the card held exactly one address, the corrected one replaces it; with
-several, nothing is removed.
+**Decided 2026-12-15: A.** Built: when the card holds exactly one address and it is the one that bounced, the
+corrected one replaces it; otherwise it is added and nothing is removed.
 
 It adds the new address to the customer. The one that bounced stays, so the next send goes to both. You can remove it
 on the customer card.

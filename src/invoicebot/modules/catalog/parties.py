@@ -4,7 +4,7 @@ Every function takes the caller's connection and never commits. Every write take
 and ``now`` and writes its audit row in the same transaction (R-C19).
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any, Final
@@ -356,9 +356,15 @@ async def add_email(
 
 
 async def correct_email(
-    conn: AsyncConnection[Any], party_id: int, email: str, *, actor: str, now: datetime
+    conn: AsyncConnection[Any],
+    party_id: int,
+    email: str,
+    *,
+    bounced: Collection[str],
+    actor: str,
+    now: datetime,
 ) -> None:
-    """Add an address; when the party had exactly one other, the new one replaces it (R-Q46).
+    """Add an address; it replaces the party's only one when that one is in ``bounced`` (R-Q46).
 
     The party stays locked until the caller commits.
 
@@ -372,7 +378,8 @@ async def correct_email(
     emails, new = tuple(row[0]), email.lower()
     if new in emails:
         return
-    kept = () if len(emails) == 1 else emails
+    gone = len(emails) == 1 and emails[0] in {address.lower() for address in bounced}
+    kept = () if gone else emails
     await update_party(conn, party_id, {"emails": (*kept, new)}, actor=actor, now=now)
 
 

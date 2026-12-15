@@ -145,11 +145,13 @@ class SalesMail:
             return
         # A report has no message of ours to name: the send it is about stands for it.
         await mail_records.add_event(conn, quote_id, "bounce", send.send_id)
+        known = "" if customer is None else ", ".join(customer.emails)
+        # What "Corregir correo" may replace: the address that failed, or the card's when none was named.
+        await mail_records.add_event(conn, quote_id, "bounced_to", send.send_id, ", ".join(failed) or known)
         unsent = await mail_records.set_bounced(conn, quote_id, version)
         if not unsent and not await _agreed(conn, quote, version):
             return
         await audit_change(conn, By(_GMAIL, task.now()), "bounce", quote.number, {"version": version})
-        known = "" if customer is None else ", ".join(customer.emails)
         await _undelivered(task, conn, quote, send, ", ".join(failed) or known, editable=unsent)
 
 

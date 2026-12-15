@@ -180,6 +180,17 @@ async def bounce_reports(conn: AsyncConnection[Any], quote_id: int, send_id: str
     return [row[0] for row in await cursor.fetchall()]
 
 
+_BOUNCED_TO_SQL = """
+    SELECT snippet FROM sales_events WHERE quote_id = %s AND kind = 'bounced_to' ORDER BY id DESC LIMIT 1
+"""
+
+
+async def last_bounced_to(conn: AsyncConnection[Any], quote_id: int) -> frozenset[str]:
+    """The addresses of the quotation's last whole bounce, in lower case; none when it has not bounced."""
+    row = await (await conn.execute(_BOUNCED_TO_SQL, (quote_id,))).fetchone()
+    return frozenset() if row is None else frozenset(a.strip().lower() for a in row[0].split(","))
+
+
 async def add_event(
     conn: AsyncConnection[Any], quote_id: int, kind: str, message_id: str, snippet: str | None = None
 ) -> None:
