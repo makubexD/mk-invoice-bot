@@ -277,7 +277,7 @@ async def _ignore_and_take_back(company: _Company, chat: CatalogChat) -> None:
     assert _rules(emptied) == ["BZ-011"]
     ignored = await chat.press(buttons(emptied)["Ignorados"])
     assert _rules(ignored) == ["BZ-041"]
-    assert f"1. {BANK_NOTICE.replace(".", "․")}" in said(ignored)
+    assert f"1. {BANK_NOTICE.replace('.', '․')}" in said(ignored)
     removed = await chat.press(buttons(ignored)["1"])
     assert _rules(removed) == ["BZ-044"]
     assert _rules(await chat.press(buttons(ignored)["1"])) == ["BZ-043"]
