@@ -31,6 +31,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 17    | Impuestos       | Tax trail, five points                            | As in the mock-ups         |
 | 18    | Repo            | Make it private and rename it (O1 to O4)          | Wait for Meta verification |
 | 20    | Captura         | Sender text when a resend meets a broken template | New short text             |
+| 21    | Captura         | A retaken photo that does not quote the old one   | Keep it open               |
 
 ## A. Blocking: a build waits for you
 
@@ -335,3 +336,15 @@ you nothing: the existing text promises an automatic retry, and a resend is not 
 | A. New short text / B. Stay silent | A: a pressed button should answer |
 
 - **Source:** spec-gaps row BR-D02 (resend).
+
+### 21. Captura: a better photo sent without quoting
+
+The bot could not read a photo, and you send a better one. If your new photo quotes the old one or the bot's
+question, the old invoice closes (built). If it does not, the old one stays in `/pendientes`, because the new
+photo may be a different invoice.
+
+| Options                                                                       | Recommended and why                        |
+| ----------------------------------------------------------------------------- | ------------------------------------------ |
+| A. Keep it open / B. Close it when the new reading has its RUC, serie, número | A now: a failed read often lacks all three |
+
+- **Source:** spec 03 §4.

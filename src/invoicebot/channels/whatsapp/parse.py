@@ -73,6 +73,7 @@ class _Content:
     text: str = ""
     attachments: list[Attachment] = field(default_factory=list)
     button_id: str | None = None
+    refused_file: bool = False
 
 
 @dataclass(frozen=True)
@@ -168,6 +169,7 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
             text=replace_unsafe_chars(content.text),
             text_lines=split_lines(content.text),
             attachments=content.attachments,
+            refused_file=content.refused_file,
             reply_to_external_id=_reply_to(raw),
             button_id=content.button_id,
             received_at=received_at,
@@ -284,7 +286,7 @@ def _document_content(message: dict[str, Any]) -> _Content | None:
     media_ref, mime = fields
     kind = document_kind(mime)
     if kind is None:
-        return _Content()
+        return _Content(refused_file=True)
     name = clean_file_name(_str_field(message.get("document"), "filename"))
     attachment = Attachment(kind=kind, media_ref=media_ref, mime=mime, size=0, name=name)
     return _Content(attachments=[attachment])

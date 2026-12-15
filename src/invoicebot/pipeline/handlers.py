@@ -16,7 +16,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Attachment, AttachmentKind, InboundMessage, MediaSource
 from invoicebot.channels.media_limits import MediaRejected, RejectionReason
-from invoicebot.config.models import MediaLimits
+from invoicebot.config.models import MediaLimits, MediaMaxBytes
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import EXTRACT_STEP as EXTRACT_STEP
 from invoicebot.queue.jobs import Job, enqueue
@@ -174,10 +174,15 @@ async def reject_media(pool: Pool, rejection: MediaRejection) -> None:
 
 def media_rejected_text(reason: RejectReason, limits: MediaLimits) -> str:
     """Return BR-E07 for ``reason``, with the caps of ``limits`` (R-1.11)."""
+    return refusal_text(_reason_desc(reason, limits), limits.max_bytes)
+
+
+def refusal_text(reason_desc: str, max_bytes: MediaMaxBytes) -> str:
+    """Return BR-E07 saying ``reason_desc``, with the photo and PDF caps (R-1.11)."""
     return MESSAGES[RULE_MEDIA_REJECTED].format(
-        reason_desc=_reason_desc(reason, limits),
-        image_mb=limits.max_bytes.image // MEGABYTE,
-        pdf_mb=limits.max_bytes.pdf // MEGABYTE,
+        reason_desc=reason_desc,
+        image_mb=max_bytes.image // MEGABYTE,
+        pdf_mb=max_bytes.pdf // MEGABYTE,
     )
 
 
