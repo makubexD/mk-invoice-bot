@@ -45,6 +45,8 @@ def test_every_card_row_names_a_registered_screen() -> None:
     for rows in (screens_products._CARD_ROWS, screens_suppliers._CARD_ROWS):
         for name, _title in rows:
             assert ("screen", name) in handler.NEEDS, name
+    for name in ("prodhide", "suphide", "cushide", "cusedit", "cusemails", "cusreps"):
+        assert ("screen", name) in handler.NEEDS, name
 
 
 def test_hide_row_is_left_out_for_a_viewer_who_may_not_hide() -> None:
