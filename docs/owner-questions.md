@@ -54,6 +54,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 45    | Compras         | Warehouse mail names no supplier (E-D384)          | Keep it                      |
 | 46    | Embarques       | A number asked after a passing check does not wait | Make it wait                 |
 | 47    | Embarques       | "Known address" means verified or sent (#192)      | Sent only                    |
+| 48    | Captura         | Choose what each flow downloads (PDF, XML, both)   | Build as drawn               |
 | **C** |                 | **Later or on hold**                               |                              |
 | 17    | Impuestos       | Tax trail, five points                             | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public         |
@@ -609,6 +610,21 @@ company (`mail_out.py`, PR #192).
 - **A.** Keep it. **B.** Only after the company has written to it.
 - **Recommended:** B: a verified mail proves who wrote it, not that you trust them.
 - **Source:** PR #192.
+
+### 48. Captura: choose what each flow downloads
+
+`required_docs` per flow exists in the config file only. The Google flow is meant to need just the PDF, but /admin
+shows nothing and BR-F07 always says "XML/PDF". Drawn in [mockups-download-choice.md](mockups-download-choice.md).
+
+```
+Bot:  ❗ No pude obtener el PDF de F001-00000123. Intenté: ...
+      Puedes enviarme el PDF aquí y lo completo.
+```
+
+- **A.** Build it: a per-flow row in Ajustes (Solo el PDF / Solo el XML / El PDF y el XML), defaults as today, BR-F07
+  names what the flow needs. **B.** Only fix the message text from the config; no row in /admin.
+- **Recommended:** A.
+- **Source:** owner request 2026-12-15; [mockups-download-choice.md](mockups-download-choice.md).
 
 ## C. Later or on hold
 
