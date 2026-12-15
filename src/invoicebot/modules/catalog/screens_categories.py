@@ -128,7 +128,7 @@ async def _ask_group(ctx: CatalogContext, draft: dict[str, Any]) -> None:
         button(choice_id("catgroup", f"{draft['action']}{group.id}", draft), group.name)
         for group in groups[:_GROUP_ROWS]
     ]
-    await _show(ctx, "CA-191", rows)
+    await _show(ctx, "CA-191", rows, record=draft.get("picked"))
 
 
 @screen("catgroup", "categories")
@@ -160,7 +160,7 @@ async def _typed_on_groups(ctx: CatalogContext, _msg: InboundMessage, _text: str
 
 async def _ask_name(ctx: CatalogContext, focus_step: str, text_id: str, draft: dict[str, Any]) -> None:
     await ctx.set_focus(focus_step, focus_state(_SCREEN, draft=draft))
-    await _show(ctx, text_id)
+    await _show(ctx, text_id, record=draft.get("picked"))
 
 
 @step("cat_name", "categories")
@@ -261,7 +261,10 @@ async def _category_press(ctx: CatalogContext, _msg: InboundMessage, arg: str) -
     if chosen is None or not choice.startswith(draft["action"]):
         await _ask_which(ctx, draft, page=ctx.focus.state["page"])
         return
-    draft = {**draft, "category_id": chosen.id, "name": chosen.name}
+    picked = texts_es.FORMATS["category_in_group"].format(
+        name=clip(chosen.name), group=clip(chosen.group_name)
+    )
+    draft = {**draft, "category_id": chosen.id, "name": chosen.name, "picked": picked}
     if draft["action"] == "rename":
         await _ask_name(ctx, "cat_rename", "CA-171", draft)
     elif draft["action"] == "move":
@@ -406,8 +409,16 @@ async def _show_again(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> No
 # --- Helpers -----------------------------------------------------------------------------
 
 
-async def _show(ctx: CatalogContext, text_id: str, rows: Sequence[Button] = (), **values: object) -> None:
-    await show(ctx, text_id, rows, record=ctx.texts[texts_es.CATEGORIES], **values)
+async def _show(
+    ctx: CatalogContext,
+    text_id: str,
+    rows: Sequence[Button] = (),
+    *,
+    record: str | None = None,
+    **values: object,
+) -> None:
+    """Show a text under ``Catálogo · Categorías``, or under the picked category (R-C11)."""
+    await show(ctx, text_id, rows, record=record or ctx.texts[texts_es.CATEGORIES], **values)
 
 
 async def _all_categories(ctx: CatalogContext) -> list[parties.Category]:

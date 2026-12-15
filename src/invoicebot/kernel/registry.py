@@ -171,6 +171,9 @@ class ModuleContext(Protocol):
     def person_added(self, person: DbPerson) -> None:
         """Make a just-added database person known to the sender check at once."""
 
+    def address_dropped(self, person: DbPerson) -> None:
+        """Have the sender check forget an address ``person`` no longer has, at once (R-K37)."""
+
     def person_removed(self, profile_id: str) -> None:
         """Have the sender check forget a removed person after the commit (R-K34)."""
 

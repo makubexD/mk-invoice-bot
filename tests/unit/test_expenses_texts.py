@@ -24,6 +24,8 @@ CONTAINER_IDS = ["GA-041", "GA-042", "GA-043"]
 #: E8's offer to register a mailed invoice (R-W19).
 REGISTER_IDS = ["GA-044", "GA-045", "GA-046", "GA-047"]
 RUC_IDS = ["GA-048", "GA-049"]
+#: Saying a document is missing, or no longer is (E-D699).
+EXPECTED_IDS = [f"GA-{n:03d}" for n in range(50, 55)]
 #: E5a's summary lines, written in the quotations spec.
 SUMMARY_SPEC = SPEC.parents[1] / "mvp2b" / "spec.md"
 SUMMARY_IDS = ["GA-039", "GA-040"]
@@ -34,7 +36,7 @@ def test_the_catalog_holds_this_parts_texts() -> None:
     """R-K5: GA-001 to GA-025, GA-028 to GA-030, GA-033 to GA-038 and the later parts."""
     assert (
         sorted(text_id for text_id in EXPENSES.entries if text_id < "GA-100")
-        == PART_IDS + SUMMARY_IDS + CONTAINER_IDS + REGISTER_IDS + RUC_IDS
+        == PART_IDS + SUMMARY_IDS + CONTAINER_IDS + REGISTER_IDS + RUC_IDS + EXPECTED_IDS
     )
 
 
@@ -44,7 +46,7 @@ def test_each_summary_text_equals_its_spec_row(text_id: str) -> None:
     assert EXPENSES.entries[text_id] == spec_rows(SUMMARY_SPEC, "GA-")[text_id]
 
 
-@pytest.mark.parametrize("text_id", PART_IDS + CONTAINER_IDS + REGISTER_IDS + RUC_IDS)
+@pytest.mark.parametrize("text_id", PART_IDS + CONTAINER_IDS + REGISTER_IDS + RUC_IDS + EXPECTED_IDS)
 def test_each_text_equals_its_spec_row(text_id: str) -> None:
     """R-K5: the spec is the source of the text."""
     assert EXPENSES.entries[text_id] == spec_rows(SPEC, "GA-")[text_id].replace("\\n", "\n")

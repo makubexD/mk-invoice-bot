@@ -54,6 +54,7 @@ from invoicebot.channels.base import (
     Button,
     MediaSource,
 )
+from invoicebot.config.checks import UNUSED_OPTION_CODES, Problem
 from invoicebot.config.models import (
     DEFAULT_RETRY_SCHEDULE,
     EMAIL_INBOX_FETCHER,
@@ -133,7 +134,7 @@ from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging, error_where
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.admin.api import paid_templates_on
-from invoicebot.modules.admin.module_alert import off_lines
+from invoicebot.modules.admin.module_alert import CONFIG_UNUSED_TEXT, config_unused_line, off_lines
 from invoicebot.modules.expenses.api import refuse_copy_tab
 from invoicebot.net.graph_timing import TimingTransport
 from invoicebot.net.guard import SystemResolver
@@ -367,6 +368,7 @@ SANDBOX_CHECK_TIMEOUT_S = 10.0
 LAPTOP_SWEEP_S = 300.0
 #: The rate-limit key prefix of the admin alert for a module that did not start (R-A29).
 MODULE_OFF_KEY = "module_off"
+CONFIG_UNUSED_KEY = "config_unused"
 #: The longest a shutdown waits for the modules' after-commit jobs; the live container gets more (E-D121).
 ERP_SETTLE_S = 45.0
 #: The longest a shutdown waits for the SUNAT records still being written (E-D124).
@@ -467,9 +469,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         return
     assert_no_plain_secrets(os.environ)
     runtime = _load_runtime(settings)
-    cfg = runtime.cfg
     store = _load_secrets(settings)
     configure_logging(store.values())
+    cfg = await _config_of(pool, runtime)
     async with (
         httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as http,
         httpx.AsyncClient(
@@ -1121,6 +1123,33 @@ async def _tell_modules_off(pool: Pool, cfg: Config, deps: ModuleDeps, erp: ErpW
                 )
     except psycopg.Error as err:
         logger.error("module alert not queued: %s at %s", type(err).__name__, error_where(err))
+
+
+async def _config_of(pool: Pool, runtime: RuntimeConfig) -> Config:
+    """Return the loaded config, after telling what in it does nothing."""
+    await _tell_config_warnings(pool, runtime.cfg, runtime.warnings)
+    return runtime.cfg
+
+
+async def _tell_config_warnings(pool: Pool, cfg: Config, warnings: tuple[Problem, ...]) -> None:
+    """Log each option that does nothing, and tell the admins their paths once per window (AD-816).
+
+    Paths name keys, never values (R-9.6). A database error is logged: capture still starts.
+    """
+    unused = [problem for problem in warnings if problem.code in UNUSED_OPTION_CODES]
+    if not unused:
+        return
+    paths = ", ".join(sorted(problem.path for problem in unused))
+    logger.warning("config options with no effect: %s", paths)
+    every = timedelta(hours=cfg.ops.self_alerts.realert_hours)
+    try:
+        async with pool.connection() as conn, conn.transaction():
+            line = await config_unused_line(conn, paths)
+            await queue_rate_limited_alert(
+                conn, cfg.profiles, f"{CONFIG_UNUSED_KEY}:{paths}", every, CONFIG_UNUSED_TEXT, line
+            )
+    except psycopg.Error as err:
+        logger.error("config alert not queued: %s at %s", type(err).__name__, error_where(err))
 
 
 def _load_secrets(settings: Settings) -> SecretStore:
@@ -1970,10 +1999,7 @@ class PoolLearnedPortals:
         if not ruc_emisor.isdecimal():
             return None
         async with self._pool.connection() as conn:
-            learned = await learned_portals.get(conn, int(ruc_emisor))
-        if learned is None or learned.state == learned_portals.REJECTED:
-            return None
-        return learned.entry
+            return await learned_portals.usable_entry(conn, int(ruc_emisor))
 
 
 @dataclass(frozen=True)

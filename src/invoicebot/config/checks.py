@@ -70,6 +70,10 @@ _FLOW_ATTACH_CODE = "FLOW_MAIL_ATTACH"
 _FLOW_LABEL_CODE = "FLOW_LABEL_LENGTH"
 _STORE_COMERCIO_CODE = "STORE_COMERCIO_LENGTH"
 _SOL_DISABLED_CODE = "SOL_DISABLED"
+_ADAPTER_UNUSED_CODE = "PORTAL_ADAPTER_UNUSED"
+_LLM_NOT_BUILT_CODE = "LLM_FALLBACK_NOT_BUILT"
+#: Checks for an option that is accepted and has no effect; the admins are told these at start.
+UNUSED_OPTION_CODES = frozenset({_ADAPTER_UNUSED_CODE, _LLM_NOT_BUILT_CODE})
 _CAPTCHA_OUTLIVED_CODE = "CAPTCHA_OUTLIVED"
 _SHEETS_LINK_WITHOUT_DRIVE_CODE = "SHEETS_LINK_WITHOUT_DRIVE"
 
@@ -472,7 +476,7 @@ def _sol_disabled_problems(cfg: Config) -> list[Problem]:
 
 def _url_template_problem(portal: Portal, *, field_prefix: str) -> Problem | None:
     """R-5.8: an active portal must carry a real URL, not a template the fetcher cannot fill."""
-    # shortcut: URL templates such as {ruc_emisor} come with the first portal that needs one.
+    # URL templates such as {ruc_emisor} are not supported (R-5.8).
     if portal.status != "active" or portal.url is None or _URL_TEMPLATE_MARKER not in portal.url:
         return None
     return Problem(
@@ -480,7 +484,7 @@ def _url_template_problem(portal: Portal, *, field_prefix: str) -> Problem | Non
         path=f"{field_prefix}url",
         message=(
             f"portal '{portal.key}' is active but its url is a template; "
-            "URL templates are not supported yet (R-5.8)"
+            "URL templates are not supported (R-5.8)"
         ),
         blocking=True,
     )
@@ -513,7 +517,16 @@ def _adapter_problem(portal: Portal, *, field_prefix: str) -> Problem | None:
             ),
             blocking=True,
         )
-    return None
+    if portal.status != "active":
+        return None
+    return Problem(
+        code=_ADAPTER_UNUSED_CODE,
+        path=path,
+        message=(
+            f"portal '{portal.key}' names a python: adapter, which is not built yet: the fetcher ignores it"
+        ),
+        blocking=False,
+    )
 
 
 def _form_incomplete_problem(portal: Portal, *, path: str) -> Problem | None:
@@ -618,4 +631,16 @@ def _llm_fallback_problems(cfg: Config) -> list[Problem]:
                 blocking=True,
             )
         ]
-    return []
+    return [
+        Problem(
+            code=_LLM_NOT_BUILT_CODE,
+            path=f"llm_fallback.flows.{flow_name}",
+            message=(
+                "the LLM fallback is not built yet: this flag and llm_fallback.monthly_cap_usd "
+                "have no effect (BR-E08)"
+            ),
+            blocking=False,
+        )
+        for flow_name, enabled in cfg.llm_fallback.flows.items()
+        if enabled
+    ]

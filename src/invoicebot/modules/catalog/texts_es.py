@@ -302,6 +302,16 @@ CATALOG = Catalog(
             "· Archivos que no pude leer: {skipped}\n"
             "· PDF o imágenes (no los leo): {scans}"
         ),
+        "CA-578": (
+            "La carga se cortó antes de terminar ({period}): se perdió el inicio de sesión de Google. "
+            "Inicia sesión otra vez y vuelve a correrla. Esto es lo que quedó guardado:\n"
+            "· Proveedores: {suppliers} (verificados en SUNAT: {verified})\n"
+            "· Descripciones: {descriptions} → productos: {products}\n"
+            "· Precios con su origen: {prices}\n"
+            "· Dudas (¿son el mismo producto?): {doubts}\n"
+            "· Archivos que no pude leer: {skipped}\n"
+            "· PDF o imágenes (no los leo): {scans}"
+        ),
         "CA-031": (
             "Carga inicial de tu Drive:\n"
             "· Proveedores: {suppliers} (sin verificar en SUNAT: {unverified})\n"

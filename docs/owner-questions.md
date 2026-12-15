@@ -1,63 +1,64 @@
 # Questions for the owner: open decisions (2026-12-14)
 
 Message wording questions are in [copy-questions.md](copy-questions.md) and are not repeated here.
+Their wording is left to `/admin` (2026-12-14).
 Chat texts below are drafts or existing texts shown for context. All names and amounts are invented.
 Answer with the number and the letter, for example "1C, 2 yes".
 
 ## Summary
 
-| #     | Area            | Decide                                            | Recommended                |
-| ----- | --------------- | ------------------------------------------------- | -------------------------- |
-| **A** |                 | **Blocking: a build waits for you**               |                            |
-| 1     | People          | Add Telegram to a WhatsApp person, contact cards  | Approve the mock-ups       |
-| 2     | Gastos          | "A document is missing" screens                   | Build as drawn             |
-| 3     | Embarques       | "Resultado" button on the card                    | Decided: A                 |
-| 4     | Recibos         | Answer to a plain "hola"                          | Once a day                 |
-| **B** |                 | **A fix or a spec correction waits for you**      |                            |
-| 5     | Captura         | Reply when a file cannot be downloaded            | New short text             |
-| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                 |
-| 7     | Captura         | Old-date warning with the official PDF            | Decided: A                 |
-| 8     | Captura         | Who approves a portal link                        | Decided: A                 |
-| 9     | Captura         | Promised in the spec, not in the bot              | a built; drop three        |
-| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub      | See entry                  |
-| 11    | Ventas          | Prices in a new version of a lapsed quotation     | Old prices, you check      |
-| 12    | Ventas, Compras | Names and sentences in mails and notices          | Decided: yes               |
-| 13    | Embarques       | Who gets the reminders; DNI in the history        | Decided: all, remove       |
-| 14    | Gastos          | Say why a RUC was refused                         | Decided: yes               |
-| 15    | Catálogo        | Five small card and category fixes                | Decided: yes               |
-| 16    | Catálogo        | Allowed senders for the mail load                 | Leave unbuilt              |
-| 19    | All modules     | Alert when a job fails after the reply was sent   | Add the alert              |
-| 22    | Captura         | Razón social beside the buyer's RUC               | Build as drawn             |
-| **C** |                 | **Later or on hold**                              |                            |
-| 17    | Impuestos       | Tax trail, five points                            | As in the mock-ups         |
-| 18    | Repo            | Make it private and rename it (O1 to O4)          | Wait for Meta verification |
-| 20    | Captura         | Sender text when a resend meets a broken template | New short text             |
-| 21    | Captura         | A retaken photo that does not quote the old one   | Keep it open               |
+| #     | Area            | Decide                                            | Recommended                  |
+| ----- | --------------- | ------------------------------------------------- | ---------------------------- |
+| **A** |                 | **Blocking: a build waits for you**               |                              |
+| 1     | People          | Add Telegram to a WhatsApp person, contact cards  | Approve the mock-ups         |
+| 2     | Gastos          | "A document is missing" screens                   | Decided: built               |
+| 3     | Embarques       | "Resultado" button on the card                    | Decided: A                   |
+| 4     | Recibos         | Answer to a plain "hola"                          | Decided: once a day, built   |
+| 24    | Embarques       | Font, sizes and positions of the packing list     | Approve the mock-ups         |
+| **B** |                 | **A fix or a spec correction waits for you**      |                              |
+| 5     | Captura         | Reply when a file cannot be downloaded            | New short text               |
+| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open        | Decided: A                   |
+| 7     | Captura         | Old-date warning with the official PDF            | Decided: A                   |
+| 8     | Captura         | Who approves a portal link                        | Decided: A                   |
+| 9     | Captura         | Promised in the spec, not in the bot              | Decided: a built, drop three |
+| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub      | Decided: keep, fix the spec  |
+| 11    | Ventas          | Prices in a new version of a lapsed quotation     | Old prices, you check        |
+| 12    | Ventas, Compras | Names and sentences in mails and notices          | Decided: yes                 |
+| 13    | Embarques       | Who gets the reminders; DNI in the history        | Decided: all, remove         |
+| 14    | Gastos          | Say why a RUC was refused                         | Decided: yes                 |
+| 15    | Catálogo        | Five small card and category fixes                | Decided: yes                 |
+| 16    | Catálogo        | Allowed senders for the mail load                 | Decided: unbuilt             |
+| 19    | All modules     | Alert when a job fails after the reply was sent   | Add the alert                |
+| 22    | Captura         | Razón social beside the buyer's RUC               | Build as drawn               |
+| 23    | Captura         | An approved portal link that stops working        | Keep it                      |
+| **C** |                 | **Later or on hold**                              |                              |
+| 17    | Impuestos       | Tax trail, five points                            | Parked                       |
+| 18    | Repo            | Make it private and rename it (O1 to O4)          | Decided: stay public         |
+| 20    | Captura         | Sender text when a resend meets a broken template | New short text               |
+| 21    | Captura         | A retaken photo that does not quote the old one   | Keep it open                 |
 
 ## A. Blocking: a build waits for you
 
 ### 1. People on both channels
 
-Approve [the mock-ups](mockups-people-channels.md) and answer four points?
+**Decided 2026-12-14 and built** (E-D700): a card with several numbers shows a choice; a number without a country
+code is proposed as `+51` only for a 9-digit mobile, and confirmed before any access; "Vincular Telegram" is on the
+confirmation; "Desvincular Telegram" only while a WhatsApp stays.
 
-| Point                                | Options                                  | Recommended and why                              |
-| ------------------------------------ | ---------------------------------------- | ------------------------------------------------ |
-| a. Contact card with 2 or 3 numbers  | show a choice / ask to type              | Show the choice: no typing mistakes              |
-| b. Contact card with no country code | refuse / read it as Peruvian             | Refuse: a guess could let in a stranger          |
-| c. "Vincular Telegram" after adding  | on the confirmation / only in "Permisos" | On the confirmation: one tap                     |
-| d. "Desvincular Telegram"            | only if WhatsApp stays / always          | Only if it stays: nobody is left with no channel |
+### 1b. People on both channels: who may add a Telegram
 
-```text
-Bot:  ¿Cuál es el WhatsApp de PERSONA DE EJEMPLO? Comparte su contacto o escribe el número con código de país.
-Tú:   [contacto]
-Bot:  Listo: PERSONA DE EJEMPLO ya puede escribir al bot desde 51XXXXXXXXX.
-      [Vincular Telegram]
-```
+Built as the spec says (E-D215, E-D684): any admin may link a Telegram to a database person, also one who holds
+areas that admin does not, and could open the link from a second account and act as them. Only the admin is told.
 
-- **Blocks:** R-K36 to R-K40 (nothing built). The drafted texts are AD-750 to AD-763.
-- **Source:** [mockups-people-channels.md](mockups-people-channels.md) section 7; [spec-gaps.md](spec-gaps.md) rows R-K36 to R-K40.
+| Question                                          | Options                    | Recommended and why                                 |
+| ------------------------------------------------- | -------------------------- | --------------------------------------------------- |
+| a. Who may link a Telegram                        | any admin / only the owner | Only the owner, or an admin holding all their areas |
+| b. Tell the person on WhatsApp that it was linked | yes, new text / no         | Yes: their messages move to that Telegram           |
+| c. A Telegram card number with a code but no `+`  | ask to type it / take it   | Check one live card first; today it asks (AD-757)   |
 
 ### 2. Gastos: marking a missing document
+
+**Decided** 2026-12-14: build as drawn, with the recommended option of every point (E-D699). Built.
 
 Today an expense only expects its invoice. Add a way to say a guía or another paper is still missing?
 
@@ -78,8 +79,7 @@ Bot:  Anotado: falta guía.
 | e. Words "Falta un documento", "Ya no falta"                                           | accept / change          | Accept: short and clear                                       |
 | f. A mailed file clears a paper by its name; a mailed guía does not clear "falta guía" | leave / change           | Leave until the screens are used                              |
 
-- **Blocks:** R-G11 (the screens).
-- **Source:** [mockups-expected-document.md](mockups-expected-document.md), "Open points"; spec-gaps row R-G11, mvp4a E-D063.
+- **Source:** [mockups-expected-document.md](mockups-expected-document.md), "Open points"; mvp4a E-D063, E-D699.
 
 ### 3. Embarques: "Resultado" button on the card
 
@@ -100,20 +100,24 @@ Embarques · RK-2026-012
 
 ### 4. Recibos: a person writes "hola"
 
-With Recibos on, the bot says nothing to a receipt user's plain text, so it looks down.
+**Decided 2026-12-14: C**, answer once a day. Built (receipts spec E-D504). The answer is the one `/ayuda`
+gives and does not newly name `/reembolsos`.
 
-- **A.** Stay silent.
-- **B.** Answer every time.
-- **C.** Answer once a day.
+- **Source:** [mockups-receipt-plain-text.md](mockups-receipt-plain-text.md).
 
-```text
-Asistente:  hola
-Bot:        Envíame la foto o el PDF de tu comprobante a nombre de la empresa.
-```
+### 24. Embarques: font and sizes of the packing list
 
-- **Recommended:** C. They get an answer without the same line filling the chat. **4D, yes or no:** should it also name `/reembolsos`?
-- **Blocks:** this change only.
-- **Source:** [mockups-receipt-plain-text.md](mockups-receipt-plain-text.md), "Question".
+Approve [the mock-ups](mockups-export-layout.md): a "Diseño del packing" group in Ajustes with a few fixed choices
+and a sample PDF? The logo, header art and signature settings move there from Embarques (R-E39 changes). Nothing is
+built until you answer.
+
+| Point                          | Options                              | Recommended and why                                  |
+| ------------------------------ | ------------------------------------ | ---------------------------------------------------- |
+| a. Choices of font             | the four drawn / others              | The four drawn: already on the server                |
+| b. A logo bigger than today's  | no / yes, the line and page move too | No: check the real logo in the sample first          |
+| c. Signature size and position | as drawn (it can cover text) / less  | As drawn: the sample PDF shows it before a real list |
+
+- **Source:** your request of 2026-12-14; spec R-E38, R-E39.
 
 ## B. A fix or a spec correction waits for you
 
@@ -163,6 +167,8 @@ The spec says the owner. The bot lets any admin.
 
 ### 9. Captura: promised in the spec, missing in the bot
 
+**Decided** 2026-12-14: a is built; b, c and d are dropped and removed from the specs.
+
 | Item                                                                | Options      | Recommended and why          | Row          |
 | ------------------------------------------------------------------- | ------------ | ---------------------------- | ------------ |
 | a. Report XML and photo differences also for mailed or uploaded XML | built        | Decided 2026-12-14: build    | R-2.7        |
@@ -173,6 +179,9 @@ The spec says the owner. The bot lets any admin.
 - **Blocks:** closing these spec rows. **Source:** [spec-gaps.md](spec-gaps.md), the rows named.
 
 ### 10. Captura and safety: three small calls
+
+**Decided** 2026-12-14: a and b stay as they are and the specs say so; c is done (every outside contributor's run
+needs approval); d, R-8.2 is corrected.
 
 | Question                                                                                                         | Options                                | Recommended and why                          | Row    |
 | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------- | ------ |
@@ -265,6 +274,8 @@ e. ¿Cargo de PERSONA DE EJEMPLO?  [Ventas] [Despacho] [Otro] [Sin cargo]
 
 ### 16. Catálogo: allowed senders for the mail load
 
+**Decided** 2026-12-14: C, left unbuilt; the spec says so.
+
 Should the first catalog load read mail only from senders you list (E-D697)?
 
 - **A.** Yes, a list in the settings. **B.** Only suppliers already in the catalog. **C.** Leave unbuilt.
@@ -301,9 +312,21 @@ Bot:  Este comprobante está a nombre del RUC 20000000002 (COMERCIAL EJEMPLO S.A
   printed on the invoice the sender just sent.
 - **Source:** [mockups-buyer-name.md](mockups-buyer-name.md).
 
+### 23. Captura: an approved portal link that stops working
+
+A link you approved cannot be taught again. When its portal keeps failing, the invoices that waited for it stay
+waiting. A developer adding the portal to the bot's own list helps only new invoices.
+
+- **A.** Let a newer link from the sender replace a broken approved one (you approve it again). **B.** Keep it: a
+  developer adds the portal.
+- **Recommended:** B until it happens once.
+- **Source:** [spec-gaps.md](spec-gaps.md), specs/06, "BR-F03, D157".
+
 ## C. Later or on hold
 
 ### 17. Impuestos (tax trail, lowest priority)
+
+**Parked** (2026-12-14).
 
 `/impuestos` would show each month's tax as paid or unpaid, with its papers, and the pending IGV refunds.
 
@@ -324,6 +347,8 @@ Nov · por pagar S/ 1,240.00 (guía recibida)
 - **Blocks:** E10 (no spec yet). **Source:** [mockups-e10-tax-trail.md](mockups-e10-tax-trail.md), "Open points".
 
 ### 18. Make the repo private and rename it to mk-invoice-erp
+
+**Decided** 2026-12-14: the repo stays public for now.
 
 On 2026-11-20 you chose to wait until Meta is verified and development is done. On 2026-12-09 you approved the
 preparation. The preparation is merged and the repo is still public. The history scan was clean; run it again just

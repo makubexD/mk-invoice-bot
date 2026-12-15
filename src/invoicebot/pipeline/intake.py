@@ -114,6 +114,8 @@ class IntakeResult:
 
     status: IntakeStatus
     invoice_id: int | None
+    #: A plain text stored with nothing done with it and nothing sent back.
+    unread: bool = False
 
 
 @dataclass(frozen=True)
@@ -435,8 +437,8 @@ async def _store_with_overrides(
         keyed = await _answer_key_text(conn, msg, roles, max_queued_per_sender, timezone)
         if keyed is not None:
             return keyed
-        if await answer_hidden_late(conn, msg.profile_id, msg):
-            return IntakeResult(status="stored", invoice_id=None)
+        late = await answer_hidden_late(conn, msg.profile_id, msg)
+        return IntakeResult(status="stored", invoice_id=None, unread=not late)
     invoice_id = None
     if edits.fields or edits.errors:
         invoice_id = await apply_edits(conn, msg, edits, timezone=timezone, key_downloads=roles.key_downloads)

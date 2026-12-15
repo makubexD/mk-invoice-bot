@@ -45,12 +45,9 @@ the 165 `CA-` texts of section 4 (all equal to the code's, compared by script; t
 the part plans, which were not checked), against `src/`, `migrations/` and `tests/`, by reading the code. `R-C9` to
 `R-C12` and `R-C22` were checked clause by clause on 2026-12-14; part of the decisions were only sampled.
 
-| Id    | Gap                                                                                                                                                                                                                                                                                                                                      |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-C29 | Not built: no `mail_senders` setting, no match on suppliers' `quote_email`, mail is not closed by default and there is no "remitente no conocido" count. The load reads what `mail_query` returns that passes DMARC or DKIM (`catalog_load/mailbox.py`), so only a `from:` query limits senders. E-D697 still waits for the owner's yes. |
-| R-C23 | A 401 after the load has started still ends it: what was saved stays and no report is queued (`catalog_load/command.py`). Left because the token is renewed before it expires.                                                                                                                                                           |
-| R-C11 | CA-171 and CA-191 do not say which category was picked. New copy.                                                                                                                                                                                                                                                                        |
-| R-C11 | "Unique within the group" still tells accents apart: "Aceités" is created next to "Aceites". Owner call.                                                                                                                                                                                                                                 |
+| Id    | Gap                                                                                                      |
+| ----- | -------------------------------------------------------------------------------------------------------- |
+| R-C11 | "Unique within the group" still tells accents apart: "Aceités" is created next to "Aceites". Owner call. |
 
 Fixed in the same change: typing a vendor's name on the catalog home failed (R-C4), and restoring a supplier's or
 vendor's version wrote back the legal name and address SUNAT had since filled (R-C27, E-D690).
@@ -113,15 +110,10 @@ E-D355, E-D363, E-D370 and E-D382.
 
 Covered: all 40 requirements (`R-K1` to `R-K41`, `R-K9` being reserved), the 33 decisions `E-D001` to `E-D014`,
 `E-D214`, `E-D215`, `E-D221` to `E-D225`, `E-D440` to `E-D443` and `E-D680` to `E-D687`, and the 81 texts in the
-tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug found. `R-K36` to `R-K40` are not built.
+tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug found.
 
-| Id    | Gap                                                                                                                                                                                                          |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| R-K36 | No "Vincular Telegram": the person card offers only the WhatsApp link and a link code has no channel (`E-D683`, `E-D684`, `E-D687`). The design is a draft for the owner, `docs/mockups-people-channels.md`. |
-| R-K37 | No "Desvincular Telegram".                                                                                                                                                                                   |
-| R-K38 | Contact cards are not read on either channel (`E-D680` to `E-D682`): a card sent at the number question still answers `AD-014`.                                                                              |
-| R-K39 | The person card has no "Canales:" line, and the new `AD-004` and `AD-013` wording is not applied.                                                                                                            |
-| R-K40 | The `AD-016` reply has no "Vincular Telegram" button (`E-D685`).                                                                                                                                             |
+| Id  | Gap |
+| --- | --- |
 
 Fixed in the same change: tests that cited `R-K9` (reserved), and two store tests that cited `R-K2`, for other behavior
 now cite `R-K12`, `R-K6` and spec section 3.
@@ -130,10 +122,6 @@ now cite `R-K12`, `R-K6` and spec section 3.
 
 Covered: requirements `R-G1` to `R-G40` and the `GA-`, `RC-` and `BA-` texts against `src/`, `migrations/` and `tests/`,
 by reading the code; decisions only where a finding touched them. `R-G39` (the switch) is left unbuilt by `E-D266`.
-
-| Where         | Gap                                                                                                                |
-| ------------- | ------------------------------------------------------------------------------------------------------------------ |
-| R-G11, E-D063 | Deferred, still open: no screen adds a guía or another expected document: `changes.expect_document` has no caller. |
 
 Fixed in the same change: an append that never landed moved to the new year's tab once the book setting changed (E-D092);
 an invoice declined with "Ninguno" was filed by itself later, once it was the only candidate that fit (E-D088).
@@ -150,7 +138,6 @@ profile, and the laptop agent's checks. Stale statements were corrected in the d
 | Id     | Gap                                                                                                                                                                                                                                   |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | §8     | BR-S01 counts every job not parked, retries due hours later included, so a person with 10 invoices each holding two scheduled retries is told "Estoy procesando 20 comprobantes" while the worker is idle. Owner call: what to count. |
-| §5     | `llm_fallback.flows.<flow>: true` and `adapter: python:...` are accepted by the config and do nothing.                                                                                                                                |
 | §4     | A better photo closes the invoice that failed to read only when it quotes it (question 21).                                                                                                                                           |
 | §9     | No 10 s spacing between requests to one portal and no User-Agent setting; queued fetches run back to back. Owner call: build it or drop the sentence.                                                                                 |
 | R-7.9  | Microsoft sign-in has the device code only, not the auth-code + PKCE fallback; the work tenant is out of scope (D91). Owner call: amend the requirement.                                                                              |
@@ -172,19 +159,13 @@ run. Lighter, by citation or spot read: `R-1.7` to `R-1.10`, `R-2.2`, `R-2.8`, `
 `R-5.4`, `R-5.7`, `R-7.14`, `R-7.16`, `R-8.1`, `R-9.4`, `R-9.10`, `R-9.14` to `R-9.16`, `R-11.1`, `R-11.6`,
 `R-11.13` and the `/pagado`, `/gaps` and `/gap` commands. `R-12.1` to `R-12.6` and `R-12.8` are v1.1.
 
-| Where         | Gap                                                                                                                                                                                                                   |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-1.11, R-8.2 | An upload whose media is unusable (expired, ill-formed ref) is logged and skipped, with no reply. A refused one (BR-E07) is now answered. Owner: what should the sender read?                                         |
-| R-3.1         | A routing rule cannot match on the sender profile (`RoutingField` has no such field).                                                                                                                                 |
-| R-5.8         | A portal URL template such as `{ruc_emisor}` is refused by the config check (marked `shortcut:` there).                                                                                                               |
-| R-6.6         | The ERP's Sheets writes send RAW without the `'` escape the flow A sink adds. Nothing is evaluated on write; owner: does the escape cover them too?                                                                   |
-| R-7.2, R-7.7  | `forward_to_self` and `eml_draft` cannot be configured; no caller yet. Spec 03 still lists them.                                                                                                                      |
-| R-8.2, BR-S03 | The sender's text does not say which step failed (the admin alert does). It matches spec 06, so the two specs disagree.                                                                                               |
-| R-9.1         | Measured over synthetic invoices, capture pipeline only (no ERP modules): 2026-12-14, 10 invoices, dev machine, steady 117.8 MB (limit 350), peak 234.2 MB. No live-host number.                                      |
-| R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                                                       |
-| R-9.5         | `/estado` shows no step timings: the text waits for the owner ([mock-up](mockups-estado-step-timings.md), copy question 29) and durations are only logged.                                                            |
-| R-9.7         | Flow B keeps a chat-sent PDF and the XML after the send (only photos go). Deleting them would break a resend (R-7.8), which attaches the local files. Owner: keep them, or fetch them back from the folder to resend? |
-| R-9.17        | Owner: fork runs need approval only for first-time contributors (repository setting).                                                                                                                                 |
+| Where         | Gap                                                                                                                                                                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-1.11, R-8.2 | An upload whose media is unusable (expired, ill-formed ref) is logged and skipped, with no reply. A refused one (BR-E07) is now answered. Owner: what should the sender read?                                                                 |
+| R-9.1         | Measured over synthetic invoices, capture pipeline only (no ERP modules): 2026-12-14, 10 invoices, dev machine, steady 117.8 MB (limit 350), peak 234.2 MB. No live-host number.                                                              |
+| R-9.2         | No latency measured on the 1-vCPU live host is recorded (D160).                                                                                                                                                                               |
+| R-9.5         | `/estado` shows no step timings: the text waits for the owner ([mock-up](mockups-estado-step-timings.md), copy question 29) and durations are only logged.                                                                                    |
+| R-7.8         | A resend reads the local PDF and XML, which the daily housekeeping removes once the invoice is `DONE`; after that the resend job fails, only the admins are alerted and the sender gets no answer. Found by reading the code, not reproduced. |
 
 Fixed in the same change: a refused manual upload got no reply (R-1.11); an unreadable Telegram message was not logged
 (R-1.2); an edit kept the earlier "Confirmar" (D126); BR-D10 after a laptop receipt or "Ya llegó" had no folder link
@@ -198,21 +179,20 @@ Covered: routing `BR-R01` to `BR-R10`, `BR-E`, `BR-V`, `BR-F`, `BR-K`, `BR-D`, `
 against `src/` and `tests/`, by reading the code. `BR-S02`, `BR-S04` and `BR-O06` were only spot-checked; `BR-F10` is
 post-MVP (D57).
 
-| Rule            | Gap                                                                                                                                                                                                 |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-F03, D157    | A learned portal's `PORTAL_BROKEN` gap never turns fixed: `reevaluate` looks only at directory portals, so the BR-F03 line and the missing D167 retry last until the store gets a directory portal. |
-| BR-F18, D208(4) | A RUC unknown to the store directory shows the portal key (`learned-<ruc>`) instead of a comercio name. Owner: which name?                                                                          |
-| BR-F07, D208    | After a captcha timeout the bullet says the portal had no comprobante, and no portal link is offered. No bullet is specified for this case.                                                         |
-| BR-F01, D153    | Flow A no longer lists `sunat_sol`, so the owner's own company invoice reads "SUNAT: no aplica (solo para facturas de tu empresa)". Owner.                                                          |
-| BR-E07          | Audio, video and stickers reach intake as empty messages: no refusal.                                                                                                                               |
-| BR-E08          | The LLM fallback is not built: `llm_fallback` flags and `monthly_cap_usd` are accepted and do nothing.                                                                                              |
-| BR-R03, BR-R07  | The text shows the RUC without the razón social. Mock-up first.                                                                                                                                     |
-| BR-D02          | A resend that meets an invalid Excel template tells no sender: BR-D02 promises a retry a resend does not get (owner question 20).                                                                   |
-| BR-D03          | A folder or Excel failure before the mail exists ends in BR-S03 with no batch. Owner: does "prepared" cover filing?                                                                                 |
-| BR-D17          | The text promises "lo agrego cuando llegue"; nothing adds a PDF after `DONE` (R-5.9 is a MAY). Owner: build it or change the text.                                                                  |
-| BR-D22          | `/revisar` also accepts a `review` batch, to post a lost BR-D19 again; the row names only `prepared`.                                                                                               |
-| BR-S01          | The cap counts jobs, not comprobantes (progress notes and 24 h rechecks count), so `{n}` overstates and a burst of about 7 can hit a cap of 20. Owner.                                              |
-| BR-D04, BR-S05  | Only the message exists: `/enviar` and the write tools are post-MVP.                                                                                                                                |
+| Rule            | Gap                                                                                                                                                                                                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BR-F03, D157    | A changed learned entry fixes its `PORTAL_BROKEN` gap only at the next start or reload. An approved link cannot be taught again (BR-S06), so for a broken one the gap and its waiting invoices stay until handled by hand; a directory portal serves only new invoices. Owner call (question 23). |
+| BR-F18, D208(4) | A RUC unknown to the store directory shows the portal key (`learned-<ruc>`) instead of a comercio name. Owner: which name?                                                                                                                                                                        |
+| BR-F07, D208    | After a captcha timeout the bullet says the portal had no comprobante, and no portal link is offered. No bullet is specified for this case.                                                                                                                                                       |
+| BR-F01, D153    | Flow A no longer lists `sunat_sol`, so the owner's own company invoice reads "SUNAT: no aplica (solo para facturas de tu empresa)". Owner.                                                                                                                                                        |
+| BR-E07          | Audio, video and stickers reach intake as empty messages: no refusal.                                                                                                                                                                                                                             |
+| BR-R03, BR-R07  | The text shows the RUC without the razón social. Mock-up first.                                                                                                                                                                                                                                   |
+| BR-D02          | A resend that meets an invalid Excel template tells no sender: BR-D02 promises a retry a resend does not get (owner question 20).                                                                                                                                                                 |
+| BR-D03          | A folder or Excel failure before the mail exists ends in BR-S03 with no batch. Owner: does "prepared" cover filing?                                                                                                                                                                               |
+| BR-D17          | The text promises "lo agrego cuando llegue"; nothing adds a PDF after `DONE` (R-5.9 is a MAY). Owner: build it or change the text.                                                                                                                                                                |
+| BR-D22          | `/revisar` also accepts a `review` batch, to post a lost BR-D19 again; the row names only `prepared`.                                                                                                                                                                                             |
+| BR-S01          | The cap counts jobs, not comprobantes (progress notes and 24 h rechecks count), so `{n}` overstates and a burst of about 7 can hit a cap of 20. Owner.                                                                                                                                            |
+| BR-D04, BR-S05  | Only the message exists: `/enviar` and the write tools are post-MVP.                                                                                                                                                                                                                              |
 
 Fixed in the same change: GitHub gets an issuer name only from the padrón (R-11.12); an edit after [Confirmar] asks
 again (BR-E03, D126; also found by the requirements check); `/revisar` on an `if_doubtful` flow holds the mail (BR-D22); a comprobante accepted after

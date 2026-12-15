@@ -1,6 +1,6 @@
 """The admin module's Spanish texts: its ``AD-`` catalog and its button labels (R-K5, R-K18)."""
 
-from invoicebot.kernel.invites import INVITE_USED, WHATSAPP_LINKED
+from invoicebot.kernel.invites import INVITE_USED, TELEGRAM_LINKED, WHATSAPP_LINKED
 from invoicebot.kernel.registry import AREA_TITLES
 from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
@@ -52,6 +52,16 @@ YES_REMOVE = "AD-135"
 NO_NUMBER = "AD-136"
 LINK_WHATSAPP = "AD-137"
 UNLINK_WHATSAPP = "AD-138"
+#: The Telegram buttons of a person's card (R-K36, R-K37).
+LINK_TELEGRAM = "AD-750"
+UNLINK_TELEGRAM = "AD-751"
+#: The channel names of the "Canales:" line (R-K39).
+BOTH_CHANNELS = "AD-760"
+ONLY_WHATSAPP = "AD-761"
+ONLY_TELEGRAM = "AD-762"
+#: The buttons that confirm a number whose country code was assumed (E-D700).
+NUMBER_YES = "AD-765"
+NUMBER_OTHER = "AD-766"
 #: The answers of a request to join (R-K30).
 APPROVE = "AD-143"
 REJECT = "AD-144"
@@ -121,6 +131,8 @@ HISTORY = "AD-690"
 HISTORY_ACTIONS = {
     "link_code_created": "AD-700",
     "whatsapp_unlinked": "AD-701",
+    "telegram_link_created": "AD-768",
+    "telegram_unlinked": "AD-769",
     "grant": "AD-702",
     "revoke": "AD-703",
     "cover_started": "AD-704",
@@ -144,6 +156,7 @@ HISTORY_ACTIONS = {
     # Written by the kernel when a person uses an invite or a WhatsApp code (kernel.invites).
     INVITE_USED: "AD-722",
     WHATSAPP_LINKED: "AD-723",
+    TELEGRAM_LINKED: "AD-770",
 }
 
 ADMIN_CATALOG = Catalog(
@@ -161,7 +174,10 @@ ADMIN_CATALOG = Catalog(
         "AD-010": "Elige al menos un área.",
         "AD-011": "¿Por dónde usará el bot {name}?",
         "AD-012": "Envía este enlace a {name}. Sirve una vez y vence en 24 h:\n{link}",
-        "AD-013": "¿Cuál es el WhatsApp de {name}? Escríbelo con código de país, por ejemplo 51987654321.",
+        "AD-013": (
+            "¿Cuál es el WhatsApp de {name}? Comparte su contacto o escribe el número con código de país, "
+            "por ejemplo 51987654321."
+        ),
         "AD-014": "Ese número no sirve. Escribe solo dígitos, con código de país.",
         "AD-015": "Ese número ya está en el bot.",
         "AD-016": "Listo: {name} ya puede escribir al bot desde {number}.",
@@ -316,6 +332,28 @@ ADMIN_CATALOG = Catalog(
         NO_NUMBER: "No tengo el número",
         LINK_WHATSAPP: "Vincular WhatsApp",
         UNLINK_WHATSAPP: "Desvincular WhatsApp",
+        LINK_TELEGRAM: "Vincular Telegram",
+        UNLINK_TELEGRAM: "Desvincular Telegram",
+        "AD-752": (
+            "Pide a {name} que abra este enlace en su Telegram y toque Iniciar. Sirve una vez y vence "
+            "en 24 h:\n{link}"
+        ),
+        "AD-753": "{name} ya puede escribir al bot desde su Telegram.",
+        "AD-754": "Listo: {name} ya no puede escribir desde ese Telegram.",
+        "AD-755": "Ese Telegram ya está en el bot.",
+        "AD-757": (
+            "Esa tarjeta no trae un número con código de país. Escribe el número, por ejemplo 51987654321."
+        ),
+        "AD-758": "Esa tarjeta tiene varios números. ¿Cuál es el WhatsApp de {name}?",
+        "AD-759": "Canales: {channels}.",
+        BOTH_CHANNELS: "Telegram y WhatsApp",
+        ONLY_WHATSAPP: "solo WhatsApp",
+        ONLY_TELEGRAM: "solo Telegram",
+        "AD-763": "Esa tarjeta no sirve. Comparte un solo contacto o escribe el número.",
+        "AD-764": "¿El WhatsApp de {name} es {number}? Confírmalo antes de darle acceso.",
+        NUMBER_YES: "Sí, es ese",
+        NUMBER_OTHER: "Otro país",
+        "AD-767": "Escribe el número de {name} con su código de país, por ejemplo +34612345678.",
         APPROVE: "Aprobar",
         REJECT: "Rechazar",
         NO_CONTACT: "sin número ni usuario",
@@ -399,6 +437,9 @@ ADMIN_CATALOG = Catalog(
         "AD-721": "rechazó una solicitud",
         "AD-722": "usó una invitación",
         "AD-723": "vinculó su WhatsApp",
+        "AD-768": "creó un enlace de Telegram",
+        "AD-769": "desvinculó un Telegram",
+        "AD-770": "vinculó su Telegram",
         "AD-682": "{module}: apagado. Antes de encenderlo:\n{lines}",
         READY: "listo",
         "AD-610": "¿Qué módulo quieres ver?",
@@ -487,6 +528,10 @@ ADMIN_CATALOG = Catalog(
         "AD-813": "Google",
         "AD-814": "El ingreso a Google desde el chat no está configurado en el servidor.",
         "AD-815": "{google} ({mailbox}): no pude comprobarlo ahora",
+        "AD-816": (
+            "En tu configuración hay opciones que todavía no hacen nada: {options}. "
+            "El bot las ignora y sigue funcionando."
+        ),
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -539,6 +584,10 @@ ADMIN_CATALOG = Catalog(
                 NO_NUMBER,
                 LINK_WHATSAPP,
                 UNLINK_WHATSAPP,
+                LINK_TELEGRAM,
+                UNLINK_TELEGRAM,
+                NUMBER_YES,
+                NUMBER_OTHER,
                 APPROVE,
                 REJECT,
                 COMPANY_GROUP,
@@ -609,6 +658,7 @@ ADMIN_CATALOG = Catalog(
         "more": ("cuántas más hay, si hay", "\n…y 3 más."),
         "n": ("cuántas esperan", "2"),
         "channel": ("por dónde escribió", "WhatsApp"),
+        "channels": ("por dónde escribe la persona", "solo WhatsApp"),
         "contact": ("su número o usuario", "+51987654321"),
         "module": ("el módulo", "Ventas"),
         "lookups": ("si las búsquedas están encendidas", "encendidas"),
@@ -654,6 +704,7 @@ ADMIN_CATALOG = Catalog(
         "AD-502.name": ("quien lo cambió", "Ana"),
         "account": ("el código de la cuenta", "BCP-S"),
         "AD-643.name": ("el nombre de la cuenta", "Banco A"),
+        "AD-816.options": ("las opciones sin efecto", "llm_fallback.flows.personal_google"),
         "currency": ("la moneda", "PEN"),
         "digits": ("los 4 últimos dígitos", "1234"),
         "folders": ("las carpetas de la cuenta", "Banco A/Soles"),

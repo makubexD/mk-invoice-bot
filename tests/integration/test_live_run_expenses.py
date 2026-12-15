@@ -208,11 +208,19 @@ async def _card_and_invoice(company: _Company, chat: CatalogChat) -> None:
         "Adjuntar",
         "Cambiar categoría",
         "Marcar sin factura",
+        "Falta un documento",
         "Volver",
     ]
 
     kinds = await chat.press(_button(card, "Adjuntar"))
-    assert _titles(kinds) == ["Factura", "Guía", "Cotización", "Constancia de pago", "Otro documento"]
+    assert _titles(kinds) == [
+        "Factura",
+        "Guía",
+        "Cotización",
+        "Constancia de pago",
+        "Otro documento",
+        "Volver",
+    ]
     assert _rules(await chat.press(_button(kinds, "Factura"))) == ["GA-011"]
     assert _rules(await chat.send_file("scan.pdf", "application/pdf", _SCAN)) == ["GA-012"]
     assert _rules(await chat.send("F001-123")) == ["GA-013"]

@@ -357,7 +357,19 @@ async def test_a_gastos_persons_whole_run_leaks_no_supplier_data(
 @pytest.mark.parametrize("channel", CHANNELS)
 @pytest.mark.parametrize(
     ("area", "titles"),
-    [("compras", None), ("gastos", ["Registrar pago", "Adjuntar", "Marcar sin factura", "Volver"])],
+    [
+        ("compras", None),
+        (
+            "gastos",
+            [
+                "Registrar pago",
+                "Adjuntar",
+                "Marcar sin factura",
+                "Falta un documento",
+                "Volver",
+            ],
+        ),
+    ],
 )
 async def test_a_cover_shows_only_what_its_area_grants(
     db_pool: Pool, tmp_path: Path, channel: Channel, area: str, titles: list[str] | None

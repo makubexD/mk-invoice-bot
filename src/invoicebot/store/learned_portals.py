@@ -77,6 +77,12 @@ async def get(conn: AsyncConnection[Any], ruc_emisor: int) -> LearnedPortal | No
     )
 
 
+async def usable_entry(conn: AsyncConnection[Any], ruc_emisor: int) -> Portal | None:
+    """Return the entry a fetch may run, None when missing or rejected (D219); no commit."""
+    row = await get(conn, ruc_emisor)
+    return None if row is None or row.state == REJECTED else row.entry
+
+
 async def set_state(
     conn: AsyncConnection[Any],
     ruc_emisor: int,
