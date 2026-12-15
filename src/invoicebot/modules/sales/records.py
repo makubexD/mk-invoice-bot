@@ -396,10 +396,14 @@ async def adopt(conn: AsyncConnection[Any], by: By, quote_id: int, version: int)
     return True
 
 
-async def discard(conn: AsyncConnection[Any], by: By, quote_id: int) -> bool:
-    """Drop the versions after the agreed one, which is the current one again; False when none."""
+async def discard(conn: AsyncConnection[Any], by: By, quote_id: int, *, only: int | None = None) -> bool:
+    """Drop the versions after the agreed one, which is the current one again; False when none.
+
+    With ``only``, the drop happens only while that version is still the current one (checked under the
+    quotation's lock), so a press made for an older draft never drops a newer one.
+    """
     quote = await get_quote(conn, quote_id, lock=True)
-    if quote is None:
+    if quote is None or (only is not None and quote.current_version != only):
         return False
     dropped = [row[0] for row in await (await conn.execute(_DISCARD_VERSIONS_SQL, (quote_id,))).fetchall()]
     if not dropped:

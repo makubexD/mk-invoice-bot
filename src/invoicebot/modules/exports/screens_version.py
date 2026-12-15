@@ -184,9 +184,14 @@ async def _adopt(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
 
 @screen("discard")
 async def _discard(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """Drop the draft never adopted: the agreed version is the current one again."""
-    if (found := await _settled(ctx, seams, arg)) is None:
+    """Drop the draft never adopted: the agreed version is the current one again.
+
+    The press names the draft it was shown for; an older message never discards a newer draft.
+    """
+    operation_id, _, version = arg.partition("_")
+    if (found := await _settled(ctx, seams, operation_id)) is None:
         return
     operation, sale = found
-    await sales_api.discard(ctx.conn, sales_api.By(ctx.person, ctx.now), sale.id)
+    if version.isdecimal():
+        await sales_api.discard(ctx.conn, sales_api.By(ctx.person, ctx.now), sale.id, only=int(version))
     await card(ctx, seams, operation.id)
