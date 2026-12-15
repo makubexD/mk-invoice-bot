@@ -7,19 +7,16 @@ Product gaps found by checking a spec against code and tests. A bug goes to a fi
 Covered: all 19 requirements `R-W1` to `R-W19`, decisions `E-D460` to `E-D466` and `E-D473`, the 54 text ids
 (`RS-*`, compared with `texts_es.py`) and the known limits of section 5, against `src/`, `migrations/` and `tests/`.
 
-| Id | Gap |
-| --- | --- |
-| R-W6 | The container question lists the 8 newest accepted quotations (`_OFFERED`); the spec states no cap. An older container is reached later through Resultados › Ver costos › Añadir gasto (owner only). |
-| R-W6 | Gastos made by Receipts or Compras never get the container question (the spec says "/gastos"). Confirm for receipts of Transporte or Pallets. |
-| R-W7 | "Recent gasto": the list of gastos without a container is paged, not limited to recent ones. |
-| R-W8 | `containers.link` does not itself refuse a Compras gasto; only the offers and the readers skip it, so a forged press links a row that is never counted. |
-| R-W9 | The same credit note filed twice with no readable number counts twice in the sale until its number is typed (EM-065 asks); before this check two different unnumbered notes counted once. The spec does not say which reading holds while a number is missing; holding the sale as proforma until every counted note has a number would remove both errors. |
-| R-W16 | A provisional container's list line says "provisional" where the spec's "collected share" would go. Matches `docs/mockups-e8-results.md`. |
-| R-W17 | The month screen shows the total of gastos with no container; the split by category is on the "Gastos sin embarque" screen. |
+| Id    | Gap                                                                                                                                                                                                                                                                                                                                                                                |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-W6  | The container question lists the 8 newest accepted quotations (`_OFFERED`); the spec states no cap. An older container is reached later through Resultados › Ver costos › Añadir gasto (owner only).                                                                                                                                                                               |
+| R-W6  | Gastos made by Receipts or Compras never get the container question (the spec says "/gastos"). Confirm for receipts of Transporte or Pallets.                                                                                                                                                                                                                                      |
+| R-W9  | The same credit note filed twice with no readable number counts twice in the sale until its number is typed (EM-065 asks); before this check two different unnumbered notes counted once. The spec does not say which reading holds while a number is missing; holding the sale as proforma until every counted note has a number would remove both errors. See owner question 51. |
+| R-W16 | A provisional container's list line says "provisional" where the spec's "collected share" would go. Matches `docs/mockups-e8-results.md`.                                                                                                                                                                                                                                          |
+| R-W17 | The month screen shows the total of gastos with no container; the split by category is on the "Gastos sin embarque" screen.                                                                                                                                                                                                                                                        |
 
-Not proved by a test yet: E-D460 (a person with only Gastos answers GA-041; every test runs as owner), RS-505, RS-517
-and RS-524 as rendered text, the R-W6 cap, R-W3 beyond "no jobs", and ROUND_HALF_UP of R-W11 on a non-round
-proportion.
+Pinned by a test to the code, not to the spec: the R-W6 cap of 8 and the rounding half up of R-W11 (the spec states
+neither). R-W3 is proved only as "computed when asked".
 
 Fixed in the same change: two credit notes still to be numbered counted as one in the sale (`net_of` keyed them
 together), so the sale was too high; each unnumbered file now counts.
@@ -102,9 +99,9 @@ Covered: the requirements `R-Q1` to `R-Q79`, the decisions `E-D130` to `E-D694` 
 sections, and the 532 texts of section 5 (compared character for character with the catalogs: all equal), against
 `src/`, `migrations/` and `tests/`.
 
-| Id    | Gap                                                                                                                                                                                                                                                                                                          |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| R-Q15 | The spec asks for SUNAT's USD selling rate for a day. `sunat/mk_adapter.py` `exchange_rate` always raises `SunatUnavailable` (marked `shortcut:`, the library reads none yet), so no price is suggested in production, a USD supplier price gives no cost, and CP-038 marks no "la menor" across currencies. |
+| Id           | Gap                                                                                                                                                                                                                                                                                                                        |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-Q15, R-Q26 | SUNAT's free file holds today's rate only, so a USD supplier price dated before today gives no cost. When the file rolls over to the next day, and what it lists on a weekend or a holiday, is not measured: today's quotation can show no rate then (VE-020, E-D725). CP-038 still marks no "la menor" across currencies. |
 
 Fixed in the same change: the request card offers "Confirmar pedido" (R-Q74), so a request whose rival never answered
 can be ordered; the quotation card offers "Enviar" and "Ver hilo" (R-Q48); "Otra cosa", a lapsed reply's "Nueva
@@ -140,11 +137,9 @@ host was run. Checked by name only: the table and column list. Sampled only: the
 behavior, OCR crop details and regexes, per-adapter secret scoping, the gap and GitHub flows, the golden set and memory
 profile, and the laptop agent's checks. Stale statements were corrected in the design.
 
-| Id     | Gap                                                                                                                                                                    |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| §4     | A better photo closes the invoice that failed to read only when it quotes it (question 21).                                                                            |
-| R-7.9  | Microsoft sign-in has the device code only, not the auth-code + PKCE fallback; the work tenant is out of scope (D91). Owner call: amend the requirement. (question 31) |
-| R-10.2 | A learned portal is used before the owner approves it (D219, R-11.13); R-10.2 still says only after approval. Decided by D219 (owner); R-10.2 is not amended yet.      |
+| Id  | Gap                                                                                         |
+| --- | ------------------------------------------------------------------------------------------- |
+| §4  | A better photo closes the invoice that failed to read only when it quotes it (question 21). |
 
 ## Observability (checked 2026-12-14)
 
@@ -183,7 +178,7 @@ post-MVP (D57).
 | BR-F03, D157   | A changed learned entry fixes its `PORTAL_BROKEN` gap only at the next start or reload. An approved link cannot be taught again (BR-S06), so for a broken one the gap and its waiting invoices stay until handled by hand; a directory portal serves only new invoices. Owner call (question 23). |
 | BR-E07         | Closed: audio, video and stickers are refused with BR-E07 (an open ERP screen answers it itself; a database person without one gets their usual answer); WhatsApp reactions and system events are dropped.                                                                                        |
 | BR-D03         | A folder or Excel failure before the mail exists ends in BR-S03 with no batch. Owner: does "prepared" cover filing? (question 27)                                                                                                                                                                 |
-| BR-F07, BR-F23 | After the captcha tries run out (BR-F23) the portal bullet reads "no encontré el comprobante" and no portal link is offered, as the timeout did before BR-F29. Owner: its own bullet and the link?                                                                                                |
+| BR-F07, BR-F23 | Closed: after the captcha tries run out (BR-F23) the attempt reads as `captcha_unsolvable` (D209 (4)), so BR-F07 shows its own BR-F04 bullet and the portal link (D208 (2)), as the timeout does since BR-F29. No change needed.                                                                  |
 | BR-D04, BR-S05 | Only the message exists: `/enviar` and the write tools are post-MVP.                                                                                                                                                                                                                              |
 
 Fixed in the same change: GitHub gets an issuer name only from the padrón (R-11.12); an edit after [Confirmar] asks

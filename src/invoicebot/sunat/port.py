@@ -222,7 +222,9 @@ class SunatPort(Protocol):
         ...
 
     async def exchange_rate(self, day: date) -> Decimal:
-        """Return SUNAT's USD selling rate in soles for ``day``, else the last one before it (R-Q15).
+        """Return SUNAT's USD selling rate in soles for ``day`` (R-Q15).
+
+        The real adapter reads today's rate only.
 
         Raises:
             SunatUnavailable: no rate can be read.

@@ -410,7 +410,7 @@ async def test_more_waiting_operations_than_a_list_holds_are_cut(rig: _Rig) -> N
 
 
 async def test_an_oversized_subject_and_body_are_cut_not_fatal(rig: _Rig) -> None:
-    """R-E31, R-E34: a megabyte of text is read up to a cap; the question shows 60 letters of the subject."""
+    """R-E31, R-E34: a megabyte of text is read up to a cap; the subject shows cut to 60.."""
     await rig.operation("COT-2027-001")
     await rig.operation("COT-2027-002")
     body = "linea sin sentido\n" * 50_000
@@ -418,8 +418,8 @@ async def test_an_oversized_subject_and_body_are_cut_not_fatal(rig: _Rig) -> Non
     await rig.arrives("t1", "S" * 5_000, body=body)
 
     [question] = await sent(rig.pool, "EM-070")
-    assert "S" * 61 not in question.text
-    assert "S" * 60 in question.text
+    assert "S" * 60 not in question.text
+    assert "S" * 59 + "…" in question.text
 
 
 async def test_a_mail_in_english_offers_nothing(rig: _Rig) -> None:

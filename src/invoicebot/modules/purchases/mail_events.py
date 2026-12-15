@@ -16,6 +16,9 @@ from invoicebot.kernel import notice_holds, notices, store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import MailSend, TaskContext
+from invoicebot.kernel.shown import address as address_shown
+from invoicebot.kernel.shown import file_name
+from invoicebot.kernel.shown import line as unlinked
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import ids, mail_records, records, thread_mail
 from invoicebot.modules.purchases.audit import By, audit_change
@@ -37,7 +40,8 @@ _FILES_SHOWN = 5
 #: One message of a reply notice: its text, its values and its buttons.
 type _Said = tuple[str, dict[str, str], tuple[Button, ...]]
 #: Keeps CP-020, with its heading, under 1024 characters.
-_SNIPPET_CHARS = 800
+SNIPPET_CHARS = 800
+_FILE_SHOWN_CHARS = 80
 #: The longest address mail allows; a longer one is not shown.
 _ADDRESS_CHARS = 254
 #: Follow-ups whose tap already says what happened: no CP-064 when they leave.
@@ -219,11 +223,11 @@ class PurchasesMail:
         address = await mail_records.address_of(conn, request.id, current)
         if not thread_mail.is_suppliers(mail.sender, address):
             shown = 0 < len(mail.sender) <= _ADDRESS_CHARS
-            writer = mail.sender if shown else task.texts["CP-525"]
+            writer = address_shown(mail.sender) if shown else task.texts["CP-525"]
             await self._tell_reply(task, conn, about, [("CP-193", {"writer": writer}, ())], held=False)
             return
         names = [_base_name(name) for name in mail.attachment_names[:_NAMES_KEPT]]
-        snippet = mail.snippet[:_SNIPPET_CHARS]
+        snippet = mail.snippet[:SNIPPET_CHARS]
         event_id = await mail_records.add_reply(
             conn, request.id, mail.id, snippet, names, verified=mail.verified
         )
@@ -231,11 +235,23 @@ class PurchasesMail:
         said: list[_Said] = []
         for place, name in files[:_FILES_SHOWN]:
             held = f"{request.id}_{event_id}_{place}" if mail.verified else None
-            said.append(("CP-019", {"file": name}, _file_buttons(task, request, name, held)))
+            said.append(
+                (
+                    "CP-019",
+                    {"file": file_name(name, _FILE_SHOWN_CHARS)},
+                    _file_buttons(task, request, name, held),
+                )
+            )
         if not said:
             # A mail over the size cap names no files, so it cannot be said to carry no quotation.
             text_id = "CP-217" if mail.oversized else "CP-020"
-            said = [(text_id, {"snippet": snippet}, _text_buttons(task, request, event_id))]
+            said = [
+                (
+                    text_id,
+                    {"snippet": unlinked(snippet, SNIPPET_CHARS)},
+                    _text_buttons(task, request, event_id),
+                )
+            ]
         await self._tell_reply(task, conn, about, said)
 
     async def _tell_reply(

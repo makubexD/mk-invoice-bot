@@ -73,6 +73,7 @@ EXPECTED_TABLES = {
     "inbox_ignored",
     "whatsapp_user_ids",
     "k_join_requests",
+    "k_answered_presses",
     "k_join_approved",
     "k_code_failures",
     "k_people",

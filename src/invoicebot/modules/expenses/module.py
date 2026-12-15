@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from datetime import timedelta
 from functools import partial
 from typing import Any
@@ -70,8 +70,12 @@ def build(
     deps: ModuleDeps | None,
     *,
     containers: Callable[[AsyncConnection[Any]], Awaitable[Sequence[tuple[int, str]]]] | None = None,
+    goods: Callable[[AsyncConnection[Any]], Awaitable[Collection[int]]] | None = None,
 ) -> Module:
     """Return the expenses module (R-G1); ``containers`` lists what a gasto may belong to (R-W6).
+
+    ``goods`` lists the gastos Compras opened, which no container takes (R-W8); left out, nothing is
+    refused, so wire it wherever ``containers`` is.
 
     Raises:
         ValueError: a seam the module needs is not wired, or ``modules.expenses`` is missing or bad.
@@ -99,6 +103,7 @@ def build(
         asyncio.Lock(),
         deps.mail,
         containers,
+        goods,
         deps.invoices,
     )
     deps.expenses_seams.held = seams  # the payer's door (R-Q65)

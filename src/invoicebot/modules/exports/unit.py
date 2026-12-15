@@ -10,6 +10,7 @@ import unicodedata
 from collections.abc import Callable, Mapping
 from decimal import Decimal
 
+from invoicebot.kernel.shown import has_link
 from invoicebot.ruc import is_valid_ruc
 
 type Value = str | Decimal | None
@@ -112,7 +113,8 @@ def _kg(text: str) -> Decimal | None:
 
 
 def _plain(text: str) -> str | None:
-    return text if len(text) <= _TEXT_MAX else None
+    """A short text with no link: a stranger's mail fills these, so what is shown is what is saved."""
+    return text if len(text) <= _TEXT_MAX and not has_link(text) else None
 
 
 _READERS: Mapping[str, Callable[[str], Value]] = {
@@ -124,7 +126,7 @@ _READERS: Mapping[str, Callable[[str], Value]] = {
     "plate_tractor": _plate,
     "plate_trailer": _plate,
     "terminal_ruc": _ruc,
-    "terminal_address": lambda text: text if len(text) <= _ADDRESS_MAX else None,
+    "terminal_address": lambda text: text if len(text) <= _ADDRESS_MAX and not has_link(text) else None,
 }
 
 

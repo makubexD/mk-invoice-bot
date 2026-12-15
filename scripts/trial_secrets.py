@@ -3,8 +3,9 @@
 Usage: ``TRIAL_ROOT=<dir> uv run python scripts/trial_secrets.py``
 
 The master copies stay in ``TRIAL_ROOT`` for this user. The containers read their own copies in
-``TRIAL_ROOT/config``, owned by the container's user. Both are mode 600. Run it again after editing
-the master ``secrets.age`` with ``secrets_edit.py``; Enter keeps the stored token.
+``TRIAL_ROOT/config``, owned by the container's user. Both are mode 600. The database password is made
+once in ``TRIAL_ROOT/db`` (mode 600, as the live stack's) and never written in the repository.
+Run it again after editing the master ``secrets.age`` with ``secrets_edit.py``; Enter keeps the stored token.
 """
 
 from __future__ import annotations
@@ -29,6 +30,10 @@ DEFAULT_LIVE_ROOT = "~/.local/share/invoicebot"
 DEFAULT_TRIAL_ROOT = "~/.local/share/invoicebot-trial"
 IDENTITY_FILE = "age-identity.txt"
 SECRETS_FILE = "secrets.age"
+DB_DIR = "db"
+DB_PASSWORD_FILE = "postgres-password"  # noqa: S105 - a file name, not a password
+DB_PGPASS_FILE = "pgpass"
+DB_USER = "invoicebot"
 #: The image's ``bot`` user (deploy/Dockerfile).
 CONTAINER_OWNER = "10001:10001"
 TOKEN_PATTERN = re.compile(r"[0-9]{5,20}:[A-Za-z0-9_-]{30,}")
@@ -78,6 +83,21 @@ def publish(root: Path) -> None:
     subprocess.run(["podman", "unshare", "chown", CONTAINER_OWNER, *copies], check=True)  # noqa: S603, S607 - fixed program, paths built here
 
 
+def ensure_db_password(root: Path) -> None:
+    """Make the database password once in ``db/`` beside the secrets; ``pgpass`` goes to the container."""
+    folder = root / DB_DIR
+    folder.mkdir(exist_ok=True)
+    folder.chmod(0o700)
+    password_path, pgpass_path = folder / DB_PASSWORD_FILE, folder / DB_PGPASS_FILE
+    if not password_path.exists():
+        _write_private(password_path, f"{secrets.token_hex(32)}\n".encode())
+    if not pgpass_path.exists():
+        # Also the way back when an earlier run stopped between the two files.
+        password = password_path.read_text(encoding="utf-8").strip()
+        _write_private(pgpass_path, f"*:*:*:{DB_USER}:{password}\n".encode())
+    subprocess.run(["podman", "unshare", "chown", CONTAINER_OWNER, str(pgpass_path)], check=True)  # noqa: S603, S607 - fixed program, path built here
+
+
 def _write_private(path: Path, content: bytes) -> None:
     """Create ``path`` with mode 600 and never over an existing file."""
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
@@ -97,6 +117,7 @@ def main() -> int:
             token = getpass.getpass(PROMPT).strip()
         store_token(root, token)
         publish(root)
+        ensure_db_password(root)
     except getpass.GetPassWarning:
         print("error: ejecútalo en una terminal", file=sys.stderr)
         return 1

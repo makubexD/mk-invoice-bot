@@ -201,7 +201,7 @@ async def _sql(pool: Pool, statement: str) -> None:
 
 
 async def test_an_unverified_sender_is_warned_and_offered_no_expense(db_pool: Pool, tmp_path: Path) -> None:
-    """R-I7, R-I11: a forged address gets no shortcut, and the invoice question repeats the warning."""
+    """R-I7, R-I11, E-D648: a forged address gets no shortcut; the invoice question repeats the warning."""
     mail = FakeMail()
     chat = _chat(db_pool, tmp_path, mail, FakeFolders())
     await watching(chat)
@@ -229,7 +229,7 @@ async def test_an_unverified_sender_is_warned_and_offered_no_expense(db_pool: Po
 async def test_a_filing_that_fails_puts_the_mail_back(
     db_pool: Pool, tmp_path: Path, change: str, reply: str
 ) -> None:
-    """R-I10: whatever goes wrong, the admin is told and the mail is listed again."""
+    """R-I10, BZ-035, BZ-036, BZ-046: whatever goes wrong, the admin is told and the mail is listed again."""
     mail = FakeMail()
     chat = _chat(db_pool, tmp_path, mail, FakeFolders())
     await watching(chat)
@@ -353,7 +353,7 @@ async def test_a_pick_after_gastos_is_turned_off_answers(db_pool: Pool, tmp_path
 async def test_a_filing_that_fails_leaves_an_ignored_sender_off_the_list(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-I9, R-I10: ignored while the files were being filed; the reply does not promise the list."""
+    """R-I9, R-I10, BZ-038: ignored while the files were being filed; the reply does not promise the list."""
     mail = FakeMail()
     chat = _chat(db_pool, tmp_path, mail, FakeFolders())
     await watching(chat)
@@ -373,4 +373,31 @@ async def test_a_filing_that_fails_leaves_an_ignored_sender_off_the_list(
     done = await chat.press(asked["Es otro documento"])
 
     assert "ya no está en la lista" in said(done)
+    assert await _state(db_pool) == [("ignored", "missing")]
+
+
+async def test_a_mail_with_no_files_from_an_ignored_sender_stays_off_the_list(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I10, BZ-036: no file to save says so only; an address ignored meanwhile keeps the mail off."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _expense(db_pool)
+    asked = await _asked(chat, mail)
+
+    async def ignored_without_files(_message_id: str) -> tuple[MediaFile, ...]:
+        await _sql(
+            db_pool,
+            "INSERT INTO inbox_ignored (address, added_by, hides_verified)"
+            " SELECT sender, decided_by, true FROM inbox_mail",
+        )
+        return ()
+
+    mail.attachments = ignored_without_files  # type: ignore[method-assign]  # ignored mid-job
+
+    done = await chat.press(asked["Es otro documento"])
+
+    assert "no tiene archivos" in said(done)
+    assert "ya no está en la lista" not in said(done)
     assert await _state(db_pool) == [("ignored", "missing")]

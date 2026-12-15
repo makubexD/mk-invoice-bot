@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.store import By
 from invoicebot.modules.expenses import api, containers
 from invoicebot.modules.expenses.records import Expense
 from invoicebot.modules.expenses.screens import Seams, button, screen
@@ -61,8 +62,9 @@ async def _answered(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
         await ctx.reply("GA-043", record=expense.number)
         return
     number = offered.get(quote_id)
+    goods = await seams.goods(ctx.conn) if seams.goods is not None else ()
     if number is None or not await containers.link(
-        ctx.conn, expense.id, quote_id, number, actor=ctx.person, now=ctx.now
+        ctx.conn, expense.id, quote_id, number, By(ctx.person, ctx.now), skip=goods
     ):
         await stale(ctx, seams, msg)
         return

@@ -38,7 +38,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 28    | Captura         | "I will add the PDF later"                         | Decided: A, built            |
 | 29    | Captura         | What the queue limit counts                        | Decided: A, built            |
 | 30    | Captura         | Pause between requests to one portal               | Decided: A, done             |
-| 31    | Captura         | Second Microsoft sign-in method                    | Change the requirement       |
+| 31    | Captura         | Second Microsoft sign-in method                    | Decided: A, done             |
 | 32    | Catálogo        | Two names that differ only by an accent            | Decided: A                   |
 | 33    | Ventas          | Money in favour when the mail bounces              | Decided: A, kept             |
 | 34    | Ventas          | Only some addresses bounce                         | Decided: A, kept             |
@@ -56,6 +56,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 47    | Embarques       | "Known address" means verified or sent (#192)      | Sent only                    |
 | 48    | Captura         | Choose what each flow downloads (PDF, XML, both)   | Build as drawn               |
 | 49    | Ventas          | Company logo on the proforma                       | Keep it in your template     |
+| 52    | All modules     | Cap the replies to one person                      | Waiting                      |
 | **C** |                 | **Later or on hold**                               |                              |
 | 17    | Impuestos       | Tax trail, five points                             | Parked                       |
 | 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public         |
@@ -428,6 +429,8 @@ built: queued downloads run one right after another.
 
 ### 31. Captura: the second Microsoft sign-in method
 
+**Decided 2026-12-15: A.** R-7.9 now says device code only; the work tenant is out of scope (D91).
+
 The requirement asks for a browser sign-in as a fallback. Only the device-code sign-in exists, and the work account it
 was meant for is out of scope.
 
@@ -658,7 +661,30 @@ list (R-E50). Mock-up and costs: [mockups-proforma-logo.md](mockups-proforma-log
 - **B.** The bot writes the logo into the copy with an `=IMAGE(link)` cell. Needs a public link.
 - **C.** The bot draws the proforma PDF itself, like the packing list. Large, and the Sheet stops being the proforma.
 - **Recommended:** A. Before relying on it, put the logo in the TRIAL template and check that a copy and its PDF keep it.
+- **Decided (2026-12-15): A.** The logo lives in the proforma Sheet template; the bot draws nothing. The copy-and-PDF check on the
+  TRIAL template is not done yet: it needs a browser session in the owner's Google account (the Sheets API cannot place a
+  picture over cells). If the picture does not survive a copy or the PDF, B comes back to the owner; it is not built unasked.
 - **Source:** PR #418 (R-E50).
+
+### 50. Ventas: a proforma price of 0
+
+A line whose price cell reads `0` passes the "missing price" check (VE-027), so a proforma can go out with a line
+at 0.00. Ventas has no rule for a 0 price (Compras refuses a typed price that is not above zero, E-D288).
+
+- **A.** Treat 0 as missing: VE-027 stops the send, as for an empty cell.
+- **B.** Allow 0 (a free sample line) and send as it is.
+- **Recommended:** A now; a free line can be written as a discount line later.
+- **Source:** edge review 7 (#446), `sales/proforma.py`.
+
+### 51. Gastos: two Drive folders with the same month name
+
+The month check takes the first folder named like the month (`2026`, `12`, `Compras - Pagos`) and ignores a second
+one with the same name, so invoices filed in the second never count.
+
+- **A.** Read every folder with that name and merge their files.
+- **B.** Keep the first and tell the owner that there are two (a notice).
+- **Recommended:** B: two folders usually mean a mistake the owner should fix by hand.
+- **Source:** edge review 7 (#446), `expenses/month_check.py`.
 
 ## C. Later or on hold
 
@@ -719,3 +745,50 @@ photo may be a different invoice.
 | A. Keep it open / B. Close it when the new reading has its RUC, serie, número | A now: a failed read often lacks all three |
 
 - **Source:** spec 03 §4.
+
+### 50. Resultados: how far back the gastos without an embarque go
+
+The question "¿Qué gasto añado a este embarque?" lists every gasto that has no embarque, newest first, 6 to a page,
+with "Más" for the older ones. The spec said "recent" but gave no age or count, so nothing is cut.
+
+| Options                                                            | Recommended and why                                             |
+| ------------------------------------------------------------------ | --------------------------------------------------------------- |
+| A. All of them, paged / B. Only those of the last N days or months | A now: an old gasto is still reachable and the list stays short |
+
+- **Source:** [spec](../specs/erp/results/spec.md) R-W7, [mock-up](mockups-e8-results.md).
+
+### 51. Resultados: a credit note with no readable number
+
+An export invoice's credit note whose number the bot cannot read is counted once per file. If the same note is filed
+twice, the sale is too low until its number is typed (EM-065 asks); two different notes count right. The spec says
+nothing about this case. See the [mock-up](mockups-e8-results.md), section 7b.
+
+| Options                                                                             | Recommended and why                                                      |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| A. Count each file, name the missing numbers / B. Proforma until every note has one | B: never shows a wrong sale; the cost is a provisional result for longer |
+
+- **Source:** [spec](../specs/erp/results/spec.md) R-W9, `docs/spec-gaps.md`.
+
+### 52. All modules: a limit on the replies to one person
+
+A guest-area customer or a receipt user who sends thousands of texts gets an answer to each, and the outbox sends one row
+at a time for everyone, so staff notices can wait behind them. A cap needs a choice: which answers count (the "no
+access" and "help" kinds, or every answer), how many per hour, and what the person sees past it.
+
+| Options                                                                        | Recommended and why                                                 |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| A. Leave it: three or four known people, so nothing to cap / B. Cap per person | A now: no case yet; B when a guest-area customer is let in at scale |
+
+- **Source:** [security notes](security-notes.md), the "no per-person limit on replies" row.
+
+### 53. Captura: who may supply an invoice's files through the mailbox
+
+When the portal has no PDF, capture takes the XML and PDF from a mail in the mailbox without checking the sender. The
+XML must match the invoice, so only the PDF can be forged. See the [mock-up](mockups-email-inbox-sender.md).
+
+| Options                                                                                           | Recommended and why                                                        |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| A. Verified sender only / B. Verified, or an XML match and a PDF named like the invoice / C. Keep | B if Outlook gives a verdict for the mail; else C: A would stall suppliers |
+
+- **Blocks:** a build brief; first check that Graph returns `Authentication-Results` for the owner's account.
+- **Source:** `docs/security-notes.md`, input audit, Low row on `email_inbox`.

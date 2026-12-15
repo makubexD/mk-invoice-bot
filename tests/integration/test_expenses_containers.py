@@ -12,6 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
+from invoicebot.kernel.store import By
 from invoicebot.modules.expenses import containers
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -61,8 +62,8 @@ async def _pay(
     )
 
 
-async def _link(conn: Conn, expense_id: int, box: int = BOX) -> bool:
-    return await containers.link(conn, expense_id, box, NUMBER, actor="yo", now=NOW)
+async def _link(conn: Conn, expense_id: int, box: int = BOX, skip: tuple[int, ...] = ()) -> bool:
+    return await containers.link(conn, expense_id, box, NUMBER, By("yo", NOW), skip=skip)
 
 
 async def test_a_linked_gasto_counts_payments_less_refunds(conn: Conn) -> None:
@@ -106,6 +107,20 @@ async def test_a_cancelled_or_skipped_gasto_is_in_no_list(conn: Conn) -> None:
     assert await containers.unlinked(conn, offset=0, limit=10, skip=[supplier]) == []
     assert await containers.spent_without_container(conn, 2026, 12, skip=[supplier]) == []
     assert await containers.count_without_invoice(conn) == 1
+
+
+async def test_a_supplier_gasto_is_refused_by_the_link_itself(conn: Conn) -> None:
+    """R-W8: a forged press cannot link what Compras opened: False, no row, no audit line."""
+    supplier = await _gasto(conn, 1)
+    normal = await _gasto(conn, 2)
+
+    assert not await _link(conn, supplier, skip=(supplier,))
+    assert await containers.of_container(conn, BOX) == []
+    audited = await conn.execute("SELECT count(*) FROM k_audit WHERE action = 'container_linked'")
+    assert (await audited.fetchone()) == (0,)
+
+    assert await _link(conn, normal, skip=(supplier,))
+    assert not await _link(conn, normal, skip=(supplier,))
 
 
 async def test_a_month_sums_the_gastos_with_no_container(conn: Conn) -> None:
