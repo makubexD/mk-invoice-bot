@@ -146,3 +146,45 @@ def test_the_year_2000_is_still_a_date() -> None:
 def test_an_eb_series_is_a_boleta() -> None:
     """R-G13: EB01 is a boleta series, like B001."""
     assert doc_from_name("Boleta EB01-123.pdf") == ("boleta", "EB01-123")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Fecha: 15 dic. 2025", date(2025, 12, 15)),
+        ("Fecha: 15 DIC 2025", date(2025, 12, 15)),
+        ("Fecha: 15 de diciembre de 2025", date(2025, 12, 15)),
+        ("Fecha: 3 setiembre 2026", date(2026, 9, 3)),
+        ("Fecha: 3 sept. 2026", date(2026, 9, 3)),
+        ("Date: 15 Dec 2025", date(2025, 12, 15)),
+        ("Date: 15 December 2025", date(2025, 12, 15)),
+        ("Date: 2 Aug 2026", date(2026, 8, 2)),
+        ("Date: 4 Apr 2026", date(2026, 4, 4)),
+        ("Date: 9 Jan 2026", date(2026, 1, 9)),
+        ("Fecha: 31 foo 2026", None),
+    ],
+)
+def test_read_proof_reads_the_month_in_every_written_form(text: str, expected: date | None) -> None:
+    """R-G4: a written month is read short or full, Spanish or English, with or without a point or "de"."""
+    assert read_proof(text, TODAY).paid_on == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "payee"),
+    [
+        ("Para pagar el servicio de agua", None),
+        ("Para pagar el servicio de agua\nDestinatario: Ana", "Ana"),
+        ("Para: Juan Perez", "Juan Perez"),
+        ("Para\nJuan Perez", "Juan Perez"),
+    ],
+)
+def test_read_proof_para_is_a_payee_label_only_on_its_own(text: str, payee: str | None) -> None:
+    """R-G4: "Para pagar ..." is a sentence, not the payee; "Para:" or "Para" alone is a label."""
+    assert read_proof(text, TODAY).payee == payee
+
+
+def test_read_proof_a_zero_total_before_the_real_total_does_not_blank_the_amount() -> None:
+    """R-G4: a first labelled "Total S/ 0.00" is skipped, the next labelled money is the amount."""
+    found = read_proof("Total S/ 0.00\nComision S/ 0.00\nTotal S/ 150.00", TODAY)
+
+    assert (found.amount, found.currency) == (Decimal("150.00"), "PEN")

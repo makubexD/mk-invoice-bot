@@ -36,24 +36,29 @@ _MONEY: Final = re.compile(
 _AMOUNT_LABEL: Final = re.compile(r"(?<!sub)(?<!sub )(?<!sub-)\b(?:monto|importe|total)(?=\b|s/|us\$|usd|\$)")
 # Thousands set apart by a space ("S/ 1 234.50"): the first group alone is never the amount.
 _SPACED_THOUSANDS: Final = re.compile(r"[ \t\u00a0\u202f][0-9]{3}(?![0-9])")
-_DATE: Final = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+([a-z]{3})\s+(\d{4})\b")
-_MONTHS: Final = {
-    "ene": 1,
-    "feb": 2,
-    "mar": 3,
-    "abr": 4,
-    "may": 5,
-    "jun": 6,
-    "jul": 7,
-    "ago": 8,
-    "set": 9,
-    "sep": 9,
-    "oct": 10,
-    "nov": 11,
-    "dic": 12,
-}
+_DATE: Final = re.compile(
+    r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+(?:de\s+)?([a-z]{3,10})\.?\s+(?:de\s+)?(\d{4})\b"
+)
+# Each month by its short and full names, Spanish and English; the text is folded first, so no accents.
+_MONTH_NAMES: Final = (
+    ("ene", "enero", "jan", "january"),
+    ("feb", "febrero", "february"),
+    ("mar", "marzo", "march"),
+    ("abr", "abril", "apr", "april"),
+    ("may", "mayo"),
+    ("jun", "junio", "june"),
+    ("jul", "julio", "july"),
+    ("ago", "agosto", "aug", "august"),
+    ("set", "sep", "sept", "setiembre", "septiembre", "september"),
+    ("oct", "octubre", "october"),
+    ("nov", "noviembre", "november"),
+    ("dic", "diciembre", "dec", "december"),
+)
+_MONTHS: Final = {name: number for number, names in enumerate(_MONTH_NAMES, start=1) for name in names}
+# "Para" labels a payee only on its own or before a colon: "Para pagar el recibo" is a sentence.
 _PAYEE_LABEL: Final = re.compile(
-    r"^\s*(?:destinatario|beneficiario|para|enviado a|a nombre de)\b\s*:?\s*(.*)$", re.IGNORECASE
+    r"^\s*(?:(?:destinatario|beneficiario|enviado a|a nombre de)\b|para(?=\s*:|\s*$))\s*:?\s*(.*)$",
+    re.IGNORECASE,
 )
 _PAYEE_MAX: Final = 60
 _GROUP: Final = 3
@@ -122,7 +127,7 @@ def _labelled_or_only_money(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] 
     for index, line in enumerate(lines):
         if _AMOUNT_LABEL.search(fold(line)):
             nearby = _money_of(line) or (_money_of(lines[index + 1]) if index + 1 < len(lines) else None)
-            if nearby is not None:
+            if nearby is not None and nearby[0] > 0:  # a "Total S/ 0.00" ahead of the real total is skipped
                 return nearby
     if len(_MONEY.findall(text)) == 1:
         return _money_of(text)
