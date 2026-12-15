@@ -275,6 +275,8 @@ COT-2027-007 v2`, `Compras · COT-2027-007 · Bebidas Alfa`, `Admin · Avisos`, 
 | K-516  | Hora del resumen                    |
 | K-517  | IGV                                 |
 | K-518  | El IGV va de 0 a 99 %.              |
+| K-519  | Los envíos de correo están apagados: no salió nada. Quedó como borrador en Gmail. |
+| K-520  | Los envíos de correo solo salen a las direcciones de la lista de prueba: no salió nada. Quedó como borrador en Gmail. |
 | AD-030 | ¿Qué aviso cambio?                  |
 | AD-031 | {type}: {route}. ¿Cómo lo quieres?  |
 | AD-032 | Listo: {type}, {route}.             |

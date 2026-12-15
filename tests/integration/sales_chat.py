@@ -50,7 +50,10 @@ def sales_chat(
     deps = with_data_dir(deps or sales_deps(), tmp_path)
     chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
     chat.erp_modules = {"sales": SALES_SECTION}
-    chat.erp_keys = {"operations_folder_id": "example-operations-folder-id", "mail": {"account": "ejemplo"}}
+    chat.erp_keys = {
+        "operations_folder_id": "example-operations-folder-id",
+        "mail": {"account": "ejemplo", "send_enabled": True},
+    }
     return chat
 
 

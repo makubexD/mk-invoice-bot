@@ -163,6 +163,39 @@ def test_mail_is_read_with_its_default_poll(tmp_path: Path) -> None:
     assert (mail.account, mail.poll_minutes) == ("company", 5)
 
 
+def test_the_erp_mail_switch_is_off_unless_set(tmp_path: Path) -> None:
+    """Q38: ``send_enabled`` defaults to off and the recipient list to none."""
+    (tmp_path / "erp.yaml").write_text("mail:\n  account: company\n")
+
+    mail = load_erp_config(tmp_path).mail
+
+    assert mail is not None
+    assert (mail.send_enabled, mail.send_only_to) == (False, ())
+
+
+def test_the_recipient_list_is_read_in_lower_case(tmp_path: Path) -> None:
+    """Q38: ``send_only_to`` holds plain addresses, compared in lower case."""
+    (tmp_path / "erp.yaml").write_text(
+        "mail:\n  account: company\n  send_enabled: true\n  send_only_to: [Cliente@Example.com]\n"
+    )
+
+    mail = load_erp_config(tmp_path).mail
+
+    assert mail is not None
+    assert (mail.send_enabled, mail.send_only_to) == (True, ("cliente@example.com",))
+
+
+@pytest.mark.parametrize(
+    "entry", ["not-an-address", "'a@example.com b@example.com'", "'<a@example.com>'", "''"]
+)
+def test_a_bad_recipient_address_is_invalid(tmp_path: Path, entry: str) -> None:
+    """Q38: an entry that is not one plain address fails validation."""
+    (tmp_path / "erp.yaml").write_text(f"mail:\n  account: company\n  send_only_to: [{entry}]\n")
+
+    with pytest.raises(ValidationError):
+        load_erp_config(tmp_path)
+
+
 def test_no_mail_section_means_no_mailbox(tmp_path: Path) -> None:
     """R-Q2: ``mail`` is optional."""
     (tmp_path / "erp.yaml").write_text("enabled: []\n")

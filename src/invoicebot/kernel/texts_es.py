@@ -25,6 +25,9 @@ ROUTE_OFF = "K-111"
 SUMMARY_AT_LABEL = "K-516"
 IGV_LABEL = "K-517"
 IGV_REFUSED = "K-518"
+#: Question 38: an ERP mail held as a Gmail draft, because sends are off or the address is not listed.
+SEND_OFF = "K-519"
+SEND_NOT_LISTED = "K-520"
 #: R-Q3: the notice types' names.
 _NOTICE_LABELS = {
     "K-102": "Cotización enviada",
@@ -195,6 +198,11 @@ KERNEL = Catalog(
         SUMMARY_AT_LABEL: "Hora del resumen",
         IGV_LABEL: "IGV",
         IGV_REFUSED: "El IGV va de 0 a 99 %.",
+        SEND_OFF: "Los envíos de correo están apagados: no salió nada. Quedó como borrador en Gmail.",
+        SEND_NOT_LISTED: (
+            "Los envíos de correo solo salen a las direcciones de la lista de prueba: no salió nada. "
+            "Quedó como borrador en Gmail."
+        ),
     },
     title="General",
     kinds={

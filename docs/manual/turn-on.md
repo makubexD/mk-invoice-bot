@@ -470,8 +470,25 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
      included), Outlook or SOL.
 
    In `erp.yaml`, turn on the module under test and use only the trial copies' ids. Never start from the live `erp.yaml`.
-   **Leave `mail:` out.** The ERP mailbox ignores `send_enabled`: with it, a send from the trial is a real email from
-   the account you signed in. To rehearse mail, sign in a separate test Google account.
+   The ERP mail has its own switch, apart from `mail.send_enabled` of `config.yaml` (which stops the invoice mail
+   only). In `erp.yaml`, `mail.send_enabled` is off unless you set it: with it off, every "Enviar" of Ventas, Compras
+   and Embarques saves the mail as a Gmail draft and says `no salió nada`. To rehearse real sends, turn it on and list
+   the only addresses a mail may go to (your own test customer, supplier and forwarder; never real ones, and never in
+   the repository):
+
+   ```yaml
+   mail:
+     account: owner
+     send_enabled: true
+     send_only_to:
+       [cliente@example.com, proveedor@example.com, agente@example.com]
+   ```
+
+   With the list set, a mail with any other address among its To or CC is held whole as a draft (the copy the bot
+   adds for the person who pressed "Enviar" is not checked). Without the list, `send_enabled: true` sends to anyone.
+   The live `erp.yaml` keeps `send_enabled` off until you turn ERP mail on for real. The check
+   (`scripts/check_erp_config.py`) refuses a `send_only_to` entry that is not a plain address, naming the key and not
+   the value.
 
 3. The example also needs `google_client_secret` and `github_app_private_key` to start. Add them to the master store,
    then publish it to the containers (Enter keeps the token). A made-up text such as `ensayo` is enough for GitHub:

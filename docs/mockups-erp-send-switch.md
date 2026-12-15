@@ -1,6 +1,6 @@
 # Mock-up: the ERP mail with the send switch off
 
-Question 38 in [owner-questions.md](owner-questions.md). Nothing here is built. Names and amounts are invented.
+Question 38 in [owner-questions.md](owner-questions.md). **Decided 2026-12-15: B, with a recipient list; built.** Names and amounts are invented.
 
 ## Today
 
@@ -69,3 +69,12 @@ With A or B, ERP mail on the live bot stops at the update until the switch is on
 
 **Recommended:** A. If you want ERP mail on while the invoice mail stays off, or to rehearse real sends from a test
 account, take B.
+
+## Decided (2026-12-15)
+
+B, and a list. In `erp.yaml`, `mail.send_enabled` is off unless set and `mail.send_only_to` (optional) lists the only
+addresses a mail may go to. With the switch on and a list, one address outside it in To or CC holds the whole mail as a
+Gmail draft; with no list the switch is plain on. The invoice mail keeps `mail.send_enabled` of `config.yaml`. Two
+texts, both editable in `/admin`: K-519 ("Los envíos de correo están apagados: no salió nada. Quedó como borrador en
+Gmail.") and K-520 for an address off the list. The trial turns it on with its three test addresses; the live config
+keeps it off. See [turn-on.md](manual/turn-on.md), trial section.

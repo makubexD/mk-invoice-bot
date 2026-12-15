@@ -25,7 +25,7 @@ from integration.sales_chat import OPERATIONS, sales_deps, with_data_dir
 from integration.task_context import task_context
 from integration.test_exports_card import _worker
 from integration.test_exports_mail_link import FORWARDER, Rig
-from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.storage import StorageRefused
 from invoicebot.modules.exports import documents, records
@@ -72,7 +72,9 @@ async def reply(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Reply]:
     assert exports.mail is not None
     task = replace(task_context(db_pool, exports, datetime.now(UTC)), owner=OWNER)
     handlers = {"exports": exports.mail}
-    watch = MailWatch(mail, MailSender(mail, handlers), "company", {"exports": task}, handlers)
+    watch = MailWatch(
+        mail, MailSender(mail, handlers, SendPolicy.everyone()), "company", {"exports": task}, handlers
+    )
     await watch.tick()  # the first look
     rig = Rig(db_pool, chat, mail, watch)
     operation = await rig.operation("COT-2027-001", "ABC123456")

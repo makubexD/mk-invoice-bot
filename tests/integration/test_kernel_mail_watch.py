@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from mail_rig import FakeMail, Records, clear_mail_tables, sales_task
 
-from invoicebot.kernel.mail_send import MAX_ATTEMPTS, MailSender
+from invoicebot.kernel.mail_send import MAX_ATTEMPTS, MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MAX_ROUTE_ATTEMPTS, MailWatch
 from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
@@ -25,7 +25,7 @@ class Rig:
         self.handler = Records()
         self.task = sales_task(pool, self.handler)
         handlers = {"sales": self.handler}
-        self.sender = MailSender(self.mail, handlers)
+        self.sender = MailSender(self.mail, handlers, SendPolicy.everyone())
         self.watch = MailWatch(self.mail, self.sender, "company", {"sales": self.task}, handlers)
 
     async def execute(self, sql: str, *values: object) -> list[tuple[Any, ...]]:
@@ -236,7 +236,9 @@ async def test_a_mail_one_claimer_leaves_is_offered_to_the_next(rig: Rig) -> Non
     exports.claims.add("booking")
     handlers = {"sales": rig.handler, "exports": exports}
     tasks = {"sales": rig.task, "exports": sales_task(rig.pool, exports)}
-    both = MailWatch(rig.mail, MailSender(rig.mail, handlers), "company", tasks, handlers)
+    both = MailWatch(
+        rig.mail, MailSender(rig.mail, handlers, SendPolicy.everyone()), "company", tasks, handlers
+    )
     asked = rig.mail.add("t9", subject="booking", sender="carga@ejemplo.pe")
 
     await both.tick()

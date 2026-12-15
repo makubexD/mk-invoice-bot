@@ -151,6 +151,8 @@ class Records:
     calls: list[tuple[str, str, str]] = field(default_factory=list)
     raises: set[str] = field(default_factory=set)
     claims: set[str] = field(default_factory=set)
+    #: The ``held_text`` of each ``failed`` call: None for a send that failed.
+    held: list[str | None] = field(default_factory=list)
 
     async def claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
         if mail.subject not in self.claims:
@@ -163,6 +165,7 @@ class Records:
 
     async def failed(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         self.calls.append(("failed", send.record, send.sent_by))
+        self.held.append(send.held_text)
 
     async def message(
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
