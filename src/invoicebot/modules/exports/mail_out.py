@@ -78,7 +78,7 @@ async def addressed(
     # Only what the company wrote makes an address known: a verified mail proves who wrote it, not trust.
     known = (mail for mail in earlier if mail.sent)
     seen = {a for mail in known for a in (mail.sender, *mail.recipients)} | set(forwarders)
-    return Addressed(to, frozenset(to) - seen if earlier else frozenset(), last.verified)
+    return Addressed(to, frozenset(to) - seen, last.verified)
 
 
 def record_of(operation_id: int, kind: str, carried: int) -> str:

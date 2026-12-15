@@ -165,12 +165,12 @@ async def _within_limits(
     """What an unverified mail may offer: a few, and the day's few (question 40); a verified one all."""
     if mail.verified:
         return found
-    left = max(daily_cap - await records.offers_today(conn), 0)
+    left = max(daily_cap - await records.offers_today(conn, task.timezone), 0)
     kept = found[: min(_UNVERIFIED_OFFERS_PER_MAIL, left)]
     await records.count_offers(conn, mail.id, len(kept))
     if len(kept) < len(found):
         logger.warning("exports mail %s: %d of %d offers kept, unverified", mail.id, len(kept), len(found))
-    if left and len(kept) == left < len(found):
+    if kept and len(kept) == left:
         for person in sorted(await task.holders(conn, ids.AREA)):
             await task.notify(conn, person, "EM-614", record=operation.number, count=daily_cap)
     return kept

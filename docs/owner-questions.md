@@ -561,7 +561,7 @@ are saved and read, and the number of offers it can raise has no limit (`mail_in
 - **A.** Keep it. **B.** Read it, but at most a few offers per mail and per day. **C.** Read it only when verified.
 - **Recommended:** B: a forged forwarder cannot fill the chat, and a real one is not blocked by a mail provider that
   does not verify.
-- **Decided (2026-12-15): B, built.** An unverified forwarder mail raises at most 2 offers, and all unverified mails at most the /admin setting "Avisos al día de correos sin verificar" a day (default 20; migration 0063); the admin is told once when the day's limit is reached (EM-614).
+- **Decided (2026-12-15): B, built.** An unverified forwarder mail raises at most 2 offers, and all unverified mails at most the /admin setting "Avisos al día de correos sin verificar" a day (default 20; migration 0063); the embarques people and the admin are told once when the day's limit is reached (EM-614).
 - **Source:** `exports/mail_in.py`.
 
 ### 41. Compras: a buyer refused the expense still sees "Pagar"

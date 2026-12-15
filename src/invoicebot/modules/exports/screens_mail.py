@@ -23,7 +23,7 @@ from invoicebot.modules.exports import (
     screens_unit,
     unit,
 )
-from invoicebot.modules.exports.audit import By
+from invoicebot.modules.exports.audit import By, audit_change
 from invoicebot.modules.exports.notice import offer_notice
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.exports.screens_card import card
@@ -57,6 +57,7 @@ async def _pay(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str)
     if not rights.allowed(ctx.areas, "accept"):
         await card(ctx, seams, operation.id)
         return
+    await audit_change(ctx.conn, By(ctx.person, ctx.now), "mail sender vouched", operation.number, {})
     back = (button("open", ctx.texts["EM-153"], operation.id),)
     buttons: tuple[Button, ...] = back
     if await sales_api.may_change(ctx.conn, ctx.person, ctx.areas, ctx.now, operation.quote_id):

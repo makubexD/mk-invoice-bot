@@ -18,6 +18,7 @@ from integration.exports_chat import (
     clean_exports,  # noqa: F401  autouse once imported
     sent,
 )
+from integration.mail_rig import FakeMail
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.task_context import task_context
 from integration.test_exports_mail_send import Reply
@@ -361,6 +362,18 @@ async def test_a_verified_mail_alone_does_not_make_an_address_known(reply: Reply
 
     text, _ = await reply.screen()
     assert f"⚠ {added}" in text
+
+
+async def test_the_first_outside_mail_does_not_make_its_addresses_known(reply: Reply) -> None:
+    """R-E32, question 47: the only outside mail marks the address it copies; a forwarder is known."""
+    stranger = "extrano@otro.example"
+    mail = FakeMail()
+    mail.add("t9", subject="Booking", sender=sending.FORWARDER, recipients=(sending.COMPANY, stranger))
+
+    found = await mail_out.addressed(mail, "t9", sending.COMPANY, (), (sending.FORWARDER,))
+
+    assert found is not None
+    assert found.new == frozenset({stranger})
 
 
 async def test_mail_after_a_question_is_held_for_its_answer(reply: Reply) -> None:

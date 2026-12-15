@@ -436,6 +436,7 @@ async def _typed_doc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, tex
         ctx.conn, By(ctx.person, ctx.now), int(state["file"]), doc, None, unconfirmed=unconfirmed
     )
     if unconfirmed:
+        await _unaccept(ctx, operation)  # even when _settle asks about an earlier file first
         await _settle(ctx, operation)  # the admin confirms it, and the invoice step waits until then
         return
     await _accepted(ctx, operation, doc)
