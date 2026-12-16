@@ -406,7 +406,7 @@ A quotation accepted in the last 7 days is asked about too.
 
 **Know before:** issuing from the bot (R-E36, E6d) is off until the host file says otherwise, and today it can only be
 tried against a fake issuer that signs and sends nothing to SUNAT: issue in SOL. Mail to the forwarder works once
-"Correos de agencia" ("Ajustes" → "Embarques") is set and the mailbox is signed in. Check the first real DAM reading by eye, and a seal made only of digits is never flagged.
+"Correos de agencia" ("Ajustes" → "Embarques") is set and the mailbox is signed in. Check the first real DAM reading by eye, and a seal made only of digits (or a very short one) is marked different only when another number of that shape follows a seal label (Precinto, Seal); otherwise it shows "?".
 
 **Decided (2026-12-15):** a typed number or invoice total waits for the admin, and results show the proforma amount,
 marked "(proforma)", until it is confirmed.
