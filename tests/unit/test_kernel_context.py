@@ -23,7 +23,7 @@ from invoicebot.kernel.context import (
 )
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import MenuEntry, Module
+from invoicebot.kernel.registry import Focus, MenuEntry, Module
 from invoicebot.kernel.store import DbPerson
 from invoicebot.kernel.texts import Catalog
 
@@ -244,3 +244,24 @@ def test_fit_buttons_never_leaves_two_equal_or_long_titles(
 
     assert tuple(button.title for button in fitted) == sent
     assert [(b.id, b.description) for b in fitted] == [(b.id, b.description) for b in buttons]
+
+
+async def test_a_module_cannot_close_another_modules_focus(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-K8: a button of one module never ends the conversation another module has open."""
+    closed: list[str] = []
+
+    async def fake_close(conn: object, person: str) -> None:
+        closed.append(person)
+
+    monkeypatch.setattr(context_module.store, "close_focus", fake_close)
+    ctx = _ctx(_config())
+    ctx.focus = Focus(module="expenses", step="amount", state={}, last_activity_at=ctx.now)
+
+    await ctx.close_focus()
+
+    assert closed == []
+    assert ctx.focus is not None
+    ctx.focus = Focus(module="admin", step="x", state={}, last_activity_at=ctx.now)
+    await ctx.close_focus()
+    assert closed == ["beto"]
+    assert ctx.focus is None
