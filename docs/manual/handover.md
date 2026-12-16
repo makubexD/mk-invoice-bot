@@ -8,7 +8,7 @@ code (to 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
 
 - **Capture** (invoice photos on WhatsApp and Telegram): on.
 - **The chat admin** (`/admin`): people, permissions, invitations, requests to join, covering for someone, removing a
-  person, "Ajustes", "Mensajes", "Módulos" with "Datos" (turn a module on and paste its folders and sheets), a "SUNAT"
+  person, "Ajustes" (with "Captura": what each flow downloads, [capture](capture.md#what-a-flow-downloads-q48)), "Mensajes", "Módulos" with "Datos" (turn a module on and paste its folders and sheets), a "SUNAT"
   switch, a daily check that each Google sign-in still works, and "Ajustes" → "Google" to connect a Google account from the
   chat (set up on the live host on 2026-12-14, a real chat sign-in not tried yet,
   [accounts](accounts.md#connect-google-from-the-chat-r-k42)).
