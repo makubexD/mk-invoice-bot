@@ -224,7 +224,6 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-539 | Carpeta Facturas                                                                                                                                                                   |
 | GA-540 | La copia de los contadores no puede estar en el mismo archivo que el libro.                                                                                                        |
 | GA-541 | La primera fila es un número desde 7.                                                                                                                                              |
-| K-524  | La pestaña «{tab}» ya tiene datos y la copia los borraría. Crea una pestaña vacía y pega el enlace otra vez.                                                                       |
 | GA-543 | Nombre del efectivo                                                                                                                                                                |
 | GA-544 | Ese nombre ya es de un banco. Escribe otro.                                                                                                                                        |
 | GA-545 | Hora revisión gastos                                                                                                                                                               |
