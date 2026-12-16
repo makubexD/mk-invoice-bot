@@ -40,7 +40,7 @@ async def test_por_pagar_follows_the_request(db_pool: Pool, tmp_path: Path, chan
     assert _titles(missing) == ["Ya la tengo", "Buscar en SUNAT", "Esperar"]
 
     await chat.press(_press(missing, "Ya la tengo"))
-    await chat.send_file("factura.pdf", "application/pdf", b"%PDF")
+    await chat.send_file("factura.pdf", "application/pdf", b"%PDF-1.4")
     await chat.send("F001-5")
     await chat.send("23.60")
     done = await chat.press("com_owed")

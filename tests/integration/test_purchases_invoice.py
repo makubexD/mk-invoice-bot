@@ -155,7 +155,7 @@ async def test_a_pdf_asks_its_number_and_total(db_pool: Pool, tmp_path: Path) ->
     chat = _world(db_pool, tmp_path).chat()
     request = await ordered(chat, db_pool)
     await chat.press(f"com_invhave_{request}")
-    await chat.send_file("factura.pdf", "application/pdf", b"%PDF")
+    await chat.send_file("factura.pdf", "application/pdf", b"%PDF-1.4")
     bad = await chat.send("ciento")
     await chat.send("f001-000123")
 
@@ -253,8 +253,8 @@ async def test_a_file_or_total_sent_while_both_slots_are_busy_can_be_sent_again(
     await chat.press(f"com_invhave_{request}")
 
     async with chat.slots.hold(), chat.slots.hold():
-        no_file = await chat.send_file("factura.pdf", "application/pdf", b"%PDF")
-    await chat.send_file("factura.pdf", "application/pdf", b"%PDF")
+        no_file = await chat.send_file("factura.pdf", "application/pdf", b"%PDF-1.4")
+    await chat.send_file("factura.pdf", "application/pdf", b"%PDF-1.4")
     await chat.send("F001-123")
     async with chat.slots.hold(), chat.slots.hold():
         no_total = await chat.send("23.60")
@@ -656,3 +656,14 @@ async def test_a_supplier_file_name_with_a_domain_is_not_shown_as_a_link(
 
     assert refused[-1].rule_id == "CP-199"
     assert "bcp-pagos.com" not in refused[-1].text
+
+
+async def test_a_file_announced_as_a_pdf_that_is_not_one_is_not_taken(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G2: the invoice is filed by what it is; an HTML page announced as a PDF is not kept."""
+    chat = _world(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invhave_{request}")
+
+    await chat.send_file("factura.pdf", "application/pdf", b"<html>pay www.example.com</html>")
+
+    assert await _rows(db_pool, "SELECT 1 FROM expenses_documents WHERE kind = 'invoice'") == []
