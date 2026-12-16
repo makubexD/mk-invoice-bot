@@ -12,6 +12,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.kernel import store
 from invoicebot.kernel.amounts import money, plain
+from invoicebot.kernel.button_ids import number_in
 from invoicebot.kernel.registry import CONTAINER_AREA, GuestAccess, TaskContext
 from invoicebot.modules.exports import records
 from invoicebot.modules.exports.audit import By
@@ -96,8 +97,9 @@ async def represents(conn: AsyncConnection[Any], profile_id: str, quote_id: int)
 
 
 async def _may_press(conn: AsyncConnection[Any], profile_id: str, button_id: str) -> bool:
-    quote_id = button_id.rpartition("_")[2]
-    return quote_id.isdecimal() and await represents(conn, profile_id, int(quote_id))
+    # The argument the screen is given: everything after ``emb_<name>_`` (the kernel's own split).
+    quote_id = number_in(button_id.removeprefix("emb_").partition("_")[2])
+    return quote_id is not None and await represents(conn, profile_id, quote_id)
 
 
 #: All a representative may do and receive in exports; the kernel refuses everything else (R-E5).

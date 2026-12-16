@@ -19,7 +19,7 @@ from invoicebot.kernel.log_where import error_where
 from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.sale_folder import MAX_BYTES
-from invoicebot.kernel.shown import file_name
+from invoicebot.kernel.shown import address, file_name
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import drive, ids, mail_in, mail_text, records, rights
@@ -140,7 +140,7 @@ async def _tell(
     count: int = 0,
 ) -> None:
     for person in sorted(await task.holders(conn, ids.AREA)):
-        await task.notify(conn, person, text_id, record=operation.number, sender=sender, count=count)
+        await task.notify(conn, person, text_id, record=operation.number, sender=address(sender), count=count)
 
 
 def _extension(file: MediaFile) -> str | None:
@@ -245,5 +245,11 @@ async def _ask_payment(
             pay = sales_api.payment_button(operation.quote_id, task.texts["EM-152"])
             buttons = (pay, *buttons)
         await task.notify(
-            conn, person, "EM-076", record=operation.number, buttons=buttons, sender=mail.sender, link=link
+            conn,
+            person,
+            "EM-076",
+            record=operation.number,
+            buttons=buttons,
+            sender=address(mail.sender),
+            link=link,
         )
