@@ -23,6 +23,7 @@ from invoicebot.kernel.files import (
     MediaFile,
     MediaRefused,
     SlowSlots,
+    agrees,
 )
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import CompanyMail
@@ -114,7 +115,7 @@ def kept_message(msg: InboundMessage, state: dict[str, Any]) -> InboundMessage:
 
 
 async def sent_file(seams: Seams, msg: InboundMessage) -> MediaFile | None:
-    """The file of the message, or None when it brings none that can be read.
+    """The file of the message, or None when none can be read or its bytes are not its announced type.
 
     Raises:
         MediaUnavailable: it cannot be read now, so the same file may work in a moment.
@@ -123,9 +124,11 @@ async def sent_file(seams: Seams, msg: InboundMessage) -> MediaFile | None:
         return None
     try:
         async with seams.slots.hold():
-            return await seams.media.read(msg.channel, msg.attachments[0])
+            file = await seams.media.read(msg.channel, msg.attachments[0])
     except MediaRefused:
         return None
+    ext = expenses_api.file_extension(file.mime)
+    return file if ext is None or agrees(file.data, ext) else None
 
 
 type Screen = kernel_screens.Screen[Seams]

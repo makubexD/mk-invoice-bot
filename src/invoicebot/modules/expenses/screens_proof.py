@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Any, Final
 
 from invoicebot.channels.base import Attachment, InboundMessage
-from invoicebot.kernel.files import MediaFile, MediaRefused
+from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import today
 from invoicebot.modules.expenses import drive, reading
@@ -100,7 +100,8 @@ async def take_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, draf
             file = await seams.media.read(msg.channel, attachment)
         except MediaRefused:
             return None
-        if file.mime not in _PROOF_EXTENSIONS:
+        ext = _PROOF_EXTENSIONS.get(file.mime)
+        if ext is None or not agrees(file.data, ext):
             return None
         fields = await _read_fields(ctx, seams, file)
     proof = {"channel": msg.channel, "attachment": attachment.model_dump(mode="json")}
@@ -219,7 +220,7 @@ def with_currency(seams: Seams, draft: Draft) -> Draft:
 
 
 async def payment_of(seams: Seams, draft: Draft) -> tuple[NewPayment, bytes] | None:
-    """Return the draft's payment and proof bytes, read again; None once the channel refuses the file."""
+    """Return the draft's payment and proof bytes, read again; None once it is refused or not what it was."""
     proof = draft["proof"]
     attachment = Attachment.model_validate(proof["attachment"])
     async with seams.slots.hold():
@@ -227,11 +228,14 @@ async def payment_of(seams: Seams, draft: Draft) -> tuple[NewPayment, bytes] | N
             file = await seams.media.read(proof["channel"], attachment)
         except MediaRefused:
             return None
+    ext = _PROOF_EXTENSIONS.get(file.mime)
+    if ext is None or not agrees(file.data, ext):
+        return None
     payment = NewPayment(
         Decimal(draft["amount"]),
         draft["currency"],
         date.fromisoformat(draft["paid_on"]),
         account_of(seams, draft["account"]),
-        _PROOF_EXTENSIONS[file.mime],
+        ext,
     )
     return payment, file.data

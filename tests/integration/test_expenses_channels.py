@@ -235,7 +235,7 @@ async def test_pending_to_card_to_payment_to_invoice(db_pool: Pool, tmp_path: Pa
 
     kinds = await run.press(_button(paid, "Adjuntar"))
     await run.press(_button(kinds, "Factura"))
-    await run.file("F001-123.pdf", "application/pdf", b"pdf")
+    await run.file("F001-123.pdf", "application/pdf", b"%PDF-1.4 pdf")
     filed = await run.send("300")
     await run.redeliver()
 
@@ -300,7 +300,7 @@ async def test_the_file_question_at_the_card_and_at_the_home(
     run = _run(db_pool, tmp_path, channel)
     await run.press(f"gas_card_{expense.id}")
 
-    at_card = await run.file("F001-1.pdf", "application/pdf", b"pdf")
+    at_card = await run.file("F001-1.pdf", "application/pdf", b"%PDF-1.4 pdf")
     await run.press("k_fq_att")
     await run.send("/gastos")
     at_home = await run.file("foto.jpg", "image/jpeg", b"photo")

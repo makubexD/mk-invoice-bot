@@ -9,7 +9,7 @@ from __future__ import annotations
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import sale_folder
 from invoicebot.kernel.drive_links import file_url
-from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable
+from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable, agrees
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
@@ -105,7 +105,7 @@ async def _file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str
 async def _save(
     ctx: ModuleContext, seams: Seams, quote: records.Quote, kind: str, media: MediaFile
 ) -> tuple[str, str]:
-    """Put the file in Drive; its type is the one that was read, not the one announced.
+    """Put the file in Drive; its type is checked against its bytes, not taken from the one announced.
 
     Raises:
         MediaRefused: what was read is not a PDF or an XML, or is too large.
@@ -113,7 +113,7 @@ async def _save(
     """
     ext = _EXTENSIONS.get(media.mime)
     # WhatsApp announces no size, so the bytes are measured too.
-    if ext is None or len(media.data) > sale_folder.MAX_BYTES:
+    if ext is None or len(media.data) > sale_folder.MAX_BYTES or not agrees(media.data, ext):
         raise MediaRefused("not a PDF or an XML of a size that is kept")
     label, subfolder = _KINDS[kind]
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)

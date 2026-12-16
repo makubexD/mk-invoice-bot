@@ -384,7 +384,7 @@ async def test_attaching_while_the_creation_job_runs_makes_one_folder(db_pool: P
     door.after.start(door.registry.by_name("expenses"), [job])
     async with asyncio.timeout(5):
         await folders.entered.wait()
-        attached = asyncio.create_task(chat.send_file("cotizacion.pdf", "application/pdf", b"quote"))
+        attached = asyncio.create_task(chat.send_file("cotizacion.pdf", "application/pdf", b"%PDF-1.4 quote"))
         await asyncio.sleep(0.3)  # long enough for the message to reach Drive if nothing held it
         folders.gate.set()
         await attached

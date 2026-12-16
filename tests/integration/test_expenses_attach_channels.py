@@ -44,8 +44,8 @@ OPENED = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 FOLDER = "root/2026/11/Compras - Pagos/01_Grifo Sur"
 #: The same folder while its invoice is missing (E-D144).
 PENDING_FOLDER = f"{FOLDER} -- FACTURA PENDIENTE"
-PDF = b"invoice pdf"
-SCAN = b"scanned pdf"
+PDF = b"%PDF-1.4 invoice"
+SCAN = b"%PDF-1.4 scanned"
 XML = b"<invoice/>"
 PROOF = b"payment proof"
 TEXTS = {
@@ -399,12 +399,12 @@ async def test_a_second_other_document_of_the_same_name_is_saved_too(db_pool: Po
     fakes = _Fakes()
     chat = _chat(db_pool, tmp_path, "telegram", fakes=fakes)
 
-    for data in (b"first", b"second"):
+    for data in (b"%PDF-1 first", b"%PDF-1 second"):
         await _choose_kind(chat, expense, "other")
         await _pdf(chat, "scan.pdf", data)
 
     saved = fakes.folders.files_in(fakes.folders.mkdir(PENDING_FOLDER))
-    assert (saved["scan.pdf"], saved["scan_02.pdf"]) == (b"first", b"second")
+    assert (saved["scan.pdf"], saved["scan_02.pdf"]) == (b"%PDF-1 first", b"%PDF-1 second")
 
 
 async def test_a_payment_proof_waits_for_another_one_being_named(db_pool: Pool) -> None:
@@ -434,7 +434,7 @@ async def test_a_second_pdf_is_not_filed_under_the_first_ones_number(db_pool: Po
     await _choose_kind(chat, expense, "invoice")
     await _pdf(chat, "F001-123.pdf")
 
-    await _pdf(chat, "F001-456.pdf", b"the corrected invoice")
+    await _pdf(chat, "F001-456.pdf", b"%PDF-1.4 the corrected invoice")
     await chat.press("k_fq_att")
     done = await chat.send("1200")
 
@@ -517,3 +517,16 @@ async def test_an_invoice_filed_meanwhile_is_not_filed_a_second_time(db_pool: Po
 
     assert [r.rule_id for r in done] == ["GA-009"]
     assert await _invoice_rows(db_pool, expense) == before
+
+
+async def test_a_file_announced_as_a_pdf_that_is_not_one_is_refused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G2: the file is filed by what it is; an HTML page announced as a PDF is not kept."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await _choose_kind(chat, expense, "invoice")
+
+    refused = await _pdf(chat, "F001-123.pdf", b"<html>pay to www.example.com</html>")
+
+    assert [r.rule_id for r in refused] == ["GA-011"]
+    async with db_pool.connection() as conn:
+        assert not [d for d in await expenses.documents(conn, expense.id) if d.file_name]

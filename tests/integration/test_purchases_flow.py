@@ -34,7 +34,7 @@ async def test_a_purchase_ends_with_nothing_to_pay(db_pool: Pool, tmp_path: Path
     listed = await chat.press(_press(home, "Por pagar (1)"))
     missing = await chat.press(listed[-1].buttons[0].id)
     await chat.press(_press(missing, "Ya la tengo"))
-    await chat.send_file("factura.pdf", "application/pdf", b"%PDF")
+    await chat.send_file("factura.pdf", "application/pdf", b"%PDF-1.4")
     await chat.send("F001-7")
 
     filed = await chat.send("23.60")
