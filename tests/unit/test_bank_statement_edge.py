@@ -248,3 +248,18 @@ def test_match_a_movement_line_is_not_a_total() -> None:
     result = match(text, [PEN])
     assert isinstance(result, Matched)
     assert result.total_out is None
+
+
+def test_match_a_printed_date_or_a_late_summary_still_gives_the_bare_totals() -> None:
+    """Review of #563: a bare "Abonos 1,000.00" line counts wherever it stands; a movement's words do not."""
+    top = "15/12/2026 10:31 Pagina 1 de 2\n" + HEAD + NOVEMBER + "Abonos 1,000.00\nCargos 500.00\n"
+    late = HEAD + NOVEMBER + "05/11 Compra 20.00\nResumen\nAbonos 1,000.00\nCargos 500.00\n"
+    for text in (top, late):
+        result = match(text, [PEN])
+        assert isinstance(result, Matched)
+        assert (result.total_in, result.total_out) == (Decimal("1000.00"), Decimal("500.00"))
+
+
+def test_match_a_period_with_no_year_after_an_issue_date_is_asked() -> None:
+    result = match(f"{HEAD}Fecha de emision: 02/12/2026 Periodo: Noviembre", [MONTH])
+    assert isinstance(result, NotOneMonth)

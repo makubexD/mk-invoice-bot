@@ -343,6 +343,9 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     if expense.state == "cancelled":
         raise ValueError(f"expense {expense.number} is cancelled")
     fields = _invoice_fields(invoice) if kind == "invoice" else None
+    if fields is not None:
+        await expenses.lock_for_naming(conn, expense.id)  # a filing that commits later waits here
+        expense = await _require_change(conn, areas, person, expense_id)
     if fields is not None and (
         expense.invoice_state == "filed" or await changes.number_taken(conn, expense.party_id, fields[1])
     ):
