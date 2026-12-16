@@ -29,11 +29,13 @@ logger = logging.getLogger(__name__)
 
 
 async def _release_stale(task: TaskContext) -> None:
-    """Free a mail held as ``linking`` by a filing a restart cut off, so it is on the list again."""
+    """Clear the ``linking`` state of a filing a restart cut off, and log it (the list shows the mail after 10 minutes)."""
     async with task.transaction() as conn:
         freed = await records.release_stale(conn)
     if freed:
-        logger.warning("%s: %d held mail(s) put back on the list after a filing never ended", NAME, freed)
+        logger.warning(
+            "%s: %d held mail(s) cleared after a filing never ended (a restart cut it off)", NAME, freed
+        )
 
 
 def _handler(buttons: Mapping[str, screens.Screen]) -> Handler:
