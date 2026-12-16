@@ -270,6 +270,16 @@ async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
     expense = await allowed_expense(ctx, state["expense_id"], "change")
     if expense is None:
         return
+    if expense.invoice_state == "filed":
+        # Another path filed it while the person typed: one invoice per expense (R-G40).
+        await show_card(ctx, expense.id, expense.number)
+        return
+    if await api.invoice_filed(ctx.conn, expense.party_id, state["doc"]):
+        # The vendor's number is on another expense: ask for the right one (GA-012).
+        await _invoice(
+            ctx, seams, {key: value for key, value in state.items() if key not in {"doc", "doc_kind"}}
+        )
+        return
     async with seams.slots.hold():
         file = await _read(seams, state)
     if file is None:

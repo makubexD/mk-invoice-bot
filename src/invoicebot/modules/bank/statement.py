@@ -39,7 +39,7 @@ _LONG_RUN = re.compile(r"(?<![\d.,])(?=[\d.,]*[.,])[\d.,]{21}")
 #: The only way a statement writes an amount: comma thousands, point decimals (R-G33).
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}")
 #: ``12 345.00``: three digits after one to three more across a space end one amount, not start one.
-_SPLIT_THOUSANDS = re.compile(r"(?<![\d/.,:-])\d{1,3}[ \u00a0\u202f']$")
+_SPLIT_THOUSANDS = re.compile(r"(?<![\d/.,:-])\d{1,3}[ \u00a0\u2007\u2009\u202f']$")
 _AMOUNT_LIMIT = Decimal(10**12)  # what bank_statements' numeric(14,2) columns hold
 _PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/|\bPEN\b")
 _USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
@@ -170,6 +170,9 @@ def _range_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
     return None
 
 
+_ISSUE_WORD = re.compile(r"fecha de (?:emisi|corte|impresi)|emisi|emitid")
+
+
 def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, None, str] | None:
     for line in lines:
         folded = fold(line)
@@ -180,9 +183,15 @@ def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
         ]
         if not named:
             continue
+        # An issue date in words after the period ("Fecha de emision: 02 de diciembre") is not part of it.
+        issued = _ISSUE_WORD.search(folded, named[0][0])
+        if issued is not None:
+            named = [(end, number) for end, number in named if end <= issued.start()]
         months = {number for _, number in named}
         # The year after the month: an issue date written before the period is not the statement's year.
-        year = _YEAR.search(folded, named[0][0]) or _YEAR.search(folded)
+        # With an issue date on the line, only the text before it counts: its year is not the period's.
+        period = folded if issued is None else folded[: issued.start()]
+        year = _YEAR.search(period, named[0][0]) or _YEAR.search(period)
         if year is None:
             continue
         # Built from what was read, never the line itself: BA-007 sends it back and the outbox keeps it.
@@ -198,6 +207,7 @@ def _read_amount(line: str, *, signed: bool) -> Decimal | None:
 
     A balance may be negative (``signed``); a total of movements is read as its size.
     """
+    line = re.sub(r"\.{3,}", " ", line)  # dot leaders between a label and its figure
     if _LONG_RUN.search(line):
         return None  # a figure this long is no amount, and reading its tail would give a wrong one
     figures = [f for f in _FIGURE.finditer(line) if ("." in f[2] or "," in f[2]) and not f[4]]

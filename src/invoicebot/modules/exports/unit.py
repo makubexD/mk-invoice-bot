@@ -154,7 +154,7 @@ def _seal(text: str) -> str | None:
     """A seal as ASCII capitals, without a leading label or "N°": compatibility forms (full-width,
     superscript) become plain; other non-ASCII text is refused, never kept."""
     plain = _seal_body(text)
-    kept = plain.strip("-") and plain.isascii() and ":" not in plain and not has_link(text)
+    kept = any(ch.isdigit() for ch in plain) and plain.isascii() and ":" not in plain and not has_link(text)
     return _plain(plain.upper()) if kept else None
 
 

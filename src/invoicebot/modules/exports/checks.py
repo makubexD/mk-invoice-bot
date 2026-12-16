@@ -23,7 +23,7 @@ def doc_number(text: str) -> str | None:
     One spelling, so the same document typed and read is one document (R-E24, R-E25).
     """
     spaced = " ".join(unicodedata.normalize("NFKC", text).translate(DASHES).upper().split())
-    if DOC_NUMBER.fullmatch(spaced) is None:
+    if DOC_NUMBER.fullmatch(spaced) is None or not any(ch.isdigit() for ch in spaced):
         return None
     found = _SERIE_NUMBER.fullmatch(spaced)
     return f"{found[1]}-{found[2]}" if found else spaced

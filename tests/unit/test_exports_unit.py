@@ -179,3 +179,14 @@ def test_an_all_digit_plate_is_left_out(plate: str) -> None:
 def test_a_plate_with_a_letter_in_the_first_three_is_kept(typed: str, saved: str) -> None:
     """R-E13: a letter anywhere in the first three keeps the plate."""
     assert unit.parse(f"Placa: {typed}") == {"plate_tractor": saved}
+
+
+@pytest.mark.parametrize("word", ["cancelar", "OK", "N/A", "s/n", "pendiente", "TBA"])
+def test_a_seal_needs_a_digit(word: str) -> None:
+    """R-E13: a word typed where a seal is asked is no seal."""
+    assert unit.read("seal_line", word) is None
+
+
+def test_two_words_are_no_seals() -> None:
+    """R-E13: "not yet" is an answer, not a customs and a line seal."""
+    assert unit.read_seals("not yet") == {}
