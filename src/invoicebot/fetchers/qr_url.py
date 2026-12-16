@@ -28,7 +28,7 @@ from invoicebot.fetchers.base import (
     is_pdf,
 )
 from invoicebot.fetchers.portal import sha256_hex, xml_reason
-from invoicebot.net.guard import GuardReason
+from invoicebot.net.guard import HTTPS_PORT, GuardReason
 from invoicebot.net.http import GuardBlocked
 from invoicebot.sunat_origins import is_sunat_host
 
@@ -66,7 +66,7 @@ def is_allowed(url: str, hosts: frozenset[str]) -> bool:
         port = parts.port
     except ValueError:
         return False
-    if parts.scheme != "https" or port not in (None, 443):
+    if parts.scheme != "https" or port not in (None, HTTPS_PORT):
         return False
     if parts.username is not None or parts.password is not None:
         return False

@@ -54,6 +54,9 @@ class FakeResolver(Resolver):
         ("https://portal.example:22/", GuardReason.BAD_URL),
         ("http://portal.example:8080/invoice", None),
         ("https://portal.example:99999/", GuardReason.BAD_URL),
+        ("https://portal.example:abc/", GuardReason.BAD_URL),
+        ("https://[2001:db8::1]:8443/", GuardReason.BAD_URL),
+        ("https://[2001:db8::1]:443/", None),
     ],
 )
 def test_check_url(url: str, expected: GuardReason | None) -> None:

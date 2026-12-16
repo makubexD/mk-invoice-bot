@@ -109,6 +109,7 @@ def _own_port(parts: SplitResult, scheme: str) -> bool:
     """Whether an https URL names no port or 443: an invoice's URL must not probe other ports.
 
     An http URL is only allowed for a host the owner listed, so its port is the owner's choice.
+    ``scheme`` is the lower-cased one ``check_url`` already read.
     """
     try:
         port = parts.port
