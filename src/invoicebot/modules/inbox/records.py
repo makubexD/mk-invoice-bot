@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -117,6 +117,22 @@ _LINKED_SQL = """
     UPDATE inbox_mail SET state = 'linked', expense_id = %s, expense_number = %s, decided_at = now()
     WHERE id = %s AND state = 'linking' AND decided_at = %s
 """
+
+
+#: A filing that never ended (the server restarted in the middle of it) is let go after this long.
+STALE_AFTER: timedelta = timedelta(minutes=30)
+_STALE_SQL = """
+    UPDATE inbox_mail AS m SET state = CASE WHEN EXISTS (
+        SELECT 1 FROM inbox_ignored i
+        WHERE i.address = m.sender AND (i.hides_verified OR NOT m.verified)
+    ) THEN 'ignored' ELSE 'pending' END
+    WHERE m.state = 'linking' AND m.decided_at < now() - %s
+"""
+
+
+async def release_stale(conn: Conn) -> int:
+    """Put back the mails whose filing never ended; say how many (a restart cut the job off)."""
+    return (await conn.execute(_STALE_SQL, (STALE_AFTER,))).rowcount
 
 
 async def start_link(conn: Conn, entry_id: int, by: str) -> Hold | None:

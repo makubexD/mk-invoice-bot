@@ -209,6 +209,10 @@ plain words. Task failure lines hold only the error class and place (`where`). A
     `mail send ... left` (it went); `mail send ... did not go: <class> at <file:line>` (or `failed:`, when the sweep's own step broke) is one sweep that failed and is retried; `mail send ... refused:` is given up at once. A send stuck before either line is waiting for the next sweep.
   - `mail send ... held as a draft`: the ERP mail switch (`send_enabled` and `send_only_to` in the `mail:` block of `erp.yaml`, not `mail.send_enabled` of `config.yaml`) kept the mail in
     Gmail on purpose; it is not an error, and the person who pressed send is told in chat.
+  - `inbox: N held mail(s) cleared`: a filing from the Correo screen was cut off (a restart). The list shows its mail
+    again after ten minutes; the inbox task (every ten minutes) clears the leftover `linking` state after half an hour.
+  - (also) `mail history is gone`, `serving /health only` and the fail-closed channel or SUNAT secret errors at start: the first is
+    a mail search since the last check, the others mean no background task runs while `/health` still answers 200 (check the journal after a restart that changed config or secrets).
   - `exports mail ...: N of M offers kept, unverified`: an unverified forwarder's mail raised more offers than the
     limit; the area holders get EM-614 when the day's cap is reached.
   - `sales reply N: files not saved` (warning, retried by the module's periodic task; the person is told once, and the

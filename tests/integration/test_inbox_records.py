@@ -170,3 +170,43 @@ async def test_a_filing_cut_off_after_its_sender_was_ignored_is_not_listed(db_po
     async with db_pool.connection() as conn:
         assert await records.page(conn, 0, 5) == ([], 0)
         assert await records.get_open(conn, entry.id) is None
+
+
+async def test_a_filing_a_restart_cut_off_is_put_back(db_pool: Pool) -> None:
+    """A mail held as linking for over half an hour is pending again; a fresh hold and a pending mail stay."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("old"))
+        await records.keep(conn, _mail("fresh"))
+        await records.keep(conn, _mail("free"))
+        (_free, fresh, old), _ = await records.page(conn, 0, 5)
+        assert old.message_id == "old"
+        assert await records.start_link(conn, old.id, "u_admin") is not None
+        assert await records.start_link(conn, fresh.id, "u_admin") is not None
+        await conn.execute(
+            "UPDATE inbox_mail SET decided_at = now() - interval '31 minutes' WHERE id = %s", (old.id,)
+        )
+
+        assert await records.release_stale(conn) == 1
+
+        states = dict(await (await conn.execute("SELECT message_id, state FROM inbox_mail")).fetchall())
+        assert states == {"old": "pending", "fresh": "linking", "free": "pending"}
+        assert await records.release_stale(conn) == 0
+
+
+async def test_a_stale_hold_of_an_ignored_sender_becomes_ignored(db_pool: Pool) -> None:
+    """The address was ignored while the mail was held: it stays off the list, as release would leave it."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("a"))
+        (entry,), _ = await records.page(conn, 0, 5)
+        assert await records.start_link(conn, entry.id, "u_admin") is not None
+        await conn.execute(
+            "INSERT INTO inbox_ignored (address, hides_verified, added_by) VALUES (%s, true, 'u')",
+            ("avisos@banco.example",),
+        )
+        await conn.execute("UPDATE inbox_mail SET decided_at = now() - interval '31 minutes'")
+
+        assert await records.release_stale(conn) == 1
+
+        row = await (await conn.execute("SELECT state FROM inbox_mail")).fetchone()
+        assert row is not None
+        assert row[0] == "ignored"
