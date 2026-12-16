@@ -69,9 +69,7 @@ def test_proof_without_fields_reads_nothing(text: str) -> None:
     assert (found.amount, found.currency, found.paid_on, found.payee) == (None, None, None, None)
 
 
-@pytest.mark.parametrize(
-    "text", ["", " ", "S/", "1,5", "12,50", "1.500,00", "123456789", "٣٠", "1e3", "NaN"]
-)
+@pytest.mark.parametrize("text", ["", " ", "S/", "1,5", "12,50", "1.500,00", "123456789", "٣٠", "1e3", "NaN"])
 def test_typed_amount_in_another_form_is_refused(text: str) -> None:
     """E-D045: only the bot's form (points for cents, commas for thousands, ASCII digits) is an amount."""
     assert typed_amount(text) is None

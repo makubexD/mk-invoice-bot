@@ -47,6 +47,7 @@ parametrize, mocking, async tests, expected exceptions), adapted to what Step 2 
 def user_service(user_repo: FakeUserRepository) -> UserService:
     return UserService(repo=user_repo)
 
+
 def test_get_user_returns_user_when_found(user_service, user_repo):
     # Arrange
     user_repo.add(User(id=42, name="Alice"))

@@ -95,9 +95,7 @@ def test_ticket_with_two_different_weights_is_asked() -> None:
     assert ticket.net_weight("PESO NETO 18500 KG\r\nPESO NETO 18,500 KG") == D(18500)
 
 
-@pytest.mark.parametrize(
-    "text", ["", " ", "0", "40001", "-5", "3.000", "3 000", "18500 TN", "😀", "1" * 40]
-)
+@pytest.mark.parametrize("text", ["", " ", "0", "40001", "-5", "3.000", "3 000", "18500 TN", "😀", "1" * 40])
 def test_typed_ticket_weight_refuses_odd_text(text: str) -> None:
     """R-E21: a typed weight is a plain number of at most 40 000 kg; dot thousands are not guessed."""
     assert ticket.typed_weight(text) is None
