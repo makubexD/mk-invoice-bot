@@ -171,7 +171,7 @@ def _answered(field: str, text: str) -> dict[str, unit.Value]:
     """The typed ``text`` as the facts ``field`` asked for; empty when it is not them."""
     if field == "seals":
         seals = unit.read_seals(text)
-        return seals if len(seals) == len(_SEALS) else {}
+        return seals if all(key in seals for key in _SEALS) else {}
     read = {field: unit.read(field, " ".join(text.split()))}
     return {} if None in read.values() or not text else read
 

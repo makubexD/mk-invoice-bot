@@ -20,19 +20,19 @@ type Value = str | Decimal | None
 _FIELDS: Mapping[str, tuple[str, ...]] = {
     "dam": ("DAM", "dua", "nro dam"),
     "container": ("Contenedor", "container", "nro contenedor", "cntr"),
-    "tare_kg": ("Tara", "tara kg"),
+    "tare_kg": ("Tara", "tara kg", "peso tara"),
     "carrier_name": ("Transportista", "transporte", "empresa de transporte"),
     "carrier_ruc": ("RUC transportista", "ruc del transportista", "ruc transporte"),
     "mtc": ("MTC", "registro mtc"),
-    "driver_name": ("Conductor", "chofer"),
+    "driver_name": ("Conductor", "chofer", "nombre conductor"),
     "driver_dni": ("DNI", "dni conductor", "dni chofer"),
     "driver_licence": ("Licencia", "brevete", "licencia de conducir"),
-    "plate_tractor": ("Placa", "placa tracto", "tracto", "placas"),
+    "plate_tractor": ("Placa", "placa tracto", "tracto", "placas", "tractor", "placa tractor"),
     "tuc_tractor": ("TUC", "tuc tracto"),
-    "plate_trailer": ("Carreta", "placa carreta", "semirremolque"),
+    "plate_trailer": ("Carreta", "placa carreta", "semirremolque", "remolque", "placa remolque"),
     "tuc_trailer": ("TUC carreta", "tuc semirremolque"),
-    "seal_customs": ("Precinto aduana", "precinto de aduana", "precinto aduanas"),
-    "seal_line": ("Precinto línea", "precinto de linea", "precinto", "precinto naviera"),
+    "seal_customs": ("Precinto aduana", "precinto de aduana", "precinto aduanas", "precinto aduanero"),
+    "seal_line": ("Precinto línea", "precinto de linea", "precinto", "precinto naviera", "precinto naviero"),
     "seal_extra": ("Precinto adicional", "otro precinto"),
     "terminal_name": ("Terminal", "terminal portuario", "deposito"),
     "terminal_ruc": ("RUC terminal", "ruc del terminal"),
@@ -58,12 +58,17 @@ _KG = re.compile(r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,5})(\.[0-9]{1,2})?(?: ?kgs?
 _NUMBER_MARK = re.compile(r"^n(?:o|ro)?(?:\.\s*|\s+)(?=\S)", re.IGNORECASE)
 
 
+#: Words that carry no name in a label: "Contenedor N°", "Número de contenedor", "Placa del tracto".
+_LABEL_FILLER = frozenset({"n", "no", "nro", "num", "numero", "#", "de", "del", "la"})
+
+
 def _words(label: str) -> str:
     """``label`` as it is compared: no accents, capitals, dots, bullets or bold marks."""
     marked = label.replace("°", " ").replace("º", " ")  # "N° Contenedor", "Nº DAM"
     plain = unicodedata.normalize("NFKD", marked).encode("ascii", "ignore").decode()
     unmarked = _NUMBER_MARK.sub("", " ".join(plain.casefold().split()))
-    return " ".join(unmarked.replace(".", "").strip(" \t*_-•").split())
+    words = unmarked.replace(".", "").strip(" \t*_-•").split()
+    return " ".join(word for word in words if word not in _LABEL_FILLER)
 
 
 _BY_LABEL = {_words(label): name for name, labels in _FIELDS.items() for label in labels}
@@ -150,11 +155,16 @@ def _seal_body(text: str) -> str:
     return _NUMBER_MARK.sub("", _SEAL_LABEL.sub("", _NUMBER_MARK.sub("", body)))
 
 
+_MANY_SEALS = re.compile(r"[/,;]|\s(?:y|and)\s", re.IGNORECASE)
+
+
 def _seal(text: str) -> str | None:
     """A seal as ASCII capitals, without a leading label or "N°": compatibility forms (full-width,
     superscript) become plain; other non-ASCII text is refused, never kept."""
     plain = _seal_body(text)
-    kept = any(ch.isdigit() for ch in plain) and plain.isascii() and ":" not in plain and not has_link(text)
+    one = _MANY_SEALS.search(plain) is None  # two seals are two facts, never one value
+    kept = one and any(ch.isdigit() for ch in plain) and plain.isascii() and ":" not in plain
+    kept = kept and not has_link(text)
     return _plain(plain.upper()) if kept else None
 
 

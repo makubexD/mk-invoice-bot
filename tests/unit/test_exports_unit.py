@@ -212,3 +212,30 @@ def test_driver_and_permit_numbers_are_read() -> None:
     assert unit.read("driver_dni", "4567 8901") == "45678901"
     assert unit.read("driver_licence", "q-12345678") == "Q12345678"
     assert unit.read("mtc", "1500001CNG") == "1500001CNG"
+
+
+@pytest.mark.parametrize(
+    ("line", "fact"),
+    [
+        ("Contenedor N°: MSCU1234567", "container"),
+        ("Precinto N°: 123456", "seal_line"),
+        ("DAM Nº: 118-2024-10-123456", "dam"),
+        ("Placa N°: ABC-123", "plate_tractor"),
+        ("Número de contenedor: MSCU1234567", "container"),
+        ("Nombre del conductor: Juan Perez", "driver_name"),
+        ("Placa del tracto: ABC-123", "plate_tractor"),
+        ("Remolque: ABC-124", "plate_trailer"),
+        ("Precinto aduanero: 123456", "seal_customs"),
+        ("Precinto naviero: 654321", "seal_line"),
+    ],
+)
+def test_the_usual_peruvian_label_forms_name_their_fact(line: str, fact: str) -> None:
+    """R-E13: a label is read with its number mark or filler words anywhere in it."""
+    assert fact in unit.parse(line)
+
+
+def test_one_seal_slot_refuses_two_seals_written_as_one_value() -> None:
+    """R-E13: two seals are two facts; a slot for one never keeps "123456 / 654321"."""
+    assert unit.read("seal_customs", "123456 / 654321") is None
+    assert unit.read("seal_line", "123456 y 654321") is None
+    assert unit.read("seal_line", "123456") == "123456"
