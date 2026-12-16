@@ -561,3 +561,118 @@ async def test_a_gastos_person_sees_none_of_a_suppliers_private_data(
     for secret in ("999888777", "secreto.test", "SECRETA", "SECRETO"):
         assert secret not in shown
         assert secret not in audited
+
+
+# --- Edge review 17: typed payees ---
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_ruc_typed_as_the_payee_asks_the_name_not_a_digits_vendor(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G5: a RUC where the payee goes is the RUC; the vendor is named by what is asked next."""
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    asked = await chat.send(RUC)
+    done = await chat.send("Taxi Lima")
+
+    assert [r.rule_id for r in asked] == ["GA-028"]
+    assert [r.rule_id for r in done] == ["GA-007"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT short_name FROM catalog_parties WHERE ruc = %s", (RUC,))
+        assert await cur.fetchall() == [("Taxi Lima",)]
+        cur = await conn.execute("SELECT count(*) FROM catalog_parties WHERE short_name = %s", (RUC,))
+        assert await cur.fetchall() == [(0,)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_short_number_typed_as_the_payee_is_still_a_name(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G5: "24" is not a RUC; it is offered as a new payee."""
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    asked = await chat.send("24")
+
+    assert [r.rule_id for r in asked] == ["GA-006"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_payee_inside_an_existing_name_can_be_added(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G5: "Grifo Sur" is part of "Grifo Sur Norte"; "Ninguno" offers it as a new payee."""
+    async with db_pool.connection() as conn:
+        await add_party(conn, "Grifo Sur Norte")
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    listed = await chat.send("Grifo Sur")
+    offered = await chat.press(_button(listed, "Ninguno"))
+    asked = await chat.press(_button(offered, "Sin RUC"))
+    done = await chat.send("Grifo Sur")
+
+    assert [r.rule_id for r in listed] == ["GA-029"]
+    assert [r.rule_id for r in offered] == ["GA-006"]
+    assert [r.rule_id for r in asked] == ["GA-028"]
+    assert [r.rule_id for r in done] == ["GA-007"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM catalog_parties WHERE short_name = 'Grifo Sur'")
+        assert await cur.fetchall() == [(1,)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_ninguno_on_a_typed_ruc_asks_the_name_keeping_the_ruc(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G5: "Ninguno" after an 11-digit RUC goes to GA-028, not GA-006, and the RUC is kept."""
+    async with db_pool.connection() as conn:
+        await add_party(conn, "Taxi Lima", ruc=RUC)
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+    listed = await chat.send(RUC)
+    assert [r.rule_id for r in listed] == ["GA-029"]
+
+    asked = await chat.press(_button(listed, "Ninguno"))
+
+    assert [r.rule_id for r in asked] == ["GA-028"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_ninguno_press_asks_the_open_question_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-C22: a "Ninguno" of an answered list does not start a new payee."""
+    async with db_pool.connection() as conn:
+        await add_party(conn, "Grifo Sur Norte")
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+    listed = await chat.send("Grifo Sur")
+    none = _button(listed, "Ninguno")
+    await chat.press(none)
+
+    again = await chat.press(none)
+
+    assert [r.rule_id for r in again] == ["GA-006"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_file_at_a_typed_step_is_answered_not_ignored(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G26: a file where the amount is typed gets the kernel's question; the draft is kept."""
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=None))
+    await _send_proof(chat)
+
+    again = await chat.send_file("other.jpg", "image/jpeg", PROOF)
+
+    assert [r.rule_id for r in again] == ["K-010"]
+    step, draft = await _focus(db_pool, chat)
+    assert (step, draft["field"]) == ("nuevo_dato", "amount")

@@ -591,7 +591,7 @@ class GmailCompanyMail:
             return _text((await self._request("GET", "profile")).get("historyId"))
 
     async def new_since(self, cursor: str) -> NewMail:
-        """Return the messages added, or given the ``SENT`` label, since ``cursor`` (R-Q10)."""
+        """Return the messages added, or given the ``SENT`` or ``INBOX`` label, since ``cursor`` (R-Q10)."""
         async with storage_errors():
             params: dict[str, Any] = {
                 "startHistoryId": cursor,
@@ -609,8 +609,13 @@ class GmailCompanyMail:
                     raise
                 for record in _items(body, "history"):
                     after = _text(record.get("id"))
-                    sent = [e for e in _items(record, "labelsAdded") if "SENT" in e.get("labelIds", [])]
-                    for entry in (*_items(record, "messagesAdded"), *sent):
+                    # A message moved from Spam to the Inbox gains INBOX and was never routed.
+                    relabelled = [
+                        e
+                        for e in _items(record, "labelsAdded")
+                        if {"SENT", "INBOX"} & set(e.get("labelIds", []))
+                    ]
+                    for entry in (*_items(record, "messagesAdded"), *relabelled):
                         ids[_text(_object(entry.get("message")).get("id"))] = None
                 if not (token := body.get("nextPageToken")):
                     return NewMail(tuple(ids), _text(body.get("historyId")))

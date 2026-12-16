@@ -51,7 +51,8 @@ RESULTS = Catalog(
         "RS-010": "{lines}",
         "RS-011": "Todavía no hay cotizaciones aceptadas.",
         "RS-012": (
-            "Escribe un número mayor que 0 y menor que 100, con hasta 4 decimales (soles por 1 {currency})."
+            "Escribe un número mayor que 0 y menor que 100, con punto decimal y hasta 4 decimales, "
+            "por ejemplo 3.75 (soles por 1 {currency})."
         ),
         "RS-013": "¿Qué gasto quito de este embarque?\n{lines}",
         "RS-014": "No hay gastos sin embarque.",

@@ -32,3 +32,9 @@ def test_each_default_is_within_the_limits_of_its_kind(text_id: str) -> None:
     text = RESULTS.entries[text_id]
 
     assert check_edit(text, text, RESULTS.kinds[text_id]) is None
+
+
+def test_the_rate_question_says_the_decimal_is_a_point() -> None:
+    """A rate typed "3,75" is refused: the reprompt names the point."""
+    assert "punto decimal" in RESULTS.entries["RS-012"]
+    assert "hasta 4 decimales, por ejemplo 3.75" in RESULTS.entries["RS-012"]

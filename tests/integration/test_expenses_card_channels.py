@@ -190,6 +190,20 @@ async def test_a_search_with_no_match_says_so(db_pool: Pool, tmp_path: Path, cha
     assert replies.texts_with("GA-017") == ['Gastos\nNo encontré gastos con "xyz".']
 
 
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_number_that_is_no_expense_is_searched_as_a_vendor_name(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G22: "24" opens expense 24 when there is one; else it is part of a payee's name."""
+    await _expenses(db_pool, 2, vendor="Tienda 24")
+    chat = _chat(db_pool, tmp_path, channel)
+
+    replies = await _search(chat, "24")
+
+    assert [r.rule_id for r in replies] == ["GA-034"]
+    assert _titles(replies) == ["G-2026-11-02", "G-2026-11-01"]
+
+
 async def test_the_card_says_the_stored_word_for_a_missing_invoice(db_pool: Pool, tmp_path: Path) -> None:
     """R-A3: a stored "falta" shows on the card."""
     expense = (await _expenses(db_pool, 1))[0]

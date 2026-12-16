@@ -65,6 +65,41 @@ def test_unit_facts_ignore_a_signature() -> None:
     assert mail_text.unit_facts("Contenedor: ABCU1234567\nDirección: Av. Uno 1\nTerminal: Puerto") == {}
 
 
+def test_unit_facts_leave_out_a_signature_ruc_and_address_beside_a_truck() -> None:
+    """A bare "RUC:" and "Dirección:" under a real assignment are the signature's, not the carrier's."""
+    truck = "Contenedor: ABCU1234567\nPlaca: ABC-123\n"
+
+    assert mail_text.unit_facts(truck + "RUC: 20000000001\nDirección: Av. Uno 1") == {
+        "container": "ABCU1234567",
+        "plate_tractor": "ABC-123",
+    }
+    kept = mail_text.unit_facts(
+        truck + "Transportista: X SAC\nRUC: 20000000001\nTerminal: Puerto\nDirección: Av. Uno 1"
+    )
+    assert kept["carrier_ruc"] == "20000000001"
+    assert kept["terminal_address"] == "Av. Uno 1"
+
+
+def test_unit_facts_keep_an_explicitly_labelled_ruc_and_address() -> None:
+    """A "RUC transportista:" or "Dirección terminal:" names its owner; only the bare labels need a name."""
+    truck = "Contenedor: ABCU1234567\nPlaca: ABC-123\n"
+
+    kept = mail_text.unit_facts(truck + "RUC transportista: 20000000001\nDirección terminal: Av. Uno 1")
+
+    assert kept["carrier_ruc"] == "20000000001"
+    assert kept["terminal_address"] == "Av. Uno 1"
+
+
+def test_unit_facts_drop_a_bare_signature_ruc_after_a_terminal_line() -> None:
+    """A bare "RUC:" after "Terminal:" is the signature's, never the carrier's or the terminal's."""
+    truck = "Contenedor: ABCU1234567\nPlaca: ABC-123\n"
+
+    kept = mail_text.unit_facts(truck + "Transportista: X SAC\nTerminal: Puerto\nRUC: 20000000001")
+
+    assert "carrier_ruc" not in kept
+    assert "terminal_ruc" not in kept
+
+
 @pytest.mark.parametrize(
     ("text", "found"),
     [

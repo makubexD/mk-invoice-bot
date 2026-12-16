@@ -288,7 +288,11 @@ async def _typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
         return
     if (weight := packing.typed_net_weight(text)) is None:
         unit = line.sold.unit or ctx.texts["EM-529"]
-        await ctx.reply("EM-043", record=operation.number, unit=unit, product=line.sold.text)
+        # "12,5" has a decimal comma: say what is wanted, not the same question again.
+        comma = packing.typed_net_weight(text.replace(",", ".", 1)) is not None
+        await ctx.reply(
+            "EM-537" if comma else "EM-043", record=operation.number, unit=unit, product=line.sold.text
+        )
         return
     if line.product_id is None:
         by = By(ctx.person, ctx.now)

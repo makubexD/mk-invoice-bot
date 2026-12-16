@@ -43,7 +43,10 @@ EXPENSES = Catalog(
         "GA-024": "Marcado sin factura. La fila del libro de bancos dice:\n{concept}",
         "GA-025": "Guardado en {path}, sin pago; no se agregó fila al libro de bancos. Falta su factura.",
         "GA-028": "¿Con qué nombre corto lo guardo?",
-        "GA-029": 'Encontré estos con "{text}". ¿Cuál es? Si no es ninguno, escribe otro nombre.',
+        "GA-029": (
+            'Encontré estos con "{text}". ¿Cuál es? '
+            'Si no es ninguno, toca "Ninguno" para registrarlo o escribe otro nombre.'
+        ),
         "GA-030": "Libro antiguo y libro nuevo: {state}",
         "GA-033": "Escribe el número del gasto o el nombre del proveedor.",
         "GA-034": "¿Cuál gasto?",
