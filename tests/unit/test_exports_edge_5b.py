@@ -32,7 +32,6 @@ D = Decimal
     [
         "",
         "   ",
-        "３０００.００",
         "٣٠٠٠",
         "😀",
         "3,00,0.00",
@@ -97,17 +96,24 @@ def test_ticket_with_two_different_weights_is_asked() -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["", " ", "0", "40001", "-5", "3.000", "3 000", "１８５００", "18500 TN", "😀", "1" * 40]
+    "text", ["", " ", "0", "40001", "-5", "3.000", "3 000", "18500 TN", "😀", "1" * 40]
 )
 def test_typed_ticket_weight_refuses_odd_text(text: str) -> None:
     """R-E21: a typed weight is a plain number of at most 40 000 kg; dot thousands are not guessed."""
     assert ticket.typed_weight(text) is None
 
 
-@pytest.mark.parametrize("text", ["", "0,5", ".5", "５", "1.5  kg", "0.000", "1.5 kgs", "-1", "1000", "😀"])
+@pytest.mark.parametrize("text", ["", "0,5", ".5", "1.5  kg", "0.000", "1.5 kgs", "-1", "1000", "😀"])
 def test_typed_net_weight_refuses_odd_text(text: str) -> None:
     """R-E22: a unit's net weight needs a dot decimal, at most 3 decimals, and stays under the limit."""
     assert packing.typed_net_weight(text) is None
+
+
+def test_typed_full_width_digits_are_digits() -> None:
+    """A keyboard in full-width mode types the same numbers."""
+    assert invoice.typed_total("３０００.００") == invoice.typed_total("3000.00")
+    assert ticket.typed_weight("１８５００") == D(18500)
+    assert packing.typed_net_weight("５") == D(5)
 
 
 def test_spread_refuses_nothing_to_spread() -> None:

@@ -123,7 +123,7 @@ async def test_what_was_typed_once_fills_itself(db_pool: Pool, tmp_path: Path) -
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM exports_units")
 
-    shown = await _paste(chat, operation_id, "RUC: 20000000001\nPlaca: aaa111\nLicencia: q-1")
+    shown = await _paste(chat, operation_id, "RUC: 20000000001\nPlaca: aaa111\nLicencia: q-00000001")
 
     assert "MTC: MTC-1" in shown.text
     assert "TUC: TUC-1" in shown.text
