@@ -201,3 +201,17 @@ def test_match_two_months_on_the_period_line_are_still_refused() -> None:
     found = match(f"{HEAD}Periodo: diciembre 2025 - enero 2026\n", [MONTH])
 
     assert isinstance(found, NotOneMonth)
+
+
+def test_match_the_year_of_an_issue_date_is_not_the_periods() -> None:
+    """R-G33: ``Mes: Diciembre  Fecha de emision: 05 de enero de 2027`` has no year of its own: not filed."""
+    found = match(f"{HEAD}Mes: Diciembre   Fecha de emision: 05 de enero de 2027\n", [MONTH])
+
+    assert not isinstance(found, Matched)
+
+
+def test_match_a_period_with_dates_in_words_over_two_months_is_refused() -> None:
+    """R-G33: "Fecha inicio" and "Fecha fin" are the period's own dates, not an issue date."""
+    found = match(f"{HEAD}Periodo: Fecha inicio 01 noviembre 2026 Fecha fin 31 diciembre 2026\n", [MONTH])
+
+    assert isinstance(found, NotOneMonth)

@@ -170,7 +170,7 @@ def _range_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
     return None
 
 
-_ISSUE_WORD = re.compile(r"fecha|emisi|emitid|corte")
+_ISSUE_WORD = re.compile(r"fecha de (?:emisi|corte|impresi)|emisi|emitid")
 
 
 def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, None, str] | None:
@@ -189,7 +189,9 @@ def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
             named = [(end, number) for end, number in named if end <= issued.start()]
         months = {number for _, number in named}
         # The year after the month: an issue date written before the period is not the statement's year.
-        year = _YEAR.search(folded, named[0][0]) or _YEAR.search(folded)
+        # With an issue date on the line, only the text before it counts: its year is not the period's.
+        period = folded if issued is None else folded[: issued.start()]
+        year = _YEAR.search(period, named[0][0]) or _YEAR.search(period)
         if year is None:
             continue
         # Built from what was read, never the line itself: BA-007 sends it back and the outbox keeps it.
