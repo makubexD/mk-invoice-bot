@@ -357,7 +357,9 @@ class KernelContext:
         self.focus = Focus(module=self.module.name, step=step, state=state, last_activity_at=self.now)
 
     async def close_focus(self) -> None:
-        """End the person's focus (R-K8)."""
+        """End the person's focus, when it is this module's: a press never ends another module's (R-K8)."""
+        if self.focus is not None and self.focus.module != self.module.name:
+            return
         await store.close_focus(self.conn, self.person)
         self.focus = None
 

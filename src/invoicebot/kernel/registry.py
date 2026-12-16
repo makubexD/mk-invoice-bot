@@ -216,7 +216,7 @@ class ModuleContext(Protocol):
         """Open or move the person's focus on this module."""
 
     async def close_focus(self) -> None:
-        """End the person's focus."""
+        """End the person's focus when it is this module's; another module's stays open (R-K8)."""
 
     async def audit(self, action: str, subject: str, detail: dict[str, Any]) -> None:
         """Write one audit row for a change, in the same transaction (R-K13)."""

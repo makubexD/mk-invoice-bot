@@ -274,3 +274,31 @@ def test_match_a_plain_label_with_a_word_still_reads_above_or_below_the_movement
         result = match(text, [PEN])
         assert isinstance(result, Matched)
         assert result.total_in == Decimal("1000.00")
+
+
+@pytest.mark.parametrize(
+    ("period", "is_month"),
+    [
+        ("del 01 de noviembre al 15 de noviembre de 2026", False),
+        ("16 de noviembre de 2026 al 30 de noviembre de 2026", False),
+        ("noviembre 1 - 15, 2026", False),
+        ("del 01 de noviembre al 30 de noviembre de 2026", True),
+        ("noviembre 1 - 30, 2026", True),
+        ("Noviembre 2026", True),
+        ("2026-11 Noviembre", True),
+        ("01/11 - 30/11 Noviembre 2026", True),
+        ("11 Noviembre 2026", True),
+        ("noviembre 1 al 15, 2026", False),
+    ],
+)
+def test_match_a_cut_with_the_month_written_twice_is_not_the_month(period: str, is_month: bool) -> None:
+    """R-G33: a span written with the month after each day is read as a span, not as the whole month."""
+    result = match(f"{HEAD}Periodo: {period}", [MONTH])
+    assert isinstance(result, Matched if is_month else NotOneMonth)
+
+
+@pytest.mark.parametrize("word", ["Dolar Americano", "US $", "US DOLLARS", "DOLARES"])
+def test_match_a_dollar_header_in_other_wordings_names_dollars(word: str) -> None:
+    """R-G33: the currency header says dollars in more than one way; none of them is refused."""
+    text = f"Cuenta 5678\nMoneda: {word}\nPeriodo: Noviembre 2026"
+    assert isinstance(match(text, [USD_MONTH]), Matched)

@@ -43,7 +43,7 @@ _SPLIT_THOUSANDS = re.compile(r"(?<![\d/.,:-])\d{1,3}[ \u00a0\u2007\u2009\u202f'
 _AMOUNT_LIMIT = Decimal(10**12)  # what bank_statements' numeric(14,2) columns hold
 #: "S/N" is an address without number, not soles.
 _PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/(?!N\b)|\bPEN\b")
-_USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
+_USD_WORDS = re.compile(r"\bDOL(?:A|LA)R(?:ES)?S?\b|\bUS ?\$|\bUSD\b")
 #: A movement's first column: 05/11, 05-11, 2026-11-05 or 05NOV.
 _MONTH_ABBR = "ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SET|SEP|OCT|NOV|DIC"
 _MOVEMENT_DATE = rf"\d{{2}}[/-]\d{{2}}|\d{{4}}-\d{{2}}-\d{{2}}|\d{{2}} ?(?:{_MONTH_ABBR})\b"
@@ -193,12 +193,21 @@ def _from_period_word(folded: str, named: list[tuple[int, int]]) -> tuple[str, l
     return folded[lead.start() :], shifted, True
 
 
+def _day_marks(period: str, month: int) -> list[int]:
+    """The days written with the month's name: ``15 de noviembre`` or ``noviembre 1 al 15``."""
+    names = "|".join(name for name, number in _FULL_MONTHS.items() if number == month)
+    before = re.finditer(rf"\b(\d{{1,2}})\s+de\s+(?:{names})\b", period)
+    after = re.finditer(rf"\b(?:{names})\s+(?:del\s+)?(\d{{1,2}})\s*(?:al|a|-|–)\s*(\d{{1,2}})\b", period)
+    return [int(day) for found in (*before, *after) for day in found.groups() if day]
+
+
 def _is_cut(period: str, month: int, year: int) -> bool:
     """True when the period names a span of days that is not the whole of ``month``."""
     span = _DAY_SPAN.search(period)
-    if span is None or _FULL_MONTHS.get(span[3]) != month:
-        return False
-    return not (int(span[1]) == 1 and int(span[2]) == calendar.monthrange(year, month)[1])
+    if span is not None and _FULL_MONTHS.get(span[3]) == month:
+        return not (int(span[1]) == 1 and int(span[2]) == calendar.monthrange(year, month)[1])
+    last = calendar.monthrange(year, month)[1]
+    return any(day not in (1, last) for day in _day_marks(period, month))
 
 
 def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, None, str] | None:
