@@ -123,7 +123,8 @@ async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 
 async def _vendor(ctx: ModuleContext, seams: Seams, claim: claims.Claim) -> catalog_api.Party:
     """Return the vendor with the document's RUC, adding it when it is new (R-U13)."""
-    name = shown.line(claim.vendor, catalog_api.NAME_MAX)  # the catalog name reaches all staff (R-I5)
+    # The catalog name reaches all staff (R-I5); one that was only a link or blanks becomes the RUC.
+    name = shown.line(claim.vendor, catalog_api.NAME_MAX) or claim.ruc
     for ruc in (claim.ruc, None):  # a RUC the catalog refuses leaves a vendor with only its name
         request = catalog_api.VendorRequest(name, ruc)
         result = await catalog_api.create_vendor(
