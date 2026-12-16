@@ -2,19 +2,38 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
+from datetime import timedelta
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import Handler, MenuEntry, Module, ModuleContext, ModuleOff
+from invoicebot.kernel.registry import (
+    Handler,
+    MenuEntry,
+    Module,
+    ModuleContext,
+    ModuleOff,
+    PeriodicTask,
+    TaskContext,
+)
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.inbox import ids, screens, texts_es
+from invoicebot.modules.inbox import ids, records, screens, texts_es
 from invoicebot.modules.inbox.intake import Intake
 from invoicebot.modules.inbox.screens_link import Linking
 from invoicebot.modules.inbox.summary import InboxSummary
 
 NAME = ids.NAME
+logger = logging.getLogger(__name__)
+
+
+async def _release_stale(task: TaskContext) -> None:
+    """Free a mail held as ``linking`` by a filing a restart cut off, so it is on the list again."""
+    async with task.transaction() as conn:
+        freed = await records.release_stale(conn)
+    if freed:
+        logger.warning("%s: %d held mail(s) put back on the list after a filing never ended", NAME, freed)
 
 
 def _handler(buttons: Mapping[str, screens.Screen]) -> Handler:
@@ -53,4 +72,5 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         catalog=texts_es.INBOX,
         mail=Intake(),
         summary=InboxSummary(),
+        periodic=(PeriodicTask("release_stale", timedelta(minutes=10), _release_stale),),
     )
