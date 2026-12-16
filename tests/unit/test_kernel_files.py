@@ -15,7 +15,7 @@ from invoicebot.channels.base import (
 )
 from invoicebot.channels.media_limits import MediaRejected
 from invoicebot.config.models import MediaLimits
-from invoicebot.kernel.files import ChannelMedia, MediaFile, MediaRefused, MediaSlot, MediaUnavailable
+from invoicebot.kernel.files import ChannelMedia, MediaFile, MediaRefused, MediaSlot, MediaUnavailable, agrees
 from invoicebot.kernel.wiring import ModuleDeps
 
 LIMITS = MediaLimits.model_construct(
@@ -103,3 +103,21 @@ def test_module_deps_builds_with_only_the_original_fields() -> None:
 
     assert deps.media is None
     assert deps.data_dir is None
+
+
+@pytest.mark.parametrize(
+    ("data", "ext", "agree"),
+    [
+        (b"%PDF-1.7", "pdf", True),
+        (b"<html></html>", "pdf", False),
+        (b"\xef\xbb\xbf <?xml version='1.0'?><a/>", "xml", True),
+        (b"%PDF-1.7", "xml", False),
+        (b"MZ<", "xml", False),
+        (b"", "xml", False),
+        (b"\xff\xd8\xff\xe0", "jpg", True),
+        (b"anything", "jpg", True),
+    ],
+)
+def test_the_bytes_of_a_file_must_be_the_kind_it_is_announced_as(data: bytes, ext: str, agree: bool) -> None:
+    """R-G2: a file is filed by what it is, not by the type its sender declared."""
+    assert agrees(data, ext) is agree

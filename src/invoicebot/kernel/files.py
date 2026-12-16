@@ -34,12 +34,20 @@ PHOTO_FALLBACK_NAME = "foto.jpg"
 _WORK_DIR_MODE = 0o700
 #: Messages that may wait on a download, OCR or Drive at once: each holds one of the pool's 5 connections.
 _SLOW_SLOTS = 2
+_XML_LEAD = b"\xef\xbb\xbf \t\r\n"
 _SIGNATURES = ((b"%PDF-", "pdf"), (b"\xff\xd8\xff", "jpg"), (b"\x89PNG\r\n\x1a\n", "png"))
 
 
 def kind_of(data: bytes) -> str | None:
     """The extension of a PDF or a photo, told by its first bytes; None for anything else."""
     return next((ext for start, ext in _SIGNATURES if data.startswith(start)), None)
+
+
+def agrees(data: bytes, ext: str) -> bool:
+    """Whether a PDF starts as one and an XML with a tag; photos are read by the channel adapters already."""
+    if ext == "xml":
+        return kind_of(data) is None and data.lstrip(_XML_LEAD).startswith(b"<")
+    return ext != "pdf" or data.startswith(b"%PDF-")
 
 
 @dataclass(frozen=True)

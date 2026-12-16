@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 from typing import Any, Final
 
 from invoicebot.channels.base import Attachment, InboundMessage
-from invoicebot.kernel.files import MediaFile, MediaRefused
+from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.expenses import after, api, changes, drive, expenses, names, reading
 from invoicebot.modules.expenses.records import Document, Expense
@@ -128,7 +128,8 @@ async def _read(seams: Seams, state: State) -> MediaFile | None:
         file = await seams.media.read(kept["channel"], Attachment.model_validate(kept["attachment"]))
     except MediaRefused:
         return None
-    return file if file.mime in _EXTENSION_OF else None
+    ext = _EXTENSION_OF.get(file.mime)
+    return file if ext is not None and agrees(file.data, ext) else None
 
 
 def _without_file(state: State) -> State:

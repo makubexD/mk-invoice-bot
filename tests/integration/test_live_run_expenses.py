@@ -53,7 +53,7 @@ _COPY = ("copy-sheet-id", "2026")
 _ACCOUNT = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "A S/"}
 _PROOF = b"payment proof"
 _SECOND_PROOF = b"second payment proof"
-_SCAN = b"scanned invoice"
+_SCAN = b"%PDF-1.4 scanned invoice"
 _PENDING = "(01_Grifo Sur) -- FACTURA PENDIENTE"
 _FILED = "(01_Grifo Sur) -- F001-123"
 

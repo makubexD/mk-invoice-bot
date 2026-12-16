@@ -123,6 +123,8 @@ async def test_the_invoice_and_the_guide_are_filed_as_a_shipments_are(
     [
         ("image/jpeg", b"\xff\xd8\xff", None, "VE-185"),
         ("application/zip", b"PK", None, "VE-185"),
+        ("application/pdf", b"<html>not a pdf</html>", None, "VE-185"),
+        ("application/xml", b"%PDF-1.4 not xml", None, "VE-185"),
         ("application/pdf", b"%PDF-" + bytes(10 * 1024 * 1024), None, "VE-185"),
         ("application/pdf", _PDF, "put_file", "VE-187"),
         ("application/pdf", _PDF, "media", "VE-187"),

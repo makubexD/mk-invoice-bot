@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Any, Final
 
 from invoicebot.channels.base import Attachment, InboundMessage
-from invoicebot.kernel.files import MediaFile, MediaRefused
+from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import today
 from invoicebot.modules.expenses import drive, reading
@@ -100,7 +100,8 @@ async def take_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, draf
             file = await seams.media.read(msg.channel, attachment)
         except MediaRefused:
             return None
-        if file.mime not in _PROOF_EXTENSIONS:
+        ext = _PROOF_EXTENSIONS.get(file.mime)
+        if ext is None or not agrees(file.data, ext):
             return None
         fields = await _read_fields(ctx, seams, file)
     proof = {"channel": msg.channel, "attachment": attachment.model_dump(mode="json")}
@@ -227,6 +228,8 @@ async def payment_of(seams: Seams, draft: Draft) -> tuple[NewPayment, bytes] | N
             file = await seams.media.read(proof["channel"], attachment)
         except MediaRefused:
             return None
+    if not agrees(file.data, _PROOF_EXTENSIONS[file.mime]):
+        return None
     payment = NewPayment(
         Decimal(draft["amount"]),
         draft["currency"],
