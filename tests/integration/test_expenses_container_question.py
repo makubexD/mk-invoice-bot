@@ -272,3 +272,19 @@ async def test_a_container_button_with_an_id_too_long_for_the_database_is_stale(
         assert not answered.texts_with("GA-042")
         assert not answered.texts_with("GA-043")
     assert await _linked(db_pool) == []
+
+
+async def test_a_press_still_links_when_a_ninth_container_arrived_after_the_question(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-W6: the oldest of the eight offered containers is still linked after a newer one appears."""
+    boxes = [(n, f"COT-2026-{n:03d}") for n in range(8, 0, -1)]
+    chat = _chat(db_pool, tmp_path, "telegram", boxes=boxes)
+    done = await _register(db_pool, chat, "Transporte")
+    pick = _press_of(done, "COT-2026-001")
+
+    boxes.insert(0, (9, "COT-2026-009"))
+    answered = await chat.press(pick)
+
+    assert "COT-2026-001" in answered.texts_with("GA-042")[0]
+    assert await _linked(db_pool) == ["COT-2026-001"]
