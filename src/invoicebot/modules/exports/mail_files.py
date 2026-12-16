@@ -51,7 +51,7 @@ async def run(task: TaskContext, seams: Seams) -> None:
         return
     async with task.transaction() as conn:
         waiting = await records.waiting_mail(conn)
-    unreachable = 0
+    unreachable = broken = 0
     for row in waiting:
         try:
             await _read_mail(task, seams, mailbox, row)
@@ -64,8 +64,19 @@ async def run(task: TaskContext, seams: Seams) -> None:
             )
             unreachable += isinstance(err, StorageUnavailable) and not isinstance(err, StorageRefused)
             await _failed(task, row, refused=isinstance(err, StorageRefused))
+        except Exception as err:  # one odd mail must not starve the ones after it (EM-088)
+            logger.warning(
+                "exports mail %s: failed unexpectedly: %s at %s",
+                row.message_id,
+                type(err).__name__,
+                error_where(err),
+            )
+            broken += 1
+            await _failed(task, row, refused=False)
     if unreachable:
         raise TaskDegraded("the mailbox could not be reached; the mails wait")
+    if broken:
+        raise TaskDegraded("a mail failed unexpectedly; it is tried again, then given up")
 
 
 async def _failed(task: TaskContext, row: records.MailRow, *, refused: bool) -> None:

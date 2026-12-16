@@ -229,6 +229,19 @@ async def test_a_mail_too_big_to_read_is_told_once(files: Files, sender: str) ->
     assert await files.saved() == []
 
 
+async def test_a_mail_that_fails_unexpectedly_is_counted_and_does_not_starve_the_rest(files: Files) -> None:
+    """EM-088: an unforeseen error is a failed try; the run ends degraded and the mail is given up."""
+    await files.arrives(("a.pdf", PDF))
+    files.rig.mail.fail["attachments"] = [ValueError("odd")] * 11
+
+    for _ in range(10):
+        with pytest.raises(TaskDegraded):
+            await files.run_due()
+    await files.run_due()
+
+    assert len(await sent(files.rig.pool, "EM-088")) == 1
+
+
 @pytest.mark.parametrize(("error", "runs"), [(StorageUnavailable("down"), 10), (StorageRefused("no"), 1)])
 async def test_a_mail_that_keeps_failing_is_given_up_and_told(
     files: Files, error: Exception, runs: int

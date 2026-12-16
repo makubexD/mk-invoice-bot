@@ -34,6 +34,7 @@ from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import is_pdf
 from invoicebot.fetchers.perunio import FILE_MODE, keep_paid, keep_paid_through_cancel, load_paid, paid_dir
+from invoicebot.logging import error_where
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.key_data import KEY_DATA, REMOTE_REF_PREFIX, awaiting_key, key_of
 from invoicebot.pipeline.outgoing import Addressee, queue_message, queue_stale
@@ -416,8 +417,9 @@ async def _fetch_and_store(pool: Pool, setup: KeyFetchSetup, job: Job) -> None:
         if kept:
             raise  # the queue's retry reads the kept PDF back: no second charge
         logger.error(
-            "fetch_key: storing a paid PDF that was not kept failed: %s (invoice %s, job %s)",
+            "fetch_key: storing a paid PDF that was not kept failed: %s at %s (invoice %s, job %s)",
             type(err).__name__,
+            error_where(err),
             job.invoice_id,
             job.id,
         )
