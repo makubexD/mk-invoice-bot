@@ -29,7 +29,6 @@ _URL_CHARS_PATTERN = re.compile(r"[!-~]+")
 _SESSION_SEGMENT_PATTERN = re.compile(r"\([A-Za-z]\([^/()]*\)\)")
 #: A ``;jsessionid=...`` suffix of one path segment, in any case (D193).
 _JSESSIONID_PATTERN = re.compile(r";jsessionid=[^/]*", re.IGNORECASE)
-_HTTPS_PORT = 443
 
 
 class TaughtUrlReason(StrEnum):
@@ -40,7 +39,6 @@ class TaughtUrlReason(StrEnum):
     FRAGMENT = "fragment"
     BAD_CHARS = "bad_chars"
     BAD_HOST = "bad_host"
-    BAD_PORT = "bad_port"
     SUNAT = "sunat"
 
 
@@ -117,22 +115,15 @@ def taught_url_refusal(url: str) -> GuardReason | TaughtUrlReason | None:
     parts = urlsplit(url)
     if parts.fragment:
         return TaughtUrlReason.FRAGMENT
-    try:
-        port = parts.port
-    except ValueError:
-        # urlsplit reads the port lazily: one out of range or not a number raises only here.
-        return TaughtUrlReason.BAD_PORT
-    return _host_refusal(parts.hostname or "", port)
+    return _host_refusal(parts.hostname or "")
 
 
-def _host_refusal(host: str, port: int | None) -> TaughtUrlReason | None:
-    """Return why a link to ``host`` and ``port`` is refused, or None (R-11.4, D191)."""
+def _host_refusal(host: str) -> TaughtUrlReason | None:
+    """Return why a link to ``host`` is refused, or None (R-11.4, D191); ``check_url`` checked its port."""
     if _is_ip_literal(host):
         return TaughtUrlReason.IP_LITERAL
     if not is_printed_host(host):
         return TaughtUrlReason.BAD_HOST
-    if port not in (None, _HTTPS_PORT):
-        return TaughtUrlReason.BAD_PORT
     return TaughtUrlReason.SUNAT if looks_like_sunat_host(host) else None
 
 

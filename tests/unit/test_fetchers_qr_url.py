@@ -116,6 +116,9 @@ async def _make_fetcher(
         ("http://portal.example/consulta", frozenset({"portal.example"}), False),
         ("https://user@e-factura.sunat.gob.pe/x", frozenset(), False),
         ("https://[::1", frozenset(), False),
+        ("https://e-factura.sunat.gob.pe:443/x", frozenset(), True),
+        ("https://e-factura.sunat.gob.pe:8443/x", frozenset(), False),
+        ("https://portal.example:22/", frozenset({"portal.example"}), False),
     ],
 )
 def test_is_allowed_url_decides_by_scheme_and_host(url: str, hosts: frozenset[str], expected: bool) -> None:
