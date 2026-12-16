@@ -57,7 +57,6 @@ ADMIN_ANSWERS: Final = frozenset(
         "EM-618",
         "GA-540",
         "GA-541",
-        "GA-542",
         "GA-544",
         "GA-548",
     }

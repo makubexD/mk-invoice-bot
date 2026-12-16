@@ -31,6 +31,8 @@ DATE_FORMAT_REFUSED = "K-523"
 #: Question 38: an ERP mail held as a Gmail draft, because sends are off or the address is not listed.
 SEND_OFF = "K-519"
 SEND_NOT_LISTED = "K-520"
+#: R-A20: a tab the bot would overwrite holds data. Here because Datos refuses it while Gastos is off.
+COPY_TAB_HELD = "K-524"
 #: R-Q3: the notice types' names.
 _NOTICE_LABELS = {
     "K-102": "Cotización enviada",
@@ -62,6 +64,8 @@ WEEKDAYS = {
 KERNEL = Catalog(
     "K-",
     {
+        COPY_TAB_HELD: "La pestaña «{tab}» ya tiene datos y la copia los borraría. Crea una pestaña vacía "
+        "y pega el enlace otra vez.",
         "K-001": "No pude completar eso. Ya quedó registrado el error; intenta de nuevo en un momento.",
         "K-002": "No tienes acceso a {area}.",
         "K-003": "Este enlace ya no sirve. Pide uno nuevo al administrador.",
@@ -240,6 +244,7 @@ KERNEL = Catalog(
         **dict.fromkeys((*_ROUTE_WORDS, *WEEKDAYS), VALUE_WORD),
     },
     samples={
+        "tab": ("la pestaña", "2027"),
         "area": ("el área en la que estás", "Gastos"),
         "areas": ("las áreas de la persona", "Ventas y Compras"),
         "commands": ("los comandos que puede usar", "/gastos, /catalogo"),

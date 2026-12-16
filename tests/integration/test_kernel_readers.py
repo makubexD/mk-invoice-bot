@@ -307,7 +307,7 @@ async def test_every_refusal_of_a_setting_reaches_a_person_with_only_admin() -> 
     declared = set(re.findall(r'Setting\(.*, "((?:CA|CP|EM|GA|VE)-\d{3})"\),', source))
     declared |= set(re.findall(r'_REFUSAL(?:: Final)? = "((?:CA|CP|EM|GA|VE)-\d{3})"', source))
 
-    assert declared == ADMIN_ANSWERS - {"GA-542"}  # copy.tab_refusal returns that one
+    assert declared == ADMIN_ANSWERS
 
 
 @pytest.mark.parametrize(("rule_id", "kept"), [("EM-007", True), ("EM-008", False)], ids=["named", "unnamed"])
