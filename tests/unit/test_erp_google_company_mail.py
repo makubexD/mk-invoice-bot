@@ -335,6 +335,21 @@ async def test_new_since_reports_added_and_newly_sent(gmail: FakeGmail, mail: Gm
     assert await mail.new_since("5") == NewMail(("a", "b"), "9")
 
 
+async def test_new_since_reports_a_message_moved_from_spam_to_inbox(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """A message that gains INBOX (out of Spam) is read, once, though it was never added since."""
+    gmail.answers["GET history"] = {
+        "historyId": "9",
+        "history": [
+            {"id": "8", "labelsAdded": [{"message": {"id": "s"}, "labelIds": ["INBOX"]}]},
+            {"id": "9", "messagesAdded": [{"message": {"id": "s"}}]},
+        ],
+    }
+
+    assert await mail.new_since("5") == NewMail(("s",), "9")
+
+
 async def test_new_since_stops_at_its_page_limit_after_the_last_record(
     gmail: FakeGmail, mail: GmailCompanyMail
 ) -> None:

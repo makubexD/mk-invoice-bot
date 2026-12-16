@@ -476,6 +476,9 @@ and EM-527 "Todo Embarques".
 
 Added in the E6a review: EM-528 "y {n} más", after the nine changed lines EM-031 names.
 
+Added in edge review 17: EM-537, EM-043 with a hint to write the weight with a decimal point; it answers a weight
+written with a decimal comma ("12,5").
+
 Added in E6b step 4: EM-529 "unidad", the unit EM-043 names for a line that has none.
 
 Added in E6b step 9, the picture settings of R-E39: EM-530 "Logo del packing", EM-531 "Cabecera del packing" and

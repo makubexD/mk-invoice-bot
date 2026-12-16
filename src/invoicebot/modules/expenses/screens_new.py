@@ -102,7 +102,10 @@ async def _find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
             :_PAYEE_SHOWN
         ]  # an exact one is never cut
         rows = tuple(choice("payee", hit.id, draft["ask"], cut(hit.title)) for hit in shown)
-        await ctx.reply("GA-029", buttons=rows, text=text)
+        none = choice("nopayee", "si", draft["ask"], ctx.texts[PIECES["none_of_these"]])
+        await ctx.reply("GA-029", buttons=(*rows, none), text=text)
+    elif (ruc := _ruc_in(text)) is not None and len(ruc) == catalog.RUC_LENGTH:
+        await _ask_name(ctx, {**draft, "ruc": ruc})  # a RUC is no name: it names nothing
     else:
         await _offer_new(ctx, draft)
 
@@ -143,6 +146,15 @@ async def _picked_payee(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
         await stale(ctx, seams, msg)
         return
     await _take_party(ctx, seams, draft_of(ctx), party.id, party.short_name)
+
+
+@screen("nopayee")
+async def _none_of_these(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Ninguno": what was typed is a new payee, though it is part of the names listed (R-G5)."""
+    if pressed(ctx, PAYEE_STEP, arg) is None:
+        await stale(ctx, seams, msg)
+        return
+    await _offer_new(ctx, draft_of(ctx))
 
 
 #: "RUC 20123456789", "20 123 456 789" or "20-12345678-9": a RUC as people write it.

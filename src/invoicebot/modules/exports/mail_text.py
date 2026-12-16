@@ -87,6 +87,12 @@ _TRUCK = frozenset(
     }
 )
 _TRUCK_MIN = 2
+#: A fact that is only the company's when the company's name came with it.
+_OWNED = (
+    ("carrier_ruc", "carrier_name"),
+    ("terminal_ruc", "terminal_name"),
+    ("terminal_address", "terminal_name"),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +162,10 @@ def unit_facts(text: str) -> dict[str, unit.Value]:
     found: dict[str, unit.Value] = {name: value for name, value in read.items() if value is not None}
     if len(found.keys() & _TRUCK) < _TRUCK_MIN:
         return {}
+    # A signature's "RUC:" and "Dirección:" read as the carrier's or the terminal's; each needs its name.
+    for name, owner in _OWNED:
+        if name in found and owner not in found:
+            del found[name]
     return found
 
 

@@ -78,11 +78,11 @@ async def _searched(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, tex
         await ctx.reply("GA-033", buttons=(_back(ctx.texts),))
         return
     parts = names.number_query(query, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
-    if parts is None:
+    expense = None if parts is None else await expenses.by_number(ctx.conn, *parts)
+    if expense is None:  # no such number: it may be part of a payee's name ("Tienda 24")
         await _results(ctx, query, 0)
         return
-    expense = await expenses.by_number(ctx.conn, *parts)
-    await show_card(ctx, None if expense is None else expense.id, query)
+    await show_card(ctx, expense.id, query)
 
 
 @screen("found")

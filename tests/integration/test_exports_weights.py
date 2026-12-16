@@ -76,6 +76,8 @@ async def test_a_line_without_product_is_asked_and_kept_on_the_operation(
     asked = _one(await chat.press(f"emb_packing_{operation_id}"), "EM-043")
     assert asked.text.endswith('Peso neto por unidad de "Agua Ejemplo" (kg):')
     _one(await chat.send("mucho"), "EM-043")
+    hint = _one(await chat.send("7,5"), "EM-537")
+    assert "12.5" in hint.text
     _one(await chat.send("7.5"), "EM-045")
 
     assert await _kept(db_pool, operation_id) == {1: Decimal("7.5")}

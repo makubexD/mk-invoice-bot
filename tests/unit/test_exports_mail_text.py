@@ -65,6 +65,21 @@ def test_unit_facts_ignore_a_signature() -> None:
     assert mail_text.unit_facts("Contenedor: ABCU1234567\nDirección: Av. Uno 1\nTerminal: Puerto") == {}
 
 
+def test_unit_facts_leave_out_a_signature_ruc_and_address_beside_a_truck() -> None:
+    """A bare "RUC:" and "Dirección:" under a real assignment are the signature's, not the carrier's."""
+    truck = "Contenedor: ABCU1234567\nPlaca: ABC-123\n"
+
+    assert mail_text.unit_facts(truck + "RUC: 20100070970\nDirección: Av. Uno 1") == {
+        "container": "ABCU1234567",
+        "plate_tractor": "ABC-123",
+    }
+    kept = mail_text.unit_facts(
+        truck + "Transportista: X SAC\nRUC: 20100070970\nTerminal: Puerto\nDirección: Av. Uno 1"
+    )
+    assert kept["carrier_ruc"] == "20100070970"
+    assert kept["terminal_address"] == "Av. Uno 1"
+
+
 @pytest.mark.parametrize(
     ("text", "found"),
     [
