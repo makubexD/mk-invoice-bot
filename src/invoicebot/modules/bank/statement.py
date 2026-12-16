@@ -264,17 +264,22 @@ def _read_amount(line: str, *, signed: bool) -> Decimal | None:
 
 
 def _bare(line: str, label: str) -> bool:
-    """True when nothing but a figure follows the label: "Cargos por mantenimiento 15.00" is a movement."""
-    return re.search(r"[a-z]{3,}", line[len(label) :]) is None
+    """True when only a currency word or a figure stands between the label and its figure."""
+    first = _FIRST_FIGURE.search(line, len(label))
+    between = line[len(label) : first.start() if first else len(line)]
+    return re.search(r"(?!pen\b|usd\b|soles\b|dolares\b)[a-z]{3,}", between) is None
 
 
 def _read_total(lines: Sequence[str], labels: tuple[str, ...], *, signed: bool = False) -> Decimal | None:
     """The amount on the first line of the first label that has one: "total cargos" before "cargos por"."""
     folded = [fold(line) for line in lines]
+    summary = next((i for i, line in enumerate(lines) if _MOVEMENT.match(line)), len(lines))
     for label in labels:
-        for line, text in zip(lines, folded, strict=True):
+        for at, (line, text) in enumerate(zip(lines, folded, strict=True)):
             squeezed = " ".join(text.split())
-            if squeezed.startswith(label) and (label not in _GENERIC_LABELS or _bare(squeezed, label)):
+            if squeezed.startswith(label) and (
+                label not in _GENERIC_LABELS or at < summary or _bare(squeezed, label)
+            ):
                 first = _FIRST_FIGURE.search(squeezed, len(label))
                 if first is not None and _other_label_with_figure(squeezed, first.end()):
                     return None  # two labelled figures on one line: the last would belong to the other label

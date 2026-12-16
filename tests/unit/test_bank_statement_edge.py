@@ -263,3 +263,14 @@ def test_match_a_printed_date_or_a_late_summary_still_gives_the_bare_totals() ->
 def test_match_a_period_with_no_year_after_an_issue_date_is_asked() -> None:
     result = match(f"{HEAD}Fecha de emision: 02/12/2026 Periodo: Noviembre", [MONTH])
     assert isinstance(result, NotOneMonth)
+
+
+@pytest.mark.parametrize("line", ["Abonos PEN 1,000.00", "Abonos 1,000.00 (15 operaciones)"])
+def test_match_a_plain_label_with_a_word_still_reads_above_or_below_the_movements(line: str) -> None:
+    for text in (
+        f"{HEAD}{NOVEMBER}{line}\n05/11 Compra 20.00\n",
+        f"{HEAD}{NOVEMBER}05/11 Compra 20.00\n{line}\n",
+    ):
+        result = match(text, [PEN])
+        assert isinstance(result, Matched)
+        assert result.total_in == Decimal("1000.00")
