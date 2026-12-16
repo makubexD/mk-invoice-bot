@@ -104,7 +104,7 @@ async def test_answering_a_second_claim_moves_the_question_and_leaves_the_first_
     [
         "rc_paid_0",
         "rc_paid_-1",
-        "rc_paid_ 1",
+        "rc_paid_ {id}",
         "rc_paid_{id}_1",
         "rc_paid_{id}x",
         "rc_show_{id}_2",
@@ -121,13 +121,15 @@ async def test_a_malformed_button_id_is_settled_never_a_failure(
     """R-U6, R-U13: a button id that is not ``action_<number>`` changes nothing and says RC-008."""
     world = _World(db_pool, tmp_path, sender=DB_CHATTER)
     _person, claim_id = await _sender_and_claim(world)
-    await _submitted(world, claim_id)
+    asking = button.startswith("rc_paid")  # the sender's paid answer only counts while the claim asks
+    if not asking:
+        await _submitted(world, claim_id)
     owner = world.owner_chat("telegram")
     chat = owner if button.startswith(("rc_cat", "rc_more", "rc_noreason")) else world.chat
 
     assert _ids(await chat.press(button.format(id=claim_id))) == ["RC-008"]
 
-    assert await _state(world, claim_id) == ("pending", True, "Cinta")
+    assert await _state(world, claim_id) == (("asking", None, None) if asking else ("pending", True, "Cinta"))
 
 
 @pytest.mark.parametrize("button", ["rc_zzz_1", "rc_"])
@@ -189,4 +191,4 @@ async def test_a_vendor_name_with_nothing_to_show_is_added_under_its_ruc(
 
     assert _ids(await _approve(world.owner_chat("telegram"), claim_id)) == ["RC-017", "RC-019"]
 
-    assert await world.rows("SELECT short_name FROM catalog_parties") == [(ruc,)]
+    assert await world.rows("SELECT short_name, ruc FROM catalog_parties") == [(ruc, ruc)]
