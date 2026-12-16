@@ -126,3 +126,9 @@ def test_an_empty_read_is_all_unread() -> None:
 def test_the_guide_number_is_read(text: str, number: str | None) -> None:
     """R-E17: the guide's number is read when it is there."""
     assert checks.guide_number(text) == number
+
+
+@pytest.mark.parametrize("word", ["no se", "luego", "not yet", "pending", "ya te paso"])
+def test_a_document_number_needs_a_digit(word: str) -> None:
+    """R-E24: words typed where a number is asked are no number."""
+    assert checks.doc_number(word) is None

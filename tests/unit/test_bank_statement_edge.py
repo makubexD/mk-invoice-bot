@@ -24,6 +24,7 @@ PEN = BankAccount.model_validate(
         "sheet_code": "BA",
     }
 )
+MONTH = PEN.model_copy(update={"format": "month"})
 HEAD = "Cuenta 1234\nMoneda SOLES\n"
 NOVEMBER = "Periodo del 01/11/2026 al 30/11/2026\n"
 
@@ -167,3 +168,36 @@ def test_a_very_long_line_is_read_in_linear_time(line: str) -> None:
     start = time.monotonic()
     match(HEAD + NOVEMBER + line + "\n", [PEN])
     assert time.monotonic() - start < 10.0
+
+
+@pytest.mark.parametrize("gap", [" " + "." * 25 + " ", " " + "." * 24])
+def test_match_dot_leaders_before_a_total_are_not_part_of_it(gap: str) -> None:
+    """R-G33: a row of dots between the label and the figure leaves the total readable."""
+    found = match(f"{HEAD}{NOVEMBER}Total abonos{gap}1,234.50\nTotal cargos 5.00", [PEN])
+
+    assert isinstance(found, Matched)
+    assert (found.total_in, found.total_out) == (Decimal("1234.50"), Decimal("5.00"))
+
+
+@pytest.mark.parametrize("space", [" ", " "])
+def test_match_a_thin_space_thousands_gap_leaves_the_total_unread(space: str) -> None:
+    """R-G33: ``12<thin space>345.00`` is 12,345.00 and never read as 345.00."""
+    found = match(f"{HEAD}{NOVEMBER}Total abonos 12{space}345.00\nTotal cargos 5.00", [PEN])
+
+    assert isinstance(found, Matched)
+    assert (found.total_in, found.total_out) == (None, Decimal("5.00"))
+
+
+def test_match_an_issue_date_in_words_on_the_period_line_is_not_a_second_month() -> None:
+    """R-G33: ``Mes: Noviembre 2026  Fecha de emision: 02 de diciembre de 2026`` is November."""
+    found = match(f"{HEAD}Mes: Noviembre 2026   Fecha de emision: 02 de diciembre de 2026\n", [MONTH])
+
+    assert isinstance(found, Matched)
+    assert (found.year, found.month) == (2026, 11)
+
+
+def test_match_two_months_on_the_period_line_are_still_refused() -> None:
+    """R-G33: a period over two months stays BA-007."""
+    found = match(f"{HEAD}Periodo: diciembre 2025 - enero 2026\n", [MONTH])
+
+    assert isinstance(found, NotOneMonth)

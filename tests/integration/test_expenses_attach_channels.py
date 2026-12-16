@@ -458,3 +458,62 @@ async def test_a_kept_file_refused_at_filing_leaves_nothing_of_it(db_pool: Pool,
     assert [r.rule_id for r in (*refused, *asked, *done)] == ["GA-011", "GA-013", "GA-014"]
     stored = await _stored(db_pool, expense)
     assert (stored.invoice_doc, stored.invoice_total) == ("F001-456", Decimal("500"))
+
+
+async def _same_vendor_expense(pool: Pool, first: Expense) -> Expense:
+    async with pool.connection() as conn:
+        category = await category_id(conn, "Combustible")
+        new = NewExpense(2026, 11, (), first.party_id, "Grifo Sur", category, True, None)
+        return await expenses.open_expense(conn, new, actor=OWNER, now=OPENED)
+
+
+async def test_a_number_on_another_expense_of_the_vendor_is_asked_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G40: the typed number of an invoice already on another expense of that vendor is not filed twice."""
+    first = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "whatsapp")
+    await _choose_kind(chat, first, "invoice")
+    await _pdf(chat, "scan.pdf")
+    await chat.send("F001-5")
+    await chat.send("50")
+    second = await _same_vendor_expense(db_pool, first)
+    await _choose_kind(chat, second, "invoice")
+    await _pdf(chat, "scan.pdf")
+
+    await chat.send("F001-5")
+    asked = await chat.send("50")
+
+    assert [r.rule_id for r in asked] == ["GA-012"]
+    assert (await _stored(db_pool, second)).invoice_state == "missing"
+
+
+async def _invoice_rows(pool: Pool, expense: Expense) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT count(*) FROM expenses_documents WHERE expense_id = %s AND kind = 'invoice'",
+            (expense.id,),
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_an_invoice_filed_meanwhile_is_not_filed_a_second_time(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G40: an invoice filed while the total was being typed is not filed a second time."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "whatsapp")
+    await _choose_kind(chat, expense, "invoice")
+    await _pdf(chat, "F001-9.pdf")
+    before = await _invoice_rows(db_pool, expense)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_expenses SET invoice_state = 'filed', invoice_kind = 'factura',"
+            " invoice_doc = 'F001-9', invoice_file_id = 'x' WHERE id = %s",
+            (expense.id,),
+        )
+
+    done = await chat.send("118.00")
+
+    assert [r.rule_id for r in done] == ["GA-009"]
+    assert await _invoice_rows(db_pool, expense) == before
