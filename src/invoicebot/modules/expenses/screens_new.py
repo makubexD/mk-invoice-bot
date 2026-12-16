@@ -154,7 +154,11 @@ async def _none_of_these(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     if pressed(ctx, PAYEE_STEP, arg) is None:
         await stale(ctx, seams, msg)
         return
-    await _offer_new(ctx, draft_of(ctx))
+    draft = draft_of(ctx)
+    if (ruc := _ruc_in(draft["payee"])) is not None and len(ruc) == catalog.RUC_LENGTH:
+        await _ask_name(ctx, {**draft, "ruc": ruc})  # a RUC is no name: ask for one, keep the RUC
+        return
+    await _offer_new(ctx, draft)
 
 
 #: "RUC 20123456789", "20 123 456 789" or "20-12345678-9": a RUC as people write it.

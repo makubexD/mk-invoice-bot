@@ -302,7 +302,8 @@ EXPORTS = Catalog(
         "EM-535": "Confirmar importes",
         "EM-536": "Cerrar operación",
         "EM-537": (
-            'Escribe el peso con punto decimal, por ejemplo 12.5.\nPeso neto por {unit} de "{product}" (kg):'
+            "Escribe el peso con punto decimal (por ejemplo, 12.5).\n"
+            'Peso neto por {unit} de "{product}" (kg):'
         ),
         "EM-540": "Correos de agencia",
         "EM-541": "Escribe los correos de la agencia completos, separados por comas.",

@@ -87,12 +87,8 @@ _TRUCK = frozenset(
     }
 )
 _TRUCK_MIN = 2
-#: A fact that is only the company's when the company's name came with it.
-_OWNED = (
-    ("carrier_ruc", "carrier_name"),
-    ("terminal_ruc", "terminal_name"),
-    ("terminal_address", "terminal_name"),
-)
+#: A signature's bare "RUC:" and "Dirección:", and the name each needs to be the carrier's or terminal's.
+_BARE = {"ruc": ("carrier_ruc", "carrier_name"), "direccion": ("terminal_address", "terminal_name")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,17 +151,26 @@ def loading(text: str) -> Loading | None:
     return None
 
 
+def _bare_label(line: str) -> str:
+    """ "ruc" or "direccion" when ``line`` is labelled with only that word, else an empty string."""
+    label = _plain(line.replace("\uff1a", ":").partition(":")[0]).strip(" \t*_-\u2022.")
+    return label if label in _BARE else ""
+
+
 def unit_facts(text: str) -> dict[str, unit.Value]:
     """The unit facts that pass their checks, or none when the text assigns no truck."""
-    labelled = "\n".join(line for line in text.splitlines() if ":" in line or "\uff1a" in line)
-    read = unit.parse(labelled)
-    found: dict[str, unit.Value] = {name: value for name, value in read.items() if value is not None}
+    lines = [line for line in text.splitlines() if ":" in line or "\uff1a" in line]
+    explicit = unit.parse("\n".join(line for line in lines if not _bare_label(line)))
+    found: dict[str, unit.Value] = {name: value for name, value in explicit.items() if value is not None}
     if len(found.keys() & _TRUCK) < _TRUCK_MIN:
         return {}
-    # A signature's "RUC:" and "Dirección:" read as the carrier's or the terminal's; each needs its name.
-    for name, owner in _OWNED:
-        if name in found and owner not in found:
-            del found[name]
+    # A signature's bare "RUC:" and "Dirección:" are kept only beside the name they belong to; a bare "RUC:"
+    # after a "Terminal:" line is the terminal's signature, not the carrier's.
+    full = unit.parse("\n".join(lines))
+    for bare in {_bare_label(line) for line in lines} - {""}:
+        name, owner = _BARE[bare]
+        if name not in found and owner in found and (value := full.get(name)) is not None:
+            found[name] = value
     return found
 
 

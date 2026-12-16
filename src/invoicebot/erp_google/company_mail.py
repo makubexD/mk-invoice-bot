@@ -610,12 +610,12 @@ class GmailCompanyMail:
                 for record in _items(body, "history"):
                     after = _text(record.get("id"))
                     # A message moved from Spam to the Inbox gains INBOX and was never routed.
-                    sent = [
+                    relabelled = [
                         e
                         for e in _items(record, "labelsAdded")
                         if {"SENT", "INBOX"} & set(e.get("labelIds", []))
                     ]
-                    for entry in (*_items(record, "messagesAdded"), *sent):
+                    for entry in (*_items(record, "messagesAdded"), *relabelled):
                         ids[_text(_object(entry.get("message")).get("id"))] = None
                 if not (token := body.get("nextPageToken")):
                     return NewMail(tuple(ids), _text(body.get("historyId")))

@@ -627,6 +627,24 @@ async def test_a_new_payee_inside_an_existing_name_can_be_added(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_ninguno_on_a_typed_ruc_asks_the_name_keeping_the_ruc(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G5: "Ninguno" after an 11-digit RUC goes to GA-028, not GA-006, and the RUC is kept."""
+    async with db_pool.connection() as conn:
+        await add_party(conn, "Taxi Lima", ruc=RUC)
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+    listed = await chat.send(RUC)
+    assert [r.rule_id for r in listed] == ["GA-029"]
+
+    asked = await chat.press(_button(listed, "Ninguno"))
+
+    assert [r.rule_id for r in asked] == ["GA-028"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_an_old_ninguno_press_asks_the_open_question_again(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:

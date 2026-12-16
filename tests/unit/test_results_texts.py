@@ -36,4 +36,5 @@ def test_each_default_is_within_the_limits_of_its_kind(text_id: str) -> None:
 
 def test_the_rate_question_says_the_decimal_is_a_point() -> None:
     """A rate typed "3,75" is refused: the reprompt names the point."""
-    assert "punto" in RESULTS.entries["RS-012"]
+    assert "punto decimal" in RESULTS.entries["RS-012"]
+    assert "hasta 4 decimales, por ejemplo 3.75" in RESULTS.entries["RS-012"]
