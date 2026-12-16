@@ -44,6 +44,9 @@ PyPI advisory requires them; each needs its own change.
 
 Minor updates applied 2026-12-15 (changelogs read: fastapi 0.167 to 0.168.1 add features only, uvicorn 0.57 adds the opt-in `--timeout-lame-duck`): fastapi 0.168.1, uvicorn 0.57.0, setup-uv v10.4.2 (CI), cyclonedx-python-lib, filelock, grimp, idna, librt, platformdirs, pytest-xdist, stevedore.
 
+Rechecked 2026-12-15 (night): `pip-audit` on the exported lock finds nothing; the only outdated locked package was `pyparsing`
+3.3.3 to 3.3.4 (patch, applied). `requires-python` and the image's Python (3.12.16) are the same.
+
 Rechecked again 2026-12-15 (evening): `pip-audit` on the exported lock finds nothing; the only outdated locked package was the
 stub-only `types-pyyaml` (patch date bump, applied). `requires-python` and the image's Python (3.12.16) are the same.
 
