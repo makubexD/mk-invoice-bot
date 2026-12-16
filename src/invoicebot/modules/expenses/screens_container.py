@@ -19,11 +19,15 @@ from invoicebot.modules.expenses.texts_es import PIECES
 #: The modules without which there is nothing to ask.
 _NEEDED = ("results", "sales")
 _OFFERED = 8
+#: What a press accepts: the eight listed and eight newer; older ones are the owner's (E-D726).
+_ANSWERED = 2 * _OFFERED
 _NONE = 0
 
 
-async def _offered(ctx: ModuleContext, seams: Seams, category_id: int) -> list[tuple[int, str]]:
-    """The containers to offer for a gasto of that category; empty when nothing is asked."""
+async def _offered(
+    ctx: ModuleContext, seams: Seams, category_id: int, *, limit: int | None = _OFFERED
+) -> list[tuple[int, str]]:
+    """The newest ``limit`` containers (None: all) for a gasto of that category, or none when not asked."""
     if seams.containers is None or not all(ctx.module_on(name) for name in _NEEDED):
         return []
     picked = seams.settings.container_categories
@@ -31,7 +35,7 @@ async def _offered(ctx: ModuleContext, seams: Seams, category_id: int) -> list[t
         picked = tuple(await containers.default_categories(ctx.conn))
     if category_id not in picked:
         return []
-    return list(await seams.containers(ctx.conn))[:_OFFERED]
+    return list(await seams.containers(ctx.conn))[:limit]
 
 
 async def ask(ctx: ModuleContext, seams: Seams, expense: Expense) -> None:
@@ -54,7 +58,8 @@ async def _answered(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
     if expense is None or quote_id is None:
         await stale(ctx, seams, msg)
         return
-    offered = dict(await _offered(ctx, seams, expense.category_id))
+    # More than the eight listed: newer ones may have arrived since the question was asked.
+    offered = dict(await _offered(ctx, seams, expense.category_id, limit=_ANSWERED))
     if not offered or await containers.answered(ctx.conn, expense.number):
         await stale(ctx, seams, msg)
         return
