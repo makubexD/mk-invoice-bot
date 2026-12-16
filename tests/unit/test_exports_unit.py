@@ -7,6 +7,7 @@ from decimal import Decimal
 import pytest
 
 from invoicebot.modules.exports import unit
+from invoicebot.modules.exports.screens_guide import _answered
 
 _BLOCK = """Estimados, estos son los datos:
 DAM: 118-2027-40-012345
@@ -239,3 +240,10 @@ def test_one_seal_slot_refuses_two_seals_written_as_one_value() -> None:
     assert unit.read("seal_customs", "123456 / 654321") is None
     assert unit.read("seal_line", "123456 y 654321") is None
     assert unit.read("seal_line", "123456") == "123456"
+
+
+def test_a_third_guide_seal_is_kept_and_two_still_answer() -> None:
+    """EM-022: three seals at the guide prompt fill both slots and the extra is kept; two fill both slots."""
+    three = _answered("seals", "A12345 / HL12345 / Z99999")
+    assert {"seal_customs", "seal_line", "seal_extra"} <= set(three)
+    assert {"seal_customs", "seal_line"} <= set(_answered("seals", "A12345 / HL12345"))

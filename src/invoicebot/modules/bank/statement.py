@@ -194,10 +194,10 @@ def _from_period_word(folded: str, named: list[tuple[int, int]]) -> tuple[str, l
 
 
 def _day_marks(period: str, month: int) -> list[int]:
-    """The days written with the month's name: ``15 de noviembre`` or ``noviembre 1 - 15``."""
+    """The days written with the month's name: ``15 de noviembre`` or ``noviembre 1 al 15``."""
     names = "|".join(name for name, number in _FULL_MONTHS.items() if number == month)
-    before = re.finditer(rf"\b(\d{{1,2}})\s+(?:de\s+)?(?:{names})\b", period)
-    after = re.finditer(rf"\b(?:{names})\s+(\d{{1,2}})(?:\s*[-–]\s*(\d{{1,2}}))?\b", period)
+    before = re.finditer(rf"\b(\d{{1,2}})\s+de\s+(?:{names})\b", period)
+    after = re.finditer(rf"\b(?:{names})\s+(?:del\s+)?(\d{{1,2}})\s*(?:al|a|-|–)\s*(\d{{1,2}})\b", period)
     return [int(day) for found in (*before, *after) for day in found.groups() if day]
 
 

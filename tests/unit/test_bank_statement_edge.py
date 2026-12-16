@@ -285,6 +285,10 @@ def test_match_a_plain_label_with_a_word_still_reads_above_or_below_the_movement
         ("del 01 de noviembre al 30 de noviembre de 2026", True),
         ("noviembre 1 - 30, 2026", True),
         ("Noviembre 2026", True),
+        ("2026-11 Noviembre", True),
+        ("01/11 - 30/11 Noviembre 2026", True),
+        ("11 Noviembre 2026", True),
+        ("noviembre 1 al 15, 2026", False),
     ],
 )
 def test_match_a_cut_with_the_month_written_twice_is_not_the_month(period: str, is_month: bool) -> None:
@@ -295,6 +299,6 @@ def test_match_a_cut_with_the_month_written_twice_is_not_the_month(period: str, 
 
 @pytest.mark.parametrize("word", ["Dolar Americano", "US $", "US DOLLARS", "DOLARES"])
 def test_match_a_dollar_header_in_other_wordings_names_dollars(word: str) -> None:
-    """R-G31: the currency header says dollars in more than one way; none of them is refused."""
+    """R-G33: the currency header says dollars in more than one way; none of them is refused."""
     text = f"Cuenta 5678\nMoneda: {word}\nPeriodo: Noviembre 2026"
     assert isinstance(match(text, [USD_MONTH]), Matched)
