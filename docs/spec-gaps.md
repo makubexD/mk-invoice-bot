@@ -147,6 +147,10 @@ and a single number typed after VE-020 is the T.C., not the margin (R-Q27). The 
 
 ## specs/erp/mvp0 (checked 2026-12-14)
 
+Re-checked 2026-12-15: spec ids found in `src/` and `tests/`, the R-K3 composition list against `.importlinter`, and the
+tables of all migrations against R-K4. No bug. R-K4 lagged the code: capture's own tables have no prefix (29 of them,
+including `whatsapp_user_ids`); now said in the spec.
+
 Covered: all 40 requirements (`R-K1` to `R-K41`, `R-K9` being reserved), the 33 decisions `E-D001` to `E-D014`,
 `E-D214`, `E-D215`, `E-D221` to `E-D225`, `E-D440` to `E-D443` and `E-D680` to `E-D687`, and the 81 texts in the
 tables of the spec, against `src/`, `migrations/` and `tests/`. No code bug found.
