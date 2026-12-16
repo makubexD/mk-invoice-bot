@@ -19,7 +19,7 @@ from invoicebot.modules.expenses.texts_es import PIECES
 #: The modules without which there is nothing to ask.
 _NEEDED = ("results", "sales")
 _OFFERED = 8
-#: How many a press accepts: the eight listed and up to eight accepted since; older ones are the owner's (E-D726).
+#: What a press accepts: the eight listed and eight newer; older ones are the owner's (E-D726).
 _ANSWERED = 2 * _OFFERED
 _NONE = 0
 
@@ -27,7 +27,7 @@ _NONE = 0
 async def _offered(
     ctx: ModuleContext, seams: Seams, category_id: int, *, limit: int | None = _OFFERED
 ) -> list[tuple[int, str]]:
-    """The newest ``limit`` containers (None: all) for a gasto of that category; empty when nothing is asked."""
+    """The newest ``limit`` containers (None: all) for a gasto of that category, or none when not asked."""
     if seams.containers is None or not all(ctx.module_on(name) for name in _NEEDED):
         return []
     picked = seams.settings.container_categories
