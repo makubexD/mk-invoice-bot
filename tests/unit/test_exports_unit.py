@@ -190,3 +190,25 @@ def test_a_seal_needs_a_digit(word: str) -> None:
 def test_two_words_are_no_seals() -> None:
     """R-E13: "not yet" is an answer, not a customs and a line seal."""
     assert unit.read_seals("not yet") == {}
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("driver_dni", "pendiente"),
+        ("driver_dni", "no tengo"),
+        ("driver_dni", "1234"),
+        ("driver_licence", "no tiene"),
+        ("mtc", "pendiente"),
+        ("tuc_tractor", "no tiene"),
+    ],
+)
+def test_a_placeholder_is_not_a_driver_or_permit_number(name: str, value: str) -> None:
+    """Edge review e3-2: "no tiene" was saved as a licence and copied onto another driver's guía."""
+    assert unit.read(name, value) is None
+
+
+def test_driver_and_permit_numbers_are_read() -> None:
+    assert unit.read("driver_dni", "4567 8901") == "45678901"
+    assert unit.read("driver_licence", "q-12345678") == "Q12345678"
+    assert unit.read("mtc", "1500001CNG") == "1500001CNG"

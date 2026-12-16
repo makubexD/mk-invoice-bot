@@ -7,6 +7,7 @@ disagree, is not taken: the person types it.
 from __future__ import annotations
 
 import re
+import unicodedata
 from decimal import Decimal
 
 #: A load read from a ticket is between these; below them it is a tare or a misread.
@@ -42,7 +43,8 @@ def typed_weight(text: str) -> Decimal | None:
     The same floor as a read one: "18.5" is tonnes, not kilos, and is asked again.
     """
     found = re.fullmatch(
-        r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,6})(\.[0-9]{1,2})?(?: ?kg)?", text.strip().lower()
+        r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,6})(\.[0-9]{1,2})?(?: ?kg)?",
+        unicodedata.normalize("NFKC", text).strip().lower(),
     )
     if found is None:
         return None

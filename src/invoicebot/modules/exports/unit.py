@@ -163,12 +163,33 @@ def _plain(text: str) -> str | None:
     return text if len(text) <= _TEXT_MAX and not has_link(text) else None
 
 
+def _driver_id(text: str) -> str | None:
+    """A DNI or foreign-card number: 8 to 12 letters and digits, one a digit ("pendiente" is no number)."""
+    found = code(text)
+    return found if re.fullmatch(r"[A-Z0-9]{8,12}", found) and any(c.isdigit() for c in found) else None
+
+
+def _licence(text: str) -> str | None:
+    """A driver's licence: a letter and its digits ("no tiene" is no licence)."""
+    found = code(text)
+    return found if re.fullmatch(r"[A-Z]-?[0-9]{6,9}", found) else None
+
+
+def _with_digit(text: str) -> str | None:
+    """A permit number: it has a digit ("no tiene", "pendiente" are no number)."""
+    return _plain(text) if any(c.isdigit() for c in text) else None
+
+
 _READERS: Mapping[str, Callable[[str], Value]] = {
     "dam": _dam,
     "container": _container,
     "tare_kg": _kg,
     "carrier_ruc": _ruc,
-    "driver_licence": lambda text: _plain(code(text)),
+    "driver_dni": _driver_id,
+    "driver_licence": _licence,
+    "mtc": _with_digit,
+    "tuc_tractor": _with_digit,
+    "tuc_trailer": _with_digit,
     "seal_customs": _seal,
     "seal_line": _seal,
     "seal_extra": _seal,

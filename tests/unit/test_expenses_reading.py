@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 
+from invoicebot.modules.expenses import reading
 from invoicebot.modules.expenses.reading import (
     ProofReading,
     doc_from_name,
@@ -251,3 +252,9 @@ def test_a_guia_series_is_no_invoice_number() -> None:
     assert doc_from_text("Ref: EV01-5  F001-45") == ("factura", "F001-45")
     assert doc_from_text("Guía EG01-123") is None
     assert doc_from_name("EG01-5.pdf") is None
+
+
+def test_full_width_typed_amount_and_date_are_read_as_plain_ones() -> None:
+    """Edge review e3-2: a full-width amount and date are read as the plain ones."""
+    assert reading.typed_amount("１５０") == reading.typed_amount("150")
+    assert reading.typed_date("１５／１２", date(2026, 12, 20)) == date(2026, 12, 15)

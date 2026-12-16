@@ -312,6 +312,10 @@ async def _folder_of(conn: Conn, env: ExpensesEnv, expense: Expense, *, pending:
     return folder_id
 
 
+class InvoiceAlreadyFiled(ValueError):
+    """The expense has its invoice, or the vendor's number is on another expense, since the caller looked."""
+
+
 async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G24, E-D034)
     conn: Conn,
     areas: Collection[str],
@@ -339,6 +343,11 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     if expense.state == "cancelled":
         raise ValueError(f"expense {expense.number} is cancelled")
     fields = _invoice_fields(invoice) if kind == "invoice" else None
+    if fields is not None and (
+        expense.invoice_state == "filed" or await changes.number_taken(conn, expense.party_id, fields[1])
+    ):
+        # Another path filed one while this file downloaded: nothing is saved over it (R-G40).
+        raise InvoiceAlreadyFiled(expense.number)
     if fields is None:
         name = await _file_name(conn, expense.id, kind, ext, label)
     else:

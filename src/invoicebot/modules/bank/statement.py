@@ -41,7 +41,8 @@ _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}")
 #: ``12 345.00``: three digits after one to three more across a space end one amount, not start one.
 _SPLIT_THOUSANDS = re.compile(r"(?<![\d/.,:-])\d{1,3}[ \u00a0\u2007\u2009\u202f']$")
 _AMOUNT_LIMIT = Decimal(10**12)  # what bank_statements' numeric(14,2) columns hold
-_PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/|\bPEN\b")
+#: "S/N" is an address without number, not soles.
+_PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/(?!\s?N\b)|\bPEN\b")
 _USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
 #: A movement's first column: 05/11, 05-11, 2026-11-05 or 05NOV.
 _MONTH_ABBR = "ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SET|SEP|OCT|NOV|DIC"
@@ -51,6 +52,10 @@ _FULL_MONTHS = {name: number for number, name in enumerate(MONTHS, start=1)} | {
 
 _IN_LABELS = ("total abonos", "total depositos", "abonos", "depositos", "entradas", "creditos")
 _OUT_LABELS = ("total cargos", "total retiros", "cargos", "retiros", "salidas", "debitos")
+#: A bare label also starts a movement line ("Cargos por mantenimiento 15.00"): read above the movements only.
+_GENERIC_LABELS = frozenset(
+    {"abonos", "depositos", "entradas", "creditos", "cargos", "retiros", "salidas", "debitos"}
+)
 _CLOSING_LABELS = ("saldo final", "saldo al cierre")
 _FIRST_FIGURE = re.compile(r"[0-9][0-9.,]*")
 #: Another label with a figure of its own: the line holds two totals side by side.
@@ -170,7 +175,18 @@ def _range_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
     return None
 
 
+_PERIOD_WORD = re.compile(r"\bmes\b|periodo")
+#: ``01 al 15 de noviembre``: a span of days inside the month named.
+_DAY_SPAN = re.compile(r"\b(\d{1,2})\s*(?:al|a|-)\s*(\d{1,2})\s+de\s+([a-z]+)")
 _ISSUE_WORD = re.compile(r"fecha de (?:emisi|corte|impresi)|emisi|emitid")
+
+
+def _is_cut(period: str, month: int, year: int) -> bool:
+    """True when the period names a span of days that is not the whole of ``month``."""
+    span = _DAY_SPAN.search(period)
+    if span is None or _FULL_MONTHS.get(span[3]) != month:
+        return False
+    return not (int(span[1]) == 1 and int(span[2]) == calendar.monthrange(year, month)[1])
 
 
 def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, None, str] | None:
@@ -183,6 +199,19 @@ def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
         ]
         if not named:
             continue
+        # An issue date written before the period ("Fecha de emision: 02 de diciembre de 2026 Periodo: ...")
+        # is not part of it: only what follows the period word counts.
+        early = _ISSUE_WORD.search(folded)
+        lead = (
+            _PERIOD_WORD.search(folded, early.end())
+            if early is not None and early.start() < named[0][0]
+            else None
+        )
+        if lead is not None:
+            folded = folded[lead.start() :]
+            named = [(end - lead.start(), number) for end, number in named if end > lead.start()]
+            if not named:
+                continue
         # An issue date in words after the period ("Fecha de emision: 02 de diciembre") is not part of it.
         issued = _ISSUE_WORD.search(folded, named[0][0])
         if issued is not None:
@@ -198,7 +227,10 @@ def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
         words = f"{' y '.join(month_name(number) for number in sorted(months))} {year.group(1)}"
         if len(months) != 1:
             return None, None, words
-        return int(year.group(1)), months.pop(), words
+        month, year_number = months.pop(), int(year.group(1))
+        if _is_cut(period, month, year_number):
+            return None, None, words  # a cut inside the month is not the month
+        return year_number, month, words
     return None
 
 
@@ -230,10 +262,11 @@ def _read_amount(line: str, *, signed: bool) -> Decimal | None:
 def _read_total(lines: Sequence[str], labels: tuple[str, ...], *, signed: bool = False) -> Decimal | None:
     """The amount on the first line of the first label that has one: "total cargos" before "cargos por"."""
     folded = [fold(line) for line in lines]
+    summary = next((i for i, line in enumerate(lines) if _MOVEMENT.match(line)), len(lines))
     for label in labels:
-        for line, text in zip(lines, folded, strict=True):
+        for at, (line, text) in enumerate(zip(lines, folded, strict=True)):
             squeezed = " ".join(text.split())
-            if squeezed.startswith(label):
+            if squeezed.startswith(label) and (label not in _GENERIC_LABELS or at < summary):
                 first = _FIRST_FIGURE.search(squeezed, len(label))
                 if first is not None and _other_label_with_figure(squeezed, first.end()):
                     return None  # two labelled figures on one line: the last would belong to the other label

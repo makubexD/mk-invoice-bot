@@ -287,7 +287,11 @@ async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
         return
     currency = state.get("currency") or await typed_currency(ctx, expense.id)
     invoice = (state["doc_kind"], state["doc"], Decimal(state["total"]), currency)
-    await _save(ctx, seams, state, file, invoice=invoice)
+    try:
+        await _save(ctx, seams, state, file, invoice=invoice)
+    except api.InvoiceAlreadyFiled:
+        await _file_invoice(ctx, seams, state)  # looked at again: the card, or the number asked again
+        return
     await _rewrite_after(ctx, seams, expense)
     concept = names.concept(expense.folder_name, "filed", state["doc"])
     await _confirm(ctx, expense, "GA-014", doc=state["doc"], concept=concept)

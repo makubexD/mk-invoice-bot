@@ -5,6 +5,7 @@ The guide lists no products. Its line labels are copied into SOL, so they are no
 
 from __future__ import annotations
 
+import unicodedata
 from decimal import Decimal
 
 from invoicebot.channels.base import Button, InboundMessage
@@ -184,6 +185,7 @@ async def _focused(ctx: ModuleContext) -> records.Operation | None:
 
 
 def _count(text: str, largest: int) -> int | None:
+    text = unicodedata.normalize("NFKC", text)
     number = int(text) if text.isascii() and text.isdigit() and len(text) <= 6 else 0
     return number if 0 < number <= largest else None
 
