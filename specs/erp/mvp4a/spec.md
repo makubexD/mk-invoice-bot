@@ -224,7 +224,7 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-539 | Carpeta Facturas                                                                                                                                                                   |
 | GA-540 | La copia de los contadores no puede estar en el mismo archivo que el libro.                                                                                                        |
 | GA-541 | La primera fila es un número desde 7.                                                                                                                                              |
-| GA-542 | La pestaña «{tab}» ya tiene datos y la copia los borraría. Crea una pestaña vacía y pega el enlace otra vez.                                                                       |
+| K-524  | La pestaña «{tab}» ya tiene datos y la copia los borraría. Crea una pestaña vacía y pega el enlace otra vez.                                                                       |
 | GA-543 | Nombre del efectivo                                                                                                                                                                |
 | GA-544 | Ese nombre ya es de un banco. Escribe otro.                                                                                                                                        |
 | GA-545 | Hora revisión gastos                                                                                                                                                               |
@@ -295,7 +295,8 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-512 | Ya estaba en Drive como                                                                                                                                                            |
 
 GA-536 to GA-541: admin A3. The names of the expenses settings and what their checks expect (admin spec R-A16, R-A17).
-GA-542 refuses an accountants' copy tab that is in use (admin spec R-A20, E-D211).
+K-524 refuses an accountants' copy tab that is in use (admin spec R-A20, E-D211). It was GA-542 until Datos was
+found to refuse it with Gastos off, when the Gastos texts are not loaded.
 
 BA-010 and BA-011: E4b, decided while planning. BA-010 answers "Ver carpeta"; `{link}` is
 `https://drive.google.com/drive/folders/<statements_folder_id>`. BA-011 replaces BA-002 when the statement just filed

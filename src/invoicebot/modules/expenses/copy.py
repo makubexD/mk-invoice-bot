@@ -14,6 +14,7 @@ from datetime import datetime
 
 from invoicebot.kernel import store
 from invoicebot.kernel.storage import Cell, SheetValues
+from invoicebot.kernel.texts_es import COPY_TAB_HELD
 from invoicebot.modules.expenses.book import BOOK_LOCK
 from invoicebot.modules.expenses.records import Tx
 from invoicebot.modules.expenses.settings import BookSettings, CopySettings
@@ -47,7 +48,7 @@ def _subject(spreadsheet_id: str, tab: str) -> str:
 
 
 async def tab_refusal(sheets: SheetValues, tx: Tx, spreadsheet_id: str, tab: str) -> str | None:
-    """Return GA-542 when the tab holds data and is not the one written last (R-A20, E-D211).
+    """Return K-524 when the tab holds data and is not the one written last (R-A20, E-D211).
 
     An older target does not count: people may have reused it since.
 
@@ -59,7 +60,7 @@ async def tab_refusal(sheets: SheetValues, tx: Tx, spreadsheet_id: str, tab: str
     async with tx() as conn:
         subject = _subject(spreadsheet_id, tab)
         last = await (await conn.execute(_LAST_TARGET_SQL, (subject, _ACTION))).fetchone()
-    return None if last is not None and last[0] else "GA-542"
+    return None if last is not None and last[0] else COPY_TAB_HELD
 
 
 async def refresh(
