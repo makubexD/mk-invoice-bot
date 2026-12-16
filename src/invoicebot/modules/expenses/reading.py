@@ -193,7 +193,7 @@ def read_proof(text: str, today: date) -> ProofReading:
 
 def typed_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"] | None] | None:
     """Return a typed amount and its currency (None when no symbol), or None when it is not an amount."""
-    found = _TYPED_AMOUNT.fullmatch(text.strip())
+    found = _TYPED_AMOUNT.fullmatch(unicodedata.normalize("NFKC", text).strip())
     if found is None:
         return None
     amount = Decimal(found[2].replace(",", "") + (found[3] or ""))
@@ -209,7 +209,7 @@ def typed_date(text: str, today: date) -> date | None:
 
     A ``dd/mm`` looks back up to ``_DAY_MONTH_YEARS_BACK`` years, so ``29/02`` finds the last leap year.
     """
-    bare = text.strip()
+    bare = unicodedata.normalize("NFKC", text).strip()
     if not _DAY_MONTH.fullmatch(bare):
         day = parse_date_text(bare)
         return day if day is not None and day.year >= _FIRST_YEAR and day <= today else None

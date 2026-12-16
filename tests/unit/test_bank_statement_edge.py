@@ -215,3 +215,62 @@ def test_match_a_period_with_dates_in_words_over_two_months_is_refused() -> None
     found = match(f"{HEAD}Periodo: Fecha inicio 01 noviembre 2026 Fecha fin 31 diciembre 2026\n", [MONTH])
 
     assert isinstance(found, NotOneMonth)
+
+
+USD_MONTH = MONTH.model_copy(update={"code": "BA-USD", "currency": "USD", "last4": "5678"})
+
+
+def test_match_an_address_without_number_is_not_soles() -> None:
+    """Edge review e3-2: "S/N" in the header did not name soles, so a dollar statement was refused."""
+    text = "Av. Javier Prado S/N\nCuenta 5678\nDOLARES\nPeriodo del 01/11/2026 al 30/11/2026"
+    assert isinstance(match(text, [USD_MONTH.model_copy(update={"format": "range"})]), Matched)
+
+
+def test_match_a_cut_inside_the_month_is_not_the_month() -> None:
+    """Edge review e3-2: "01 al 15 de noviembre" is half a month, not November."""
+    text = f"{HEAD}Periodo: 01 al 15 de noviembre de 2026"
+    assert isinstance(match(text, [MONTH]), NotOneMonth)
+    whole = f"{HEAD}Periodo: 01 al 30 de noviembre de 2026"
+    assert isinstance(match(whole, [MONTH]), Matched)
+
+
+def test_match_an_issue_date_before_the_period_is_not_a_second_month() -> None:
+    """Edge review e3-2: "Fecha de emision: 02 de diciembre de 2026 Periodo: Noviembre 2026" is November."""
+    text = f"{HEAD}Fecha de emision: 02 de diciembre de 2026 Periodo: Noviembre 2026"
+    result = match(text, [MONTH])
+    assert isinstance(result, Matched)
+    assert (result.year, result.month) == (2026, 11)
+
+
+def test_match_a_movement_line_is_not_a_total() -> None:
+    """Edge review e3-2: "Cargos por mantenimiento 15.00" below the first movement is no summary line."""
+    text = f"{HEAD}{NOVEMBER}05/11 Compra 20.00\nCargos por mantenimiento 15.00\n"
+    result = match(text, [PEN])
+    assert isinstance(result, Matched)
+    assert result.total_out is None
+
+
+def test_match_a_printed_date_or_a_late_summary_still_gives_the_bare_totals() -> None:
+    """Review of #563: a bare "Abonos 1,000.00" line counts wherever it stands; a movement's words do not."""
+    top = "15/12/2026 10:31 Pagina 1 de 2\n" + HEAD + NOVEMBER + "Abonos 1,000.00\nCargos 500.00\n"
+    late = HEAD + NOVEMBER + "05/11 Compra 20.00\nResumen\nAbonos 1,000.00\nCargos 500.00\n"
+    for text in (top, late):
+        result = match(text, [PEN])
+        assert isinstance(result, Matched)
+        assert (result.total_in, result.total_out) == (Decimal("1000.00"), Decimal("500.00"))
+
+
+def test_match_a_period_with_no_year_after_an_issue_date_is_asked() -> None:
+    result = match(f"{HEAD}Fecha de emision: 02/12/2026 Periodo: Noviembre", [MONTH])
+    assert isinstance(result, NotOneMonth)
+
+
+@pytest.mark.parametrize("line", ["Abonos PEN 1,000.00", "Abonos 1,000.00 (15 operaciones)"])
+def test_match_a_plain_label_with_a_word_still_reads_above_or_below_the_movements(line: str) -> None:
+    for text in (
+        f"{HEAD}{NOVEMBER}{line}\n05/11 Compra 20.00\n",
+        f"{HEAD}{NOVEMBER}05/11 Compra 20.00\n{line}\n",
+    ):
+        result = match(text, [PEN])
+        assert isinstance(result, Matched)
+        assert result.total_in == Decimal("1000.00")

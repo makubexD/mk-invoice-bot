@@ -6,6 +6,7 @@ The proof's fields and account are ``screens_proof``'s.
 from __future__ import annotations
 
 import re
+import unicodedata
 from decimal import Decimal
 from typing import Final
 
@@ -150,6 +151,7 @@ _WRITTEN_RUC: Final = re.compile(r"(?:ruc\s*[:.]?\s*)?(\d[\d .\-]*)", re.IGNOREC
 
 def _ruc_in(text: str) -> str | None:
     """The digits of a RUC written with spaces, dashes or a "RUC" prefix, or None when the text is a name."""
+    text = unicodedata.normalize("NFKC", text)  # full-width digits are digits
     if text.isdecimal():
         return text
     found = _WRITTEN_RUC.fullmatch(text.strip())

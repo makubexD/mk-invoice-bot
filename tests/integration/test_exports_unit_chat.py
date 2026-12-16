@@ -118,12 +118,12 @@ async def test_what_was_typed_once_fills_itself(db_pool: Pool, tmp_path: Path) -
     await _paste(
         chat,
         operation_id,
-        "RUC: 20000000001\nMTC: MTC-1\nPlaca: AAA-111\nTUC: TUC-1\nLicencia: Q1\nDNI: 00000001",
+        "RUC: 20000000001\nMTC: MTC-1\nPlaca: AAA-111\nTUC: TUC-1\nLicencia: Q00000001\nDNI: 00000001",
     )
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM exports_units")
 
-    shown = await _paste(chat, operation_id, "RUC: 20000000001\nPlaca: aaa111\nLicencia: q-1")
+    shown = await _paste(chat, operation_id, "RUC: 20000000001\nPlaca: aaa111\nLicencia: q-00000001")
 
     assert "MTC: MTC-1" in shown.text
     assert "TUC: TUC-1" in shown.text
@@ -135,11 +135,11 @@ async def test_another_driver_does_not_keep_the_noted_dni(db_pool: Pool, tmp_pat
     """R-E14: a new licence with no known DNI leaves it missing; the same licence keeps it."""
     chat = exports_chat(db_pool, tmp_path, "telegram")
     operation_id = await _operation(db_pool, chat)
-    await _paste(chat, operation_id, "Licencia: Q1\nDNI: 00000001")
-    await _paste(chat, operation_id, "Licencia: Q1")
+    await _paste(chat, operation_id, "Licencia: Q00000001\nDNI: 00000001")
+    await _paste(chat, operation_id, "Licencia: Q00000001")
     assert (await _unit(db_pool, operation_id)).driver_dni == "00000001"
 
-    await _paste(chat, operation_id, "Licencia: Q2")
+    await _paste(chat, operation_id, "Licencia: Q00000002")
 
     assert (await _unit(db_pool, operation_id)).driver_dni is None
 

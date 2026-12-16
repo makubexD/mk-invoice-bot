@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -15,7 +16,7 @@ _TYPED = re.compile(r"([0-9]{1,4}(?:\.[0-9]{1,3})?)(?: ?kg)?")
 
 def typed_net_weight(text: str) -> Decimal | None:
     """The kilograms of one unit a person typed, with a decimal point and with or without "kg", or None."""
-    if (found := _TYPED.fullmatch(text.strip().lower())) is None:
+    if (found := _TYPED.fullmatch(unicodedata.normalize("NFKC", text).strip().lower())) is None:
         return None
     kg = Decimal(found[1])
     return kg if 0 < kg < NET_WEIGHT_LIMIT_KG else None

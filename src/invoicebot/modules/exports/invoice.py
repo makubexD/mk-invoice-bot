@@ -6,6 +6,7 @@ An XML states each fact; a PDF or a photo only gives text, searched row by row.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
@@ -177,6 +178,7 @@ def total_read(read: FileText) -> Decimal | None:
 
 def typed_total(text: str) -> Decimal | None:
     """A total a person typed, as ``3,000.00``; None when it is not one."""
+    text = unicodedata.normalize("NFKC", text)  # full-width digits are digits
     if re.fullmatch(_TOTAL_NUMBER, text.strip()) is None:
         return None
     cents = _in_cents(_number(text.strip()))

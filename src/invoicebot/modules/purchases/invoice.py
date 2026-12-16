@@ -54,20 +54,23 @@ async def file(
             standing = (await expenses_api.standings(ctx.conn, [expense_id]))[expense_id]
             if not standing.invoice_missing:
                 raise AlreadyFiled(request.number)
-        await expenses_api.file_document(
-            ctx.conn,
-            ctx.areas,
-            env,
-            person=ctx.person,
-            expense_id=expense_id,
-            kind="invoice",
-            label=None,
-            data=found.data,
-            ext=found.ext,
-            mime=found.mime,
-            invoice=("factura", found.doc, found.total, found.currency),
-            now=ctx.now,
-        )
+        try:
+            await expenses_api.file_document(
+                ctx.conn,
+                ctx.areas,
+                env,
+                person=ctx.person,
+                expense_id=expense_id,
+                kind="invoice",
+                label=None,
+                data=found.data,
+                ext=found.ext,
+                mime=found.mime,
+                invoice=("factura", found.doc, found.total, found.currency),
+                now=ctx.now,
+            )
+        except expenses_api.InvoiceAlreadyFiled as error:
+            raise AlreadyFiled(request.number) from error
         stored = records.Invoice(found.doc, found.total, found.currency, found.lines)
         await records.set_invoice(ctx.conn, By(ctx.person, ctx.now), request, stored)
         return await expenses_api.shown(ctx.conn, expense_id)
