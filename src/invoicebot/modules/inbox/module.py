@@ -29,7 +29,10 @@ logger = logging.getLogger(__name__)
 
 
 async def _release_stale(task: TaskContext) -> None:
-    """Clear the ``linking`` state of a filing a restart cut off, and log it (the list shows the mail after 10 minutes)."""
+    """Clear the ``linking`` state of a filing a restart cut off, and log it.
+
+    The list shows the mail again after 10 minutes.
+    """
     async with task.transaction() as conn:
         freed = await records.release_stale(conn)
     if freed:
