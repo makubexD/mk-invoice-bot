@@ -15,7 +15,7 @@ import socket
 from collections.abc import Callable, Iterable
 from enum import StrEnum
 from typing import Protocol
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 #: Carrier-grade NAT; not ``is_private`` but unreachable from the public internet.
 CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
@@ -42,6 +42,9 @@ type AddressInfo = tuple[
 #: The lookup a resolver runs off the event loop; injectable so tests can script or hang it.
 #: ``Iterable`` rather than ``list`` so ``socket.getaddrinfo``'s result type is accepted as is.
 type GetAddrInfo = Callable[..., Iterable[AddressInfo]]
+
+
+HTTPS_PORT = 443
 
 
 class GuardReason(StrEnum):
@@ -102,6 +105,18 @@ class SystemResolver:
         return addresses
 
 
+def _own_port(parts: SplitResult, scheme: str) -> bool:
+    """Whether an https URL names no port or 443: an invoice's URL must not probe other ports.
+
+    An http URL is only allowed for a host the owner listed, so its port is the owner's choice.
+    """
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    return scheme != "https" or port in (None, HTTPS_PORT)
+
+
 def check_url(url: str, http_hosts: frozenset[str]) -> GuardReason | None:
     """Return why ``url`` may not be requested, or ``None`` when it may."""
     try:
@@ -112,6 +127,8 @@ def check_url(url: str, http_hosts: frozenset[str]) -> GuardReason | None:
     if scheme not in NETWORK_SCHEMES:
         return GuardReason.SCHEME_BLOCKED
     if parts.username is not None or parts.password is not None or not parts.hostname:
+        return GuardReason.BAD_URL
+    if not _own_port(parts, scheme):
         return GuardReason.BAD_URL
     if scheme == "http" and parts.hostname.lower() not in http_hosts:
         return GuardReason.HTTP_NOT_ALLOWED

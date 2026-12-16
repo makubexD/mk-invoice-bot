@@ -63,10 +63,10 @@ def is_allowed(url: str, hosts: frozenset[str]) -> bool:
     """Return whether ``url`` is an https URL on SUNAT or an allowed host (R-5.2, R-5.10)."""
     try:
         parts = urlsplit(url)
-        _ = parts.port
+        port = parts.port
     except ValueError:
         return False
-    if parts.scheme != "https":
+    if parts.scheme != "https" or port not in (None, 443):
         return False
     if parts.username is not None or parts.password is not None:
         return False

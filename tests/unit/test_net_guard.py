@@ -49,10 +49,15 @@ class FakeResolver(Resolver):
         ("/relative/path", GuardReason.SCHEME_BLOCKED),
         ("https://user:pw@portal.example/", GuardReason.BAD_URL),
         ("https:///path", GuardReason.BAD_URL),
+        ("https://portal.example:443/invoice", None),
+        ("https://portal.example:8443/invoice", GuardReason.BAD_URL),
+        ("https://portal.example:22/", GuardReason.BAD_URL),
+        ("http://portal.example:8080/invoice", None),
+        ("https://portal.example:99999/", GuardReason.BAD_URL),
     ],
 )
 def test_check_url(url: str, expected: GuardReason | None) -> None:
-    """R-5.10: only https, and http for a listed host, pass the URL guard."""
+    """R-5.10: only https, and http for a listed host, (https only on port 443), pass the URL guard."""
     assert check_url(url, HTTP_HOSTS) == expected
 
 
