@@ -17,7 +17,7 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
 from invoicebot.extract.fields import Field, Reading, Source
 from invoicebot.pipeline.field_ask import ASK_ACTION, ASK_MENU, ASKABLE_FIELDS
-from invoicebot.pipeline.summary_post import post_summary, save_summary_inputs
+from invoicebot.pipeline.summary_post import post_summary, repost_summary, save_summary_inputs
 from invoicebot.rules.messages_es import SUMMARY_MOVING_QUIET, SUMMARY_TAP_HINT
 from invoicebot.store.invoices import create_invoice, save_reading, set_flow, set_state
 
@@ -83,6 +83,18 @@ async def _post(
     """Run :func:`post_summary` in its own transaction."""
     async with pool.connection() as conn, conn.transaction():
         return await post_summary(conn, cfg, invoice_id, **kwargs)
+
+
+async def _repost(pool: AsyncConnectionPool[AsyncConnection[Any]], cfg: Config, invoice_id: int) -> bool:
+    """Run :func:`repost_summary` in its own transaction."""
+    async with pool.connection() as conn, conn.transaction():
+        return await repost_summary(
+            conn,
+            invoice_id,
+            flows=cfg.flows,
+            extraction=cfg.extraction,
+            timezone=cfg.owner.timezone,
+        )
 
 
 async def _outbox(pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str) -> list[tuple[str, Any]]:
@@ -206,3 +218,48 @@ async def test_a_summary_posted_as_delivery_starts_has_no_buttons_or_tap_hint(
     assert text.endswith(FOUND)
     assert SUMMARY_TAP_HINT not in text
     assert buttons == []
+
+
+async def test_repost_queues_the_same_summary_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K46: after post_summary, repost_summary queues a second message with the same text and buttons."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id)
+    reading = _reading(await _today(db_pool), total_source="ocr")
+    invoice_id = await _invoice(db_pool, profile_id, reading, saved=True)
+    assert await _post(db_pool, cfg, invoice_id) is True
+
+    assert await _repost(db_pool, cfg, invoice_id) is True
+
+    outbox = await _outbox(db_pool, profile_id)
+    assert len(outbox) == 2
+    assert outbox[1] == outbox[0]
+    assert outbox[0][1] != []
+
+
+async def test_repost_without_saved_inputs_queues_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K46: repost_summary before save_summary_inputs returns False and queues nothing."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id)
+    invoice_id = await _invoice(db_pool, profile_id, _reading(await _today(db_pool)), saved=False)
+
+    assert await _repost(db_pool, cfg, invoice_id) is False
+
+    assert await _outbox(db_pool, profile_id) == []
+
+
+async def test_repost_never_changes_the_posted_mark(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K46: repost_summary leaves the posted mark untouched, so an unposted invoice still posts."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id)
+    invoice_id = await _invoice(db_pool, profile_id, _reading(await _today(db_pool)), saved=True)
+
+    assert await _repost(db_pool, cfg, invoice_id) is True
+    assert await _post(db_pool, cfg, invoice_id) is True
+
+    assert len(await _outbox(db_pool, profile_id)) == 2
