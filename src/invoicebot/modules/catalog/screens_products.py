@@ -16,7 +16,7 @@ from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import money, month, numbered
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.normalize import normalize
-from invoicebot.modules.catalog.rights import allowed, require
+from invoicebot.modules.catalog.rights import require
 from invoicebot.modules.catalog.screens_history import history_row
 from invoicebot.modules.catalog.view import back, button, card_rows, clip, hide_row, page_number, show
 
@@ -402,22 +402,22 @@ async def _typed_new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -
     if not adding.NAME_MIN <= len(name) <= adding.NAME_MAX:
         await _ask_new_name(ctx, product)
         return
-    key = normalize(name, ctx.catalog.dictionary).key
+    key = normalize(name, ctx.catalog.dictionary)
     holder = await products.name_holder(ctx.conn, ctx.catalog.dictionary, key, besides=product.id)
     if holder is not None:
         await _refuse_clash(ctx, product, holder)
         return
-    await products.rename_product(ctx.conn, product.id, name, key, actor=ctx.person, now=ctx.now)
+    await products.rename_product(ctx.conn, product.id, name, key.key, actor=ctx.person, now=ctx.now)
     await show(ctx, "CA-172", record=name, name=name)
     await ctx.open("product", msg, str(product.id))
 
 
 async def _refuse_clash(ctx: CatalogContext, product: products.Product, holder: products.Product) -> None:
     """Say another product already has that name and offer to merge into it (R-C16)."""
-    rows = []
-    if allowed(ctx.areas, "merge"):
-        rows.append(button(ids.button_id("prodclash", record=holder.id), ctx.texts[texts_es.MERGE]))
-    rows.append(button(ids.button_id("product", record=product.id), ctx.texts[texts_es.CANCEL]))
+    rows = [
+        button(ids.button_id("prodclash", record=holder.id), ctx.texts[texts_es.MERGE]),
+        button(ids.button_id("product", record=product.id), ctx.texts[texts_es.CANCEL]),
+    ]
     await show(ctx, "CA-175", rows, record=product.name, other=holder.name)
 
 

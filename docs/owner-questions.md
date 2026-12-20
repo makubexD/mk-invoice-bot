@@ -1008,8 +1008,7 @@ signature and its caller, for a log line. Nothing is changed.
 ### 65. Catálogo: renaming a product to another product's name
 
 **Decided 2026-12-20 (owner, question 65): A, built.** "Cambiar nombre" refuses a name whose merge key another
-unmerged product (hidden ones too) already answers to, naming it with CA-175 and offering "Unir" to people who may
-merge (R-C16).
+unmerged product (hidden ones too) already answers to, naming it with CA-175 and offering "Unir" (R-C16).
 
 On a product card, "Cambiar nombre" accepts any name of 2 to 80 characters. If another product already has that name
 (same merge key), both products then hold an alias with one key, so two products answer to the same text; the matcher

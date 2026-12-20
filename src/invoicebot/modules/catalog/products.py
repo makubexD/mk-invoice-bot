@@ -17,7 +17,7 @@ from psycopg.rows import class_row
 
 from invoicebot.modules.catalog.audit import audit_change, subject_of
 from invoicebot.modules.catalog.match import Candidate
-from invoicebot.modules.catalog.normalize import Dictionary, normalize
+from invoicebot.modules.catalog.normalize import Dictionary, MergeKey, normalize
 from invoicebot.modules.catalog.pairs import record_distinct
 
 # The only columns ``update_product`` may write (R-C12); the name goes through ``rename_product``.
@@ -192,21 +192,22 @@ async def candidates(conn: AsyncConnection[Any], dictionary: Dictionary) -> list
 
 
 async def name_holder(
-    conn: AsyncConnection[Any], dictionary: Dictionary, key: str, *, besides: int
+    conn: AsyncConnection[Any], dictionary: Dictionary, key: MergeKey, *, besides: int
 ) -> Product | None:
     """Return the lowest-id unmerged product that answers to ``key``, hidden ones too (R-C16).
 
-    Each key is rebuilt from the alias text, as ``candidates`` does. None when ``key`` is
-    empty, when no product answers to it, or when ``besides`` is one of the holders.
+    Each key is rebuilt from the alias text, as ``candidates`` does. None when ``key`` has no
+    brand or item word (``match`` never joins those), when no product answers to it, or when
+    ``besides`` is one of the holders.
     """
-    if not key:
+    if not key.tokens:
         return None
     cur = await conn.execute(
         "SELECT p.id, a.raw FROM catalog_aliases a "
         "JOIN catalog_products p ON p.id = a.product_id "
         "WHERE p.merged_into IS NULL ORDER BY p.id, a.id"
     )
-    holders = {row[0] for row in await cur.fetchall() if normalize(row[1], dictionary).key == key}
+    holders = {row[0] for row in await cur.fetchall() if normalize(row[1], dictionary).key == key.key}
     if not holders or besides in holders:
         return None
     return await get_product(conn, min(holders))

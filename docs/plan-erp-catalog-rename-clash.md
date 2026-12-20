@@ -1,9 +1,9 @@
 # Plan: a rename cannot take another product's name (owner question 65, option A)
 
 "Cambiar nombre" refuses a name whose merge key another unmerged product (hidden ones too) already answers to. The
-refusal names that product and offers "Unir" to people who may merge (`compras` may rename but not merge). The
-question stays open, so another name can be typed. A name whose key the product itself already has is allowed. An
-empty key is never a clash.
+refusal names that product and offers "Unir". The question stays open, so another name can be typed. A name whose
+key the product itself already has is allowed. A name with no brand or item word is never a clash. As built: no
+"may merge" check on the button and no `compras` case, since only the Catálogo area opens these screens (R-C3).
 
 ## Step 1: the text and the spec `[worker]`
 
