@@ -253,6 +253,28 @@ async def test_sync_records_a_hand_typed_equal_row_after_a_shift(db_pool: Pool) 
     assert (result.added, result.gone) == (1, [])
 
 
+async def test_sync_keeps_a_noted_owner_row_equal_to_the_shifted_bot_row(db_pool: Pool) -> None:
+    """R-G17: an equal owner row noted in K below a shifted bot row is not taken for the bot row."""
+    sheet = FakeSheet()
+    await _open_expense(db_pool, sheet)
+    bot = (await _rows(db_pool))[0]
+    sheet.seed("book-sheet-id", "2026", 7, book.row_values(replace(bot, sheet_row=7)))
+    _owner(sheet, 8, "ITF")
+    await _sync(db_pool, sheet)
+    await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
+    _insert(sheet, 3, "COMISION")
+    await _sync(db_pool, sheet)
+    values = book.row_values(replace(bot, sheet_row=11))
+    values.extend([None] * (10 - len(values)))
+    values.append("nota")
+    sheet.seed("book-sheet-id", "2026", 11, values)
+    await _sync(db_pool, sheet)
+    noted = next(r for r in await _rows(db_pool) if r.origin == "owner" and r.tag == "nota")
+    result = await _sync(db_pool, sheet)
+    assert (result.added, result.gone) == (0, [])
+    assert next(r for r in await _rows(db_pool) if r.id == noted.id).state == "present"
+
+
 async def test_sync_keeps_two_identical_bot_rows_when_the_owner_inserts_above(db_pool: Pool) -> None:
     """R-G17: two equal bot rows shifted down are both kept, with no owner row or gone row for them."""
     sheet = FakeSheet()
