@@ -15,11 +15,14 @@ from invoicebot.kernel import numbers
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import drive, records, send, suggest
+from invoicebot.modules.purchases import drive, ids, records, send, suggest
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
+    REASK,
     SCREENS,
     Seams,
+    ask_at,
+    back_row,
     button,
     next_day,
     number_in,
@@ -40,6 +43,14 @@ SAVING = "saving"
 _SUGGESTED = 2
 
 
+def _kept(ctx: ModuleContext) -> dict[str, Any]:
+    """The open question's ``ask`` and ``trail`` when it is this module's (R-K46)."""
+    focus = ctx.focus
+    if focus is None or focus.module != ids.NAME:
+        return {}
+    return {key: focus.state[key] for key in ("ask", "trail") if key in focus.state}
+
+
 async def ask_place(
     ctx: ModuleContext,
     number: str,
@@ -48,16 +59,23 @@ async def ask_place(
     suppliers: list[int],
 ) -> None:
     """CP-006 for these lines and suppliers; ``number`` is empty with no sale."""
-    state = {"number": number, "folder_id": folder_id, "lines": stored(lines), "suppliers": suppliers}
+    state = {
+        **_kept(ctx),
+        "number": number,
+        "folder_id": folder_id,
+        "lines": stored(lines),
+        "suppliers": suppliers,
+    }
     places = await _places(ctx, suppliers[0])
     if not places:
-        await ctx.set_focus(DATE, {**state, "place": None})
-        await ctx.reply("CP-166", record=await _record(ctx, state))
+        await ask_at(ctx, DATE, {**state, "place": None})
+        await ctx.reply("CP-166", buttons=(back_row(ctx),), record=await _record(ctx, state))
         return
-    await ctx.set_focus(PLACE, state)
+    await ask_at(ctx, PLACE, state)
     buttons = [_place_button(place) for place in places[:_SUGGESTED]]
     if len(places) > _SUGGESTED:
         buttons.append(button("plcall", ctx.texts["CP-113"]))
+    buttons.append(back_row(ctx))
     name = await supplier_name(ctx, suppliers[0])
     await ctx.reply("CP-006", buttons=tuple(buttons), record=await _record(ctx, state), supplier=name)
 
@@ -80,10 +98,11 @@ async def _all_places(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg
         return
     rows = [_place_button(place) for place in await _places(ctx, state["suppliers"][0])]
     offset = number_in(arg)
+    fixed = [] if offset else [back_row(ctx)]
     name = await supplier_name(ctx, state["suppliers"][0])
     await ctx.reply(
         "CP-006",
-        buttons=paged(ctx, rows, offset, [], "plcall"),
+        buttons=paged(ctx, rows, offset, fixed, "plcall"),
         record=await _record(ctx, state),
         supplier=name,
     )
@@ -98,9 +117,11 @@ async def _placed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     if (place := offered.get(arg)) is None:
         await ask_place(ctx, *_asked(state))
         return
-    await ctx.set_focus(DATE, {**state, "place": place.id})
+    await ask_at(ctx, DATE, {**state, "place": place.id})
     anexo = f" (anexo {place.anexo_code})" if place.anexo_code else ""
-    await ctx.reply("CP-007", record=await _record(ctx, state), place=place.name, anexo=anexo)
+    await ctx.reply(
+        "CP-007", buttons=(back_row(ctx),), record=await _record(ctx, state), place=place.name, anexo=anexo
+    )
 
 
 @step(PLACE)
@@ -118,7 +139,12 @@ async def _dated(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
         await _home(ctx, seams, msg)
         return
     if (day := next_day(text, today(ctx))) is None:
-        await ctx.reply("CP-008", record=await _record(ctx, state), text=text[:BUTTONS_LABEL_MAX_CHARS])
+        await ctx.reply(
+            "CP-008",
+            buttons=(back_row(ctx),),
+            record=await _record(ctx, state),
+            text=text[:BUTTONS_LABEL_MAX_CHARS],
+        )
         return
     await ctx.set_focus(SAVING, {})
 
@@ -142,9 +168,11 @@ async def _save(
         except StorageUnavailable:
             async with task.transaction() as conn:
                 ctx = await task.message_context(conn, msg)
-                if state_at(ctx, SAVING) is not None:
+                if state_at(ctx, SAVING) is None:
+                    await ctx.reply("CP-167")
+                else:
                     await ctx.set_focus(DATE, state)
-                await ctx.reply("CP-167")
+                    await ctx.reply("CP-167", buttons=(back_row(ctx),))
             return
     series = numbers.Series(seams.settings.current.number_prefix, task.timezone, names)
     async with task.transaction() as conn:
@@ -208,3 +236,40 @@ async def _record(ctx: ModuleContext, state: dict[str, Any]) -> str:
     """The heading: the sale's number, if any, and the first supplier."""
     name = await supplier_name(ctx, state["suppliers"][0])
     return f"{state['number']} · {name}" if state["number"] else name
+
+
+async def _reask_place(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask where to deliver again for "Volver" (R-K46)."""
+    if state_at(ctx, PLACE) is None:
+        await _home(ctx, seams, msg)
+        return
+    await ask_place(ctx, *_asked(state))
+
+
+async def _reask_date(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the delivery date again for "Volver" (R-K46)."""
+    if state_at(ctx, DATE) is None:
+        await _home(ctx, seams, msg)
+        return
+    place_id = state.get("place")
+    if place_id is None:
+        await ask_at(ctx, DATE, state)
+        await ctx.reply("CP-166", buttons=(back_row(ctx),), record=await _record(ctx, state))
+        return
+    branch = await catalog_api.get_branch(ctx.conn, ctx.areas, place_id)
+    if branch is None:
+        await ask_place(ctx, *_asked(state))
+        return
+    await ask_at(ctx, DATE, state)
+    anexo = f" (anexo {branch.anexo_code})" if branch.anexo_code else ""
+    await ctx.reply(
+        "CP-007",
+        buttons=(back_row(ctx),),
+        record=await _record(ctx, state),
+        place=branch.name,
+        anexo=anexo,
+    )
+
+
+REASK[PLACE] = _reask_place
+REASK[DATE] = _reask_date

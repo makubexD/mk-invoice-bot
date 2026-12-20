@@ -27,6 +27,7 @@ from integration.test_catalog_api import NOW
 from integration.test_purchases_new import _more_categories, _past
 from integration.test_purchases_pay_ask import _accounts
 from integration.test_purchases_payments import ordered, pay
+from integration.test_purchases_place import _branch, _one_supplier, _to_place
 from integration.test_purchases_prices import _answer, _draft, _rows
 from integration.test_purchases_supplier import _ask, _press, _price, _seed, _titles
 from invoicebot.kernel import store as kernel_store
@@ -796,3 +797,147 @@ async def test_a_full_first_page_of_supplier_search_sends_ten_rows_and_page_two_
     assert len(second[-1].buttons) <= 10
     assert _titles(second)[-1] == "Volver"
     assert second[-1].buttons[-1].id == "com_supmore_0"
+
+
+async def _supplier_with_place(pool: Pool) -> None:
+    """A supplier with its usual "Sede" branch and a price for Gaseosa A."""
+    (alfa,), (soda,) = await _seed(pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    await _price(pool, soda, alfa, date(2027, 1, 14))
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_place_question_asks_the_question_before(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on CP-006 asks the CP-002 supplier question again."""
+    await _supplier_with_place(db_pool)
+    chat = purchases_chat(db_pool, tmp_path, channel)
+
+    places = await _to_place(chat, "Gaseosa A")
+    back = await chat.press(_press(places, "Volver"))
+
+    assert places[-1].rule_id == "CP-006"
+    assert [r.rule_id for r in back] == ["CP-002"]
+    focus = await _focus(db_pool)
+    assert focus is not None
+    assert focus[1] == "supplier"
+
+
+async def test_volver_on_the_no_place_date_asks_the_question_before(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on CP-166 asks the question before, the supplier."""
+    (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"], sites=False)
+    await _price(db_pool, soda, alfa, date(2027, 1, 14))
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+
+    asked = await _to_place(chat, "Gaseosa A")
+    back = await chat.press(_press(asked, "Volver"))
+
+    assert [r.rule_id for r in asked] == ["CP-166"]
+    assert [r.rule_id for r in back] == ["CP-002"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_date_question_asks_the_place(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on CP-007 asks the CP-006 place question again."""
+    await _supplier_with_place(db_pool)
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    places = await _to_place(chat, "Gaseosa A")
+
+    asked = await chat.press(_press(places, "Sede"))
+    back = await chat.press(_press(asked, "Volver"))
+
+    assert [r.rule_id for r in asked] == ["CP-007"]
+    assert [r.rule_id for r in back] == ["CP-006"]
+    focus = await _focus(db_pool)
+    assert focus is not None
+    assert focus[1] == "place"
+
+
+async def test_a_stale_volver_on_the_date_question_asks_it_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46, R-C22: "Volver" with another token asks the open CP-007 again."""
+    await _supplier_with_place(db_pool)
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    places = await _to_place(chat, "Gaseosa A")
+    asked = await chat.press(_press(places, "Sede"))
+    prefix, _, _token = _press(asked, "Volver").rpartition("_")
+    focus = await _focus(db_pool)
+    assert focus is not None
+    wrong = 1 if focus[2]["ask"] == 999_999_999 else 999_999_999
+
+    replies = await chat.press(f"{prefix}_{wrong}")
+
+    assert [r.rule_id for r in replies] == ["CP-007"]
+    assert "Sede" in replies[-1].text
+
+
+async def test_a_full_first_page_of_places_sends_ten_rows_and_page_two_keeps_its_volver(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46, R-K45: CP-006 "Otra sede" page 1 sends ten rows with "Volver"; page 2 keeps its own."""
+    alfa, _ = await _one_supplier(db_pool)
+    for n in range(1, 13):
+        await _branch(db_pool, alfa, f"Sede {n:02d}")
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    offered = await _to_place(chat, "Gaseosa A")
+
+    first = await chat.press(_press(offered, "Otra sede"))
+    later = await chat.press(_press(first, "Más"))
+
+    assert first[-1].rule_id == "CP-006"
+    assert len(first[-1].buttons) == 10
+    assert _titles(first) == [f"Sede {n:02d}" for n in range(1, 9)] + ["Más", "Volver"]
+    assert first[-1].buttons[-1].id.startswith("com_back_")
+    assert later[-1].rule_id == "CP-006"
+    assert _titles(later)[-1] == "Volver"
+    assert later[-1].buttons[-1].id == "com_plcall_0"
+
+
+async def test_the_compras_list_page_one_has_volver_to_the_home_and_page_two_keeps_its_own(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46, R-K45: CP-090 page 1's "Volver" opens CP-001; page 2's goes back to page 1."""
+    (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    line = records.Line(soda, soda, Decimal(10), "caja")
+    async with db_pool.connection() as conn:
+        for n in range(1, 12):
+            await records.create_request(
+                conn, By(OWNER, NOW), records.NewRequest(alfa, "PEN", (line,)), f"COT-2027-{n:03d}"
+            )
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    await chat.ready()
+
+    first = await chat.press("com_list")
+    later = await chat.press(_press(first, "Más"))
+    home = await chat.press(_press(first, "Volver"))
+    back = await chat.press(_press(later, "Volver"))
+
+    assert first[-1].rule_id == "CP-090"
+    assert len(first[-1].buttons) == 10
+    assert _titles(first)[-1] == "Volver"
+    assert first[-1].buttons[-1].id == "com_home"
+    assert later[-1].rule_id == "CP-090"
+    assert _titles(later)[-1] == "Volver"
+    assert later[-1].buttons[-1].id == "com_list_0"
+    assert [r.rule_id for r in home] == ["CP-001"]
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
+
+
+async def test_a_stale_volver_after_the_request_was_saved_opens_the_home(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" on the old date question after saving opens CP-001 and saves nothing."""
+    await _supplier_with_place(db_pool)
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    places = await _to_place(chat, "Gaseosa A")
+    asked = await chat.press(_press(places, "Sede"))
+    back = _press(asked, "Volver")
+    await chat.send("14/01")
+    before = await _rows(db_pool, "SELECT count(*) FROM purchases_requests")
+
+    home = await chat.press(back)
+    after = await _rows(db_pool, "SELECT count(*) FROM purchases_requests")
+
+    assert [r.rule_id for r in home] == ["CP-001"]
+    assert before == after == [(1,)]

@@ -39,10 +39,10 @@ _STATE_TEXTS = {
 
 @screen("list")
 async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """CP-089, the admin CP-090: the requests this person may see, newest first."""
+    """CP-089, the admin CP-090: the requests this person may see, newest first (R-K46)."""
     offset = number_in(arg)
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
-    room = ROWS - (1 if offset else 0)
+    room = ROWS - 1
     found = await records.recent(ctx.conn, visible, offset=offset, limit=room + 1)
     has_more = len(found) > room
     shown = found[: room - 1] if has_more else found
@@ -61,7 +61,7 @@ async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
             button("list", ctx.texts["CP-112"], 0),
         )
     )
-    if not rows:
+    if not offset:
         rows.append(button("home", ctx.texts["CP-112"]))
     await ctx.reply("CP-090" if "admin" in ctx.areas else "CP-089", buttons=tuple(rows))
 
