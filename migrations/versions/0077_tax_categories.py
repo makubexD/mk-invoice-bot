@@ -1,7 +1,8 @@
 """Split "Impuestos y bancos" into "Impuestos" and "Bancos" (R-TX12).
 
 Expand-only: the old category stays, hidden, so expenses already in it keep it.
-The previous image reads only the non-hidden categories and still sees the old one.
+The previous image lists the two new categories, and its id joins still show the old name on expenses
+already in it.
 
 Revision ID: 0077
 Revises: 0076
