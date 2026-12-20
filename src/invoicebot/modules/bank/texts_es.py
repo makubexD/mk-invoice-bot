@@ -42,7 +42,9 @@ FIGURE_NAMES: dict[Figure, str] = {
 BANK = Catalog(
     "BA-",
     {
-        "BA-001": "Faltan por enviar ({n}):\n{lines}\nEnvíamelos como PDF, en cualquier orden.",
+        "BA-001": (
+            "Faltan por enviar ({n}):\n{lines}\nEnvíamelos como PDF o juntos en un .zip, en cualquier orden."
+        ),
         "BA-002": "{account} · {month} {year}. {action} {name}.\nPor enviar: {n}.",
         "BA-003": "Faltan estados de cuenta de meses anteriores ({n}){also}:\n{lines}",
         "BA-004": "Están todos los estados de cuenta hasta {month}.",
@@ -107,6 +109,11 @@ BANK = Catalog(
             "Ese nombre no sirve. Usa entre llaves año, mes, moneda y cuenta (banco es opcional), "
             "una vez cada uno, en 60 caracteres como máximo. Solo letras, números, espacios y _ - . ( )."
         ),
+        "BA-050": "Sin cambios, no parecen estados de cuenta: {names}.",
+        "BA-051": "No pude abrir con las claves guardadas: {names}. Envía sin clave lo que falte.",
+        "BA-052": "No pude abrir el .zip. Si pesa mucho, envíalo en partes o manda los PDF sueltos.",
+        "BA-053": "El .zip no tiene archivos.",
+        "BA-054": "El .zip trae demasiados archivos o pesa demasiado. Envíalo en partes.",
         "BA-101": "Enviar estados",
         "BA-102": "Más tarde",
         "BA-103": "Ver carpeta",

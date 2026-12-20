@@ -29,7 +29,8 @@ def test_every_spec_row_equals_its_catalog_entry() -> None:
     spec = spec_rows(SPEC, "BA-")
 
     assert set(spec) == {
-        f"BA-{n:03d}" for n in (*range(1, 32), *range(40, 42), *range(101, 107), *range(501, 517))
+        f"BA-{n:03d}"
+        for n in (*range(1, 32), *range(40, 42), *range(50, 55), *range(101, 107), *range(501, 517))
     }
     assert dict(BANK.entries) == spec
 
