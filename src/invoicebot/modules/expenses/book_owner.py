@@ -296,7 +296,7 @@ def _keeps_place(
     """Tell whether ``row`` keeps its place: it holds the stored concept, or no other free line does."""
     if not same_values(free[place].cells, row, concepts):
         return False
-    if same_values(free[place].cells, row, {row.concept}) and _unheld(free, held, free[place].digest):
+    if same_values(free[place].cells, row, {row.concept}):
         return True
     return not any(
         number != place

@@ -451,6 +451,24 @@ async def test_a_moved_relabelled_bot_itf_row_does_not_take_the_owner_line(
     assert [(row.concept, row.state) for row in owners] == [(book.ITF_CONFIRMED, "present")]
 
 
+async def test_an_owner_tag_on_their_copy_does_not_move_the_bot_itf_row(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G46: a K tag typed on the owner's copy of a line leaves the bot ITF row on its own line."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    line = ["BA", TODAY, book.ITF_CONFIRMED, None, Decimal("0.10")]
+    _seed(env, 8, *line)
+    _seed(env, 9, *line)
+    await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+    _seed(env, 9, *line, None, None, None, None, None, "viaje")
+
+    await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    bot = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert (bot.state, bot.sheet_row) == ("present", 8)
+
+
 async def test_an_itf_row_relabelled_in_place_is_still_claimed(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:
