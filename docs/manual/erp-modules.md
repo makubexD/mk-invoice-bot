@@ -384,6 +384,10 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   with only those five keys if `bank` is off (`bank` itself needs the full account, see "Estados de cuenta"). The
   monthly check compares banks only once `bank` is on (E-D190).
 
+- **ITF start and rollback.** A start date in the past also writes ITF rows for past days, so remove the ITF rows
+  typed by hand for those days or pick the next month. Rolling back to a release before this one, once ITF rows
+  exist, needs `alembic downgrade 0066` first; it deletes the ITF rows from the database.
+
 - **Check the book first.** The bot reads the book as it is:
   - **Up to date.** Type the missing movements before turning on. On the first day the bot checks the month before,
     once, and lists as unpaid every folder that has no row; that report is saved and never runs again. To add rows

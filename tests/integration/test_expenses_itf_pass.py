@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -23,7 +24,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import Cell
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.expenses import module, sync
+from invoicebot.modules.expenses import book_owner, itf, module, sync
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
 
@@ -228,7 +229,7 @@ async def test_a_usd_account_sharing_the_sheet_code_has_its_own_row(
 
     itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
     assert [(row.idem_key, row.out_pen, row.out_usd) for row in itf_rows] == [
-        ("itf:BA-USD:2026-11-14", None, Decimal("0.10"))
+        ("itf:ba:USD:2026-11-14", None, Decimal("0.10"))
     ]
     assert await _cells(env, 8) == [
         "BA",
@@ -267,3 +268,64 @@ async def test_rows_of_another_account_or_cash_are_not_counted(
     await _run(env, task)
 
     assert [row for row in await _rows(db_pool) if row.kind == "itf"] == []
+
+
+async def test_accounts_sharing_a_sheet_code_and_currency_have_one_itf_row(
+    db_pool: Any, tmp_path: Path, task: TaskContext
+) -> None:
+    """R-G41: an inactive and an active account of the same sheet code and currency share one ITF row."""
+    inactive = {**BANK_PEN, "code": "BA-OLD", "active": False}
+    env = _env(tmp_path, accounts=[inactive, BANK_PEN])
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.idem_key, row.out_pen) for row in itf_rows] == [("itf:ba:PEN:2026-11-14", Decimal("0.10"))]
+    assert (await _cells(env, 8))[4] == Decimal("0.10")
+    assert not any(await _cells(env, 9))
+
+
+async def test_a_usd_itf_row_is_corrected_on_the_sheet_and_table(
+    db_pool: Any, tmp_path: Path, task: TaskContext
+) -> None:
+    """R-G41: a second USD movement raises the USD ITF row to 0.15 in its own column."""
+    env = _env(tmp_path, accounts=[BANK_USD])
+    _seed(env, 7, "BA", TODAY, "Pago USD", None, None, None, Decimal("2500.00"))
+    await _run(env, task)
+    _seed(env, 9, "BA", TODAY, "Pago USD 2", None, None, None, Decimal("1000.00"))
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.out_pen, row.out_usd, row.state) for row in itf_rows] == [(None, Decimal("0.15"), "present")]
+    cells = await _cells(env, 8)
+    assert (cells[4], cells[6]) == (None, Decimal("0.15"))
+
+
+async def test_an_ambiguous_itf_correction_keeps_the_amount_and_warns(
+    db_pool: Any, tmp_path: Path, task: TaskContext, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G41: a correction whose sheet row is duplicated is left unchanged and logs a warning."""
+    env = _env(tmp_path)
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    _seed(env, 9, "BA", TODAY, "Pago 2", None, Decimal("1000.00"))
+    await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+    del env.sheets.grid[(env.settings.book.spreadsheet_id, env.settings.book.tab)][8]
+    _seed(env, 10, "BA", TODAY, "ITF -- calculado", None, Decimal("0.10"), None, None)
+    _seed(env, 11, "BA", TODAY, "ITF -- calculado", None, Decimal("0.10"), None, None)
+    caplog.set_level(logging.WARNING, logger="invoicebot.modules.expenses.itf")
+
+    await itf.refresh(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.out_pen, row.state) for row in itf_rows] == [(Decimal("0.10"), "present")]
+    warnings = [record for record in caplog.records if record.name == "invoicebot.modules.expenses.itf"]
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert str(row.id) in message
+    assert "ambiguous" in message
+    assert "0.10" not in message
+    assert "0.15" not in message

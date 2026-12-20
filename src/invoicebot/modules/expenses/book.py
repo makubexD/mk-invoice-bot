@@ -504,7 +504,7 @@ async def record_itf(
     concept: str,
 ) -> None:
     """Record the pending ITF row of ``account`` and ``day``, once (R-G41)."""
-    key = f"{_ITF}:{account.code}:{day.isoformat()}"
+    key = f"{_ITF}:{account.sheet_code.casefold()}:{account.currency}:{day.isoformat()}"
     out_pen = amount if account.currency == "PEN" else None
     out_usd = amount if account.currency == "USD" else None
     cur = await conn.execute(

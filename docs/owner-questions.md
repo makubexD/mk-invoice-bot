@@ -63,6 +63,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 63    | Host            | The webhook watch alerts only on the desktop          | A: also a Telegram message           |
 | 65    | Catálogo        | Renaming a product to another product's name          | A: refuse, name the other            |
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time    | B: leave it, a wrong join costs more |
+| 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | B: refuse a date before this month |
 | **C** |                 | **Later or on hold**                                  |                                      |
 | 17    | Impuestos       | Tax trail, five points                                | Parked                               |
 | 18    | Repo            | Make it private and rename it (O1 to O4)              | Decided: stay public                 |
@@ -1116,3 +1117,16 @@ task is listed from its third failure in a row, as BR-O08, and leaves the list a
 
 - **Blocks:** a small brief in `app.py`, `kernel/daily.py`, `pipeline/commands.py`; R-9.14 and the BR text change.
 - **Source:** brief 1219-2300 (from PR #566).
+
+### 75. Gastos: a past ITF start date writes rows over hand-typed ones
+
+In /admin the ITF start date may be the 1st of any month, including a month already past. With such a date the pass
+writes ITF rows for those past days beside any ITF rows typed by hand. Current behavior: allowed, it writes rows for
+past days next to any typed by hand.
+
+| Options                                                                      | Recommended and why                                                     |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| A. Allow any 1st of a month / B. Refuse a date before the current month      | B: past months usually have ITF rows typed by hand; refusing avoids two |
+
+- **Blocks:** a small brief in `expenses/settings.py` and `expenses/itf.py` with tests.
+- **Source:** R-G41, E-D728; review of the calculated ITF (12-20).
