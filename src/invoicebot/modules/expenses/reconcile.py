@@ -46,6 +46,9 @@ _MAX_LISTED = 10
 _DIFFERENCE_ARG = re.compile(r"([A-Z0-9-]{1,12}):([0-9]{4})-([0-9]{2}):([0-9]{1,4})")
 _ITF_CONCEPTS = frozenset(concept.casefold() for concept in book.ITF_CONCEPTS)
 
+#: What a difference button carries: account code, year, month and line number (R-G44).
+type DifferenceKey = tuple[str, int, int, int]
+
 
 class _NotSaved(Exception):
     """The statement was already matched or gone; the transaction is rolled back."""
@@ -217,7 +220,7 @@ async def _confirm_itf(
             env.sheets,
             env.settings.book,
             row.id,
-            _side_amount(row, currency, "out"),
+            side_amount(row, currency, "out"),
             concept=book.ITF_CONFIRMED,
             now=task.now(),
         )
@@ -228,7 +231,14 @@ async def _confirm_itf(
     return confirmed
 
 
-def _side_amount(row: BookRow, currency: str, direction: matching.Direction) -> Decimal:
+def has_side_amount(row: BookRow, currency: str, direction: matching.Direction) -> bool:
+    """Tell whether the row holds an amount in ``currency`` for ``direction`` (R-G44)."""
+    money_in, money_out = _columns(row, currency)
+    return (money_in if direction == "in" else money_out) is not None
+
+
+def side_amount(row: BookRow, currency: str, direction: matching.Direction) -> Decimal:
+    """Return the row's amount in ``currency`` for ``direction`` (R-G44)."""
     money_in, money_out = _columns(row, currency)
     amount = money_in if direction == "in" else money_out
     if amount is None:
@@ -281,7 +291,7 @@ def _questions(
                 line.direction,
                 line.amount,
                 row.concept,
-                _side_amount(row, account.currency, line.direction),
+                side_amount(row, account.currency, line.direction),
                 row.kind == "itf",
             )
         )
@@ -380,7 +390,7 @@ def difference_ids(code: str, year: int, month: int, nn: int) -> tuple[str, str]
     return f"gas_dfk_{arg}", f"gas_dfx_{arg}"
 
 
-def parse_difference(arg: str) -> tuple[str, int, int, int] | None:
+def parse_difference(arg: str) -> DifferenceKey | None:
     """Read the ``CODE:YYYY-MM:NN`` of a difference button, or None when malformed (R-G44)."""
     found = _DIFFERENCE_ARG.fullmatch(arg)
     if found is None:
