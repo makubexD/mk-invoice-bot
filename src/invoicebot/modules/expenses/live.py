@@ -24,6 +24,9 @@ from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import containers, copy
 from invoicebot.modules.expenses.settings import ExpenseSettings, itf_start_is_past
 
+#: Named so ``kernel/readers.py`` is checked against it: its ``Setting`` call spans several lines.
+_ITF_REFUSAL = "GA-560"
+
 
 def _items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...]:
     """Files, cash's name, the daily times and the invoice window (R-A16, R-A25, R-Q17)."""
@@ -58,7 +61,7 @@ def section(erp: ErpConfig, folders: Folders, sheets: SheetValues) -> LiveSectio
             live_settings.EXPENSES,
             "GA-559",
             TextKind(falta_if_empty=True),
-            "GA-560",
+            _ITF_REFUSAL,
             owner_only=True,
             admin_refuses=itf_start_is_past,
         )
