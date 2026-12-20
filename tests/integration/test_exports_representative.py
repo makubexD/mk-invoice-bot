@@ -210,7 +210,7 @@ async def test_a_representative_cannot_answer_what_was_never_asked(db_pool: Pool
 async def test_a_press_with_a_longer_argument_is_not_read_by_its_last_part(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-E5: the guest check reads the argument as the screen does, so ``emb_ok_<other>_<theirs>`` is refused."""
+    """R-E5: the guest check reads the argument as the screen does (``emb_ok_<other>_<theirs>``)."""
     quote_id = await accepted_quote(db_pool, "COT-2027-001")
     chat, profile_id = await _representative(db_pool, tmp_path)
     await _link(db_pool, quote_id, profile_id)
