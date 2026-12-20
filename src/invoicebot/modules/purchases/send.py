@@ -7,6 +7,7 @@ commit; what became of it comes back to :mod:`~invoicebot.modules.purchases.mail
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.mail import MailDraft
@@ -15,8 +16,11 @@ from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import mail_records, mails, records, suggest, thread_mail
 from invoicebot.modules.purchases.screens import (
+    REASK,
     SCREENS,
     Seams,
+    ask_at,
+    back_row,
     button,
     listing,
     screen,
@@ -45,6 +49,7 @@ async def ready(
         buttons = (
             button("addr", ctx.texts["CP-116"], request.id),
             button("price", ctx.texts["CP-117"], request.id),
+            button("card", ctx.texts["CP-112"], request.id),
         )
         await ctx.reply("CP-012", buttons=buttons, record=record, supplier=party.short_name)
         return
@@ -53,6 +58,7 @@ async def ready(
         buttons=(
             button("send", ctx.texts["CP-115"], request.id),
             button("mail", ctx.texts["CP-114"], request.id),
+            button("card", ctx.texts["CP-112"], request.id),
         ),
         record=record,
         supplier=party.short_name,
@@ -82,9 +88,9 @@ async def _ask_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
     if (found := await _draft_request(ctx, seams, msg, arg)) is None:
         return
     request, party = found
-    await ctx.set_focus(ADDRESS, {"request": request.id})
+    await ask_at(ctx, ADDRESS, {"request": request.id})
     record = f"{request.number} · {party.short_name}"
-    await ctx.reply("CP-013", record=record, supplier=party.short_name)
+    await ctx.reply("CP-013", buttons=(back_row(ctx),), record=record, supplier=party.short_name)
 
 
 @step(ADDRESS)
@@ -97,7 +103,7 @@ async def _typed_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
         return
     request, party = found
     if not is_mail_address(text):
-        await ctx.reply("CP-014", text=text[:_ECHO_CHARS])
+        await ctx.reply("CP-014", buttons=(back_row(ctx),), text=text[:_ECHO_CHARS])
         return
     await catalog_api.set_quote_email(ctx.conn, ctx.areas, party.id, text, actor=ctx.person, now=ctx.now)
     await ctx.close_focus()
@@ -105,6 +111,22 @@ async def _typed_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     lines = [] if asked is None else await records.version_lines(ctx.conn, asked.id)
     saved = await suggest.supplier(ctx.conn, ctx.areas, party.id)
     await ready(ctx, request, saved or party, lines)
+
+
+async def _reask_address(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]
+) -> None:
+    """Ask for the supplier's quote e-mail again for "Volver" (R-K46)."""
+    if (found := await _draft_request(ctx, seams, msg, str(state["request"]))) is None:
+        await ctx.close_focus()
+        return
+    request, party = found
+    await ask_at(ctx, ADDRESS, state)
+    record = f"{request.number} · {party.short_name}"
+    await ctx.reply("CP-013", buttons=(back_row(ctx),), record=record, supplier=party.short_name)
+
+
+REASK[ADDRESS] = _reask_address
 
 
 @screen("mail")

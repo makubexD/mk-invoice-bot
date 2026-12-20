@@ -117,7 +117,7 @@ async def test_no_place_on_record_asks_the_date(db_pool: Pool, tmp_path: Path) -
     saved = await chat.send("14/01")
 
     assert saved[-1].rule_id == "CP-012"
-    assert _titles(saved) == ["Escribir correo", "Precio a mano"]
+    assert _titles(saved) == ["Escribir correo", "Precio a mano", "Volver"]
     [(_, _, _, placed, _, _)] = await _requests(db_pool)
     assert not placed
 

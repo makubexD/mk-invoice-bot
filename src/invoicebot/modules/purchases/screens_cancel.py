@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Final
+from typing import Any, Final
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.amounts import money
@@ -13,8 +13,11 @@ from invoicebot.modules.purchases import mail_records, records
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
     CLOSED_STATES,
+    REASK,
     SCREENS,
     Seams,
+    ask_at,
+    back_row,
     button,
     screen,
     state_at,
@@ -38,7 +41,10 @@ async def _ask(ctx: ModuleContext, request: records.Request) -> None:
     if paid := await _paid(ctx, request):
         choices = [(word, ctx.texts[label]) for word, (label, _) in _MONEY.items()]
         choices.append((_OTHER, ctx.texts["CP-154"]))
-        buttons = tuple(button("cmoney", title, f"{request.id}_{word}") for word, title in choices)
+        buttons = (
+            *(button("cmoney", title, f"{request.id}_{word}") for word, title in choices),
+            button("card", ctx.texts["CP-112"], request.id),
+        )
         said = money(paid, request.currency)
         await ctx.reply("CP-082", record=record, buttons=buttons, supplier=supplier, paid=said)
         return
@@ -108,8 +114,8 @@ async def _money(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
 
 
 async def _ask_note(ctx: ModuleContext, request: records.Request) -> None:
-    await ctx.set_focus(_NOTE, {"request": request.id})
-    await ctx.reply("CP-186", record=request.number)
+    await ask_at(ctx, _NOTE, {"request": request.id})
+    await ctx.reply("CP-186", buttons=(back_row(ctx),), record=request.number)
 
 
 @step(_NOTE)
@@ -120,7 +126,7 @@ async def _typed_note(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
     if note := text[:_NOTE_CHARS]:
         await _keep(ctx, seams, msg, request_arg, note)
     elif (request := await _cancellable(ctx, seams, msg, request_arg)) is not None:
-        await _ask_note(ctx, request)
+        await ctx.reply("CP-186", buttons=(back_row(ctx),), record=request.number)
 
 
 async def _keep(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str, note: str) -> None:
@@ -136,3 +142,14 @@ async def _keep(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str,
     expense = await expenses_api.add_note(ctx.conn, ctx.now, ctx.person, request.expense_id, note)
     said = money(paid, request.currency)
     await ctx.reply("CP-083", record=request.number, paid=said, note=note, expense=expense)
+
+
+async def _reask_note(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the cancel note again for "Volver" (R-K46)."""
+    if (request := await _cancellable(ctx, seams, msg, str(state["request"]))) is None:
+        return
+    await ask_at(ctx, _NOTE, state)
+    await ctx.reply("CP-186", buttons=(back_row(ctx),), record=request.number)
+
+
+REASK[_NOTE] = _reask_note

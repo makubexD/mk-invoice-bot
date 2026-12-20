@@ -32,7 +32,9 @@ from integration.test_purchases_pay_ask import _accounts
 from integration.test_purchases_payments import ordered, pay
 from integration.test_purchases_place import _branch, _one_supplier, _to_place
 from integration.test_purchases_prices import _answer, _draft, _rows
+from integration.test_purchases_send import asking
 from integration.test_purchases_supplier import _ask, _press, _price, _seed, _titles
+from integration.test_purchases_thread_mail import asked_and_priced
 from invoicebot.kernel import store as kernel_store
 from invoicebot.modules.purchases import records
 from invoicebot.modules.purchases.audit import By
@@ -1151,3 +1153,181 @@ async def test_a_stale_volver_press_on_the_credit_note_amount_asks_it_again(
 
     assert asked[-1].rule_id == "CP-072"
     assert [r.rule_id for r in replies] == ["CP-072"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_change_question_opens_the_card_and_closes_the_flow(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on CP-039 opens the card and a typed line no longer continues the flow."""
+    chat, _mail, request, _ = await asked_and_priced(db_pool, tmp_path, channel)
+    asked = await chat.press(f"com_change_{request}")
+
+    card = await chat.press(_press(asked, "Volver"))
+    typed = await chat.send("entrega el viernes")
+
+    assert asked[-1].rule_id == "CP-039"
+    assert card[-1].rule_id == "CP-169"
+    assert await _focus(db_pool) is None
+    assert not any(r.rule_id and r.rule_id.startswith("CP-") for r in typed)
+    assert await _focus(db_pool) is None
+
+
+async def test_a_stale_volver_press_on_the_change_question_asks_it_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46, R-C22: "Volver" with another token asks the open CP-039 again."""
+    chat, _mail, request, _ = await asked_and_priced(db_pool, tmp_path)
+    asked = await chat.press(f"com_change_{request}")
+    prefix, _, _token = _press(asked, "Volver").rpartition("_")
+    focus = await _focus(db_pool)
+    assert focus is not None
+    wrong = 1 if focus[2]["ask"] == 999_999_999 else 999_999_999
+
+    replies = await chat.press(f"{prefix}_{wrong}")
+
+    assert [r.rule_id for r in replies] == ["CP-039"]
+
+
+@pytest.mark.usefixtures("clean_paying")
+async def test_cp_082_has_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: CP-082 carries "Volver" to the request card."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+    await pay(chat, request, "10")
+    card = await chat.press(f"com_card_{request}")
+
+    asked = await chat.press(_press(card, "Anular"))
+    back = await chat.press(_press(asked, "Volver"))
+
+    assert asked[-1].rule_id == "CP-082"
+    assert back[-1].rule_id == "CP-093"
+    assert await _focus(db_pool) is None
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_cancel_note_opens_the_card_and_closes_the_flow(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on CP-186 opens the card and a typed note no longer continues the flow."""
+    chat = Paying(db_pool, tmp_path).chat(channel)
+    request = await ordered(chat, db_pool)
+    await pay(chat, request, "10")
+    card = await chat.press(f"com_card_{request}")
+    money = await chat.press(_press(card, "Anular"))
+    asked = await chat.press(_press(money, "Otro"))
+
+    back = await chat.press(_press(asked, "Volver"))
+    typed = await chat.send("lo cambia por otra mercadería")
+
+    assert asked[-1].rule_id == "CP-186"
+    assert back[-1].rule_id == "CP-093"
+    assert await _focus(db_pool) is None
+    assert not any(r.rule_id and r.rule_id.startswith("CP-") for r in typed)
+    assert await _focus(db_pool) is None
+
+
+@pytest.mark.usefixtures("clean_paying")
+async def test_a_stale_volver_press_on_the_cancel_note_asks_it_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46, R-C22: "Volver" with another token asks the open CP-186 again."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+    await pay(chat, request, "10")
+    card = await chat.press(f"com_card_{request}")
+    money = await chat.press(_press(card, "Anular"))
+    asked = await chat.press(_press(money, "Otro"))
+    prefix, _, _token = _press(asked, "Volver").rpartition("_")
+    focus = await _focus(db_pool)
+    assert focus is not None
+    wrong = 1 if focus[2]["ask"] == 999_999_999 else 999_999_999
+
+    replies = await chat.press(f"{prefix}_{wrong}")
+
+    assert [r.rule_id for r in replies] == ["CP-186"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_address_question_opens_the_card_and_closes_the_flow(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on CP-013 opens the card and a typed address no longer continues the flow."""
+    chat, _mail, request, _ = await asking(db_pool, tmp_path, channel, address=None)
+    ready = await chat.press(f"com_send_{request}")
+    asked = await chat.press(_press(ready, "Escribir correo"))
+
+    back = await chat.press(_press(asked, "Volver"))
+    typed = await chat.send("no es")
+
+    assert asked[-1].rule_id == "CP-013"
+    assert back[-1].rule_id == "CP-168"
+    assert await _focus(db_pool) is None
+    assert not any(r.rule_id and r.rule_id.startswith("CP-") for r in typed)
+    assert await _focus(db_pool) is None
+
+
+async def test_a_stale_volver_press_on_the_address_question_asks_it_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46, R-C22: "Volver" with another token asks the open CP-013 again."""
+    chat, _mail, request, _ = await asking(db_pool, tmp_path, address=None)
+    ready = await chat.press(f"com_send_{request}")
+    asked = await chat.press(_press(ready, "Escribir correo"))
+    prefix, _, _token = _press(asked, "Volver").rpartition("_")
+    focus = await _focus(db_pool)
+    assert focus is not None
+    wrong = 1 if focus[2]["ask"] == 999_999_999 else 999_999_999
+
+    replies = await chat.press(f"{prefix}_{wrong}")
+
+    assert [r.rule_id for r in replies] == ["CP-013"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_cp_012_carries_volver_to_the_card(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-K46: CP-012 carries "Volver" to the request card."""
+    chat, _mail, request, _ = await asking(db_pool, tmp_path, channel, address=None)
+    asked = await chat.press(f"com_send_{request}")
+
+    back = await chat.press(_press(asked, "Volver"))
+
+    assert asked[-1].rule_id == "CP-012"
+    assert "Volver" in _titles(asked)
+    assert back[-1].rule_id == "CP-168"
+    assert await _focus(db_pool) is None
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_cp_009_carries_volver_to_the_card(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-K46: CP-009 carries "Volver" to the request card."""
+    chat, _mail, request, _ = await asking(db_pool, tmp_path, channel, address=None)
+    no_address = await chat.press(f"com_send_{request}")
+    await chat.press(_press(no_address, "Escribir correo"))
+    ready = await chat.send("ventas@example.com")
+
+    back = await chat.press(_press(ready, "Volver"))
+
+    assert ready[-1].rule_id == "CP-009"
+    assert "Volver" in _titles(ready)
+    assert back[-1].rule_id == "CP-168"
+    assert await _focus(db_pool) is None
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_cp_013_and_cp_014_carry_volver_to_the_card(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: CP-013 and CP-014 carry "Volver" to the request card."""
+    chat, _mail, request, _ = await asking(db_pool, tmp_path, channel, address=None)
+    no_address = await chat.press(f"com_send_{request}")
+    asked = await chat.press(_press(no_address, "Escribir correo"))
+    refused = await chat.send("no es")
+
+    assert asked[-1].rule_id == "CP-013"
+    assert "Volver" in _titles(asked)
+    assert refused[-1].rule_id == "CP-014"
+    assert "Volver" in _titles(refused)
+    back = await chat.press(_press(refused, "Volver"))
+
+    assert back[-1].rule_id == "CP-168"
+    assert await _focus(db_pool) is None

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.purchases import compare, confirm_send, records, sale_changes, thread_mail
 from invoicebot.modules.purchases.screens import (
+    REASK,
     ROWS,
     SCREENS,
     Seams,
+    ask_at,
+    back_row,
     button,
     screen,
     state_at,
@@ -49,8 +54,10 @@ async def _ask(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
     if request is None or (thread := await _askable(ctx, request)) is None:
         await SCREENS["card"](ctx, seams, msg, arg)
         return
-    await ctx.set_focus(_TEXT, {"request": request.id})
-    await ctx.reply("CP-039", record=thread.heading, supplier=thread.supplier.short_name)
+    await ask_at(ctx, _TEXT, {"request": request.id})
+    await ctx.reply(
+        "CP-039", buttons=(back_row(ctx),), record=thread.heading, supplier=thread.supplier.short_name
+    )
 
 
 @step(_TEXT)
@@ -66,7 +73,9 @@ async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
         return
     line = " ".join(text.split())[:_CHANGE_CHARS]
     if not line:
-        await ctx.reply("CP-039", record=thread.heading, supplier=thread.supplier.short_name)
+        await ctx.reply(
+            "CP-039", buttons=(back_row(ctx),), record=thread.heading, supplier=thread.supplier.short_name
+        )
         return
     mail = confirm_send.Proposed(thread_mail.CHANGE, "CP-206", {"text": line})
     held = await confirm_send.hold(ctx, thread, mail)
@@ -74,6 +83,22 @@ async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     await ctx.reply(
         "CP-040", record=thread.heading, supplier=thread.supplier.short_name, text=line, buttons=buttons
     )
+
+
+async def _reask_text(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the change again for "Volver" (R-K46)."""
+    request = await visible_request(ctx, str(state["request"]))
+    if request is None or (thread := await _askable(ctx, request)) is None:
+        await ctx.close_focus()
+        await SCREENS["card"](ctx, seams, msg, str(state["request"]))
+        return
+    await ask_at(ctx, _TEXT, state)
+    await ctx.reply(
+        "CP-039", buttons=(back_row(ctx),), record=thread.heading, supplier=thread.supplier.short_name
+    )
+
+
+REASK[_TEXT] = _reask_text
 
 
 @screen("salechange")

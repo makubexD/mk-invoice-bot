@@ -150,7 +150,7 @@ async def test_no_address_then_one_added(db_pool: Pool, tmp_path: Path) -> None:
 
     first = await chat.press(f"com_send_{request}")
     assert first[-1].rule_id == "CP-012"
-    assert _titles(first) == ["Escribir correo", "Precio a mano"]
+    assert _titles(first) == ["Escribir correo", "Precio a mano", "Volver"]
     assert (await chat.choose("com_addr"))[-1].rule_id == "CP-013"
     assert (await chat.send("no es"))[-1].rule_id == "CP-014"
     ready = await chat.send("Ventas@Example.com")
