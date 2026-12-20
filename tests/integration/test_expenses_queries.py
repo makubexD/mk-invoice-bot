@@ -140,13 +140,13 @@ async def test_a_cover_of_another_area_shows_no_expense(conn: Conn, area: str) -
     assert await queries.pending(conn, marta) == []
 
 
-async def test_pending_pages_of_nine(conn: Conn) -> None:
-    """R-G3: eleven pending expenses make a page of nine and a page of two."""
+async def test_pending_pages_of_eight(conn: Conn) -> None:
+    """R-G3: eleven pending expenses make a page of eight and a page of three."""
     for index in range(11):
         await _open(conn, "ana", index)
     ana = await queries.scope(conn, "ana", {"gastos"})
-    assert len(await queries.pending(conn, ana, offset=0)) == 9
-    assert len(await queries.pending(conn, ana, offset=9)) == 2
+    assert len(await queries.pending(conn, ana, offset=0)) == 8
+    assert len(await queries.pending(conn, ana, offset=8)) == 3
 
 
 async def test_visible_hides_other_creators_expenses(conn: Conn) -> None:
