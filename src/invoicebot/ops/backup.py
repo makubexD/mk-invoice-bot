@@ -135,7 +135,8 @@ async def _upload(drive: Drive, path: str, data: bytes) -> None:
             await drive.upload(path, data)
             return
         # OSError covers network errors of the token fetch through MSAL's requests, and
-        # MsalServiceError is its 5xx answer (tenant discovery or token endpoint).
+        # MsalServiceError is its 5xx answer (tenant discovery or token endpoint). MSAL also
+        # raises it for a 4xx at instance discovery; those retries end in the same failure.
         # shortcut: a 429 at tenant discovery is the same ValueError as a wrong tenant,
         # so it is not retried.
         except (httpx.TransportError, GraphTransient, OSError, msal.exceptions.MsalServiceError) as err:

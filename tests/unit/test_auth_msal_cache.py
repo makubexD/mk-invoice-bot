@@ -572,10 +572,6 @@ class FakeDiscoveryClient:
         """Answer a discovery GET with the configured status."""
         return FakeDiscoveryResponse(self._status_code)
 
-    def post(self, url: str, **kwargs: Any) -> FakeDiscoveryResponse:
-        """Answer a token POST with the configured status."""
-        return FakeDiscoveryResponse(self._status_code)
-
     def close(self) -> None:
         """Close the client, as a real session does."""
 
