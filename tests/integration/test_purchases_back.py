@@ -24,6 +24,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     purchases_chat,
 )
 from integration.test_catalog_api import NOW
+from integration.test_purchases_invoice import _PDF, _mailed, _world
 from integration.test_purchases_new import _more_categories, _past
 from integration.test_purchases_pay_ask import _accounts
 from integration.test_purchases_payments import ordered, pay
@@ -941,3 +942,136 @@ async def test_a_stale_volver_after_the_request_was_saved_opens_the_home(
 
     assert [r.rule_id for r in home] == ["CP-001"]
     assert before == after == [(1,)]
+
+
+@pytest.mark.usefixtures("clean_paying")
+async def test_going_back_to_the_file_asks_it_again_and_saves_the_second_file(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" to the doc and to the file drops the first file; the invoice uses the second."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invhave_{request}")
+    first_file, second_file = b"%PDF-1.4 first", b"%PDF-1.4 second"
+
+    doc = await chat.send_file("primera.pdf", "application/pdf", first_file)
+    total = await chat.send("F001-123")
+    doc_again = await chat.press(_press(total, "Volver"))
+    file_again = await chat.press(_press(doc_again, "Volver"))
+    second_doc = await chat.send_file("segunda.pdf", "application/pdf", second_file)
+    second_total = await chat.send("F001-123")
+    filed = await chat.send("23.60")
+
+    assert doc[-1].rule_id == "CP-076"
+    assert total[-1].rule_id == "CP-175"
+    assert doc_again[-1].rule_id == "CP-076"
+    assert file_again[-1].rule_id == "CP-075"
+    assert second_doc[-1].rule_id == "CP-076"
+    assert second_total[-1].rule_id == "CP-175"
+    assert filed[-1].rule_id == "CP-060"
+    assert await _rows(db_pool, "SELECT invoice_doc, invoice_total FROM purchases_requests") == [
+        ("F001-123", Decimal("23.60"))
+    ]
+    ((folder_id,),) = await _rows(db_pool, "SELECT folder_id FROM expenses_expenses")
+    assert world.folders.files_in(str(folder_id)) == {"Factura_F001-123.pdf": second_file}
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_first_file_question_opens_the_card_and_closes_the_flow(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on CP-075 opens the card and a typed number no longer continues the flow."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat(channel)
+    request = await ordered(chat, db_pool)
+    asked = await chat.press(f"com_invhave_{request}")
+
+    card = await chat.press(_press(asked, "Volver"))
+    typed = await chat.send("F001-123")
+
+    assert asked[-1].rule_id == "CP-075"
+    assert card[-1].rule_id == "CP-093"
+    assert await _focus(db_pool) is None
+    assert not any(r.rule_id and r.rule_id.startswith("CP-") for r in typed)
+    assert await _focus(db_pool) is None
+
+
+@pytest.mark.usefixtures("clean_paying")
+async def test_volver_on_the_first_doc_question_from_a_mail_opens_the_card_and_closes_the_flow(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" on CP-076 started from the mail's PDF opens the card and closes the flow."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    button = await _mailed(world, chat, "factura.pdf", _PDF)
+
+    asked = await chat.press(button)
+    card = await chat.press(_press(asked, "Volver"))
+    typed = await chat.send("F001-123")
+
+    assert asked[-1].rule_id == "CP-076"
+    assert card[-1].rule_id == "CP-093"
+    assert await _focus(db_pool) is None
+    assert not any(r.rule_id and r.rule_id.startswith("CP-") for r in typed)
+    assert await _focus(db_pool) is None
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize(("press", "question"), [("com_merma", "CP-065"), ("com_invsunat", "CP-076")])
+async def test_volver_on_merma_and_invsunat_opens_the_card(
+    db_pool: Pool, tmp_path: Path, press: str, question: str
+) -> None:
+    """R-K46: "Volver" on CP-065 and on the SUNAT search question opens the card and closes the flow."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    request = await ordered(chat, db_pool)
+    asked = await chat.press(f"{press}_{request}")
+
+    card = await chat.press(_press(asked, "Volver"))
+
+    assert asked[-1].rule_id == question
+    assert card[-1].rule_id == "CP-093"
+    assert await _focus(db_pool) is None
+
+
+@pytest.mark.usefixtures("clean_paying")
+async def test_a_stale_volver_press_on_the_total_asks_it_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46, R-C22: "Volver" with another token asks the open CP-175 again."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invhave_{request}")
+    await chat.send_file("factura.pdf", "application/pdf", b"%PDF-1.4")
+    asked = await chat.send("F001-123")
+    prefix, _, _token = _press(asked, "Volver").rpartition("_")
+    focus = await _focus(db_pool)
+    assert focus is not None
+    wrong = 1 if focus[2]["ask"] == 999_999_999 else 999_999_999
+
+    replies = await chat.press(f"{prefix}_{wrong}")
+
+    assert asked[-1].rule_id == "CP-175"
+    assert [r.rule_id for r in replies] == ["CP-175"]
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize(("press", "question"), [("com_merma", "CP-065"), ("com_invsunat", "CP-076")])
+async def test_a_stale_volver_press_on_a_one_question_flow_asks_it_again(
+    db_pool: Pool, tmp_path: Path, press: str, question: str
+) -> None:
+    """R-K46, R-C22: "Volver" with another token asks the open merma or SUNAT question again."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    request = await ordered(chat, db_pool)
+    asked = await chat.press(f"{press}_{request}")
+    prefix, _, _token = _press(asked, "Volver").rpartition("_")
+    focus = await _focus(db_pool)
+    assert focus is not None
+    wrong = 1 if focus[2]["ask"] == 999_999_999 else 999_999_999
+
+    replies = await chat.press(f"{prefix}_{wrong}")
+
+    assert asked[-1].rule_id == question
+    assert [r.rule_id for r in replies] == [question]

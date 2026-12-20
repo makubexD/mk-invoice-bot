@@ -33,8 +33,11 @@ from invoicebot.modules.purchases import money as purchase_money
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.mail_events import FILE_SHOWN_CHARS
 from invoicebot.modules.purchases.screens import (
+    REASK,
     SCREENS,
     Seams,
+    ask_at,
+    back_row,
     button,
     expense_closed,
     keep_file,
@@ -109,8 +112,8 @@ async def _have(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
     """ "Ya la tengo": CP-075 asks for the file."""
     if (request := await _fileable(ctx, seams, msg, arg)) is None:
         return
-    await ctx.set_focus(_FILE, {"request": request.id})
-    await ctx.reply("CP-075", record=await _record(ctx, request))
+    await ask_at(ctx, _FILE, {"request": request.id})
+    await ctx.reply("CP-075", buttons=(back_row(ctx),), record=await _record(ctx, request))
 
 
 async def _supplier_ruc(ctx: ModuleContext, request: records.Request) -> str | None:
@@ -141,19 +144,21 @@ async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
     try:
         file = await sent_file(seams, msg)
     except MediaUnavailable:
-        await ctx.reply("CP-174", record=await _record(ctx, request))
+        await ctx.reply("CP-174", buttons=(back_row(ctx),), record=await _record(ctx, request))
         return
     if file is None or (ext := expenses_api.file_extension(file.mime)) is None:
-        await ctx.reply("CP-075", record=await _record(ctx, request))
+        await ctx.reply("CP-075", buttons=(back_row(ctx),), record=await _record(ctx, request))
         return
     if ext != "xml":
-        await ctx.set_focus(_DOC, {**state, **keep_file(msg)})
-        await ctx.reply("CP-076", record=await _record(ctx, request))
+        await ask_at(ctx, _DOC, {**state, **keep_file(msg)})
+        await ctx.reply("CP-076", buttons=(back_row(ctx),), record=await _record(ctx, request))
         return
     read = await _read_xml(ctx, seams, request, file)
     if read is None or not read.total:
         supplier = await supplier_name(ctx, request.supplier_id)
-        await ctx.reply("CP-178", record=await _record(ctx, request), supplier=supplier)
+        await ctx.reply(
+            "CP-178", buttons=(back_row(ctx),), record=await _record(ctx, request), supplier=supplier
+        )
         return
     await _file(ctx, seams, request, read, "CP-174")
 
@@ -166,7 +171,12 @@ def doc_number(text: str) -> tuple[str, int] | None:
 
 
 async def _ask_total(ctx: ModuleContext, request: records.Request) -> None:
-    await ctx.reply("CP-175", record=await _record(ctx, request), currency=request.currency)
+    await ctx.reply(
+        "CP-175",
+        buttons=(back_row(ctx),),
+        record=await _record(ctx, request),
+        currency=request.currency,
+    )
 
 
 @step(_DOC)
@@ -175,9 +185,9 @@ async def _typed_doc(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text
         return
     state, request = found
     if (number := doc_number(text)) is None:
-        await ctx.reply("CP-076", record=await _record(ctx, request))
+        await ctx.reply("CP-076", buttons=(back_row(ctx),), record=await _record(ctx, request))
         return
-    await ctx.set_focus(_TOTAL, {**state, "doc": f"{number[0]}-{number[1]}"})
+    await ask_at(ctx, _TOTAL, {**state, "doc": f"{number[0]}-{number[1]}"})
     await _ask_total(ctx, request)
 
 
@@ -197,11 +207,11 @@ async def _typed_total(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
     try:
         file = await sent_file(seams, kept_message(msg, state))
     except MediaUnavailable:
-        await ctx.reply("CP-180", record=await _record(ctx, request))
+        await ctx.reply("CP-180", buttons=(back_row(ctx),), record=await _record(ctx, request))
         return
     if file is None or (ext := expenses_api.file_extension(file.mime)) is None:
-        await ctx.set_focus(_FILE, {"request": request.id})
-        await ctx.reply("CP-075", record=await _record(ctx, request))
+        await ask_at(ctx, _FILE, {"request": request.id})
+        await ctx.reply("CP-075", buttons=(back_row(ctx),), record=await _record(ctx, request))
         return
     typed = invoice.Found(state["doc"], total, request.currency, file.data, file.mime, ext)
     await _file(ctx, seams, request, typed, "CP-180")
@@ -220,8 +230,8 @@ async def _from_thread(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
         return
     mail = [found[0], number_in(place), found[1]]
     if found[1].lower().endswith(".pdf"):
-        await ctx.set_focus(_DOC, {"request": request.id, "mail": mail})
-        await ctx.reply("CP-076", record=await _record(ctx, request))
+        await ask_at(ctx, _DOC, {"request": request.id, "mail": mail})
+        await ctx.reply("CP-076", buttons=(back_row(ctx),), record=await _record(ctx, request))
         return
     await ctx.close_focus()
     ctx.after_commit(lambda task: _from_mail(seams, task, msg, request.id, mail, None))
@@ -507,8 +517,8 @@ async def _sunat(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
     if await _supplier_ruc(ctx, request) is None:
         await SCREENS["card"](ctx, seams, msg, arg)
         return
-    await ctx.set_focus(_SUNAT, {"request": request.id})
-    await ctx.reply("CP-076", record=await _record(ctx, request))
+    await ask_at(ctx, _SUNAT, {"request": request.id})
+    await ctx.reply("CP-076", buttons=(back_row(ctx),), record=await _record(ctx, request))
 
 
 @step(_SUNAT)
@@ -519,7 +529,7 @@ async def _asked_sunat(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
     _, request = found
     number, ruc = doc_number(text), await _supplier_ruc(ctx, request)
     if number is None or ruc is None:
-        await ctx.reply("CP-076", record=await _record(ctx, request))
+        await ctx.reply("CP-076", buttons=(back_row(ctx),), record=await _record(ctx, request))
         return
     await ctx.close_focus()
     key = DocKey(ruc, _FACTURA, number[0], number[1], "recibido")
@@ -597,8 +607,8 @@ async def _merma(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
     if request is None or await records.has_merma(ctx.conn, request.id):
         await SCREENS["card"](ctx, seams, msg, arg)
         return
-    await ctx.set_focus(_NOTE, {"request": request.id})
-    await ctx.reply("CP-065", record=await _record(ctx, request))
+    await ask_at(ctx, _NOTE, {"request": request.id})
+    await ctx.reply("CP-065", buttons=(back_row(ctx),), record=await _record(ctx, request))
 
 
 @step(_NOTE)
@@ -657,3 +667,57 @@ async def _documents(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg:
         await SCREENS["card"](ctx, seams, msg, arg)
         return
     await ctx.reply("CP-067", record=await _record(ctx, request), links=folder_url(folder))
+
+
+async def _reask_file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the invoice's file again for "Volver" (R-K46)."""
+    if (request := await _fileable(ctx, seams, msg, str(state["request"]))) is None:
+        return
+    await ask_at(ctx, _FILE, state)
+    await ctx.reply("CP-075", buttons=(back_row(ctx),), record=await _record(ctx, request))
+
+
+async def _reask_doc(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the invoice's series and number again for "Volver" (R-K46)."""
+    if (request := await _fileable(ctx, seams, msg, str(state["request"]))) is None:
+        return
+    await ask_at(ctx, _DOC, state)
+    await ctx.reply("CP-076", buttons=(back_row(ctx),), record=await _record(ctx, request))
+
+
+async def _reask_total(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the invoice's total again for "Volver" (R-K46)."""
+    if (request := await _fileable(ctx, seams, msg, str(state["request"]))) is None:
+        return
+    await ask_at(ctx, _TOTAL, state)
+    await _ask_total(ctx, request)
+
+
+async def _reask_sunat(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the series and number to search SUNAT again for "Volver" (R-K46)."""
+    if (request := await _fileable(ctx, seams, msg, str(state["request"]))) is None:
+        return
+    if await _supplier_ruc(ctx, request) is None:
+        await ctx.close_focus()
+        await SCREENS["card"](ctx, seams, msg, str(state["request"]))
+        return
+    await ask_at(ctx, _SUNAT, state)
+    await ctx.reply("CP-076", buttons=(back_row(ctx),), record=await _record(ctx, request))
+
+
+async def _reask_note(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the merma note again for "Volver" (R-K46)."""
+    request = await visible_request(ctx, str(state["request"]))
+    if request is None or await records.has_merma(ctx.conn, request.id):
+        await ctx.close_focus()
+        await SCREENS["card"](ctx, seams, msg, str(state["request"]))
+        return
+    await ask_at(ctx, _NOTE, state)
+    await ctx.reply("CP-065", buttons=(back_row(ctx),), record=await _record(ctx, request))
+
+
+REASK[_FILE] = _reask_file
+REASK[_DOC] = _reask_doc
+REASK[_TOTAL] = _reask_total
+REASK[_SUNAT] = _reask_sunat
+REASK[_NOTE] = _reask_note
