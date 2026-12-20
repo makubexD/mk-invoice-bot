@@ -192,6 +192,11 @@ EXPENSES = Catalog(
         "GA-053": "Ya está anotado que falta {document}.",
         "GA-054": "¿Cuál ya no falta?",
         "GA-055": "La factura {doc} ya está en otro gasto de este proveedor. No la guardé.",
+        "GA-056": (
+            "La fila {row} del libro de bancos cambió antes de que pudiera confirmarla. "
+            "Yo escribí: {date} · {concept} · {amount}. No la volveré a escribir. "
+            "Si el cambio está bien, no hagas nada; si fue un error, vuelve a poner esos datos en la fila."
+        ),
         "GA-048": "Ese RUC no es válido ({reason}). Envíamelo de nuevo.",
         "GA-049": "SUNAT no tiene el RUC {ruc}. Revísalo y envíamelo de nuevo.",
         "GA-123": "De ninguno",
@@ -288,6 +293,7 @@ EXPENSES = Catalog(
         "count_lines": ("los totales por revisar", "\n✗ 1 pago sin carpeta"),
         "currency": ("la moneda", "USD"),
         "date": ("la fecha", "05/12"),
+        "row": ("el número de fila en la hoja", "24"),
         "doc": ("el número de la factura", "F001-45"),
         "field": ("el dato que falta", "el monto"),
         "invoice": ("la factura, o que falta", "F001-45"),

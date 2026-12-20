@@ -63,6 +63,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 63    | Host            | The webhook watch alerts only on the desktop           | A: also a Telegram message           |
 | 65    | Catálogo        | Renaming a product to another product's name           | A: refuse, name the other            |
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
+| 73    | Gastos          | A book row typed over before the bot confirmed it      | Decided 2026-12-20: A, built         |
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
 | 76    | Recibos         | An approved receipt is never asked its container       | A: ask after "Aprobado"              |
 | 77    | Embarques       | "Zarpó" accepts a sailing date in the future           | A: refuse a date after today         |
@@ -709,7 +710,7 @@ every sync reads it again, the payment has no confirmed bot row, and the month c
 | ------------------------------------------------------------- | ----------------------------------------------------- |
 | A. One message naming the row, to fix or accept / B. As today | A: the payment would otherwise look unpaid in silence |
 
-- **Blocks:** a small brief in `expenses/book.py` (`AppendResult.held` has no reader).
+- **Decided 2026-12-20:** A, built. The admins get GA-056 once per held row (R-G15).
 - **Source:** edge review of bank and expenses (12-19).
 
 ### 74. Bancos: who enters the movements that are not expenses (E-D041)
