@@ -100,6 +100,8 @@ PERMISSIONS_STEP = "permissions"
 PERSON_STEP = "person"
 INVITE_NAME_STEP = "inv_name"
 INVITE_AREAS_STEP = "inv_areas"
+#: The invite-name and person e-mail steps take typed text as the answer (R-A23).
+TEXT_STEPS = frozenset({INVITE_NAME_STEP, person_email.STEP})
 INVITE_CHANNEL_STEP = "inv_channel"
 COVERED_STEP = "cov_whose"
 HOLDER_STEP = "cov_holder"

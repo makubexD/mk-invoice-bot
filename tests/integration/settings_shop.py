@@ -165,14 +165,19 @@ async def _handle(ctx: ModuleContext, msg: InboundMessage) -> None:
 
 
 async def start(
-    pool: Pool, tmp_path: Path, shop: Shop, channel: Channel = "telegram", yaml_text: str = ERP_YAML
+    pool: Pool,
+    tmp_path: Path,
+    shop: Shop,
+    channel: Channel = "telegram",
+    yaml_text: str = ERP_YAML,
+    available: Mapping[str, Any] | None = None,
 ) -> Chat:
     """Wire the admin and the made-up module over clean kernel tables."""
     async with pool.connection() as conn:
         for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     (tmp_path / "erp.yaml").write_text(yaml_text, encoding="utf-8")
-    available: Mapping[str, Any] = {**AVAILABLE, "shop": shop.build}
-    erp = await erp_wiring(pool, tmp_path, load_config(EXAMPLE_CONFIG), available, code_key=CODE_KEY)
+    factories = {**AVAILABLE, "shop": shop.build} if available is None else available
+    erp = await erp_wiring(pool, tmp_path, load_config(EXAMPLE_CONFIG), factories, code_key=CODE_KEY)
     assert erp is not None
     return Chat(pool, erp.front_door, channel)

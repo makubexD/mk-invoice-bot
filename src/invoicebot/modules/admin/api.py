@@ -7,7 +7,7 @@ from invoicebot.kernel.registry import AREA_TITLES, FileSteps, MenuEntry, Module
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.admin import NAME, join, messages, module_screens, settings_change
 from invoicebot.modules.admin import texts_es as texts
-from invoicebot.modules.admin.handler import COMMAND, PREFIX, AdminHandler
+from invoicebot.modules.admin.handler import COMMAND, PREFIX, TEXT_STEPS, AdminHandler
 from invoicebot.modules.admin.settings import live_section, paid_templates_on
 
 __all__ = ["NAME", "build", "paid_templates_on"]
@@ -33,7 +33,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
             guides.ADMIN,
         ),
         catalog=texts.ADMIN_CATALOG,
-        text_steps=messages.TEXT_STEPS | settings_change.TEXT_STEPS | module_screens.TEXT_STEPS,
+        text_steps=messages.TEXT_STEPS | settings_change.TEXT_STEPS | module_screens.TEXT_STEPS | TEXT_STEPS,
         files=FileSteps(
             frozenset({settings_change.IMAGE_STEP}),
             lambda _focus: None,

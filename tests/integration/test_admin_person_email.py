@@ -3,26 +3,60 @@
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 import pytest_asyncio
 
 from integration.admin_chat import OWNER, Chat, Pool, titles
-from integration.settings_shop import Shop, start
+from integration.settings_shop import ERP_YAML, Shop, start
 from integration.test_admin_settings_change import Owner
-from invoicebot.channels.base import OutboundMessage
+from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.kernel import store
+from invoicebot.kernel.registry import Catalog, MenuEntry, Module, ModuleContext
+from invoicebot.kernel.wiring import ModuleFactory
+from invoicebot.modules import AVAILABLE
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
 ADDRESS = "ana.copia@example.com"
 _SINCE = datetime(2026, 1, 1, tzinfo=UTC)
+_VENTAS_YAML = ERP_YAML.replace("enabled: [admin, shop]", "enabled: [admin, shop, ventas]", 1)
+
+
+class _Recorder:
+    """The fake ``ventas`` module's handler: it records each command it is given."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
+        self.calls.append(msg.text)
+
+
+def _ventas_factory(recorder: _Recorder) -> ModuleFactory:
+    """Return the factory of a fake ``ventas`` module whose handler is ``recorder``."""
+
+    def build(erp: Any, roles: Any, deps: Any) -> Module:
+        entry = MenuEntry("ventas", "Ventas")
+        return Module("ventas", "ventas", "Ventas", (entry,), "ve_", recorder, Catalog("VE-", {}))
+
+    return build
 
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def owner(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Owner]:
     shop = Shop()
     yield Owner(await start(db_pool, tmp_path, shop), shop)
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (OWNER,))
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def ventas_owner(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Owner]:
+    shop = Shop()
+    available = {**AVAILABLE, "shop": shop.build, "ventas": _ventas_factory(_Recorder())}
+    yield Owner(await start(db_pool, tmp_path, shop, yaml_text=_VENTAS_YAML, available=available), shop)
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (OWNER,))
 
@@ -105,6 +139,16 @@ async def test_the_admin_command_at_the_question_is_not_saved(owner: Owner) -> N
 
     assert menu.rule_id == "AD-001"
     assert await _emails(owner) == []
+
+
+async def test_an_address_that_starts_like_a_command_is_saved(ventas_owner: Owner) -> None:
+    """R-A23: "ventas@empresa.example" at the e-mail step is the address, not the ventas command."""
+    await _ask(ventas_owner)
+
+    [saved] = await ventas_owner.say("ventas@empresa.example")
+
+    assert saved.rule_id == "AD-038"
+    assert await _emails(ventas_owner) == ["ventas@empresa.example"]
 
 
 async def test_a_person_without_admin_cannot_set_an_address(owner: Owner) -> None:
