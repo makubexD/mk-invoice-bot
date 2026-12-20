@@ -88,6 +88,15 @@ def _cut(title: str, limit: int) -> str:
     return title if len(title) <= limit else f"{title[: limit - 1]}…"
 
 
+#: The suffix of the copy handed to capture, so a redelivery of a press adds nothing (D4).
+_CAPTURE_COPY_SUFFIX = "#k"
+
+
+def capture_copy(msg: InboundMessage) -> InboundMessage:
+    """Return the ``#k`` copy of ``msg`` that capture takes (D4)."""
+    return msg.model_copy(update={"external_id": f"{msg.external_id}{_CAPTURE_COPY_SUFFIX}"})
+
+
 class ReceiptTake(Enum):
     """What capture did with a receipt user's message (R-U3)."""
 
@@ -246,6 +255,11 @@ class KernelContext:
         pending = {"channel": msg.channel, "external_id": msg.external_id}
         await self.set_focus(self.focus.step, {**self.focus.state, K_FILE: pending})
         return Button(id=PRESS_CAPTURE, title=self.texts[BUTTON_IS_INVOICE])
+
+    async def capture_file(self, msg: InboundMessage) -> None:
+        """Hand ``msg``'s file to capture as the ``#k`` copy; nothing when capture is off (D4, R-G54)."""
+        if self.services.capture is not None:
+            await self.services.capture(self.conn, capture_copy(msg))
 
     def hash_code(self, code: str) -> str:
         """The digest to store for an invite or link code, never the code (E-D222)."""

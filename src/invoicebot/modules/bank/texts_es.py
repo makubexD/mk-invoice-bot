@@ -15,6 +15,11 @@ FOLDER = "BA-103"
 PENDING = "BA-026"
 #: The piece of BA-003 for when the last closed month is missing too.
 ALSO_LAST = "BA-017"
+#: The question and note of a statement sent with no step open (R-G54).
+OFFER_QUESTION = "BA-060"
+OFFER_RELEASED = "BA-061"
+#: The button that files a held statement as a statement (R-G54).
+OFFER_YES = "BA-062"
 #: ``{action}`` of BA-002 and BA-011: whether a password was removed.
 ACTION_UNLOCKED = "BA-501"
 ACTION_PLAIN = "BA-502"
@@ -143,6 +148,12 @@ BANK = Catalog(
         "BA-054": "El .zip trae demasiados archivos o pesa demasiado. Envíalo en partes.",
         "BA-055": "No pude archivar: {names}.",
         "BA-056": "Sin cambios, pesan demasiado: {names}.",
+        "BA-060": "Parece el estado de cuenta {account} de {month} {year}. ¿Qué es?",
+        "BA-061": (
+            "No respondiste: traté el archivo como factura. Si era el estado de cuenta, envíalo otra vez "
+            "desde Admin → Estados de cuenta."
+        ),
+        "BA-062": "Estado de cuenta",
         "BA-101": "Enviar estados",
         "BA-102": "Más tarde",
         "BA-103": "Ver carpeta",
@@ -186,6 +197,7 @@ BANK = Catalog(
         "BA-104": LABEL,
         "BA-105": LABEL,
         "BA-106": LABEL,
+        "BA-062": LABEL,
         "BA-503": SUMMARY_LINE,
         "BA-504": SUMMARY_LINE,
         "BA-505": SUMMARY_LINE,
