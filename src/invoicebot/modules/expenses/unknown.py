@@ -47,7 +47,7 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
     """Link open unknown lines to rows added later, then ask the next line (R-G45, E-D740)."""
     accounts = {account.code: account for account in env.settings.accounts}
     async with task.transaction() as conn:
-        lines = [line for line in await bank_api.open_lines(conn) if line.code in accounts]
+        lines = await close_gone_differences(task, conn, accounts)
         taken = await bank_api.linked_rows(conn)
         periods = dict.fromkeys((line.code, line.year, line.month) for line in lines)
         for code, year, month in periods:

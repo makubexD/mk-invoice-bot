@@ -662,5 +662,26 @@ async def test_the_pass_asks_a_line_whose_difference_row_left_the_book(
 
     await unknown.run(env, task)
 
-    assert len(await _sent(db_pool, before)) == 1
+    [question] = await _sent(db_pool, before)
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("gone", True, None, row_id)
+
+
+async def test_the_pass_links_a_new_row_to_a_line_whose_difference_row_left_the_book(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D737, E-D740: a gone difference whose row was re-added is linked and not asked."""
+    old_row = await _book_row(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (old_row,))
+        await conn.commit()
+    await _matched(
+        db_pool, "BA-PEN", 2026, 11, (Line(DAY, "TAXI EJEMPLO", "out", Decimal("125.00")),), asks={1: old_row}
+    )
+    new_row = await _book_row(db_pool, out_pen=Decimal("125.00"))
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("gone", False, new_row, old_row)
