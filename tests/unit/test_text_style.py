@@ -191,6 +191,9 @@ _RUN_TIME_IDS = frozenset(
         "modules.catalog.screens_home: ctx.texts[listed.new_title]",
         "modules.catalog.view: ctx.texts[title]",
         "modules.expenses.screens_card: ctx.texts[PIECES[title]]",
+        # The remembered answer's piece, already cut (R-G45).
+        "modules.expenses.unknown: title",
+        "modules.expenses.unknown: texts[PIECES[piece]]",
         "modules.exports.reminders: task.texts[do[1]]",
         "modules.exports.screens_card: ctx.texts[found[1]]",
         "modules.exports.screens_files: ctx.texts[label]",
