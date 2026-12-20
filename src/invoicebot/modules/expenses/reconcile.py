@@ -158,9 +158,9 @@ async def _confirmed_before(conn: Conn, rows: dict[int, BookRow]) -> set[int]:
         return set()
     cur = await conn.execute(
         "SELECT DISTINCT subject FROM k_audit "
-        "WHERE module = 'expenses' AND action = 'itf_corrected' "
+        "WHERE module = 'expenses' AND action = %s "
         "AND detail->>'new_concept' = %s AND subject = ANY(%s)",
-        (book.ITF_CONFIRMED, subjects),
+        (book.ITF_CORRECTED, book.ITF_CONFIRMED, subjects),
     )
     return {int(subject.removeprefix("book:")) for (subject,) in await cur.fetchall()}
 

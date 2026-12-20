@@ -410,6 +410,47 @@ async def test_a_moved_bot_itf_row_prefers_the_line_with_its_own_concept(
     ]
 
 
+async def test_a_relabelled_bot_itf_row_keeps_its_place_next_to_an_owner_line(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G46: a relabelled bot ITF row keeps its place beside a present owner ITF line."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    _seed(env, 8, "BA", TODAY, book.ITF_CONFIRMED, None, Decimal("0.10"))
+    _seed(env, 9, "BA", TODAY, book.ITF_CONFIRMED, None, Decimal("0.10"))
+    await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+    _seed(env, 8, "BA", TODAY, book.ITF_UNVERIFIED, None, Decimal("0.10"))
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (synced.added, synced.gone) == (0, [])
+    rows = await _rows(db_pool)
+    bot = next(row for row in rows if row.kind == "itf")
+    assert (bot.concept, bot.state, bot.sheet_row) == (book.ITF_UNVERIFIED, "present", 8)
+    owners = [row for row in rows if row.origin == "owner" and row.sheet_row == 9]
+    assert [(row.concept, row.state) for row in owners] == [(book.ITF_CONFIRMED, "present")]
+
+
+async def test_a_moved_relabelled_bot_itf_row_does_not_take_the_owner_line(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G46: a moved relabelled bot ITF row does not take the line a present owner row accounts for."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    _seed(env, 8, "BA", TODAY, book.ITF_CONFIRMED, None, Decimal("0.10"))
+    _seed(env, 9, "BA", TODAY, book.ITF_CONFIRMED, None, Decimal("0.10"))
+    await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+    del env.sheets.grid[(env.settings.book.spreadsheet_id, env.settings.book.tab)][8]
+    _seed(env, 10, "BA", TODAY, book.ITF_UNVERIFIED, None, Decimal("0.10"))
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (synced.added, synced.gone) == (0, [])
+    rows = await _rows(db_pool)
+    owners = [row for row in rows if row.origin == "owner" and row.sheet_row == 9]
+    assert [(row.concept, row.state) for row in owners] == [(book.ITF_CONFIRMED, "present")]
+
+
 async def test_an_itf_row_relabelled_in_place_is_still_claimed(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:

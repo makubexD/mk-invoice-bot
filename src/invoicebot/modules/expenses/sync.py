@@ -113,7 +113,7 @@ async def _sync_itf(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> 
 async def _match_statements(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:
     with _skipping_refused("the statement matching", refused):
         await reconcile.run(env, task)
-    with _skipping_refused("the book append", refused):
+    with _skipping_refused("the fee rows append", refused):
         await book.append_pending(task.transaction, env.sheets, env.settings.book, task.now())
     with _skipping_refused("the unknown lines", refused):
         await unknown.run(env, task)
