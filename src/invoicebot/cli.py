@@ -13,7 +13,9 @@ sink) and either creates its spreadsheet with the header or checks an existing o
 prints the ids for the private config (R-6.2, D129, D145). ``telegram`` lists the private
 senders who pressed Start and registers, inspects or deletes the bot's webhook, reading its
 token and secret from the age store (D186, R-9.9); ``telegram webhook --check`` exits 3
-when Telegram holds updates it cannot deliver (D201). ``whatsapp webhook`` reads or sets the
+when Telegram holds updates it cannot deliver (D201); ``telegram alert`` queues BR-O11 through
+the outbox, reads no secret, and exits 2 without ``DATABASE_URL`` or the owner's
+``telegram_user_id``. ``whatsapp webhook`` reads or sets the
 Meta app's callback (D237); it exits 4 when the config has no WhatsApp channel.
 """
 
@@ -28,6 +30,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -130,8 +133,10 @@ from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
+from invoicebot.pipeline.outgoing import queue_rate_limited_owner_alert
 from invoicebot.pipeline.pending_auth import GOOGLE, MICROSOFT
 from invoicebot.pipeline.resume import resume_waiting
+from invoicebot.rules.messages_es import MESSAGES, WEBHOOK_WATCH_REASON_DESC
 from invoicebot.secrets import Secrets, SecretStore, load_identity
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
@@ -264,6 +269,14 @@ def _add_catalog_parsers(subparsers: argparse._SubParsersAction[argparse.Argumen
     )
 
 
+def _add_telegram_alert_parser(
+    telegram_sub: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """Add ``telegram alert`` (BR-O11, D240)."""
+    alert = telegram_sub.add_parser("alert", help="queue a webhook-watch alert to the owner on Telegram")
+    alert.add_argument("reason", choices=sorted(WEBHOOK_WATCH_REASON_DESC), help="what the webhook watch saw")
+
+
 def _parser() -> argparse.ArgumentParser:
     """Return the parser for ``invoicebot`` and its subcommands (S10.5)."""
     parser = argparse.ArgumentParser(prog="invoicebot")
@@ -320,6 +333,7 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="exit 3 when Telegram holds updates it cannot deliver",
     )
+    _add_telegram_alert_parser(telegram_sub)
     _add_whatsapp_parser(subparsers)
     rehearse = subparsers.add_parser(
         "rehearse",
@@ -806,10 +820,14 @@ def _telegram(
 
     The token and the webhook secret come from the age store, so neither is typed
     or printed. A failure names the missing secret or Telegram's status, never a
-    value or the request URL.
+    value or the request URL. ``telegram alert`` queues BR-O11 through the outbox,
+    reads no secret, and exits 2 without ``DATABASE_URL`` or the owner's
+    ``telegram_user_id``.
     """
     if "telegram" not in enabled_chat_channels(cfg.channels):
         parser.error("the telegram channel is not enabled in the config")
+    if args.telegram_command == "alert":
+        return _telegram_alert(parser, settings, cfg, args, show)
     secrets_path, identity_path = settings.secrets_path, settings.age_identity_path
     if secrets_path is None or identity_path is None:
         parser.error("SECRETS_PATH and AGE_IDENTITY_PATH must be set to run telegram")
@@ -843,6 +861,39 @@ def _check_webhook_secret(
         return
     if not webhook_secret_is_strong(secrets.get("telegram_webhook_secret")):
         parser.error("the secret store has a weak telegram_webhook_secret (D184): make a new one")
+
+
+def _telegram_alert(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+) -> int:
+    """Queue BR-O11 to the owner on Telegram, reading no secret (D240)."""
+    owner = cfg.profiles.get(cfg.owner.profile)
+    if owner is None or owner.telegram_user_id is None:
+        parser.error("the owner profile needs telegram_user_id to receive a telegram alert")
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set to queue a telegram alert")
+    queued = asyncio.run(_queue_telegram_alert(settings.database_url, cfg, args.reason))
+    show("alert queued" if queued else "alert already sent")
+    return 0
+
+
+async def _queue_telegram_alert(database_url: str, cfg: Config, reason: str) -> bool:
+    """Claim BR-O11:<reason> and queue its message to the owner in one transaction (D240)."""
+    text = MESSAGES["BR-O11"].format(reason_desc=WEBHOOK_WATCH_REASON_DESC[reason])
+    every = timedelta(hours=cfg.ops.self_alerts.realert_hours)
+    pool = create_pool(database_url)
+    await pool.open(wait=True)
+    try:
+        async with pool.connection() as conn, conn.transaction():
+            return await queue_rate_limited_owner_alert(
+                conn, cfg.owner.profile, f"BR-O11:{reason}", every, "BR-O11", text
+            )
+    finally:
+        await pool.close()
 
 
 async def _run_telegram(

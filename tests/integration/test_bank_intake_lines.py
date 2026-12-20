@@ -221,13 +221,18 @@ async def test_same_file_again_is_ba_008_and_adds_no_lines(bank: _Bank) -> None:
 
 async def test_a_filed_statement_without_lines_is_read_when_sent_again(bank: _Bank) -> None:
     """R-G42: a statement filed before lines were read is read on resending and replies BA-023."""
+    data = _statement()
+    banco = await bank.folders.ensure_folder("root", "Banco A")
+    soles = await bank.folders.ensure_folder(banco, "Soles")
+    month = await bank.folders.ensure_folder(soles, "2026")
+    file_id = await bank.folders.put_file(month, NAME_PEN, data, "application/pdf")
     async with bank.pool.connection() as conn:
         await bank_store.record_statement(
             conn,
             account_code="BA-PEN",
             year=2026,
             month=11,
-            file_id="f1",
+            file_id=file_id,
             file_name=NAME_PEN,
             total_in=None,
             total_out=None,
@@ -235,7 +240,7 @@ async def test_a_filed_statement_without_lines_is_read_when_sent_again(bank: _Ba
             filed_by=OWNER,
         )
 
-    replies = await bank.send(_statement())
+    replies = await bank.send(data)
 
     assert [r.rule_id for r in replies] == ["BA-023"]
     assert replies[0].text == f"{HEADING}Ya tenía {NAME_PEN}. Ahora leí sus movimientos: 4."

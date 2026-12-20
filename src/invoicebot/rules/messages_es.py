@@ -330,6 +330,7 @@ MESSAGES: dict[str, str] = {
     "BR-O08": "🔁 La tarea periódica «{task}» falló {n} veces seguidas. Mira el registro del bot.",
     "BR-O09": "🕒 La tarea diaria «{task}» no ha corrido en más de {hours} h. Mira el registro del bot.",
     "BR-O10": "📚 El padrón de RUC no se actualiza hace {days} días. Mira el registro del bot.",
+    "BR-O11": "🔗 Vigilante del webhook: {reason_desc}. Mira el registro del equipo.",
     "GAP_admin": "🧩 Falta configurar: {kind_desc} — {subject}.{issue_line}",
     "GAP_DIGEST_admin": "🧩 Pendientes de configuración:\n{gap_lines}",
 }
@@ -382,6 +383,13 @@ BACKUP_REASON_DESC: dict[str, str] = {
     "encrypt": "no pude cifrar el respaldo",
     "upload": "no pude subirlo a OneDrive",
     "unfinished": "no llegó a terminar",
+}
+
+#: BR-O11 ``reason_desc``: what the host's webhook watch could not mend (D240).
+WEBHOOK_WATCH_REASON_DESC: dict[str, str] = {
+    "stuck": "Telegram sigue sin entregar los mensajes y no pude repararlo",
+    "died": "falló antes de terminar",
+    "whatsapp": "no pude actualizar la dirección de WhatsApp",
 }
 
 #: Spec 06 §3 ``kind_desc``: the capability each gap kind is missing, keyed by kind.

@@ -27,9 +27,6 @@ logger = logging.getLogger(__name__)
 
 _NAME = "lines_backfill"
 _EVERY = timedelta(minutes=10)
-#: The largest saved copy the backfill reads, the same size as the PDF unlocker cap
-#: (``pdfunlock/unlock.py`` ``DEFAULT_MAX_BYTES``); a longer file is refused as unreadable.
-_MAX_PDF_BYTES = 20_000_000
 _COPY_UNREADABLE = "BA-029"
 _LINES_MISMATCH = "BA-030"
 _TOTALS_UNREADABLE = "BA-031"
@@ -111,8 +108,8 @@ async def _read_copy(
     reading: asyncio.Lock,
 ) -> lines.Read | lines.Mismatch | lines.Unreadable | _Unusable:
     """Open the saved copy and read its lines one at a time; a Drive failure goes on to the caller."""
-    data = await seams.folders.read_file(row.file_id, _MAX_PDF_BYTES)
-    if len(data) > _MAX_PDF_BYTES:
+    data = await seams.folders.read_file(row.file_id, intake.MAX_PDF_BYTES)
+    if len(data) > intake.MAX_PDF_BYTES:
         return _Unusable("TooLarge")
     async with reading:
         try:
