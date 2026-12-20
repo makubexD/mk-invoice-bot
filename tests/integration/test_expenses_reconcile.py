@@ -225,6 +225,20 @@ async def test_a_confirmed_itf_row_of_an_unmatched_month_is_left_and_counted(
     )
 
 
+async def test_an_unmatched_itf_line_with_no_row_is_not_in_por_preguntar(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: an unmatched ITF line with no ITF row is left out of "Por preguntar"."""
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    [sent] = await _sent(db_pool, before)
+    assert sent.text == "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 1. Coinciden: 0.\n"
+
+
 async def test_a_refusal_on_an_older_statement_still_matches_the_newer_and_raises(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:

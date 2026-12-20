@@ -132,6 +132,7 @@ async def _reconcile(env: ExpensesEnv, task: TaskContext, account: Account, year
     confirmed = await _confirm_itf(env, task, account.currency, matched.values(), rows)
     unmatched = [line for line in lines if line.nn not in matched]
     fees = tuple(line for line in unmatched if matching.kind_of(line) == "fee")
+    left = sum(1 for line in unmatched if line.nn in asks or matching.kind_of(line) == "other")
     taken = set(matched.values()) | set(asks.values())
     listed = _listed(rows.values(), year, month, taken, account.currency)
     summary = _Summary(
@@ -142,7 +143,7 @@ async def _reconcile(env: ExpensesEnv, task: TaskContext, account: Account, year
         len(matched),
         fees,
         confirmed,
-        len(unmatched) - len(fees),
+        left,
         listed,
     )
     questions = _questions(account, lines, rows, asks)
