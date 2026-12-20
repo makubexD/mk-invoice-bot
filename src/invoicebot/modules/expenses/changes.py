@@ -37,7 +37,12 @@ _REWRITABLE_ROWS = "expense_id = %s AND state = 'pending' AND sheet_row IS NULL"
 
 
 async def _open(conn: Conn, expense_id: int) -> Expense:
-    """Return the expense, or raise ``ValueError`` when it does not exist or is cancelled."""
+    """Return the expense, locked until commit so what a change checked still holds when it writes.
+
+    Raises:
+        ValueError: it does not exist or is cancelled.
+    """
+    await expenses.lock_for_naming(conn, expense_id)
     expense = await expenses.get(conn, expense_id)
     if expense is None:
         raise ValueError(f"no expense {expense_id}")
@@ -73,7 +78,6 @@ async def expect_document(
 
     Names are compared without regard to capitals.
     """
-    await expenses.lock_for_naming(conn, expense_id)  # two presses must not both add it
     expense = await _open(conn, expense_id)
     if kind not in _EXPECTABLE:
         raise ValueError(f"a {kind} document cannot be expected this way")
@@ -90,7 +94,6 @@ async def expect_document(
 
 async def drop_expected(conn: Conn, expense_id: int, document_id: int, *, actor: str, now: datetime) -> bool:
     """Stop expecting a document that has no file; False when nothing matched (R-G13)."""
-    await expenses.lock_for_naming(conn, expense_id)
     expense = await _open(conn, expense_id)
     # The row goes: one left behind would count when the next file of its kind is numbered.
     cur = await conn.execute(

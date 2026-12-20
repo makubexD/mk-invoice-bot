@@ -1,6 +1,7 @@
 """R-G11 to R-G14, R-G25: payments, documents, the invoice, the category and cancelling an expense."""
 
-from collections.abc import AsyncIterator
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -271,3 +272,83 @@ async def test_a_cancelled_expense_frees_its_invoice_number(conn: Conn) -> None:
     await changes.cancel(conn, expense.id, actor="ana", now=NOW)
 
     assert not await changes.number_taken(conn, expense.party_id, "F001-123")
+
+
+type Change = Callable[[Conn, int], Awaitable[object]]
+
+
+async def _cancel(conn: Conn, expense_id: int) -> None:
+    await changes.cancel(conn, expense_id, actor="ana", now=NOW)
+
+
+async def _pay(conn: Conn, expense_id: int) -> None:
+    await changes.add_payment(conn, expense_id, _payment(), actor="ana", now=NOW)
+
+
+async def _invoice_filed(conn: Conn, expense_id: int) -> None:
+    await changes.file_invoice(conn, expense_id, _invoice(), actor="ana", now=NOW)
+
+
+async def _no_invoice(conn: Conn, expense_id: int) -> None:
+    await changes.mark_no_invoice(conn, expense_id, actor="ana", now=NOW)
+
+
+async def _race(pool: Pool, first: Change, second: Change) -> tuple[Expense, str]:
+    """Run ``second`` while ``first`` is not yet committed; return the expense and what refused ``second``."""
+    async with pool.connection() as setup:
+        expense = await _open(setup, paid=False)
+    async with pool.connection() as one, pool.connection() as two:
+
+        async def _second() -> None:
+            async with two.transaction():
+                await second(two, expense.id)
+
+        async with one.transaction():
+            await first(one, expense.id)
+            task = asyncio.create_task(_second())
+            await _until_blocked_or_done(one, two, task)
+        try:
+            await task
+            refused = ""
+        except ValueError as err:
+            refused = str(err)
+    async with pool.connection() as check:
+        stored = await expenses.get(check, expense.id)
+    assert stored is not None
+    return stored, refused
+
+
+async def _until_blocked_or_done(watch: Conn, other: Conn, task: asyncio.Task[None]) -> None:
+    async with asyncio.timeout(10):
+        while not task.done():
+            cur = await watch.execute("SELECT cardinality(pg_blocking_pids(%s))", (other.info.backend_pid,))
+            row = await cur.fetchone()
+            if row is not None and row[0]:
+                return
+            await asyncio.sleep(0.02)
+
+
+async def test_no_invoice_waits_for_a_filing_in_progress(db_pool: Pool) -> None:
+    """R-G14: an invoice being filed is not overwritten with "no invoice"."""
+    stored, refused = await _race(db_pool, _invoice_filed, _no_invoice)
+
+    assert stored.invoice_state == "filed"
+    assert "already has its invoice" in refused
+
+
+async def test_cancel_waits_for_a_payment_in_progress(db_pool: Pool) -> None:
+    """R-G8: an expense getting its payment is not cancelled."""
+    stored, refused = await _race(db_pool, _pay, _cancel)
+
+    assert stored.state == "open"
+    assert "has a payment" in refused
+
+
+async def test_a_payment_waits_for_a_cancel_in_progress(db_pool: Pool) -> None:
+    """R-G8, R-G11: an expense being cancelled gets no payment."""
+    stored, refused = await _race(db_pool, _cancel, _pay)
+
+    async with db_pool.connection() as conn:
+        assert await expenses.payments(conn, stored.id) == []
+    assert stored.state == "cancelled"
+    assert "is cancelled" in refused

@@ -111,7 +111,8 @@ async def _insert_book_row(conn: Conn, expense: Expense, payment: Payment, sheet
 
 
 async def lock_for_naming(conn: Conn, expense_id: int) -> None:
-    """Hold the expense until commit, so two files at once never take the same name (R-G10)."""
+    """Hold the expense until commit: two files at once never take one name (R-G10), and no change
+    writes over another it did not see (R-G8, R-G14)."""
     await conn.execute("SELECT 1 FROM expenses_expenses WHERE id = %s FOR UPDATE", (expense_id,))
 
 
