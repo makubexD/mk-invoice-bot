@@ -710,7 +710,7 @@ every sync reads it again, the payment has no confirmed bot row, and the month c
 | ------------------------------------------------------------- | ----------------------------------------------------- |
 | A. One message naming the row, to fix or accept / B. As today | A: the payment would otherwise look unpaid in silence |
 
-- **Decided 2026-12-20:** A, built. The admins get GA-056 once per held row (R-G15).
+- **Decided 2026-12-20:** A, built. The admin gets GA-056 once per held row (R-G15).
 - **Source:** edge review of bank and expenses (12-19).
 
 ### 74. Bancos: who enters the movements that are not expenses (E-D041)

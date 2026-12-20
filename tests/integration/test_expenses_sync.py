@@ -226,3 +226,63 @@ async def test_a_run_with_drive_down_ends_degraded(world: _World, caplog: pytest
 
     assert [getattr(record, "error_type", None) for record in caplog.records].count("TaskDegraded") == 1
     assert re.search(r"unavailable \(StorageUnavailable at \w+\.py:\d+[^)]*\)", caplog.text)
+
+
+async def test_a_row_changed_before_the_read_back_is_held_and_told_once(world: _World) -> None:
+    """R-G15: the next sync holds the changed row and sends GA-056 once with its values."""
+    synced = await _synced(world)
+    await _paid_expense(world, synced.env)
+    world.sheet.after_write = lambda: world.sheet.seed(
+        "book-sheet-id", "2026", FIRST_ROW, ["owner", "01/12/2026", "typed over"]
+    )
+    first = await synced.run()
+    world.sheet.after_write = None
+    second = await synced.run()
+    third = await synced.run()
+
+    assert first == []
+    assert [(m.rule_id, m.profile_id) for m in second] == [("GA-056", OWNER)]
+    assert f"La fila {FIRST_ROW} del libro" in second[0].text
+    assert "14/11/2026" in second[0].text
+    assert PENDING in second[0].text
+    assert "1,200.00" in second[0].text
+    assert third == []
+    assert len(world.sheet.writes) == 1
+
+
+async def test_a_row_changed_before_the_read_back_and_restored_sends_no_ga_056(world: _World) -> None:
+    """R-G15: once the bot's values are back, the next sync confirms the row and sends no GA-056."""
+    synced = await _synced(world)
+    await _paid_expense(world, synced.env)
+    world.sheet.after_write = lambda: world.sheet.seed(
+        "book-sheet-id", "2026", FIRST_ROW, ["owner", "01/12/2026", "typed over"]
+    )
+    await synced.run()
+    world.sheet.after_write = None
+    world.sheet.seed(
+        "book-sheet-id",
+        "2026",
+        FIRST_ROW,
+        ["BCP S/", "14/11/2026", PENDING, None, Decimal("1200.00"), None, None],
+    )
+
+    second = await synced.run()
+
+    assert "GA-056" not in _rules(second)
+    assert await world.book_states() == [("present", PENDING)]
+    assert len(world.sheet.writes) == 1
+
+
+async def test_a_write_whose_read_back_fails_sends_no_ga_056(world: _World) -> None:
+    """R-G15: a write that landed with its read-back down is confirmed next run, never reported held."""
+    synced = await _synced(world)
+    await _paid_expense(world, synced.env)
+    world.sheet.after_write = lambda: world.sheet.fail("read")
+
+    first = await synced.run()
+    world.sheet.after_write = None
+    second = await synced.run()
+
+    assert _rules(first + second) == []
+    assert await world.book_states() == [("present", PENDING)]
+    assert len(world.sheet.writes) == 1
