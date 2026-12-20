@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from invoicebot.kernel.files import FileText, MediaFile
+from invoicebot.kernel.mail import MailMessage
 from invoicebot.modules.expenses import candidates, mail_filing, mail_origin, names, reading, screens_register
 from invoicebot.modules.expenses.screens import chosen
 
@@ -214,6 +216,45 @@ async def test_a_mailed_credit_note_beside_an_invoice_leaves_the_invoice() -> No
     found = await candidates._of_message([factura, nota, xml], reader, RUC)  # type: ignore[arg-type]
 
     assert [candidate.doc for candidate in found] == ["F001-12"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "offered"),
+    [
+        (
+            f"FACTURA ELECTRÓNICA F001-9 RUC {RUC}\nDocumento relacionado: Nota de crédito FC01-12",
+            True,
+        ),
+        (
+            f"FACTURA ELECTRÓNICA F001-9 RUC {RUC}\nNota de crédito FC01-12 aplicada",
+            True,
+        ),
+        (
+            f"NOTA DE CRÉDITO ELECTRÓNICA   RUC {RUC}\nFC01-5\n"
+            "Documento que modifica: Factura electrónica F001-9",
+            False,
+        ),
+        (
+            unicodedata.normalize(
+                "NFD",
+                f"NOTA DE CRÉDITO ELECTRÓNICA   RUC {RUC}\nFC01-5\n"
+                "Documento que modifica: Factura electrónica F001-9",
+            ),
+            False,
+        ),
+        (f"NOTA DE DÉBITO ELECTRÓNICA RUC {RUC}\nFD01-2", False),
+    ],
+)
+async def test_a_mailed_pdf_is_a_note_only_by_its_own_title(text: str, offered: bool) -> None:
+    """R-G20: a note's title counts only before any invoice title, decomposed accents included."""
+    pdf = _file("scan.pdf", PDF, "application/pdf")
+    message = MailMessage(date(2026, 12, 15), (pdf,))
+    reader = _Reader({"scan.pdf": FileText(text)})
+
+    found = await candidates.mailed([message], reader, RUC)  # type: ignore[arg-type]
+
+    assert [mailed.candidate.doc for mailed in found] == (["F001-9"] if offered else [])
 
 
 @pytest.mark.asyncio
