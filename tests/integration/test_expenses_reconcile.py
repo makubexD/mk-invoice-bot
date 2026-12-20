@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -22,7 +24,7 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.storage import Cell, StorageRefused
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import store as bank_store
@@ -36,6 +38,32 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 OWNER = CFG.owner.profile
 BANK_PEN = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA"}
+BANK_USD = {"code": "BA-USD", "name": "Banco A USD", "currency": "USD", "sheet_code": "BA"}
+
+
+class _Sheet(FakeSheet):
+    """A sheet that can drop its next writes or refuse them with ``StorageRefused``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.drop_writes = 0
+        self.refuse_writes = 0
+
+    async def write(
+        self,
+        spreadsheet_id: str,
+        tab: str,
+        row: int,
+        first_col: str,
+        values: Sequence[Cell],
+    ) -> None:
+        if self.drop_writes:
+            self.drop_writes -= 1
+            return
+        if self.refuse_writes:
+            self.refuse_writes -= 1
+            raise StorageRefused("refused")
+        await super().write(spreadsheet_id, tab, row, first_col, values)
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -272,6 +300,48 @@ async def test_a_refusal_on_an_older_statement_still_matches_the_newer_and_raise
         assert await bank_store.unmatched_statements(conn) == [("BA-PEN", 2026, 11)]
     itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
     assert itf_row.concept == book.ITF_CONCEPT
+
+
+async def test_a_refused_statement_still_appends_the_other_statements_fee_row(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: a refused statement does not keep the other statement's fee row off the sheet."""
+    await _prepared(env, task)
+    await _file_statement(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (Line(datetime(2026, 11, 14, tzinfo=UTC).date(), "IMPUESTO ITF", "out", Decimal("0.10")),),
+    )
+    await _file_statement(
+        db_pool,
+        "BA-PEN",
+        2026,
+        12,
+        (Line(datetime(2026, 12, 1, tzinfo=UTC).date(), "COMISION MANTENIMIENTO", "out", Decimal("12.50")),),
+    )
+
+    def _refuse_once() -> None:
+        env.sheets.after_write = None
+        raise StorageRefused("sheet refused")
+
+    env.sheets.after_write = _refuse_once
+    with pytest.raises(TaskDegraded):
+        await sync.run(env, task, itf_on=True)
+
+    assert await _cells(env, 9) == [
+        "BA",
+        "01/12/2026",
+        "Comisión bancaria",
+        None,
+        Decimal("12.50"),
+        None,
+        None,
+    ]
+    async with db_pool.connection() as conn:
+        assert await bank_store.matched_months(conn) == {("BA-PEN", 2026, 12)}
+        assert await bank_store.unmatched_statements(conn) == [("BA-PEN", 2026, 11)]
 
 
 async def test_a_second_run_sends_nothing_and_adds_nothing(
@@ -651,3 +721,215 @@ async def test_a_person_holding_only_admin_gets_no_question(
             await conn.execute("DELETE FROM k_grants WHERE profile_id = 'ana'")
             await conn.execute("DELETE FROM k_people WHERE profile_id = 'ana'")
             await conn.commit()
+
+
+async def test_a_confirmation_the_sheet_does_not_take_is_retried_next_run(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: a confirmation write that does nothing leaves the month matched and is retried once."""
+    sheet = _Sheet()
+    env = replace(env, sheets=sheet)
+    await _prepared(env, task)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    sheet.drop_writes = 1
+
+    await sync.run(env, task, itf_on=True)
+
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert itf_row.sheet_row is not None
+    assert (itf_row.concept, itf_row.out_pen) == (book.ITF_CONCEPT, Decimal("0.10"))
+    assert (await _cells(env, itf_row.sheet_row))[2] == book.ITF_CONCEPT
+    async with db_pool.connection() as conn:
+        assert await bank_store.matched_months(conn) == {("BA-PEN", 2026, 11)}
+
+    await sync.run(env, task, itf_on=True)
+
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert (itf_row.concept, itf_row.out_pen) == (book.ITF_CONFIRMED, Decimal("0.10"))
+    assert (await _cells(env, itf_row.sheet_row))[2] == book.ITF_CONFIRMED
+    writes_before = len(sheet.writes)
+
+    await sync.run(env, task, itf_on=True)
+
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert (itf_row.concept, itf_row.out_pen) == (book.ITF_CONFIRMED, Decimal("0.10"))
+    assert len(sheet.writes) == writes_before
+
+
+async def test_an_itf_row_with_an_open_difference_question_is_not_retried(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: a row only asked about by an open difference question is never retried."""
+    await _prepared(env, task)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.15")),))
+    await sync.run(env, task, itf_on=True)
+    writes_before = len(env.sheets.writes)
+
+    await sync.run(env, task, itf_on=True)
+
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert itf_row.sheet_row is not None
+    assert (itf_row.concept, itf_row.out_pen) == (book.ITF_CONCEPT, Decimal("0.10"))
+    assert (await _cells(env, itf_row.sheet_row))[2] == book.ITF_CONCEPT
+    assert len(env.sheets.writes) == writes_before
+
+
+async def test_an_itf_row_whose_difference_was_answered_gone_is_not_retried(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: a row whose difference question was answered gone is never retried."""
+    await _prepared(env, task)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.15")),))
+    await sync.run(env, task, itf_on=True)
+    async with db_pool.connection() as conn:
+        assert await bank_store.answer_difference(conn, "BA-PEN", 2026, 11, 1, "gone")
+        await conn.commit()
+    writes_before = len(env.sheets.writes)
+
+    await sync.run(env, task, itf_on=True)
+
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert itf_row.sheet_row is not None
+    assert (itf_row.concept, itf_row.out_pen) == (book.ITF_CONCEPT, Decimal("0.10"))
+    assert (await _cells(env, itf_row.sheet_row))[2] == book.ITF_CONCEPT
+    assert len(env.sheets.writes) == writes_before
+
+
+async def test_a_confirmed_itf_row_the_owner_relabelled_is_left_alone(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: a row confirmed before and relabelled by the owner since is not confirmed again."""
+    await _prepared(env, task)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    await sync.run(env, task, itf_on=True)
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert itf_row.sheet_row is not None
+    _seed(
+        env,
+        itf_row.sheet_row,
+        "BA",
+        "14/11/2026",
+        book.ITF_UNVERIFIED,
+        None,
+        Decimal("0.10"),
+        None,
+        None,
+    )
+
+    await sync.run(env, task, itf_on=True)
+
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert (itf_row.concept, itf_row.out_pen) == (book.ITF_UNVERIFIED, Decimal("0.10"))
+    assert (await _cells(env, itf_row.sheet_row))[2] == book.ITF_UNVERIFIED
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT count(*) FROM k_audit WHERE module = 'expenses' AND action = 'itf_corrected' "
+            "AND subject = %s AND detail->>'new_concept' = %s",
+            (f"book:{itf_row.id}", book.ITF_CONFIRMED),
+        )
+        found = await cur.fetchone()
+    assert found == (1,)
+
+
+async def test_a_pen_row_sharing_a_sheet_code_with_usd_is_retried_in_pen(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: the retry takes the currency of the line's account when two accounts share a sheet code."""
+    sheet = _Sheet()
+    env = replace(env, sheets=sheet, settings=_settings(accounts=[BANK_PEN, BANK_USD]))
+    _seed(env, 7, "BA", "14/11/2026", "Pago", None, Decimal("2500.00"))
+    _seed(env, 8, "BA", "14/11/2026", "Pago USD", None, None, None, Decimal("3500.00"))
+    await sync.run(env, task, itf_on=True)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    sheet.drop_writes = 1
+
+    await sync.run(env, task, itf_on=True)
+
+    rows = await _rows(db_pool)
+    pen_itf = next(row for row in rows if row.kind == "itf" and row.out_pen is not None)
+    usd_itf = next(row for row in rows if row.kind == "itf" and row.out_usd is not None)
+    assert (pen_itf.concept, pen_itf.out_pen) == (book.ITF_CONCEPT, Decimal("0.10"))
+    assert (usd_itf.concept, usd_itf.out_usd) == (book.ITF_CONCEPT, Decimal("0.15"))
+
+    await sync.run(env, task, itf_on=True)
+
+    rows = await _rows(db_pool)
+    pen_itf = next(row for row in rows if row.kind == "itf" and row.out_pen is not None)
+    usd_itf = next(row for row in rows if row.kind == "itf" and row.out_usd is not None)
+    assert (pen_itf.concept, pen_itf.out_pen, pen_itf.out_usd) == (
+        book.ITF_CONFIRMED,
+        Decimal("0.10"),
+        None,
+    )
+    assert (usd_itf.concept, usd_itf.out_usd, usd_itf.out_pen) == (
+        book.ITF_CONCEPT,
+        Decimal("0.15"),
+        None,
+    )
+    assert pen_itf.sheet_row is not None
+    assert (await _cells(env, pen_itf.sheet_row))[2] == book.ITF_CONFIRMED
+    assert (await _cells(env, pen_itf.sheet_row))[4] == Decimal("0.10")
+    assert usd_itf.sheet_row is not None
+    assert (await _cells(env, usd_itf.sheet_row))[2] == book.ITF_CONCEPT
+
+
+async def test_a_row_standing_on_two_sheet_lines_is_not_written(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G43: a row whose values appear on two sheet lines is ambiguous, warned and not written."""
+    await _prepared(env, task)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    rows_before = await _rows(db_pool)
+    itf_row = next(row for row in rows_before if row.kind == "itf")
+    async with db_pool.connection() as conn:
+        assert await bank_store.save_matches(conn, "BA-PEN", 2026, 11, {1: itf_row.id})
+        await conn.commit()
+    _seed(env, 8, "BA", "14/11/2026", "Otra", None, Decimal("1.00"), None, None)
+    itf_cells: list[Cell] = ["BA", "14/11/2026", book.ITF_CONCEPT, None, Decimal("0.10"), None, None]
+    _seed(env, 9, *itf_cells)
+    _seed(env, 10, *itf_cells)
+    writes_before = len(env.sheets.writes)
+
+    with caplog.at_level(logging.WARNING):
+        await reconcile.run(env, task)
+
+    assert "ITF correction ambiguous" in caplog.text
+    assert await _rows(db_pool) == rows_before
+    assert len(env.sheets.writes) == writes_before
+
+
+async def test_a_refused_retry_is_reported_and_the_other_statement_is_still_matched(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: a refused retry is raised after the other statement of the run is still matched."""
+    sheet = _Sheet()
+    env = replace(env, sheets=sheet)
+    await _prepared(env, task)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    async with db_pool.connection() as conn:
+        assert await bank_store.save_matches(conn, "BA-PEN", 2026, 11, {1: itf_row.id})
+        await conn.commit()
+    await _file_statement(
+        db_pool,
+        "BA-PEN",
+        2026,
+        12,
+        (Line(datetime(2026, 12, 1, tzinfo=UTC).date(), "COMISION MANTENIMIENTO", "out", Decimal("12.50")),),
+    )
+    sheet.refuse_writes = 1
+
+    with pytest.raises(StorageRefused):
+        await reconcile.run(env, task)
+
+    async with db_pool.connection() as conn:
+        assert await bank_store.matched_months(conn) == {("BA-PEN", 2026, 11), ("BA-PEN", 2026, 12)}
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert itf_row.concept == book.ITF_CONCEPT

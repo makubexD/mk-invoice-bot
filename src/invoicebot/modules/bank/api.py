@@ -8,6 +8,7 @@ E4a part 3's monthly check (R-G19) calls ``month_lines`` and appends each line's
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -60,6 +61,7 @@ __all__ = [
     "closed_months",
     "host_accounts",
     "link_line",
+    "linked_lines",
     "linked_rows",
     "mark_asked",
     "matched_months",
@@ -205,6 +207,11 @@ async def statement_lines(conn: store.Conn, code: str, year: int, month: int) ->
 async def linked_rows(conn: store.Conn) -> set[int]:
     """Return the book row ids that any bank line holds, linked or asked (R-G43, R-G44)."""
     return await store.linked_rows(conn)
+
+
+async def linked_lines(conn: store.Conn) -> list[tuple[str, int, Decimal]]:
+    """Return the matched, unanswered bank lines as ``(account_code, book_row_id, amount)``."""
+    return await store.linked_lines(conn)
 
 
 async def open_difference(

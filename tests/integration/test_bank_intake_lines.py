@@ -396,16 +396,43 @@ async def test_a_filing_that_fails_after_saving_the_row_keeps_totals_without_lin
     assert await bank.lines_read() is True
 
 
-async def test_a_mismatch_statement_sent_again_notifies_the_admins_again(bank: _Bank) -> None:
-    """R-G42: resending a statement whose lines did not add up tells the admins again and replies BA-008."""
+async def test_a_mismatch_statement_sent_again_notifies_the_admins_with_ba_027(bank: _Bank) -> None:
+    """R-G42: resending an unread statement whose lines still do not add up tells the admins BA-027."""
     await bank.send(_statement(summary=BAD_SUMMARY))
     last_id = await bank.last_outbox_id()
 
     replies = await bank.send(_statement(summary=BAD_SUMMARY))
 
     queued = await bank.queued_after(last_id)
-    assert sorted(m.rule_id for m in queued if m.profile_id == OWNER) == ["BA-008", "BA-024"]
-    assert [r.rule_id for r in replies if r.rule_id == "BA-024"] == ["BA-024"]
+    assert sorted(m.rule_id for m in queued if m.profile_id == OWNER) == ["BA-008", "BA-027"]
+    notices = [m for m in queued if m.rule_id == "BA-027"]
+    assert [m.profile_id for m in notices] == [OWNER]
+    assert notices[0].text == (
+        f"{HEADING}Banco A · soles · noviembre 2026. Volvieron a enviar el estado y sigo sin escribir nada "
+        "en el libro: las líneas no suman los totales del estado.\n"
+        "Entradas: líneas S/ 350.50, estado S/ 350.51."
+    )
+    assert [r.rule_id for r in replies if r.rule_id == "BA-027"] == ["BA-027"]
+    assert await bank.stored_lines() == []
+    assert await bank.lines_read() is False
+
+
+async def test_an_unreadable_statement_sent_again_notifies_the_admins_with_ba_028(bank: _Bank) -> None:
+    """R-G42: resending an unread statement whose totals still cannot be read tells the admins BA-028."""
+    await bank.send(_statement(summary=None))
+    last_id = await bank.last_outbox_id()
+
+    replies = await bank.send(_statement(summary=None))
+
+    queued = await bank.queued_after(last_id)
+    assert sorted(m.rule_id for m in queued if m.profile_id == OWNER) == ["BA-008", "BA-028"]
+    notices = [m for m in queued if m.rule_id == "BA-028"]
+    assert [m.profile_id for m in notices] == [OWNER]
+    assert notices[0].text == (
+        f"{HEADING}Banco A · soles · noviembre 2026. Volvieron a enviar el estado y sigo sin escribir nada "
+        "en el libro: no pude leer los totales del estado."
+    )
+    assert [r.rule_id for r in replies if r.rule_id == "BA-028"] == ["BA-028"]
     assert await bank.stored_lines() == []
     assert await bank.lines_read() is False
 
