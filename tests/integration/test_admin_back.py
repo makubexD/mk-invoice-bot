@@ -1,13 +1,17 @@
-"""Admin → "Volver" on a person's screen (R-A15)."""
+"""Admin → "Volver": a person's screen (R-A15) and the permissions and cover screens (R-K46)."""
 
+from datetime import UTC, datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from integration.admin_chat import OWNER, Chat, titles
 from integration.test_admin_remove import _add, owner
 from integration.test_admin_settings_change import Owner
+from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store
+from invoicebot.kernel.people import DbPerson
 from invoicebot.modules.admin.handler import (
     AREA_TITLES,
     AREAS,
@@ -15,13 +19,14 @@ from invoicebot.modules.admin.handler import (
     VIEW_BUTTON,
     tag_of,
 )
-from invoicebot.modules.admin.limits import PAGE_ROWS
+from invoicebot.modules.admin.limits import LIST_ROWS, PAGE_ROWS
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
 __all__ = ["owner"]
 
 _BACK = "Volver"
+_SINCE = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 async def _second_page(owner: Owner) -> store.Person:
@@ -86,3 +91,166 @@ async def test_volver_of_a_person_who_left_shows_the_first_page(owner: Owner) ->
     [first_list] = await owner.say(button_id=VIEW_BUTTON)
 
     assert (answer.rule_id, titles(answer)) == ("AD-003", titles(first_list))
+
+
+async def _add_with_area(owner: Owner, name: str, telegram_user_id: int, area: str) -> DbPerson:
+    """Add a database person holding ``area``."""
+    person = await _add(owner, name, telegram_user_id)
+    async with owner.chat.pool.connection() as conn:
+        await store.grant(conn, person.profile_id, area, OWNER, _SINCE)
+    return person
+
+
+async def _to_date_question(owner: Owner, covered: str, holder: str) -> OutboundMessage:
+    """Run /admin, Permisos, Dejar a cargo, ``covered`` and ``holder``; return AD-021."""
+    [menu] = await owner.say(text="/admin")
+    [permissions] = await owner.press(menu, "Permisos")
+    [covered_list] = await owner.press(permissions, "Dejar a cargo")
+    [holders] = await owner.press(covered_list, covered)
+    [asked] = await owner.press(holders, holder)
+    assert asked.rule_id == "AD-021"
+    return asked
+
+
+def _soon() -> str:
+    """A cover date within the allowed days, as ``dd/mm``."""
+    return (datetime.now(ZoneInfo("America/Lima")) + timedelta(days=7)).strftime("%d/%m")
+
+
+async def _stored_counts(owner: Owner) -> tuple[int, int, int]:
+    """Count the people, audit rows and grants stored."""
+    async with owner.chat.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT (SELECT count(*) FROM k_people), (SELECT count(*) FROM k_audit), "
+            "(SELECT count(*) FROM k_grants)"
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0]), int(row[1]), int(row[2])
+
+
+@pytest.mark.parametrize(("menu_title", "rule_id"), [("Personas", "AD-002"), ("Permisos", "AD-018")])
+async def test_home_volver_on_people_and_permissions_opens_the_menu(
+    owner: Owner, menu_title: str, rule_id: str
+) -> None:
+    """R-K46: AD-002 and AD-018 carry a "Volver" row that opens AD-001."""
+    [menu] = await owner.say(text="/admin")
+    [screen] = await owner.press(menu, menu_title)
+    assert screen.rule_id == rule_id
+    assert titles(screen)[-2:] == [_BACK, "Salir"]
+
+    [answer] = await owner.press(screen, _BACK)
+
+    assert answer.rule_id == "AD-001"
+
+
+async def test_page_one_of_the_people_lists_goes_back_one_step(owner: Owner) -> None:
+    """R-K46: AD-003 and AD-019 open AD-018, and AD-020 opens AD-019."""
+    await _add_with_area(owner, "Ana Ejemplo", 900230, "ventas")
+    [menu] = await owner.say(text="/admin")
+    [permissions] = await owner.press(menu, "Permisos")
+    [permissions_list] = await owner.press(permissions, "Ver permisos")
+    assert permissions_list.rule_id == "AD-003"
+    assert titles(permissions_list)[-1] == _BACK
+
+    [answer] = await owner.press(permissions_list, _BACK)
+    assert answer.rule_id == "AD-018"
+
+    [covered_list] = await owner.press(answer, "Dejar a cargo")
+    assert covered_list.rule_id == "AD-019"
+    assert titles(covered_list)[-1] == _BACK
+    [answer] = await owner.press(covered_list, _BACK)
+    assert answer.rule_id == "AD-018"
+
+    [covered_list] = await owner.press(answer, "Dejar a cargo")
+    [holders] = await owner.press(covered_list, "Ana Ejemplo")
+    assert holders.rule_id == "AD-020"
+    assert titles(holders)[-1] == _BACK
+    [answer] = await owner.press(holders, _BACK)
+    assert answer.rule_id == "AD-019"
+
+
+async def test_a_full_first_page_sends_ten_rows_and_page_two_starts_at_the_next_person(
+    owner: Owner,
+) -> None:
+    """R-K46: page 1 keeps 8 people plus "Más" and "Volver"; page 2 starts at the next person."""
+    for number in range(PAGE_ROWS):
+        await _add(owner, f"Persona {number:02d} Ejemplo", 900240 + number)
+    async with owner.chat.pool.connection() as conn:
+        people = await store.list_people(conn)
+    assert len(people) > LIST_ROWS - 2
+    [menu] = await owner.say(text="/admin")
+    [permissions] = await owner.press(menu, "Permisos")
+    [first] = await owner.press(permissions, "Ver permisos")
+
+    assert len(first.buttons) == LIST_ROWS
+    assert titles(first)[-2:] == ["Más", _BACK]
+    [second] = await owner.press(first, "Más")
+
+    assert titles(second)[0] == people[LIST_ROWS - 2].display_name
+    assert titles(second).count(_BACK) == 1
+
+
+async def test_volver_at_the_date_question_opens_the_holders_page(owner: Owner) -> None:
+    """R-K46: AD-021's "Volver" opens AD-020, and a date typed there is not taken for the old holder."""
+    await _add_with_area(owner, "Ana Ejemplo", 900250, "ventas")
+    await _add(owner, "Luis Ejemplo", 900251)
+    asked = await _to_date_question(owner, "Ana Ejemplo", "Luis Ejemplo")
+
+    [back] = await owner.press(asked, _BACK)
+    [typed] = await owner.say(_soon())
+
+    assert back.rule_id == "AD-020"
+    assert typed.rule_id == "AD-001"
+
+
+async def test_the_same_date_volver_tapped_twice_stays_on_the_holders_page(owner: Owner) -> None:
+    """R-K46: a second tap of AD-021's old "Volver" asks AD-020 again, not AD-019."""
+    await _add_with_area(owner, "Ana Ejemplo", 900260, "ventas")
+    await _add(owner, "Luis Ejemplo", 900261)
+    asked = await _to_date_question(owner, "Ana Ejemplo", "Luis Ejemplo")
+    [button] = [b for b in asked.buttons if b.title == _BACK]
+
+    [first] = await owner.say(button_id=button.id)
+    [second] = await owner.say(button_id=button.id)
+
+    assert (first.rule_id, second.rule_id) == ("AD-020", "AD-020")
+    assert titles(second) == titles(first)
+
+
+async def test_an_old_list_volver_in_a_cover_asks_the_open_question_again(owner: Owner) -> None:
+    """R-K46: an old AD-003 "Volver" pressed during a cover keeps the cover flow and its holder."""
+    await _add_with_area(owner, "Ana Ejemplo", 900270, "ventas")
+    await _add(owner, "Luis Ejemplo", 900271)
+    [menu] = await owner.say(text="/admin")
+    [permissions] = await owner.press(menu, "Permisos")
+    [people] = await owner.press(permissions, "Ver permisos")
+    [old] = [b for b in people.buttons if b.title == _BACK]
+    [permissions] = await owner.press(people, _BACK)
+    [covered] = await owner.press(permissions, "Dejar a cargo")
+    [holders] = await owner.press(covered, "Ana Ejemplo")
+    [asked] = await owner.press(holders, "Luis Ejemplo")
+    assert asked.rule_id == "AD-021"
+
+    [again] = await owner.say(button_id=old.id)
+    [confirm] = await owner.say(_soon())
+
+    assert again.rule_id == "AD-021"
+    assert confirm.rule_id == "AD-023"
+
+
+async def test_volver_with_no_focus_opens_the_menu_and_saves_nothing(owner: Owner) -> None:
+    """R-K46: an old "Volver" after "Salir" opens AD-001 and changes no stored data."""
+    [menu] = await owner.say(text="/admin")
+    [permissions] = await owner.press(menu, "Permisos")
+    [people] = await owner.press(permissions, "Ver permisos")
+    [old] = [b for b in people.buttons if b.title == _BACK]
+    [menu] = await owner.say(text="/admin")
+    [left] = await owner.press(menu, "Salir")
+    assert left.rule_id == "K-004"
+    before = await _stored_counts(owner)
+
+    [answer] = await owner.say(button_id=old.id)
+
+    assert answer.rule_id == "AD-001"
+    assert await _stored_counts(owner) == before

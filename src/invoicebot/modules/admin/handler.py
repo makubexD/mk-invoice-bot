@@ -66,6 +66,9 @@ PERMISSIONS_BUTTON = f"{PREFIX}perms"
 MORE_BUTTON = f"{PREFIX}more"
 BACK_MORE_BUTTON = f"{PREFIX}moreback"
 EXIT_BUTTON = f"{PREFIX}exit"
+#: "Volver" on the fixed screens (AD-002, AD-018) opens the menu; on a question its id names its step.
+HOME_BUTTON = f"{PREFIX}home"
+PREV_PREFIX = f"{PREFIX}prev_"
 #: Person and area buttons end in the person's tag (a short hash of the profile id): an old
 #: message's button still acts on the person it showed, and the id stays under Telegram's
 #: 64-byte callback_data cap whatever the profile id is.
@@ -134,12 +137,19 @@ _MENU_BUTTONS = (
     (PERMISSIONS_BUTTON, texts.PERMISSIONS),
     (EXIT_BUTTON, texts.EXIT),
 )
-_PEOPLE_BUTTONS = ((INVITE_BUTTON, texts.INVITE), (EXIT_BUTTON, texts.EXIT))
+_PEOPLE_BUTTONS = (
+    (INVITE_BUTTON, texts.INVITE),
+    (HOME_BUTTON, "AD-104"),
+    (EXIT_BUTTON, texts.EXIT),
+)
 _PERMISSIONS_BUTTONS = (
     (VIEW_BUTTON, texts.VIEW_PERMISSIONS),
     (COVER_BUTTON, texts.LEAVE_IN_CHARGE),
+    (HOME_BUTTON, "AD-104"),
     (EXIT_BUTTON, texts.EXIT),
 )
+#: The answers after the holder choice that "Volver" at the date question drops (R-K46).
+_AFTER_HOLDER = frozenset({"holder", "holder_name", "date"})
 
 
 def _named(ctx: ModuleContext, pairs: tuple[tuple[str, str], ...]) -> tuple[Button, ...]:
@@ -235,6 +245,7 @@ class AdminHandler:
             COVERED_BACK_BUTTON: lambda ctx: _covered_page(ctx, 0),
             HOLDER_MORE_BUTTON: self._next_holder_page,
             HOLDER_BACK_BUTTON: self._first_holder_page,
+            HOME_BUTTON: self._menu,
             join.LIST_BUTTON: join.show_list,
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
@@ -259,6 +270,7 @@ class AdminHandler:
             (join_requests.APPROVE_PREFIX, _approve),
             (join_requests.REJECT_PREFIX, join.reject),
             (join.ROW_PREFIX, join.show_card),
+            (PREV_PREFIX, self._previous),
         )
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -284,6 +296,58 @@ class AdminHandler:
                 await picked(ctx, button.removeprefix(prefix))
                 return
         await self._menu(ctx)
+
+    async def _previous(self, ctx: ModuleContext, step: str) -> None:
+        """Go back one step from the question that sent "Volver"; a stale press re-asks the open one (R-K46).
+
+        Admin keeps no trail: the button's id names the focus step it was shown at. A press from
+        that same step opens the step before with the state it already holds; any other press
+        saves nothing and asks the open admin question again, or shows the menu when the open
+        focus is not an admin one.
+        """
+        focus = ctx.focus
+        if focus is not None and focus.module == ctx.module.name:
+            if focus.step == step:
+                await self._back_from(ctx, step, focus.state)
+                return
+            if await self._ask_again(ctx, focus.step, focus.state):
+                return
+        await self._menu(ctx)
+
+    async def _back_from(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> None:
+        """Open the question before ``step`` with the state it already holds (R-K46)."""
+        if step in (PERMISSIONS_STEP, COVERED_STEP):
+            await _permissions(ctx)
+        elif step == HOLDER_STEP:
+            await _covered_page(ctx, 0)
+        elif step == DATE_STEP:
+            before = {key: value for key, value in state.items() if key not in _AFTER_HOLDER}
+            await self._holder_page(ctx, before, 0)
+
+    async def _ask_again(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> bool:
+        """Ask the open admin question of ``step`` again for a stale press; False when not ours (R-K46)."""
+        if step == MENU_STEP:
+            await self._menu(ctx)
+        elif step == PERMISSIONS_STEP:
+            await _people_page(ctx, state.get("page", 0))
+        elif step == PERSON_STEP:
+            people = await store.list_people(ctx.conn)
+            person = next((p for p in people if p.profile_id == state.get("person")), None)
+            if person is None:
+                await _people_page(ctx, 0)
+            else:
+                await self._show_person(ctx, "AD-004", person, turn=state.get("areas", 0))
+        elif step == COVERED_STEP:
+            await _covered_page(ctx, state.get("page", 0))
+        elif step == HOLDER_STEP:
+            await self._holder_page(ctx, state, state.get("page", 0))
+        elif step == DATE_STEP:
+            await ctx.reply("AD-021", buttons=(_back_button(ctx, DATE_STEP),))
+        elif step == CONFIRM_STEP:
+            await _ask_confirm(ctx, state)
+        else:
+            return False
+        return True
 
     async def _menu(self, ctx: ModuleContext) -> None:
         """Show the admin menu and keep the person in the area (AD-001)."""
@@ -386,9 +450,9 @@ class AdminHandler:
                 lines.append("\n" + ctx.texts[texts.MORE_PEOPLE].format(count=len(people) - len(lines)))
                 break
             lines.append(line)
-        invite, leave = _named(ctx, _PEOPLE_BUTTONS)
+        invite, home, leave = _named(ctx, _PEOPLE_BUTTONS)
         asked = await join.list_button(ctx)
-        buttons = (invite, leave) if asked is None else (invite, asked, leave)
+        buttons = (invite, home, leave) if asked is None else (invite, asked, home, leave)
         await ctx.reply("AD-002", buttons=buttons, lines="".join(lines))
 
     async def _pick(self, ctx: ModuleContext, tag: str, *, later: bool = False) -> None:
@@ -627,7 +691,7 @@ class AdminHandler:
         await ctx.set_focus(
             DATE_STEP, {**state, "holder": holder.profile_id, "holder_name": holder.display_name}
         )
-        await ctx.reply("AD-021")
+        await ctx.reply("AD-021", buttons=(_back_button(ctx, DATE_STEP),))
 
     async def _end(self, ctx: ModuleContext, tag: str) -> None:
         """End the holder's one cover, or ask which when they hold several (AD-019)."""
@@ -705,6 +769,11 @@ def _back_to_person(ctx: ModuleContext, tag: str) -> Button:
     return Button(id=f"{PICK_PREFIX}{tag}", title=ctx.texts["AD-104"])
 
 
+def _back_button(ctx: ModuleContext, step: str) -> Button:
+    """The "Volver" button of the question open at ``step``; its id names that step (R-K46)."""
+    return Button(id=f"{PREV_PREFIX}{step}", title=ctx.texts["AD-104"])
+
+
 def _state(ctx: ModuleContext) -> dict[str, Any]:
     """The admin focus state, or empty when the open focus is not on a permissions screen."""
     if ctx.focus is None or ctx.focus.step not in {PERMISSIONS_STEP, PERSON_STEP}:
@@ -727,8 +796,9 @@ async def _names(ctx: ModuleContext) -> dict[str, str]:
 async def _list_page(
     ctx: ModuleContext, kind: _PeopleList, people: list[store.Person], page: int, state: dict[str, Any]
 ) -> None:
-    """Show one page of ``people`` as rows, with "Más" and "Volver" after the first (R-K16, R-K45).
+    """Show one page of ``people`` as rows, with "Más" and "Volver" after the first (R-K16, R-K45, R-K46).
 
+    Page 1 adds its own "Volver" to the question before; later pages keep theirs to page 1.
     A page past the end starts over at the first one. ``state`` is kept in the focus with the page.
     """
     start = page * _PEOPLE_PAGE
@@ -748,6 +818,8 @@ async def _list_page(
             Button(id=kind.back_id, title=ctx.texts["AD-104"]),
         )
     )
+    if page == 0:
+        rows.append(_back_button(ctx, kind.step))
     await ctx.set_focus(kind.step, {**state, "page": page})
     await ctx.reply(kind.text_id, buttons=tuple(rows), name=state.get("name", ""))
 
@@ -789,11 +861,17 @@ async def _take_date(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
         return
     chosen = cover_date(text, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
     if chosen is None:
-        await ctx.reply("AD-022")
+        await ctx.reply("AD-022", buttons=(_back_button(ctx, DATE_STEP),))
         return
     shown = {**state, "date": chosen.isoformat()}
     await ctx.set_focus(CONFIRM_STEP, shown)
-    confirm = (marked(CONFIRM_BUTTON, shown), texts.CONFIRM)
+    await _ask_confirm(ctx, shown)
+
+
+async def _ask_confirm(ctx: ModuleContext, state: dict[str, Any]) -> None:
+    """Ask to confirm the cover of ``state`` with its marked "Confirmar" (AD-023)."""
+    chosen = date.fromisoformat(state["date"])
+    confirm = (marked(CONFIRM_BUTTON, state), texts.CONFIRM)
     await ctx.reply(
         "AD-023",
         buttons=_named(ctx, (confirm, (CHANGE_BUTTON, texts.CHANGE))),
@@ -820,7 +898,7 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
     if ends_at <= ctx.now:
         # The date was checked when typed; its last day can pass before "Confirmar" (AD-022).
         await ctx.set_focus(DATE_STEP, {key: value for key, value in state.items() if key != "date"})
-        await ctx.reply("AD-022")
+        await ctx.reply("AD-022", buttons=(_back_button(ctx, DATE_STEP),))
         return
     holder, covered = state["holder"], state["covered"]
     if not await store.lock_active(ctx.conn, (holder, covered)):
