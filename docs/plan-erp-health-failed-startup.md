@@ -64,3 +64,12 @@ Test: `uv run pytest -q tests/integration/test_commands.py -k salud` and
 
 `docs/owner-questions.md`: the "Operation" question becomes number 84, marked decided and built; the summary table
 matches the sections.
+
+## Notes for finishing
+
+- Brief: `invoice-bot-wt/backlog/claimed/1220-1122-catalog-1220-1009-health-failed-startup.md`; when the PR is merged,
+  move it to `backlog/done/` (same name). Open PR, review, merge on `pr-ready` 0. No deploy.
+- Tests (owner): only the touched files plus ruff, mypy, lint-imports; CI runs the full suite. After step 3 the
+  affected 50 test files passed (1552 tests).
+- Step 5: the next free number is 84 (checked across sibling worktrees). Change only the "Operation" 73, not the Gastos 73. Sections 39, 40, 43, 46-49 and 58 are decided in their sections; 50-72 and 78 have open sections with no summary
+  row. Sections 50 and 51 are each numbered twice: outside the brief, mention it in the PR.
