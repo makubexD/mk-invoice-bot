@@ -153,7 +153,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("bank needs Drive folders, the PDF unlocker and the media seam")
     items = (
         Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look)),
-        Setting("bank.file_name", FILES, "BA-032", TextKind(max_chars=_FILE_NAME_MAX_CHARS), "BA-033"),
+        Setting("bank.file_name", FILES, "BA-040", TextKind(max_chars=_FILE_NAME_MAX_CHARS), "BA-041"),
         Setting("bank.reminder_day", SCHEDULES, "BA-013", DayKind()),
         Setting("bank.reminder_at", SCHEDULES, "BA-014", TimeKind()),
         Setting("bank.reminder_at_2", SCHEDULES, "BA-019", TimeKind()),

@@ -44,8 +44,8 @@ _PATTERN_SPLIT = re.compile(r"(\{[^{}]*\})")
 _PATTERN_FIXED = {"{año}": r"(?P<year>[0-9]{4})", "{mes}": r"(?P<month>[0-9]{2})"}
 _PDF = r"\.pdf"
 _STANDARD = re.compile(
-    r"([0-9]{4})-([0-9]{2})_([0-9A-Z-]+)_(PEN|USD|SOL|DOL)_([0-9]{4})\.pdf",
-    re.IGNORECASE | re.ASCII,
+    r"([0-9]{4})-([0-9]{2})_([^_]+)_(PEN|USD|SOL|DOL)_([0-9]{4})\.pdf",
+    re.IGNORECASE,
 )
 _MONEY_PREFIX = {"PEN": "S/ ", "USD": "USD "}
 

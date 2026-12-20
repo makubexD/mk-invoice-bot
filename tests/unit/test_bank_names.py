@@ -126,7 +126,6 @@ def _settings(file_name: str) -> BankSettings:
     ("pattern", "stored"),
     [
         (DEFAULT_FILE_NAME, DEFAULT_FILE_NAME),
-        ("{año}{mes}-{banco}-{moneda}", "{año}{mes}-{banco}-{moneda}"),
         ("{moneda} {cuenta} {mes}.{año}.pdf", "{moneda} {cuenta} {mes}.{año}"),
     ],
 )
@@ -166,6 +165,26 @@ def test_pattern_refused(pattern: str) -> None:
     """R-G33: a pattern with a missing, repeated or unknown token or bad character is refused."""
     with pytest.raises(ValidationError):
         _settings(pattern)
+
+
+def test_pattern_without_cuenta_is_refused() -> None:
+    """R-G33: {cuenta} is required even when {banco} is given."""
+    with pytest.raises(ValidationError):
+        _settings("{año}-{mes}_{banco}_{moneda}")
+
+
+def test_pattern_without_banco_is_accepted() -> None:
+    """R-G33: {banco} is optional; {cuenta} names the account."""
+    pattern = "{año}-{mes}_{moneda}_{cuenta}"
+    assert _settings(pattern).file_name == pattern
+
+
+def test_standard_name_with_non_ascii_sheet_code_reads_under_custom_pattern() -> None:
+    """R-G33: the built-in shape reads a bank word with accents even when the pattern is custom."""
+    account = _account(sheet_code="CRÉDITO")
+    name = statement_file_name(account, 2026, 11)
+    assert name == "2026-11_CRÉDITO_SOL_1234.pdf"
+    assert parse_file_name(name, [account], "{cuenta} {moneda} {mes}-{año}") == ("BA-PEN", 2026, 11)
 
 
 def test_parse_file_name_wrong_currency_is_none() -> None:

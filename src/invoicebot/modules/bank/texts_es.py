@@ -90,10 +90,10 @@ BANK = Catalog(
             "{account} · {period}. Volvieron a enviar el estado y sigo sin escribir nada en el libro: "
             "no pude leer los totales del estado."
         ),
-        "BA-032": "Nombre de estados",
-        "BA-033": (
-            "Ese nombre no sirve. Usa {{año}}, {{mes}}, {{moneda}} y {{banco}} o {{cuenta}}, "
-            "una vez cada uno, en 60 caracteres como máximo. Solo letras, números, espacios y _ - . ( )"
+        "BA-040": "Nombre de estados",
+        "BA-041": (
+            "Ese nombre no sirve. Usa {{año}}, {{mes}}, {{moneda}} y {{cuenta}} ({{banco}} es opcional), "
+            "una vez cada uno, en 60 caracteres como máximo. Solo letras, números, espacios y _ - . ( )."
         ),
         "BA-101": "Enviar estados",
         "BA-102": "Más tarde",
@@ -125,7 +125,7 @@ BANK = Catalog(
         "BA-015": LABEL,
         "BA-019": LABEL,
         "BA-026": LABEL,
-        "BA-032": LABEL,
+        "BA-040": LABEL,
         "BA-101": LABEL,
         "BA-102": LABEL,
         "BA-103": LABEL,

@@ -16,7 +16,7 @@ _NAME_MAX = 40
 
 DEFAULT_FILE_NAME = "{año}-{mes}_{banco}_{moneda}_{cuenta}"
 _FILE_NAME_TOKENS = ("{año}", "{mes}", "{banco}", "{moneda}", "{cuenta}")
-_FILE_NAME_REQUIRED = ("{año}", "{mes}", "{moneda}")
+_FILE_NAME_REQUIRED = ("{año}", "{mes}", "{moneda}", "{cuenta}")
 _FILE_NAME_LITERALS = " _-.()"
 _TOKEN_RE = re.compile(r"\{[^{}]*\}")
 
@@ -41,9 +41,6 @@ def _valid_file_name(value: str) -> str:
         raise ValueError("file_name has a character outside letters, digits and _ - . ( )")
     if missing := [token for token in _FILE_NAME_REQUIRED if token not in tokens]:
         raise ValueError(f"file_name needs {missing[0]}")
-    # (last4, currency) and (sheet_code, currency) are unique among active accounts; last4 alone is not.
-    if "{banco}" not in tokens and "{cuenta}" not in tokens:
-        raise ValueError("file_name needs {banco} or {cuenta}")
     return cleaned
 
 

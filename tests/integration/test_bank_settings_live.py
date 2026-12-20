@@ -112,7 +112,7 @@ async def _press_title(chat: CatalogChat, replies: Replies, title: str) -> Repli
 async def test_a_bad_file_name_is_refused_and_a_good_one_names_the_next_filing(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-G33: /admin refuses a bad bank.file_name with BA-033 and a good one names the next filing."""
+    """R-G33: /admin refuses a bad bank.file_name with BA-041 and a good one names the next filing."""
     folders = FakeFolders("root")
     deps = ModuleDeps(
         sunat=catalog_fake_sunat(),
@@ -139,7 +139,7 @@ async def test_a_bad_file_name_is_refused_and_a_good_one_names_the_next_filing(
 
     [refused] = await chat.send("sin llaves")
 
-    assert refused.rule_id == "BA-033"
+    assert refused.rule_id == "BA-041"
     async with db_pool.connection() as conn:
         stored = {row.key: row.value for row in await stored_settings(conn)}
     assert "bank.file_name" not in stored
