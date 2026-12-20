@@ -12,15 +12,16 @@ Open PRs #608 (migration 0073, BA-029 to BA-031) and #609 (file-name setting) al
 
 - Files: `modules/bank/texts_es.py`, `specs/erp/mvp4a/spec.md`, `tests/unit/test_bank_texts.py`.
 - BA-032 filed, BA-033 filed and none left, BA-034 already had it, BA-035 locked, BA-036 not a statement (wrong
-  currency too), BA-037 not a whole month (open month too), BA-038 gave up, BA-039 setting name, BA-040 setting
-  help, BA-517 ask in the app, BA-518 download and send, BA-519 closing sentence.
+  currency too), BA-037 not a whole month (open month too), BA-038 gave up, BA-039 setting name, BA-042 setting
+  help, BA-043 the reminder while the mail is on, BA-517 ask in the app, BA-518 download and send, BA-519 closing
+  sentence.
 - Test: `uv run pytest -q tests/unit/test_bank_texts.py`.
 
 ## Step 2: the settings `[worker]`
 
 - Files: `modules/bank/settings.py`, `modules/bank/api.py`, `tests/unit/test_bank_settings.py`.
 - `BankSettings.mail_sender: str = ""` (empty = off; a bare address by `kernel` `is_mail_address`, stored
-  lower-cased). `BankAccount.by_mail: bool = False`. Item `bank.mail_sender` under Archivos (BA-039, BA-040).
+  lower-cased). `BankAccount.by_mail: bool = False`. Item `bank.mail_sender` under Archivos (BA-039, BA-042).
 - Cases: empty valid; `A@B.PE` stored `a@b.pe`; `Name <a@b.pe>`, `a b`, `a@` refused; `by_mail` defaults false.
 
 ## Step 3: the account's "by mail" switch in /admin `[worker]`

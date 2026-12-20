@@ -88,6 +88,8 @@ AREA = ids.AREA
 OPEN_BUTTON_ID = ids.OPEN
 #: The prefix of the accounts' settings; a module that reads the accounts follows it (E-D253).
 ACCOUNT_KEYS = "bank.accounts."
+#: Room for words around the placeholders; the default pattern alone is 37 characters.
+_FILE_NAME_MAX_CHARS = 60
 
 
 class AccountFacts(BaseModel):
@@ -180,7 +182,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("bank needs Drive folders, the PDF unlocker and the media seam")
     items = (
         Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look)),
-        Setting("bank.mail_sender", FILES, "BA-039", TextKind(), "BA-040"),
+        Setting("bank.file_name", FILES, "BA-040", TextKind(max_chars=_FILE_NAME_MAX_CHARS), "BA-041"),
+        Setting("bank.mail_sender", FILES, "BA-039", TextKind(), "BA-042"),
         Setting("bank.reminder_day", SCHEDULES, "BA-013", DayKind()),
         Setting("bank.reminder_at", SCHEDULES, "BA-014", TimeKind()),
         Setting("bank.reminder_at_2", SCHEDULES, "BA-019", TimeKind()),

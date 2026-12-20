@@ -51,8 +51,8 @@ OWNER = CFG.owner.profile
 NOW = datetime(2026, 12, 20, 15, tzinfo=UTC)
 PASSWORD = "clave-a"  # noqa: S105  # synthetic, opens only the PDFs built here
 PDF = "application/pdf"
-NAME_PEN = "2026-11_BA-PEN_PEN_1234.pdf"
-NAME_USD = "2026-11_BB-USD_USD_5678.pdf"
+NAME_PEN = "2026-11_BA_SOL_1234.pdf"
+NAME_USD = "2026-11_BB_DOL_5678.pdf"
 HEADING = "Admin · Estados de cuenta\n"
 BA_PEN: dict[str, Any] = {
     "code": "BA-PEN",

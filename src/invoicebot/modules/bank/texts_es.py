@@ -124,8 +124,13 @@ BANK = Catalog(
             "No pude archivar el estado de cuenta que llegó por correo. Descárgalo y envíamelo como PDF."
         ),
         "BA-039": "Correo de estados",
-        "BA-040": "Escribe una sola dirección de correo, como estados@banco.example.",
-        "BA-041": "Faltan por enviar ({n}):\n{lines}",
+        "BA-040": "Nombre de estados",
+        "BA-041": (
+            "Ese nombre no sirve. Usa entre llaves año, mes, moneda y cuenta (banco es opcional), "
+            "una vez cada uno, en 60 caracteres como máximo. Solo letras, números, espacios y _ - . ( )."
+        ),
+        "BA-042": "Escribe una sola dirección de correo, como estados@banco.example.",
+        "BA-043": "Faltan por enviar ({n}):\n{lines}",
         "BA-101": "Enviar estados",
         "BA-102": "Más tarde",
         "BA-103": "Ver carpeta",
@@ -160,6 +165,7 @@ BANK = Catalog(
         "BA-019": LABEL,
         "BA-026": LABEL,
         "BA-039": LABEL,
+        "BA-040": LABEL,
         "BA-517": VALUE_WORD,
         "BA-518": VALUE_WORD,
         "BA-101": LABEL,

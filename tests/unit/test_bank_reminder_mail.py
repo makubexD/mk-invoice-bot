@@ -48,7 +48,7 @@ def test_reminder_with_mail_off_is_unchanged_for_older_months() -> None:
 def test_reminder_mail_on_only_mail_accounts_ask_in_the_app_and_add_ba_519() -> None:
     """R-G53: a by_mail gap asks in the app and the note BA-519 follows the list."""
     status = status_message(TEXTS, {"BA-PEN": [LAST]}, LAST, _settings(MAIL, mail_sender=_MAIL))
-    assert status.text_id == "BA-041"
+    assert status.text_id == "BA-043"
     assert status.values["lines"] == f"{LABEL_MAIL}: {TEXTS['BA-517']}\n{TEXTS['BA-519']}"
 
 

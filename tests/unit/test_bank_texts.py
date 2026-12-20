@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import string
 from pathlib import Path
 
@@ -27,16 +28,21 @@ def test_every_spec_row_equals_its_catalog_entry() -> None:
     """R-K5: every BA id is worded exactly as in spec §4, and the catalog has no other id."""
     spec = spec_rows(SPEC, "BA-")
 
-    assert set(spec) == {f"BA-{n:03d}" for n in (*range(1, 42), *range(101, 107), *range(501, 520))}
+    assert set(spec) == {f"BA-{n:03d}" for n in (*range(1, 44), *range(101, 107), *range(501, 520))}
     assert dict(BANK.entries) == spec
 
 
 @pytest.mark.parametrize("text_id", sorted(BANK.entries))
 def test_every_text_formats_with_its_placeholders(text_id: str) -> None:
-    """R-K5: each BA text formats with exactly the placeholders it names, and leaves none unfilled."""
-    values = {name: f"<{name}>" for name in _placeholders(BANK.entries[text_id])}
+    """R-K5: each BA text formats with the placeholders it names; doubled braces stay literal."""
+    entry = BANK.entries[text_id]
+    values = {name: f"<{name}>" for name in _placeholders(entry)}
+    rendered = BANK.text(text_id, **values)
+    for literal in re.findall(r"\{\{([^{}]*)\}\}", entry):
+        rendered = rendered.replace(f"{{{literal}}}", "")
 
-    assert "{" not in BANK.text(text_id, **values)
+    assert "{" not in rendered
+    assert "}" not in rendered
 
 
 def test_every_title_fits_a_channel_button() -> None:

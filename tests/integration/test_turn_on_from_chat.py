@@ -36,7 +36,7 @@ async def test_bank_switched_on_from_the_chat_files_a_statement(bot: Bot) -> Non
     [answer] = await bot.send_file("application/pdf", pdf)
 
     assert answer.rule_id == "BA-011"
-    assert f"{year}-{month:02d}_BA-PEN_PEN_1234.pdf" in answer.text
+    assert f"{year}-{month:02d}_BA_SOL_1234.pdf" in answer.text
 
 
 async def test_expenses_switched_on_after_bank_writes_the_book_row(bot: Bot) -> None:

@@ -438,7 +438,7 @@ async def _record(
         folder_id, kept = await _find_in_drive(found, settings, folders)
         gaps = await _missing_besides(conn, folders, settings, found, last)
         if kept is None:
-            name = statement_file_name(account, year, month)
+            name = statement_file_name(account, year, month, settings.file_name)
             drive.uploading = True
             file_id = await folders.put_file(folder_id, name, unlocked.data, _PDF_MIME)
         else:
@@ -553,7 +553,11 @@ async def _find_in_drive(
     folder_id = await coverage.year_folder(folders, settings, account, year, create=True)
     assert folder_id is not None  # noqa: S101  # nosec B101  # create=True always gives an id
     for item in await folders.children(folder_id):
-        if not item.is_folder and parse_file_name(item.name, [account]) == (account.code, year, month):
+        if not item.is_folder and parse_file_name(item.name, [account], settings.file_name) == (
+            account.code,
+            year,
+            month,
+        ):
             return folder_id, item
     return folder_id, None
 

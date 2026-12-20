@@ -519,7 +519,7 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
 
 - **What it does.** The screen says which months are missing. Every day at `reminder_at` (default 09:00, the owner's time zone), from
   `reminder_day` on, the owner is reminded while something is missing. While the bot waits for statements, send each
-  one as a PDF, in any order. It is filed in Drive as `YYYY-MM_<CODE>_<CUR>_<last4>.pdf` under
+  one as a PDF, in any order. It is filed in Drive as `YYYY-MM_<BANCO>_<SOL|DOL>_<last4>.pdf` (the default of "Nombre de estados") under
   `EECC/<bank>/<currency>/<YYYY>/`, without its password. A month counts as filed when the database has it, or its
   year folder holds a file that reads as that account and month. When Gastos is on, the bot reads the movements of each
   BCP and Interbank statement and tells the admin when they do not add up to its totals. It then matches the lines to
@@ -557,7 +557,7 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   - `reminder_day`: 1 to 28, default 1.
   - `reminder_at`: the time of the reminder, default `09:00`.
   - `mail_sender`: the address the statements arrive from; empty (default) turns mail off; one bare address,
-    stored lower-cased (BA-039, BA-040). While it is set, a missing last-month line says
+    stored lower-cased (BA-039, BA-042). While it is set, a missing last-month line says
     `label: pídelo en la app del banco` (BA-517) when the account is `by_mail` and
     `label: descárgalo y envíamelo` (BA-518) otherwise; older-month lines get ` · ` and the same text, and BA-519
     follows the list when a missing account is `by_mail`.
@@ -623,7 +623,7 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
      `mail.poll_minutes` defaults to 5. Without `mail` the bank module has no mail handler and no `bank_mail` task.
      The bank's periodic task `bank_mail` then runs every `mail.poll_minutes` and shares one reading lock with
      uploaded PDFs. In `/admin`, "Ajustes" → "Archivos" → "Correo de estados" sets the sender address
-     (BA-039, BA-040); the account card shows "¿Llega por correo? Sí/No" and its button turns `by_mail` on or off
+     (BA-039, BA-042); the account card shows "¿Llega por correo? Sí/No" and its button turns `by_mail` on or off
      ("Llega por correo" / "No llega por correo"). Only mail that arrives after the sender is set is taken. The
      account PDF passwords stay `password_secret` names stored as `bank_…` secrets, as in **Passwords** above.
 - **A slow or missing answer.** Statements are read one at a time and wait for the same slot as OCR, so an answer can
