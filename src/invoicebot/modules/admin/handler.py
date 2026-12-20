@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import Button, InboundMessage, clean_name
 from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
+from invoicebot.kernel.invites import may_link_telegram
 from invoicebot.kernel.module_control import ModuleControl
 from invoicebot.kernel.people import new_invite_code
 from invoicebot.kernel.registry import (
@@ -321,7 +322,7 @@ class AdminHandler:
         if (
             person is None
             or self._bot_username is None
-            or not self._roles.may_link(ctx.person, person.profile_id)
+            or not await may_link_telegram(ctx.conn, self._roles, ctx.person, person.profile_id)
             or not await person_channels.link(ctx, person, self._bot_username)
         ):
             await self._pick(ctx, tag)
@@ -499,12 +500,15 @@ class AdminHandler:
             )
             rows.append(Button(id=f"{prefix}{tag}", title=ctx.texts[title]))
         if self._roles.may_link(ctx.person, person.profile_id):
+            can_link = self._bot_username is not None and await may_link_telegram(
+                ctx.conn, self._roles, ctx.person, person.profile_id
+            )
             telegram = await person_channels.button(
                 ctx,
                 person.profile_id,
                 link_id=f"{TELEGRAM_LINK_PREFIX}{tag}",
                 unlink_id=f"{TELEGRAM_UNLINK_PREFIX}{tag}",
-                can_link=self._bot_username is not None,
+                can_link=can_link,
             )
             if telegram is not None:
                 rows.append(telegram)

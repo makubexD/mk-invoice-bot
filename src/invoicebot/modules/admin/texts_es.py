@@ -353,6 +353,10 @@ ADMIN_CATALOG = Catalog(
         ),
         "AD-753": "{name} ya puede escribir al bot desde su Telegram.",
         "AD-754": "Listo: {name} ya no puede escribir desde ese Telegram.",
+        "AD-756": (
+            "Vincularon un Telegram a tu usuario: desde ahora el bot te escribe ahí. "
+            "Si no fuiste tú, avisa al dueño."
+        ),
         "AD-755": "Ese Telegram ya está en el bot.",
         "AD-757": (
             "Esa tarjeta no trae un número con código de país. Escribe el número, por ejemplo 51987654321."

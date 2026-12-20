@@ -38,6 +38,7 @@ INVITE_USED = "invite_used"
 WHATSAPP_LINKED = "whatsapp_linked"
 TELEGRAM_LINKED = "telegram_linked"
 _TELEGRAM_LINKED_NOTICE = "AD-753"
+_TELEGRAM_ADDED_NOTICE = "AD-756"
 _TAKEN_REFUSAL = "AD-755"
 _CREATOR_NOTICE = "AD-017"
 _LINKED_NOTICE = "AD-096"
@@ -187,6 +188,18 @@ async def redeem_whatsapp(
     return await _link(conn, start, (binding, link), services=services, registry=registry, roles=roles)
 
 
+async def may_link_telegram(conn: AsyncConnection[Any], roles: Roles, actor: str, target: str) -> bool:
+    """Whether ``actor`` may link a Telegram to ``target`` (E-D747)."""
+    if not roles.may_link(actor, target):
+        return False
+    if actor in (roles.owner_profile, target):
+        return True
+    now = await store.db_now(conn)
+    target_areas = areas_for(roles.of(target), await store.granted_areas(conn, target, now))
+    actor_areas = areas_for(roles.of(actor), await store.own_areas(conn, actor))
+    return target_areas <= actor_areas
+
+
 async def _may_try(conn: AsyncConnection[Any], sender_key: str) -> bool:
     """Whether this sender has wrong codes left; locks them, so their codes count one by one (R-K28)."""
     await conn.execute(store.LOCK_SQL, (_FAILURES_LOCK + sender_key,))
@@ -247,7 +260,8 @@ async def _link_telegram(
 ) -> Redeemed | None:
     """Give the code's person the sender's Telegram, audit it and tell both (R-K36)."""
     if not (
-        roles.may_link(link.created_by, link.profile_id) and await _maker_may(conn, roles, link.created_by)
+        await may_link_telegram(conn, roles, link.created_by, link.profile_id)
+        and await _maker_may(conn, roles, link.created_by)
     ):
         return None
     person = await store.bind_telegram(conn, link.profile_id, start.telegram_user_id)
@@ -263,6 +277,13 @@ async def _link_telegram(
     areas = areas_for(roles.of(person.profile_id), granted)
     to = Addressee(_TELEGRAM, person.profile_id)
     await queue_welcome(conn, to, person.display_name, areas, registry)
+    if person.whatsapp is not None or await store.whatsapp_linked(conn, person.profile_id):
+        await queue_message(
+            conn,
+            Addressee(_WHATSAPP, person.profile_id),
+            registry.texts[_TELEGRAM_ADDED_NOTICE],
+            rule_id=_TELEGRAM_ADDED_NOTICE,
+        )
     notice = (_TELEGRAM_LINKED_NOTICE, person.display_name)
     await _tell_creator(conn, link.created_by, notice, services, registry)
     # Last, as in ``_admit``: only the commit can follow.
