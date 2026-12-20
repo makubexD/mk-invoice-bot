@@ -12,18 +12,12 @@ Decisions:
 - Question 58: an account that misses only the last month gets its own line in BA-003.
 - The ITF rows of a closed month read `ITF -- sin verificar`; the next book sync writes it (phase A's pass).
 
-Open before step 1 (advisor, 2026-12-20; fold into the steps, then run the Opus high plan review):
-
-- BA-021 follows screen 7's wording ("{account} · {months} queda sin estado. …"), which the owner reviewed.
-- Screen 7 has three buttons; `SEND` makes four when the focus did not open. Check how WhatsApp renders it, record why.
-- Callers outside the steps' files: `reminder_task` in `test_bank_channels.py` (step 3); the title "Recordarme mañana"
-  in `test_bank_reminder.py` and `test_live_run_bank.py` (steps 2 and 3); `bank.reminder_at` in
-  `test_erp_schedules.py` (step 3). `kernel/readers.py`: a test reads one-line `Setting(...)` refusal ids.
-- Step 5: check `book._rewrite_change` writes the concept cell. "Confirmar" can close many months, so many rows are
-  rewritten in one pass: fix phase A's deferred Medium (a write not read back gives a false "gone") first, or record
-  why not.
-- One closed account marks the rows of its shared sheet code and currency pair: a decision row in step 6.
-- Check no other lane took migration 0068 (none on main or an open PR on 2026-12-20).
+- With `SEND` the reminder has four buttons (screen 7 has three): WhatsApp then shows them as a list, which the
+  channel already does for more than three; `SEND` stays because without it the person cannot send the file.
+- Phase A's deferred Medium (a rewrite not read back reads as "gone") matters more here, as one "Confirmar" rewrites
+  many rows. These rewrites change only the concept, so step 5 makes the owner-row sync accept either bot concept on
+  an ITF row. The amount case stays deferred, as before.
+- Migration 0068 is free (checked 2026-12-20: main ends at 0066, the one open PR takes 0067).
 
 ## Step 1: closed months are stored and count as filed `[worker]`
 
@@ -43,10 +37,12 @@ Test: `uv run pytest -q tests/integration/test_bank_coverage.py`
 
 ## Step 2: the reminder texts `[inline: user-facing copy]`
 
-Files: `src/invoicebot/modules/bank/texts_es.py`, `src/invoicebot/modules/bank/ids.py`.
+Files: `src/invoicebot/modules/bank/texts_es.py`, `ids.py`, `tests/integration/test_bank_reminder.py`,
+`test_live_run_bank.py` (the new title of `BA-102`).
 
-`BA-019` "Aviso estados: segunda hora" (label), `BA-020` "¿Cerrar sin estado de cuenta?", `BA-021` "Cierro sin estado
-de cuenta: {account} · {months}.\nSus ITF calculados quedan \"sin verificar\". Si envías el PDF después, los reviso.",
+`BA-019` "Aviso estados: segunda hora" (label), `BA-020` "¿Cerrar sin estado de cuenta?", `BA-021` "{account} ·
+{months} queda sin estado.\nSus ITF calculados quedan \"sin verificar\". Si envías el PDF después, los reviso."
+(screen 7's wording),
 `BA-022` "Listo: cerré sin estado de cuenta {account} · {months}.", `BA-104` "Confirmar", `BA-105` "Sí, cerrar",
 `BA-106` "Volver"; `BA-102` becomes "Más tarde". Sample for `months`. Ids: `CONFIRM = "ban_confirm"`, `BACK =
 "ban_back"`, `PICK = "ban_close_"`, `YES = "ban_yes_"`, `TASK_SECOND = "statements_2"`.
@@ -56,6 +52,8 @@ Test: `uv run pytest -q tests/unit/test_text_check.py`
 ## Step 3: twice a day, every account named, "Confirmar" `[worker]`
 
 Files: `src/invoicebot/modules/bank/settings.py`, `reminder.py`, `api.py`, `tests/integration/test_bank_reminder.py`.
+Also the callers of what changes: `test_bank_channels.py` (`reminder_task`) and `test_erp_schedules.py`
+(`bank.reminder_at`, the tasks and settings listed there).
 
 - `reminder_at_2: TimeOfDay = time(18, 0)`; setting `bank.reminder_at_2` next to `bank.reminder_at` with `BA-019`.
 - `reminder_task` becomes `reminder_tasks`, returning two `ModuleTask`s (`ids.TASK` at `reminder_at`, `ids.TASK_SECOND`
@@ -67,7 +65,8 @@ Files: `src/invoicebot/modules/bank/settings.py`, `reminder.py`, `api.py`, `test
 Test cases: each task sends at its time; late start at 18:30 sends once; equal times send once; BA-003 names an account
 that misses only the last month; the buttons are in that order.
 
-Test: `uv run pytest -q tests/integration/test_bank_reminder.py`
+Test: `uv run pytest -q tests/integration/test_bank_reminder.py tests/integration/test_bank_channels.py
+tests/integration/test_erp_schedules.py`
 
 ## Step 4: the closing screens `[worker]`
 
@@ -88,13 +87,26 @@ nothing and shows the status; a bad code writes nothing.
 
 Test: `uv run pytest -q tests/integration/test_bank_closing.py`
 
-## Step 5: the ITF rows of a closed month `[worker]`
+## Step 5: the owner-row sync takes either bot concept on an ITF row `[worker]`
+
+Files: `src/invoicebot/modules/expenses/book.py`, `book_owner.py`, `itf.py`,
+`tests/integration/test_expenses_itf_pass.py`.
+
+`ITF_CONCEPT` moves from `itf.py` to `book.py`, next to a new `ITF_UNVERIFIED = "ITF -- sin verificar"` and
+`ITF_CONCEPTS` (both). In `book_owner._match_bot_rows`, a row of kind `itf` also matches with either of them.
+
+Test cases: an ITF row whose sheet concept is the other bot concept is not marked gone by the sync; a concept the
+owner typed is still not the bot's row.
+
+Test: `uv run pytest -q tests/integration/test_expenses_itf_pass.py`
+
+## Step 6: the ITF rows of a closed month `[worker]`
 
 Files: `src/invoicebot/modules/bank/api.py`, `src/invoicebot/modules/expenses/itf.py`,
 `src/invoicebot/modules/expenses/book.py`, `tests/integration/test_expenses_itf_pass.py`.
 
 - `bank_api.closed_months(conn)` returns `store.closed_months`.
-- `ITF_UNVERIFIED = "ITF -- sin verificar"`. A day of a closed month uses it, for the sheet code and currency pair of
+- A day of a closed month uses `book.ITF_UNVERIFIED`, for the sheet code and currency pair of
   any closed account; a new row is recorded with it.
 - `book.correct_itf` gains `concept: str` and writes it with the amount. The pass corrects a row when its amount differs,
   or when its concept is the other one of the two bot concepts. A concept the owner typed is kept.
@@ -105,10 +117,11 @@ statement row exists the concept returns to `calculado`.
 
 Test: `uv run pytest -q tests/integration/test_expenses_itf_pass.py`
 
-## Step 6: specs and manual `[inline: user-facing copy]`
+## Step 7: specs and manual `[inline: user-facing copy]`
 
 Files: `specs/erp/mvp4a/spec.md` (R-G30, R-G46, R-G47, the BA table, a decision row), `specs/erp/admin/spec.md`
 (R-A25), `docs/plan-erp-bank-movements.md` (phase B done), `docs/owner-questions.md` (58 built), the user manual's
-statement reminder part.
+statement reminder part. The decision row also says: a closed account marks the ITF rows of every account that shares
+its sheet code and currency.
 
 Test: `uv run pytest -q tests/unit/test_text_check.py`
