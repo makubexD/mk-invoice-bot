@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
+from invoicebot.kernel.screens import page_turns
 from invoicebot.kernel.store import list_people
 from invoicebot.modules.catalog import ids, parties, texts_es
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
@@ -22,8 +23,8 @@ from invoicebot.modules.catalog.view import back, button, card_rows, clip, hide_
 
 # shortcut: only the first addresses are listed, so the message stays under 1024 characters.
 _LISTED: Final = 8
-#: With "Más" and "Listo" a page of people fills the list's 10 rows.
-_PEOPLE_ROWS: Final = 8
+#: With "Listo", "Más" and "Volver" a page of people fills the list's 10 rows (R-K45).
+_PEOPLE_ROWS: Final = 7
 _OTHER_COUNTRY: Final = "other"
 _COUNTRY_ARGS: Final = dict(zip(("es", "us"), texts_es.COUNTRIES, strict=True))
 _TOGGLE: Final = re.compile(r"toggle(\d+)x(\d+)")
@@ -450,10 +451,13 @@ async def _show_people(ctx: CatalogContext, party_id: int, draft: dict[str, Any]
         marked = person.profile_id in draft["marked"]
         title = texts_es.MARKED.format(name=person.display_name) if marked else person.display_name
         rows.append(button(choice_id("cusrep", f"toggle{page}x{place}", draft), title))
-    if len(people) > _PEOPLE_ROWS:
-        # "Más" goes round, so an earlier page's marks can be reached again.
-        following = 0 if (page + 1) * _PEOPLE_ROWS >= len(people) else page + 1
-        rows.append(button(choice_id("cusrep", f"page{following}", draft), ctx.texts[texts_es.MORE]))
+    turns = page_turns(
+        page,
+        len(people) > (page + 1) * _PEOPLE_ROWS,
+        button(choice_id("cusrep", f"page{page + 1}", draft), ctx.texts[texts_es.MORE]),
+        button(choice_id("cusrep", "page0", draft), ctx.texts[texts_es.BACK]),
+    )
+    rows.extend(turns)
     rows.append(button(choice_id("cusrep", "done", draft), ctx.texts[texts_es.DONE]))
     await _ask(ctx, "cus_reps", "CA-160", party_id, draft, rows)
 

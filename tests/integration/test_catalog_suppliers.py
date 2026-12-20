@@ -12,7 +12,21 @@ from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from integration.catalog_db import SEEDED_GROUPS, add_padron, catalog_fake_sunat, clear_catalog
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    CatalogChat,
+    Channel,
+    Sent,
+    clean_catalog_chat,
+)
+from integration.catalog_chat import OWNER as CHAT_OWNER
+from integration.catalog_db import (
+    COMPANY_RUC,
+    SEEDED_GROUPS,
+    add_padron,
+    catalog_fake_sunat,
+    clear_catalog,
+)
 from invoicebot.channels.base import InboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
@@ -22,7 +36,9 @@ from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, ModuleContext, TaskDegraded
 from invoicebot.kernel.store import db_now
 from invoicebot.kernel.texts import Catalog, merge
-from invoicebot.modules.catalog import parties, suppliers
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.catalog import api, parties, suppliers
 from invoicebot.modules.catalog.parties import NewSupplier, Party
 from invoicebot.modules.catalog.ruc import RucProblem
 from invoicebot.modules.catalog.settings import CatalogSettings
@@ -47,6 +63,7 @@ Conn = AsyncConnection[Any]
 CFG = load_config(Path(__file__).resolve().parents[2] / "config" / "example.yaml")
 OWNER = CFG.owner.profile
 NOW = datetime(2026, 12, 1, 13, 10, tzinfo=UTC)
+FACTORIES = {**AVAILABLE, "catalog": api.build}
 
 PADRON_RUC = "20000000028"
 NO_ANSWER_RUC = "20000000036"
@@ -78,6 +95,16 @@ async def clean(db_pool: Pool) -> AsyncIterator[None]:
         await add_padron(conn, OVERRIDDEN_RUC, "ENVASES EJEMPLO S.A.", "ACTIVO", "HABIDO")
     yield
     await _reset(db_pool)
+
+
+@pytest.fixture
+def chat(db_pool: Pool, tmp_path: Path, channel: Channel) -> CatalogChat:
+    deps = ModuleDeps(catalog_fake_sunat(), COMPANY_RUC)
+    return CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=CHAT_OWNER)
+
+
+def _title_button(sent: Sent, title: str) -> str:
+    return next(button.id for button in sent.buttons if button.title == title)
 
 
 async def _category_id(conn: Conn) -> int:
@@ -432,3 +459,39 @@ async def test_recheck_sunat_address_replaces_the_stored_one(db_pool: Pool) -> N
     await _run_recheck(db_pool, catalog_fake_sunat())
 
     assert (await _stored(db_pool, supplier)).address == STORED_ADDRESS
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_supplier_category_page_has_volver_and_keeps_the_picks(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K45, R-C8: CA-113 page 2 has "Volver" to page 1 and keeps the picks; no page has over 10 rows."""
+    async with db_pool.connection() as conn:
+        group = next(g for g in await parties.groups(conn) if g.name == SEEDED_GROUPS[1])
+        for number in range(9):
+            await parties.add_category(conn, group.id, f"Cat {number:02d}", actor=OWNER, now=NOW)
+    await chat.press("cat_newsupplier")
+    await chat.send("20000000001")
+    [first] = await chat.send("Pallets Ejemplo")
+
+    assert first.rule_id == "CA-113"
+    assert len(first.buttons) <= 10
+    assert [b.title for b in first.buttons] == [f"Cat {n:02d}" for n in range(7)] + ["Más", "Listo"]
+    [marked_first] = await chat.press(first.buttons[0].id)
+    assert marked_first.buttons[0].title == "✓ Cat 00"
+    [later] = await chat.press(_title_button(marked_first, "Más"))
+
+    assert later.rule_id == "CA-113"
+    assert len(later.buttons) <= 10
+    assert [b.title for b in later.buttons] == ["Cat 07", "Cat 08", "Volver", "Listo"]
+    [marked_later] = await chat.press(later.buttons[0].id)
+    assert marked_later.buttons[0].title == "✓ Cat 07"
+    [back] = await chat.press(_title_button(marked_later, "Volver"))
+
+    assert back.rule_id == "CA-113"
+    assert len(back.buttons) <= 10
+    assert [b.id for b in back.buttons] == [b.id for b in marked_first.buttons]
+    assert [b.title for b in back.buttons] == [b.title for b in marked_first.buttons]
+    [again] = await chat.press(_title_button(back, "Más"))
+
+    assert again.buttons[0].title == "✓ Cat 07"
