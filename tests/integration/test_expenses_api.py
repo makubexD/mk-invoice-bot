@@ -332,6 +332,64 @@ async def test_proofs_are_numbered_from_one_count(conn: Conn, env: ExpensesEnv) 
     ]
 
 
+async def _until_blocked(watch: Conn, other: Conn, task: asyncio.Task[None]) -> None:
+    async with asyncio.timeout(10):
+        while not task.done():
+            cur = await watch.execute("SELECT cardinality(pg_blocking_pids(%s))", (other.info.backend_pid,))
+            row = await cur.fetchone()
+            if row is not None and row[0]:
+                return
+            await asyncio.sleep(0.02)
+
+
+async def test_two_files_racing_keep_the_pending_folder_suffixed(db_pool: Pool, env: ExpensesEnv) -> None:
+    """R-G9, E-D144: the second file reads the folder the first recorded, so the flag stays True."""
+    async with db_pool.connection() as setup:
+        expense, _ = await api.create_expense(
+            setup,
+            GASTOS,
+            env,
+            person="ana",
+            opened_at=NOW,
+            party_id=await add_party(setup, "Grifo Sur"),
+            short_name="Grifo Sur",
+            category_id=await category_id(setup, "Combustible"),
+            now=NOW,
+        )
+
+    async def file_in(conn: Conn, data: bytes) -> None:
+        async with conn.transaction():
+            await api.file_document(
+                conn, GASTOS, env, person="ana", expense_id=expense.id, kind="quote", label=None,
+                data=data, ext="pdf", mime="application/pdf", invoice=None, now=NOW,
+            )  # fmt: skip
+
+    async with db_pool.connection() as one, db_pool.connection() as two:
+        task: asyncio.Task[None] | None = None
+        try:
+            async with one.transaction():
+                await expenses.lock_for_naming(one, expense.id)
+                task = asyncio.create_task(file_in(two, b"second"))
+                await _until_blocked(one, two, task)
+                await api.file_document(
+                    one, GASTOS, env, person="ana", expense_id=expense.id, kind="quote",
+                    label=None, data=b"first", ext="pdf", mime="application/pdf",
+                    invoice=None, now=NOW,
+                )  # fmt: skip
+            await task
+        finally:
+            if task is not None:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async with db_pool.connection() as check:
+        stored = await expenses.get(check, expense.id)
+    assert stored is not None
+    assert stored.folder_suffixed
+    assert stored.folder_id is not None
+
+
 async def test_file_document_twice_under_one_label_keeps_both_files(
     conn: Conn, env: ExpensesEnv, folders: FakeFolders
 ) -> None:

@@ -98,16 +98,20 @@ async def _record_payment(ctx: ModuleContext, seams: Seams, draft: Draft) -> Non
         await ctx.reply("GA-011", record=expense.number)
         return
     payment, proof = kept
-    _, staged = await api.add_payment(
-        ctx.conn,
-        ctx.areas,
-        env,
-        person=ctx.person,
-        expense_id=expense.id,
-        payment=payment,
-        proof=proof,
-        now=ctx.now,
-    )
+    try:
+        _, staged = await api.add_payment(
+            ctx.conn,
+            ctx.areas,
+            env,
+            person=ctx.person,
+            expense_id=expense.id,
+            payment=payment,
+            proof=proof,
+            now=ctx.now,
+        )
+    except changes.ExpenseMoved:
+        await show_card(ctx, expense.id, expense.number)
+        return
     if staged is not None:
         await drive.stage(env.data_dir, staged)
     ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=False))
@@ -219,5 +223,9 @@ async def _confirm_void(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
     expense = await _unpaid(ctx, draft_of(ctx)["expense_id"])
     if expense is None:
         return
-    await changes.cancel(ctx.conn, expense.id, actor=ctx.person, now=ctx.now)
+    try:
+        await changes.cancel(ctx.conn, expense.id, actor=ctx.person, now=ctx.now)
+    except changes.ExpenseMoved:
+        await show_card(ctx, expense.id, expense.number)
+        return
     await show_card(ctx, expense.id, expense.number)

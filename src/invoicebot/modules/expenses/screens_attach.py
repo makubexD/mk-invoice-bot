@@ -318,7 +318,11 @@ async def _no_invoice(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, ar
     if expense.invoice_state != "missing":
         await show_card(ctx, expense.id, expense.number)
         return
-    await changes.mark_no_invoice(ctx.conn, expense.id, actor=ctx.person, now=ctx.now)
+    try:
+        await changes.mark_no_invoice(ctx.conn, expense.id, actor=ctx.person, now=ctx.now)
+    except changes.ExpenseMoved:
+        await show_card(ctx, expense.id, expense.number)
+        return
     await _rewrite_after(ctx, seams, expense)
     concept = names.concept(expense.folder_name, "not_applicable", None)
     await _confirm(ctx, expense, "GA-024", concept=concept)

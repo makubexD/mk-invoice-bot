@@ -98,16 +98,19 @@ async def record(
         expense_id = request.expense_id
         if (await expenses_api.shown(ctx.conn, expense_id)).cancelled:
             raise ExpenseCancelled(request.number)
-        added, staged = await expenses_api.add_payment(
-            ctx.conn,
-            ctx.areas,
-            env,
-            person=ctx.person,
-            expense_id=expense_id,
-            payment=payment,
-            proof=paid.proof,
-            now=ctx.now,
-        )
+        try:
+            added, staged = await expenses_api.add_payment(
+                ctx.conn,
+                ctx.areas,
+                env,
+                person=ctx.person,
+                expense_id=expense_id,
+                payment=payment,
+                proof=paid.proof,
+                now=ctx.now,
+            )
+        except expenses_api.ExpenseMoved as err:
+            raise ExpenseCancelled(request.number) from err
     said = await expenses_api.shown(ctx.conn, expense_id, added)
     row = records.Payment(paid.amount, paid_on, paid.account.code, paid.account_amount, said.payment_id)
     await records.add_payment(ctx.conn, By(ctx.person, ctx.now), request, row)
@@ -136,16 +139,19 @@ async def refund(
     payment = expenses_api.NewPayment(
         paid.account_amount, paid.account.currency, paid_on, paid.account, paid.ext
     )
-    added, staged = await expenses_api.add_refund(
-        ctx.conn,
-        ctx.areas,
-        env,
-        person=ctx.person,
-        expense_id=expense_id,
-        payment=payment,
-        proof=paid.proof,
-        now=ctx.now,
-    )
+    try:
+        added, staged = await expenses_api.add_refund(
+            ctx.conn,
+            ctx.areas,
+            env,
+            person=ctx.person,
+            expense_id=expense_id,
+            payment=payment,
+            proof=paid.proof,
+            now=ctx.now,
+        )
+    except expenses_api.ExpenseMoved as err:
+        raise ExpenseCancelled(request.number) from err
     said = await expenses_api.shown(ctx.conn, expense_id, added)
     row = records.Payment(
         paid.amount, paid_on, paid.account.code, paid.account_amount, said.payment_id, direction="in"

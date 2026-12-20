@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -30,8 +30,8 @@ from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeRea
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.expenses import expenses
-from invoicebot.modules.expenses.records import Expense, NewExpense, NewPayment
+from invoicebot.modules.expenses import changes, expenses, screens_attach
+from invoicebot.modules.expenses.records import Expense, InvoiceFile, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -391,6 +391,31 @@ async def test_marking_no_invoice_rewrites_the_row_and_leaves_pending(
         assert [row.concept for row in await expenses.book_rows(conn, expense.id)] == [
             "(01_Grifo Sur) -- SIN FACTURA"
         ]
+
+
+async def test_no_invoice_losing_to_a_filed_invoice_shows_the_card(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G14: when the invoice check is stale, "Sin factura" shows the current card, not K-001."""
+    expense = await _expense(db_pool, paid=True)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, "telegram", fakes=fakes)
+    invoice = InvoiceFile("factura", "F001-7", Decimal("1200.00"), "PEN", "inv-7", "Factura_F001-7.pdf")
+    async with db_pool.connection() as conn:
+        await changes.file_invoice(conn, expense.id, invoice, actor=OWNER, now=OPENED)
+
+    real_allowed = screens_attach.allowed_expense
+
+    async def stale_allowed(ctx: Any, expense_id: int | None, action: Any) -> Expense | None:
+        found = await real_allowed(ctx, expense_id, action)
+        return None if found is None else replace(found, invoice_state="missing")
+
+    monkeypatch.setattr(screens_attach, "allowed_expense", stale_allowed)
+    replies = await chat.press(f"gas_noinv_{expense.id}")
+
+    assert [r.rule_id for r in replies] == ["GA-009"]
+    assert fakes.sheet.writes == []
+    assert (await _stored(db_pool, expense)).invoice_state == "filed"
 
 
 async def test_a_second_other_document_of_the_same_name_is_saved_too(db_pool: Pool, tmp_path: Path) -> None:
