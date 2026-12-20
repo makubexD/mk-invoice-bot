@@ -109,8 +109,15 @@ def test_block_fits_whatsapp_under_the_longest_admin_text() -> None:
     assert len(text) <= 1024
 
 
-def test_rows_with_no_mailed_candidate_keep_eight_to_a_page() -> None:
-    """R-K16: only mailed invoices need the shorter page."""
-    found = [Candidate(f"F001-{n}", "factura", None, None, b"%PDF-") for n in range(1, 10)]
+def test_rows_with_no_mailed_candidate_use_seven_to_a_page() -> None:
+    """R-K16, R-K45: only mailed invoices need the shorter page; later pages stay within ten rows."""
+    found = [Candidate(f"F001-{n}", "factura", None, None, b"%PDF-") for n in range(1, 16)]
 
-    assert len(invoices.rows(1, found, EXPENSES.entries)) == 10
+    first = invoices.rows(1, found, EXPENSES.entries)
+    second = invoices.rows(1, found, EXPENSES.entries, offset=7)
+
+    assert len(first) == 9
+    assert [b.title for b in first[-2:]] == ["Más", "Ninguno"]
+    assert len(second) == 10
+    assert [b.title for b in second[-3:]] == ["Más", "Volver", "Ninguno"]
+    assert second[-2].id == "gas_invmore_1_0"

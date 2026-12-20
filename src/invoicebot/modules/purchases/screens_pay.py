@@ -12,6 +12,7 @@ from invoicebot.kernel import notices, typed_lines
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.files import MediaUnavailable
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import money as purchase_money
@@ -223,12 +224,17 @@ async def _other_account(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
         return
     state, request = found
     offset = number_in(first)
-    left = _accounts(ctx, seams, request.currency)[1:][offset:]
-    shown = left if len(left) <= ROWS else left[: ROWS - 1]
+    rest = _accounts(ctx, seams, request.currency)[1:][offset:]
+    room = ROWS - (1 if offset else 0)
+    shown = rest if len(rest) <= room else rest[: room - 1]
     rows = [_account_button(ctx, request, account) for account in shown]
-    if len(shown) < len(left):
-        rows.append(button("payother", ctx.texts["CP-163"], f"{request.id}_{offset + len(shown)}"))
-    await ctx.reply(_flow(state).account_text, record=await record_of(ctx, request), buttons=tuple(rows))
+    turns = page_turns(
+        offset,
+        len(shown) < len(rest),
+        button("payother", ctx.texts["CP-163"], f"{request.id}_{offset + len(shown)}"),
+        button("payother", ctx.texts["CP-112"], f"{request.id}_0"),
+    )
+    await ctx.reply(_flow(state).account_text, record=await record_of(ctx, request), buttons=(*rows, *turns))
 
 
 async def _ask_proof(ctx: ModuleContext, request: records.Request, code: str) -> None:

@@ -97,7 +97,7 @@ async def test_an_ignored_sender_is_not_listed_until_removed(db_pool: Pool, tmp_
 
 
 async def test_the_list_pages_by_five(db_pool: Pool, tmp_path: Path) -> None:
-    """R-I6: five to a page, and "Más" shows the rest."""
+    """R-K45, R-I6: five to a page, "Más", and "Volver" on page 2 back to the first."""
     mail = FakeMail()
     chat = chat_for(db_pool, tmp_path, "telegram", mail)
     await watching(chat)
@@ -107,10 +107,15 @@ async def test_the_list_pages_by_five(db_pool: Pool, tmp_path: Path) -> None:
 
     first = await chat.send("/correo")
     second = await chat.press(buttons(first)["Más"])
+    back = await chat.press(buttons(second)["Volver"])
 
     assert "(6)" in said(first)
     assert "asunto 0" not in said(first)
     assert "asunto 0" in said(second)
+    assert len(first[-1].buttons) <= 10
+    assert "Volver" in buttons(second)
+    assert len(second[-1].buttons) <= 10
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
 
 
 async def test_a_colleague_without_admin_sees_no_mail(db_pool: Pool, tmp_path: Path) -> None:

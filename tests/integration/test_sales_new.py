@@ -18,7 +18,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 )
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.mail_rig import FakeMail
-from integration.sales_chat import OPERATIONS, sales_chat, sales_deps
+from integration.sales_chat import OPERATIONS, add_category, sales_chat, sales_deps
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -120,19 +120,60 @@ async def test_a_second_press_makes_no_second_record(db_pool: Pool, tmp_path: Pa
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_several_matches_are_a_list_with_mas(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-Q23, R-Q19: nine rows and "Más"; a row leads to VE-003."""
+    """R-K45, R-Q23, R-Q19: eight rows and "Más"; page 2 has "Volver" back to the first."""
     chat = sales_chat(db_pool, tmp_path, channel)
     for n in range(11):
         await _party(db_pool, f"Cliente {n:02d}")
 
-    replies = await _search(chat, "cliente")
+    first = await _search(chat, "cliente")
 
-    assert replies[-1].rule_id == "VE-004"
-    assert [b.title for b in replies[-1].buttons] == [f"Cliente {n:02d}" for n in range(9)] + ["Más"]
-    replies = await chat.press(_button(replies, "Más"))
-    assert [b.title for b in replies[-1].buttons] == ["Cliente 09", "Cliente 10"]
+    assert first[-1].rule_id == "VE-004"
+    assert len(first[-1].buttons) <= 10
+    assert [b.title for b in first[-1].buttons] == [f"Cliente {n:02d}" for n in range(8)] + ["Más"]
+    later = await chat.press(_button(first, "Más"))
+    assert len(later[-1].buttons) <= 10
+    assert [b.title for b in later[-1].buttons] == ["Cliente 08", "Cliente 09", "Cliente 10", "Volver"]
+    back = await chat.press(_button(later, "Volver"))
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
+    replies = await chat.press(_button(back, "Más"))
     replies = await chat.press(_button(replies, "Cliente 10"))
     assert replies[-1].rule_id == "VE-003"
+
+
+async def _category_list(pool: Pool, tmp_path: Path, channel: Channel, count: int) -> tuple[CatalogChat, Any]:
+    """A draft with an unknown line; return the chat and its VE-011 list of ``count`` categories."""
+    for n in range(count):
+        await add_category(pool, f"Categoria {n:02d}")
+    folders = FakeFolders(OPERATIONS)
+    folders.add_top_folder("example-operations-folder-id")
+    chat = sales_chat(pool, tmp_path, channel, deps=sales_deps(folders, FakeSheet()))
+    await _party(pool, "Cliente Uno SL")
+    await chat.send("/ventas")
+    await chat.press("ven_new")
+    replies = await chat.press(_button(await chat.send("uno"), "Es este"))
+    assert replies[-1].rule_id == "VE-006"
+    replies = await chat.send("10 producto raro")
+    assert replies[-1].rule_id == "VE-009"
+    replies = await chat.press(_button(replies, "Crear producto"))
+    assert replies[-1].rule_id == "VE-010"
+    return chat, await chat.send("Producto raro 1 kg")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_later_new_product_category_page_has_volver_to_the_first_page(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K45: VE-011 page 2 has "Volver" to page 1, and no page has over 10 rows."""
+    chat, first = await _category_list(db_pool, tmp_path, channel, 10)
+
+    assert first[-1].rule_id == "VE-011"
+    assert len(first[-1].buttons) <= 10
+    assert [b.title for b in first[-1].buttons] == [f"Categoria {n:02d}" for n in range(8)] + ["Más"]
+    later = await chat.press(_button(first, "Más"))
+    assert len(later[-1].buttons) <= 10
+    assert [b.title for b in later[-1].buttons] == ["Categoria 08", "Categoria 09", "Volver"]
+    back = await chat.press(_button(later, "Volver"))
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
 
 
 async def test_no_match_asks_again(db_pool: Pool, tmp_path: Path) -> None:

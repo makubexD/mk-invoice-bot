@@ -54,7 +54,6 @@ async def test_expenses_switched_on_after_bank_writes_the_book_row(bot: Bot) -> 
     await bot.send_file("image/jpeg", _PROOF)
     await bot.press("Sin RUC")
     await bot.say("GRIFO SUR")
-    await bot.press("Otra categoría")
     await bot.press("Combustible")
 
     [row] = await bot.sheet.read(_BOOK, "2026", 7, 7, "A", "E")

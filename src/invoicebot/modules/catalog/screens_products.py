@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any, Final
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import adding, ids, parties, prices, products, texts_es
 from invoicebot.modules.catalog import search as catalog_search
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
@@ -33,7 +34,7 @@ _SCREEN: Final = "newproduct"
 _SOURCE: Final = "typed"
 _UNIT_MAX: Final = 20
 _FACTOR_MAX: Final = 10_000
-#: With "Más" a page of categories leaves one of the list's 10 rows free.
+#: With "Más" and "Volver" a page of categories fills the list's 10 rows.
 _CATEGORY_ROWS: Final = 8
 #: With "Más" and "Volver" a page of products to merge with fills the list's 10 rows.
 _MERGE_ROWS: Final = 8
@@ -126,10 +127,13 @@ async def _ask_category(ctx: CatalogContext, draft: dict[str, Any], *, page: int
     await ctx.set_focus("prod_category", focus_state(_SCREEN, page=page, draft=draft))
     shown = available[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]
     rows = [button(choice_id("prodcat", f"pick{category.id}", draft), category.name) for category in shown]
-    if len(available) > _CATEGORY_ROWS:
-        # "Más" goes round, back to the first page after the last.
-        rows.append(button(choice_id("prodcat", f"page{page + 1}", draft), ctx.texts[texts_es.MORE]))
-    await show(ctx, "CA-163", rows, record=_heading(draft))
+    turns = page_turns(
+        page,
+        len(available) > (page + 1) * _CATEGORY_ROWS,
+        button(choice_id("prodcat", f"page{page + 1}", draft), ctx.texts[texts_es.MORE]),
+        button(choice_id("prodcat", "page0", draft), ctx.texts[texts_es.BACK]),
+    )
+    await show(ctx, "CA-163", [*rows, *turns], record=_heading(draft))
 
 
 @screen("prodcat", "add_product")

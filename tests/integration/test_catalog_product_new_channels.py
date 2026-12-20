@@ -255,7 +255,7 @@ async def test_new_product_like_another_raises_a_doubt(
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_categories_page_by_eight(chat: CatalogChat, db_pool: Pool) -> None:
-    """R-C11, R-C22: up to 8 categories show at once and "Más" goes round."""
+    """R-K45, R-C11, R-C22: up to 8 categories show at once; page 2 has "Volver" to the first."""
     async with db_pool.connection() as conn:
         group = next(g for g in await parties.groups(conn) if g.name == SEEDED_GROUPS[1])
         for number in range(9):
@@ -264,11 +264,14 @@ async def test_categories_page_by_eight(chat: CatalogChat, db_pool: Pool) -> Non
 
     [first] = await chat.send("Turrón 450 g")
     [second] = await chat.choose("cat_prodcat_page1")
-    [again] = await chat.choose("cat_prodcat_page2")
+    [again] = await chat.choose("cat_prodcat_page0")
 
     assert [b.title for b in first.buttons][-1] == "Más"
+    assert len(first.buttons) <= 10
     assert len(first.buttons) == 9
+    assert len(second.buttons) <= 10
     assert len(second.buttons) == 3
+    assert [b.title for b in second.buttons][-1] == "Volver"
     assert [b.id for b in again.buttons] == [b.id for b in first.buttons]
 
 

@@ -35,6 +35,7 @@ from invoicebot.kernel.registry import (
     area_list,
     command_word,
 )
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.admin import (
     capture_screen,
     google_screen,
@@ -52,7 +53,7 @@ from invoicebot.modules.admin import (
     sunat_screen,
 )
 from invoicebot.modules.admin import texts_es as texts
-from invoicebot.modules.admin.limits import INVITE_TTL, LIST_ROWS, PAGE_ROWS, TITLE_MAX_CHARS, tag_of
+from invoicebot.modules.admin.limits import INVITE_TTL, LIST_ROWS, TITLE_MAX_CHARS, tag_of
 from invoicebot.modules.admin.settings_step import MARK, is_open, marked
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
@@ -64,6 +65,7 @@ PREFIX = "ad_"
 PEOPLE_BUTTON = f"{PREFIX}people"
 PERMISSIONS_BUTTON = f"{PREFIX}perms"
 MORE_BUTTON = f"{PREFIX}more"
+BACK_MORE_BUTTON = f"{PREFIX}moreback"
 EXIT_BUTTON = f"{PREFIX}exit"
 #: Person and area buttons end in the person's tag (a short hash of the profile id): an old
 #: message's button still acts on the person it showed, and the id stays under Telegram's
@@ -83,8 +85,10 @@ VIEW_BUTTON = f"{PREFIX}view"
 COVER_BUTTON = f"{PREFIX}cover"
 COVERED_PREFIX = f"{PREFIX}cw_"
 COVERED_MORE_BUTTON = f"{PREFIX}cwmore"
+COVERED_BACK_BUTTON = f"{PREFIX}cwback"
 HOLDER_PREFIX = f"{PREFIX}ch_"
 HOLDER_MORE_BUTTON = f"{PREFIX}chmore"
+HOLDER_BACK_BUTTON = f"{PREFIX}chback"
 CONFIRM_BUTTON = f"{PREFIX}cok"
 CHANGE_BUTTON = f"{PREFIX}cchange"
 #: "Terminar encargo" carries the holder's tag; the pick among several covers adds the covered one's.
@@ -122,6 +126,9 @@ SHOWN_DATE = "%d/%m"
 #: leaves room for the heading, the label and the "y N más" line.
 PEOPLE_LINES_MAX_CHARS = 900
 
+#: People rows of one page; "Más" and "Volver" take the other two rows of a list (R-K16, R-K45).
+_PEOPLE_PAGE = LIST_ROWS - 2
+
 #: Each fixed screen's buttons, as ``(button id, text id)``.
 _MENU_BUTTONS = (
     (PEOPLE_BUTTON, texts.PEOPLE),
@@ -147,17 +154,18 @@ type _Picked = Callable[[ModuleContext, str], Awaitable[None]]
 
 @dataclass(frozen=True)
 class _PeopleList:
-    """One paged list of people: its focus step, its question, its row prefix and its "Más" button."""
+    """One paged list of people: its focus step, its question, its row prefix and its turn buttons."""
 
     step: str
     text_id: str
     pick_prefix: str
     more_id: str
+    back_id: str
 
 
-_PERMISSION_LIST = _PeopleList(PERMISSIONS_STEP, "AD-003", PICK_PREFIX, MORE_BUTTON)
-_COVERED_LIST = _PeopleList(COVERED_STEP, "AD-019", COVERED_PREFIX, COVERED_MORE_BUTTON)
-_HOLDER_LIST = _PeopleList(HOLDER_STEP, "AD-020", HOLDER_PREFIX, HOLDER_MORE_BUTTON)
+_PERMISSION_LIST = _PeopleList(PERMISSIONS_STEP, "AD-003", PICK_PREFIX, MORE_BUTTON, BACK_MORE_BUTTON)
+_COVERED_LIST = _PeopleList(COVERED_STEP, "AD-019", COVERED_PREFIX, COVERED_MORE_BUTTON, COVERED_BACK_BUTTON)
+_HOLDER_LIST = _PeopleList(HOLDER_STEP, "AD-020", HOLDER_PREFIX, HOLDER_MORE_BUTTON, HOLDER_BACK_BUTTON)
 
 
 #: The screen sets that read the running app, by the prefix of their buttons.
@@ -215,6 +223,7 @@ class AdminHandler:
             PERMISSIONS_BUTTON: _permissions,
             VIEW_BUTTON: lambda ctx: _people_page(ctx, 0),
             MORE_BUTTON: lambda ctx: _people_page(ctx, _state(ctx).get("page", 0) + 1),
+            BACK_MORE_BUTTON: lambda ctx: _people_page(ctx, 0),
             EXIT_BUTTON: _exit,
             INVITE_BUTTON: _ask_name,
             DONE_BUTTON: self._areas_done,
@@ -224,7 +233,9 @@ class AdminHandler:
             COVER_BUTTON: lambda ctx: _covered_page(ctx, 0),
             CHANGE_BUTTON: lambda ctx: _covered_page(ctx, 0),
             COVERED_MORE_BUTTON: self._next_covered_page,
+            COVERED_BACK_BUTTON: lambda ctx: _covered_page(ctx, 0),
             HOLDER_MORE_BUTTON: self._next_holder_page,
+            HOLDER_BACK_BUTTON: self._first_holder_page,
             join.LIST_BUTTON: join.show_list,
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
@@ -583,6 +594,14 @@ class AdminHandler:
             return
         await self._holder_page(ctx, state, state["page"] + 1)
 
+    async def _first_holder_page(self, ctx: ModuleContext) -> None:
+        """Show the first page of holders, keeping the cover's focus state (R-K45)."""
+        state = _step_state(ctx, HOLDER_STEP)
+        if state is None:
+            await self._menu(ctx)
+            return
+        await self._holder_page(ctx, state, 0)
+
     async def _holder_page(self, ctx: ModuleContext, state: dict[str, Any], page: int) -> None:
         """List who may hold the cover: everyone active but the covered person, the owner and admins."""
         await _list_page(ctx, _HOLDER_LIST, await self._holders(ctx, state["covered"]), page, state)
@@ -706,21 +725,27 @@ async def _names(ctx: ModuleContext) -> dict[str, str]:
 async def _list_page(
     ctx: ModuleContext, kind: _PeopleList, people: list[store.Person], page: int, state: dict[str, Any]
 ) -> None:
-    """Show one page of ``people`` as rows, with "Más" when more follow (R-K16).
+    """Show one page of ``people`` as rows, with "Más" and "Volver" after the first (R-K16, R-K45).
 
     A page past the end starts over at the first one. ``state`` is kept in the focus with the page.
     """
-    start = page * PAGE_ROWS
+    start = page * _PEOPLE_PAGE
     if start >= len(people):
         page, start = 0, 0
     rows = [
         Button(
             id=f"{kind.pick_prefix}{tag_of(person.profile_id)}", title=person.display_name[:TITLE_MAX_CHARS]
         )
-        for person in people[start : start + PAGE_ROWS]
+        for person in people[start : start + _PEOPLE_PAGE]
     ]
-    if start + PAGE_ROWS < len(people):
-        rows.append(Button(id=kind.more_id, title=ctx.texts[texts.MORE]))
+    rows.extend(
+        page_turns(
+            page,
+            start + _PEOPLE_PAGE < len(people),
+            Button(id=kind.more_id, title=ctx.texts[texts.MORE]),
+            Button(id=kind.back_id, title=ctx.texts["AD-104"]),
+        )
+    )
     await ctx.set_focus(kind.step, {**state, "page": page})
     await ctx.reply(kind.text_id, buttons=tuple(rows), name=state.get("name", ""))
 
@@ -734,7 +759,7 @@ async def _back_to_list(ctx: ModuleContext, tag: str) -> None:
     """Show the page of AD-003 holding the person of "Volver", or the first one if they left (R-A15)."""
     people = await store.list_people(ctx.conn)
     index = next((i for i, person in enumerate(people) if tag_of(person.profile_id) == tag), 0)
-    await _list_page(ctx, _PERMISSION_LIST, people, index // PAGE_ROWS, {})
+    await _list_page(ctx, _PERMISSION_LIST, people, index // _PEOPLE_PAGE, {})
 
 
 async def _covered_page(ctx: ModuleContext, page: int) -> None:

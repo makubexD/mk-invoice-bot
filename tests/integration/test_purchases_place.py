@@ -190,6 +190,25 @@ async def test_a_sale_with_drinks_and_boxes_takes_two_presses(db_pool: Pool, tmp
     assert [(row[0], row[1]) for row in rows] == [(SALE, alfa), (SALE, beta)]
 
 
+async def test_all_places_page_with_volver_to_the_first_page(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K45: CP-006 "Otra sede" page 2 has "Volver" to page 1, and no page has over 10 rows."""
+    alfa, _ = await _one_supplier(db_pool)
+    for n in range(1, 13):
+        await _branch(db_pool, alfa, f"Sede {n:02d}")
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+
+    offered = await _to_place(chat, "Gaseosa A")
+    first = await chat.press(_press(offered, "Otra sede"))
+    assert first[-1].rule_id == "CP-006"
+    assert len(first[-1].buttons) <= 10
+    assert _titles(first)[-1] == "Más"
+    later = await chat.press(_press(first, "Más"))
+    assert len(later[-1].buttons) <= 10
+    assert _titles(later)[-1] == "Volver"
+    back = await chat.press(_press(later, "Volver"))
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
+
+
 async def test_two_suppliers_with_no_sale_share_a_number(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q54, R-Q61: suppliers asked together can be compared; each has its own folder."""
     (alfa, beta), (soda,) = await _seed(db_pool, ["Bebidas Alfa", "Bebidas Beta"], ["Gaseosa A"])

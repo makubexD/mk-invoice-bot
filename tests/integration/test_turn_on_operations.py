@@ -249,7 +249,6 @@ async def test_inbox_lists_an_unmatched_mail_and_files_it_into_an_expense(bot: B
     await bot.send_file("image/jpeg", _PROOF)
     await bot.press("Sin RUC")
     await bot.say("SERVICIOS EJEMPLO")
-    await bot.press("Otra categoría")
     _one(await bot.press("Combustible"), "GA-008")
 
     _invoice_mail(bot)

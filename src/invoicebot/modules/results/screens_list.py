@@ -5,10 +5,11 @@ from __future__ import annotations
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.results import amounts, gather, screens, texts_es
 from invoicebot.modules.sales import api as sales_api
 
-#: Containers at a time; "Más" and "Mes" take the other two rows of a list.
+#: Containers at a time; "Más", "Volver" and "Mes" take the other rows of a list (R-K45).
 _PAGE = 6
 
 
@@ -43,8 +44,14 @@ async def _list(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str
     found = await gather.containers(ctx.conn, page)
     # A button carries the number's last part: "014" of "RK-2026-014".
     buttons = [screens.button("card", one.number.rsplit("-", 1)[-1], one.quote_id) for one in page]
-    if len(sold) > offset + _PAGE:
-        buttons.append(screens.button("list", ctx.texts["RS-106"], offset + _PAGE))
+    buttons.extend(
+        page_turns(
+            offset,
+            len(sold) > offset + _PAGE,
+            screens.button("list", ctx.texts["RS-106"], offset + _PAGE),
+            screens.button("list", ctx.texts["RS-105"], 0),
+        )
+    )
     buttons.append(screens.button("month", ctx.texts["RS-108"], 0))
     await ctx.reply(
         "RS-010",

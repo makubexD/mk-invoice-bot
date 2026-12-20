@@ -18,7 +18,7 @@ from invoicebot.modules.expenses.records import Document, Expense
 Conn = AsyncConnection[Any]
 
 _ADMIN = "admin"
-_PAGE = 9
+_PAGE = 8
 _IN_SCOPE = "(%s OR e.created_by = ANY(%s))"
 
 

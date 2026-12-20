@@ -13,6 +13,7 @@ from typing import Any
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel import typed_lines
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import ids, records, rights, screens_place, screens_supplier, suggest
 from invoicebot.modules.purchases.screens import (
@@ -217,18 +218,26 @@ async def _previous(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg
     """CP-098: the requests this person may see, newest first."""
     offset = number_in(arg)
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
-    found = await records.recent(ctx.conn, visible, offset=offset, limit=ROWS + 1)
+    room = ROWS - (1 if offset else 0)
+    found = await records.recent(ctx.conn, visible, offset=offset, limit=room + 1)
     if not found:
         await ctx.reply("CP-165")
         return
-    shown = found if len(found) <= ROWS else found[: ROWS - 1]
+    has_more = len(found) > room
+    shown = found[: room - 1] if has_more else found
     rows = []
     for request in shown:
         party = await catalog_api.get_supplier(ctx.conn, ctx.areas, request.supplier_id)
         described = None if party is None else party.short_name
         rows.append(button("newcopy", request.number, request.id, described))
-    if len(shown) < len(found):
-        rows.append(button(PREVIOUS, ctx.texts["CP-163"], offset + len(shown)))
+    rows.extend(
+        page_turns(
+            offset,
+            has_more,
+            button(PREVIOUS, ctx.texts["CP-163"], offset + len(shown)),
+            button(PREVIOUS, ctx.texts["CP-112"], 0),
+        )
+    )
     await ctx.set_focus(PREVIOUS, {})
     await ctx.reply("CP-098", buttons=tuple(rows))
 

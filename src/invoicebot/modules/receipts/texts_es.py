@@ -43,6 +43,7 @@ BUTTON_MORE = "RC-039"
 WARN_TYPED = "RC-040"
 WARN_UNCONFIRMED = "RC-041"
 NO_CATEGORIES = "RC-042"
+BUTTON_BACK = "RC-043"
 
 _CARD_BODY = "{documento} de {proveedor}\nTotal: {total}\nPara: {motivo}{aviso}"
 
@@ -95,6 +96,7 @@ RECEIPTS = Catalog(
             "Aún no hay categorías. Crea una en Catálogo → Categorías y vuelve a tocar «Aprobar». "
             "El comprobante sigue por aprobar."
         ),
+        BUTTON_BACK: "Volver",
     },
     title="Recibos",
     kinds={
@@ -107,6 +109,7 @@ RECEIPTS = Catalog(
                 BUTTON_NO_REASON,
                 BUTTON_PAY,
                 BUTTON_MORE,
+                BUTTON_BACK,
             ),
             LABEL,
         ),
