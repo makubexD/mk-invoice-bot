@@ -78,12 +78,24 @@ def admin_values(claim: claims.Claim) -> dict[str, Any]:
     }
 
 
+def later_button(texts: LiveTexts) -> Button:
+    """The button that leaves a question pending for later (R-K46)."""
+    return TABLE.button("later", texts[t.BUTTON_LATER])
+
+
 def paid_buttons(texts: LiveTexts, claim_id: int) -> tuple[Button, ...]:
-    """The two answers to "¿La pagaste tú?"."""
+    """The two answers to "¿La pagaste tú?", and the one that leaves it pending (R-K46)."""
     return (
         TABLE.button("paid", texts[t.BUTTON_PAID], claim_id),
         TABLE.button("notpaid", texts[t.BUTTON_NOT_PAID], claim_id),
+        later_button(texts),
     )
+
+
+@TABLE.screen("later")
+async def _later(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
+    """Say the question stays pending without touching any state (R-K46)."""
+    await ctx.reply(t.LATER)
 
 
 async def for_each_claim(
@@ -197,6 +209,7 @@ async def send_card(ctx: ModuleContext, seams: Seams, claim: claims.Claim, to: t
     buttons = (
         TABLE.button("ok", ctx.texts[t.BUTTON_APPROVE], claim.id),
         TABLE.button("no", ctx.texts[t.BUTTON_REJECT], claim.id),
+        later_button(ctx.texts),
     )
     for admin in to:
         await ctx.send_file(admin, t.ROW_TO_APPROVE, document)

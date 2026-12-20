@@ -79,7 +79,7 @@ async def test_help_then_a_photo_becomes_the_question(app: _App, tmp_path: Path)
 
     rule, buttons = await _last_reply(app)
     assert rule == "RC-003"
-    assert buttons == ["Sí, la pagué", "No la pagué yo"]
+    assert buttons == ["Sí, la pagué", "No la pagué yo", "Después"]
 
 
 async def _ask(app: _App) -> None:
