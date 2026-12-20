@@ -321,7 +321,13 @@ async def _typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
         # "12,5" has a decimal comma: say what is wanted, not the same question again.
         comma = packing.typed_net_weight(text.replace(",", ".", 1)) is not None
         if comma:
-            await ctx.reply("EM-537", record=operation.number, unit=unit, product=line.sold.text)
+            await ctx.reply(
+                "EM-537",
+                record=operation.number,
+                buttons=(back_button(ctx.texts, operation.id),),
+                unit=unit,
+                product=line.sold.text,
+            )
             return
         await ctx.reply(
             "EM-043",

@@ -133,9 +133,8 @@ async def test_many_branches_page_with_the_last_used_first(db_pool: Pool, tmp_pa
         "Patio 11",
         "Volver",
         "Va al puerto",
-        "Volver 2",
     ]
-    back = _buttons(await chat.press(rest[-3][0]), "EM-008")
+    back = _buttons(await chat.press(rest[-2][0]), "EM-008")
     assert [title for _, title in back[:7]] == [title for _, title in first[:7]]
     assert [title for _, title in back[-3:]] == ["Ver más", "Va al puerto", "Volver"]
     await chat.press(f"emb_at_{op}_{ids[11]}")
@@ -160,13 +159,13 @@ async def test_places_pages_never_pass_ten_rows_and_volver_returns_to_the_first(
     second = _buttons(await chat.press(first[-2][0]), "EM-008")
     assert len(second) <= 10
     assert [title for _, title in second[:6]] == [f"Patio {n:02}" for n in range(8, 14)]
-    assert [title for _, title in second[-4:]] == ["Ver más", "Volver", "Va al puerto", "Volver 2"]
-    third = _buttons(await chat.press(second[-4][0]), "EM-008")
+    assert [title for _, title in second[-3:]] == ["Ver más", "Volver", "Va al puerto"]
+    third = _buttons(await chat.press(second[-3][0]), "EM-008")
     assert len(third) <= 10
-    assert [title for _, title in third[:6]] == [f"Patio {n:02}" for n in range(14, 20)]
-    assert [title for _, title in third[-3:]] == ["Volver", "Va al puerto", "Volver 2"]
+    assert [title for _, title in third[:5]] == [f"Patio {n:02}" for n in range(15, 20)]
+    assert [title for _, title in third[-2:]] == ["Volver", "Va al puerto"]
 
-    back = _buttons(await chat.press(second[-3][0]), "EM-008")
+    back = _buttons(await chat.press(second[-2][0]), "EM-008")
 
     assert [title for _, title in back[:7]] == [title for _, title in first[:7]]
     assert [title for _, title in back[-3:]] == ["Ver más", "Va al puerto", "Volver"]
@@ -295,4 +294,4 @@ async def test_a_list_of_ten_places_fits_with_volver(db_pool: Pool, tmp_path: Pa
     second = _buttons(await chat.press(first[-3][0]), "EM-008")
     assert len(second) <= 10
     assert [title for _, title in second[:3]] == ["Patio 07", "Patio 08", "Patio 09"]
-    assert second[-1][0] == f"emb_back_{op}"
+    assert [title for _, title in second[-2:]] == ["Volver", "Va al puerto"]  # page 1 "Volver", no card one

@@ -98,8 +98,10 @@ async def _places(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
 
 async def show_places(ctx: ModuleContext, operation: records.Operation, offset: int = 0) -> None:
     """EM-008 with the places from ``offset``."""
-    buttons = await places(ctx.conn, ctx.texts, ctx.areas, operation.id, offset, with_back=True)
-    buttons += (back_button(ctx.texts, operation.id),)
+    first = offset == 0  # a later page already has "Volver" to the first
+    buttons = await places(ctx.conn, ctx.texts, ctx.areas, operation.id, offset, with_back=first)
+    if first:
+        buttons += (back_button(ctx.texts, operation.id),)
     values = await question(ctx.conn, operation)
     await ctx.reply("EM-008", record=operation.number, buttons=buttons, **values)
 
