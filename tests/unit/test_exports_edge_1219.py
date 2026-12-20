@@ -84,3 +84,6 @@ def test_a_seal_with_words_or_no_digit_is_refused() -> None:
     """R-E22: the seal compares equal to the one a document prints."""
     assert unit._seal("123456!") == "123456"
     assert unit._seal("123456 y .") is None
+    assert unit._seal("123456 y.") is None
+    assert unit._seal("123456 y") is None
+    assert unit._seal("123456Y") == "123456Y"
