@@ -130,6 +130,14 @@ def placed_pdf(items: Sequence[tuple[str, float, float]]) -> bytes:
     return _pdf_from_ops(ops)
 
 
+def sized_placed_pdf(items: Sequence[tuple[str, float, float, float]]) -> bytes:
+    """A one-page PDF drawing each ``(text, x, y, size)`` at that baseline and font size, in order."""
+    ops = ["BT"]
+    ops += [f"/F1 {size} Tf 1 0 0 1 {x} {y} Tm ({_escape(text)}) Tj" for text, x, y, size in items]
+    ops.append("ET")
+    return _pdf_from_ops(ops)
+
+
 def _money(value: float | None, label: str) -> list[str]:
     return [] if value is None else [f"{label} {value:,.2f}"]
 

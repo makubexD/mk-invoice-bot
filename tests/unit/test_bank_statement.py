@@ -10,7 +10,6 @@ import pypdfium2 as pdfium
 import pytest
 
 from bank_pdfs import month_lines_of, range_lines, statement_pdf
-from invoicebot.modules.bank import statement as st
 from invoicebot.modules.bank.settings import BankAccount
 from invoicebot.modules.bank.statement import Matched, NotOneMonth, NotStatement, WrongCurrency, match
 
@@ -230,8 +229,62 @@ def test_match_currency_immediately_before_a_full_account_number() -> None:
 
 
 def test_currency_before_an_amount_is_not_an_account_token() -> None:
-    """D14: a movement line "DOLARES 1,234.56" gives no account token."""
-    assert st._account_tokens(["DOLARES 1,234.56"]) == []
+    """D14: a header whose only number is in "DOLARES 1,234.56" names no account."""
+    text = _text(["ESTADO DE CUENTA", "Moneda: DOLARES", "DOLARES 1,234.56"])
+    assert match(text, ACCOUNTS) == NotStatement()
+
+
+def test_match_a_currency_account_on_a_movement_line_is_not_a_fallback() -> None:
+    """D14: a ``cuenta`` line gave a token, so a currency account after a movement date is ignored."""
+    account = BA_PEN.model_copy(update={"last4": "4034"})
+    lines = [
+        "ESTADO DE CUENTA",
+        "Cliente: OTRA PERSONA",
+        "Cuenta: 191-****9876",
+        "Moneda: SOLES",
+        "Periodo del 01/06/2026 al 30/06/2026",
+        "02/06 TRANSF SOLES 191-7771234-0-34 500.00",
+    ]
+    assert match(_text(lines), [account]) == NotStatement()
+
+
+def test_match_a_currency_account_uses_only_the_first_header_match() -> None:
+    """D14: the currency-word fallback takes only the first header match, not a movement's account."""
+    account = BA_PEN.model_copy(update={"last4": "4034"})
+    lines = [
+        "ESTADO DE CUENTA CORRIENTE",
+        "MONEDA CODIGO DE CUENTA",
+        "SOLES 191-5555555-0-99",
+        "DEL01/06/2026AL30/06/2026",
+        "02/06 ABONO DE SOLES 191-7771234-0-34 100.00",
+    ]
+    assert match(_text(lines), [account]) == NotStatement()
+
+
+def test_match_a_currency_account_followed_by_more_digits_is_not_a_token() -> None:
+    """D14: a longer number after a currency word is not read by its first part."""
+    account = BA_PEN.model_copy(update={"last4": "7034"})
+    lines = [
+        "ESTADO DE CUENTA",
+        "MONEDA SOLES",
+        "SOLES 191-1234567-0-345678",
+        "DEL01/06/2026AL30/06/2026",
+    ]
+    assert match(_text(lines), [account]) == NotStatement()
+
+
+def test_match_a_saldo_line_does_not_give_the_period() -> None:
+    """R-G33: a previous-balance line with dates is not the statement's period."""
+    lines = [
+        "ESTADO DE CUENTA",
+        "Cuenta: 191-****1234",
+        "Moneda: SOLES",
+        "Saldo anterior del 01/05/2026 al 31/05/2026",
+        "Periodo: 01/06/2026 al 30/06/2026",
+    ]
+    result = match(_text(lines), ACCOUNTS)
+    assert isinstance(result, Matched)
+    assert (result.year, result.month) == (2026, 6)
 
 
 def test_match_invoice_text_is_not_a_statement() -> None:

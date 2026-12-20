@@ -135,18 +135,24 @@ def _rows(lines: list[_Line]) -> list[list[_Line]]:
     return rows
 
 
-def _page_text(page: PdfPage) -> str:
+def _page_text(page: PdfPage, max_chars: int) -> str | None:
     """The page's lines in reading order: top to bottom, left to right within a row.
 
-    A rotated page, or text whose offsets do not match its characters, keeps the drawing order.
+    ``None`` when the raw page text is longer than ``max_chars``. A rotated page, or text whose offsets
+    do not match its characters, keeps the drawing order.
     """
     textpage = page.get_textpage()
     text: str = textpage.get_text_range()
+    if len(text) > max_chars:
+        return None
     # Character boxes ignore /Rotate, so their top and left are not the reader's.
+    # shortcut: only /Rotate is detected; text rotated by its own matrix is still sorted by page position.
     if page.get_rotation() or len(text) != textpage.count_chars():
         return text
     rows = _rows(_line_boxes(textpage, text))
-    return "\r\n".join(line[0] for row in rows for line in sorted(row, key=lambda placed: placed[1]))
+    return "\r\n".join(
+        " ".join(line[0] for line in sorted(row, key=lambda placed: placed[1])) for row in rows
+    )
 
 
 def _text_of(document: PdfDocument, max_pages: int) -> str | None:
@@ -157,8 +163,11 @@ def _text_of(document: PdfDocument, max_pages: int) -> str | None:
         pages: list[str] = []
         size = 0
         for page in document:
-            pages.append(_page_text(page))
-            size += len(pages[-1])
+            page_text = _page_text(page, MAX_TEXT_CHARS - size)
+            if page_text is None:
+                return None
+            pages.append(page_text)
+            size += len(page_text)
             if size > MAX_TEXT_CHARS:
                 return None
         return "\n".join(pages)

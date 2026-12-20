@@ -14,7 +14,8 @@ from datetime import date
 import pypdfium2 as pdfium
 import pytest
 
-from bank_pdfs import month_lines_of, placed_pdf, range_lines, statement_pdf
+from bank_pdfs import month_lines_of, placed_pdf, range_lines, sized_placed_pdf, statement_pdf
+from invoicebot.pdfunlock import __main__ as helper
 from invoicebot.pdfunlock.__main__ import _unlock
 from invoicebot.pdfunlock.unlock import DEFAULT_MAX_BYTES, DEFAULT_MAX_PAGES, HelperUnlocker
 
@@ -171,6 +172,36 @@ def test_plain_pdf_text_is_in_reading_order() -> None:
     assert result["text"].splitlines() == ["TOP", "LEFT RIGHT", "BOTTOM"]
 
 
+def test_two_columns_drawn_by_column_come_back_as_rows() -> None:
+    """R-G33: fragments at the same height are one line, left to right, even drawn column by column."""
+    pdf = placed_pdf(
+        [
+            ("L1", 50, 760),
+            ("L2", 50, 745),
+            ("L3", 50, 730),
+            ("R1", 250, 760),
+            ("R2", 250, 745),
+            ("R3", 250, 730),
+        ]
+    )
+    result, _ = _run(pdf, [])
+    assert result["text"].splitlines() == ["L1 R1", "L2 R2", "L3 R3"]
+
+
+def test_lines_14pt_apart_with_a_12pt_font_stay_separate() -> None:
+    """R-G33: lines 14pt apart with a 12pt font are two rows, not one."""
+    pdf = placed_pdf([("TOP", 50, 760), ("BOTTOM", 50, 746)])
+    result, _ = _run(pdf, [])
+    assert result["text"].splitlines() == ["TOP", "BOTTOM"]
+
+
+def test_fragments_of_different_heights_on_one_row_stay_one_line() -> None:
+    """R-G33: fragments on one row whose heights differ by about 2pt are one line."""
+    pdf = sized_placed_pdf([("LEFT", 50, 760, 12), ("RIGHT", 250, 760, 10)])
+    result, _ = _run(pdf, [])
+    assert result["text"].splitlines() == ["LEFT RIGHT"]
+
+
 def test_rotated_pdf_text_keeps_the_drawing_order() -> None:
     """R-G33: a rotated page is not reordered, its character boxes ignore the rotation."""
     document = pdfium.PdfDocument(placed_pdf([("BOTTOM", 50, 700), ("TOP", 50, 780)]))
@@ -225,6 +256,12 @@ def test_pdf_with_too_much_text_is_unreadable() -> None:
     """R-9.1: more text than a statement could hold is refused before the caller scans it."""
     pdf = statement_pdf(["x" * 100] * 11_000)
     assert _run(pdf, [])[0] == {"state": "unreadable"}
+
+
+def test_pdf_text_above_the_raw_cap_is_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-9.1: the text cap is checked on the raw page text before any line is built."""
+    monkeypatch.setattr(helper, "MAX_TEXT_CHARS", 10)
+    assert _unlock(_month_pdf(), [], MAX_PAGES, MAX_BYTES) == {"state": "unreadable"}
 
 
 def test_helper_process_is_not_dumpable() -> None:

@@ -27,8 +27,8 @@ _RANGE = re.compile(
 )
 #: "del" starts a period even when a date follows directly ("DEL01/06/2026AL30/06/2026").
 _DEL_WORD = re.compile(r"\bdel(?![a-z])")
-#: A currency word right before a full account number, without a "cuenta" label.
-_CURRENCY_ACCOUNT = re.compile(r"\b(?:soles|dolares)\s+(\d{3}-\d{7,10}-\d-\d{2})")
+#: A currency word right before a full, bounded account number, without a "cuenta" label.
+_CURRENCY_ACCOUNT = re.compile(r"\b(?:soles|dolares)\s+(\d{3}-\d{7,10}-\d-\d{2})(?![\d-])")
 #: A 20xx year, as ``first_month``: 0206 or 1999 is not a statement year.
 _YEAR = re.compile(r"\b(20\d{2})\b")
 _YEAR_FROM, _YEAR_TO = 2000, 2099
@@ -121,9 +121,11 @@ def _is_account_alone(part: str) -> bool:
 
 
 def _account_tokens(lines: Sequence[str]) -> list[str]:
-    """Account numbers of ``cuenta`` lines and after a currency word (D14, R-G33).
+    """Account numbers of ``cuenta`` lines, else the first after a currency word in the header (D14, R-G33).
 
     A ``cuenta`` line gives each run of digits, joined, and each of its parts that is an account alone.
+    A currency word followed by a full account number is a fallback only: used when no ``cuenta`` line
+    gave a token, taken from the header lines only, and only its first match.
     """
     tokens: list[str] = []
     for line in lines:
@@ -135,8 +137,12 @@ def _account_tokens(lines: Sequence[str]) -> list[str]:
                     token = re.sub(r"[\s-]", "", run)
                     if len(token) >= _MIN_ACCOUNT_CHARS:
                         tokens.append(token)
-        for found in _CURRENCY_ACCOUNT.findall(folded):
-            tokens.append(found.replace("-", ""))
+    if tokens:
+        return tokens
+    for line in _header(lines):
+        found = _CURRENCY_ACCOUNT.search(fold(line))
+        if found is not None:
+            return [found.group(1).replace("-", "")]
     return tokens
 
 
@@ -167,6 +173,8 @@ def _range_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
     """``(year, month, text)`` for one calendar month, ``(None, None, text)`` for another range."""
     for line in lines:
         folded = fold(line)
+        if folded.startswith("saldo"):
+            continue
         found = _RANGE.search(line)
         if found is None or not ("periodo" in folded or _DEL_WORD.search(folded)):
             continue
