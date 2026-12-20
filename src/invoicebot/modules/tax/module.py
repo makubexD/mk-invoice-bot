@@ -2,21 +2,29 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import FILES, SCHEDULES, FolderKind, LiveSection, Setting, TextKind
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.tax import ids, screens, texts_es
+from invoicebot.modules.tax import ids, screens, screens_pay, texts_es  # noqa: F401  registers screens
 from invoicebot.modules.tax.settings import TaxSettings
 
 NAME = ids.NAME
 
 
-async def handle(ctx: ModuleContext, msg: InboundMessage) -> None:
-    """Open the pressed screen, or give what was typed to the focus step; else open the home."""
-    await screens.TABLE.dispatch(ctx, None, msg, ids.COMMAND)
+@dataclass(frozen=True)
+class Handler:
+    """The tax module's handler, holding the seams its screens need."""
+
+    seams: screens.Seams
+
+    async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
+        """Open the pressed screen, or open the home."""
+        await screens.TABLE.dispatch(ctx, self.seams, msg, ids.COMMAND)
 
 
 def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
@@ -46,7 +54,7 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         title=texts_es.TAX.title,
         commands=(MenuEntry(ids.COMMAND, "IM-101"),),
         button_prefix=ids.PREFIX,
-        handle=handle,
+        handle=Handler(screens.Seams(settings)),
         catalog=texts_es.TAX,
         settings=settings,
     )
