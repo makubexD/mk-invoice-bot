@@ -61,7 +61,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 52    | All modules     | Cap the replies to one person                          | Waiting                              |
 | 55    | Gastos          | Same invoice number twice for one vendor               | Decided: A, built                    |
 | 63    | Host            | The webhook watch alerts only on the desktop           | A: also a Telegram message           |
-| 65    | Catálogo        | Renaming a product to another product's name           | A: refuse, name the other            |
+| 65    | Catálogo        | Renaming a product to another product's name           | Decided 2026-12-20: A, built          |
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
 | 73    | Gastos          | A book row typed over before the bot confirmed it      | Decided 2026-12-20: A, built         |
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
@@ -1006,6 +1006,10 @@ signature and its caller, for a log line. Nothing is changed.
 - **Source:** brief 1215-1603, item 2; left over from #526.
 
 ### 65. Catálogo: renaming a product to another product's name
+
+**Decided 2026-12-20 (owner, question 65): A, built.** "Cambiar nombre" refuses a name whose merge key another
+unmerged product (hidden ones too) already answers to, naming it with CA-175 and offering "Unir" to people who may
+merge (R-C16).
 
 On a product card, "Cambiar nombre" accepts any name of 2 to 80 characters. If another product already has that name
 (same merge key), both products then hold an alias with one key, so two products answer to the same text; the matcher
