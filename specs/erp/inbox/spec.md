@@ -16,7 +16,8 @@ module ships off. Every name, number and address here and in the tests is invent
 - **R-I6** The list shows pending mails of the last 30 days, newest first, five to a page. Mail older than the day
   the watcher first ran is never listed.
 - **R-I7** A mail's card shows sender, subject, time, the start of its text and its file names, and says when the
-  mailbox does not vouch for the sender.
+  mailbox does not vouch for the sender; a mail over the mailbox's size or part cap says so instead of its text and
+  files.
 - **R-I8** "Ya está visto" takes the mail off the list.
 - **R-I9** "Ignorar remitente" asks to confirm, then takes every listed mail of that address off the list. The
   ignored addresses are listed under `/correo`, where one can be removed.
@@ -33,29 +34,30 @@ module ships off. Every name, number and address here and in the tests is invent
 
 ## Texts
 
-| Id     | Spanish                                                                                     |
-| ------ | ------------------------------------------------------------------------------------------- |
-| BZ-001 | Correo sin atender: {count}                                                                 |
-| BZ-010 | Correo sin atender ({count}), then one line per mail: sender · "subject" · day              |
-| BZ-011 | No hay correo sin atender.                                                                  |
-| BZ-020 | The card                                                                                    |
-| BZ-022 | ⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar. |
-| BZ-030 | ¿A qué gasto lo vinculo?                                                                    |
-| BZ-031 | No hay gastos sin factura. Regístralo en /gastos y vuelve aquí.                             |
-| BZ-032 | ¿{file} es la factura de {number}? (BZ-022 if unsure)                                       |
-| BZ-033 | Guardé {files} en {number} · factura archivada.                                             |
-| BZ-034 | Guardé {files} en {number}. La factura sigue pendiente: adjúntala desde el gasto.           |
-| BZ-035 | No pude guardarlo ahora. El correo sigue en la lista: inténtalo en un rato.                 |
-| BZ-036 | Ese correo no tiene archivos que pueda guardar.                                             |
-| BZ-037 | Guardé {files} en {number}.                                                                 |
-| BZ-038 | No pude guardarlo ahora. Ese remitente está ignorado: el correo ya no está en la lista.     |
-| BZ-040 | ¿Dejo de mostrar los correos de {sender}?                                                   |
-| BZ-041 | Remitentes ignorados                                                                        |
-| BZ-042 | Ese correo ya no está en la lista.                                                          |
-| BZ-043 | No hay remitentes ignorados.                                                                |
-| BZ-044 | Volveré a mostrar los correos nuevos de {sender}.                                           |
-| BZ-045 | Guardando los archivos…                                                                     |
-| BZ-046 | Ese gasto ya no admite archivos.                                                            |
+| Id     | Spanish                                                                                              |
+| ------ | ---------------------------------------------------------------------------------------------------- |
+| BZ-001 | Correo sin atender: {count}                                                                          |
+| BZ-010 | Correo sin atender ({count}), then one line per mail: sender · "subject" · day                       |
+| BZ-011 | No hay correo sin atender.                                                                           |
+| BZ-020 | The card                                                                                             |
+| BZ-021 | The card of a mail too big to read here: El correo es muy grande y no lo pude leer. Ábrelo en Gmail. |
+| BZ-022 | ⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar.          |
+| BZ-030 | ¿A qué gasto lo vinculo?                                                                             |
+| BZ-031 | No hay gastos sin factura. Regístralo en /gastos y vuelve aquí.                                      |
+| BZ-032 | ¿{file} es la factura de {number}? (BZ-022 if unsure)                                                |
+| BZ-033 | Guardé {files} en {number} · factura archivada.                                                      |
+| BZ-034 | Guardé {files} en {number}. La factura sigue pendiente: adjúntala desde el gasto.                    |
+| BZ-035 | No pude guardarlo ahora. El correo sigue en la lista: inténtalo en un rato.                          |
+| BZ-036 | Ese correo no tiene archivos que pueda guardar.                                                      |
+| BZ-037 | Guardé {files} en {number}.                                                                          |
+| BZ-038 | No pude guardarlo ahora. Ese remitente está ignorado: el correo ya no está en la lista.              |
+| BZ-040 | ¿Dejo de mostrar los correos de {sender}?                                                            |
+| BZ-041 | Remitentes ignorados                                                                                 |
+| BZ-042 | Ese correo ya no está en la lista.                                                                   |
+| BZ-043 | No hay remitentes ignorados.                                                                         |
+| BZ-044 | Volveré a mostrar los correos nuevos de {sender}.                                                    |
+| BZ-045 | Guardando los archivos…                                                                              |
+| BZ-046 | Ese gasto ya no admite archivos.                                                                     |
 
 ## Decisions
 
@@ -86,8 +88,6 @@ module ships off. Every name, number and address here and in the tests is invent
 - Mail that arrives while the inbox is off is never listed, not even after turning it on.
 - The invoice question names the first file called ".pdf"; the file filed is the first one whose bytes are PDF.
 - The card names five files; "Vincular" files up to twenty.
-- A mail over the mailbox's size or part cap (`max_message_bytes`: 8 MiB of Gmail's encoded answer) shows no files
-  and no text, and offers no "Vincular"; one attachment of about 4.4 MiB is enough.
 - A mail the watcher gave up on after five tries is not listed.
 - An invoice the daily search (R-G20) files does not take its mail off this list; "Ya está visto" does.
 - Mails still on file after 30 days are kept in the database; they are only not shown.

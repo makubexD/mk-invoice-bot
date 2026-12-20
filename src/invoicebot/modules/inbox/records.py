@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -24,6 +24,7 @@ class NewEntry:
     files: str
     verified: bool
     received_at: datetime
+    oversized: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -34,19 +35,19 @@ class Entry(NewEntry):
 
 
 _PAGE_SQL = """
-    SELECT id, message_id, thread_id, sender, subject, snippet, files, verified, received_at
+    SELECT id, message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized
     FROM inbox_open ORDER BY received_at DESC, id DESC LIMIT %s OFFSET %s
 """
 _ONE_SQL = """
-    SELECT id, message_id, thread_id, sender, subject, snippet, files, verified, received_at
+    SELECT id, message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized
     FROM inbox_open WHERE id = %s
 """
 _DECIDE_SQL = "UPDATE inbox_open SET state = %s, decided_by = %s, decided_at = now() WHERE id = %s"
 _KEEP_SQL = """
     INSERT INTO inbox_mail
-        (message_id, thread_id, sender, subject, snippet, files, verified, received_at)
+        (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized)
     SELECT %(message_id)s, %(thread_id)s, %(sender)s, %(subject)s, %(snippet)s, %(files)s,
-           %(verified)s, %(received_at)s
+           %(verified)s, %(received_at)s, %(oversized)s
     WHERE NOT EXISTS (SELECT 1 FROM inbox_ignored
                       WHERE address = %(sender)s AND (hides_verified OR NOT %(verified)s))
     ON CONFLICT (message_id) DO NOTHING
