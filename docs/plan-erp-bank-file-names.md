@@ -26,16 +26,18 @@ Test: `uv run pytest -q tests/integration/test_bank_*.py tests/integration/test_
 
 ## Step 3: review findings `[worker]`
 
-Files: `modules/bank/settings.py`, `modules/bank/names.py`, `tests/unit/test_bank_names.py`, `specs/erp/mvp4a/spec.md`.
+Files: `modules/bank/settings.py`, `modules/bank/names.py`, `modules/bank/api.py`, `modules/bank/texts_es.py`,
+`tests/unit/test_bank_names.py`, `specs/erp/mvp4a/spec.md` and the tests that name BA-032/033.
 
-- The `{banco}` normalisation (`[\W_]+` to `-`, upper case) moves to `settings.py`; `names` imports it, and
-  `_accounts_are_distinct` compares it instead of `casefold()`, so `BCP 1` and `BCP-1` in one currency are refused.
+- `{cuenta}` is required (with `{año}`, `{mes}`, `{moneda}`); `{banco}` is optional. Two accounts can then never share
+  a name through a sheet code, so the sheet-code check this PR added is removed.
 - The built-in shape reads a non-ASCII bank word (`CRÉDITO`): its bank group is `[^_]+`, without `re.ASCII`.
-- E-D746 also says a changed sheet code behaves like a changed pattern (filed months count by their row only).
-- Tests: the two colliding sheet codes are refused; `CRÉDITO`'s default name reads back under a custom pattern.
+- R-G30 lists `file_name`; R-G31 names the configured pattern; E-D746 says a changed sheet code behaves like a
+  changed pattern, and that an inactive account with the same last4 and currency in the same folder is not checked.
+- BA-032/033 become BA-040/041 (the bank-mail lane holds 032 to 039). BA-041 ends with a period.
 
-Test: `uv run pytest -q tests/unit/test_bank_names.py tests/unit/test_bank_edge_5.py`
+Test: `uv run pytest -q tests/unit/test_bank_names.py tests/unit/test_bank_texts.py tests/unit/test_bank_edge_5.py`
 
-After step 3 (PR 609): one `py-code-reviewer` re-review at medium effort of the step 3 and BA-032/033 diff (already
-fixed: ids renumbered to BA-032/033 after merging main, 60-character limit), label `reviewed`, CI, `pr-ready 609`,
+After step 3 (PR 609): one `py-code-reviewer` re-review at medium effort of the step 3 and BA-040/041 diff (already
+fixed: ids renumbered after merging main, 60-character limit), label `reviewed`, CI, `pr-ready 609`,
 merge, move the brief `backlog/claimed/1220-0920-expenses-1220-0000-bank-statement-file-names.md` to `backlog/done/`.
