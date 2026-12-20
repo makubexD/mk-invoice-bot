@@ -330,8 +330,9 @@ async def _links(conn: Conn, task: TaskContext, summary: _Summary, matched: dict
 
 async def _send_summary(task: TaskContext, conn: Conn, summary: _Summary) -> None:
     record = _header(task, summary)
-    body = _body(task, summary)
+    gastos = frozenset(await task.holders(conn, rights.AREA))
     for person in await task.holders(conn, bank_api.AREA):
+        body = _body(task, summary, listed=person in gastos)
         await task.notify(conn, person, _BODY, record=record, lines=body)
 
 
@@ -342,6 +343,13 @@ async def _send_questions(
         return
     people = await _question_holders(task, conn)
     account = summary.account
+    if not people:
+        logger.warning(
+            "account %s: %d difference question(s) with nobody holding admin and gastos",
+            account.code,
+            len(questions),
+        )
+        return
     for question in questions:
         record, lines = _question_text(task, account, question)
         buttons = _question_buttons(task, account.code, summary.year, summary.month, question.nn)
@@ -413,7 +421,7 @@ def _header(task: TaskContext, summary: _Summary) -> str:
     )
 
 
-def _body(task: TaskContext, summary: _Summary) -> str:
+def _body(task: TaskContext, summary: _Summary, *, listed: bool) -> str:
     texts = task.texts
     parts: list[str] = []
     if summary.confirmed:
@@ -425,7 +433,7 @@ def _body(task: TaskContext, summary: _Summary) -> str:
         )
     if summary.left:
         parts.append(texts[_LEFT].format(left=summary.left))
-    if summary.listed:
+    if listed and summary.listed:
         parts.append(texts[_LISTED_HEADING])
         parts.extend(_listed_text(task, summary.account, item) for item in summary.listed[:_MAX_LISTED])
         more = len(summary.listed) - _MAX_LISTED

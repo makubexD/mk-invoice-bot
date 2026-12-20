@@ -534,6 +534,48 @@ async def test_a_fee_row_is_not_asked_about(db_pool: Any, env: ExpensesEnv, task
     assert found == (None,)
 
 
+async def test_an_admin_without_gastos_gets_the_summary_without_the_listing(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G44: the unmatched-rows listing reaches only people holding admin and gastos."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active, created_at) "
+            "VALUES ('ana', 'Ana', 'config', true, %s) "
+            "ON CONFLICT (profile_id) DO UPDATE SET active = true",
+            (NOW,),
+        )
+        await kernel_store.grant(conn, "ana", "admin", OWNER, NOW)
+        await conn.commit()
+    try:
+        _seed(env, 7, "BA", "14/11/2026", "Pago uno", None, Decimal("120.00"))
+        _seed(env, 8, "BA", "20/11/2026", "Taxi", None, Decimal("80.00"))
+        await sync.run(env, task, itf_on=True)
+        day = datetime(2026, 11, 14, tzinfo=UTC).date()
+        await _file_statement(
+            db_pool, "BA-PEN", 2026, 11, (Line(day, "PAGO EJEMPLO", "out", Decimal("120.00")),)
+        )
+        before = await _max_outbox(db_pool)
+
+        await sync.run(env, task, itf_on=True)
+
+        sent = await _sent(db_pool, before)
+        owner = next(message for message in sent if message.profile_id == OWNER)
+        ana = next(message for message in sent if message.profile_id == "ana")
+        assert owner.text == (
+            "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 1. Coinciden: 1.\n"
+            "En el libro y no en el estado:\n"
+            "· 20/11/2026 · salida S/ 80.00 · Taxi"
+        )
+        assert ana.text == "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 1. Coinciden: 1.\n"
+        assert ana.buttons == []
+    finally:
+        async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM k_grants WHERE profile_id = 'ana'")
+            await conn.execute("DELETE FROM k_people WHERE profile_id = 'ana'")
+            await conn.commit()
+
+
 async def test_a_person_holding_only_admin_gets_no_question(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:

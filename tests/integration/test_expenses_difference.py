@@ -283,6 +283,38 @@ async def test_fix_on_an_expense_row_changes_its_amount(db_pool: Pool, tmp_path:
     assert (answered, linked) == ("fix", row.id)
 
 
+async def test_keep_when_the_book_already_holds_the_banks_amount_answers_fix(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G44: "Está bien" after an earlier fix wrote the amount answers fix and replies GA-569."""
+    sheet, folders = _Sheet(), FakeFolders("root")
+    env, task = _env(sheet, folders, tmp_path), _task(db_pool, tmp_path, folders, sheet)
+    await _expense_question(db_pool, env, task)
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    (row,) = await _rows(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET out_pen = %s WHERE id = %s",
+            (Decimal("125.00"), row.id),
+        )
+        await conn.commit()
+    cells = list(await _cells(env, 7))
+    cells[4] = Decimal("125.00")
+    _seed(env, 7, *cells)
+    writes = len(sheet.writes)
+
+    replies = await chat.press(reconcile.difference_ids("BA-PEN", 2026, 11, 1)[0])
+
+    assert [(r.rule_id, r.text) for r in replies] == [
+        ("GA-569", "Gastos\nCorregido: el libro tiene S/ 125.00.")
+    ]
+    assert len(sheet.writes) == writes
+    stored = (await _rows(db_pool))[0]
+    assert stored.out_pen == Decimal("125.00")
+    assert await _line(db_pool, 1) == ("fix", row.id, row.id)
+    assert [(a, d["answer"]) for a, _, d in await _audits(db_pool, "difference_answered")] == [(OWNER, "fix")]
+
+
 async def test_keep_on_an_expense_row_writes_nothing(db_pool: Pool, tmp_path: Path) -> None:
     """R-G44: "Está bien" keeps the book's amount and leaves the sheet and the row as they were."""
     sheet, folders = _Sheet(), FakeFolders("root")

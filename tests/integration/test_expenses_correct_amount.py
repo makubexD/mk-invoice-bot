@@ -411,6 +411,94 @@ async def test_a_second_call_on_an_owner_row_keeps_its_key(db_pool: Pool) -> Non
     )
 
 
+async def test_an_owner_row_stores_the_amount_when_the_read_back_fails(db_pool: Pool) -> None:
+    """R-G44: a write whose read-back fails stores the amount with its new key; the sync keeps the row."""
+    sheet = FakeSheet()
+    _owner(sheet, 7, note="nota")
+    await _sync(db_pool, sheet)
+    (row,) = await _rows(db_pool)
+    sheet.writes.clear()
+    sheet.after_write = lambda: sheet.fail("read", 1)
+
+    assert await _correct(db_pool, sheet, row.id, amount="15.00") == "corrected"
+
+    sheet.after_write = None
+    after = await _cells(sheet, 7)
+    assert after[4] == Decimal("15.00")
+    (stored,) = await _rows(db_pool)
+    assert (stored.id, stored.state, stored.out_pen) == (row.id, "present", Decimal("15.00"))
+    assert stored.idem_key == f"own:{book_owner._digest(after)}#1"
+    synced = await _sync(db_pool, sheet)
+    assert (synced.added, synced.gone) == (0, [])
+    (still,) = await _rows(db_pool)
+    assert (still.id, still.state, still.out_pen) == (row.id, "present", Decimal("15.00"))
+
+
+async def test_an_expense_row_stores_the_amount_when_the_read_back_fails(db_pool: Pool) -> None:
+    """R-G44: a write whose read-back fails still stores the new amount for an expense row."""
+    sheet = FakeSheet()
+    await _open_expense(db_pool, sheet)
+    (row,) = await _rows(db_pool)
+    sheet.writes.clear()
+    sheet.after_write = lambda: sheet.fail("read", 1)
+
+    assert await _correct(db_pool, sheet, row.id, amount="1100.00") == "corrected"
+
+    sheet.after_write = None
+    assert (await _cells(sheet, 7))[4] == Decimal("1100.00")
+    (stored,) = await _rows(db_pool)
+    assert (stored.out_pen, stored.synced_at) == (Decimal("1100.00"), NOW)
+    assert [(actor, detail["old"], detail["new"]) for actor, _, detail in await _audits(db_pool)] == [
+        ("ana", "1200.00", "1100.00")
+    ]
+
+
+async def test_an_owner_row_already_holding_the_amount_is_found_without_a_round_trip(
+    db_pool: Pool,
+) -> None:
+    """R-G44: an owner row already holding the new amount is found though another amount lost precision."""
+    sheet = FakeSheet()
+    _owner(sheet, 7, out_pen="10.00", in_usd="5.005")
+    await _sync(db_pool, sheet)
+    (row,) = await _rows(db_pool)
+    assert row.in_usd == Decimal("5.01")
+    cells = list(_grid(sheet)[7])
+    cells[4] = Decimal("15.00")
+    _grid(sheet)[7] = cells
+    sheet.writes.clear()
+
+    assert await _correct(db_pool, sheet, row.id, amount="15.00") == "corrected"
+
+    assert sheet.writes == []
+    (stored,) = await _rows(db_pool)
+    assert (stored.out_pen, stored.in_usd, stored.occurrence) == (
+        Decimal("15.00"),
+        Decimal("5.01"),
+        1,
+    )
+    assert stored.idem_key == f"own:{book_owner._digest(cells)}#1"
+
+
+async def test_a_held_pending_row_is_ambiguous(db_pool: Pool) -> None:
+    """R-G44: a pending row held after a changed write is ambiguous and nothing changes."""
+    sheet = FakeSheet()
+    sheet.after_write = lambda: sheet.seed(
+        "book-sheet-id", "2026", 7, ["BCP S/", "01/12/2026", "CAMBIADO", None, Decimal("50.00")]
+    )
+    await _open_expense(db_pool, sheet)
+    sheet.after_write = None
+    (row,) = await _rows(db_pool)
+    assert (row.state, row.sheet_row) == ("pending", 7)
+    sheet.writes.clear()
+
+    assert await _correct(db_pool, sheet, row.id, amount="1100.00") == "ambiguous"
+
+    assert sheet.writes == []
+    (stored,) = await _rows(db_pool)
+    assert (stored.state, stored.sheet_row, stored.out_pen) == ("pending", 7, Decimal("1200.00"))
+    assert await _audits(db_pool) == []
+
+
 async def test_correcting_an_empty_amount_cell_raises(db_pool: Pool) -> None:
     """R-G44: a row with no amount in the named column is refused and nothing changes."""
     sheet = FakeSheet()

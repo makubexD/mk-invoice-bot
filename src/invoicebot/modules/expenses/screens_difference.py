@@ -93,8 +93,9 @@ async def _answer(
     if outcome == "not_found":
         await _finish(task, person, _Done(key, question.row_id, "gone", _GONE))
     elif outcome == "corrected":
-        answer: Literal["keep", "fix"] = "fix" if fix else "keep"
-        text_id = _FIXED if fix else _KEPT
+        answered_fix = fix or amount == question.line.amount
+        answer: Literal["keep", "fix"] = "fix" if answered_fix else "keep"
+        text_id = _FIXED if answered_fix else _KEPT
         done = _Done(key, question.row_id, answer, text_id, names.money(amount, account.currency))
         await _finish(task, person, done)
     else:

@@ -2,7 +2,9 @@
 
 Expand-only for the schema. A rollback loses the questions and answers: the previous image ignores
 ``asked_row_id``, so its ITF pass can rewrite an asked ITF row of a month not yet matched; sent buttons
-stop working; the downgrade drops the answers.
+stop working; the downgrade drops the answers. During a rollback the previous image may link an asked
+row to a line of the next month, so after rolling forward "Corregir" on the old question would write
+the older amount on it; downgrade or ignore old buttons.
 
 Revision ID: 0071
 Revises: 0070

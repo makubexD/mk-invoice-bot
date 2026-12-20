@@ -9,7 +9,7 @@ import hashlib
 import logging
 import unicodedata
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
@@ -18,7 +18,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
 from invoicebot.kernel import store
-from invoicebot.kernel.storage import Cell, SheetValues
+from invoicebot.kernel.storage import Cell, SheetValues, StorageUnavailable
 from invoicebot.modules.expenses import expenses, matching, names
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.book import (
@@ -462,9 +462,10 @@ class _Edit:
 
 @dataclass(frozen=True)
 class _Location:
-    """Where a present book row sits on the sheet, or why it was not found."""
+    """Where a present book row sits on the sheet, its cells, or why it was not found."""
 
     sheet_row: int | None
+    cells: list[Cell] = field(default_factory=list)
     ambiguous: bool = False
     already: bool = False
 
@@ -491,7 +492,9 @@ async def correct_amount(
         row = await _amount_row(tx, fix.row_id)
         if row is not None and row.state == "pending" and row.sheet_row is not None:
             _, held = await settle_earlier_attempt(tx, sheets, book, row, now)
-            row = None if held else await _amount_row(tx, fix.row_id)
+            if held:
+                return "ambiguous"
+            row = await _amount_row(tx, fix.row_id)
         if row is None or row.state == "gone":
             return "not_found"
         edit = _edit_for(row, fix, actor=actor, now=now)
@@ -532,17 +535,40 @@ async def _correct_amount(tx: Tx, sheets: SheetValues, book: BookSettings, edit:
     location = await _locate(sheets, tab, edit)
     if location.sheet_row is None:
         return "ambiguous" if location.ambiguous else "not_found"
+    cells = location.cells
     if not location.already:
         await sheets.write(tab.spreadsheet_id, tab.tab, location.sheet_row, edit.letter, [edit.amount])
-    cells = await _row_cells(sheets, tab, location.sheet_row)
-    if not location.already and not same_amount(_cell_at(cells, edit.letter), edit.amount):
-        logger.warning("book row %s: sheet row %s amount was not written", edit.row.id, location.sheet_row)
-        return "not_written"
+        cells = await _read_back(sheets, tab, location.sheet_row, location.cells, edit)
+        if not same_amount(_cell_at(cells, edit.letter), edit.amount):
+            logger.warning(
+                "book row %s: sheet row %s amount was not written", edit.row.id, location.sheet_row
+            )
+            return "not_written"
     # shortcut: a crash after the cell write and before this database update leaves the old digest in
     # the row; an owner sync before the retry would retire it and insert the new digest as another row.
+    # A write whose own reply is lost is still open too: the database keeps the old amount, and the
+    # next sync may retire or re-add the row (bot and owner rows alike).
     rekey = await _owner_rekey(tx, edit.row, cells) if edit.row.origin in _OWNER_ORIGINS else None
     await _store_amount(tx, edit, location.sheet_row, rekey)
     return "corrected"
+
+
+async def _read_back(
+    sheets: SheetValues,
+    book: BookSettings,
+    sheet_row: int,
+    cells_before: list[Cell],
+    edit: _Edit,
+) -> list[Cell]:
+    """Read the written row back; a failed read assumes the cells before the write plus the new amount."""
+    try:
+        return await _row_cells(sheets, book, sheet_row)
+    except StorageUnavailable:
+        cells = list(cells_before)
+        index = _CELL_INDEX[edit.letter]
+        cells.extend([None] * (index + 1 - len(cells)))
+        cells[index] = edit.amount
+        return cells
 
 
 async def _locate(sheets: SheetValues, book: BookSettings, edit: _Edit) -> _Location:
@@ -555,39 +581,42 @@ async def _locate_bot(sheets: SheetValues, book: BookSettings, edit: _Edit) -> _
     row, new = edit.row, edit.new
     cells = await _row_cells(sheets, book, row.sheet_row) if row.sheet_row is not None else []
     if row.sheet_row is not None and same_values(cells, new, {new.concept}):
-        return _Location(row.sheet_row, already=True)
+        return _Location(row.sheet_row, cells=cells, already=True)
     concepts = match_concepts(row)
     if row.sheet_row is not None and same_values(cells, row, concepts):
-        return _Location(row.sheet_row)
-    found = [
-        sheet.number for sheet in await _read_sheet(sheets, book) if same_values(sheet.cells, row, concepts)
-    ]
+        return _Location(row.sheet_row, cells=cells)
+    found = [sheet for sheet in await _read_sheet(sheets, book) if same_values(sheet.cells, row, concepts)]
     return _alone(found)
 
 
 async def _locate_owner(sheets: SheetValues, book: BookSettings, edit: _Edit) -> _Location:
     row = edit.row
     old_digest = _row_digest(row)
-    new_digest = _digest(_owner_cells(edit.new, row.tag))
     sheet_rows = await _read_sheet(sheets, book)
     own = next((found for found in sheet_rows if found.number == row.sheet_row), None)
-    if own is not None and own.digest == new_digest:
-        return _Location(own.number, already=True)
+    if own is not None and _already_written(own, edit, old_digest):
+        return _Location(own.number, cells=own.cells, already=True)
     if own is not None and own.digest == old_digest:
-        return _Location(own.number)
-    return _alone([found.number for found in sheet_rows if found.digest == old_digest])
+        return _Location(own.number, cells=own.cells)
+    return _alone([found for found in sheet_rows if found.digest == old_digest])
 
 
-def _alone(found: list[int]) -> _Location:
+def _already_written(own: _SheetRow, edit: _Edit, old_digest: str) -> bool:
+    """Tell whether ``own`` holds the new amount and its cells otherwise match the row's old digest."""
+    if not same_amount(_cell_at(own.cells, edit.letter), edit.amount):
+        return False
+    index = _CELL_INDEX[edit.letter]
+    cells = list(own.cells)
+    cells[index] = row_values(edit.row)[index]
+    return _digest(cells) == old_digest
+
+
+def _alone(found: list[_SheetRow]) -> _Location:
     if not found:
         return _Location(None)
     if len(found) > 1:
         return _Location(None, ambiguous=True)
-    return _Location(found[0])
-
-
-def _owner_cells(row: BookRow, tag: str | None) -> list[Cell]:
-    return [*row_values(row), None, None, None, tag]
+    return _Location(found[0].number, cells=found[0].cells)
 
 
 async def _owner_rekey(tx: Tx, row: BookRow, cells: list[Cell]) -> tuple[str, int]:
