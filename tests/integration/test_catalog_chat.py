@@ -387,3 +387,176 @@ async def test_saved_supplier_volver_opens_the_card_and_creates_nothing(
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM catalog_parties")
         assert await cur.fetchone() == (1,)
+
+
+async def _edit_supplier(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> int:
+    """Store one verified supplier with a category and return its id."""
+    category_id = await _add_category(db_pool, "Bebidas")
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    async with db_pool.connection() as conn:
+        party = await parties.add_supplier(
+            conn,
+            parties.NewSupplier(
+                ruc="20000000010",
+                short_name="Cajas Ejemplo",
+                legal_name="CAJAS EJEMPLO S.A.C.",
+                estado="ACTIVO",
+                condicion="HABIDO",
+                address="AV. EJEMPLO 1, LIMA",
+                verification="verified",
+                checked_at=now,
+                category_ids=[category_id],
+            ),
+            actor=OWNER,
+            now=now,
+        )
+    return party.id
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_edit_email_volver_opens_the_card(
+    supplier_chat: CatalogChat, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-K46: CA-122 and its retry CA-123 end with "Volver" to the supplier's card."""
+    party_id = await _edit_supplier(db_pool)
+    asked = await supplier_chat.press(f"cat_supemail_{party_id}")
+    assert [r.rule_id for r in asked] == ["CA-122"]
+    assert asked[0].buttons[-1].title == "Volver"
+
+    refused = await supplier_chat.send("no-es-correo")
+    assert [r.rule_id for r in refused] == ["CA-123"]
+    assert refused[0].buttons[-1].title == "Volver"
+
+    card = await supplier_chat.press(refused[0].buttons[-1].id)
+
+    assert [r.rule_id for r in card] == ["CA-120"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_edit_terms_volver_asks_currency_again_and_drops_the_currency(
+    supplier_chat: CatalogChat, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-K46: CA-124 opens the card; CA-125's "Volver" asks CA-124 again and drops the currency."""
+    party_id = await _edit_supplier(db_pool)
+    first = await supplier_chat.press(f"cat_supterms_{party_id}")
+    assert [r.rule_id for r in first] == ["CA-124"]
+    assert first[0].buttons[-1].title == "Volver"
+    assert [r.rule_id for r in await supplier_chat.press(first[0].buttons[-1].id)] == ["CA-120"]
+
+    await supplier_chat.press(f"cat_supterms_{party_id}")
+    terms = await supplier_chat.choose("cat_supcur_usd")
+    assert [r.rule_id for r in terms] == ["CA-125"]
+    assert terms[0].buttons[-1].title == "Volver"
+
+    back = await supplier_chat.press(terms[0].buttons[-1].id)
+    assert [r.rule_id for r in back] == ["CA-124"]
+    assert back[0].buttons[-1].title == "Volver"
+
+    await supplier_chat.choose("cat_supcur_pen")
+    saved = await supplier_chat.send("30 días")
+    assert "Moneda: soles · Condiciones: 30 días" in saved[1].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_stale_volver_on_the_terms_question_asks_currency_again(
+    supplier_chat: CatalogChat, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-K46: a second press of CA-125's "Volver" asks the open CA-124, not going back twice."""
+    party_id = await _edit_supplier(db_pool)
+    await supplier_chat.press(f"cat_supterms_{party_id}")
+    terms = await supplier_chat.choose("cat_supcur_usd")
+    pressed = terms[0].buttons[-1].id
+    assert [r.rule_id for r in await supplier_chat.press(pressed)] == ["CA-124"]
+
+    stale = await supplier_chat.press(pressed)
+
+    assert [r.rule_id for r in stale] == ["CA-124"]
+    assert stale[0].buttons[-1].title == "Volver"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_edit_bank_volver_asks_the_question_before_and_drops_later_answers(
+    supplier_chat: CatalogChat, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-K46: CA-126 opens the card; "Volver" walks CA-127 to CA-128 to CA-126, dropping answers."""
+    party_id = await _edit_supplier(db_pool)
+    first = await supplier_chat.press(f"cat_supbank_{party_id}")
+    assert [r.rule_id for r in first] == ["CA-126"]
+    assert first[0].buttons[-1].title == "Volver"
+    assert [r.rule_id for r in await supplier_chat.press(first[0].buttons[-1].id)] == ["CA-120"]
+
+    await supplier_chat.press(f"cat_supbank_{party_id}")
+    currency = await supplier_chat.send("Banco A")
+    assert [r.rule_id for r in currency] == ["CA-128"]
+    assert currency[0].buttons[-1].title == "Volver"
+    bank_again = await supplier_chat.press(currency[0].buttons[-1].id)
+    assert [r.rule_id for r in bank_again] == ["CA-126"]
+    again = await supplier_chat.send("Banco B")
+    assert [r.rule_id for r in again] == ["CA-128"]
+    account = await supplier_chat.choose("cat_supbankcur_usd")
+    assert [r.rule_id for r in account] == ["CA-127"]
+    assert account[0].buttons[-1].title == "Volver"
+    currency_again = await supplier_chat.press(account[0].buttons[-1].id)
+    assert [r.rule_id for r in currency_again] == ["CA-128"]
+    assert currency_again[0].buttons[-1].title == "Volver"
+
+    await supplier_chat.choose("cat_supbankcur_pen")
+    saved = await supplier_chat.send("0011001234")
+
+    assert [r.rule_id for r in saved] == ["CA-121", "CA-120"]
+    assert "Banco B ···1234" in saved[1].text
+    async with db_pool.connection() as conn:
+        party = await parties.get_party(conn, party_id)
+    assert party is not None
+    assert party.bank is not None
+    assert (party.bank.bank, party.bank.account, party.bank.currency) == ("Banco B", "0011001234", "PEN")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_edit_volver_on_a_hidden_supplier_opens_the_list(
+    supplier_chat: CatalogChat, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-K46: re-asking an edit question whose supplier was hidden meanwhile opens the suppliers list."""
+    party_id = await _edit_supplier(db_pool)
+    await supplier_chat.press(f"cat_supterms_{party_id}")
+    terms = await supplier_chat.choose("cat_supcur_usd")
+    async with db_pool.connection() as conn:
+        await parties.hide_party(conn, party_id, True, actor=OWNER, now=datetime(2026, 12, 1, tzinfo=UTC))
+
+    listed = await supplier_chat.press(terms[0].buttons[-1].id)
+
+    assert [r.rule_id for r in listed] == ["CA-105"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_edit_name_volver_after_a_retry_opens_the_card(
+    supplier_chat: CatalogChat, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-K46: CA-112 on an edit keeps "Volver" to the card after a retry."""
+    party_id = await _edit_supplier(db_pool)
+    asked = await supplier_chat.press(f"cat_supedit_{party_id}")
+    assert [r.rule_id for r in asked] == ["CA-112"]
+    assert asked[0].buttons[-1].title == "Volver"
+
+    retry = await supplier_chat.send("x" * 41)
+    assert [r.rule_id for r in retry] == ["CA-112"]
+    assert retry[0].buttons[-1].title == "Volver"
+
+    card = await supplier_chat.press(retry[0].buttons[-1].id)
+
+    assert [r.rule_id for r in card] == ["CA-120"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_edit_categories_volver_opens_the_card(
+    supplier_chat: CatalogChat, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-K46: CA-113 on an edit ends with "Volver" to the supplier's card."""
+    party_id = await _edit_supplier(db_pool)
+    asked = await supplier_chat.press(f"cat_supcats_{party_id}")
+    assert [r.rule_id for r in asked] == ["CA-113"]
+    assert asked[0].buttons[-1].title == "Volver"
+
+    card = await supplier_chat.press(asked[0].buttons[-1].id)
+
+    assert [r.rule_id for r in card] == ["CA-120"]

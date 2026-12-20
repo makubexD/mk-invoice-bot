@@ -183,7 +183,7 @@ async def test_currency_and_terms_are_saved_together(chat: CatalogChat, db_pool:
     await chat.choose("cat_supcur_usd")
     saved = await chat.send("50 % adelanto, saldo a la entrega")
 
-    assert [b.title for b in asked.buttons] == ["Soles", "Dólares", "Euros"]
+    assert [b.title for b in asked.buttons] == ["Soles", "Dólares", "Euros", "Volver"]
     assert "Moneda: dólares · Condiciones: 50 % adelanto, saldo a la entrega" in saved[1].text
     assert len(await _edits(db_pool)) == 1
 
@@ -323,7 +323,7 @@ async def test_terms_currency_of_another_supplier_asks_this_one_again(
 
     assert again.rule_id == "CA-124"
     assert "Otro Proveedor" in again.text
-    assert [b.title for b in again.buttons] == ["Soles", "Dólares", "Euros"]
+    assert [b.title for b in again.buttons] == ["Soles", "Dólares", "Euros", "Volver"]
     await chat.choose("cat_supcur_eur")
     saved = await chat.send("30 días")
     assert "Moneda: euros · Condiciones: 30 días" in saved[1].text
@@ -345,7 +345,7 @@ async def test_bank_currency_of_another_supplier_asks_this_one_again(
     [again] = await chat.press(old)
 
     assert again.rule_id == "CA-128"
-    assert [b.title for b in again.buttons] == ["Soles", "Dólares", "Euros"]
+    assert [b.title for b in again.buttons] == ["Soles", "Dólares", "Euros", "Volver"]
     await chat.choose("cat_supbankcur_pen")
     saved = await chat.send("0011001234")
     assert "Cuenta bancaria: Banco B ···1234" in saved[1].text

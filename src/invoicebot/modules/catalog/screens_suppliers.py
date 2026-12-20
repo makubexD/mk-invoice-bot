@@ -429,8 +429,9 @@ async def _reask_name(ctx: CatalogContext, msg: InboundMessage, state: dict[str,
 
 async def _reask_categories(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
     """Ask the categories again for "Volver" (R-K46)."""
-    require(ctx.areas, "add_supplier")
     draft = state.get("draft")
+    is_edit = isinstance(draft, Mapping) and "party_id" in draft
+    require(ctx.areas, "edit_supplier" if is_edit else "add_supplier")
     prompt = state.get(_PROMPT)
     if (
         state.get("screen") != "newsupplier"
@@ -440,10 +441,25 @@ async def _reask_categories(ctx: CatalogContext, msg: InboundMessage, state: dic
     ):
         await ctx.open("suppliers", msg)
         return
+    party: parties.Party | None = None
+    if is_edit:
+        party_id = draft["party_id"]
+        party = await _visible_supplier(ctx, msg, party_id if isinstance(party_id, int) else None)
+        if party is None:
+            return
     available = await parties.categories(ctx.conn)
     if not available:
-        await ctx.set_focus(ids.HOME, focus_state(ids.HOME))
-        await show(ctx, "CA-115", [back(ctx, ids.HOME_BUTTON)])
+        if party is None:
+            await ctx.set_focus(ids.HOME, focus_state(ids.HOME))
+            await show(ctx, "CA-115", [back(ctx, ids.HOME_BUTTON)])
+        else:
+            await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
+            await show(
+                ctx,
+                "CA-115",
+                [back(ctx, ids.button_id("supplier", record=party.id))],
+                record=party.short_name,
+            )
         return
     text_id = "CA-114" if prompt == "CA-114" else "CA-113"
     page = state.get("page")
@@ -477,13 +493,13 @@ async def _show_categories(
 ) -> None:
     if page * _CATEGORY_ROWS >= len(available):
         page = 0
+    state: dict[str, Any] = {
+        **focus_state("newsupplier", page=page, draft=draft),
+        _PROMPT: text_id,
+    }
     if "party_id" in draft:
-        # An edit keeps its own flow until the edit questions carry "Volver" (R-K46).
-        draft = stamped(draft)
-        await ctx.set_focus("sup_categories", focus_state("newsupplier", page=page, draft=draft))
-    else:
-        state = {**focus_state("newsupplier", page=page, draft=draft), _PROMPT: text_id}
-        await ask_at(ctx, "sup_categories", state)
+        state["target"] = ["supplier", draft["party_id"]]
+    await ask_at(ctx, "sup_categories", state)
     focus = ctx.focus
     asked: Mapping[str, Any] = focus.state["draft"] if focus is not None else draft
     rows = []
@@ -499,7 +515,7 @@ async def _show_categories(
     )
     rows.extend(turns)
     rows.append(button(choice_id("supcat", "done", asked), ctx.texts[texts_es.DONE]))
-    if "party_id" not in draft and page == 0:
+    if page == 0:
         rows.append(back_row(ctx))
     await show(ctx, text_id, rows, record=asked["short_name"])
 
@@ -638,6 +654,17 @@ async def supplier_of(ctx: CatalogContext, party_id: int | None) -> parties.Part
     return party if party is not None and party.kind == "supplier" else None
 
 
+async def _visible_supplier(
+    ctx: CatalogContext, msg: InboundMessage, party_id: int | None
+) -> parties.Party | None:
+    """Return the supplier ``party_id`` when it is visible, else show the suppliers list (R-K46)."""
+    party = await supplier_of(ctx, party_id)
+    if party is None or party.hidden_at is not None:
+        await ctx.open("suppliers", msg)
+        return None
+    return party
+
+
 async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
     """Show everything the catalog knows about a supplier (A3, R-C7, R-C8)."""
     await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
@@ -750,6 +777,23 @@ async def ask(
     await show(ctx, text_id, rows, record=party.short_name)
 
 
+async def ask_edit(
+    ctx: CatalogContext,
+    focus_step: str,
+    text_id: str,
+    party: parties.Party,
+    draft: dict[str, Any] | None = None,
+    rows: Sequence[Button] = (),
+) -> None:
+    """Ask one edit question about a supplier, with "Volver" last (R-C22, R-K46)."""
+    state = {
+        **focus_state("supplier", record=party.id, draft=draft),
+        "target": ["supplier", party.id],
+    }
+    await ask_at(ctx, focus_step, state)
+    await show(ctx, text_id, [*rows, back_row(ctx)], record=party.short_name)
+
+
 async def tell_current(ctx: CatalogContext, party: parties.Party, current: str | None) -> None:
     """Show what an edit holds now (CA-242), so a "no" is seen to clear it; nothing when it holds nothing."""
     if current:
@@ -811,11 +855,11 @@ def _asks(
         if party is None:
             await ctx.open("suppliers", msg)
             return
-        if rows_for is None:
-            await ask(ctx, focus_step, text_id, party)
-            return
         draft = stamped({})
-        await ask(ctx, focus_step, text_id, party, draft, rows_for(ctx, draft))
+        if rows_for is None:
+            await ask_edit(ctx, focus_step, text_id, party, draft)
+            return
+        await ask_edit(ctx, focus_step, text_id, party, draft, rows_for(ctx, draft))
 
     screen(name, needs)(open_question)
 
@@ -836,9 +880,9 @@ async def _new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None
     asked = await question_at(ctx, msg, "sup_edit_name")
     if asked is None:
         return
-    party, _ = asked
+    party, draft = asked
     if not 1 <= len(text) <= _SHORT_NAME_MAX:
-        await ask(ctx, "sup_edit_name", "CA-112", party)
+        await ask_edit(ctx, "sup_edit_name", "CA-112", party, draft)
         return
     await _save_fields(ctx, party.id, {"short_name": text})
 
@@ -848,9 +892,9 @@ async def _new_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
     asked = await question_at(ctx, msg, "sup_email")
     if asked is None:
         return
-    party, _ = asked
+    party, draft = asked
     if email_of(text) is None:
-        await ask(ctx, "sup_email", "CA-123", party)
+        await ask_edit(ctx, "sup_email", "CA-123", party, draft)
         return
     await _save_fields(ctx, party.id, {"quote_email": text.lower()})
 
@@ -863,10 +907,10 @@ async def _pick_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     party, draft = asked
     code = _currency_of(choice_of(arg, draft) or "")
     if code is None:
-        await ask(ctx, "sup_currency", "CA-124", party, draft, _currency_rows("supcur", ctx, draft))
+        await ask_edit(ctx, "sup_currency", "CA-124", party, draft, _currency_rows("supcur", ctx, draft))
         return
     await tell_current(ctx, party, party.terms)
-    await ask(ctx, "sup_terms", "CA-125", party, {"currency": code})
+    await ask_edit(ctx, "sup_terms", "CA-125", party, {**draft, "currency": code})
 
 
 @step("sup_currency", "edit_supplier")
@@ -882,7 +926,7 @@ async def _new_terms(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
     party, draft = asked
     if not 1 <= len(text) <= _TERMS_MAX:
         await tell_current(ctx, party, party.terms)
-        await ask(ctx, "sup_terms", "CA-125", party, draft)
+        await ask_edit(ctx, "sup_terms", "CA-125", party, draft)
         return
     terms = None if text.lower() == texts_es.NO_ANSWER else text
     await _save_fields(ctx, party.id, {"currency": draft["currency"], "terms": terms})
@@ -893,12 +937,12 @@ async def _bank_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
     asked = await question_at(ctx, msg, "sup_bank_name")
     if asked is None:
         return
-    party, _ = asked
+    party, draft = asked
     if not 1 <= len(text) <= _BANK_NAME_MAX:
-        await ask(ctx, "sup_bank_name", "CA-126", party)
+        await ask_edit(ctx, "sup_bank_name", "CA-126", party, draft)
         return
-    draft = stamped({"bank": text})
-    await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", ctx, draft))
+    draft = {**draft, "bank": text}
+    await ask_edit(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", ctx, draft))
 
 
 @screen("supbankcur", "edit_bank")
@@ -909,9 +953,11 @@ async def _bank_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     party, draft = asked
     code = _currency_of(choice_of(arg, draft) or "")
     if code is None:
-        await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", ctx, draft))
+        await ask_edit(
+            ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", ctx, draft)
+        )
         return
-    await ask(ctx, "sup_bank_account", "CA-127", party, {**draft, "currency": code})
+    await ask_edit(ctx, "sup_bank_account", "CA-127", party, {**draft, "currency": code})
 
 
 @step("sup_bank_currency", "edit_bank")
@@ -926,10 +972,106 @@ async def _bank_account(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
         return
     party, draft = asked
     if not 1 <= len(text) <= _ACCOUNT_MAX:
-        await ask(ctx, "sup_bank_account", "CA-127", party, draft)
+        await ask_edit(ctx, "sup_bank_account", "CA-127", party, draft)
         return
     bank = parties.Bank(draft["bank"], text, draft["currency"])
     await _save_fields(ctx, party.id, {"bank": bank})
+
+
+def _reask_draft(state: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the draft of a re-asked edit question."""
+    draft = state.get("draft")
+    return dict(draft) if isinstance(draft, Mapping) else {}
+
+
+async def _reask_party(
+    ctx: CatalogContext, msg: InboundMessage, state: Mapping[str, Any], action: Action
+) -> parties.Party | None:
+    """Re-read the supplier of an edit question; show the list when it is hidden or gone (R-K46)."""
+    require(ctx.areas, action)
+    if state.get("screen") != "supplier":
+        await ctx.open("suppliers", msg)
+        return None
+    record = state.get("record")
+    return await _visible_supplier(ctx, msg, record if isinstance(record, int) else None)
+
+
+async def _reask_edit_name(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask the short name to be typed again for "Volver" (R-K46)."""
+    party = await _reask_party(ctx, msg, state, "edit_supplier")
+    if party is not None:
+        await ask_edit(ctx, "sup_edit_name", "CA-112", party, _reask_draft(state))
+
+
+async def _reask_email(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the quote email again for "Volver" (R-K46)."""
+    party = await _reask_party(ctx, msg, state, "edit_supplier")
+    if party is not None:
+        await ask_edit(ctx, "sup_email", "CA-122", party, _reask_draft(state))
+
+
+async def _reask_currency(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the currency again for "Volver" (R-K46)."""
+    party = await _reask_party(ctx, msg, state, "edit_supplier")
+    if party is None:
+        return
+    draft = _reask_draft(state)
+    rows = _currency_rows("supcur", ctx, draft)
+    await ask_edit(ctx, "sup_currency", "CA-124", party, draft, rows)
+
+
+async def _reask_terms(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the terms again for "Volver" (R-K46)."""
+    party = await _reask_party(ctx, msg, state, "edit_supplier")
+    if party is None:
+        return
+    draft = _reask_draft(state)
+    if "currency" not in draft:
+        await ctx.open("suppliers", msg)
+        return
+    await tell_current(ctx, party, party.terms)
+    await ask_edit(ctx, "sup_terms", "CA-125", party, draft)
+
+
+async def _reask_bank_name(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the bank name again for "Volver" (R-K46)."""
+    party = await _reask_party(ctx, msg, state, "edit_bank")
+    if party is not None:
+        await ask_edit(ctx, "sup_bank_name", "CA-126", party, _reask_draft(state))
+
+
+async def _reask_bank_currency(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the account's currency again for "Volver" (R-K46)."""
+    party = await _reask_party(ctx, msg, state, "edit_bank")
+    if party is None:
+        return
+    draft = _reask_draft(state)
+    if "bank" not in draft:
+        await ctx.open("suppliers", msg)
+        return
+    rows = _currency_rows("supbankcur", ctx, draft)
+    await ask_edit(ctx, "sup_bank_currency", "CA-128", party, draft, rows)
+
+
+async def _reask_bank_account(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the account number again for "Volver" (R-K46)."""
+    party = await _reask_party(ctx, msg, state, "edit_bank")
+    if party is None:
+        return
+    draft = _reask_draft(state)
+    if not {"bank", "currency"} <= draft.keys():
+        await ctx.open("suppliers", msg)
+        return
+    await ask_edit(ctx, "sup_bank_account", "CA-127", party, draft)
+
+
+REASK["sup_edit_name"] = _reask_edit_name
+REASK["sup_email"] = _reask_email
+REASK["sup_currency"] = _reask_currency
+REASK["sup_terms"] = _reask_terms
+REASK["sup_bank_name"] = _reask_bank_name
+REASK["sup_bank_currency"] = _reask_bank_currency
+REASK["sup_bank_account"] = _reask_bank_account
 
 
 @screen("supcats", "edit_supplier")
@@ -939,7 +1081,7 @@ async def _edit_categories(ctx: CatalogContext, msg: InboundMessage, arg: str) -
         await ctx.open("suppliers", msg)
         return
     marked = sorted(category.id for category in await parties.party_categories(ctx.conn, party.id))
-    draft = {"party_id": party.id, "short_name": party.short_name, "categories": marked}
+    draft = stamped({"party_id": party.id, "short_name": party.short_name, "categories": marked})
     available = await parties.categories(ctx.conn)
     if not available:
         await show(
