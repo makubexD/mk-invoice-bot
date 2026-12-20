@@ -301,6 +301,22 @@ async def test_send_job_over_its_deadline_frees_the_version(
     assert await desk.state() == ("draft", True, None, False)
 
 
+async def test_volver_on_the_address_question_shows_the_card_and_saves_no_address(desk: Desk) -> None:
+    """R-K46: VE-087 carries "Volver"; the card opens, addresses stay and a later address is not saved."""
+    asked = await desk.press("readdr")
+    assert asked[-1].rule_id == "VE-087"
+    assert [b.title for b in asked[-1].buttons] == ["Volver"]
+    retried = await desk.chat.send("no es correo")
+    assert retried[-1].rule_id == "VE-087"
+    assert [b.title for b in retried[-1].buttons] == ["Volver"]
+
+    card = await desk.chat.press(next(b.id for b in retried[-1].buttons if b.title == "Volver"))
+
+    assert card[-1].rule_id == "VE-051"
+    await desk.chat.send("otra@example.com")
+    assert await desk.sql("SELECT emails FROM catalog_parties WHERE kind = 'customer'") == [([_BUYER],)]
+
+
 @pytest.mark.parametrize(
     ("policy", "held"),
     [({}, "K-519"), ({"send_enabled": True, "send_only_to": ["otro@example.com"]}, "K-520")],

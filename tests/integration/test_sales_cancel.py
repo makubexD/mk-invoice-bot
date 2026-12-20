@@ -112,6 +112,42 @@ async def test_cancel_with_another_note(db_pool: Pool, tmp_path: Path, channel: 
     assert await rows(db_pool, _STATE, (quote_id,)) == [("cancelled", "se cambia por otro pedido", True)]
 
 
+async def test_volver_on_the_money_question_shows_the_card_and_cancels_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: VE-082 carries "Volver"; the card opens, the quotation stays and a note cancels nothing."""
+    quote_id = await add_quote(db_pool, "COT-2027-001")
+    chat = _chat(db_pool, tmp_path)
+    await _pay(chat, quote_id)
+    asked = await _cancel(chat, quote_id)
+    assert [b.title for b in asked[-1].buttons] == ["Devolución", "Queda a favor", "Otro", "Volver"]
+
+    card = await chat.press(_button(asked, "Volver"))
+
+    assert card[-1].rule_id == "VE-051"
+    await chat.send("se cambia por otro pedido")
+    assert await rows(db_pool, _STATE, (quote_id,)) == [("sent", None, False)]
+
+
+async def test_volver_on_the_cancel_note_shows_the_card_and_cancels_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: VE-069 carries "Volver"; the card opens, the quotation stays and a note cancels nothing."""
+    quote_id = await add_quote(db_pool, "COT-2027-001")
+    chat = _chat(db_pool, tmp_path)
+    await _pay(chat, quote_id)
+    asked = await _cancel(chat, quote_id)
+    note = await chat.press(_button(asked, "Otro"))
+    assert note[-1].rule_id == "VE-069"
+    assert [b.title for b in note[-1].buttons] == ["Volver"]
+
+    card = await chat.press(_button(note, "Volver"))
+
+    assert card[-1].rule_id == "VE-051"
+    await chat.send("se cambia por otro pedido")
+    assert await rows(db_pool, _STATE, (quote_id,)) == [("sent", None, False)]
+
+
 async def test_second_press(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q47: an old button shows the cancelled card, which offers no further action on money."""
     quote_id = await add_quote(db_pool, "COT-2027-001", state="accepted")

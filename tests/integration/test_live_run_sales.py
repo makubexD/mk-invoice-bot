@@ -561,7 +561,7 @@ async def test_cancel_a_paid_quotation_and_the_owed_list(walk: Walk, choice: str
     await walk.card(quote)  # 22
     await walk.tap("Anular")
     assert walk.rules() == ["VE-082"], (walk.rules(), walk.text())
-    assert walk.titles() == ["Devolución", "Queda a favor", "Otro"]
+    assert walk.titles() == ["Devolución", "Queda a favor", "Otro", "Volver"]
     await walk.tap(choice)
     if choice == "Otro":
         assert walk.rules() == ["VE-069"], (walk.rules(), walk.text())
