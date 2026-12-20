@@ -13,7 +13,7 @@ import yaml
 from pydantic import ValidationError
 
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.modules.expenses.settings import Account, ExpenseSettings, account_for
+from invoicebot.modules.expenses.settings import Account, ExpenseSettings, account_for, itf_start_is_past
 
 SECTION: dict[str, Any] = {
     "facturas_folder_id": "facturas-folder",
@@ -294,3 +294,13 @@ def test_itf_start_is_serialized_as_day_first_text() -> None:
 
     assert started.model_dump(mode="json")["itf_start"] == "01/01/2027"
     assert unset.model_dump(mode="json")["itf_start"] == ""
+
+
+@pytest.mark.parametrize(
+    ("typed", "past"),
+    [("01/02/2027", True), ("01/03/2027", False), ("01/04/2027", False), ("", False)],
+    ids=["last-month", "this-month", "next-month", "empty"],
+)
+def test_an_itf_start_before_this_month_is_past(typed: str, past: bool) -> None:
+    """R-G41: /admin takes the first of the current month and any later one, and empty."""
+    assert itf_start_is_past(typed, date(2027, 3, 15)) is past

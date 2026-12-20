@@ -7,68 +7,68 @@ Answer with the number and the letter, for example "1C, 2 yes".
 
 ## Summary
 
-| #     | Area            | Decide                                                | Recommended                          |
-| ----- | --------------- | ----------------------------------------------------- | ------------------------------------ |
-| **A** |                 | **Blocking: a build waits for you**                   |                                      |
-| 1     | People          | Add Telegram to a WhatsApp person, contact cards      | Approve the mock-ups                 |
-| 2     | Gastos          | "A document is missing" screens                       | Decided: built                       |
-| 3     | Embarques       | "Resultado" button on the card                        | Decided: A                           |
-| 4     | Recibos         | Answer to a plain "hola"                              | Decided: once a day, built           |
-| 24    | Embarques       | Font, sizes and positions of the packing list         | Decided: yes, built                  |
-| 38    | All modules     | ERP mail while the send switch is off                 | Decided: B, built                    |
-| 73    | Operation       | A bot that started with nothing running looks healthy | A                                    |
-| 74    | Bancos          | Who enters movements that are not expenses (E-D041)   | Decided 2026-12-19/20: A-D, E not    |
-| **B** |                 | **A fix or a spec correction waits for you**          |                                      |
-| 5     | Captura         | Reply when a file cannot be downloaded                | Decided: A, built                    |
-| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open            | Decided: A                           |
-| 7     | Captura         | Old-date warning with the official PDF                | Decided: A                           |
-| 8     | Captura         | Who approves a portal link                            | Decided: A                           |
-| 9     | Captura         | Promised in the spec, not in the bot                  | Decided: a built, drop three         |
-| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub          | Decided: keep, fix the spec          |
-| 11    | Ventas          | Prices in a new version of a lapsed quotation         | Decided: A, built                    |
-| 12    | Ventas, Compras | Names and sentences in mails and notices              | Decided: yes                         |
-| 13    | Embarques       | Who gets the reminders; DNI in the history            | Decided: all, remove                 |
-| 14    | Gastos          | Say why a RUC was refused                             | Decided: yes                         |
-| 15    | Catálogo        | Five small card and category fixes                    | Decided: yes                         |
-| 16    | Catálogo        | Allowed senders for the mail load                     | Decided: unbuilt                     |
-| 19    | All modules     | Alert when a job fails after the reply was sent       | Decided: A, built                    |
-| 22    | Captura         | Razón social beside the buyer's RUC                   | Decided: A, built                    |
-| 23    | Captura         | An approved portal link that stops working            | Decided: B, keep                     |
-| 25    | Captura         | Shop name for a portal you taught                     | Decided: A, built                    |
-| 26    | Captura         | SUNAT line on your own company's invoice              | Decided: A, built                    |
-| 27    | Captura         | A filing failure before the mail                      | Keep it                              |
-| 28    | Captura         | "I will add the PDF later"                            | Decided: A, built                    |
-| 29    | Captura         | What the queue limit counts                           | Decided: A, built                    |
-| 30    | Captura         | Pause between requests to one portal                  | Decided: A, done                     |
-| 31    | Captura         | Second Microsoft sign-in method                       | Decided: A, done                     |
-| 32    | Catálogo        | Two names that differ only by an accent               | Decided: A                           |
-| 33    | Ventas          | Money in favour when the mail bounces                 | Decided: A, kept                     |
-| 34    | Ventas          | Only some addresses bounce                            | Decided: A, kept                     |
-| 35    | Embarques       | Typed invoice total waiting for the admin             | Decided: A, built                    |
-| 36    | Ventas          | "Corregir correo" keeps the old address               | Decided: A, built                    |
-| 37    | Captura         | What BR-F07 says after a captcha timeout              | Decided: A, built                    |
-| 39    | Embarques       | A forged customer mail adds a payment file            | Warn, and ask first                  |
-| 40    | Embarques       | An unverified forwarder in a linked thread            | Read, but cap the offers             |
-| 41    | Compras         | A buyer refused the expense still sees Pagar          | Decided: B, built                    |
-| 42    | Compras, Ventas | Reply notices have no rate limit                      | Decided: B, built                    |
-| 43    | Catálogo        | Seed fields accepted but not stored                   | Store them                           |
-| 44    | Compras         | Credit-note arithmetic (E-D295)                       | Decided: A, kept                     |
-| 45    | Compras         | Warehouse mail names no supplier (E-D384)             | Decided: A, kept                     |
-| 46    | Embarques       | A number asked after a passing check does not wait    | Make it wait                         |
-| 47    | Embarques       | "Known address" means verified or sent (#192)         | Sent only                            |
-| 48    | Captura         | Choose what each flow downloads (PDF, XML, both)      | Build as drawn                       |
-| 49    | Ventas          | Company logo on the proforma                          | Keep it in your template             |
-| 52    | All modules     | Cap the replies to one person                         | Waiting                              |
-| 55    | Gastos          | Same invoice number twice for one vendor              | A: refuse, as Recibos does           |
-| 63    | Host            | The webhook watch alerts only on the desktop          | A: also a Telegram message           |
-| 65    | Catálogo        | Renaming a product to another product's name          | A: refuse, name the other            |
-| 66    | Catálogo        | A size-only name (`1 kg`) is added again each time    | B: leave it, a wrong join costs more |
-| 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | B: refuse a date before this month |
-| **C** |                 | **Later or on hold**                                  |                                      |
-| 17    | Impuestos       | Tax trail, five points                                | Parked                               |
-| 18    | Repo            | Make it private and rename it (O1 to O4)              | Decided: stay public                 |
-| 20    | Captura         | Sender text when a resend meets a broken template     | Decided: A, built                    |
-| 21    | Captura         | A retaken photo that does not quote the old one       | Decided: A, keep open                |
+| #     | Area            | Decide                                                 | Recommended                          |
+| ----- | --------------- | ------------------------------------------------------ | ------------------------------------ |
+| **A** |                 | **Blocking: a build waits for you**                    |                                      |
+| 1     | People          | Add Telegram to a WhatsApp person, contact cards       | Approve the mock-ups                 |
+| 2     | Gastos          | "A document is missing" screens                        | Decided: built                       |
+| 3     | Embarques       | "Resultado" button on the card                         | Decided: A                           |
+| 4     | Recibos         | Answer to a plain "hola"                               | Decided: once a day, built           |
+| 24    | Embarques       | Font, sizes and positions of the packing list          | Decided: yes, built                  |
+| 38    | All modules     | ERP mail while the send switch is off                  | Decided: B, built                    |
+| 73    | Operation       | A bot that started with nothing running looks healthy  | A                                    |
+| 74    | Bancos          | Who enters movements that are not expenses (E-D041)    | Decided 2026-12-19/20: A-D, E not    |
+| **B** |                 | **A fix or a spec correction waits for you**           |                                      |
+| 5     | Captura         | Reply when a file cannot be downloaded                 | Decided: A, built                    |
+| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open             | Decided: A                           |
+| 7     | Captura         | Old-date warning with the official PDF                 | Decided: A                           |
+| 8     | Captura         | Who approves a portal link                             | Decided: A                           |
+| 9     | Captura         | Promised in the spec, not in the bot                   | Decided: a built, drop three         |
+| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub           | Decided: keep, fix the spec          |
+| 11    | Ventas          | Prices in a new version of a lapsed quotation          | Decided: A, built                    |
+| 12    | Ventas, Compras | Names and sentences in mails and notices               | Decided: yes                         |
+| 13    | Embarques       | Who gets the reminders; DNI in the history             | Decided: all, remove                 |
+| 14    | Gastos          | Say why a RUC was refused                              | Decided: yes                         |
+| 15    | Catálogo        | Five small card and category fixes                     | Decided: yes                         |
+| 16    | Catálogo        | Allowed senders for the mail load                      | Decided: unbuilt                     |
+| 19    | All modules     | Alert when a job fails after the reply was sent        | Decided: A, built                    |
+| 22    | Captura         | Razón social beside the buyer's RUC                    | Decided: A, built                    |
+| 23    | Captura         | An approved portal link that stops working             | Decided: B, keep                     |
+| 25    | Captura         | Shop name for a portal you taught                      | Decided: A, built                    |
+| 26    | Captura         | SUNAT line on your own company's invoice               | Decided: A, built                    |
+| 27    | Captura         | A filing failure before the mail                       | Keep it                              |
+| 28    | Captura         | "I will add the PDF later"                             | Decided: A, built                    |
+| 29    | Captura         | What the queue limit counts                            | Decided: A, built                    |
+| 30    | Captura         | Pause between requests to one portal                   | Decided: A, done                     |
+| 31    | Captura         | Second Microsoft sign-in method                        | Decided: A, done                     |
+| 32    | Catálogo        | Two names that differ only by an accent                | Decided: A                           |
+| 33    | Ventas          | Money in favour when the mail bounces                  | Decided: A, kept                     |
+| 34    | Ventas          | Only some addresses bounce                             | Decided: A, kept                     |
+| 35    | Embarques       | Typed invoice total waiting for the admin              | Decided: A, built                    |
+| 36    | Ventas          | "Corregir correo" keeps the old address                | Decided: A, built                    |
+| 37    | Captura         | What BR-F07 says after a captcha timeout               | Decided: A, built                    |
+| 39    | Embarques       | A forged customer mail adds a payment file             | Warn, and ask first                  |
+| 40    | Embarques       | An unverified forwarder in a linked thread             | Read, but cap the offers             |
+| 41    | Compras         | A buyer refused the expense still sees Pagar           | Decided: B, built                    |
+| 42    | Compras, Ventas | Reply notices have no rate limit                       | Decided: B, built                    |
+| 43    | Catálogo        | Seed fields accepted but not stored                    | Store them                           |
+| 44    | Compras         | Credit-note arithmetic (E-D295)                        | Decided: A, kept                     |
+| 45    | Compras         | Warehouse mail names no supplier (E-D384)              | Decided: A, kept                     |
+| 46    | Embarques       | A number asked after a passing check does not wait     | Make it wait                         |
+| 47    | Embarques       | "Known address" means verified or sent (#192)          | Sent only                            |
+| 48    | Captura         | Choose what each flow downloads (PDF, XML, both)       | Build as drawn                       |
+| 49    | Ventas          | Company logo on the proforma                           | Keep it in your template             |
+| 52    | All modules     | Cap the replies to one person                          | Waiting                              |
+| 55    | Gastos          | Same invoice number twice for one vendor               | A: refuse, as Recibos does           |
+| 63    | Host            | The webhook watch alerts only on the desktop           | A: also a Telegram message           |
+| 65    | Catálogo        | Renaming a product to another product's name           | A: refuse, name the other            |
+| 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
+| 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
+| **C** |                 | **Later or on hold**                                   |                                      |
+| 17    | Impuestos       | Tax trail, five points                                 | Parked                               |
+| 18    | Repo            | Make it private and rename it (O1 to O4)               | Decided: stay public                 |
+| 20    | Captura         | Sender text when a resend meets a broken template      | Decided: A, built                    |
+| 21    | Captura         | A retaken photo that does not quote the old one        | Decided: A, keep open                |
 
 ## A. Blocking: a build waits for you
 
@@ -1124,9 +1124,10 @@ In /admin the ITF start date may be the 1st of any month, including a month alre
 writes ITF rows for those past days beside any ITF rows typed by hand. Current behavior: allowed, it writes rows for
 past days next to any typed by hand.
 
-| Options                                                                      | Recommended and why                                                     |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| A. Allow any 1st of a month / B. Refuse a date before the current month      | B: past months usually have ITF rows typed by hand; refusing avoids two |
+| Options                                                                 | Recommended and why                                                     |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| A. Allow any 1st of a month / B. Refuse a date before the current month | B: past months usually have ITF rows typed by hand; refusing avoids two |
 
 - **Blocks:** a small brief in `expenses/settings.py` and `expenses/itf.py` with tests.
 - **Source:** R-G41, E-D728; review of the calculated ITF (12-20).
+- **Decided (2026-12-20):** B. /admin refuses a start before the first of the current month (Lima).

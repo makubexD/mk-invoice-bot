@@ -22,7 +22,7 @@ from invoicebot.kernel.live_settings import (
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import containers, copy
-from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.modules.expenses.settings import ExpenseSettings, itf_start_is_past
 
 
 def _items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...]:
@@ -60,6 +60,7 @@ def section(erp: ErpConfig, folders: Folders, sheets: SheetValues) -> LiveSectio
             TextKind(falta_if_empty=True),
             "GA-560",
             owner_only=True,
+            admin_refuses=itf_start_is_past,
         )
         items += (itf,)
     return LiveSection(

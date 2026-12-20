@@ -60,6 +60,16 @@ def _parse_itf_start(value: object) -> date | None:
     return day
 
 
+def itf_start_is_past(value: object, today: date) -> bool:
+    """True for a start before this month, whose ITF rows are usually typed by hand already.
+
+    Raises:
+        ValueError: ``value`` is no ITF start date.
+    """
+    day = _parse_itf_start(value)
+    return day is not None and day < today.replace(day=1)
+
+
 def _format_itf_start(day: date | None) -> str:
     return day.strftime("%d/%m/%Y") if day is not None else ""
 

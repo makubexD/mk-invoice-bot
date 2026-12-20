@@ -7,6 +7,7 @@ from typing import Any
 from invoicebot.channels.base import Button
 from invoicebot.kernel.live_settings import AccountKind, AnexoKind, LiveSection, Setting
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import today
 from invoicebot.kernel.setting_store import StoredSetting, delete_setting, save_setting, stored_settings
 from invoicebot.modules.admin import history
 from invoicebot.modules.admin import settings_screens as screens
@@ -66,10 +67,13 @@ def waiting(ctx: ModuleContext, step: str, key: str) -> dict[str, Any] | None:
 
 async def tried(ctx: ModuleContext, key: str, value: object) -> Any:  # JSON
     """The value of ``key`` with ``value`` saved (None: the original), or REFUSED (R-A17)."""
-    section, _setting = of(ctx, key)
+    section, setting = of(ctx, key)
     try:
         settings = ctx.settings.candidate(await stored_settings(ctx.conn), key, value)
     except ValueError:
+        return REFUSED
+    refuses = setting.admin_refuses
+    if value is not None and refuses is not None and refuses(value, today(ctx)):
         return REFUSED
     return section.value(key, settings)
 
