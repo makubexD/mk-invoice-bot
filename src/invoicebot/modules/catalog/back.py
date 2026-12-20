@@ -36,13 +36,22 @@ def _current(ctx: CatalogContext) -> tuple[str, Mapping[str, Any]] | None:
     return focus.step, focus.state
 
 
+def _same_flow(current: tuple[str, Mapping[str, Any]] | None, state: Mapping[str, Any]) -> bool:
+    """Whether ``state`` continues the flow open at ``current``: same screen and record (R-K46)."""
+    if current is None:
+        return False
+    focused = current[1]
+    return focused.get("screen") == state.get("screen") and focused.get("record") == state.get("record")
+
+
 async def ask_at(ctx: CatalogContext, step: str, state: Mapping[str, Any]) -> None:
-    """Open ``step`` with ``state``, keeping the flow's token, trail and target (R-K46)."""
+    """Open ``step`` with ``state``, keeping the token, trail and target only within one flow (R-K46)."""
     current = _current(ctx)
+    continuing = _same_flow(current, state)
     draft = dict(state.get("draft") or {})
     if "ask" not in draft:
         known = state.get("ask")
-        if known is None and current is not None:
+        if known is None and continuing and current is not None:
             known = _token(current[1])
         if known is None:
             draft = stamped(draft)
@@ -50,11 +59,11 @@ async def ask_at(ctx: CatalogContext, step: str, state: Mapping[str, Any]) -> No
             draft["ask"] = known
     asked = {**state, "draft": draft, "ask": draft["ask"], "field": state.get("field", step)}
     target = state.get("target")
-    if target is None and current is not None and current[1].get("ask") == draft["ask"]:
+    if target is None and continuing and current is not None and current[1].get("ask") == draft["ask"]:
         target = current[1].get("target")
     if target is not None:
         asked["target"] = target
-    await ctx.set_focus(step, with_trail(current, step, asked))
+    await ctx.set_focus(step, with_trail(current if continuing else None, step, asked))
 
 
 def back_row(ctx: CatalogContext) -> Button:

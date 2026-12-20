@@ -595,3 +595,23 @@ async def test_a_stale_category_volver_asks_the_open_question(
     assert "Bebidas (Alimentos y bebidas)" in again[0].text
     assert again[0].buttons[-1].title == "Volver"
     assert await _renames(db_pool) == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_group_list_fits_the_row_cap_with_volver(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46, R-C22: with 10 groups, CA-191 lists 9 so "Volver" keeps the list at 10 rows."""
+    async with db_pool.connection() as conn:
+        for number in range(8):
+            await conn.execute(
+                "INSERT INTO catalog_groups (name, purpose) VALUES (%s, 'catalog')",
+                (f"Grupo {number}",),
+            )
+        groups = await parties.groups(conn, "catalog")
+    assert len(groups) == 10
+
+    [asked] = await chat.press("cat_catnew")
+
+    assert asked.rule_id == "CA-191"
+    assert len(asked.buttons) == 10
+    assert [b.title for b in asked.buttons[:9]] == [group.name for group in groups[:9]]
+    assert asked.buttons[-1].title == "Volver"

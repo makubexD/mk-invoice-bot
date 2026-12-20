@@ -20,7 +20,7 @@ from invoicebot.modules.catalog.view import back, button, clip, show
 _SCREEN: Final = "categories"
 #: With "Más" and "Volver" a page of categories fills the list's 10 rows.
 _CATEGORY_ROWS: Final = 8
-#: WhatsApp's and Telegram's list cap; no screen adds a group, so every one fits.
+#: WhatsApp's and Telegram's list cap; with "Volver" a page of groups fills it with at most 9.
 _GROUP_ROWS: Final = 10
 _NAME_MAX_CHARS: Final = 80
 #: A block of the list; with the heading it stays under the 1024 characters a text with buttons takes.
@@ -130,7 +130,7 @@ async def _ask_group(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     # The action and the token are in the id, so an old list can't act for the one on screen.
     rows = [
         button(choice_id("catgroup", f"{draft['action']}{group.id}", draft), group.name)
-        for group in groups[:_GROUP_ROWS]
+        for group in groups[: _GROUP_ROWS - 1]
     ]
     rows.append(back_row(ctx))
     await _show(ctx, "CA-191", rows, record=draft.get("picked"))

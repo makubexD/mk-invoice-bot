@@ -343,7 +343,8 @@ async def test_quitar_removes_the_picked_email_only(chat: CatalogChat, db_pool: 
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_representative_page_has_volver_and_keeps_the_picks(chat: CatalogChat, db_pool: Pool) -> None:
-    """R-K45, R-C10: CA-160 page 2 has "Volver" to page 1 and keeps the picks; no page has over 10 rows."""
+    """R-K45, R-C10: CA-160's first page has no extra row; the next page's "Volver" goes back."""
+
     await _add_spanish(chat)
     customer = await _only_customer(db_pool)
     await _add_people(db_pool, 10)
@@ -354,6 +355,7 @@ async def test_representative_page_has_volver_and_keeps_the_picks(chat: CatalogC
     assert first.rule_id == "CA-160"
     assert len(first.buttons) <= 10
     assert [b.title for b in first.buttons] == [*people[:7], "Más", "Listo"]
+    assert "Volver" not in [b.title for b in first.buttons]
     [marked_first] = await chat.press(first.buttons[0].id)
     assert marked_first.buttons[0].title == f"✓ {people[0]}"
     [later] = await chat.press(_title_button(marked_first, "Más"))

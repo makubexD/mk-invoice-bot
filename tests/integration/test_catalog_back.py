@@ -18,13 +18,14 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     Channel,
     clean_catalog_chat,
 )
-from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.catalog_db import COMPANY_RUC, SEEDED_GROUPS, catalog_fake_sunat
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.catalog import api, ids, texts_es
+from invoicebot.modules.catalog import api, ids, parties, products, texts_es
 from invoicebot.modules.catalog.back import REASK, ask_at, back_row
 from invoicebot.modules.catalog.handler import focus_state
+from invoicebot.modules.catalog.normalize import load_dictionary, normalize
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -122,6 +123,39 @@ async def test_two_asks_keep_the_token_and_build_a_trail() -> None:
     assert second["trail"][0][1]["ask"] == token
     assert second["trail"][0][1]["draft"]["ask"] == token
     assert second["trail"][0][1]["target"] == ["suppliers", ""]
+
+
+async def test_ask_at_in_another_flow_mints_a_fresh_token_and_trail() -> None:
+    """R-K46: another screen or record does not inherit the token, target or trail of the open flow."""
+    saved: list[tuple[str, dict[str, Any]]] = []
+
+    class _Ctx:
+        kernel = SimpleNamespace(module=SimpleNamespace(name="catalog"))
+        focus: Any = None
+
+        async def set_focus(self, step: str, state: dict[str, Any]) -> None:
+            saved.append((step, state))
+            self.focus = SimpleNamespace(module="catalog", step=step, state=state)
+
+    ctx: Any = _Ctx()
+    await ask_at(ctx, "sup_ruc", {**focus_state("newsupplier"), "target": ["suppliers", ""]})
+    await ask_at(ctx, "sup_name", focus_state("newsupplier"))
+    flow = saved[1][1]
+
+    await ask_at(ctx, "prod_rename", {**focus_state("product", record=9), "target": ["product", 9]})
+    rename = saved[2][1]
+    assert rename["ask"] != flow["ask"]
+    assert rename["draft"]["ask"] == rename["ask"]
+    assert rename["trail"] == []
+    assert rename["target"] == ["product", 9]
+
+    await ask_at(ctx, "cus_name", focus_state("customer", record=3))
+    await ask_at(ctx, "cus_tax", focus_state("customer", record=4))
+    first, other = saved[3][1], saved[4][1]
+    assert other["ask"] != first["ask"]
+    assert other["draft"]["ask"] == other["ask"]
+    assert other["trail"] == []
+    assert "target" not in other
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -231,3 +265,35 @@ async def test_pressing_the_same_volver_twice_is_stale(chat: CatalogChat, db_poo
     focus = await _focus(db_pool)
     assert focus is not None
     assert focus[1] == "first"
+
+
+async def _add_product(pool: Pool) -> int:
+    async with pool.connection() as conn:
+        group = next(g for g in await parties.groups(conn) if g.name == SEEDED_GROUPS[0])
+        category = await parties.add_category(conn, group.id, "Bebidas", actor=OWNER, now=datetime.now(UTC))
+        name = "Kola Ejemplo 1 L"
+        new = products.NewProduct(
+            name, category.id, None, None, 1, normalize(name, load_dictionary(None)).key, "typed", None
+        )
+        return (await products.add_product(conn, new, actor=OWNER, now=datetime.now(UTC))).id
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_from_rename_opened_while_ca_010_is_open_opens_the_product_card(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: a question opened from another flow starts its own trail; its "Volver" opens its target."""
+    product_id = await _add_product(db_pool)
+    [card] = await chat.press(f"cat_product_{product_id}")
+    rename = next(b.id for b in card.buttons if b.title == "Cambiar nombre")
+    await chat.press("cat_newsupplier")
+    [name] = await chat.send("20000000001")
+    [asked] = await chat.press(rename)
+    [back_to_card] = await chat.press(asked.buttons[-1].id)
+
+    assert card.rule_id == "CA-170"
+    assert name.rule_id == "CA-010"
+    assert asked.rule_id == "CA-171"
+    assert asked.buttons[-1].title == "Volver"
+    assert back_to_card.rule_id == "CA-170"
+    assert "Kola Ejemplo 1 L" in back_to_card.text

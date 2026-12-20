@@ -764,19 +764,6 @@ async def _products_line(ctx: CatalogContext, party_id: int) -> str:
 # --- The card's fields -------------------------------------------------------------------
 
 
-async def ask(
-    ctx: CatalogContext,
-    focus_step: str,
-    text_id: str,
-    party: parties.Party,
-    draft: dict[str, Any] | None = None,
-    rows: Sequence[Button] = (),
-) -> None:
-    """Ask one answer about a supplier, keeping the ones already given."""
-    await ctx.set_focus(focus_step, focus_state("supplier", record=party.id, draft=draft))
-    await show(ctx, text_id, rows, record=party.short_name)
-
-
 async def ask_edit(
     ctx: CatalogContext,
     focus_step: str,

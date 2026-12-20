@@ -480,9 +480,6 @@ async def _show_people(ctx: CatalogContext, party_id: int, draft: dict[str, Any]
     rows.extend(turns)
     rows.append(button(choice_id("cusrep", "done", draft), ctx.texts[texts_es.DONE]))
     await ask_at(ctx, "cus_reps", _question_state(party_id, draft, "cus_reps", "CA-160"))
-    focus = ctx.focus
-    if focus is not None and focus.state.get("trail"):
-        rows.append(back_row(ctx))
     party = await _customer(ctx, party_id)
     await show(ctx, "CA-160", rows, record=None if party is None else party.short_name)
 
