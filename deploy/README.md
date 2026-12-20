@@ -253,21 +253,24 @@ deploy/tunnel.sh up cloudflare     # or: deploy/tunnel.sh up funnel
 deploy/tunnel.sh url               # the current tunnel's public URL
 ```
 
-#### Webhook watch (D201, D237)
+#### Webhook watch (D201, D237, D240)
 
 A timer runs `deploy/webhook-watch.sh` every 5 minutes. It starts the tunnel
 when it is down and re-points the Telegram webhook when its URL is not the
 tunnel's. When Telegram holds updates for 60 seconds it restarts the tunnel,
 then switches to the other one, re-pointing the webhook each time; if both
-fail it sends a desktop notification. Re-pointing keeps Telegram's pending
-updates. It also notifies when the run dies on a failed command, except when
-the app container is missing, as during a deploy.
+fail it sends a desktop notification and tells the owner on Telegram
+(`invoicebot telegram alert stuck`, BR-O11). Re-pointing keeps Telegram's
+pending updates. It also alerts on both when the run dies on a failed command,
+except when the app container is missing, as during a deploy. A missing app
+container or database sends no Telegram message.
 
 Then, when the config has a WhatsApp channel, it compares the Meta app's callback
 with the current tunnel's `/webhook/whatsapp` and re-points it when they differ
 (`invoicebot whatsapp webhook`). One callback serves every number and account of
-the app. A WhatsApp failure is logged and notified, and never changes the
-Telegram repair. Without the channel the step is silent. Deploy an app image
+the app. A WhatsApp failure is logged and alerted on both the desktop and
+Telegram, and never changes the Telegram repair. Without the channel the step is
+silent. Deploy an app image
 that has the command before the checkout gets this script, or every run
 notifies. A new WhatsApp Business Account also needs `subscribed_apps` once
 ([manual §23](../docs/manual/channels.md#23-whatsapp-the-webhook-and-a-new-business-account-d237)).
