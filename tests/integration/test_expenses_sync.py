@@ -242,10 +242,8 @@ async def test_a_row_changed_before_the_read_back_is_held_and_told_once(world: _
 
     assert first == []
     assert [(m.rule_id, m.profile_id) for m in second] == [("GA-056", OWNER)]
-    assert f"La fila {FIRST_ROW} del libro" in second[0].text
-    assert "14/11/2026" in second[0].text
-    assert PENDING in second[0].text
-    assert "1,200.00" in second[0].text
+    assert f"La fila {FIRST_ROW} de la pestaña 2026" in second[0].text
+    assert f"A BCP S/ · B 14/11/2026 · C {PENDING} · E S/ 1,200.00" in second[0].text
     assert third == []
     assert len(world.sheet.writes) == 1
 

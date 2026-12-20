@@ -174,6 +174,12 @@ async def report_gone(task: TaskContext) -> None:
             await store.audit(conn, task.now(), entry)
 
 
+def _amount_column(row: BookRow) -> str:
+    """Return the sheet column, D to G, that holds the row's amount."""
+    amounts = ((row.in_pen, "D"), (row.out_pen, "E"), (row.in_usd, "F"), (row.out_usd, "G"))
+    return next((column for value, column in amounts if value is not None), "")
+
+
 async def report_held(task: TaskContext) -> None:
     """Tell the owner once of each row held after the sheet changed it before its confirmation (GA-056).
 
@@ -189,6 +195,9 @@ async def report_held(task: TaskContext) -> None:
                 task.owner,
                 "GA-056",
                 row=row.sheet_row,
+                tab=row.tab,
+                code=row.sheet_code,
+                column=_amount_column(row),
                 date=row.date_text,
                 concept=row.concept,
                 amount=_amount_text(row),
