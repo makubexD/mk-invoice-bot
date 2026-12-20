@@ -32,7 +32,7 @@ from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import Module, ModuleContext, TaskContext, TaskDegraded
 from invoicebot.kernel.setting_store import StoredSetting
-from invoicebot.kernel.storage import SignInNeeded, StorageUnavailable
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.modules.bank import api, ids, intake, store
 from invoicebot.modules.bank import mail as bank_mail
@@ -143,7 +143,7 @@ async def test_a_verified_pdf_mail_from_the_sender_is_taken(conn: Conn) -> None:
 
     assert await _rows(conn) == [("m-1", RECEIVED, 0, None)]
     pending = await store.pending_mail_files(conn)
-    assert pending == [store.MailFile("m-1", RECEIVED, 0, None)]
+    assert pending == [store.MailFile("m-1", RECEIVED, 0, 0, None)]
 
 
 async def test_mail_is_not_taken_when_the_sender_is_off(conn: Conn) -> None:
@@ -222,6 +222,25 @@ async def test_counting_failures_returns_the_count(conn: Conn) -> None:
     assert await store.fail_mail_file(conn, "m-1") == 1
     assert await store.fail_mail_file(conn, "m-1") == 2
     assert await store.fail_mail_file(conn, "missing") == 0
+
+
+async def test_answering_a_pdf_counts_and_the_last_finishes_the_mail(conn: Conn) -> None:
+    """R-G51: each answered PDF counts, and only the last answer finishes the mail."""
+    await store.add_mail_file(conn, "m-1", RECEIVED)
+
+    await store.answer_mail_file(conn, "m-1", last=False)
+    cur = await conn.execute("SELECT answered, done_at FROM bank_mail_files WHERE message_id = 'm-1'")
+    first = await cur.fetchone()
+    assert first is not None
+    assert first[1] is None
+
+    await store.answer_mail_file(conn, "m-1", last=True)
+    cur = await conn.execute("SELECT answered, done_at FROM bank_mail_files WHERE message_id = 'm-1'")
+    second = await cur.fetchone()
+    assert second is not None
+    assert second[0] == 2
+    assert second[1] is not None
+    assert await store.pending_mail_files(conn) == []
 
 
 async def test_finishing_a_mail_stamps_it_once(conn: Conn) -> None:
@@ -531,8 +550,8 @@ async def test_two_pdfs_are_both_filed_and_the_last_finishes_the_mail(db_pool: P
 @pytest.mark.parametrize(
     "case", ["over-cap", "no-pdf-name", "no-files"], ids=["over-cap", "not-pdf", "empty"]
 )
-async def test_a_mail_without_a_usable_pdf_gets_ba_036_and_finishes(db_pool: Pool, case: str) -> None:
-    """R-G52: a mail with no PDF under the size cap is answered BA-036 and taken off the list."""
+async def test_a_mail_without_a_pdf_left_gets_ba_038_and_finishes(db_pool: Pool, case: str) -> None:
+    """R-G52: a mail with no PDF left (none, gone or over the message cap) answers BA-038 and finishes."""
     data = _pen()
     if case == "over-cap":
         rig = _Mail(db_pool, max_bytes=len(data) - 1)
@@ -547,18 +566,66 @@ async def test_a_mail_without_a_usable_pdf_gets_ba_036_and_finishes(db_pool: Poo
     await rig.run()
 
     queued = await rig.queued()
-    assert [m.rule_id for m in queued] == ["BA-036"]
+    assert [m.rule_id for m in queued] == ["BA-038"]
     assert queued[0].profile_id == OWNER
     assert rig.uploads() == []
     assert await rig.statements() == {}
     assert (await rig.mail_rows())[0][2] is not None
 
 
+async def test_an_over_cap_pdf_is_ba_038_beside_a_good_pdf(db_pool: Pool) -> None:
+    """R-G52: a PDF over the size cap is answered BA-038 without opening it, next to a filed PDF."""
+    good, over = _pen(), _usd()
+    assert len(good) < len(over)
+    rig = _Mail(db_pool, max_bytes=len(good))
+    await rig.add_mail("m-1", MediaFile(good, PDF, "a.pdf"), MediaFile(over, PDF, "b.pdf"))
+
+    await rig.run()
+
+    queued = await rig.queued()
+    assert [m.rule_id for m in queued] == ["BA-032", "BA-038"]
+    assert all(m.profile_id == OWNER for m in queued)
+    assert set(await rig.statements()) == {"BA-PEN"}
+    assert len(rig.uploads()) == 1
+    assert (await rig.mail_rows())[0][2] is not None
+
+
+async def test_a_retry_skips_answered_pdfs_and_files_the_rest(
+    db_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G51: each PDF is answered once; a retry starts at the first one not answered yet."""
+    rig = _Mail(db_pool)
+    await rig.add_mail("m-1", MediaFile(_pen(), PDF, "a.pdf"), MediaFile(_usd(), PDF, "b.pdf"))
+    put_file = rig.folders.put_file
+    calls = 0
+
+    async def flaky(folder_id: str, name: str, data: bytes, mime: str) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise StorageRefused("down")
+        return await put_file(folder_id, name, data, mime)
+
+    monkeypatch.setattr(rig.folders, "put_file", flaky)
+    await rig.run()
+
+    assert [m.rule_id for m in await rig.queued()] == ["BA-032"]
+    assert set(await rig.statements()) == {"BA-PEN"}
+    row = (await rig.mail_rows())[0]
+    assert (row[1], row[2]) == (1, None)
+
+    await rig.run()
+
+    assert [m.rule_id for m in await rig.queued()] == ["BA-032", "BA-033"]
+    assert set(await rig.statements()) == {"BA-PEN", "BB-USD"}
+    assert (await rig.mail_rows())[0][2] is not None
+
+
 async def test_drive_failing_once_leaves_the_mail_and_the_next_run_files_it(db_pool: Pool) -> None:
-    """R-G51: a Drive failure counts one attempt and leaves the mail waiting for the next run."""
+    """R-G51: a refusal counts one attempt and leaves the mail waiting for the next run."""
     rig = _Mail(db_pool)
     await rig.add_mail("m-1", MediaFile(_pen(), PDF, "estado.pdf"))
-    rig.folders.fail("put_file")
+    rig.folders.fail("put_file", error=StorageRefused)
 
     await rig.run()
 
@@ -581,7 +648,7 @@ async def test_five_failures_tell_ba_038_and_finish_the_mail(db_pool: Pool) -> N
     """R-G52: the fifth failed attempt tells the owner BA-038 and stops trying the mail."""
     rig = _Mail(db_pool)
     await rig.add_mail("m-1", MediaFile(_pen(), PDF, "estado.pdf"))
-    rig.folders.fail("put_file", times=5)
+    rig.folders.fail("put_file", times=5, error=StorageRefused)
 
     for attempts in range(1, 5):
         await rig.run()
@@ -638,7 +705,8 @@ async def test_no_untrusted_mail_text_reaches_the_outbox_or_the_log(
         raise StorageUnavailable(f"{subject} {body} {failing}")
 
     monkeypatch.setattr(rig.folders, "put_file", broken)
-    await rig.run()
+    with pytest.raises(TaskDegraded):
+        await rig.run()
 
     assert [m.rule_id for m in await rig.queued()] == ["BA-032"]
     warnings = [r for r in caplog.records if r.name == bank_mail.__name__]
@@ -653,12 +721,15 @@ async def test_no_untrusted_mail_text_reaches_the_outbox_or_the_log(
         assert secret not in log
 
 
-async def test_a_lost_sign_in_counts_no_failure_and_degrades_the_run(db_pool: Pool) -> None:
-    """R-G51: a lost sign-in counts no attempt, continues the list and ends the run degraded."""
+@pytest.mark.parametrize("error", [SignInNeeded, StorageUnavailable], ids=["sign-in", "transient"])
+async def test_a_lost_sign_in_or_transient_failure_counts_no_failure_and_degrades_the_run(
+    db_pool: Pool, error: type[StorageUnavailable]
+) -> None:
+    """R-G51: a lost sign-in or transient storage failure counts no attempt and ends the run degraded."""
     rig = _Mail(db_pool)
     await rig.add_mail("m-1", MediaFile(_pen(), PDF, "estado.pdf"))
     await rig.add_mail("m-2", MediaFile(_pen(), PDF, "estado.pdf"))
-    rig.folders.fail("put_file", times=2, error=SignInNeeded)
+    rig.folders.fail("put_file", times=2, error=error)
 
     with pytest.raises(TaskDegraded):
         await rig.run()
@@ -770,10 +841,10 @@ async def test_a_mail_goes_through_the_watch_and_bank_mail_task_and_is_filed(
     assert (row.file_name, row.filed_by) == (NAME_PEN, "mail")
 
 
-async def test_mail_that_arrived_before_the_sender_was_set_is_not_taken(
+async def test_a_mail_read_while_the_sender_was_off_is_never_taken_later(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-G50: mail that arrived before the sender was set is not taken (decision 81=A)."""
+    """R-G50: a mail already read while the sender was off is not taken later, after the sender is set."""
     rig = _Kernel(db_pool, tmp_path, sender="")
     await rig.build()
     await rig.watch()

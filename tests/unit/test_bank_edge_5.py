@@ -148,14 +148,14 @@ def _settings(*accounts: BankAccount) -> BankSettings:
 def test_status_with_nothing_missing_and_nothing_unrecorded_says_all_filed() -> None:
     """R-G31, D3: empty gaps, with or without an empty unrecorded map, is BA-004."""
     settings = _settings(RANGE)
-    assert status_message(TEXTS, {}, (2026, 11), settings).text_id == "BA-004"
-    assert status_message(TEXTS, {}, (2026, 11), settings, {}).text_id == "BA-004"
+    assert status_message(TEXTS, {}, (2026, 11), settings, mail_wired=True).text_id == "BA-004"
+    assert status_message(TEXTS, {}, (2026, 11), settings, {}, mail_wired=True).text_id == "BA-004"
 
 
 def test_status_for_a_gap_of_an_account_that_is_no_longer_active_is_still_a_message() -> None:
     """R-G31: a gap code that names no active account leaves no empty list and does not raise."""
     settings = _settings(RANGE)
-    status = status_message(TEXTS, {"GONE": [(2026, 11)]}, (2026, 11), settings)
+    status = status_message(TEXTS, {"GONE": [(2026, 11)]}, (2026, 11), settings, mail_wired=True)
     assert status.values["n"] == 0
 
 
@@ -166,7 +166,7 @@ def test_status_with_many_old_gaps_caps_its_lines() -> None:
         for n in range(12)
     ]
     gaps = {a.code: [(2026, 5)] for a in accounts}
-    status = status_message(TEXTS, gaps, (2026, 11), _settings(*accounts))
+    status = status_message(TEXTS, gaps, (2026, 11), _settings(*accounts), mail_wired=True)
     assert str(status.values["lines"]).count("\n") == 9
 
 

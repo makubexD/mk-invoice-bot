@@ -25,6 +25,7 @@ def upgrade() -> None:
             message_id text PRIMARY KEY,
             received_at timestamptz NOT NULL,
             attempts integer NOT NULL DEFAULT 0,
+            answered integer NOT NULL DEFAULT 0,
             done_at timestamptz
         )
         """

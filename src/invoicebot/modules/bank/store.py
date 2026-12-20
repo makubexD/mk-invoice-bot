@@ -544,6 +544,7 @@ class MailFile:
     message_id: str
     received_at: datetime
     attempts: int
+    answered: int
     done_at: datetime | None
 
 
@@ -579,6 +580,19 @@ async def fail_mail_file(conn: Conn, message_id: str) -> int:
     )
     row = await cur.fetchone()
     return 0 if row is None else int(row[0])
+
+
+async def answer_mail_file(conn: Conn, message_id: str, *, last: bool) -> None:
+    """Record one answered PDF of a waiting mail; the last answer also finishes it (R-G51)."""
+    await conn.execute(
+        """
+        UPDATE bank_mail_files
+        SET answered = answered + 1,
+            done_at = CASE WHEN %s AND done_at IS NULL THEN now() ELSE done_at END
+        WHERE message_id = %s
+        """,
+        (last, message_id),
+    )
 
 
 async def finish_mail_file(conn: Conn, message_id: str) -> None:

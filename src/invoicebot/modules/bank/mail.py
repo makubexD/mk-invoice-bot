@@ -16,7 +16,7 @@ from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import Focus, MailSend, TaskContext, TaskDegraded
-from invoicebot.kernel.storage import SignInNeeded
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.bank import ids, intake, store
 from invoicebot.modules.bank.settings import BankSettings
@@ -131,8 +131,7 @@ class _MailAnswers:
         await self._task.notify(
             self.conn, self._task.owner, text_id, record=record, buttons=buttons, **values
         )
-        if self._last:
-            await store.finish_mail_file(self.conn, self._message_id)
+        await store.answer_mail_file(self.conn, self._message_id, last=self._last)
 
     async def notify(
         self,
@@ -169,28 +168,36 @@ async def file_mails(
     """File every statement mail waiting in the list (R-G51, R-G52).
 
     Each mail is downloaded and its PDFs filed one at a time under ``reading``; a PDF naming a
-    statement, of at most ``max_bytes``, is a statement PDF. ``SignInNeeded`` counts as no failure
-    and the run ends degraded; any other failure counts one attempt and gives up at five.
+    statement, of at most ``max_bytes``, is a statement PDF. A sign-in or a transient
+    ``StorageUnavailable`` counts as no failure and the run ends degraded; any other failure counts
+    one attempt and gives up at five.
 
     Raises:
-        TaskDegraded: a sign-in was needed while filing.
+        TaskDegraded: a sign-in or transient storage failure happened while filing.
     """
     settings = live.current
     async with task.transaction() as conn:
         pending = await store.pending_mail_files(conn)
-    signed_out = False
+    degraded = False
     for row in pending:
         try:
             async with reading:
                 await _file_mail(task, mailbox, settings, seams, max_bytes, row)
-        except SignInNeeded as err:
-            signed_out = True
-            _log_failure(row.message_id, err)
         except Exception as err:  # the job runner's boundary: one bad mail must not stop the ones behind it
             _log_failure(row.message_id, err)
-            await _failed(task, row.message_id)
-    if signed_out:
-        raise TaskDegraded("bank mail: the mailbox or Drive needs signing in")
+            if _retry_without_count(err):
+                degraded = True
+            else:
+                await _failed(task, row.message_id)
+    if degraded:
+        raise TaskDegraded("bank mail: the mailbox or Drive is unavailable now")
+
+
+def _retry_without_count(err: BaseException) -> bool:
+    """Whether ``err`` keeps the mail waiting with no failure counted: sign-in or transient storage."""
+    if isinstance(err, SignInNeeded):
+        return True
+    return isinstance(err, StorageUnavailable) and not isinstance(err, StorageRefused)
 
 
 async def _file_mail(
@@ -201,17 +208,30 @@ async def _file_mail(
     max_bytes: int,
     row: store.MailFile,
 ) -> None:
-    """File the usable PDFs of one waiting mail; without any usable PDF the owner hears BA-036."""
+    """File the pending PDFs of one waiting mail in name order; no PDF left the owner hears BA-038."""
     found = await mailbox.attachments(row.message_id)
-    pdfs = [file for file in found if file.name.lower().endswith(".pdf") and len(file.data) <= max_bytes]
+    pdfs = sorted(
+        (file for file in found if file.name.lower().endswith(".pdf")),
+        key=lambda file: file.name,
+    )
     if not pdfs:
-        source = MailSource(row.message_id, row.received_at, last=True)
-        async with task.transaction() as conn:
-            await source.not_statement(await source.context(task, conn))
+        await _say_gave_up(task, row, last=True)
         return
-    for position, file in enumerate(pdfs):
-        source = MailSource(row.message_id, row.received_at, last=position == len(pdfs) - 1)
+    remaining = pdfs[row.answered :]
+    for position, file in enumerate(remaining):
+        last = position == len(remaining) - 1
+        if len(file.data) > max_bytes:
+            await _say_gave_up(task, row, last=last)
+            continue
+        source = MailSource(row.message_id, row.received_at, last=last)
         await intake.file_statement(task, source, file.data, settings, seams)
+
+
+async def _say_gave_up(task: TaskContext, row: store.MailFile, *, last: bool) -> None:
+    """Tell the owner BA-038 for one PDF that cannot be filed, finishing the mail when it is the last."""
+    source = MailSource(row.message_id, row.received_at, last=last)
+    async with task.transaction() as conn:
+        await (await source.context(task, conn)).reply(_GAVE_UP, record=ids.RECORD)
 
 
 def _log_failure(message_id: str, err: BaseException) -> None:

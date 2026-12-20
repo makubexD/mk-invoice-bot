@@ -541,9 +541,12 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   restart loses nothing) and is filed by the same path as a sent PDF, with `filed_by` `mail`, one PDF at a time
   under the same reading slot as uploaded PDFs and within the media size cap. The owner hears each outcome:
   filed (BA-032, BA-033), already filed with no second copy (BA-034), locked (BA-035), not a statement or another
-  currency (BA-036), not a whole month (BA-037), or given up after 5 failed attempts (BA-038). A mail with no
-  usable PDF answers BA-036. `SignInNeeded` counts no failure and ends the run degraded. Mail that arrived before
-  the sender was set is not taken (question 81). Sending the PDF to the bot still works for every account.
+  currency (BA-036), not a whole month (BA-037), or given up after 5 failed attempts (BA-038). A PDF over the
+  size cap answers BA-038 without being opened, beside any other PDF of the same mail. A mail with no PDF left
+  (none, gone or over the message cap) answers BA-038. A sign-in or a transient `StorageUnavailable` (not
+  `StorageRefused`) counts no failure and ends the run degraded; any other failure counts one. Mail the bot had
+  already read before the sender was set is not taken (one that arrived in the last few minutes and was not read
+  yet can be; question 81). Sending the PDF to the bot still works for every account.
 - **Unknown lines.** For a line that matches nothing, whoever holds both Admin and Gastos is asked what it is, one
   line at a time: "Cambio de moneda" (then "¿Entre tus cuentas?"), "Préstamo de socio" (then the partner's name) and
   "Otro" (then a short name) add a row to the book; "Es un gasto" and "Cobro de cliente" add nothing, and the bot
@@ -624,7 +627,8 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
      The bank's periodic task `bank_mail` then runs every `mail.poll_minutes` and shares one reading lock with
      uploaded PDFs. In `/admin`, "Ajustes" → "Archivos" → "Correo de estados" sets the sender address
      (BA-039, BA-042); the account card shows "¿Llega por correo? Sí/No" and its button turns `by_mail` on or off
-     ("Llega por correo" / "No llega por correo"). Only mail that arrives after the sender is set is taken. The
+     ("Llega por correo" / "No llega por correo"). Mail the bot had already read before the sender was set is not
+     taken; one that arrived in the last few minutes and was not read yet can be. The
      account PDF passwords stay `password_secret` names stored as `bank_…` secrets, as in **Passwords** above.
 - **A slow or missing answer.** Statements are read one at a time and wait for the same slot as OCR, so an answer can
   take a while. A PDF with no answer after a few minutes (for example after a restart) has to be sent again by the

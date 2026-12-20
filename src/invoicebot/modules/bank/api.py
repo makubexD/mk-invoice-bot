@@ -183,7 +183,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     items = (
         Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look)),
         Setting("bank.file_name", FILES, "BA-040", TextKind(max_chars=_FILE_NAME_MAX_CHARS), "BA-041"),
-        Setting("bank.mail_sender", FILES, "BA-039", TextKind(), "BA-042"),
+        Setting("bank.mail_sender", FILES, "BA-039", TextKind(), "BA-042", owner_only=True),
         Setting("bank.reminder_day", SCHEDULES, "BA-013", DayKind()),
         Setting("bank.reminder_at", SCHEDULES, "BA-014", TimeKind()),
         Setting("bank.reminder_at_2", SCHEDULES, "BA-019", TimeKind()),
@@ -199,7 +199,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         admins=admins(roles.owner_profile, roles.admin_profiles),
     )
     reading = asyncio.Lock()
-    handler = BankHandler(settings, seams, reading)
+    mail_wired = erp.mail is not None and deps.company_mail is not None
+    handler = BankHandler(settings, seams, reading, mail_wired)
     periodic = [backfill.backfill_task(settings, seams, reading)] if lines_on else []
     mail: BankMail | None = None
     if erp.mail is not None and deps.company_mail is not None:
@@ -222,7 +223,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         button_prefix=ids.PREFIX,
         handle=handler,
         catalog=BANK,
-        daily=reminder_tasks(settings, deps.folders),
+        daily=reminder_tasks(settings, deps.folders, mail_wired),
         periodic=tuple(periodic),
         files=FileSteps(frozenset({ids.WAITING}), _no_record, ids.WAITING),
         settings=settings,

@@ -66,7 +66,8 @@ Open PRs #608 (migration 0073, BA-029 to BA-031) and #609 (file-name setting) al
 - A mail `Source`: answers go to `task.owner` by `task.notify`, `filed_by="mail"`, audit by `kernel.store.audit`
   with actor `mail`, no focus. Each outcome of the mail's last PDF finishes the row in the same transaction.
 - The run: for each pending row `CompanyMail.attachments`; PDFs by name, each no larger than the cap passed in;
-  `file_statement` one at a time under the lock passed in. No usable PDF: BA-036. `SignInNeeded` counts nothing and
+  `file_statement` one at a time under the lock passed in. A PDF over the cap: BA-038 without opening it; no PDF
+  left: BA-038. `SignInNeeded` counts nothing and
   raises `TaskDegraded`; any other exception counts one failure and logs its type only; at 5: BA-038, finished.
 - Cases: filed (`filed_by = 'mail'`, audit row); month in the book (no upload, BA-034); file only in Drive (row
   written, no upload); locked; wrong currency; not a statement; open month; two PDFs; PDF over the cap; no file

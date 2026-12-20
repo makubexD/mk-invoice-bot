@@ -50,11 +50,11 @@ def _last_month_line(texts: Mapping[str, str], account: BankAccount, mail_on: bo
 
 
 def _with_mail_note(
-    texts: Mapping[str, str], lines: list[str], settings: BankSettings, accounts: list[BankAccount]
+    texts: Mapping[str, str], lines: list[str], mail_on: bool, accounts: list[BankAccount]
 ) -> str:
     """The capped list, plus BA-519 as its last line when a missing account is ``by_mail`` (R-G53)."""
     joined = capped(texts, lines)
-    if settings.mail_sender and any(account.by_mail for account in accounts):
+    if mail_on and any(account.by_mail for account in accounts):
         joined.append(texts[_MAIL_NOTE])
     return "\n".join(joined)
 
@@ -65,10 +65,13 @@ def status_message(
     last: tuple[int, int],
     settings: BankSettings,
     unrecorded: Mapping[str, list[tuple[int, int]]] | None = None,
+    *,
+    mail_wired: bool,
 ) -> Status:
     """Pick the BA text for ``missing`` (per account code) given the last closed month ``last`` (D3).
 
     ``unrecorded`` names the accounts whose last month is only in Drive, with no totals (E-D670).
+    ``mail_wired`` says whether the mailbox is connected; the mail counts as on only then.
     """
     month = month_name(last[1])
     if not missing and unrecorded:
@@ -82,7 +85,7 @@ def status_message(
             merged[code] = sorted({*merged.get(code, []), *months})
         missing = merged
     accounts = [account for account in settings.active_accounts if account.code in missing]
-    mail_on = bool(settings.mail_sender)
+    mail_on = mail_wired and bool(settings.mail_sender)
     older = {account.code: [m for m in missing[account.code] if m < last] for account in accounts}
     if any(older.values()):
         gap_lines: list[str] = []
@@ -99,18 +102,20 @@ def status_message(
         values: dict[str, object] = {
             "n": count,
             "also": also,
-            "lines": _with_mail_note(texts, gap_lines, settings, accounts),
+            "lines": _with_mail_note(texts, gap_lines, mail_on, accounts),
         }
         return Status(_OLDER_MISSING, values, ids.RECORD)
     lines = [_last_month_line(texts, account, mail_on) for account in accounts]
-    values = {"n": len(lines), "lines": _with_mail_note(texts, lines, settings, accounts)}
+    values = {"n": len(lines), "lines": _with_mail_note(texts, lines, mail_on, accounts)}
     # With the mail note, BA-001's "send them as PDF" would contradict the lines above it (R-G53).
-    by_mail = settings.mail_sender and any(account.by_mail for account in accounts)
+    by_mail = mail_on and any(account.by_mail for account in accounts)
     text_id = _LAST_MONTH_WITH_MAIL if by_mail else _LAST_MONTH_MISSING
     return Status(text_id, values, f"{ids.RECORD} · {month}")
 
 
-def reminder_tasks(live: LiveSection[BankSettings], folders: Folders) -> tuple[ModuleTask, ModuleTask]:
+def reminder_tasks(
+    live: LiveSection[BankSettings], folders: Folders, mail_wired: bool
+) -> tuple[ModuleTask, ModuleTask]:
     """The two daily tasks that remind the owner from ``reminder_day`` on, twice a day (R-G46, D5)."""
 
     async def run(ctx: TaskContext, *, second: bool) -> None:
@@ -128,7 +133,7 @@ def reminder_tasks(live: LiveSection[BankSettings], folders: Folders) -> tuple[M
             gaps = await coverage.missing(conn, folders, settings, last)
         if not gaps:
             return
-        status = status_message(ctx.texts, gaps, last, settings)
+        status = status_message(ctx.texts, gaps, last, settings, mail_wired=mail_wired)
         confirm = Button(id=ids.CONFIRM, title=ctx.texts[_CONFIRM])
         later = Button(id=ids.LATER, title=ctx.texts[LATER])
         folder = Button(id=ids.FOLDER, title=ctx.texts[FOLDER])
