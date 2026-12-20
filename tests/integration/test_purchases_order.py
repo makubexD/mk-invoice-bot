@@ -85,9 +85,9 @@ async def test_the_admin_confirming_gets_no_notice(db_pool: Pool, tmp_path: Path
 
     answer = next(reply for reply in done if reply.rule_id == "CP-036")
     assert "S/ 23.60" in answer.text
-    assert [button.title for button in answer.buttons] == ["Pagar", "Más tarde", "Volver"]
-    back_id = next(button.id for button in answer.buttons if button.title == "Volver")
-    assert (await chat.press(back_id))[-1].rule_id == "CP-093"
+    assert [button.title for button in answer.buttons] == ["Pagar", "Más tarde"]
+    later_id = next(button.id for button in answer.buttons if button.title == "Más tarde")
+    assert (await chat.press(later_id))[-1].rule_id == "CP-093"
     assert me not in await _queued(db_pool, "CP-037")
     assert me not in await _queued(db_pool, "CP-057")
 

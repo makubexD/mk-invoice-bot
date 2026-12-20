@@ -24,6 +24,7 @@ from invoicebot.modules.purchases.screens import (
     ask_at,
     back_row,
     button,
+    kept,
     listing,
     number_in,
     paged,
@@ -49,17 +50,9 @@ async def start(
     await _first(ctx, state)
 
 
-async def choose(ctx: ModuleContext, lines: Sequence[records.Line]) -> None:
+async def choose(ctx: ModuleContext, lines: Sequence[records.Line], *, before: dict[str, Any]) -> None:
     """Choose whom to ask for ``lines`` that come from no sale (R-Q51)."""
-    await _first(ctx, {**_kept(ctx), "number": "", "folder_id": None, "lines": stored(lines)})
-
-
-def _kept(ctx: ModuleContext) -> dict[str, Any]:
-    """The open question's ``ask`` and ``trail`` when it is this module's (R-K46)."""
-    focus = ctx.focus
-    if focus is None or focus.module != ids.NAME:
-        return {}
-    return {key: focus.state[key] for key in ("ask", "trail") if key in focus.state}
+    await _first(ctx, {**before, "number": "", "folder_id": None, "lines": stored(lines)})
 
 
 async def _first(ctx: ModuleContext, state: dict[str, Any]) -> None:
@@ -143,7 +136,7 @@ async def _search_list(ctx: ModuleContext, state: dict[str, Any], offset: int) -
         ctx.conn, ctx.areas, state["text"], offset=offset, limit=room + 1
     )
     if not hits:
-        await ctx.reply("CP-005", record=state["number"])
+        await ctx.reply("CP-005", buttons=(back_row(ctx),), record=state["number"])
         return
     more = len(hits) > room
     shown = hits[: room - 1] if more else hits
@@ -248,8 +241,15 @@ async def _finish(ctx: ModuleContext, state: dict[str, Any]) -> None:
     """Keep the lines the first supplier sells for every chosen one (R-Q54) and ask the place."""
     lines = read_lines(state["lines"])
     offered = await suggest.sellers(ctx.conn, ctx.areas, lines)
-    kept = suggest.sold_by(lines, offered.get(state["chosen"][0]))
-    await screens_place.ask_place(ctx, state["number"], state["folder_id"], kept, state["chosen"])
+    sold = suggest.sold_by(lines, offered.get(state["chosen"][0]))
+    await screens_place.ask_place(
+        ctx,
+        state["number"],
+        state["folder_id"],
+        sold,
+        state["chosen"],
+        before=kept(ctx, CHOOSE, SEARCH),
+    )
 
 
 def _state(ctx: ModuleContext) -> dict[str, Any] | None:

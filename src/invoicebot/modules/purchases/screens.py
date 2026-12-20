@@ -181,6 +181,14 @@ def back_row(ctx: ModuleContext) -> Button:
     return choice("back", f"{len(trail)}.{focus.step}", focus.state["ask"], ctx.texts["CP-112"])
 
 
+def kept(ctx: ModuleContext, *questions: str) -> dict[str, Any]:
+    """The open question's ``ask`` and ``trail`` when its step is one of ``questions`` (R-K46)."""
+    focus = ctx.focus
+    if focus is None or focus.module != ids.NAME or focus.step not in questions:
+        return {}
+    return {key: focus.state[key] for key in ("ask", "trail") if key in focus.state}
+
+
 def stored(lines: Sequence[records.Line]) -> list[dict[str, Any]]:
     """Lines as the focus state keeps them."""
     return [

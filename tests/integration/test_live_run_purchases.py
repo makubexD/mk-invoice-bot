@@ -236,7 +236,7 @@ async def test_a_supplier_with_no_mail(db_pool: Pool, tmp_path: Path, channel: C
     assert when[-1].rule_id == "CP-007"
     refused = await buyer.send("15/01")
     assert refused[-1].rule_id == "CP-012", _rules(refused)
-    assert _titles(refused) == ["Escribir correo", "Precio a mano"]
+    assert _titles(refused) == ["Escribir correo", "Precio a mano", "Volver"]
     assert (await _tap(buyer, refused, "Precio a mano"))[-1].rule_id == "CP-015"
 
     asked = await _tap(buyer, refused, "Escribir correo")
@@ -257,7 +257,10 @@ async def test_the_other_ways_to_answer(db_pool: Pool, tmp_path: Path) -> None:
 
     usual = await (await _asked_by_product(buyer)).send("100")
     place = await _tap(buyer, usual, SUPPLIER)
-    assert _titles(place) == ["Sede"]  # "Otra sede" only when there are more than the suggested ones
+    assert _titles(place) == [
+        "Sede",
+        "Volver",
+    ]  # "Otra sede" only when there are more than the suggested ones
 
 
 async def test_another_area_has_no_compras(db_pool: Pool, tmp_path: Path) -> None:

@@ -278,5 +278,4 @@ def _pay_buttons(ctx: ModuleContext, request: records.Request) -> tuple[Button, 
     return (
         button("pay", ctx.texts["CP-130"], request.id),
         button("later", ctx.texts["CP-131"], request.id),
-        button("card", ctx.texts["CP-112"], request.id),
     )

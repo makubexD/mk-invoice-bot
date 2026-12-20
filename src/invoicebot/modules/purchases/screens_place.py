@@ -15,7 +15,7 @@ from invoicebot.kernel import numbers
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import drive, ids, records, send, suggest
+from invoicebot.modules.purchases import drive, records, send, suggest
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
     REASK,
@@ -24,6 +24,7 @@ from invoicebot.modules.purchases.screens import (
     ask_at,
     back_row,
     button,
+    kept,
     next_day,
     number_in,
     paged,
@@ -43,24 +44,18 @@ SAVING = "saving"
 _SUGGESTED = 2
 
 
-def _kept(ctx: ModuleContext) -> dict[str, Any]:
-    """The open question's ``ask`` and ``trail`` when it is this module's (R-K46)."""
-    focus = ctx.focus
-    if focus is None or focus.module != ids.NAME:
-        return {}
-    return {key: focus.state[key] for key in ("ask", "trail") if key in focus.state}
-
-
 async def ask_place(
     ctx: ModuleContext,
     number: str,
     folder_id: str | None,
     lines: Sequence[records.Line],
     suppliers: list[int],
+    *,
+    before: dict[str, Any],
 ) -> None:
     """CP-006 for these lines and suppliers; ``number`` is empty with no sale."""
     state = {
-        **_kept(ctx),
+        **before,
         "number": number,
         "folder_id": folder_id,
         "lines": stored(lines),
@@ -115,7 +110,7 @@ async def _placed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         return
     offered = {str(place.id): place for place in await _places(ctx, state["suppliers"][0])}
     if (place := offered.get(arg)) is None:
-        await ask_place(ctx, *_asked(state))
+        await ask_place(ctx, *_asked(state), before=kept(ctx, PLACE))
         return
     await ask_at(ctx, DATE, {**state, "place": place.id})
     anexo = f" (anexo {place.anexo_code})" if place.anexo_code else ""
@@ -129,7 +124,7 @@ async def _typed_at_place(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
     if (state := state_at(ctx, PLACE)) is None:
         await _home(ctx, seams, msg)
         return
-    await ask_place(ctx, *_asked(state))
+    await ask_place(ctx, *_asked(state), before=kept(ctx, PLACE))
 
 
 @step(DATE)
@@ -243,7 +238,7 @@ async def _reask_place(ctx: ModuleContext, seams: Seams, msg: InboundMessage, st
     if state_at(ctx, PLACE) is None:
         await _home(ctx, seams, msg)
         return
-    await ask_place(ctx, *_asked(state))
+    await ask_place(ctx, *_asked(state), before=kept(ctx, PLACE))
 
 
 async def _reask_date(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
@@ -258,7 +253,7 @@ async def _reask_date(ctx: ModuleContext, seams: Seams, msg: InboundMessage, sta
         return
     branch = await catalog_api.get_branch(ctx.conn, ctx.areas, place_id)
     if branch is None:
-        await ask_place(ctx, *_asked(state))
+        await ask_place(ctx, *_asked(state), before=kept(ctx, DATE))
         return
     await ask_at(ctx, DATE, state)
     anexo = f" (anexo {branch.anexo_code})" if branch.anexo_code else ""

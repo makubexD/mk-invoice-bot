@@ -240,7 +240,7 @@ async def test_a_hidden_supplier_is_never_offered(db_pool: Pool, tmp_path: Path)
 
     assert replies[-1].rule_id == "CP-003"
     assert _titles(replies) == ["Otro proveedor", "Volver"]
-    assert searched[-1].buttons == ()
+    assert _titles(searched) == ["Volver"]
     assert pressed[-1].rule_id == "CP-003"
 
 

@@ -23,6 +23,7 @@ from invoicebot.modules.purchases.screens import (
     ask_at,
     back_row,
     button,
+    kept,
     number_in,
     paged,
     read_lines,
@@ -36,16 +37,6 @@ CATEGORY = "newcategory"
 LINES = "newlines"
 WHICH = "newwhich"
 PREVIOUS = "previous"
-
-
-def _kept(ctx: ModuleContext, *questions: tuple[str, object | None]) -> dict[str, Any]:
-    """The open question's ``ask`` and ``trail`` when it is one of ``questions`` (R-K46)."""
-    focus = ctx.focus
-    if focus is None or focus.module != ids.NAME:
-        return {}
-    if not any(focus.step == step and focus.state.get("field") == field for step, field in questions):
-        return {}
-    return {key: focus.state[key] for key in ("ask", "trail") if key in focus.state}
 
 
 async def _products_by_id(ctx: ModuleContext, offered: Sequence[int]) -> list[catalog_api.Product]:
@@ -88,7 +79,7 @@ async def _product_typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage,
     if found.product is not None:
         await _ask_lines(ctx, product=found.product)
         return
-    offered = {**_kept(ctx, (PRODUCT, None)), "offered": [p.id for p in found.candidates]}
+    offered = {**kept(ctx, PRODUCT), "offered": [p.id for p in found.candidates]}
     await _reply_product(ctx, offered, found.candidates)
 
 
@@ -111,7 +102,7 @@ async def _ask_categories(ctx: ModuleContext, offset: int = 0) -> None:
     """CP-096 page at ``offset``; page 1 carries "Volver" (R-Q51, R-K46)."""
     categories = await catalog_api.product_categories(ctx.conn, ctx.areas)
     rows = [button("newcat", c.name[:BUTTONS_LABEL_MAX_CHARS], c.id, c.group_name) for c in categories]
-    state = {**_kept(ctx, (CATEGORY, "category")), "field": "category"}
+    state = {**kept(ctx, CATEGORY), "field": "category"}
     await ask_at(ctx, CATEGORY, state)
     fixed = [] if offset else [back_row(ctx)]
     await ctx.reply("CP-096", buttons=paged(ctx, rows, offset, fixed, "bycategory"))
@@ -149,7 +140,7 @@ async def _ask_suppliers(ctx: ModuleContext, category_id: int, offset: int = 0) 
         for s in sellers
     ]
     state = {
-        **_kept(ctx, (CATEGORY, "category"), (CATEGORY, "supplier")),
+        **kept(ctx, CATEGORY),
         "field": "supplier",
         "category": category_id,
         "offered": [s.id for s in sellers],
@@ -185,7 +176,7 @@ async def _ask_lines(
 ) -> None:
     """CP-095, headed by the product or the supplier already picked."""
     state = {
-        **_kept(ctx, (PRODUCT, None), (CATEGORY, "category"), (CATEGORY, "supplier")),
+        **kept(ctx, PRODUCT, CATEGORY),
         "product": None if product is None else product.id,
         "supplier": None if supplier is None else supplier.id,
     }
@@ -197,7 +188,7 @@ async def _ask_lines(
 def _lines_state(ctx: ModuleContext, state: dict[str, Any]) -> dict[str, Any]:
     """The lines question's state, keeping the flow's ``ask`` and ``trail`` (R-K46)."""
     return {
-        **_kept(ctx, (LINES, None), (WHICH, state.get("field"))),
+        **kept(ctx, LINES, WHICH),
         "product": state.get("product"),
         "supplier": state.get("supplier"),
     }
@@ -266,9 +257,9 @@ async def _settle(ctx: ModuleContext, state: dict[str, Any]) -> None:
     lines = read_lines(state["lines"])
     supplier_id = state["supplier"]
     if supplier_id is not None and await suggest.supplier(ctx.conn, ctx.areas, supplier_id):
-        await screens_place.ask_place(ctx, "", None, lines, [supplier_id])
+        await screens_place.ask_place(ctx, "", None, lines, [supplier_id], before=kept(ctx, LINES, WHICH))
     else:
-        await screens_supplier.choose(ctx, lines)
+        await screens_supplier.choose(ctx, lines, before=kept(ctx, LINES, WHICH))
 
 
 @screen("newwhich")
@@ -312,7 +303,7 @@ async def _ask_previous(ctx: ModuleContext, offset: int) -> None:
             button(PREVIOUS, ctx.texts["CP-112"], 0),
         )
     )
-    await ask_at(ctx, PREVIOUS, _kept(ctx, (PREVIOUS, None)))
+    await ask_at(ctx, PREVIOUS, kept(ctx, PREVIOUS))
     if not offset:
         rows.append(back_row(ctx))
     await ctx.reply("CP-098", buttons=tuple(rows))
@@ -330,10 +321,11 @@ async def _copy(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
         await _previous(ctx, seams, msg, "")
         return
     lines = await records.version_lines(ctx.conn, asked.id)
+    before = kept(ctx, PREVIOUS)
     if await suggest.supplier(ctx.conn, ctx.areas, request.supplier_id):
-        await screens_place.ask_place(ctx, "", None, lines, [request.supplier_id])
+        await screens_place.ask_place(ctx, "", None, lines, [request.supplier_id], before=before)
     else:
-        await screens_supplier.choose(ctx, lines)
+        await screens_supplier.choose(ctx, lines, before=before)
 
 
 async def _reask_product(

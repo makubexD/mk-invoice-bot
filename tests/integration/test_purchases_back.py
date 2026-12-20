@@ -747,6 +747,79 @@ async def test_volver_on_cp_005_asks_cp_002(db_pool: Pool, tmp_path: Path, chann
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_cp_005_with_no_hits_asks_cp_002(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: CP-005 with no matching suppliers still carries "Volver" back to CP-002."""
+    (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    await _price(db_pool, soda, alfa, date(2027, 1, 14))
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    _, replies = await _ask(db_pool, chat, [(soda, Decimal(5))])
+    await chat.press(_press(replies, "Otro proveedor"))
+    found = await chat.send("zzzz")
+
+    back = await chat.press(_press(found, "Volver"))
+
+    assert found[-1].rule_id == "CP-005"
+    assert _titles(found) == ["Volver"]
+    assert [r.rule_id for r in back] == ["CP-002"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_stale_volver_on_paymail_keeps_the_focus(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: a stale "Volver" on a focus step with no REASK leaves the focus and shows its card."""
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    await chat.ready()
+    request = await _request(db_pool)
+    state = {"ask": 5, "request": request}
+    await _set_focus(db_pool, "paymail", state)
+
+    replies = await chat.press("com_back_0.paymail_999")
+
+    assert [r.rule_id for r in replies] == ["CP-168"]
+    assert await _focus(db_pool) == ("purchases", "paymail", state)
+
+
+@pytest.mark.usefixtures("clean_paying")
+async def test_copying_a_past_request_while_paying_does_not_reopen_the_proof(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: copying a past request during a payment starts its own trail, not the proof's."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_pay_{request}")
+    accounts = await chat.send("10")
+    proof = await chat.press(_press(accounts, "Banco A"))
+    assert proof[-1].rule_id == "CP-051"
+    async with db_pool.connection() as conn:
+        supplier = (
+            await (
+                await conn.execute("SELECT id FROM catalog_parties WHERE short_name = %s", ("Bebidas Alfa",))
+            ).fetchone()
+        )[0]
+        product = (
+            await (
+                await conn.execute("SELECT id FROM catalog_products WHERE name = %s", ("Gaseosa A 500 ml",))
+            ).fetchone()
+        )[0]
+    await _past(db_pool, OWNER, supplier, product, "COT-2027-001")
+    async with db_pool.connection() as conn:
+        past_id = (
+            await (
+                await conn.execute("SELECT id FROM purchases_requests WHERE number = 'COT-2027-001'")
+            ).fetchone()
+        )[0]
+
+    place = await chat.press(f"com_newcopy_{past_id}")
+    home = await chat.press(_press(place, "Volver"))
+
+    assert [r.rule_id for r in place] == ["CP-006"]
+    assert [r.rule_id for r in home] == ["CP-001"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_volver_on_a_sale_started_question_opens_the_purchases_menu(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:

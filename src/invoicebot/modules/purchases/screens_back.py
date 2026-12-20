@@ -10,12 +10,19 @@ from invoicebot.modules.purchases.screens import REASK, SCREENS, Seams, chosen, 
 
 
 async def stale(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> None:
-    """Answer a button of an older question: ask the open one again, else open the home (R-C22, R-K46)."""
+    """Answer a button of an older question: ask the open one again, else show its card or the home.
+
+    A focus step with no REASK entry keeps its focus; its card shows the request when it names one
+    (R-C22, R-K46).
+    """
     focus = ctx.focus
     if focus is not None and focus.module == ids.NAME:
         ask_again = REASK.get(focus.step)
         if ask_again is not None:
             await ask_again(ctx, seams, msg, focus.state)
+            return
+        if "request" in focus.state:
+            await SCREENS["card"](ctx, seams, msg, str(focus.state["request"]))
             return
     await SCREENS["home"](ctx, seams, msg, "")
 
