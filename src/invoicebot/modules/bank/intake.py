@@ -322,6 +322,8 @@ async def _answer_zip(task: TaskContext, source: _Upload, settings: BankSettings
     """
     entries = await _open_zip(task, source, seams)
     left: dict[_Left, list[str]] = {}
+    # shortcut: a Drive or unlock helper failure ends the whole zip, with no summary of the names left out.
+    # Sending it again works: months already filed only say so.
     for entry in entries:
         outcome = (
             _Left.NOT_STATEMENT
