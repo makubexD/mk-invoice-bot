@@ -14,7 +14,34 @@ from invoicebot.kernel.live_settings import DAY_OF_MONTH_MAX
 
 _NAME_MAX = 40
 
+DEFAULT_FILE_NAME = "{año}-{mes}_{banco}_{moneda}_{cuenta}"
+_FILE_NAME_TOKENS = ("{año}", "{mes}", "{banco}", "{moneda}", "{cuenta}")
+_FILE_NAME_REQUIRED = ("{año}", "{mes}", "{moneda}", "{cuenta}")
+_FILE_NAME_LITERALS = " _-.()"
+_TOKEN_RE = re.compile(r"\{[^{}]*\}")
+
 Folder = Annotated[str, StringConstraints(min_length=1, pattern=r"^[^/]+$")]
+
+
+def _valid_file_name(value: str) -> str:
+    """Strip, drop a trailing ``.pdf`` and check the statement file-name pattern (R-G33)."""
+    cleaned = value.strip()
+    if cleaned.lower().endswith(".pdf"):
+        cleaned = cleaned[: -len(".pdf")]
+    tokens = _TOKEN_RE.findall(cleaned)
+    leftover = _TOKEN_RE.sub("", cleaned)
+    if "{" in leftover or "}" in leftover:
+        raise ValueError("file_name has an unmatched brace")
+    if any(token not in _FILE_NAME_TOKENS for token in tokens):
+        raise ValueError("file_name has an unknown token")
+    repeated = [token for token, count in Counter(tokens).items() if count > 1]
+    if repeated:
+        raise ValueError(f"file_name repeats {repeated[0]}")
+    if any(not char.isalnum() and char not in _FILE_NAME_LITERALS for char in leftover):
+        raise ValueError("file_name has a character outside letters, digits and _ - . ( )")
+    if missing := [token for token in _FILE_NAME_REQUIRED if token not in tokens]:
+        raise ValueError(f"file_name needs {missing[0]}")
+    return cleaned
 
 
 class BankAccount(BaseModel):
@@ -70,7 +97,13 @@ class BankSettings(BaseModel):
     reminder_day: int = Field(1, ge=1, le=DAY_OF_MONTH_MAX)
     reminder_at: TimeOfDay = time(9, 0)
     reminder_at_2: TimeOfDay = time(18, 0)
+    file_name: str = DEFAULT_FILE_NAME
     accounts: tuple[BankAccount, ...] = Field(min_length=1)
+
+    @field_validator("file_name")
+    @classmethod
+    def _file_name_is_valid(cls, value: str) -> str:
+        return _valid_file_name(value)
 
     @model_validator(mode="after")
     def _accounts_are_distinct(self) -> Self:

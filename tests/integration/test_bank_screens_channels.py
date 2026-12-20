@@ -100,7 +100,7 @@ async def _file_november(pool: Pool) -> None:
             year=2026,
             month=11,
             file_id="f1",
-            file_name="2026-11_BA-PEN_PEN_1234.pdf",
+            file_name="2026-11_BA_SOL_1234.pdf",
             total_in=None,
             total_out=None,
             closing_balance=None,

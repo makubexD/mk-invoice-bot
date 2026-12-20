@@ -2,7 +2,7 @@
 
 A month counts as filed when ``bank_statements`` holds it, ``bank_closed_months`` closes it without a
 statement, or the account's year folder in Drive holds a file whose name reads as that account and month,
-by the standard name or the legacy pattern.
+by the configured pattern, the standard name or the legacy pattern.
 """
 
 from __future__ import annotations
@@ -54,11 +54,11 @@ async def year_folder(
     return parent
 
 
-def _files_reading_as(account: BankAccount, items: list[DriveItem]) -> set[tuple[int, int]]:
+def _files_reading_as(account: BankAccount, items: list[DriveItem], pattern: str) -> set[tuple[int, int]]:
     """The ``(year, month)`` pairs of the files in ``items`` whose names read as ``account``."""
     months: set[tuple[int, int]] = set()
     for item in items:
-        parsed = None if item.is_folder else parse_file_name(item.name, [account])
+        parsed = None if item.is_folder else parse_file_name(item.name, [account], pattern)
         if parsed is not None:
             months.add((parsed[1], parsed[2]))
     return months
@@ -103,7 +103,7 @@ async def missing(
                 listings[folder_id] = await folders.children(folder_id)
             in_drive |= {
                 (file_year, month)
-                for file_year, month in _files_reading_as(account, listings[folder_id])
+                for file_year, month in _files_reading_as(account, listings[folder_id], settings.file_name)
                 if file_year == year
             }
         left = [month for month in wanted if month not in in_drive]

@@ -46,7 +46,7 @@ Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 NOW = datetime(2026, 12, 1, 15, tzinfo=UTC)
 PDF = "application/pdf"
-NAME_PEN = "2026-11_BA-PEN_PEN_1234.pdf"
+NAME_PEN = "2026-11_BA_SOL_1234.pdf"
 HEADING = "Admin · Estados de cuenta\n"
 BA_PEN = {
     "code": "BA-PEN",

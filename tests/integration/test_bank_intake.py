@@ -50,8 +50,9 @@ Pool = AsyncConnectionPool[AsyncConnection[Any]]
 NOW = datetime(2026, 12, 1, 15, tzinfo=UTC)
 PASSWORD = "clave-a"  # noqa: S105  # synthetic, opens only the PDFs built here
 PDF = "application/pdf"
-NAME_PEN = "2026-11_BA-PEN_PEN_1234.pdf"
-NAME_USD = "2026-11_BB-USD_USD_5678.pdf"
+NAME_PEN = "2026-11_BA_SOL_1234.pdf"
+NAME_USD = "2026-11_BB_DOL_5678.pdf"
+OLD_PEN = "2026-11_BA-PEN_PEN_1234.pdf"
 HEADING = "Admin · Estados de cuenta\n"
 BA_PEN = {
     "code": "BA-PEN",
@@ -400,10 +401,47 @@ async def test_file_without_a_row_is_recorded_not_uploaded(bank: _Bank, name: st
     assert (row.file_id, row.file_name, row.total_in) == (file_id, name, Decimal("1200.00"))
 
 
+async def test_old_code_pen_drive_file_is_kept_not_uploaded_again(bank: _Bank) -> None:
+    """R-G33: a Drive file with the old <code>_PEN_ name still counts and is kept, not uploaded again."""
+    folder_id = await bank.year_folder("Banco A", "Soles")
+    file_id = await bank.folders.put_file(folder_id, OLD_PEN, b"synthetic", PDF)
+
+    replies = await bank.send(_pen())
+
+    assert [r.rule_id for r in replies] == ["BA-002"]
+    assert f"Ya estaba en Drive como {OLD_PEN}.\nPor enviar: 1." in replies[0].text
+    assert [args[1] for args in bank.uploads()] == [OLD_PEN]
+    row = (await bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == (file_id, OLD_PEN)
+
+
+async def test_custom_file_name_pattern_names_the_statement_and_its_row(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G33: with a custom bank.file_name pattern a filed statement gets that name in Drive and its row."""
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    bank = _Bank(db_pool, tmp_path)
+    bank.chat.erp_modules = {
+        "bank": {
+            "statements_folder_id": "root",
+            "file_name": "{cuenta} {moneda} {mes}-{año}",
+            "accounts": [BA_PEN, BB_USD],
+        }
+    }
+    await bank.open()
+
+    replies = await bank.send(_pen())
+
+    assert [r.rule_id for r in replies] == ["BA-002"]
+    assert [args[1] for args in bank.uploads()] == ["1234 SOL 11-2026.pdf"]
+    assert (await bank.rows())["BA-PEN"].file_name == "1234 SOL 11-2026.pdf"
+
+
 async def test_a_month_only_in_drive_still_takes_its_pdf_and_makes_no_second_copy(bank: _Bank) -> None:
     """R-G31, R-G33, E-D670: both files are in Drive with no rows; the PDF still records totals."""
     for bank_folder, currency_folder, name in (
-        ("Banco A", "Soles", NAME_PEN),
+        ("Banco A", "Soles", OLD_PEN),
         ("Banco B", "Dolares", NAME_USD),
     ):
         await bank.folders.put_file(await bank.year_folder(bank_folder, currency_folder), name, b"x", PDF)

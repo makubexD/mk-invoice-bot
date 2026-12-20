@@ -111,6 +111,20 @@ async def test_missing_counts_files_rows_and_legacy_names(conn: Conn) -> None:
     assert await coverage.missing(conn, folders, settings, LAST) == {}
 
 
+async def test_missing_counts_a_drive_file_named_by_a_custom_pattern(conn: Conn) -> None:
+    """R-G33: with a custom file_name pattern, the missing-months check counts a file named by it."""
+    folders, root = _drive()
+    settings = BankSettings.model_validate(
+        {
+            "statements_folder_id": root,
+            "file_name": "{cuenta} {moneda} {mes}-{año}",
+            "accounts": [BA],
+        }
+    )
+    await _put(folders, "root/EECC/Banco A/Soles/2026", "1234 SOL 11-2026.pdf")
+    assert await coverage.missing(conn, folders, settings, LAST) == {"BA-PEN": [(2026, 9), (2026, 10)]}
+
+
 async def test_missing_ignores_a_file_named_for_another_year(conn: Conn) -> None:
     """R-G31: a 2025-11 file in the 2026 folder does not count as November 2025 filed."""
     folders, root = _drive()
