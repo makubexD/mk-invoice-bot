@@ -119,6 +119,7 @@ def test_field_prompt_value_buttons_keep_ids_and_order() -> None:
     """R-K46: the value buttons before Volver keep their ids and order."""
     _, buttons = field_prompt(9, "total", _reading(), ["10.00", "20.00", "30.00"], 2)
     presses = [parse_button_id(button.id) for button in buttons[:-1]]
+    assert None not in presses
     assert [(p.invoice_id, p.action, p.choice, p.menu) for p in presses if p] == [
         (9, VALUE_ACTION, 0, 2),
         (9, VALUE_ACTION, 1, 2),
