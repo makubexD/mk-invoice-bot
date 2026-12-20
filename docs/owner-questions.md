@@ -70,6 +70,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 80    | Estados by mail | A mailed statement that was already filed              | A: say it                            |
 | 81    | Estados by mail | Statements that arrived before it was turned on        | A: only new mail                     |
 | 82    | Estados         | A different PDF for a filed month is read, not saved   | B: save it next to the first         |
+| 83    | Estados         | A statement sent with no step open goes to capture     | A: recognise it and ask first        |
 | **C** |                 | **Later or on hold**                                   |                                      |
 | 17    | Impuestos       | Tax trail, five points                                 | Parked                               |
 | 18    | Repo            | Make it private and rename it (O1 to O4)               | Decided: stay public                 |
@@ -1237,3 +1238,17 @@ Bot: Ya tenía Estado BCP 03-2026.pdf.   Bot: Ya tenía Estado BCP 03-2026.pdf y
 
 - **Blocks:** nothing.
 - **Source:** brief 1220-0257 (from PR #598).
+
+### 83. Estados de cuenta: a statement sent with no step open goes to invoice capture
+
+A PDF reaches the bank only while "Estados de cuenta" waits for it. After leaving, or after the step times out, the
+statement is captured as an invoice. Mock-ups: [mockups-bank-any-time.md](mockups-bank-any-time.md).
+
+| Options                                                                                                            | Recommended and why                                                                      |
+| ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| A. Recognise it and ask first; unanswered goes to capture / B. File it without asking / C. As today: open the step | A: B can file one of your own invoices, which print your account numbers, as a statement |
+
+- **Not built:** A needs a timed release of an unanswered file. Today an unanswered file question is never captured, so
+  asking without that release can lose an invoice. A also opens each of your PDFs once before capture.
+- **Blocks:** a plan for R-G54.
+- **Source:** owner, live turn-on 2026-12-20.

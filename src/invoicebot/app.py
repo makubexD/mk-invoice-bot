@@ -1943,7 +1943,8 @@ def _intake_deps(
 
 
 async def _run_backup(settings: Settings, cfg: Config, pool: Pool, drive: Drive) -> None:
-    """Back up once, alerting BR-O04 by stage instead of retrying or raising (BR-O04)."""
+    """Back up once, alerting BR-O04 by stage instead of raising; run_backup retries a
+    transient upload (BR-O04)."""
     today = await _owner_today(pool, cfg.owner.timezone)
     try:
         sizes = await run_backup(_backup_job(settings, cfg), drive, today)
