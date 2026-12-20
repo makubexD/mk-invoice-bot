@@ -158,7 +158,7 @@ async def test_script_from_the_first_screen_to_the_last_statement(walk: _Walk) -
     opened = await walk.statements()
     assert _ids(opened) == ["BA-001"]
     assert "(2)" in opened[0].text
-    assert _titles(opened) == ["Ver carpeta"]
+    assert _titles(opened) == ["Ver carpeta", "Salir"]
     assert await walk.focus() == ("bank", ids.WAITING)
 
     folder = await walk.tap(opened, "Ver carpeta")
@@ -316,7 +316,7 @@ async def test_refusals(walk: _Walk, pdf: bytes, rule_id: str, said: str) -> Non
 
     assert _ids(refused) == [rule_id]
     assert said in refused[0].text
-    assert _titles(refused) == (["Es una factura"] if rule_id == "BA-006" else [])
+    assert _titles(refused) == (["Es una factura", "Más tarde"] if rule_id == "BA-006" else [])
     assert not [call for call in walk.folders.calls if call[0] == "put_file"]
     assert await walk.focus() == ("bank", ids.WAITING)
     if rule_id == "BA-006":
