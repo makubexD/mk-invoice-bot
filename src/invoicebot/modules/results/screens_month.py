@@ -131,6 +131,7 @@ async def _month(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: st
         screens.button("loose", ctx.texts["RS-109"], _key(first)),
         screens.button("list", ctx.texts["RS-110"], 0),
         screens.button("month", ctx.texts["RS-111"], _key(before)),
+        screens.button("home", ctx.texts["RS-105"], 0),
     )
     await ctx.reply(
         "RS-020",

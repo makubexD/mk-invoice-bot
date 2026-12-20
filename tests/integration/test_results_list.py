@@ -63,7 +63,10 @@ async def test_a_later_page_has_volver_to_the_first(db_pool: Pool, tmp_path: Pat
 
     assert len(first.buttons) <= 10
     assert len(second.buttons) <= 10
-    assert "Volver" not in [b.title for b in first.buttons]
+    [first_back] = [b for b in first.buttons if b.title == "Volver"]
+    assert first_back.id == "res_home_0"
+    [second_back] = [b for b in second.buttons if b.title == "Volver"]
+    assert second_back.id == "res_list_0"
     [back] = await chat.press(_button(second_replies, "Volver"))
     assert back.text == first.text
     assert back.buttons == first.buttons

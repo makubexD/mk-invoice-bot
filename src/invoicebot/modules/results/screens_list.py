@@ -52,6 +52,8 @@ async def _list(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str
             screens.button("list", ctx.texts["RS-105"], 0),
         )
     )
+    if offset == 0:
+        buttons.append(screens.button("home", ctx.texts["RS-105"], 0))
     buttons.append(screens.button("month", ctx.texts["RS-108"], 0))
     await ctx.reply(
         "RS-010",
