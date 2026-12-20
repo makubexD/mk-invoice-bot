@@ -153,7 +153,7 @@ async def test_the_tap_stores_one_waiting_attempt_and_sends_nothing(db_pool: Poo
     assert _titles(invoice) == ["Subir factura", "Emitir"]
     confirmation = _one(await chat.press(invoice.buttons[-1].id), "EM-090")
 
-    assert _titles(confirmation) == ["Emitir ahora", "Cancelar"]
+    assert _titles(confirmation) == ["Emitir ahora", "Cancelar", "Volver"]
     for part in (
         "Factura · serie F001",
         "Cliente:",
@@ -319,7 +319,7 @@ async def test_data_over_the_limit_is_sent_first_without_buttons(db_pool: Pool, 
     assert all(m.buttons == () for m in data)
     assert [m.rule_id for m in replies][-1] == "EM-090"
     assert "Producto de prueba número 60" in "\n".join(m.text for m in data)
-    assert _titles(confirmation) == ["Emitir ahora", "Cancelar"]
+    assert _titles(confirmation) == ["Emitir ahora", "Cancelar", "Volver"]
     assert confirmation.text.endswith(f"{_TEST_LINE}\n{_DEADLINE}")
     assert "Producto de prueba" not in confirmation.text
     _one(await chat.press(confirmation.buttons[0].id), "EM-091")
@@ -352,3 +352,18 @@ async def test_a_credit_note_is_offered_for_the_invoice_the_bot_issued(db_pool: 
     assert isinstance(original, Invoice)
     assert stored.invoice == original
     assert stored.invoice_doc == "F001-1"
+
+
+async def test_the_issue_confirmation_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-090 ends in "Volver", which opens the card with the focus closed."""
+    chat, operation_id, _ = await _ready(db_pool, tmp_path)
+
+    confirmation = await _confirmation(chat, operation_id)
+
+    assert confirmation.buttons[-1].id == f"emb_back_{operation_id}"
+    assert confirmation.buttons[-1].title == "Volver"
+    card = _one(await chat.press(confirmation.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)

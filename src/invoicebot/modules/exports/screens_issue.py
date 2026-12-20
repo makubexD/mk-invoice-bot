@@ -17,7 +17,7 @@ from invoicebot.modules.exports import ids, issue_codec, issue_data, issue_rules
 from invoicebot.modules.exports.audit import By, audit_change
 from invoicebot.modules.exports.issue_data import Missing
 from invoicebot.modules.exports.issues import Kind
-from invoicebot.modules.exports.screens import GATHER, WAIT, Seams, button, screen
+from invoicebot.modules.exports.screens import GATHER, WAIT, Seams, back_button, button, screen
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import workable
@@ -244,6 +244,7 @@ async def _show(ctx: ModuleContext, seams: Seams, operation: records.Operation, 
     buttons = (
         button("issuego", ctx.texts["EM-544"], tap),
         button("open", ctx.texts["EM-174"], operation.id),
+        back_button(ctx.texts, operation.id),
     )
     data = "\n".join([*shown, *tail])
     body = f"{heading(ids.AREA, operation.number)}\n{ctx.texts['EM-090'].format(data=data)}"
