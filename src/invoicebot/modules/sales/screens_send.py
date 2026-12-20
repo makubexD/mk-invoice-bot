@@ -300,6 +300,7 @@ async def blocked(ctx: ModuleContext, quote: records.Quote) -> bool:
         button("one", ctx.texts["VE-128"], arg),
         *buy_buttons(ctx, quote.id),
         button("unline", ctx.texts["VE-117"], arg),
+        button("open", ctx.texts["VE-139"], quote.id),
     )
     await ctx.reply("VE-027", buttons=buttons, product=missing.text)
     return True
@@ -319,6 +320,7 @@ async def _card(ctx: ModuleContext, quote: records.Quote, preview: _Preview) -> 
         button("send", ctx.texts["VE-131"], quote.id),
         button("edit", ctx.texts["VE-132"], quote.id),
         button("pdf", ctx.texts["VE-133"], quote.id),
+        button("list", ctx.texts["VE-139"]),
     )
     await ctx.reply(
         "VE-032",

@@ -382,7 +382,7 @@ async def test_missing_price_and_hand_edit_stop_the_send(walk: Walk) -> None:
     quote = await walk.quote()
     await walk.press("send", quote)  # 8
     assert walk.rules() == ["VE-027"]
-    assert walk.titles() == ["Escribir precio", "Quitar línea"]
+    assert walk.titles() == ["Escribir precio", "Quitar línea", "Volver"]
     assert walk.mail.sent == []
 
     await walk.tap("Escribir precio")
