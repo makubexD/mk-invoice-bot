@@ -13,7 +13,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
 
@@ -72,7 +72,7 @@ class _Drive:
     uploading: bool = False
     save_row: Callable[[store.Conn], Awaitable[object]] | None = None
     row_kept: bool = False
-    read: lines.Read | lines.Mismatch | lines.Unreadable | None = None
+    read: lines.Read | lines.Mismatch | lines.Unreadable | None = field(default=None, repr=False)
 
 
 async def take_statement(

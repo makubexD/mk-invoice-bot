@@ -312,3 +312,63 @@ async def test_expenses_off_files_as_before_without_lines_or_notice(db_pool: Poo
     assert list(await bank.rows()) == ["BA-PEN"]
     assert await bank.stored_lines() == []
     assert await bank.lines_read() is False
+
+
+async def test_a_filing_that_fails_after_saving_the_row_keeps_totals_without_lines(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G42, E-D200: a failure after the row is saved keeps the totals with no lines, then BA-023."""
+    audit = kernel_store.audit
+    calls: list[None] = []
+
+    async def fails_once(*args: Any, **kwargs: Any) -> None:
+        calls.append(None)
+        if len(calls) == 1:
+            raise RuntimeError("no audit")
+        await audit(*args, **kwargs)
+
+    monkeypatch.setattr(kernel_store, "audit", fails_once)
+
+    first = await bank.send(_statement())
+
+    assert [r.rule_id for r in first] == ["K-001"]
+    row = (await bank.rows())["BA-PEN"]
+    assert (row.total_in, row.total_out, row.closing_balance) == (
+        Decimal("350.50"),
+        Decimal("100.99"),
+        Decimal("649.51"),
+    )
+    assert await bank.stored_lines() == []
+    assert await bank.lines_read() is False
+
+    again = await bank.send(_statement())
+
+    assert [r.rule_id for r in again] == ["BA-023"]
+    assert len(await bank.stored_lines()) == 4
+    assert await bank.lines_read() is True
+
+
+async def test_a_mismatch_statement_sent_again_notifies_the_admins_again(bank: _Bank) -> None:
+    """R-G42: resending a statement whose lines did not add up tells the admins again and replies BA-008."""
+    await bank.send(_statement(summary=BAD_SUMMARY))
+    last_id = await bank.last_outbox_id()
+
+    replies = await bank.send(_statement(summary=BAD_SUMMARY))
+
+    queued = await bank.queued_after(last_id)
+    assert sorted(m.rule_id for m in queued if m.profile_id == OWNER) == ["BA-008", "BA-024"]
+    assert [r.rule_id for r in replies if r.rule_id == "BA-024"] == ["BA-024"]
+    assert await bank.stored_lines() == []
+    assert await bank.lines_read() is False
+
+
+async def test_a_mismatch_copy_of_a_read_statement_replies_ba_008_with_no_notice(bank: _Bank) -> None:
+    """R-G42: a bad copy of a statement whose lines were already read replies BA-008 and tells no admin."""
+    await bank.send(_statement())
+    last_id = await bank.last_outbox_id()
+
+    replies = await bank.send(_statement(summary=BAD_SUMMARY))
+
+    assert [r.rule_id for r in replies] == ["BA-008"]
+    assert [m.rule_id for m in await bank.queued_after(last_id)] == ["BA-008"]
+    assert len(await bank.stored_lines()) == 4

@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Literal
+
+AMOUNT_LIMIT = Decimal(10**12)  # what numeric(14,2) columns hold (R-G42)
 
 Direction = Literal["in", "out"]
 Figure = Literal["in", "out", "closing", "movements"]
@@ -21,16 +23,16 @@ class Line:
     """One movement: a day, a description, a direction and a positive amount."""
 
     day: date
-    description: str
+    description: str = field(repr=False)
     direction: Direction
-    amount: Decimal
+    amount: Decimal = field(repr=False)
 
 
 @dataclass(frozen=True)
 class Read:
     """The lines read and the totals they were checked against; ``closing`` is signed."""
 
-    lines: tuple[Line, ...]
+    lines: tuple[Line, ...] = field(repr=False)
     total_in: Decimal
     total_out: Decimal
     closing: Decimal
@@ -57,11 +59,11 @@ _DESCRIPTION_MAX = 200
 _ZERO = Decimal("0")
 
 _MOVE_A = re.compile(
-    r"^\s*(?P<day>\d{2})-(?P<month>\d{2})\s+(?P<description>.+?)\s+"
+    r"^\s*(?P<day>\d{2})-(?P<month>\d{2})\s+(?P<description>\S(?:.*?\S)?)\s+"
     rf"(?P<amount>{_AMOUNT})(?P<dash>-?)\s+(?:{_AMOUNT})-?\s*$"
 )
 _MOVE_B = re.compile(
-    r"^\s*(?P<day>\d{2})/(?P<month>\d{2})\s+\d{2}/\d{2}\s+(?P<description>.+?)\s+"
+    r"^\s*(?P<day>\d{2})/(?P<month>\d{2})\s+\d{2}/\d{2}\s+(?P<description>\S(?:.*?\S)?)\s+"
     rf"(?P<sign>-?)(?P<amount>{_AMOUNT})\s+-?(?:{_AMOUNT})\s*$"
 )
 _TOKEN_A = re.compile(rf"{_AMOUNT}-?")
@@ -86,7 +88,16 @@ def _signed_figure(token: str, *, trailing: bool) -> Decimal:
 
 
 def _description(text: str) -> str:
-    return " ".join(text.split())[:_DESCRIPTION_MAX]
+    spaced = "".join(" " if char.isspace() else char for char in text)
+    printable = "".join(char for char in spaced if char.isprintable())
+    return " ".join(printable.split())[:_DESCRIPTION_MAX]
+
+
+def _bounded(value: Decimal) -> Decimal:
+    """Raise ``ValueError`` when a total cannot fit the ``numeric(14,2)`` columns."""
+    if abs(value) >= AMOUNT_LIMIT:
+        raise ValueError("total beyond numeric(14,2)")
+    return value
 
 
 def _resolve_date(day: int, line_month: int, year: int, statement_month: int) -> date:
@@ -121,7 +132,7 @@ def _movements(lines: Sequence[str], parse: Movement, year: int, month: int) -> 
         parsed = parse(line, year, month)
         if parsed is None:
             continue
-        if len(found) >= _MAX_LINES:
+        if abs(parsed.amount) >= AMOUNT_LIMIT or len(found) >= _MAX_LINES:
             return None
         found.append(parsed)
     return tuple(found)
@@ -158,24 +169,24 @@ def _summary(lines: Sequence[str]) -> tuple[str, list[Decimal]] | None:
 
 
 def _result_a(lines: tuple[Line, ...], figures: list[Decimal]) -> Read | Mismatch:
-    total_in = abs(figures[1]) + abs(figures[2]) + abs(figures[5])
-    total_out = abs(figures[3]) + abs(figures[4]) + abs(figures[6])
-    lines_in = sum((line.amount for line in lines if line.direction == "in"), _ZERO)
+    total_in = _bounded(abs(figures[1]) + abs(figures[2]) + abs(figures[5]))
+    total_out = _bounded(abs(figures[3]) + abs(figures[4]) + abs(figures[6]))
+    lines_in = _bounded(sum((line.amount for line in lines if line.direction == "in"), _ZERO))
     if lines_in != total_in:
         return Mismatch("in", lines_in, total_in)
-    lines_out = sum((line.amount for line in lines if line.direction == "out"), _ZERO)
+    lines_out = _bounded(sum((line.amount for line in lines if line.direction == "out"), _ZERO))
     if lines_out != total_out:
         return Mismatch("out", lines_out, total_out)
     return Read(lines, total_in, total_out, figures[7])
 
 
 def _result_b(lines: tuple[Line, ...], figures: list[Decimal]) -> Read | Mismatch:
-    total_in = sum((line.amount for line in lines if line.direction == "in"), _ZERO)
-    total_out = sum((line.amount for line in lines if line.direction == "out"), _ZERO)
-    closing = figures[0] + total_in - total_out
+    total_in = _bounded(sum((line.amount for line in lines if line.direction == "in"), _ZERO))
+    total_out = _bounded(sum((line.amount for line in lines if line.direction == "out"), _ZERO))
+    closing = _bounded(figures[0] + total_in - total_out)
     if closing != figures[9]:
         return Mismatch("closing", closing, figures[9])
-    columns = sum((abs(figure) for figure in figures[1:9]), _ZERO)
+    columns = _bounded(sum((abs(figure) for figure in figures[1:9]), _ZERO))
     if columns != total_in + total_out:
         return Mismatch("movements", total_in + total_out, columns)
     return Read(lines, total_in, total_out, figures[9])
@@ -189,6 +200,8 @@ def read(text: str, year: int, month: int) -> Read | Mismatch | Unreadable:
         if summary is None:
             return Unreadable()
         layout, figures = summary
+        if any(abs(figure) >= AMOUNT_LIMIT for figure in figures):
+            return Unreadable()
         parse = _line_a if layout == "a" else _line_b
         found = _movements(kept, parse, year, month)
         if found is None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date
 from decimal import Decimal
 
@@ -184,3 +185,33 @@ def test_more_than_5000_movement_lines_is_unreadable() -> None:
     assert isinstance(at_limit, Read)
     assert len(at_limit.lines) == 5000
     assert read(f"{line * 5001}{ZERO_A}", 2026, 11) == Unreadable()
+
+
+def test_non_printable_characters_are_dropped_from_description() -> None:
+    """R-G42: a description keeps only printable characters and turns tabs into spaces."""
+    result = read(f"01-11 Ingr\x00eso\tpor venta 10.00 110.00\n{SUMMARY_A}", 2026, 11)
+    assert isinstance(result, Read)
+    assert result.lines[0].description == "Ingreso por venta"
+
+
+def test_line_amount_of_13_digits_is_unreadable() -> None:
+    """R-G42: a line amount that cannot fit numeric(14,2) makes the text unreadable."""
+    text = f"01-11 Ingreso 1000000000000.00 0.00\n{ZERO_A}"
+    assert read(text, 2026, 11) == Unreadable()
+
+
+def test_summary_figure_of_13_digits_is_unreadable() -> None:
+    """R-G42: a summary figure that cannot fit numeric(14,2) makes the text unreadable."""
+    text = "1000000000000.00 0.00 0.00 0.00 0.00 0.00 0.00 0.00 0.00\n"
+    assert read(text, 2026, 11) == Unreadable()
+
+
+def test_long_space_runs_in_a_non_movement_line_are_read_fast() -> None:
+    """R-G42: the movement patterns stay linear on lines with long space runs that do not match."""
+    slow = "01-11" + " " * 240 + "x" + " " * 240 + "x"
+    text = f"{slow}\n" * 2000 + ZERO_A
+    started = time.monotonic()
+    result = read(text, 2026, 11)
+    elapsed = time.monotonic() - started
+    assert result == Read((), Decimal("0"), Decimal("0"), Decimal("0"))
+    assert elapsed < 5
