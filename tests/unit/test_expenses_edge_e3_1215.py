@@ -71,7 +71,7 @@ async def test_a_stale_account_at_registrar_pago_asks_the_proof_again() -> None:
     state = {**screens_proof.new_draft("pay"), "expense_id": 7, "number": "G-2026-12-07"}
     ctx = _Ctx(screens_actions.PAY_STEP, state)
     await screens_proof._picked_account(ctx, _SEAMS, _MSG, f"BCP_{_OLD_TOKEN}")  # type: ignore[arg-type]
-    assert ctx.replies == [("GA-011", {"record": "G-2026-12-07"})]
+    assert [(key, kw["record"]) for key, kw in ctx.replies] == [("GA-011", "G-2026-12-07")]
 
 
 @pytest.mark.asyncio

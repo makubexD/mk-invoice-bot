@@ -95,6 +95,6 @@ async def test_record_payment_expired_proof_asks_for_the_proof_again(monkeypatch
     ctx = _Ctx()
     draft = {**_draft("pay"), "expense_id": 5, "account": "x"}
     await screens_actions._record_payment(ctx, _seams(), draft)  # type: ignore[arg-type]
-    assert ctx.replies == [("GA-011", {"record": "G-5"})]
+    assert [(key, kw["record"]) for key, kw in ctx.replies] == [("GA-011", "G-5")]
     assert ctx.focus_set[0][0] == screens_actions.PAY_STEP
     assert ctx.after == []

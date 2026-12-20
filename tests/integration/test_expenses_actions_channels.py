@@ -284,6 +284,69 @@ async def test_the_void_confirm_losing_to_a_payment_shows_the_card(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_ga011_of_pay_shows_the_card(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-K46: GA-011 of "Registrar pago" has "Volver" that shows the card."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    asked = await chat.press(f"gas_pay_{expense.id}")
+    back = next(b for b in asked[-1].buttons if b.title == "Volver")
+    card = await chat.press(back.id)
+
+    assert [r.rule_id for r in asked] == ["GA-011"]
+    assert back.id == f"gas_card_{expense.id}"
+    assert [r.rule_id for r in card] == ["GA-009"]
+    assert expense.number in card[0].text
+
+
+async def test_volver_on_the_payment_account_question_asks_ga011_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: GA-005 "Volver" asks GA-011 again."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    chat.erp_modules["bank"] = {
+        "accounts": [
+            {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "A S/"},
+            {"code": "BCP-PEN", "name": "Banco B", "currency": "PEN", "sheet_code": "B S/"},
+        ]
+    }
+    await chat.press(f"gas_pay_{expense.id}")
+
+    asked = await chat.send_file("proof.jpg", "image/jpeg", PROOF)
+    back = next(b for b in asked[-1].buttons if b.title == "Volver")
+    again = await chat.press(back.id)
+
+    assert [r.rule_id for r in asked] == ["GA-005"]
+    assert [r.rule_id for r in again] == ["GA-011"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_change_category_goes_to_the_card_and_later_page_to_page_one(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: GA-007 page 1 "Volver" goes to the card; page 2 "Volver" goes to page 1."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    first = await chat.press(f"gas_recat_{expense.id}")
+    root = first[-1].buttons[-1]
+    more = next(b for b in first[-1].buttons if b.title == "Más")
+    later = await chat.press(more.id)
+    page_back = later[-1].buttons[-1]
+    first_again = await chat.press(page_back.id)
+    card = await chat.press(root.id)
+
+    assert [r.rule_id for r in first] == ["GA-007"]
+    assert len(first[-1].buttons) <= 10
+    assert (root.title, root.id) == ("Volver", f"gas_card_{expense.id}")
+    assert len(later[-1].buttons) <= 10
+    assert (page_back.title, page_back.id) != (root.title, root.id)
+    assert [r.rule_id for r in first_again] == ["GA-007"]
+    assert [b.id for b in first_again[-1].buttons] == [b.id for b in first[-1].buttons]
+    assert [r.rule_id for r in card] == ["GA-009"]
+    assert expense.number in card[0].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_cover_pays_but_may_not_change_the_category(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
