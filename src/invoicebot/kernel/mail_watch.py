@@ -197,24 +197,37 @@ class MailWatch:
         return module
 
     async def _deliver(self, conn: AsyncConnection[Any], mail: ReadMail) -> str | None:
-        """Hand the message to its thread's module and name it, or None when nobody takes it."""
+        """Hand the message to its thread's module and name it, or None when nobody takes it.
+
+        A thread whose module is off is offered only to the keepers.
+        """
         row = await (await conn.execute(_THREAD_SQL, (mail.thread_id,))).fetchone()
         if row is None:
             return await self._offer(conn, mail)
         module, record = row
         if module not in self._handlers:
-            return None
+            return await self._keep(conn, mail)
         await self._handlers[module].message(self._tasks[module], conn, record, mail)
         return str(module)
 
     async def _offer(self, conn: AsyncConnection[Any], mail: ReadMail) -> str | None:
         """Offer a message of no registered thread to the claimers, then to who keeps the rest."""
-        if mail.sent or mail.sender == self._account.lower():
+        if self._is_ours(mail):
             return None
         for module, handler in self._handlers.items():
             if isinstance(handler, MailClaimer) and await handler.claim(self._tasks[module], conn, mail):
                 return module
+        return await self._keep(conn, mail)
+
+    async def _keep(self, conn: AsyncConnection[Any], mail: ReadMail) -> str | None:
+        """Offer a message the company did not send to the keepers and name who took it."""
+        if self._is_ours(mail):
+            return None
         for module, handler in self._handlers.items():
             if isinstance(handler, LeftoverKeeper) and await handler.keep(self._tasks[module], conn, mail):
                 return module
         return None
+
+    def _is_ours(self, mail: ReadMail) -> bool:
+        """Whether the company sent the message or it came from the account's own address."""
+        return mail.sent or mail.sender == self._account.lower()

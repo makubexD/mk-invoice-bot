@@ -8,8 +8,8 @@ module ships off. Every name, number and address here and in the tests is invent
 - **R-I1** The module `inbox`, command `/correo`, answers only people of the `admin` area. It needs the company
   mailbox; without it the module does not start.
 - **R-I2** It lists a mail only when no other part of the system took it: not the company's own mail, a draft,
-  spam, trash, a delivery report, a mail of a registered thread, or a mail another module claimed. The order of
-  `modules.enabled` never changes who takes a mail.
+  spam, trash, a delivery report, a mail of a registered thread of a module that is on, or a mail another module
+  claimed. The order of `modules.enabled` never changes who takes a mail.
 - **R-I3** A mail from an ignored address is never listed.
 - **R-I4** The bot never sends, moves, labels or deletes mail, and sends no instant message about one.
 - **R-I5** Sender, subject, text and file names are untrusted: one line each, cut, no links, no chat formatting.
@@ -82,7 +82,6 @@ module ships off. Every name, number and address here and in the tests is invent
 
 ## Known gaps
 
-- A reply in a thread of a module that is off is not listed.
 - Mail that arrives while the inbox is off is never listed, not even after turning it on.
 - The invoice question names the first file called ".pdf"; the file filed is the first one whose bytes are PDF.
 - The card names five files; "Vincular" files up to twenty.

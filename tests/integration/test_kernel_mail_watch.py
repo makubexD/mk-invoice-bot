@@ -33,10 +33,11 @@ class Rig:
             cur = await conn.execute(sql, values)
             return await cur.fetchall() if cur.description else []
 
-    async def thread(self, thread_id: str, record: str) -> None:
+    async def thread(self, thread_id: str, record: str, module: str = "sales") -> None:
         await self.execute(
-            "INSERT INTO k_mail_threads (thread_id, module, record) VALUES (%s, 'sales', %s)",
+            "INSERT INTO k_mail_threads (thread_id, module, record) VALUES (%s, %s, %s)",
             thread_id,
+            module,
             record,
         )
 
@@ -274,6 +275,44 @@ async def test_the_keeper_gets_only_what_no_claimer_took(rig: Rig) -> None:
     assert keeper.calls == [("keep", "avisos@ejemplo.pe", "aviso")]
     seen = await rig.seen()
     assert (seen[asked.id], seen[other.id]) == ("sales", "inbox")
+
+
+async def test_a_reply_in_an_off_modules_thread_is_kept_by_the_keeper_alone(rig: Rig) -> None:
+    """R-I2: a registered thread whose module is off is offered only to the keeper, not to a claimer."""
+    keeper = Keeper()
+    rig.handler.claims.add("pedido")
+    handlers = {"inbox": keeper, "sales": rig.handler}
+    tasks = {"inbox": rig.task, "sales": rig.task}
+    watch = MailWatch(rig.mail, rig.sender, "company", tasks, handlers)
+    await rig.thread("t1", "C-1", module="exports")
+    reply = rig.mail.add("t1", subject="pedido", sender="compras@ejemplo.pe")
+
+    await watch.tick()
+
+    assert rig.handler.calls == []
+    assert keeper.calls == [("keep", "compras@ejemplo.pe", "pedido")]
+    assert await rig.seen() == {reply.id: "inbox"}
+
+
+@pytest.mark.parametrize(
+    ("labels", "sender"),
+    [(("SENT",), "compras@ejemplo.pe"), (("INBOX",), "company")],
+    ids=["sent by us", "from our address"],
+)
+async def test_our_own_mail_in_an_off_modules_thread_is_not_offered_to_the_keeper(
+    rig: Rig, labels: tuple[str, ...], sender: str
+) -> None:
+    """R-I2: the company's own mail is never listed, even in a thread of a module that is off."""
+    keeper = Keeper()
+    handlers = {"inbox": keeper, "sales": rig.handler}
+    tasks = {"inbox": rig.task, "sales": rig.task}
+    watch = MailWatch(rig.mail, rig.sender, "company", tasks, handlers)
+    await rig.thread("t1", "C-1", module="exports")
+    rig.mail.add("t1", *labels, subject="pedido", sender=sender)
+
+    await watch.tick()
+
+    assert keeper.calls == []
 
 
 async def test_a_send_that_cannot_be_given_up_fails_the_check(rig: Rig) -> None:
