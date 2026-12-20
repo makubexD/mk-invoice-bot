@@ -49,11 +49,12 @@ def field_buttons(invoice_id: int, names: Sequence[str]) -> list[Button]:
     ]
 
 
-def picker(invoice_id: int, review: Sequence[str]) -> tuple[str, list[Button]]:
-    """Return the field picker text and buttons, the ``review`` fields first, then [Volver] (D215, R-K46)."""
+def picker(invoice_id: int, review: Sequence[str], back: bool = False) -> tuple[str, list[Button]]:
+    """Return the field picker, the ``review`` fields first, plus [Volver] when ``back`` (D215, R-K46)."""
     rest = [name for name in ASKABLE_FIELDS if name not in review]
     buttons = field_buttons(invoice_id, [*review, *rest])
-    buttons.append(Button(id=button_id(invoice_id, SUMMARY_ACTION), title=BUTTON_BACK))
+    if back:
+        buttons.append(Button(id=button_id(invoice_id, SUMMARY_ACTION), title=BUTTON_BACK))
     return FIELD_PICK.format(id=invoice_id), buttons
 
 

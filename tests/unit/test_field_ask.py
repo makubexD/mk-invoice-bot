@@ -48,7 +48,7 @@ def test_field_button_title_is_cut_to_twenty_characters() -> None:
 
 def test_picker_puts_review_fields_first() -> None:
     """D215: the picker lists the review fields first, then the rest in ASKABLE_FIELDS order."""
-    text, buttons = picker(5, ["total", "fecha_emision"])
+    text, buttons = picker(5, ["total", "fecha_emision"], back=True)
     expected = ["total", "fecha_emision", *(n for n in ASKABLE_FIELDS if n not in ("total", "fecha_emision"))]
     presses = [parse_button_id(button.id) for button in buttons[:-1]]
     choices = [press.choice for press in presses if press is not None]
@@ -59,13 +59,21 @@ def test_picker_puts_review_fields_first() -> None:
 
 def test_picker_ends_with_the_summary_volver_and_at_most_ten_buttons() -> None:
     """R-K46: the picker's last button is Volver with the summary press id and it has at most 10 buttons."""
-    _, buttons = picker(5, [])
+    _, buttons = picker(5, [], back=True)
     assert len(buttons) <= 10
     last = buttons[-1]
     assert last.title == BUTTON_BACK
     press = parse_button_id(last.id)
     assert press is not None
     assert (press.invoice_id, press.action) == (5, SUMMARY_ACTION)
+
+
+def test_picker_without_back_has_no_volver_button() -> None:
+    """R-K46: without a live summary the picker lists only the field buttons, no Volver."""
+    _, buttons = picker(5, [])
+    presses = [parse_button_id(button.id) for button in buttons]
+    assert [press.action for press in presses if press is not None] == [ASK_ACTION] * len(ASKABLE_FIELDS)
+    assert all(button.title != BUTTON_BACK for button in buttons)
 
 
 def test_likely_values_for_work_buyer_gives_work_then_owner() -> None:

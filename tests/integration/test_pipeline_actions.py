@@ -18,6 +18,7 @@ from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
+from invoicebot.net.guard import Resolver
 from invoicebot.pipeline.actions import (
     ARRIVED_ACTION,
     INVALID_OK_ACTION,
@@ -44,8 +45,15 @@ from invoicebot.pipeline.intake_config import field_ask_setup
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import CANCEL_ACTION, LATER_ACTION, unreadable_buttons
 from invoicebot.pipeline.summary import review_fields
-from invoicebot.pipeline.summary_post import hold_summary_inputs, post_summary, save_summary_inputs
+from invoicebot.pipeline.summary_post import (
+    SUMMARY_KEY,
+    hold_summary_inputs,
+    post_summary,
+    save_summary_inputs,
+)
+from invoicebot.pipeline.teach import NOT_QUESTIONS, TeachSetup
 from invoicebot.pipeline.unreadable import unreadable_text
+from invoicebot.queue import outbox
 from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import (
     BUTTON_ARRIVED,
@@ -62,6 +70,7 @@ from invoicebot.rules.messages_es import (
     STATUS,
     state_desc,
 )
+from invoicebot.store import portal_candidates
 from invoicebot.store.clock import owner_today
 from invoicebot.store.flow_b import (
     get_batch_state,
@@ -101,6 +110,7 @@ EXTRACT_FAILED = "EXTRACT_FAILED"
 ROUTING = "ROUTING"
 PENDING_USER = "PENDING_USER"
 FETCHING_DOCS = "FETCHING_DOCS"
+MANUAL_REQUIRED = "MANUAL_REQUIRED"
 DELIVERING = "DELIVERING"
 BATCHED = "BATCHED"
 DONE = "DONE"
@@ -124,6 +134,14 @@ SERIE = "F001"
 NUMERO = "15160"
 MAIL_TO = ["rrhh@example.com"]
 DONE_TEXT = MESSAGES["BR-D10"].format(serie=SERIE, numero=NUMERO, folder=FOLDER, to="rrhh@example.com")
+
+
+class FakeResolver(Resolver):
+    """A ``Resolver`` that answers the public address, whatever the host is."""
+
+    async def resolve(self, host: str) -> list[str]:
+        """Return the fixed public address."""
+        return ["93.184.216.34"]
 
 
 def _field(value: str) -> Field:
@@ -1168,13 +1186,16 @@ async def test_edit_in_fetching_docs_sends_the_picker_with_doubtful_fields_first
 ) -> None:
     """D215: [Corregir] in FETCHING_DOCS sends the picker, the doubtful fields first, and changes no state."""
     profile_id = _profile()
+    cfg = load_config(EXAMPLE_CONFIG)
     invoice_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS)
     fields = dict(_partial_reading().fields)
     fields["total"] = Field(value="10.00", source="ocr", confidence=0.1)
     async with db_pool.connection() as conn, conn.transaction():
         await save_reading(conn, invoice_id, Reading(fields=fields, document_url=None))
+        await save_summary_inputs(conn, invoice_id, rule_id="BR-R01", extra_lines=())
+        assert await post_summary(conn, cfg, invoice_id)
     msg = _press(invoice_id, "edit", profile_id)
-    setup = field_ask_setup(load_config(EXAMPLE_CONFIG))
+    setup = field_ask_setup(cfg)
     roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=setup)
 
     async with db_pool.connection() as conn:
@@ -1200,8 +1221,8 @@ async def test_edit_in_fetching_docs_sends_the_picker_with_doubtful_fields_first
     assert result.invoice_id == invoice_id
     assert invoice == (FETCHING_DOCS, None)
     assert jobs == []
-    assert len(messages) == 1
-    rule_id, text, buttons = messages[0]
+    assert len(messages) == 2
+    rule_id, text, buttons = messages[1]
     assert (rule_id, text) == (None, FIELD_PICK.format(id=invoice_id))
     assert [button["id"] for button in buttons] == expected
 
@@ -1374,9 +1395,11 @@ async def test_summary_press_queues_the_summary_again_with_the_editable_buttons(
 
     async with db_pool.connection() as conn:
         invoice = await _invoice_row(conn, invoice_id)
+        flow_data = await load_flow_data(conn, invoice_id)
         messages = await _messages(conn, profile_id)
 
     assert invoice == (FETCHING_DOCS, None)
+    assert flow_data[SUMMARY_KEY]["posted"] is True
     assert len(messages) == 2
     assert messages[1] == messages[0]
     _, _, buttons = messages[1]
@@ -1402,16 +1425,41 @@ async def test_summary_press_without_saved_summary_ressends_the_picker(
 
     async with db_pool.connection() as conn:
         invoice = await _invoice_row(conn, invoice_id)
+        flow_data = await load_flow_data(conn, invoice_id)
         messages = await _messages(conn, profile_id)
         today = await owner_today(conn, TIMEZONE)
 
     cfg = load_config(EXAMPLE_CONFIG)
     text, picker_buttons = picker(invoice_id, review_fields(reading, cfg.extraction, today))
     assert invoice == (FETCHING_DOCS, None)
+    assert flow_data["editing"] is True
     assert len(messages) == 1
     rule_id, sent_text, buttons = messages[0]
     assert (rule_id, sent_text) == (None, text)
     assert [button["id"] for button in buttons] == [button.id for button in picker_buttons]
+
+
+async def test_edit_picker_on_a_confirming_invoice_has_no_volver(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K46: [Corregir] on a CONFIRMING invoice sends the picker without [Volver]."""
+    profile_id = _profile()
+    cfg = load_config(EXAMPLE_CONFIG)
+    invoice_id = await _confirming_invoice(db_pool, profile_id, RULE_ASK, choices=FLOW_CHOICES)
+    reading = await _summary_reading(db_pool)
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading)
+        await save_summary_inputs(conn, invoice_id, rule_id="BR-R01", extra_lines=())
+        assert await post_summary(conn, cfg, invoice_id)
+
+    await _handle_with_field_ask(db_pool, _press(invoice_id, EDIT_ACTION, profile_id))
+
+    async with db_pool.connection() as conn:
+        messages = await _messages(conn, profile_id)
+
+    _, _, buttons = messages[-1]
+    assert button_id(invoice_id, SUMMARY_ACTION) not in [button["id"] for button in buttons]
+    assert len(buttons) == len(ASKABLE_FIELDS)
 
 
 async def test_summary_press_on_a_done_invoice_is_stale(
@@ -1968,11 +2016,14 @@ async def test_status_press_keeps_a_pending_edit(
     assert flow_data["editing"] is True
 
 
-@pytest.mark.parametrize("state", [FETCHING_DOCS, BATCHED, DONE])
+@pytest.mark.parametrize(
+    ("state", "expected_rule"),
+    [(FETCHING_DOCS, "BR-S11"), (BATCHED, "BR-S11"), (DONE, "BR-S02")],
+)
 async def test_later_press_answers_br_s11_and_keeps_the_state(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str, expected_rule: str
 ) -> None:
-    """R-K46: a [Después] press in FETCHING_DOCS, BATCHED and DONE queues BR-S11 and changes nothing."""
+    """R-K46, BR-S02: [Después] queues BR-S11 while live and answers BR-S02 on a finished invoice."""
     profile_id = _profile()
     invoice_id = await _invoice_in(db_pool, profile_id, state)
 
@@ -1989,10 +2040,41 @@ async def test_later_press_answers_br_s11_and_keeps_the_state(
         texts = await _texts(conn, profile_id)
 
     assert result.status == "stored"
-    assert result.invoice_id == invoice_id
+    assert result.invoice_id == (None if expected_rule == "BR-S02" else invoice_id)
     assert invoice == (state, None)
     assert jobs == []
-    assert texts == [("BR-S11", MESSAGES["BR-S11"])]
+    if expected_rule == "BR-S02":
+        expected_text = MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(state))
+        assert texts == [(expected_rule, expected_text)]
+    else:
+        assert texts == [(None, MESSAGES["BR-S11"])]
+
+
+@pytest.mark.parametrize(("state", "rule_id"), [(CANCELLED, RULE_CAP), (DONE, None)])
+async def test_later_press_on_a_finished_invoice_answers_br_s02(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str, rule_id: str | None
+) -> None:
+    """R-K46, BR-S02: a stale [Después] on a CANCELLED or DONE invoice answers BR-S02."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, state, rule_id)
+
+    async with db_pool.connection() as conn:
+        result = await handle_inbound(
+            conn,
+            _press(invoice_id, LATER_ACTION, profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert result.status == "stored"
+    assert result.invoice_id is None
+    assert invoice == (state, rule_id)
+    assert jobs == []
+    assert texts == [("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(state)))]
 
 
 async def test_later_press_keeps_a_pending_edit(
@@ -2012,8 +2094,10 @@ async def test_later_press_keeps_a_pending_edit(
                 timezone=TIMEZONE,
             )
         flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
 
     assert flow_data["editing"] is True
+    assert texts[-1] == (None, MESSAGES["BR-S11"])
 
 
 async def test_cancel_on_an_extract_failed_invoice_cancels_it(
@@ -2614,6 +2698,112 @@ async def test_self_send_after_br_d10_answers_br_s02(
         (RULE_DONE, DONE_TEXT),
         ("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(DONE))),
     ]
+
+
+@pytest.mark.parametrize(("action", "step"), [("self_send", "resend_eml"), ("via_laptop", "resend_laptop")])
+async def test_later_press_does_not_steal_br_d11_buttons(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], action: str, step: str
+) -> None:
+    """R-K46, BR-D11: a [Después] press leaves BR-D11's resend buttons working."""
+    profile_id = _profile()
+    invoice_id = await _prepared_laptop_invoice(db_pool, profile_id)
+    laptop_flows = frozenset({FLOW})
+    async with db_pool.connection() as conn, conn.transaction():
+        await send_not_confirmed(conn, invoice_id, laptop_flows)
+    roles = IntakeRoles(reprocess_min_interval_s=0, laptop_flows=laptop_flows)
+
+    async with db_pool.connection() as conn:
+        later = await handle_inbound(
+            conn,
+            _press(invoice_id, LATER_ACTION, profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+        result = await handle_inbound(
+            conn,
+            _press(invoice_id, action, profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert later.status == "stored"
+    assert result.invoice_id == invoice_id
+    assert invoice == (BATCHED, RULE_BATCHED)
+    assert jobs == [step]
+    assert texts == [
+        (RULE_NOT_CONFIRMED, MESSAGES[RULE_NOT_CONFIRMED].format(serie=SERIE, numero=NUMERO)),
+        (None, MESSAGES["BR-S11"]),
+    ]
+
+
+async def test_later_press_on_another_invoice_does_not_hide_br_f02(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K46, BR-F02: a [Después] on another invoice's BR-F13 leaves a typed URL answering BR-F02."""
+    profile_id = _profile()
+    cfg = load_config(EXAMPLE_CONFIG)
+    issuer = "20000000001"
+    url = "https://portal.example.pe/consulta"
+    reading = Reading(
+        fields={
+            "ruc_emisor": _field(issuer),
+            "razon_social": _field("Tienda Example"),
+        },
+        document_url=None,
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        asked_id = await create_invoice(conn, profile_id, "whatsapp")
+        await save_reading(conn, asked_id, reading)
+        await set_state(conn, asked_id, MANUAL_REQUIRED, rule_id="BR-F07")
+    other_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS, rule_id="BR-F13")
+    async with db_pool.connection() as conn, conn.transaction():
+        await queue_message(
+            conn,
+            Addressee("whatsapp", profile_id),
+            MESSAGES["BR-F02"].format(razon_social="Tienda Example", ruc_emisor=issuer),
+            invoice_id=asked_id,
+            rule_id="BR-F02",
+        )
+    teach = TeachSetup(
+        profiles={"yo": cfg.profiles["yo"], profile_id: cfg.profiles["asistente"]},
+        owner_profile="yo",
+        resolver=FakeResolver(),
+    )
+    roles = IntakeRoles(reprocess_min_interval_s=0, teach=teach)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(other_id, LATER_ACTION, profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+        after_later = await outbox.last_question(conn, profile_id, NOT_QUESTIONS)
+        await handle_inbound(
+            conn,
+            _text(profile_id, url),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+        candidate = await portal_candidates.get(conn, asked_id)
+        question = await outbox.last_question(conn, profile_id, NOT_QUESTIONS)
+        texts = await _texts(conn, profile_id)
+
+    assert after_later == ("BR-F02", asked_id)
+    assert question == ("BR-F14", asked_id)
+    assert candidate == url
+    assert texts[-1][0] == "BR-F14"
 
 
 async def test_invalid_ok_on_br_v02_sets_fetching_docs_with_a_fetch_job(

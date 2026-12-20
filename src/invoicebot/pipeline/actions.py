@@ -96,7 +96,7 @@ from invoicebot.pipeline.steps import (
     SEND_DOCUMENTS_STEP,
 )
 from invoicebot.pipeline.summary import review_fields
-from invoicebot.pipeline.summary_post import release_summary_inputs, repost_summary
+from invoicebot.pipeline.summary_post import SUMMARY_KEY, release_summary_inputs, repost_summary
 from invoicebot.pipeline.unreadable import RULE_UNREADABLE, unreadable_text
 from invoicebot.queue.jobs import db_now_plus, enqueue
 from invoicebot.queue.outbox import last_rule
@@ -177,7 +177,7 @@ RULE_SENDING = "BR-D21"
 
 #: BR-E09: the prompt for one field the sender corrects (D215).
 RULE_FIELD_ASK = "BR-E09"
-#: R-K46: "Después" leaves the question open for later.
+#: R-K46: "Después" leaves the question open for later; its text's message key.
 RULE_LATER = "BR-S11"
 
 #: The invoice states each action applies to; another state gets BR-S02 (R-3.5, BR-S02).
@@ -211,8 +211,8 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     TEACH_PORTAL_ACTION: frozenset({FETCHING_DOCS}),
     # [Ver #{id}] asks for the invoice's status, so every state answers it (D188).
     STATUS_ACTION: ALL_STATES,
-    # [Después] leaves the question open and changes nothing, so every state answers it (R-K46).
-    LATER_ACTION: ALL_STATES,
+    # [Después] leaves a live question open; on a finished invoice it is stale (R-K46, BR-S02).
+    LATER_ACTION: ALL_STATES - TERMINAL,
     # [📎 Ver documentos] sits on a final message, so only a finished invoice answers it (D206).
     DOCS_ACTION: TERMINAL,
 }
@@ -565,14 +565,26 @@ async def _edit(
 async def _picker_message(
     conn: AsyncConnection[Any], invoice_id: int, field_ask: FieldAskSetup | None
 ) -> tuple[str, list[Button]]:
-    """Return the field picker, the doubtful fields first when ``field_ask`` gives the config (D215)."""
+    """Return the field picker, the doubtful fields first when ``field_ask`` gives the config (D215).
+
+    [Volver] is offered only when it reaches a live summary, so it never leads to a dead press (R-K46).
+    """
     review: tuple[str, ...] = ()
     if field_ask is not None:
         reading = await load_reading(conn, invoice_id)
         if reading is not None:
             today = await owner_today(conn, field_ask.timezone)
             review = review_fields(reading, field_ask.extraction, today)
-    return picker(invoice_id, review)
+    return picker(invoice_id, review, back=await _has_live_summary(conn, invoice_id))
+
+
+async def _has_live_summary(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether [Volver] can queue the invoice's summary again (R-K46)."""
+    saved = (await load_flow_data(conn, invoice_id)).get(SUMMARY_KEY)
+    if not isinstance(saved, dict) or not saved.get("posted"):
+        return False
+    state, _ = await _invoice_state(conn, invoice_id)
+    return state not in (ROUTING, CONFIRMING)
 
 
 async def _summary(
@@ -586,17 +598,23 @@ async def _summary(
 ) -> tuple[Path, ...]:
     """Queue the summary again, or the picker when it cannot be built (R-K46).
 
-    With no saved summary inputs or no ``field_ask`` setup, the picker is answered again
-    so the press is never a dead button.
+    Only a posted summary outside ROUTING and CONFIRMING is queued again; otherwise the
+    picker answers and pins the invoice as the sender's edit target, so a typed
+    ``campo=valor`` still reaches it.
     """
-    if field_ask is not None and await repost_summary(
-        conn,
-        invoice_id,
-        flows=field_ask.flows,
-        extraction=field_ask.extraction,
-        timezone=field_ask.timezone,
+    if (
+        field_ask is not None
+        and await _has_live_summary(conn, invoice_id)
+        and await repost_summary(
+            conn,
+            invoice_id,
+            flows=field_ask.flows,
+            extraction=field_ask.extraction,
+            timezone=field_ask.timezone,
+        )
     ):
         return ()
+    await mark_editing(conn, msg.profile_id, invoice_id, None)
     text, buttons = await _picker_message(conn, invoice_id, field_ask)
     await _reply(conn, msg, invoice_id, None, text, buttons=buttons)
     return ()
@@ -691,8 +709,12 @@ async def _later(
     _press: ButtonPress,
     _laptop_flows: frozenset[str],
 ) -> tuple[Path, ...]:
-    """Answer a [Después] press with BR-S11 and change nothing (R-K46)."""
-    await _reply(conn, msg, invoice_id, RULE_LATER, MESSAGES[RULE_LATER])
+    """Answer a [Después] press with BR-S11's text and change nothing (R-K46).
+
+    The message carries no rule id, like [Ver #id], so it never becomes the sender's
+    newest question or the invoice's newest rule.
+    """
+    await _reply(conn, msg, invoice_id, None, MESSAGES[RULE_LATER])
     return ()
 
 
