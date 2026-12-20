@@ -527,8 +527,8 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   of its day or the day before), confirms matched ITF rows so their concept reads `ITF`, and adds unmatched bank fee
   lines to the book as rows of concept `Comisión bancaria`; fee rows pay no ITF. The admin gets one summary per
   statement: lines and matches, ITF days confirmed, fees added, and lines left for the later questions ("Por
-  preguntar"). A matched month is not rewritten by the ITF pass. A statement filed earlier is read by sending it
-  again. When an ITF amount differs, or one line and one row of a day and direction have different amounts, whoever
+  preguntar"). A matched month is not rewritten by the ITF pass. Statements filed earlier are read by themselves
+  from their Drive copy once Gastos is on; if a copy cannot be read, the admins are told and you send that PDF again. When an ITF amount differs, or one line and one row of a day and direction have different amounts, whoever
   holds both Admin and Gastos gets a question: "Está bien" keeps the book and "Corregir" writes the bank's amount in
   that cell only. The expense or payment keeps its own amount, so a later change of the receipt in Ventas writes the
   receipt's amount again. The summary also lists up to 10 rows of the month that the statement does not have; the bot
