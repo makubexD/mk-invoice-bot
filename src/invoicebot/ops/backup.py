@@ -21,10 +21,12 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+import httpx
 import pyrage  # type: ignore[import-untyped]  # pyrage ships no type information
 
 from invoicebot.logging import error_where
 from invoicebot.sinks.base import Drive
+from invoicebot.sinks.onedrive import GraphTransient
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,10 @@ DUMP_TIMEOUT_S = 600
 
 #: Size of each dump chunk read, so the cap is checked while it streams (D119).
 CHUNK_BYTES = 1 << 20
+
+#: Pauses between upload attempts after a timeout, connection error, 429 or 5xx;
+#: three attempts per file (R-9.11).
+UPLOAD_RETRY_PAUSES_S = (60, 300)
 
 #: The dump options D119 names: a custom-format archive without the rebuildable caches.
 DUMP_OPTIONS = ("--format=custom", "--exclude-table-data=kv", "--exclude-table-data=padron")
@@ -108,12 +114,34 @@ async def run_backup(job: BackupJob, drive: Drive, today: date) -> BackupSizes:
     )
     for name, data in artifacts:
         try:
-            await drive.upload(f"{job.target}/{name}", data)
+            await _upload(drive, f"{job.target}/{name}", data)
         except Exception as err:
             # The Drive port has no shared error type, so this boundary maps every adapter failure.
             _log_stage("upload", err)
             raise BackupError("upload") from None
     return BackupSizes(dump_bytes=len(encrypted_dump), config_bytes=len(encrypted_config))
+
+
+async def _upload(drive: Drive, path: str, data: bytes) -> None:
+    """Upload one artifact, retrying transient failures (R-9.11).
+
+    Uploading replaces the file at the same path, so a retry never leaves two copies of one day.
+    """
+    for pause in UPLOAD_RETRY_PAUSES_S:
+        try:
+            await drive.upload(path, data)
+            return
+        except (httpx.TransportError, GraphTransient) as err:
+            logger.warning(
+                "backup upload retried",
+                extra={
+                    "error_type": type(err).__name__,
+                    "where": error_where(err),
+                    "pause_s": pause,
+                },
+            )
+            await asyncio.sleep(pause)
+    await drive.upload(path, data)
 
 
 def _log_stage(stage: BackupReason, err: Exception) -> None:

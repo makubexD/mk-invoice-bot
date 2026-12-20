@@ -10,13 +10,16 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import httpx
 import pyrage
 import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.ops import backup as backup_module
 from invoicebot.ops.backup import BackupError, BackupJob, run_backup
+from invoicebot.sinks.onedrive import GraphError, GraphTransient
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -45,6 +48,22 @@ class FakeDrive:
     async def download(self, path: str, max_bytes: int) -> bytes:
         """Return what was uploaded at ``path``."""
         return self.uploads[path]
+
+
+class RetryingFakeDrive(FakeDrive):
+    """A Drive that raises given errors in order and counts every upload call."""
+
+    def __init__(self, errors: tuple[Exception, ...]) -> None:
+        super().__init__()
+        self.errors = list(errors)
+        self.calls = 0
+
+    async def upload(self, path: str, data: bytes) -> None:
+        """Count the call, raise the next queued error, or keep the bytes."""
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        await super().upload(path, data)
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -212,3 +231,62 @@ async def test_backup_never_logs_or_raises_the_database_password(
     assert raised.value.reason == "dump"
     assert sentinel not in caplog.text
     assert sentinel not in str(raised.value)
+
+
+async def test_backup_retries_upload_after_read_timeout(
+    job: BackupJob, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.11: a timeout on the first upload is retried and both files are uploaded."""
+    monkeypatch.setattr(backup_module, "UPLOAD_RETRY_PAUSES_S", (0, 0))
+    drive = RetryingFakeDrive((httpx.ReadTimeout("timed out"),))
+    sizes = await run_backup(job, drive, TODAY)
+
+    assert drive.calls == 3
+    assert set(drive.uploads) == {
+        f"{TARGET}/db-{TODAY.isoformat()}.dump.age",
+        f"{TARGET}/config-{TODAY.isoformat()}.tar.age",
+    }
+    assert sizes.dump_bytes > 0
+
+
+async def test_backup_retries_upload_after_transient_graph_error(
+    job: BackupJob, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.11: a GraphTransient 503 on the first upload is retried and both files are uploaded."""
+    monkeypatch.setattr(backup_module, "UPLOAD_RETRY_PAUSES_S", (0, 0))
+    drive = RetryingFakeDrive((GraphTransient(503),))
+    await run_backup(job, drive, TODAY)
+
+    assert drive.calls == 3
+    assert set(drive.uploads) == {
+        f"{TARGET}/db-{TODAY.isoformat()}.dump.age",
+        f"{TARGET}/config-{TODAY.isoformat()}.tar.age",
+    }
+
+
+async def test_backup_upload_gives_up_after_three_timeouts(
+    job: BackupJob, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.11: every upload timing out fails as upload after three attempts and uploads nothing."""
+    monkeypatch.setattr(backup_module, "UPLOAD_RETRY_PAUSES_S", (0, 0))
+    errors = tuple(httpx.ReadTimeout("timed out") for _ in range(3))
+    drive = RetryingFakeDrive(errors)
+    with pytest.raises(BackupError) as raised:
+        await run_backup(job, drive, TODAY)
+
+    assert raised.value.reason == "upload"
+    assert drive.calls == 3
+    assert drive.uploads == {}
+
+
+async def test_backup_upload_does_not_retry_a_graph_400(
+    job: BackupJob, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.11: a GraphError 400 is final, failing as upload on the first attempt."""
+    monkeypatch.setattr(backup_module, "UPLOAD_RETRY_PAUSES_S", (0, 0))
+    drive = RetryingFakeDrive((GraphError(400),))
+    with pytest.raises(BackupError) as raised:
+        await run_backup(job, drive, TODAY)
+
+    assert raised.value.reason == "upload"
+    assert drive.calls == 1
