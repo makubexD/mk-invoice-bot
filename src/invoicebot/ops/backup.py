@@ -101,6 +101,8 @@ class BackupJob:
 async def run_backup(job: BackupJob, drive: Drive, today: date) -> BackupSizes:
     """Dump, tar, encrypt and upload both artifacts, or raise :class:`BackupError` (R-9.11, D119).
 
+    A transient upload failure is retried after each of :data:`UPLOAD_RETRY_PAUSES_S`, per file.
+
     Returns:
         The sizes of the encrypted dump and config payloads that were uploaded.
     """
@@ -131,7 +133,9 @@ async def _upload(drive: Drive, path: str, data: bytes) -> None:
         try:
             await drive.upload(path, data)
             return
-        except (httpx.TransportError, GraphTransient) as err:
+        # OSError: the token fetch goes through MSAL's ``requests``, whose network errors are OSErrors.
+        # shortcut: a 5xx at MSAL's tenant discovery is a bare ValueError, too broad to retry.
+        except (httpx.TransportError, GraphTransient, OSError) as err:
             logger.warning(
                 "backup upload retried",
                 extra={

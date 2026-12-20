@@ -14,6 +14,7 @@ import httpx
 import pyrage
 import pytest
 import pytest_asyncio
+import requests
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -262,6 +263,17 @@ async def test_backup_retries_upload_after_transient_graph_error(
         f"{TARGET}/db-{TODAY.isoformat()}.dump.age",
         f"{TARGET}/config-{TODAY.isoformat()}.tar.age",
     }
+
+
+async def test_backup_retries_upload_after_a_token_fetch_timeout(
+    job: BackupJob, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.11: a ``requests`` timeout from the token fetch is retried too."""
+    monkeypatch.setattr(backup_module, "UPLOAD_RETRY_PAUSES_S", (0, 0))
+    drive = RetryingFakeDrive((requests.exceptions.ReadTimeout("timed out"),))
+    await run_backup(job, drive, TODAY)
+
+    assert drive.calls == 3
 
 
 async def test_backup_upload_gives_up_after_three_timeouts(
