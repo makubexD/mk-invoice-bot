@@ -161,8 +161,9 @@ _MANY_SEALS = re.compile(r"[/,;]|\s(?:y|and)\s", re.IGNORECASE)
 def _seal(text: str) -> str | None:
     """A seal as ASCII capitals, without a leading label or "N°": compatibility forms (full-width,
     superscript) become plain; other non-ASCII text is refused, never kept."""
-    plain = _seal_body(text).rstrip(" .")  # a sentence's full stop is no part of the seal
-    one = _MANY_SEALS.search(plain) is None  # two seals are two facts, never one value
+    body = _seal_body(text)
+    plain = body.rstrip(" .!?")  # a sentence's closing mark is no part of the seal
+    one = _MANY_SEALS.search(body) is None  # two seals are two facts, never one value
     kept = one and any(ch.isdigit() for ch in plain) and plain.isascii() and ":" not in plain
     kept = kept and not has_link(text)
     return _plain(plain.upper()) if kept else None

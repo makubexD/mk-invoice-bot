@@ -5,6 +5,7 @@ Only a candidate with a total can be filed without a person: capture's, or a mai
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -20,6 +21,12 @@ _CURRENCIES = frozenset({"PEN", "USD"})
 #: Without an XML, only a number starting with these says what the document is.
 _PDF_MAGIC = b"%PDF-"
 _KIND_BY_LETTER = {"F": "factura", "B": "boleta"}
+#: A credit or debit note's own title: alone on its line, or followed by its series and number. An invoice
+#: that only mentions a note ("sin nota de crédito no hay cambios") matches neither.
+_NOTE_TITLE = re.compile(
+    r"(?im)^\s*nota de (?:cr[eé]dito|d[eé]bito)(?: electr[oó]nica)?\s*$"
+    r"|\bnota de (?:cr[eé]dito|d[eé]bito)(?: electr[oó]nica)?[\s:]*(?:n[°º.ro]*\s*)?[FB][A-Z0-9]{3} ?- ?\d"
+)
 
 
 @dataclass(frozen=True)
@@ -107,8 +114,10 @@ async def _of_message(files: Sequence[MediaFile], reader: FileReader | None, ruc
         own = reading.doc_from_name(file.name) or reading.doc_from_text(read.text)
         number = None if own is None else own[1]
         xml = _xml_of(number, xmls, only_pair=len(pdfs) == 1 and len(xmls) == 1)
-        if xml is None and any(x.kind == "nota_credito" for x in xmls):
-            continue  # its XML names no number to pair by, and a credit note is no invoice
+        # A note is no invoice: by its own title, or as the only PDF beside a credit note's XML.
+        note_xml = len(pdfs) == 1 and any(x.kind == "nota_credito" for x in xmls)
+        if xml is None and (note_xml or _NOTE_TITLE.search(read.text)):
+            continue
         candidate = _from_pdf(file, number) if xml is None else _from_xml(file, xml, ruc)
         if candidate is not None:
             found.append(candidate)
