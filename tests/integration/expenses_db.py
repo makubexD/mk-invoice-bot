@@ -22,6 +22,7 @@ _EXPENSES_TABLES = (
     "expenses_expenses",
     "expenses_months",
     "bank_statements",
+    "bank_closed_months",
 )
 
 
