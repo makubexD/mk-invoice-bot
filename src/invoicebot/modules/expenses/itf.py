@@ -65,6 +65,7 @@ async def refresh(env: ExpensesEnv, task: TaskContext) -> bool:
     async with task.transaction() as conn:
         closed = _account_months(env.settings.accounts, await bank_api.closed_months(conn))
         matched = _account_months(env.settings.accounts, await bank_api.matched_months(conn))
+        linked = await bank_api.linked_rows(conn)
     added = False
     for account in _distinct_accounts(env.settings.accounts):
         async with task.transaction() as conn:
@@ -77,7 +78,7 @@ async def refresh(env: ExpensesEnv, task: TaskContext) -> bool:
                 continue
             concept = book.ITF_UNVERIFIED if month in closed else book.ITF_CONCEPT
             found = _Day(account, day, concept, movements.get(day, []), existing.get(day))
-            if await _refresh_day(env, task, found):
+            if await _refresh_day(env, task, found, linked):
                 added = True
     return added
 
@@ -136,11 +137,11 @@ async def _itf_rows(conn: Conn, account: Account, start: date, today: date) -> d
         return {row.row_date: row for row in await cur.fetchall() if row.row_date is not None}
 
 
-async def _refresh_day(env: ExpensesEnv, task: TaskContext, found: _Day) -> bool:
+async def _refresh_day(env: ExpensesEnv, task: TaskContext, found: _Day, linked: set[int]) -> bool:
     total = day_total(found.amounts)
     row = found.row
     if row is not None:
-        if row.state == "gone":
+        if row.state == "gone" or row.concept == book.ITF_CONFIRMED or row.id in linked:
             return False
         if _amount_of(row) != total or row.concept != found.concept:
             outcome = await book.correct_itf(

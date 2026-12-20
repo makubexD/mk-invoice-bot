@@ -1,7 +1,8 @@
 """Link each bank line to its book row and stamp when a statement was matched (R-G43).
 
-Expand-only: the previous image never reads ``bank_lines.book_row_id`` or
-``bank_statements.matched_at``, and ignores ``fee`` rows.
+Expand-only for the schema. Once statements are matched, a rollback needs ITF turned off: the previous
+image counts ``fee`` rows as movements and writes ``ITF -- calculado`` back over confirmed rows. The
+downgrade deletes the ``fee`` rows from the database (not from the sheet).
 
 Revision ID: 0070
 Revises: 0069

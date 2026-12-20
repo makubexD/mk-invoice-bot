@@ -22,13 +22,13 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.kernel.storage import Cell
+from invoicebot.kernel.storage import Cell, StorageRefused
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
-from invoicebot.modules.expenses import book, module, sync
+from invoicebot.modules.expenses import book, module, reconcile, sync
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
-from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.modules.expenses.settings import Account, ExpenseSettings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -100,6 +100,10 @@ async def _rows(db_pool: Any) -> list[BookRow]:
     async with db_pool.connection() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
         await cur.execute("SELECT * FROM expenses_book_rows ORDER BY id")
         return await cur.fetchall()
+
+
+def _account() -> Account:
+    return Account.model_validate(BANK_PEN)
 
 
 def _statement_lines() -> tuple[Line, ...]:
@@ -191,6 +195,64 @@ async def test_a_matched_statement_confirms_itf_adds_fees_and_sends_one_summary(
     async with db_pool.connection() as conn:
         assert await bank_store.unmatched_statements(conn) == []
         assert await bank_store.matched_months(conn) == {("BA-PEN", 2026, 11)}
+
+
+async def test_a_confirmed_itf_row_of_an_unmatched_month_is_left_and_counted(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: a row already reading ITF is left by the pass and counted as confirmed in the summary."""
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    _seed(env, 7, "BA", "14/11/2026", "Pago", None, Decimal("2500.00"))
+    _seed(env, 9, "BA", "14/11/2026", "Pago 2", None, Decimal("1000.00"))
+    async with db_pool.connection() as conn:
+        await book.record_itf(conn, _account(), day, Decimal("0.10"), NOW, concept=book.ITF_CONFIRMED)
+        await conn.commit()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert (itf_row.concept, itf_row.out_pen) == (book.ITF_CONFIRMED, Decimal("0.10"))
+    [sent] = await _sent(db_pool, before)
+    assert sent.text == (
+        "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 1. Coinciden: 1.\nITF confirmado: 1 día."
+    )
+
+
+async def test_a_refusal_on_an_older_statement_still_matches_the_newer_and_raises(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: a refused older statement does not stop the newer one; reconcile.run re-raises it."""
+    await _prepared(env, task)
+    await _file_statement(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (Line(datetime(2026, 11, 14, tzinfo=UTC).date(), "IMPUESTO ITF", "out", Decimal("0.10")),),
+    )
+    await _file_statement(
+        db_pool,
+        "BA-PEN",
+        2026,
+        12,
+        (Line(datetime(2026, 12, 1, tzinfo=UTC).date(), "COMISION MANTENIMIENTO", "out", Decimal("12.50")),),
+    )
+
+    def _refuse_once() -> None:
+        env.sheets.after_write = None
+        raise StorageRefused("sheet refused")
+
+    env.sheets.after_write = _refuse_once
+    with pytest.raises(StorageRefused):
+        await reconcile.run(env, task)
+
+    async with db_pool.connection() as conn:
+        assert await bank_store.matched_months(conn) == {("BA-PEN", 2026, 12)}
+        assert await bank_store.unmatched_statements(conn) == [("BA-PEN", 2026, 11)]
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert itf_row.concept == book.ITF_CONCEPT
 
 
 async def test_a_second_run_sends_nothing_and_adds_nothing(

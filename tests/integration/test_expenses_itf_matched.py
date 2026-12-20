@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -24,6 +24,7 @@ from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import Cell
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import store as bank_store
+from invoicebot.modules.bank.lines import Line, Read
 from invoicebot.modules.expenses import book, module, sync
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.settings import Account, ExpenseSettings
@@ -62,8 +63,7 @@ def env(tmp_path: Path) -> ExpensesEnv:
     )
 
 
-@pytest.fixture
-def task(db_pool: Any, tmp_path: Path) -> TaskContext:
+def _task(db_pool: Any, tmp_path: Path, now: datetime = NOW) -> TaskContext:
     deps = ModuleDeps(
         sunat=catalog_fake_sunat(),
         company_ruc=COMPANY_RUC,
@@ -74,7 +74,12 @@ def task(db_pool: Any, tmp_path: Path) -> TaskContext:
     )
     erp = ErpConfig(enabled=("expenses",), modules={"expenses": SETTINGS})
     expenses = module.build(erp, Roles("ana", frozenset()), deps)
-    return task_context(db_pool, expenses, NOW)
+    return task_context(db_pool, expenses, now)
+
+
+@pytest.fixture
+def task(db_pool: Any, tmp_path: Path) -> TaskContext:
+    return _task(db_pool, tmp_path)
 
 
 def _seed(env: ExpensesEnv, row: int, *values: Cell) -> None:
@@ -116,6 +121,27 @@ async def _match_month(db_pool: Any, code: str, year: int, month: int) -> None:
 
 def _account() -> Account:
     return Account.model_validate(BANK_PEN)
+
+
+async def _file_statement(db_pool: Any, year: int, month: int, lines: Sequence[Line]) -> None:
+    total_in = sum((line.amount for line in lines if line.direction == "in"), Decimal("0.00"))
+    total_out = sum((line.amount for line in lines if line.direction == "out"), Decimal("0.00"))
+    read = Read(lines=tuple(lines), total_in=total_in, total_out=total_out, closing=-total_out)
+    async with db_pool.connection() as conn:
+        await bank_store.record_statement(
+            conn,
+            account_code="BA-PEN",
+            year=year,
+            month=month,
+            file_id="f1",
+            file_name="2026-12.pdf",
+            total_in=total_in,
+            total_out=total_out,
+            closing_balance=-total_out,
+            filed_by="yo",
+        )
+        assert await bank_store.save_lines(conn, "BA-PEN", year, month, read)
+        await conn.commit()
 
 
 async def test_a_matched_month_freezes_its_itf_rows_and_its_other_days(
@@ -162,6 +188,35 @@ async def test_a_confirmed_itf_row_stays_as_it_is_in_a_matched_month(
         (book.ITF_CONFIRMED, Decimal("0.07"), "present")
     ]
     assert (await _cells(env, 8))[2] == book.ITF_CONFIRMED
+
+
+async def test_a_confirmed_itf_row_at_the_month_boundary_is_not_rewritten(
+    db_pool: Any, env: ExpensesEnv, tmp_path: Path
+) -> None:
+    """R-G43: a row confirmed by December stays ITF with its amount after a new 30 Nov movement."""
+    task = _task(db_pool, tmp_path, datetime(2026, 12, 2, 15, 0, tzinfo=UTC))
+    day = datetime(2026, 11, 30, tzinfo=UTC).date()
+    _seed(env, 7, "BA", "30/11/2026", "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    await _file_statement(
+        db_pool,
+        2026,
+        12,
+        (Line(datetime(2026, 12, 1, tzinfo=UTC).date(), "IMPUESTO ITF", "out", Decimal("0.10")),),
+    )
+    await _run(env, task)
+    _seed(env, 9, "BA", "30/11/2026", "Pago 2", None, Decimal("1000.00"))
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.row_date, row.concept, row.out_pen) for row in itf_rows] == [
+        (day, book.ITF_CONFIRMED, Decimal("0.10"))
+    ]
+    assert (await _cells(env, 8))[2] == book.ITF_CONFIRMED
+    assert (await _cells(env, 8))[4] == Decimal("0.10")
+    async with db_pool.connection() as conn:
+        assert await bank_store.matched_months(conn) == {("BA-PEN", 2026, 12)}
 
 
 async def test_a_fee_row_adds_no_itf(db_pool: Any, env: ExpensesEnv, task: TaskContext) -> None:

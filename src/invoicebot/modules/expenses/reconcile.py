@@ -14,6 +14,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
 from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.storage import StorageRefused
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import book, matching, names
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
@@ -53,15 +54,28 @@ class _Summary:
 
 
 async def run(env: ExpensesEnv, task: TaskContext) -> bool:
-    """Match every read, unmatched statement of an expenses account; return whether a row was added."""
+    """Match every read, unmatched statement of an expenses account; return whether a row was added.
+
+    Raises:
+        StorageRefused: one statement was refused, after the others were still matched.
+    """
     async with task.transaction() as conn:
         statements = await bank_api.unmatched_statements(conn)
     accounts = {account.code: account for account in env.settings.accounts}
     added = False
+    refused: StorageRefused | None = None
     for code, year, month in statements:
         account = accounts.get(code)
-        if account is not None and await _reconcile(env, task, account, year, month):
-            added = True
+        if account is None:
+            continue
+        try:
+            if await _reconcile(env, task, account, year, month):
+                added = True
+        except StorageRefused as err:
+            if refused is None:
+                refused = err
+    if refused is not None:
+        raise refused
     return added
 
 
@@ -130,7 +144,10 @@ async def _confirm_itf(
     confirmed = 0
     for row_id in dict.fromkeys(row_ids):
         row = rows[row_id]
-        if row.kind != "itf" or row.concept == book.ITF_CONFIRMED:
+        if row.kind != "itf":
+            continue
+        if row.concept == book.ITF_CONFIRMED:
+            confirmed += 1
             continue
         outcome = await book.correct_itf(
             task.transaction,

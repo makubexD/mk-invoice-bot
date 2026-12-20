@@ -386,7 +386,9 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 
 - **ITF start and rollback.** A start date in the past also writes ITF rows for past days, so remove the ITF rows
   typed by hand for those days or pick the next month. Rolling back to a release before this one, once ITF rows
-  exist, needs `alembic downgrade 0066` first; it deletes the ITF rows from the database.
+  exist, needs `alembic downgrade 0066` first; it deletes the ITF rows from the database. Once a statement has been
+  matched, empty the ITF start date before rolling back: the release before matching charges ITF on the fee rows and
+  writes `ITF -- calculado` over the confirmed rows.
 
 - **Check the book first.** The bot reads the book as it is:
   - **Up to date.** Type the missing movements before turning on. On the first day the bot checks the month before,
