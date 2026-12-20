@@ -58,6 +58,7 @@ Python (3.12.16) are the same.
 Rechecked 2026-12-19: `pip-audit` and OSV report nothing for the 106 locked PyPI packages (`mk-sunat-api` is a git
 dependency at its newest tag, v0.3.0, and neither tool covers it). Applied: the `python:3.12.16-slim` digest (Debian
 security updates to OpenSSL, glibc, zstd and shadow; 3.12.16 is still the newest 3.12), uv 0.13.17 in the image, and
-the patches fastapi 0.168.3, opentelemetry-api 1.46.2, ruff 0.17.8, soupsieve 4.1.6 and the two type stubs.
-`requires-python` is unchanged. Minor releases, not applied: filelock 4.7, import-linter 2.18, markdown-it-py 4.4,
-mypy 2.5, platformdirs 4.16, starlette 1.11, uvicorn 0.58 and uv 0.14 (image).
+the patches fastapi 0.168.3, opentelemetry-api 1.46.2, playwright 1.66.1, publicsuffixlist 1.1.2.20261218, ruff 0.17.8
+(pre-commit hook too), soupsieve 4.1.6 and the two type stubs. `requires-python` is unchanged. Minor or major
+releases, not applied: filelock 4.7, import-linter 2.18, markdown-it-py 4.4, mypy 2.5, platformdirs 4.16, rapidfuzz
+4.0 (major), starlette 1.11, uvicorn 0.58 and uv 0.14 (image).
