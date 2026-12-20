@@ -97,3 +97,5 @@ Describe the four questions and the summary where "Nueva cuenta" is walked; `for
 optional and read from the statement when absent; matching folders ignores case.
 
 Test: `uv run pytest -q -n0 tests/unit/test_kernel_texts.py`
+
+Finished 2026-12-20. Review changed: the bank question is AD-518 and the currency titles AD-516/517.
