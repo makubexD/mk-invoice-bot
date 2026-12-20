@@ -174,6 +174,8 @@ _NAMES = frozenset(
 #: Titles read from the texts with an id picked at run time: not checked here; the bot cuts them (R-K16).
 _RUN_TIME_IDS = frozenset(
     {
+        # The held file's module offer picks the yes title at run time (R-G54).
+        "kernel.held_files: texts[offer.yes]",
         "modules.admin.handler: ctx.texts[text_id]",
         "modules.admin.handler: ctx.texts[title]",
         "modules.admin.messages: ctx.texts[label_id]",

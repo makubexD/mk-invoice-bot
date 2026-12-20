@@ -220,7 +220,7 @@ async def test_reminder_during_another_flow_offers_to_send(owner: _Owner) -> Non
 
 
 async def test_later_sends_the_next_pdf_to_capture(owner: _Owner) -> None:
-    """R-G32, R-K8: after "Más tarde" the bank no longer waits."""
+    """R-G32, R-K8, R-G54: after "Más tarde" the bank no longer waits; the PDF is asked about first."""
     await owner.remind(NOW)
     await owner.press(ids.LATER)
     before = await owner.invoices()
@@ -228,7 +228,12 @@ async def test_later_sends_the_next_pdf_to_capture(owner: _Owner) -> None:
     replies = await owner.send(PEN_PDF)
 
     assert await owner.focus() is None
+    assert [r.rule_id for r in replies] == ["BA-060"]
     assert replies.texts_with("BA-002") == []
+    assert await owner.invoices() == before
+    [button] = [b for sent in replies for b in sent.buttons if b.id.startswith("k_of_cap:")]
+    assert button.title == "Es una factura"
+    await owner.press(button.id)
     assert await owner.invoices() == before + 1
 
 
@@ -246,13 +251,18 @@ async def test_not_a_statement_can_go_to_capture(owner: _Owner) -> None:
 
 
 async def test_pdf_without_a_bank_focus_goes_to_capture(owner: _Owner) -> None:
-    """R-G26: the bank takes a file only while it waits."""
+    """R-G26, R-G54: the bank takes a file only while it waits; otherwise the PDF is asked about first."""
     await owner.chat.ready()
     before = await owner.invoices()
 
     replies = await owner.send(PEN_PDF)
 
+    assert [r.rule_id for r in replies] == ["BA-060"]
     assert replies.texts_with("BA-002") == []
+    assert await owner.invoices() == before
+    [button] = [b for sent in replies for b in sent.buttons if b.id.startswith("k_of_cap:")]
+    assert button.title == "Es una factura"
+    await owner.press(button.id)
     assert await owner.invoices() == before + 1
 
 
