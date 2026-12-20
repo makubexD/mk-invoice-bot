@@ -56,7 +56,7 @@ Test: `uv run pytest -q tests/integration/test_bank_store.py`
 ## Step 3: book rows for confirmed ITF and fees `[worker]`
 
 Files: `src/invoicebot/modules/expenses/book.py`, `src/invoicebot/modules/expenses/itf.py`,
-`tests/integration/test_expenses_itf.py`.
+`tests/integration/test_expenses_itf_matched.py`.
 
 `book.py`: `ITF_CONFIRMED = "ITF"`, also in `ITF_CONCEPTS`; `record_fee(conn, account, line_key, day, amount, now)
 -> int` records a pending bot row of kind `fee`, concept `Comisión bancaria`, money out in the account's currency,
@@ -70,7 +70,7 @@ Test cases: after the month is matched, a new movement changes no ITF row and a 
 reading `ITF` stays; a `fee` row adds no ITF; `record_fee` twice gives one row and the same id; a pending fee row is
 appended to the sheet by `append_pending`.
 
-Test: `uv run pytest -q tests/integration/test_expenses_itf.py`
+Test: `uv run pytest -q tests/integration/test_expenses_itf_matched.py`
 
 ## Step 4: the matching pass and its summary `[worker]`
 
