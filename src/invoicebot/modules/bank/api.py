@@ -47,6 +47,7 @@ __all__ = [
     "account_value_fits",
     "accounts_fit",
     "build",
+    "closed_months",
     "host_accounts",
     "month_lines",
     "month_name",
@@ -143,6 +144,11 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         files=FileSteps(frozenset({ids.WAITING}), _no_record, ids.WAITING),
         settings=settings,
     )
+
+
+async def closed_months(conn: store.Conn) -> set[tuple[str, int, int]]:
+    """Return the months closed without a statement, as ``(account_code, year, month)`` (R-G46, R-G47)."""
+    return await store.closed_months(conn)
 
 
 async def month_lines(

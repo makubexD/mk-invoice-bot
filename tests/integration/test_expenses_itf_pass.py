@@ -24,6 +24,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import Cell
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.expenses import book, book_owner, itf, module, sync
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
@@ -99,6 +100,29 @@ async def _rows(db_pool: Any) -> list[BookRow]:
 
 async def _run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = True) -> None:
     await sync.run(env, task, itf_on=itf_on)
+
+
+async def _close(db_pool: Any, code: str, year: int, month: int) -> None:
+    async with db_pool.connection() as conn:
+        await bank_store.close_months(conn, code, [(year, month)], "yo")
+        await conn.commit()
+
+
+async def _file_statement(db_pool: Any, code: str, year: int, month: int) -> None:
+    async with db_pool.connection() as conn:
+        await bank_store.record_statement(
+            conn,
+            account_code=code,
+            year=year,
+            month=month,
+            file_id="f1",
+            file_name="2026-11.pdf",
+            total_in=Decimal("2500.00"),
+            total_out=Decimal("0.10"),
+            closing_balance=None,
+            filed_by="yo",
+        )
+        await conn.commit()
 
 
 async def test_an_unset_start_date_adds_no_row(db_pool: Any, tmp_path: Path, task: TaskContext) -> None:
@@ -191,7 +215,16 @@ async def test_another_movement_rewrites_the_itf_row(
         cur = await conn.execute(
             "SELECT detail FROM k_audit WHERE module = 'expenses' AND action = 'itf_corrected'"
         )
-        assert await cur.fetchall() == [({"old": "0.10", "new": "0.15"},)]
+        assert await cur.fetchall() == [
+            (
+                {
+                    "old": "0.10",
+                    "new": "0.15",
+                    "old_concept": book.ITF_CONCEPT,
+                    "new_concept": book.ITF_CONCEPT,
+                },
+            )
+        ]
 
 
 async def test_a_removed_movement_rewrites_the_itf_row_to_zero(
@@ -360,3 +393,88 @@ async def test_an_owner_typed_concept_is_not_the_bot_itf_row(
     rows = await _rows(db_pool)
     assert [(row.origin, row.state) for row in rows if row.kind == "itf"] == [("bot", "gone")]
     assert any(row.origin == "owner" and row.concept == "ITF -- comision" for row in rows)
+
+
+async def test_rows_of_a_closed_month_get_the_unverified_concept_on_the_next_pass(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G47: closing a month turns its ITF row into 'ITF -- sin verificar' on the next pass."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    await _close(db_pool, "BA-PEN", 2026, 11)
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.concept, row.out_pen, row.state) for row in itf_rows] == [
+        (book.ITF_UNVERIFIED, Decimal("0.10"), "present")
+    ]
+    assert (await _cells(env, 8))[2] == book.ITF_UNVERIFIED
+
+
+async def test_closed_month_keeps_other_months_and_other_pairs_calculated(
+    db_pool: Any, tmp_path: Path, task: TaskContext
+) -> None:
+    """R-G47: only the closed account's pair and month change; other months and pairs keep 'calculado'."""
+    inactive = {**BANK_PEN, "code": "BA-OLD", "active": False}
+    env = _env(tmp_path, accounts=[inactive, BANK_PEN, BANK_USD], itf_start="01/10/2026")
+    _seed(env, 7, "BA", "15/10/2026", "Pago octubre", None, Decimal("2500.00"))
+    _seed(env, 9, "BA", TODAY, "Pago noviembre", None, Decimal("2500.00"))
+    _seed(env, 11, "BA", TODAY, "Pago USD", None, None, None, Decimal("2500.00"))
+    await _close(db_pool, "BA-PEN", 2026, 11)
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.idem_key, row.concept) for row in itf_rows] == [
+        ("itf:ba:PEN:2026-10-15", book.ITF_CONCEPT),
+        ("itf:ba:PEN:2026-11-14", book.ITF_UNVERIFIED),
+        ("itf:ba:USD:2026-11-14", book.ITF_CONCEPT),
+    ]
+
+
+async def test_a_new_itf_row_in_a_closed_month_is_born_unverified(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G47: a movement on a closed month with no ITF row yet gets an 'ITF -- sin verificar' one."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _close(db_pool, "BA-PEN", 2026, 11)
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.concept, row.state) for row in itf_rows] == [(book.ITF_UNVERIFIED, "present")]
+    assert (await _cells(env, 8))[2] == book.ITF_UNVERIFIED
+
+
+async def test_an_owner_typed_concept_is_not_replaced_by_the_pass(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G47: an ITF row whose concept the owner retyped is gone after the owner sync and is skipped."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    _seed(env, 8, "BA", TODAY, "ITF -- comision", None, Decimal("0.10"))
+    await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+    await _close(db_pool, "BA-PEN", 2026, 11)
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.origin, row.concept, row.state) for row in itf_rows] == [("bot", book.ITF_CONCEPT, "gone")]
+    assert (await _cells(env, 8))[2] == "ITF -- comision"
+
+
+async def test_a_statement_row_returns_a_closed_months_itf_rows_to_calculated(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G47: once a statement is filed, closed_months leaves it out and the row is 'calculado' again."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _close(db_pool, "BA-PEN", 2026, 11)
+    await _run(env, task)
+    await _file_statement(db_pool, "BA-PEN", 2026, 11)
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.concept, row.state) for row in itf_rows] == [(book.ITF_CONCEPT, "present")]
+    assert (await _cells(env, 8))[2] == book.ITF_CONCEPT

@@ -658,27 +658,33 @@ def _itf_amount(row: BookRow) -> Decimal | None:
     return row.out_pen if row.out_pen is not None else row.out_usd
 
 
-def _itf_row(row: BookRow, amount: Decimal) -> BookRow:
-    """Return ``row`` with its ITF amount in the out column it already uses."""
+def _itf_row(row: BookRow, amount: Decimal, concept: str) -> BookRow:
+    """Return ``row`` with its ITF amount in the out column it already uses and ``concept``."""
     if row.out_pen is None and row.out_usd is not None:
-        return replace(row, out_usd=amount)
-    return replace(row, out_pen=amount)
+        return replace(row, concept=concept, out_usd=amount)
+    return replace(row, concept=concept, out_pen=amount)
 
 
 def _itf_detail(old: BookRow, new: BookRow) -> dict[str, Any]:
-    return {"old": str(_itf_amount(old)), "new": str(_itf_amount(new))}
+    return {
+        "old": str(_itf_amount(old)),
+        "new": str(_itf_amount(new)),
+        "old_concept": old.concept,
+        "new_concept": new.concept,
+    }
 
 
-async def correct_itf(
+async def correct_itf(  # noqa: PLR0913  # the sheet, its settings, the row, amount and concept
     tx: Tx,
     sheets: SheetValues,
     book: BookSettings,
     row_id: int,
     amount: Decimal,
     *,
+    concept: str,
     now: datetime,
 ) -> Correction:
-    """Change an ITF row's amount, on the sheet when it is there, and audit it (R-G41).
+    """Change an ITF row's amount and concept, on the sheet when it is there, and audit it (R-G41, R-G47).
 
     A row that is not found, or is found more than once, is left as it is and reported.
     ``StorageUnavailable`` stops it; calling again finishes it.
@@ -686,7 +692,7 @@ async def correct_itf(
     change = _Change(
         kind=_ITF,
         actor=_ACTOR,
-        new_row=lambda row: _itf_row(row, amount),
+        new_row=lambda row: _itf_row(row, amount, concept),
         action="itf_corrected",
         detail=_itf_detail,
     )
