@@ -80,6 +80,7 @@ from invoicebot.rules.messages_es import (
     RESET_STARTED,
     RESET_UNAVAILABLE,
     REVIEW_STARTED,
+    SALUD_FAILING,
     SALUD_LOOPING,
     SALUD_OK,
     fields_desc,
@@ -189,6 +190,7 @@ class CommandContext:
     review_flows: frozenset[str] = frozenset()
     reset: Resetter | None = None
     looping: Callable[[], list[str]] | None = None
+    failing: Callable[[], list[str]] | None = None
 
 
 #: A command applied in the caller's transaction: its connection, sender, argument and context.
@@ -601,10 +603,15 @@ async def _salud(
     _arg: str,
     context: CommandContext,
 ) -> None:
-    """Name the background tasks that keep restarting, which the public ``/health`` does not (R-9.14)."""
-    names = [] if context.looping is None else context.looping()
-    text = SALUD_LOOPING.format(tasks=", ".join(names)) if names else SALUD_OK
-    await _reply(conn, msg, None, text)
+    """Name the background tasks that keep restarting or failing; the public ``/health`` does not (R-9.14)."""
+    looping = [] if context.looping is None else context.looping()
+    failing = [] if context.failing is None else context.failing()
+    lines = []
+    if looping:
+        lines.append(SALUD_LOOPING.format(tasks=", ".join(looping)))
+    if failing:
+        lines.append(SALUD_FAILING.format(tasks=", ".join(failing)))
+    await _reply(conn, msg, None, "\n".join(lines) if lines else SALUD_OK)
 
 
 def _gap_line(row: GapRow) -> str:

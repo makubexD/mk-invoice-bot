@@ -148,6 +148,7 @@ class IntakeRoles:
     field_ask: FieldAskSetup | None = None
     reset: Resetter | None = None
     looping: Callable[[], list[str]] | None = None
+    failing: Callable[[], list[str]] | None = None
     key_downloads: bool = True
     fetch_progress_after_s: int | None = None
 
@@ -399,6 +400,7 @@ def _command_context(roles: IntakeRoles, timezone: str) -> CommandContext:
         reprocess_min_interval_s=roles.reprocess_min_interval_s,
         reset=roles.reset,
         looping=roles.looping,
+        failing=roles.failing,
     )
 
 

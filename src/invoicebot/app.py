@@ -148,7 +148,7 @@ from invoicebot.ops.backup import (
     pg_environment,
     run_backup,
 )
-from invoicebot.ops.daily import DailyTask, daily_forever, failure_alert, stuck_alert
+from invoicebot.ops.daily import DailyTask, StuckHook, daily_forever, failure_alert, stuck_alert
 from invoicebot.ops.google_signin import (
     ChatSignIn,
     consent_link,
@@ -158,7 +158,7 @@ from invoicebot.ops.housekeeping import housekeep
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_is_due, refresh_padron
 from invoicebot.ops.reset import BackgroundReset
 from invoicebot.ops.selfcheck import Watch, disk_used_pct, selfcheck_forever
-from invoicebot.ops.supervision import Supervision
+from invoicebot.ops.supervision import FailingTasks, Supervision
 from invoicebot.ops.token_watch import watch_tokens
 from invoicebot.pdfunlock.unlock import build_unlocker
 from invoicebot.pipeline.bounce_watch import BounceReader, make_bounce_check_handler
@@ -276,6 +276,8 @@ logger = logging.getLogger(__name__)
 DbPing = Callable[[], Awaitable[bool]]
 Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
 TaskFactory = Callable[[], Awaitable[None]]
+#: Builds the laptop sweep task with the app's record of failing periodic tasks (R-9.14).
+LaptopTask = Callable[[FailingTasks | None], TaskFactory]
 #: Builds one flow's instance of a fetcher, or ``None`` when the flow cannot use it (S7.1).
 _FetcherBuilder = Callable[[str, Flow], Fetcher | None]
 #: Builds one flow's mailbox and, when it cannot, the reason it is disabled (D98).
@@ -397,7 +399,7 @@ class DeliverHandlers:
     folder_status: Handler
     resends: Mapping[str, Handler]
     #: None when no flow lists ``laptop_outlook``.
-    laptop: TaskFactory | None
+    laptop: LaptopTask | None
 
 
 async def _no_db_ping() -> bool:
@@ -520,6 +522,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     media=late.media,
                     media_limits=cfg.limits.media,
                     data_dir=settings.data_dir,
+                    failing=app.state.failing,
                     receipt_release=release_receipt,
                     invoices=CaptureRegistrar(cfg, settings.data_dir),
                     choices=choices,
@@ -540,13 +543,16 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                 store,
             ),
         )
-        intake_deps = _intake_deps(
-            pool,
-            cfg,
-            reset,
-            None if erp is None else erp.front_door,
-            key_downloads=key_downloads(cfg, store, sunat_lookups(choices)),
-            looping=partial(_looping, app),
+        intake_deps = _with_failing(
+            _intake_deps(
+                pool,
+                cfg,
+                reset,
+                None if erp is None else erp.front_door,
+                key_downloads=key_downloads(cfg, store, sunat_lookups(choices)),
+                looping=partial(_looping, app),
+            ),
+            partial(_failing, app),
         )
         wirings, channel_problem = _build_channels(
             cfg,
@@ -607,8 +613,10 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         daily_tasks = _daily_tasks(
             cfg, _daily_runs(started, drive, github_app, _alert_button(settings, cfg, store, erp))
         )
-        background = _background_tasks(started, worker, sender, daily_tasks, erp)
-        background |= _optional_tasks(deliver, erp, menus_at_start(cfg, store, http, pool, erp))
+        background = _background_tasks(started, worker, sender, daily_tasks, erp, app.state.failing)
+        background |= _optional_tasks(
+            deliver, erp, menus_at_start(cfg, store, http, pool, erp), app.state.failing
+        )
         async with (
             _settled(sunat_port),  # first in, last out: after the tasks that start records stopped
             _erp_settled(erp),
@@ -717,9 +725,15 @@ def _background_tasks(
     sender: OutboxSender,
     daily_tasks: list[DailyTask],
     erp: ErpWiring | None,
+    failing: FailingTasks | None = None,
 ) -> dict[str, TaskFactory]:
     """The tasks every running process keeps alive."""
     daily = _with_erp_tasks(daily_tasks, erp)
+    park_alert = stuck_alert(
+        started.steps.pool,
+        started.cfg.profiles,
+        timedelta(hours=started.cfg.ops.self_alerts.realert_hours),
+    )
     return {
         "worker": worker.run,
         "outbox": partial(_send_forever, sender),
@@ -728,11 +742,7 @@ def _background_tasks(
             "park",
             timedelta(seconds=PARK_SWEEP_S),
             partial(_park, started.steps.pool, started.cfg.limits.question_timeout_h),
-            stuck_alert(
-                started.steps.pool,
-                started.cfg.profiles,
-                timedelta(hours=started.cfg.ops.self_alerts.realert_hours),
-            ),
+            park_alert if failing is None else failing.watch(park_alert),
         ),
         "reevaluate": partial(_reevaluate_at_start, started.steps.pool, started.cfg, started.steps.directory),
         "daily": partial(
@@ -955,14 +965,17 @@ def _google_callbacks(
 
 
 def _optional_tasks(
-    deliver: DeliverHandlers | None, erp: ErpWiring | None, menus: TaskFactory | None = None
+    deliver: DeliverHandlers | None,
+    erp: ErpWiring | None,
+    menus: TaskFactory | None = None,
+    failing: FailingTasks | None = None,
 ) -> dict[str, TaskFactory]:
     """Return the tasks only some setups have: the laptop sink, the modules' own and the Menú."""
     tasks: dict[str, TaskFactory] = {}
     if menus is not None:
         tasks["menus"] = menus
     if deliver is not None and deliver.laptop is not None:
-        tasks["laptop"] = deliver.laptop
+        tasks["laptop"] = deliver.laptop(failing)
     for number, loop in enumerate(() if erp is None else erp.periodic):
         name = _periodic_name(loop, number)
         tasks[name if name not in tasks else f"{name}-{number}"] = loop
@@ -1427,14 +1440,11 @@ def _deliver_handlers(
     laptop_flows = laptop_flow_ids(cfg)
     found = _laptop_root_and_key(cfg, store)
     laptop: LaptopOutlook | None = None
-    laptop_task: TaskFactory | None = None
+    laptop_task: LaptopTask | None = None
     if found is not None:
         root, key = found
         laptop = LaptopOutlook(drive, root, key, partial(datetime.now, UTC))
-        laptop_task = partial(
-            repeat,
-            "laptop",
-            timedelta(seconds=LAPTOP_SWEEP_S),
+        laptop_task = _laptop_loop(
             partial(laptop_sweep, pool, drive, root, key, cfg.mail, laptop_flows),
             stuck_alert(pool, cfg.profiles, timedelta(hours=cfg.ops.self_alerts.realert_hours)),
         )
@@ -1450,6 +1460,18 @@ def _deliver_handlers(
         resends=make_resend_handler(context),
         laptop=laptop_task,
     )
+
+
+def _laptop_loop(
+    sweep: Callable[[], Awaitable[None]], alert: StuckHook
+) -> Callable[[FailingTasks | None], TaskFactory]:
+    """Return a builder for the laptop sweep task, whose alert the failing record watches (R-9.14)."""
+
+    def build(failing: FailingTasks | None) -> TaskFactory:
+        hook = alert if failing is None else failing.watch(alert)
+        return partial(repeat, "laptop", timedelta(seconds=LAPTOP_SWEEP_S), sweep, hook)
+
+    return build
 
 
 def _deliver_registry(
@@ -1949,6 +1971,12 @@ def _intake_deps(
     return IntakeDeps(pool=pool, intake=replace(intake, roles=roles), front_door=front_door)
 
 
+def _with_failing(intake: IntakeDeps, failing: Callable[[], list[str]]) -> IntakeDeps:
+    """Return ``intake`` with the periodic tasks failing now among ``/salud``'s roles (R-9.14)."""
+    roles = replace(intake.intake.roles, failing=failing)
+    return replace(intake, intake=replace(intake.intake, roles=roles))
+
+
 async def _run_backup(settings: Settings, cfg: Config, pool: Pool, drive: Drive) -> None:
     """Back up once, alerting BR-O04 by stage instead of raising; run_backup retries a
     transient upload (BR-O04)."""
@@ -2279,6 +2307,12 @@ def _looping(app: FastAPI) -> list[str]:
     return [] if supervision is None else supervision.looping()
 
 
+def _failing(app: FastAPI) -> list[str]:
+    """The periodic tasks ``/salud`` names as failing several runs in a row (R-9.14)."""
+    failing: FailingTasks | None = getattr(app.state, "failing", None)
+    return [] if failing is None else failing.names()
+
+
 async def _supervise(name: str, factory: TaskFactory, supervision: Supervision) -> None:
     """Run ``factory`` until cancelled, restarting it after a failure or return.
 
@@ -2316,6 +2350,7 @@ def create_app(
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db_ping = db_ping
     app.state.fail_closed = False
+    app.state.failing = FailingTasks()
 
     ping_lock = asyncio.Lock()
     last_ping: tuple[float, bool] | None = None
