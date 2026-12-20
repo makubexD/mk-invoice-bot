@@ -48,8 +48,10 @@ _PRESENT_SQL = """
 async def run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = False) -> None:
     """File what is staged, bring the book and its copy up to date and send the questions that follow.
 
-    With ``itf_on``, the calculated ITF rows are also written or corrected (R-G41). Unreachable storage
-    leaves the rest for the next run; a refusal skips only what was refused.
+    With ``itf_on`` and the owner sync done, the calculated ITF rows are also written or corrected
+    (R-G41). Stale rows are rewritten only once the owner sync has run, since a rewrite writes at
+    stored places. Unreachable storage leaves the rest for the next run; a refusal skips only what was
+    refused.
 
     Raises:
         TaskDegraded: storage was unavailable or refused something, after everything else was done.
@@ -59,11 +61,12 @@ async def run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = False) -> N
     async with env.lock:
         try:
             await _file_staged(env, task, refused)
-            await _sync_book(env, task, refused)
-            if itf_on:
-                await _sync_itf(env, task, refused)
-                await _match_statements(env, task, refused)
-            await _rewrite_stale(env, task, refused)
+            synced = await _sync_book(env, task, refused)
+            if synced:
+                if itf_on:
+                    await _sync_itf(env, task, refused)
+                    await _match_statements(env, task, refused)
+                await _rewrite_stale(env, task, refused)
             await _copy_book(env, task, refused)
             await _generate_book(env, task, refused)
         except StorageUnavailable as err:
@@ -98,11 +101,15 @@ async def _file_staged(env: ExpensesEnv, task: TaskContext, refused: list[str]) 
             await drive.sync_files(task.transaction, env, expense_id)
 
 
-async def _sync_book(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:
+async def _sync_book(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> bool:
     with _skipping_refused("the book append", refused):
         await book.append_pending(task.transaction, env.sheets, env.settings.book, task.now())
+    owner_sync: book_owner.OwnerSync | None = None
     with _skipping_refused("the book read", refused):
-        await book_owner.sync_owner_rows(task.transaction, env.sheets, env.settings.book, task.now())
+        owner_sync = await book_owner.sync_owner_rows(
+            task.transaction, env.sheets, env.settings.book, task.now()
+        )
+    return owner_sync is not None and not owner_sync.skipped
 
 
 async def _sync_itf(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:
