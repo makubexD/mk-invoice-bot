@@ -18,8 +18,9 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     clean_purchases,
     purchases_chat,
 )
-from integration.test_catalog_api import NOW
+from integration.test_catalog_api import NOW, SEEDED_GROUPS
 from integration.test_purchases_supplier import _focus, _press, _price, _seed, _titles
+from invoicebot.modules.catalog import parties
 from invoicebot.modules.purchases import records
 from invoicebot.modules.purchases.audit import By
 from invoicebot.store.db import Pool
@@ -188,8 +189,17 @@ async def test_only_own_or_covered_requests_are_offered(db_pool: Pool, tmp_path:
     assert forged[-1].rule_id == "CP-165"
 
 
+async def _more_categories(pool: Pool, names: Sequence[str]) -> None:
+    async with pool.connection() as conn:
+        query = "SELECT id FROM catalog_groups WHERE name = %s"
+        row = await (await conn.execute(query, (SEEDED_GROUPS[0],))).fetchone()
+        assert row is not None
+        for name in names:
+            await parties.add_category(conn, row[0], name, actor="ana", now=NOW)
+
+
 async def test_a_long_history_is_paged(db_pool: Pool, tmp_path: Path) -> None:
-    """R-Q19: ten rows at most, "Más" counted."""
+    """R-K45, R-Q19: ten rows at most, "Más" counted; page 2 has "Volver" to the first."""
     (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
     chat = purchases_chat(db_pool, tmp_path, "whatsapp")
     person = await chat.ready()
@@ -200,5 +210,52 @@ async def test_a_long_history_is_paged(db_pool: Pool, tmp_path: Path) -> None:
     first = await chat.press("com_previous")
     assert len(first[-1].buttons) == 10
     second = await chat.press(_press(first, "Más"))
+    assert len(second[-1].buttons) <= 10
+    assert _titles(second) == ["COT-2027-003", "COT-2027-002", "COT-2027-001", "Volver"]
+    back = await chat.press(_press(second, "Volver"))
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
 
-    assert _titles(second) == ["COT-2027-003", "COT-2027-002", "COT-2027-001"]
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_by_category_pages_with_volver_to_the_first_page(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K45: CP-096 page 2 has "Volver" to page 1, and no page has over 10 rows."""
+    await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    await _more_categories(db_pool, [f"Categoria {n:02d}" for n in range(1, 12)])
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    await chat.send("/compras")
+
+    first = await chat.press("com_bycategory")
+    assert first[-1].rule_id == "CP-096"
+    assert len(first[-1].buttons) <= 10
+    assert _titles(first)[-1] == "Más"
+    later = await chat.press(_press(first, "Más"))
+    assert len(later[-1].buttons) <= 10
+    assert _titles(later)[-1] == "Volver"
+    back = await chat.press(_press(later, "Volver"))
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_category_suppliers_page_with_volver_to_the_first_page(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K45: CP-097 page 2 has "Volver" to page 1, and no page has over 10 rows."""
+    names = [f"Proveedor {letter}" for letter in "ABCDEFGHIJKL"]
+    suppliers, (soda,) = await _seed(db_pool, names, ["Gaseosa A"])
+    for day, supplier in enumerate(suppliers, 1):
+        await _price(db_pool, soda, supplier, date(2027, 1, day))
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    await chat.send("/compras")
+    categories = await chat.press("com_bycategory")
+
+    first = await chat.press(_press(categories, "Bebidas"))
+    assert first[-1].rule_id == "CP-097"
+    assert len(first[-1].buttons) <= 10
+    assert _titles(first)[-1] == "Más"
+    later = await chat.press(_press(first, "Más"))
+    assert len(later[-1].buttons) <= 10
+    assert _titles(later)[-1] == "Volver"
+    back = await chat.press(_press(later, "Volver"))
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
