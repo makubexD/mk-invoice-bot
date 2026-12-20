@@ -715,7 +715,13 @@ async def store_correction(conn: Conn, old: BookRow, new: BookRow, now: datetime
 
 
 _CORRECTING = "book_row_correcting"
-_RESOLVED_ACTIONS = ("income_corrected", "itf_corrected", "book_row_gone")
+_RESOLVED_ACTIONS = (
+    "income_corrected",
+    "itf_corrected",
+    "book_row_gone",
+    "book_row_correction_dropped",
+    "amount_corrected",
+)
 _UNFINISHED_SQL = """
     SELECT DISTINCT ON (c.subject) c.subject, c.detail
     FROM k_audit c
@@ -761,8 +767,9 @@ async def unfinished_corrections(conn: Conn, rows: Collection[BookRow]) -> dict[
     """Return each row's latest correction not yet resolved, carrying the values written to the sheet.
 
     A ``book_row_correcting`` audit is committed before the sheet is written; until a later
-    ``income_corrected``, ``itf_corrected`` or ``book_row_gone`` audit of the same row follows it, its
-    values may stand in the sheet while the database still holds the row's old ones.
+    ``income_corrected``, ``itf_corrected``, ``book_row_gone``, ``book_row_correction_dropped`` or
+    ``amount_corrected`` audit of the same row follows it, its values may stand in the sheet while the
+    database still holds the row's old ones.
     """
     by_id = {row.id: row for row in rows}
     if not by_id:
@@ -803,8 +810,12 @@ async def _record_correcting(
 
 async def _unfinished_in_sheet(
     tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, cells: list[Cell]
-) -> tuple[BookRow, int] | None:
-    """Return the row's unfinished values and where they stand, when the sheet holds them."""
+) -> tuple[BookRow, int | None] | None:
+    """Return the row's unfinished values and where they stand, when the sheet holds them.
+
+    They are taken at the row's own place, elsewhere only when its own values stand on no row. A place
+    of ``None`` means they stand on several rows: the row is ambiguous.
+    """
     async with tx() as conn:
         unfinished = (await unfinished_corrections(conn, [row])).get(row.id)
     if unfinished is None:
@@ -812,9 +823,13 @@ async def _unfinished_in_sheet(
     concepts = match_concepts(unfinished)
     if row.sheet_row is not None and same_values(cells, unfinished, concepts):
         return unfinished, row.sheet_row
+    if await _candidates(sheets, book, row, match_concepts(row)):
+        return None
     found = await _candidates(sheets, book, unfinished, concepts)
     if len(found) == 1:
         return unfinished, found[0]
+    if len(found) > 1:
+        return unfinished, None
     return None
 
 
@@ -834,8 +849,11 @@ async def _rewrite_change(
     else:
         unfinished = await _unfinished_in_sheet(tx, sheets, book, row, cells)
         if unfinished is not None:
-            values, target = unfinished
-            row = await _store_sheet_row(tx, row, target)
+            values, at = unfinished
+            if at is None:
+                return "ambiguous"
+            target = at
+            row = await _store_sheet_row(tx, row, at)
             async with tx() as conn:
                 await store_correction(conn, row, values, now, actor=change.actor)
             if same_values(row_values(values), new, {new.concept}):
@@ -857,10 +875,10 @@ async def _rewrite_change(
         raise ValueError(f"book row {row.id} has no sheet row")
     await _record_correcting(tx, row.id, target, new, change.actor, now)
     await sheets.write(book.spreadsheet_id, book.tab, target, _FIRST_COL, row_values(new))
-    if not same_values(await _read_row(sheets, book, target), new, {new.concept}):
+    written = same_values(await _read_row(sheets, book, target), new, {new.concept})
+    if not written:
         logger.warning("book row %s: sheet row %s was not corrected", row.id, target)
-        return "not_written"
-    return "corrected"
+    return "corrected" if written else "not_written"
 
 
 async def _correct(
