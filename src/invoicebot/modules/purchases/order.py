@@ -40,6 +40,7 @@ async def _ask_pending(ctx: ModuleContext, request: records.Request) -> bool:
     )
     if await thread_mail.of(ctx, request) is not None:
         buttons = (*buttons, button("original", ctx.texts["CP-127"], arg))
+    buttons = (*buttons, button("card", ctx.texts["CP-112"], request.id))
     await ctx.reply(
         "CP-027",
         buttons=buttons,
@@ -82,6 +83,7 @@ async def _offer(ctx: ModuleContext, request: records.Request, version: records.
             button("confirmmail", ctx.texts["CP-114"], arg),
         )
         buttons = (*by_mail, *buttons)
+    buttons = (*buttons, button("card", ctx.texts["CP-112"], request.id))
     name = await supplier_name(ctx, request.supplier_id)
     await ctx.reply(
         "CP-033",
@@ -227,7 +229,12 @@ async def _show_order_mail(ctx: ModuleContext, seams: Seams, msg: InboundMessage
     request, version, _ = found
     if (thread := await thread_mail.of(ctx, request)) is not None:
         draft = await _order_mail(ctx, thread, version)
-        await ctx.reply("CP-010", record=thread.heading, mail=draft.body[:SHOWN_CHARS])
+        await ctx.reply(
+            "CP-010",
+            buttons=(button("card", ctx.texts["CP-112"], request.id),),
+            record=thread.heading,
+            mail=draft.body[:SHOWN_CHARS],
+        )
     await _offer(ctx, request, version)
 
 
@@ -271,4 +278,5 @@ def _pay_buttons(ctx: ModuleContext, request: records.Request) -> tuple[Button, 
     return (
         button("pay", ctx.texts["CP-130"], request.id),
         button("later", ctx.texts["CP-131"], request.id),
+        button("card", ctx.texts["CP-112"], request.id),
     )

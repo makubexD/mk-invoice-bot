@@ -48,17 +48,21 @@ async def show(ctx: ModuleContext, asked: list[records.Request]) -> bool:
     if len({offer.request.currency for offer in offers}) == 1:
         lowest = next((offer.net for offer in offers if not offer.missing), None)
     rows = []
-    for offer in offers[: ROWS - 1]:
+    with_mail: _Offer | None = None
+    for offer in offers:
+        if await thread_mail.of(ctx, offer.request) is not None:
+            with_mail = offer
+            break
+    for offer in offers[: ROWS - 1 - (1 if with_mail is not None else 0)]:
         name = await supplier_name(ctx, offer.request.supplier_id)
         described = ctx.texts["CP-512"].format(
             total=shown_money(offer.net, offer.request.currency), mark=_mark(ctx, offer, lowest)
         )
         arg = f"{offer.request.id}_{offer.version.version}"
         rows.append(button("choose", name, arg, described.removesuffix(" · ")))
-    for offer in offers:
-        if await thread_mail.of(ctx, offer.request) is not None:
-            rows.append(button("changewho", ctx.texts["CP-132"], offer.request.id))
-            break
+    if with_mail is not None:
+        rows.append(button("changewho", ctx.texts["CP-132"], with_mail.request.id))
+    rows.append(button("card", ctx.texts["CP-112"], asked[0].id))
     await ctx.reply(
         "CP-038",
         buttons=tuple(rows),
