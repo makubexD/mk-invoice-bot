@@ -24,6 +24,21 @@ from invoicebot.modules.sales.screens_new import LINES
 NAME, CATEGORY = "product_name", "product_category"
 #: A list shows this many categories, then "Más" (R-Q19, R-K45).
 _PAGE = 8
+#: Candidates in VE-013, with "Crear", "Quitar" and "Volver" still under a list's 10 rows (R-K46).
+_OFFER_ROWS = 7
+
+
+@screen("lines")
+async def _lines(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """Ask for the lines again; a press on what is no longer a draft shows its card (R-Q38, R-K46)."""
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is not None:
+        await ask_lines(ctx, quote)
+
+
+async def ask_lines(ctx: ModuleContext, quote: records.Quote) -> None:
+    """VE-006 with "Volver" to the menu, the focus on the draft's lines (R-Q23, R-K46)."""
+    await ctx.set_focus(LINES, {"quote": quote.id})
+    await ctx.reply("VE-006", record=quote.number, buttons=(button("home", ctx.texts["VE-139"]),))
 
 
 @screen("buy")
@@ -236,16 +251,18 @@ async def ask_next(ctx: ModuleContext, seams: Seams, quote: records.Quote) -> No
             button("make", ctx.texts["VE-115"], arg),
             button("near", ctx.texts["VE-116"], arg),
             button("drop", ctx.texts["VE-117"], arg),
+            button("lines", ctx.texts["VE-139"], quote.id),
         )
         await ctx.reply("VE-009", buttons=buttons, text=open_line.text)
         return
     if not kept:
-        await ctx.reply("VE-006", record=quote.number)
+        await ask_lines(ctx, quote)
         return
     ready = (
         button("price", ctx.texts["VE-113"], quote.id),
         *buy_buttons(ctx, quote.id),
         button("exit", ctx.texts["VE-114"]),
+        button("lines", ctx.texts["VE-139"], quote.id),
     )
     await ctx.reply("VE-007", buttons=ready, lines=drafts.listing(kept))
 
@@ -256,12 +273,13 @@ async def _offer(
     line: records.Line,
     candidates: Sequence[catalog_api.Product],
 ) -> None:
-    """VE-013: the products the line may be, with "Crear producto" and "Quitar línea"."""
+    """VE-013: the products the line may be, with "Crear producto", "Quitar línea" and "Volver"."""
     arg = f"{quote.id}_{drafts.token(line)}"
     rows: list[Button] = [
         button("prod", found.name[:BUTTONS_LABEL_MAX_CHARS], f"{arg}_{found.id}", found.name)
-        for found in candidates
+        for found in candidates[:_OFFER_ROWS]
     ]
     rows.append(button("make", ctx.texts["VE-115"], arg))
     rows.append(button("drop", ctx.texts["VE-117"], arg))
+    rows.append(button("lines", ctx.texts["VE-139"], quote.id))
     await ctx.reply("VE-013", buttons=tuple(rows), text=line.text)

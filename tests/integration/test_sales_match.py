@@ -55,8 +55,8 @@ async def _lines(pool: Pool) -> list[tuple[str, str, bool]]:
         return await cursor.fetchall()
 
 
-async def _draft(pool: Pool, tmp_path: Path, channel: Channel, sheet: FakeSheet) -> CatalogChat:
-    """A chat with a new draft, asked for its lines."""
+async def _started(pool: Pool, tmp_path: Path, channel: Channel, sheet: FakeSheet) -> tuple[CatalogChat, Any]:
+    """A chat with a new draft; return it with the VE-006 replies."""
     folders = FakeFolders(OPERATIONS)
     folders.add_top_folder("example-operations-folder-id")
     chat = sales_chat(pool, tmp_path, channel, deps=sales_deps(folders, sheet))
@@ -69,8 +69,31 @@ async def _draft(pool: Pool, tmp_path: Path, channel: Channel, sheet: FakeSheet)
     await chat.press("ven_new")
     replies = await chat.send("uno")
     replies = await chat.press(_button(replies, "Es este"))
+    return chat, replies
+
+
+async def _draft(pool: Pool, tmp_path: Path, channel: Channel, sheet: FakeSheet) -> CatalogChat:
+    """A chat with a new draft, asked for its lines."""
+    chat, replies = await _started(pool, tmp_path, channel, sheet)
     assert replies[-1].rule_id == "VE-006"
     return chat
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_lines_question_opens_the_menu_and_keeps_the_draft(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-006 carries "Volver", which answers VE-001 and keeps the draft."""
+    chat, replies = await _started(db_pool, tmp_path, channel, FakeSheet())
+    assert replies[-1].rule_id == "VE-006"
+    assert [b.title for b in replies[-1].buttons] == ["Volver"]
+
+    home = await chat.press(_button(replies, "Volver"))
+
+    assert [r.rule_id for r in home] == ["VE-001"]
+    async with db_pool.connection() as conn:
+        cursor = await conn.execute("SELECT state FROM sales_quotes")
+        assert await cursor.fetchall() == [("draft",)]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -83,7 +106,7 @@ async def test_known_products_are_taken_and_shown(db_pool: Pool, tmp_path: Path,
 
     assert [reply.rule_id for reply in replies] == ["VE-008", "VE-007"]
     assert "200 caja Gaseosa Ejemplo 500 ml" in replies[-1].text
-    assert [b.title for b in replies[-1].buttons] == ["Poner precios ya", "Salir (borrador)"]
+    assert [b.title for b in replies[-1].buttons] == ["Poner precios ya", "Salir (borrador)", "Volver"]
     assert await _lines(db_pool) == [("Gaseosa Ejemplo 500 ml", "200", True)]
 
 
@@ -200,3 +223,78 @@ async def test_a_line_typed_into_the_file_finds_its_product(db_pool: Pool, tmp_p
         ("gaseosa ejemplo 500ml", "3", False),
         ("algo nunca visto", "1", False),
     ]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_ready_lines_asks_ve_006_and_keeps_them(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-007 carries "Volver", which asks VE-006 and leaves the saved lines."""
+    await _product(db_pool, "Gaseosa Ejemplo 500 ml")
+    chat = await _draft(db_pool, tmp_path, channel, FakeSheet())
+    replies = await chat.send("200 gaseosa ejemplo 500 ml")
+    assert replies[-1].rule_id == "VE-007"
+
+    asked = await chat.press(_button(replies, "Volver"))
+
+    assert asked[-1].rule_id == "VE-006"
+    assert await _lines(db_pool) == [("Gaseosa Ejemplo 500 ml", "200", True)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_unknown_line_asks_ve_006_and_keeps_it(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-009 carries "Volver", which asks VE-006 and leaves the saved lines."""
+    chat = await _draft(db_pool, tmp_path, channel, FakeSheet())
+    replies = await chat.send("10 arroz")
+    assert replies[-1].rule_id == "VE-009"
+
+    asked = await chat.press(_button(replies, "Volver"))
+
+    assert asked[-1].rule_id == "VE-006"
+    assert await _lines(db_pool) == [("arroz", "10", False)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_product_choices_asks_ve_006_and_keeps_the_line(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-013 carries "Volver", which asks VE-006 and leaves the saved lines."""
+    await _product(db_pool, "Gaseosa Ejemplo 500 ml")
+    await _product(db_pool, "Gaseosa Ejemplo 3 L")
+    chat = await _draft(db_pool, tmp_path, channel, FakeSheet())
+    replies = await chat.send("10 gaseosa")
+    assert replies[-1].rule_id == "VE-013"
+
+    asked = await chat.press(_button(replies, "Volver"))
+
+    assert asked[-1].rule_id == "VE-006"
+    assert await _lines(db_pool) == [("gaseosa", "10", False)]
+
+
+async def test_product_choices_with_eight_candidates_fit_ten_rows(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: VE-013 cuts candidates so "Crear", "Quitar" and "Volver" fit 10 rows."""
+    for n in range(8):
+        await _product(db_pool, f"Gaseosa Ejemplo {n}")
+    chat = await _draft(db_pool, tmp_path, CHANNELS[0], FakeSheet())
+
+    replies = await chat.send("10 gaseosa")
+
+    assert replies[-1].rule_id == "VE-013"
+    assert len(replies[-1].buttons) == 10
+    assert [b.title for b in replies[-1].buttons][-3:] == ["Crear producto", "Quitar línea", "Volver"]
+
+
+async def test_volver_on_a_quotation_no_longer_a_draft_shows_its_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on a quotation that is no longer a draft shows its card."""
+    await _product(db_pool, "Gaseosa Ejemplo 500 ml")
+    chat = await _draft(db_pool, tmp_path, CHANNELS[0], FakeSheet())
+    replies = await chat.send("200 gaseosa ejemplo 500 ml")
+    back = _button(replies, "Volver")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET state = 'sent'")
+
+    card = await chat.press(back)
+
+    assert card[-1].rule_id == "VE-051"

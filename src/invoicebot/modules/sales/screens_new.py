@@ -159,7 +159,7 @@ async def create_draft(task: TaskContext, seams: Seams, msg: InboundMessage, cus
         ctx = await task.message_context(conn, msg)
         if ctx.focus is not None and ctx.focus.step == CREATING:
             await ctx.set_focus(LINES, {"quote": quote.id})
-        await ctx.reply("VE-006", record=quote.number)
+        await ctx.reply("VE-006", record=quote.number, buttons=(button("home", ctx.texts["VE-139"]),))
 
 
 class Origin(Protocol):
