@@ -1,0 +1,331 @@
+"""R-TX7, R-TX8: the tax refund requests, their decisions, credit and files, on real Postgres."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    OWNER,
+    CatalogChat,
+    Channel,
+    Replies,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import SETTINGS as EXPENSE_SETTINGS
+from integration.expenses_fakes import FakeFolders, FakeMedia, FakeSheet
+from invoicebot.kernel.pdf_unlock import PdfLocked, UnlockedPdf
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+#: A fixed day in the owner's time zone (America/Lima): 20/12/2026.
+NOW = datetime(2026, 12, 20, 15, tzinfo=UTC)
+FACTORIES = {name: AVAILABLE[name] for name in ("admin", "expenses", "tax")}
+
+_PDF = b"%PDF-1.4 tax refund"
+
+
+class _Unlocker:
+    async def unlock(self, data: bytes, password_names: Sequence[str]) -> UnlockedPdf:
+        raise PdfLocked
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_data(db_pool: Pool) -> AsyncIterator[None]:
+    """Empty the tax and expenses tables before and after each test."""
+
+    async def clear(conn: AsyncConnection[Any]) -> None:
+        await clear_expenses(conn)
+        await conn.execute("DELETE FROM tax_links")
+        await conn.execute("DELETE FROM tax_files")
+        await conn.execute("DELETE FROM tax_refunds")
+        await conn.execute("DELETE FROM tax_months")
+
+    async with db_pool.connection() as conn:
+        await clear(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear(conn)
+
+
+def _chat(
+    pool: Pool,
+    tmp_path: Path,
+    folders: FakeFolders | None = None,
+    media: FakeMedia | None = None,
+    channel: Channel = CHANNELS[0],
+    sender: str = OWNER,
+    **tax: Any,
+) -> CatalogChat:
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=folders or FakeFolders("root"),
+        sheets=FakeSheet(),
+        media=media or FakeMedia(),
+        data_dir=tmp_path,
+        pdf_unlocker=_Unlocker(),
+    )
+    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
+    chat.erp_modules = {
+        "expenses": EXPENSE_SETTINGS,
+        "tax": {"folder_id": "root", **tax},
+    }
+    return chat
+
+
+async def _send(chat: CatalogChat, text: str) -> Replies:
+    chat.at(NOW)
+    return await chat.send(text)
+
+
+async def _press(chat: CatalogChat, button_id: str) -> Replies:
+    chat.at(NOW)
+    return await chat.press(button_id)
+
+
+async def _send_file(chat: CatalogChat, name: str, mime: str, data: bytes) -> Replies:
+    chat.at(NOW)
+    return await chat.send_file(name, mime, data)
+
+
+def _button(replies: Replies, title: str) -> str:
+    return next(button.id for reply in replies for button in reply.buttons if button.title == title)
+
+
+def _titles(replies: Replies) -> list[str]:
+    return [button.title for button in replies[-1].buttons]
+
+
+async def _seed_refund(
+    pool: Pool,
+    *,
+    year: int = 2026,
+    month: int = 10,
+    amount: str = "8500.00",
+    filed_on: date | None = None,
+) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO tax_refunds (year, month, amount, filed_on, state) "
+            "VALUES (%s, %s, %s, %s, 'filed') RETURNING id",
+            (year, month, Decimal(amount), filed_on or date(year, month, 10)),
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def _book_row(
+    pool: Pool,
+    *,
+    day: date,
+    out_pen: str | None = None,
+    in_pen: str | None = None,
+    concept: str = "Movimiento",
+    state: str = "present",
+) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+            "in_pen, out_pen, state) VALUES ('owner', %s, 'BCA', %s, %s, %s, %s, %s, %s) RETURNING id",
+            (
+                f"tax-refunds-{uuid4().hex}",
+                day,
+                day.isoformat(),
+                concept,
+                None if in_pen is None else Decimal(in_pen),
+                None if out_pen is None else Decimal(out_pen),
+                state,
+            ),
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def _open_list(chat: CatalogChat) -> Replies:
+    home = await _send(chat, "/impuestos")
+    return await _press(chat, _button(home, "Devoluciones"))
+
+
+async def _start_request(chat: CatalogChat, month_title: str, text: str) -> Replies:
+    listed = await _open_list(chat)
+    months = await _press(chat, _button(listed, "Nueva solicitud"))
+    await _press(chat, _button(months, month_title))
+    return await _send(chat, text)
+
+
+async def _open_card(chat: CatalogChat, title: str = "1") -> Replies:
+    listed = await _open_list(chat)
+    return await _press(chat, _button(listed, title))
+
+
+async def test_home_offers_an_empty_refunds_list(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX7: "Devoluciones" on the home opens an empty list still offering a new request."""
+    chat = _chat(db_pool, tmp_path)
+
+    listed = await _open_list(chat)
+
+    assert listed.texts_with("IM-022") == ["Admin\nDevoluciones de IGV\nTodavía no hay solicitudes."]
+    assert _titles(listed) == ["Nueva solicitud", "Volver"]
+
+
+async def test_a_request_without_a_date_is_filed_today(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX7: a new request with just an amount is filed on today's date and shows its card."""
+    chat = _chat(db_pool, tmp_path)
+
+    replies = await _start_request(chat, "Noviembre", "8500.00")
+
+    [card] = replies.texts_with("IM-021")
+    assert "Devolución · noviembre 2026 · S/ 8,500.00" in card
+    assert "Estado: presentada 20/12" in card
+    assert "Archivos: —" in card
+    assert _titles(replies) == ["Aprobada", "Marcar abono", "Rechazada", "Adjuntar archivo", "Volver"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT year, month, amount, filed_on, state FROM tax_refunds")
+        assert await cur.fetchall() == [(2026, 11, Decimal("8500.00"), date(2026, 12, 20), "filed")]
+
+
+async def test_a_request_with_a_date_keeps_that_day(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX7: a request typed with ``dd/mm`` keeps that day as the day filed."""
+    chat = _chat(db_pool, tmp_path)
+
+    replies = await _start_request(chat, "Noviembre", "8500.00 10/11")
+
+    [card] = replies.texts_with("IM-021")
+    assert "Estado: presentada 10/11" in card
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT filed_on FROM tax_refunds")
+        assert await cur.fetchall() == [(date(2026, 11, 10),)]
+
+
+@pytest.mark.parametrize("typed", ["8500.00 25/12/2026", "8500.00 32/11", "8500.00 manana"])
+async def test_a_bad_or_future_date_is_refused(db_pool: Pool, tmp_path: Path, typed: str) -> None:
+    """R-TX7: an invalid or future date answers IM-031 and files nothing."""
+    chat = _chat(db_pool, tmp_path)
+
+    replies = await _start_request(chat, "Noviembre", typed)
+
+    assert replies.texts_with("IM-031")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM tax_refunds")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_a_second_live_request_of_the_month_is_refused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX7: one live request per month; a second one answers IM-028."""
+    await _seed_refund(db_pool, month=11)
+    chat = _chat(db_pool, tmp_path)
+
+    replies = await _start_request(chat, "Noviembre", "9000.00")
+
+    assert replies.texts_with("IM-028")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM tax_refunds")
+        assert await cur.fetchone() == (1,)
+
+
+async def test_approved_request_lists_credit_inflows_and_becomes_paid(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX8: an approved request lists only inflows, and a tap links the row and sets it paid."""
+    refund_id = await _seed_refund(db_pool, month=10, amount="8500.00")
+    inflow = await _book_row(db_pool, day=date(2026, 10, 15), in_pen="8500.00", concept="Devolucion SUNAT")
+    await _book_row(db_pool, day=date(2026, 10, 16), out_pen="1240.00", concept="Pago impuestos")
+    await _book_row(db_pool, day=date(2026, 9, 30), in_pen="999.00", concept="Antes del mes")
+    chat = _chat(db_pool, tmp_path)
+
+    card = await _open_card(chat)
+    assert "Estado: presentada 10/10" in card.texts_with("IM-021")[0]
+    approved = await _press(chat, _button(card, "Aprobada"))
+    assert "Estado: aprobada 20/12" in approved.texts_with("IM-021")[0]
+    assert _titles(approved) == ["Marcar abono", "Rechazada", "Adjuntar archivo", "Volver"]
+
+    offered = await _press(chat, _button(approved, "Marcar abono"))
+    [lines] = offered.texts_with("IM-029")
+    assert '1. 15/10 · BCA · S/ 8,500.00 · "Devolucion SUNAT"' in lines
+    assert "Pago impuestos" not in lines
+    assert "Antes del mes" not in lines
+    assert _titles(offered) == ["1", "No está", "Volver"]
+
+    paid = await _press(chat, _button(offered, "1"))
+    [after] = paid.texts_with("IM-021")
+    assert "Estado: abonada 20/12" in after
+    assert _titles(paid) == ["Adjuntar archivo", "Volver"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT state, decided_on FROM tax_refunds WHERE id = %s", (refund_id,))
+        assert await cur.fetchone() == ("paid", date(2026, 12, 20))
+        cur = await conn.execute(
+            "SELECT book_row_id, refund_id FROM tax_links WHERE book_row_id = %s", (inflow,)
+        )
+        assert await cur.fetchone() == (inflow, refund_id)
+
+
+async def test_a_rejected_request_has_no_decision_buttons(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX8: a rejected request offers only attaching a file and going back."""
+    await _seed_refund(db_pool, month=9)
+    chat = _chat(db_pool, tmp_path)
+    card = await _open_card(chat)
+
+    rejected = await _press(chat, _button(card, "Rechazada"))
+
+    assert "Estado: rechazada 20/12" in rejected.texts_with("IM-021")[0]
+    assert _titles(rejected) == ["Adjuntar archivo", "Volver"]
+
+
+async def test_a_stale_approve_press_on_a_paid_request_is_refused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX8: pressing an old "Aprobada" button on a paid request answers IM-030."""
+    await _seed_refund(db_pool, month=8)
+    await _book_row(db_pool, day=date(2026, 8, 20), in_pen="8500.00", concept="Devolucion")
+    chat = _chat(db_pool, tmp_path)
+    card = await _open_card(chat)
+    approve_button = _button(card, "Aprobada")
+    approved = await _press(chat, approve_button)
+    offered = await _press(chat, _button(approved, "Marcar abono"))
+    paid = await _press(chat, _button(offered, "1"))
+    assert paid.texts_with("IM-021")
+
+    stale = await _press(chat, approve_button)
+
+    assert stale.texts_with("IM-030")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT state, decided_on FROM tax_refunds")
+        assert await cur.fetchone() == ("paid", date(2026, 12, 20))
+
+
+async def test_a_refund_file_is_saved_and_returns_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX8: "Adjuntar archivo" on a refund saves ``Devolucion_MM-YYYY`` and closes the focus."""
+    refund_id = await _seed_refund(db_pool, month=9)
+    folders, media = FakeFolders("root"), FakeMedia()
+    chat = _chat(db_pool, tmp_path, folders, media)
+    card = await _open_card(chat)
+
+    ask = await _press(chat, _button(card, "Adjuntar archivo"))
+    assert ask.texts_with("IM-013")
+    replies = await _send_file(chat, "devolucion.pdf", "application/pdf", _PDF)
+
+    assert replies.texts_with("IM-017") == ["Admin\nGuardé Devolucion_09-2026.pdf."]
+    [shown] = replies.texts_with("IM-021")
+    assert "Archivos: Devolucion_09-2026.pdf" in shown
+    put = [args for method, args in folders.calls if method == "put_file"]
+    assert set(folders.files_in(put[0][0])) == {"Devolucion_09-2026.pdf"}
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT kind, name, refund_id FROM tax_files")
+        assert await cur.fetchall() == [("refund", "Devolucion_09-2026.pdf", refund_id)]
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)

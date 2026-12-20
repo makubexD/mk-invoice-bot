@@ -178,7 +178,7 @@ async def test_the_home_lists_a_due_month_and_refunds_in_progress(db_pool: Pool,
     [home] = replies.texts_with("IM-001")
     assert "Noviembre · por pagar S/ 1,240.00 (guía recibida)" in home
     assert "Devoluciones en trámite: 2 · S/ 14,600.00" in home
-    assert _titles(replies) == ["Noviembre", "Octubre", "Otro mes"]
+    assert _titles(replies) == ["Noviembre", "Octubre", "Otro mes", "Devoluciones"]
 
 
 async def test_other_months_are_the_closed_ones_from_the_first_on(db_pool: Pool, tmp_path: Path) -> None:

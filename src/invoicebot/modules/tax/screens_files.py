@@ -6,14 +6,15 @@ database transaction (R-TX6).
 
 from __future__ import annotations
 
-from decimal import Decimal
+import re
+from dataclasses import dataclass
 from functools import partial
+from typing import Any
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.files import MediaRefused, kind_of
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.tax import files, records, texts_es
 from invoicebot.modules.tax.screens import (
     Seams,
@@ -23,22 +24,40 @@ from invoicebot.modules.tax.screens import (
     screen,
     show_month,
     step,
+    typed_soles,
 )
+from invoicebot.modules.tax.screens_refunds import show_refund
 
 #: The focus step that waits for the guide or proof file, and the one that waits for the amount.
 FILE_STEP = "tax_file"
 AMOUNT_STEP = "tax_amount"
 #: The extensions a tax file may have, told by its first bytes (R-TX6).
 _EXTENSIONS = frozenset({"pdf", "jpg", "png"})
-_KINDS = frozenset({"guide", "proof"})
+#: The kinds a month takes, and the extra kind a refund takes (R-TX8).
+_MONTH_KINDS = frozenset({"guide", "proof"})
+_FILE_KINDS = _MONTH_KINDS | {"refund"}
+_REFUND_ID = re.compile(r"[0-9]{1,18}")
 
 
-def _typed_soles(text: str) -> Decimal | None:
-    """The soles amount typed, or None when it is not one: over zero, at most two decimals (R-TX2)."""
-    found = expenses_api.typed_amount(text)
-    if found is None or found[1] == "USD":
+@dataclass(frozen=True)
+class _Target:
+    """Where a sent tax file goes: its month and kind, plus the refund for a refund file."""
+
+    year: int
+    month: int
+    kind: str
+    refund_id: int | None = None
+
+
+def _target(state: dict[str, Any]) -> _Target | None:
+    """The focus state as a target, or None when it is missing or malformed."""
+    year, month = state.get("year"), state.get("month")
+    kind, refund_id = state.get("kind"), state.get("refund_id")
+    if not isinstance(year, int) or not isinstance(month, int) or kind not in _FILE_KINDS:
         return None
-    return found[0]
+    if kind == "refund":
+        return _Target(year, month, kind, refund_id) if isinstance(refund_id, int) else None
+    return _Target(year, month, kind)
 
 
 async def _answer(task: TaskContext, msg: InboundMessage, text_id: str) -> None:
@@ -68,7 +87,7 @@ async def _attach(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
 async def _filekind(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Wait for the chosen kind's file (R-TX6)."""
     key, _, kind = arg.partition("_")
-    if kind not in _KINDS:
+    if kind not in _MONTH_KINDS:
         await ctx.reply("IM-030")
         return
     found = allowed_month(ctx, seams, key)
@@ -83,9 +102,8 @@ async def _filekind(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
 @step(FILE_STEP)
 async def _sent_file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: str) -> None:
     """Take the sent file and file it after the commit; a refused or wrong kind is not saved (R-TX6)."""
-    state = ctx.focus.state if ctx.focus is not None else {}
-    year, month, kind = state.get("year"), state.get("month"), state.get("kind")
-    if not isinstance(year, int) or not isinstance(month, int) or kind not in _KINDS:
+    target = _target(ctx.focus.state if ctx.focus is not None else {})
+    if target is None:
         await ctx.reply("IM-030")
         return
     if not msg.attachments:
@@ -93,13 +111,11 @@ async def _sent_file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _tex
         await ctx.reply("IM-019" if msg.refused_file else "IM-013")
         return
     await ctx.reply("IM-016")
-    ctx.after_commit(partial(_file_job, msg, seams, year, month, kind))
+    ctx.after_commit(partial(_file_job, msg, seams, target))
 
 
-async def _file_job(
-    msg: InboundMessage, seams: Seams, year: int, month: int, kind: str, task: TaskContext
-) -> None:
-    """Save the sent file in Drive and record it, then answer (R-TX6)."""
+async def _file_job(msg: InboundMessage, seams: Seams, target: _Target, task: TaskContext) -> None:
+    """Save the sent file in Drive and record it, then answer (R-TX6, R-TX8)."""
     try:
         file = await seams.media.read(msg.channel, msg.attachments[0])
     except MediaRefused:
@@ -110,7 +126,15 @@ async def _file_job(
         return
     try:
         name = await files.save(
-            task, seams.folders, seams.settings.folder_id, year, month, kind, file.data, msg.profile_id
+            task,
+            seams.folders,
+            seams.settings.folder_id,
+            target.year,
+            target.month,
+            target.kind,
+            file.data,
+            msg.profile_id,
+            refund_id=target.refund_id,
         )
     except StorageUnavailable:
         await _answer(task, msg, "IM-018")
@@ -118,12 +142,30 @@ async def _file_job(
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         await ctx.reply("IM-017", file=name)
-        if kind == "guide":
-            await ctx.set_focus(AMOUNT_STEP, {"year": year, "month": month})
+        if target.kind == "guide":
+            await ctx.set_focus(AMOUNT_STEP, {"year": target.year, "month": target.month})
             await ctx.reply("IM-014")
+        elif target.refund_id is not None:
+            await ctx.close_focus()
+            await show_refund(ctx, target.refund_id)
         else:
             await ctx.close_focus()
-            await show_month(ctx, year, month)
+            await show_month(ctx, target.year, target.month)
+
+
+@screen("refundattach")
+async def _refund_attach(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Wait for a file for the refund (R-TX8)."""
+    refund_id = int(arg) if _REFUND_ID.fullmatch(arg) else None
+    refund = None if refund_id is None else await records.get_refund(ctx.conn, refund_id)
+    if refund is None:
+        await ctx.reply("IM-030")
+        return
+    await ctx.set_focus(
+        FILE_STEP,
+        {"year": refund.year, "month": refund.month, "kind": "refund", "refund_id": refund.id},
+    )
+    await ctx.reply("IM-013")
 
 
 @screen("amount")
@@ -146,7 +188,7 @@ async def _typed_amount(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage,
     if not isinstance(year, int) or not isinstance(month, int):
         await ctx.reply("IM-030")
         return
-    amount = _typed_soles(text)
+    amount = typed_soles(text)
     if amount is None:
         await ctx.reply("IM-015")
         return

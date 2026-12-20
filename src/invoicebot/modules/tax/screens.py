@@ -60,6 +60,14 @@ def amount_text(amount: Decimal) -> str:
     return f"{amount:,.2f}"
 
 
+def typed_soles(text: str) -> Decimal | None:
+    """The soles amount typed, or None when it is not one: over zero, at most two decimals (R-TX2)."""
+    found = expenses_api.typed_amount(text)
+    if found is None or found[1] == "USD":
+        return None
+    return found[0]
+
+
 def typed_amount(ctx: ModuleContext, amount: Decimal | None) -> str:
     """The typed guide amount, or IM-517 while the guide has none."""
     return ctx.texts[texts_es.AMOUNT_MISSING] if amount is None else amount_text(amount)
@@ -106,6 +114,7 @@ async def _present_ids(ctx: ModuleContext, months: Sequence[records.Month]) -> s
 def _home_buttons(ctx: ModuleContext, seams: Seams, today: date) -> tuple[Button, ...]:
     buttons = [_month_button(year, month) for year, month in closed(seams, today)[:2]]
     buttons.append(button("other", ctx.texts[texts_es.OTHER_MONTH], 0))
+    buttons.append(button("refunds", ctx.texts[texts_es.REFUNDS], 0))
     return tuple(buttons)
 
 
