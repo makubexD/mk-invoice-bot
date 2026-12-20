@@ -924,10 +924,11 @@ async def test_two_equal_income_rows_after_an_unread_correction_and_a_shift_stay
     assert (await _cells(env, 9))[3] == Decimal("100.00")
 
 
+@pytest.mark.parametrize("payment", [Decimal("2500.00"), Decimal("3500.00")])
 async def test_a_landed_unread_itf_confirmation_is_not_overwritten_by_the_pass(
-    db_pool: Any, env: ExpensesEnv, task: TaskContext
+    db_pool: Any, env: ExpensesEnv, task: TaskContext, payment: Decimal
 ) -> None:
-    """R-G41: a landed unread correction to the confirmed concept is not retried by the pass."""
+    """R-G41: the pass leaves a landed unread confirmation alone, even when the day's total changes."""
     _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
     await _run(env, task)
     row = next(r for r in await _rows(db_pool) if r.kind == "itf")
@@ -945,6 +946,7 @@ async def test_a_landed_unread_itf_confirmation_is_not_overwritten_by_the_pass(
     env.sheets.after_write = None
     assert (await _cells(env, 8))[2] == book.ITF_CONFIRMED
     writes = len(env.sheets.writes)
+    await _set_movement(db_pool, payment)
 
     await itf.refresh(env, task)
 

@@ -148,11 +148,11 @@ async def _refresh_day(
     total = day_total(found.amounts)
     row = found.row
     if row is not None:
-        if row.state == "gone" or row.concept == book.ITF_CONFIRMED or row.id in linked:
+        # An unread correction to the confirmed concept may stand in the sheet: it counts as confirmed.
+        concepts = {row.concept, unfinished.get(row.id, row).concept}
+        if row.state == "gone" or book.ITF_CONFIRMED in concepts or row.id in linked:
             return False
-        pending = unfinished.get(row.id)
-        retry = pending is not None and pending.concept != book.ITF_CONFIRMED
-        if _amount_of(row) != total or row.concept != found.concept or retry:
+        if _amount_of(row) != total or row.concept != found.concept or row.id in unfinished:
             outcome = await book.correct_itf(
                 task.transaction,
                 env.sheets,
