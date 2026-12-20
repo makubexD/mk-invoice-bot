@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from integration import results_db
 from integration.catalog_chat import (
     CHANNELS,
     DB_CHATTER,
@@ -21,6 +22,7 @@ from integration.catalog_chat import (
     Replies,
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
+from integration.results_chat import _no_results  # noqa: F401  autouse once imported
 from integration.test_erp_join_requests import (
     STRANGER,
     _Bot,
@@ -29,6 +31,7 @@ from integration.test_erp_join_requests import (
     erp_yaml,  # noqa: F401  a fixture
     owner_prefers,  # noqa: F401  a fixture
 )
+from integration.test_expenses_container_question import _stub
 from integration.test_reimbursement_approval import (
     _World,
     clean_money,  # noqa: F401  autouse once imported
@@ -96,6 +99,42 @@ async def _approve(owner: CatalogChat, claim_id: int) -> Replies:
     """Press [Aprobar] and the first category."""
     categories = await owner.press(f"rc_ok_{claim_id}")
     return await owner.press(next(b.id for b in categories[0].buttons if b.id.startswith("rc_cat_")))
+
+
+def _container_modules(chat: CatalogChat, *, results_on: bool) -> None:
+    """Switch on the stub sales and results modules the container question checks (R-W1, R-W6)."""
+    chat.add_module("sales", _stub("sales", "vx_"))
+    if results_on:
+        chat.add_module("results", _stub("results", "rx_"))
+    chat.erp_modules["sales"] = {}
+
+
+async def _container_world(
+    db_pool: Pool, tmp_path: Path, *, results_on: bool = True
+) -> tuple[_World, CatalogChat, int]:
+    """A pending claim of ana, an accepted quotation, and the owner's chat with the modules on."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER, channel="telegram")
+    _container_modules(world.chat, results_on=results_on)
+    async with db_pool.connection() as conn:
+        await results_db.sale(conn, "COT-2026-014", "100")
+    _person, claim_id = await _sender_and_claim(world)
+    await world.chat.press(f"rc_paid_{claim_id}")
+    await world.chat.send("Cinta")
+    owner = world.owner_chat("telegram")
+    _container_modules(owner, results_on=results_on)
+    return world, owner, claim_id
+
+
+async def _approve_in(owner: CatalogChat, claim_id: int, title: str) -> Replies:
+    """Press [Aprobar], page to the category ``title`` and press it."""
+    replies = await owner.press(f"rc_ok_{claim_id}")
+    while True:
+        found = next((b.id for sent in replies for b in sent.buttons if b.title == title), None)
+        if found is not None:
+            return await owner.press(found)
+        more = next((b.id for sent in replies for b in sent.buttons if b.id.startswith("rc_more_")), None)
+        assert more is not None, [b.title for sent in replies for b in sent.buttons]
+        replies = await owner.press(more)
 
 
 async def test_an_old_claim_is_filed_in_the_month_it_is_approved(db_pool: Pool, tmp_path: Path) -> None:
@@ -446,6 +485,48 @@ async def test_double_tap_on_a_category_makes_one_expense(db_pool: Pool, tmp_pat
     assert _ids(await owner.press(f"rc_ok_{claim_id}")) == ["RC-008"]
     assert await world.rows("SELECT count(*) FROM expenses_expenses") == [(1,)]
     assert [rule for rule, _ in await _outbox(world, person, mark)] == ["RC-019"]
+
+
+async def test_approving_a_container_category_asks_the_question_and_links(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-W6: after "Aprobado", GA-041 offers the number and "De ninguno"; pressing it links."""
+    world, owner, claim_id = await _container_world(db_pool, tmp_path)
+
+    done = await _approve_in(owner, claim_id, "Transporte")
+
+    assert "Aprobado" in done.texts_with("RC-017")[0]
+    [question] = [sent for sent in done if sent.rule_id == "GA-041"]
+    assert [b.title for b in question.buttons] == ["COT-2026-014", "De ninguno"]
+    answered = await owner.press(next(b.id for b in question.buttons if b.title == "COT-2026-014"))
+
+    assert "COT-2026-014" in answered.texts_with("GA-042")[0]
+    assert await world.rows(
+        "SELECT ec.container_number FROM expenses_containers ec"
+        " JOIN receipts_claims rc ON rc.expense_id = ec.expense_id"
+    ) == [("COT-2026-014",)]
+
+
+async def test_approving_another_category_does_not_ask_a_container(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W1, R-W6: a category that is not a container's cost gets no GA-041."""
+    world, owner, claim_id = await _container_world(db_pool, tmp_path)
+
+    done = await _approve_in(owner, claim_id, "Combustible")
+
+    assert done.texts_with("RC-017")
+    assert not done.texts_with("GA-041")
+    assert await world.rows("SELECT count(*) FROM expenses_containers") == [(0,)]
+
+
+async def test_with_results_off_a_container_category_does_not_ask(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W1: with the results module off, a container category gets no GA-041."""
+    world, owner, claim_id = await _container_world(db_pool, tmp_path, results_on=False)
+
+    done = await _approve_in(owner, claim_id, "Transporte")
+
+    assert done.texts_with("RC-017")
+    assert not done.texts_with("GA-041")
+    assert await world.rows("SELECT count(*) FROM expenses_containers") == [(0,)]
 
 
 async def test_a_second_claim_of_the_same_document_is_flagged_and_cannot_be_approved_twice(
