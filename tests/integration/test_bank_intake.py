@@ -45,7 +45,7 @@ from invoicebot.modules.bank import store as bank_store
 from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.queue.worker import HEAVY
-from invoicebot.store.ops_state import claim
+from invoicebot.store.ops_state import claim, delete
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -118,13 +118,21 @@ def _with_lines(
 ZIP = "application/zip"
 
 
-def _zip(*members: tuple[str, bytes]) -> bytes:
-    """Build an uncompressed zip in memory with the given members in order."""
+def _zip(*members: tuple[str, bytes], compression: int = zipfile.ZIP_STORED) -> bytes:
+    """Build a zip in memory with the given members in order."""
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED) as archive:
+    with zipfile.ZipFile(buffer, "w", compression=compression) as archive:
         for name, data in members:
             archive.writestr(name, data)
     return buffer.getvalue()
+
+
+def _encrypted_zip(*members: tuple[str, bytes]) -> bytes:
+    """Build a zip whose first member is flagged encrypted in the central directory."""
+    raw = bytearray(_zip(*members))
+    central = raw.find(b"PK\x01\x02")
+    raw[central + 8] |= 0x1
+    return bytes(raw)
 
 
 def _media_limits() -> MediaLimits:
@@ -1343,3 +1351,101 @@ async def test_zip_without_a_waiting_bank_step_is_refused_and_files_nothing(
 
     assert [r.rule_id for r in replies] == ["BR-E07"]
     assert (unopened.uploads(), await unopened.rows()) == ([], {})
+
+
+async def test_zip_files_the_good_statement_and_names_the_failed_one_in_ba055(
+    bank: _Bank, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G55: a statement whose upload fails is named in BA-055, the other is filed, no K-001,
+    and the after-commit job fails to the admins.
+    """
+    async with bank.pool.connection() as conn, conn.transaction():
+        await delete(conn, "K-033:bank")
+    bank.folders.fail("put_file")
+    data = _zip(("soles.pdf", _pen()), ("dolares.pdf", _usd()))
+
+    replies = await bank.send(data, ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-002", "BA-055", "K-033"]
+    assert replies[1].text == f"{HEADING}No pude archivar: soles.pdf. Envíalos de nuevo en un momento."
+    folder_id = await bank.year_folder("Banco B", "Dolares")
+    assert list(bank.folders.files_in(folder_id)) == [NAME_USD]
+    assert list(await bank.rows()) == ["BB-USD"]
+    assert "ERP module bank after-commit job failed" in caplog.messages
+
+
+async def test_zip_names_a_pdf_over_the_cap_in_ba056_and_files_the_good_one(bank: _Bank) -> None:
+    """R-G55: a PDF over the size cap is named in BA-056, the good one is filed and no BA-050 is sent."""
+    cap = _media_limits().max_bytes.pdf
+    big = b"%PDF-1.7 " + b"x" * cap
+    data = _zip(("soles.pdf", _pen()), ("grande.pdf", big))
+
+    replies = await bank.send(data, ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-002", "BA-056"]
+    assert replies[1].text == f"{HEADING}Sin cambios, pesan demasiado: grande.pdf."
+    assert [args[1] for args in bank.uploads()] == [NAME_PEN]
+    assert list(await bank.rows()) == ["BA-PEN"]
+
+
+async def test_zip_over_the_compression_ratio_answers_ba054(bank: _Bank) -> None:
+    """R-G55: a zip over the compression ratio answers BA-054 and files nothing."""
+    data = _zip(
+        ("soles.pdf", _pen()),
+        ("relleno.txt", b"a" * 100_000),
+        compression=zipfile.ZIP_DEFLATED,
+    )
+
+    replies = await bank.send(data, ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-054"]
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
+async def test_zip_with_an_encrypted_member_answers_ba052(bank: _Bank) -> None:
+    """R-G55: a zip with an encrypted member answers BA-052 and files nothing."""
+    replies = await bank.send(_encrypted_zip(("soles.pdf", _pen())), ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-052"]
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
+async def _one_month_bank(pool: Pool, tmp_path: Path) -> _Bank:
+    """A bank whose only pending statement is BA-PEN November: BB-USD starts in December."""
+    async with pool.connection() as conn:
+        await clear_expenses(conn)
+    chat = _Bank(pool, tmp_path)
+    chat.chat.erp_modules["bank"]["accounts"] = [BA_PEN, {**BB_USD, "first_month": "2026-12"}]
+    return chat
+
+
+async def test_zip_sends_ba050_after_its_first_pdf_closes_the_step(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G55: after the first PDF closes the step (BA-011), a non-statement PDF is still named in BA-050."""
+    bank = await _one_month_bank(db_pool, tmp_path)
+    await bank.open()
+    invoice = statement_pdf(["FACTURA ELECTRONICA", "Total 100.00"])
+    data = _zip(("soles.pdf", _pen()), ("factura.pdf", invoice))
+
+    replies = await bank.send(data, ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-011", "BA-050"]
+    assert replies[1].text == f"{HEADING}Sin cambios, no parecen estados de cuenta: factura.pdf."
+    assert [args[1] for args in bank.uploads()] == [NAME_PEN]
+    assert list(await bank.rows()) == ["BA-PEN"]
+    assert await bank.focus() is None
+
+
+async def test_zip_files_a_second_statement_after_the_first_closes_the_step(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G55: after the first PDF closes the step (BA-011), a second statement is still filed."""
+    bank = await _one_month_bank(db_pool, tmp_path)
+    await bank.open()
+    data = _zip(("soles.pdf", _pen()), ("dolares.pdf", _usd()))
+
+    replies = await bank.send(data, ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-011", "BA-011"]
+    assert [args[1] for args in bank.uploads()] == [NAME_PEN, NAME_USD]
+    assert set(await bank.rows()) == {"BA-PEN", "BB-USD"}
+    assert await bank.focus() is None

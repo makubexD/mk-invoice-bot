@@ -97,7 +97,8 @@ class _Setup:
         await chat.ready()
         door = chat._intake.front_door  # type: ignore[union-attr]  # ready() builds the intake
         assert door is not None
-        [found] = getattr(door.registry.by_name("expenses"), name)
+        tasks = getattr(door.registry.by_name("expenses"), name)
+        [found] = [each for each in tasks if name == "daily" or each.key == "sync"]
         world = _World(self.pool, self.tmp_path, self.folders, self.sheet)
         return await world.run(chat, lambda task: found.run(_OnDay(task, _TURNED_ON.day)))
 

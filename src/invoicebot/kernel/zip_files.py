@@ -1,7 +1,7 @@
 """Open a statement zip in memory: its PDFs within the media caps (R-G55).
 
 Nothing from the archive reaches the disk. A member that is not a PDF, or a PDF over its cap, keeps its
-cleaned name and no bytes.
+cleaned name and no bytes; a PDF over its cap is marked ``too_big``.
 """
 
 from __future__ import annotations
@@ -30,10 +30,11 @@ class Unopened(StrEnum):
 
 @dataclass(frozen=True)
 class Entry:
-    """One file of a statement zip: its cleaned name and bytes, ``None`` unless a PDF under the cap."""
+    """One file of a statement zip: its cleaned name, bytes and whether it is a PDF over the cap."""
 
     name: str
     data: bytes | None
+    too_big: bool = False
 
 
 def unpack(data: bytes, limits: MediaLimits) -> list[Entry] | Unopened:
@@ -62,7 +63,8 @@ def _entries(data: bytes, pdf_cap: int) -> list[Entry]:
                 continue
             name = clean_file_name(info.filename)
             if name is not None:
-                found.append(Entry(name, _pdf_bytes(archive, info, pdf_cap)))
+                content, too_big = _pdf_bytes(archive, info, pdf_cap)
+                found.append(Entry(name, content, too_big))
     return found
 
 
@@ -72,10 +74,14 @@ def _is_skipped(filename: str) -> bool:
     return parts[-1].startswith(".") or _MACOSX in parts[:-1]
 
 
-def _pdf_bytes(archive: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> bytes | None:
-    """Return the member's bytes when it is a PDF within ``cap``, else ``None`` without reading it."""
-    if not info.filename.lower().endswith(_PDF_SUFFIX) or info.file_size > cap:
-        return None
+def _pdf_bytes(archive: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> tuple[bytes | None, bool]:
+    """Return the member's bytes if it is a PDF within ``cap``, and whether it is a PDF over ``cap``."""
+    if not info.filename.lower().endswith(_PDF_SUFFIX):
+        return None, False
+    if info.file_size > cap:
+        return None, True
     with archive.open(info) as member:
         content = member.read(cap + 1)
-    return content if len(content) <= cap else None
+    if len(content) > cap:
+        return None, True
+    return content, False

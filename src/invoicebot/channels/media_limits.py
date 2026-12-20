@@ -148,7 +148,7 @@ def document_kind(mime: str) -> AttachmentKind | None:
 
 def is_zip_document(mime: str, name: str | None) -> bool:
     """Return whether a channel document is a .zip the bank step may take (R-G55)."""
-    if mime in {"application/zip", "application/x-zip-compressed"}:
+    if mime in {"application/zip", "application/x-zip-compressed", "application/x-zip", "multipart/x-zip"}:
         return True
     return mime == "application/octet-stream" and name is not None and name.lower().endswith(".zip")
 

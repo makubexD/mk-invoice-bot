@@ -102,6 +102,7 @@ __all__ = [
     "save_matches",
     "skip_lines",
     "statement_lines",
+    "statements_unread",
     "unmatched_statements",
 ]
 
@@ -379,6 +380,29 @@ async def save_matches(
     return await store.save_matches(conn, code, year, month, links, asks=asks)
 
 
+async def _live_bank(conn: store.Conn, erp: ErpConfig) -> LiveSection[BankSettings]:
+    """The bank settings as they are now: the host file's accounts with the stored changes on top."""
+    host = BankSettings.from_erp(erp)
+    live = LiveSection(erp.modules["bank"], BankSettings.model_validate, _account_settings(host))
+    live.load(await stored_settings(conn))
+    return live
+
+
+async def statements_unread(conn: store.Conn, erp: ErpConfig, year: int, month: int) -> bool:
+    """Whether a statement of the month still has its lines neither read nor failed (R-G42, E-D751).
+
+    False unless ``bank`` is in ``erp.enabled``. Only accounts in the live settings count: the backfill
+    skips the others, so an unread row of an account no longer in the settings is no wait.
+    """
+    if "bank" not in erp.enabled:
+        return False
+    live = await _live_bank(conn, erp)
+    return any(
+        row.year == year and row.month == month and live.current.account(row.account_code) is not None
+        for row in await store.unread_statements(conn)
+    )
+
+
 async def month_lines(
     conn: store.Conn,
     erp: ErpConfig,
@@ -394,7 +418,5 @@ async def month_lines(
     """
     if "bank" not in erp.modules:
         return ()
-    host = BankSettings.from_erp(erp)
-    live = LiveSection(erp.modules["bank"], BankSettings.model_validate, _account_settings(host))
-    live.load(await stored_settings(conn))
+    live = await _live_bank(conn, erp)
     return month_check(live.current, await store.statements_of_month(conn, year, month), book, year, month)
