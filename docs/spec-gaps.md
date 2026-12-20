@@ -65,10 +65,8 @@ Re-checked 2026-12-15 against `src/`, `migrations/` and `tests/`: requirements `
 No bug. The spec lagged the code in R-A2 (Módulos, SUNAT, join list), R-A10 (areas), R-A19 (groups), R-A40 (text ids), E-D525
 (owner-only Ajustes settings) and §3 (`switch/`, `setup/`, `capture/docs/` rows); now brought up to the code.
 
-Two product gaps, low, left open:
+One product gap, low, left open:
 
-- R-A23 covers the editor steps only. The invite name, the invite number, the cover date and the person's e-mail steps still
-  take a first word that is a command as the command, so an invite name such as "Ventas" opens that command.
 - R-A26 and R-A17: the one-line address rule lives in the chat taker (`settings_records._take_address`), not in the
   `CompanyAnexo` model, so a multi-line address in the host file passes the model. Low: the host file is the owner's.
 

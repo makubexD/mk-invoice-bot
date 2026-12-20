@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -52,9 +52,9 @@ from invoicebot.kernel.people import (
     hash_code,
     telegram_link_text,
 )
-from invoicebot.kernel.registry import AREAS
+from invoicebot.kernel.registry import AREAS, Catalog, MenuEntry, Module, ModuleContext
 from invoicebot.kernel.texts_es import KERNEL
-from invoicebot.kernel.wiring import ErpWiring, erp_wiring
+from invoicebot.kernel.wiring import ErpWiring, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin import person_channels
 from invoicebot.modules.admin.handler import PICK_PREFIX
@@ -109,6 +109,26 @@ def _config() -> Config:
     return cfg.model_copy(update={"profiles": {OWNER: owner}, "channels": channels})
 
 
+class _Recorder:
+    """The fake ``ventas`` module's handler: it records each command it is given."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
+        self.calls.append(msg.text)
+
+
+def _ventas_factory(recorder: _Recorder) -> ModuleFactory:
+    """Return the factory of a fake ``ventas`` module whose handler is ``recorder``."""
+
+    def build(erp: Any, roles: Any, deps: Any) -> Module:
+        entry = MenuEntry("ventas", "Ventas")
+        return Module("ventas", "ventas", "Ventas", (entry,), "ve_", recorder, Catalog("VE-", {}))
+
+    return build
+
+
 @dataclass
 class _World:
     """One channel's admin, the real webhook route for invite links and the rows both leave behind."""
@@ -121,6 +141,7 @@ class _World:
     webhook: httpx.AsyncClient
     bot: _Bot
     fake: FakeChannel = field(default_factory=FakeChannel)
+    recorder: _Recorder = field(default_factory=_Recorder)
 
     def _index(self) -> ProfileIndex:
         """Return the sender index with the database people the front door knows."""
@@ -249,16 +270,23 @@ async def _clean(pool: Pool) -> None:
         await conn.execute("ALTER SEQUENCE k_person_seq RESTART")
 
 
-@pytest_asyncio.fixture(loop_scope="session")
-async def world(
-    channel: Channel, bot_username: str | None, db_pool: Pool, tmp_path: Path
+@asynccontextmanager
+async def _open_world(
+    channel: Channel, bot_username: str | None, db_pool: Pool, tmp_path: Path, *, with_ventas: bool
 ) -> AsyncIterator[_World]:
-    """Build the front door with ``enabled: [admin]`` and the Telegram webhook route over clean tables."""
+    """Build the front door and the Telegram webhook route over clean tables."""
     await _clean(db_pool)
     cfg = _config()
     username_line = "" if bot_username is None else f"telegram_bot_username: {bot_username}\n"
-    (tmp_path / "erp.yaml").write_text(f"enabled: [admin]\n{username_line}", encoding="utf-8")
-    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, code_key=CODE_KEY)
+    recorder = _Recorder()
+    if with_ventas:
+        enabled = "enabled: [admin, ventas]\n"
+        available = {**AVAILABLE, "ventas": _ventas_factory(recorder)}
+    else:
+        enabled = "enabled: [admin]\n"
+        available = AVAILABLE
+    (tmp_path / "erp.yaml").write_text(f"{enabled}{username_line}", encoding="utf-8")
+    erp = await erp_wiring(db_pool, tmp_path, cfg, available, code_key=CODE_KEY)
     assert erp is not None
     settings = IntakeSettings(
         max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES
@@ -291,8 +319,26 @@ async def world(
         webhook = await stack.enter_async_context(
             httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
         )
-        yield _World(channel, cfg, db_pool, erp, deps, webhook, bot)
+        yield _World(channel, cfg, db_pool, erp, deps, webhook, bot, recorder=recorder)
     await _clean(db_pool)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def world(
+    channel: Channel, bot_username: str | None, db_pool: Pool, tmp_path: Path
+) -> AsyncIterator[_World]:
+    """Build the front door with ``enabled: [admin]`` and the Telegram webhook route over clean tables."""
+    async with _open_world(channel, bot_username, db_pool, tmp_path, with_ventas=False) as built:
+        yield built
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def ventas_world(
+    channel: Channel, bot_username: str | None, db_pool: Pool, tmp_path: Path
+) -> AsyncIterator[_World]:
+    """Build the front door with ``enabled: [admin, ventas]`` and the Telegram webhook route."""
+    async with _open_world(channel, bot_username, db_pool, tmp_path, with_ventas=True) as built:
+        yield built
 
 
 async def test_invite_by_telegram_gives_one_link_with_a_code(world: _World) -> None:
@@ -759,3 +805,29 @@ async def test_no_number_still_works_from_the_confirm(world: _World) -> None:
 
     assert reply.rule_id == "AD-095"
     assert await _numbers(world) == []
+
+
+async def test_a_command_word_at_the_invite_name_is_kept(ventas_world: _World) -> None:
+    """R-A23: "Ventas" typed as the invite name is kept and the areas are asked (AD-009)."""
+    menu = await ventas_world.send(text="/admin")
+    people = await ventas_world.press(menu, "Personas")
+    await ventas_world.press(people, "Invitar")
+
+    areas = await ventas_world.send(text="Ventas")
+
+    assert areas.rule_id == "AD-009"
+    assert "Ventas" in areas.text
+    assert ventas_world.recorder.calls == []
+
+
+async def test_a_slash_command_at_the_invite_name_is_still_the_command(ventas_world: _World) -> None:
+    """R-A23: "/ventas" at the invite name step goes to the ventas command."""
+    menu = await ventas_world.send(text="/admin")
+    people = await ventas_world.press(menu, "Personas")
+    await ventas_world.press(people, "Invitar")
+    before = await ventas_world.rule_ids_to(OWNER)
+
+    await persist(ventas_world.deps, [ventas_world.inbound(ventas_world.channel, ADMIN, "/ventas", None)])
+
+    assert ventas_world.recorder.calls == ["/ventas"]
+    assert await ventas_world.rule_ids_to(OWNER) == before
