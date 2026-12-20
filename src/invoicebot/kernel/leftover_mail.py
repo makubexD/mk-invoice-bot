@@ -12,10 +12,11 @@ from invoicebot.kernel.registry import TaskContext
 
 @runtime_checkable
 class LeftoverKeeper(Protocol):
-    """The optional hook of a mail handler, asked only after every claimer has left the message.
+    """The optional hook of a mail handler, asked after the claimers, or alone when no claimer is asked.
 
-    It never sees the company's own mail or a delivery report, and everything in ``mail`` that
-    :class:`~ReadMail` calls untrusted stays so.
+    No claimer is asked for a mail of a registered thread whose module is off. It never sees the
+    company's own mail or a delivery report, and everything in ``mail`` that :class:`~ReadMail`
+    calls untrusted stays so.
     """
 
     async def keep(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:

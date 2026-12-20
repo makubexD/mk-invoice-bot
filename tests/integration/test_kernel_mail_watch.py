@@ -286,12 +286,14 @@ async def test_a_reply_in_an_off_modules_thread_is_kept_by_the_keeper_alone(rig:
     watch = MailWatch(rig.mail, rig.sender, "company", tasks, handlers)
     await rig.thread("t1", "C-1", module="exports")
     reply = rig.mail.add("t1", subject="pedido", sender="compras@ejemplo.pe")
+    await rig.thread("t2", "C-2")
+    sales_reply = rig.mail.add("t2", subject="si", sender="compras@ejemplo.pe")
 
     await watch.tick()
 
-    assert rig.handler.calls == []
+    assert rig.handler.calls == [("message", "C-2", "si")]
     assert keeper.calls == [("keep", "compras@ejemplo.pe", "pedido")]
-    assert await rig.seen() == {reply.id: "inbox"}
+    assert await rig.seen() == {reply.id: "inbox", sales_reply.id: "sales"}
 
 
 @pytest.mark.parametrize(

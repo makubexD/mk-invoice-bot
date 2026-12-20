@@ -61,6 +61,8 @@ module ships off. Every name, number and address here and in the tests is invent
 
 - **E-D640** The inbox takes mail through a last-in-line hook of the mail watcher, not by reading `k_mail_seen`:
   the watcher already drops own mail, drafts, spam, trash and reports. The hook runs after every claimer.
+  For a registered thread of a module that is off, the hook runs without the claimers, because the thread still
+  belongs to that module.
 - **E-D641** What the card shows is kept when the mail arrives, cleaned and cut. Gmail is read again only to
   download files.
 - **E-D642** The card shows the address, not a display name: the mailbox port gives no name.
