@@ -41,6 +41,7 @@ from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.field_ask import (
     ASK_ACTION,
     ASKABLE_FIELDS,
+    EDIT_ACTION,
     FIELD_CHOICES_KEY,
     FIELD_MENU_KEY,
     VALUE_ACTION,
@@ -65,7 +66,6 @@ from invoicebot.pipeline.questions import (
     CONFIRM_ACTION,
     CONTINUE_ACTION,
     DOCS_ACTION,
-    EDIT_ACTION,
     INVALID_OK_ACTION,
     PICK_ACTION,
     RULE_BRAND,

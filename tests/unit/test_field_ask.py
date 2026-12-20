@@ -76,10 +76,19 @@ def test_likely_values_missing_gives_only_extras() -> None:
     assert likely_values("num_doc_adq", _reading(), {WORK_RUC, OWNER_RUC}, ()) == [OWNER_RUC, WORK_RUC]
 
 
-def test_likely_values_are_capped_at_three() -> None:
-    """D215: no more than three values are offered."""
+def test_likely_values_for_read_value_and_two_own_rucs_returns_the_read_value_first() -> None:
+    """R-K46: a read value and two own RUCs give the read value then the first own RUC."""
+    own = {OWNER_RUC, WORK_RUC}
+    assert likely_values("num_doc_adq", _reading(num_doc_adq="20000000009"), own, ()) == [
+        "20000000009",
+        OWNER_RUC,
+    ]
+
+
+def test_likely_values_are_capped_at_two() -> None:
+    """R-K46: no more than two values are offered, so the prompt stays at three reply buttons."""
     own = {"10000000001", "10000000002", "10000000003"}
-    assert len(likely_values("num_doc_adq", _reading(num_doc_adq="20000000009"), own, ())) == 3
+    assert len(likely_values("num_doc_adq", _reading(num_doc_adq="20000000009"), own, ())) == 2
 
 
 def test_field_prompt_text_and_buttons_show_fecha_as_typed() -> None:
@@ -94,10 +103,10 @@ def test_field_prompt_text_and_buttons_show_fecha_as_typed() -> None:
     assert (press.action, press.choice, press.menu) == (VALUE_ACTION, 0, 2)
 
 
-def test_field_prompt_with_three_values_ends_with_edit_button() -> None:
-    """R-K46: a prompt with 3 values has 4 buttons and the last is Volver with the invoice's edit id."""
-    _, buttons = field_prompt(9, "total", _reading(), ["10.00", "20.00", "30.00"], 0)
-    assert len(buttons) == 4
+def test_field_prompt_with_two_values_ends_with_edit_button() -> None:
+    """R-K46: a prompt with 2 values has 3 buttons and the last is Volver with the invoice's edit id."""
+    _, buttons = field_prompt(9, "total", _reading(), ["10.00", "20.00"], 0)
+    assert len(buttons) == 3
     last = buttons[-1]
     assert last.title == BUTTON_BACK
     press = parse_button_id(last.id)

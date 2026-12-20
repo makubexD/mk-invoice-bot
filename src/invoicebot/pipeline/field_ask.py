@@ -28,8 +28,8 @@ ASK_MENU = 0
 #: questions' ``choices``/``menu`` stay theirs alone, so one never makes the other stale.
 FIELD_CHOICES_KEY = "field_choices"
 FIELD_MENU_KEY = "field_menu"
-#: The most values a BR-E09 prompt offers as buttons.
-MAX_LIKELY_VALUES = 3
+#: The most values a BR-E09 prompt offers as buttons; with [Volver] the prompt stays 3 reply buttons (R-K46).
+MAX_LIKELY_VALUES = 2
 #: A BR-E09 value button; the copy is pending the owner's review (D215).
 BUTTON_VALUE = "✅ {value}"
 _MISSING_VALUE = "?"

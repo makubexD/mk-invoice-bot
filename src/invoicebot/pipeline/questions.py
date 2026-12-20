@@ -18,8 +18,7 @@ from invoicebot.channels.base import MENU_MAX, Button, ButtonPress, InboundMessa
 from invoicebot.channels.buttons import button_id, command_button_id
 from invoicebot.config.models import Flow, Store
 from invoicebot.extract.fields import REQUIRED, Reading
-from invoicebot.pipeline.field_ask import EDIT_ACTION as EDIT_ACTION
-from invoicebot.pipeline.field_ask import field_buttons
+from invoicebot.pipeline.field_ask import EDIT_ACTION, field_buttons
 from invoicebot.routing.router import RULE_ASK
 from invoicebot.rules.messages_es import (
     BUTTON_CANCEL,
