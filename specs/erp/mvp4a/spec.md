@@ -297,7 +297,7 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-016 | Ese código del libro ya lo usa otra cuenta o el efectivo, o el texto no es válido.                                                                                                 |
 | BA-017 | además de {month}                                                                                                                                                                  |
 | BA-018 | Están todos los estados hasta {month}, pero falta registrar sus totales:\n{lines}\nEnvía el PDF para registrarlos.                                                                 |
-| BA-019 | Aviso estados: segunda hora                                                                                                                                                        |
+| BA-019 | Segundo aviso: hora                                                                                                                                                                |
 | BA-020 | ¿Cerrar sin estado de cuenta?                                                                                                                                                      |
 | BA-021 | {account} · {months} queda sin estado.\nSus ITF calculados quedan "sin verificar". Si envías el PDF después, los reviso.                                                           |
 | BA-022 | Listo: cerré sin estado de cuenta {account} · {months}.                                                                                                                            |

@@ -45,7 +45,7 @@ Test: `uv run pytest -q tests/integration/test_bank_coverage.py tests/integratio
 Files: `src/invoicebot/modules/bank/texts_es.py`, `ids.py`, `tests/integration/test_bank_reminder.py`,
 `test_live_run_bank.py` (the new title of `BA-102`).
 
-`BA-019` "Aviso estados: segunda hora" (label), `BA-020` "¿Cerrar sin estado de cuenta?", `BA-021` "{account} ·
+`BA-019` "Segundo aviso: hora" (label), `BA-020` "¿Cerrar sin estado de cuenta?", `BA-021` "{account} ·
 {months} queda sin estado.\nSus ITF calculados quedan \"sin verificar\". Si envías el PDF después, los reviso."
 (screen 7's wording),
 `BA-022` "Listo: cerré sin estado de cuenta {account} · {months}.", `BA-104` "Confirmar", `BA-105` "Sí, cerrar",

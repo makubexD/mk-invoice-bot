@@ -204,6 +204,8 @@ _RUN_TIME_IDS = frozenset(
 #: Titles that are data (names, numbers, documents) or a helper's parameter whose callers are scanned.
 _DATA_TITLES = frozenset(
     {
+        # The account's name cut to 14 characters and its currency (at most 20).
+        "modules.bank.closing: account_title(account)",
         "modules.admin.join: "
         "(one.name or one.contact or ctx.texts[join_requests.NO_CONTACT])[:TITLE_MAX_CHARS]",
         "kernel.module_control: label",

@@ -55,7 +55,7 @@ BANK = Catalog(
             "Están todos los estados hasta {month}, pero falta registrar sus totales:\n{lines}\n"
             "Envía el PDF para registrarlos."
         ),
-        "BA-019": "Aviso estados: segunda hora",
+        "BA-019": "Segundo aviso: hora",
         "BA-020": "¿Cerrar sin estado de cuenta?",
         "BA-021": (
             "{account} · {months} queda sin estado.\n"
