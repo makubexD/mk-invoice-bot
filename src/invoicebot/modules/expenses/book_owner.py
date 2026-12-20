@@ -32,7 +32,9 @@ from invoicebot.modules.expenses.book import (
     same_amount,
     same_values,
     settle_earlier_attempt,
+    store_correction,
     target_concept,
+    unfinished_corrections,
 )
 from invoicebot.modules.expenses.records import BookRow, Expense, Tx
 from invoicebot.modules.expenses.settings import BookSettings
@@ -222,16 +224,78 @@ async def _adopt_sheet_concept(conn: Conn, row: BookRow, found: _SheetRow) -> No
         await conn.execute("UPDATE expenses_book_rows SET concept = %s WHERE id = %s", (concept, row.id))
 
 
+async def _claim_plain(conn: Conn, row: BookRow, place: int, free: dict[int, _SheetRow]) -> None:
+    await _set_sheet_row(conn, row, place)
+    await _adopt_sheet_concept(conn, row, free[place])
+    del free[place]
+
+
+async def _claim_unfinished(
+    conn: Conn, now: datetime, row: BookRow, values: BookRow, place: int, free: dict[int, _SheetRow]
+) -> None:
+    """Store the values a correction wrote and claim the sheet row holding them."""
+    await _set_sheet_row(conn, row, place)
+    await store_correction(conn, row, values, now, actor=_ACTOR)
+    await _adopt_sheet_concept(conn, values, free[place])
+    del free[place]
+
+
+def _unfinished_in_sheet(
+    row: BookRow, values: BookRow | None, free: dict[int, _SheetRow], concepts: set[str]
+) -> tuple[BookRow, int] | None:
+    """Return the unfinished values and the sheet row holding them, if the sync may take them."""
+    if values is None:
+        return None
+    unfinished_concepts = match_concepts(values)
+    place = row.sheet_row if row.sheet_row in free else None
+    if place is not None and same_values(free[place].cells, values, unfinished_concepts):
+        return values, place
+    if any(same_values(found.cells, row, concepts) for found in free.values()):
+        return None
+    equal = [n for n, found in free.items() if same_values(found.cells, values, unfinished_concepts)]
+    if len(equal) == 1:
+        return values, equal[0]
+    return None
+
+
+async def _match_present(
+    conn: Conn,
+    now: datetime,
+    row: BookRow,
+    concepts: set[str],
+    free: dict[int, _SheetRow],
+    unfinished: dict[int, BookRow],
+) -> Literal["matched", "gone", "unsure"]:
+    """Match one present bot row to its sheet row, at its place, its unfinished values, or one equal."""
+    place = row.sheet_row if row.sheet_row in free else None
+    if place is not None and same_values(free[place].cells, row, concepts):
+        await _claim_plain(conn, row, place, free)
+        return "matched"
+    taken = _unfinished_in_sheet(row, unfinished.get(row.id), free, concepts)
+    if taken is not None:
+        await _claim_unfinished(conn, now, row, taken[0], taken[1], free)
+        return "matched"
+    equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
+    if len(equal) > 1:
+        return "unsure"
+    if not equal:
+        await _mark_gone(conn, now, row)
+        return "gone"
+    await _claim_plain(conn, row, equal[0], free)
+    return "matched"
+
+
 async def _match_bot_rows(
     conn: Conn, now: datetime, book: BookSettings, free: dict[int, _SheetRow]
 ) -> list[BookRow]:
     """Match each present bot row to a sheet row, at its own place first, else to the one equal row.
 
-    With several equal rows the bot row cannot be told from the owner's: after the loop, one of the still
-    free rows equal to it that no present owner row accounts for is counted as its own and the rest are left
-    for the owner rows by count. Returns the bot rows no longer found. A pending bot row still equal to the
-    sheet row it was written to claims it too: the first load runs in another process and may read between
-    the bot's write and its mark."""
+    A present row whose correction wrote the sheet but was not read back takes its unfinished values when
+    they stand at its place or alone on one row. With several equal rows the bot row cannot be told from
+    the owner's: after the loop, one of the still free rows equal to it that no present owner row accounts
+    for is counted as its own and the rest are left for the owner rows by count. Returns the bot rows no
+    longer found. A pending bot row still equal to the sheet row it was written to claims it too: the first
+    load runs in another process and may read between the bot's write and its mark."""
     gone: list[BookRow] = []
     unsure: list[tuple[BookRow, set[str]]] = []
     held = [r for r in await _book_rows(conn, "bot") if _held_in(r, book)]
@@ -241,22 +305,14 @@ async def _match_bot_rows(
         concepts = match_concepts(row) | {await target_concept(conn, row)}
         if same_values(free[row.sheet_row].cells, row, concepts):
             del free[row.sheet_row]
+    unfinished = await unfinished_corrections(conn, held)
     for row in (r for r in held if r.state == "present"):
         concepts = match_concepts(row) | {await target_concept(conn, row)}
-        place = row.sheet_row if row.sheet_row in free else None
-        if place is None or not same_values(free[place].cells, row, concepts):
-            equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
-            if len(equal) > 1:
-                unsure.append((row, concepts))
-                continue
-            place = equal[0] if equal else None
-        if place is None:
-            await _mark_gone(conn, now, row)
+        outcome = await _match_present(conn, now, row, concepts, free, unfinished)
+        if outcome == "unsure":
+            unsure.append((row, concepts))
+        elif outcome == "gone":
             gone.append(row)
-            continue
-        await _set_sheet_row(conn, row, place)
-        await _adopt_sheet_concept(conn, row, free[place])
-        del free[place]
     owner_held = await _held_digests(conn, book)
     for row, concepts in unsure:
         equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -626,3 +626,147 @@ async def test_a_correction_landing_unseen_with_the_same_total_is_stored_without
     assert len(env.sheets.writes) == writes
     async with db_pool.connection() as conn:
         assert await book.unfinished_corrections(conn, [row]) == {}
+
+
+async def test_the_owner_sync_takes_an_unseen_itf_correction(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: the owner sync takes the written values before the retry; nothing is gone or re-added."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    await _set_movement(db_pool, Decimal("3500.00"))
+    env.sheets.after_write = lambda: env.sheets.fail("read")
+    with pytest.raises(StorageUnavailable):
+        await itf.refresh(env, task)
+    env.sheets.after_write = None
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (synced.added, synced.gone) == (0, [])
+    rows = await _rows(db_pool)
+    assert [(r.origin, r.kind, r.state, r.out_pen, r.sheet_row) for r in rows] == [
+        ("owner", "expense", "present", Decimal("3500.00"), 7),
+        ("bot", "itf", "present", Decimal("0.15"), 8),
+    ]
+    assert (await _cells(env, 8))[4] == Decimal("0.15")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT detail FROM k_audit WHERE module = 'expenses' AND action = 'itf_corrected' ORDER BY id"
+        )
+        assert await cur.fetchall() == [
+            (
+                {
+                    "old": "0.10",
+                    "new": "0.15",
+                    "old_concept": book.ITF_CONCEPT,
+                    "new_concept": book.ITF_CONCEPT,
+                },
+            )
+        ]
+        assert await book.unfinished_corrections(conn, [row]) == {}
+
+    await _run(env, task)
+
+    itf_rows = [r for r in await _rows(db_pool) if r.kind == "itf"]
+    assert [(r.out_pen, r.state) for r in itf_rows] == [(Decimal("0.15"), "present")]
+    assert (await _cells(env, 8))[4] == Decimal("0.15")
+
+
+async def test_the_owner_sync_takes_an_unseen_income_correction(db_pool: Any, env: ExpensesEnv) -> None:
+    """R-Q16: the owner sync keeps an income row whose correction landed, with its new values."""
+    account = env.settings.accounts[0]
+    async with db_pool.connection() as conn:
+        row_id = await book.record_income(
+            conn,
+            book.NewIncome(account, date(2026, 11, 13), Decimal("100.00"), "PEN", "Cliente COT-1"),
+            ref="r1",
+            actor="luis",
+            now=NOW,
+        )
+        await conn.commit()
+    await book.append_pending(db_pool.connection, env.sheets, env.settings.book, NOW)
+    corrected = book.NewIncome(account, date(2026, 11, 14), Decimal("250.00"), "PEN", "Cliente COT-2")
+    env.sheets.after_write = lambda: env.sheets.fail("read")
+    with pytest.raises(StorageUnavailable):
+        await book.correct_income(
+            db_pool.connection, env.sheets, env.settings.book, row_id, corrected, actor="luis", now=NOW
+        )
+    env.sheets.after_write = None
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (synced.added, synced.gone) == (0, [])
+    rows = await _rows(db_pool)
+    assert [
+        (r.origin, r.kind, r.state, r.sheet_code, r.row_date, r.date_text, r.concept, r.in_pen, r.sheet_row)
+        for r in rows
+    ] == [
+        (
+            "bot",
+            "income",
+            "present",
+            "BA",
+            date(2026, 11, 14),
+            TODAY,
+            "Cliente COT-2",
+            Decimal("250.00"),
+            7,
+        )
+    ]
+    assert await _cells(env, 7) == [
+        "BA",
+        TODAY,
+        "Cliente COT-2",
+        Decimal("250.00"),
+        None,
+        None,
+        None,
+    ]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT detail FROM k_audit WHERE module = 'expenses' AND action = 'income_corrected'"
+        )
+        assert await cur.fetchall() == [
+            (
+                {
+                    "old": {
+                        "account": "BA",
+                        "date": "13/11/2026",
+                        "concept": "Cliente COT-1",
+                        "pen": "100.00",
+                        "usd": None,
+                    },
+                    "new": {
+                        "account": "BA",
+                        "date": TODAY,
+                        "concept": "Cliente COT-2",
+                        "pen": "250.00",
+                        "usd": None,
+                    },
+                },
+            )
+        ]
+        assert await book.unfinished_corrections(conn, rows) == {}
+
+
+async def test_the_owner_sync_keeps_an_itf_row_whose_write_never_landed(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: the write never landed; the owner sync keeps the row's old values and it stays present."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    await _set_movement(db_pool, Decimal("3500.00"))
+    env.sheets.fail("write")
+    with pytest.raises(StorageUnavailable):
+        await itf.refresh(env, task)
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (synced.added, synced.gone) == (0, [])
+    itf_rows = [r for r in await _rows(db_pool) if r.kind == "itf"]
+    assert [(r.out_pen, r.state, r.sheet_row) for r in itf_rows] == [(Decimal("0.10"), "present", 8)]
+    assert (await _cells(env, 8))[4] == Decimal("0.10")
+    async with db_pool.connection() as conn:
+        assert row.id in await book.unfinished_corrections(conn, [row])

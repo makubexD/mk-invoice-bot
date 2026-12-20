@@ -672,35 +672,45 @@ async def _kind_row(tx: Tx, row_id: int, kind: str) -> BookRow | None:
 
 @dataclass(frozen=True)
 class _Change:
-    """One kind of bot row with no expense: how its new values are built, stored and audited."""
+    """One kind of bot row with no expense: how its new values are built and who changes it."""
 
     kind: str
     actor: str
     new_row: Callable[[BookRow], BookRow]
-    action: str
-    detail: Callable[[BookRow, BookRow], dict[str, Any]]
 
 
-async def _store_change(tx: Tx, old: BookRow, new: BookRow, change: _Change, now: datetime) -> None:
-    async with tx() as conn:
-        await conn.execute(
-            "UPDATE expenses_book_rows SET sheet_code = %s, row_date = %s, date_text = %s, "
-            "concept = %s, in_pen = %s, out_pen = %s, in_usd = %s, out_usd = %s, synced_at = %s "
-            "WHERE id = %s",
-            (
-                new.sheet_code,
-                new.row_date,
-                new.date_text,
-                new.concept,
-                new.in_pen,
-                new.out_pen,
-                new.in_usd,
-                new.out_usd,
-                now,
-                old.id,
-            ),
-        )
-        await _audit_income(conn, old.id, now, change.actor, change.action, change.detail(old, new))
+_CORRECTED_ACTIONS = {_INCOME: "income_corrected", _ITF: "itf_corrected"}
+
+
+def _correction_detail(old: BookRow, new: BookRow) -> dict[str, Any]:
+    if old.kind == _ITF:
+        return _itf_detail(old, new)
+    return {"old": _logged(old), "new": _logged(new)}
+
+
+async def store_correction(conn: Conn, old: BookRow, new: BookRow, now: datetime, *, actor: str) -> None:
+    """Store the values a correction wrote to the sheet, with its ``*_corrected`` audit."""
+    action = _CORRECTED_ACTIONS.get(old.kind)
+    if action is None:
+        raise ValueError(f"book row {old.id} has no correction of kind {old.kind!r}")
+    await conn.execute(
+        "UPDATE expenses_book_rows SET sheet_code = %s, row_date = %s, date_text = %s, "
+        "concept = %s, in_pen = %s, out_pen = %s, in_usd = %s, out_usd = %s, synced_at = %s "
+        "WHERE id = %s",
+        (
+            new.sheet_code,
+            new.row_date,
+            new.date_text,
+            new.concept,
+            new.in_pen,
+            new.out_pen,
+            new.in_usd,
+            new.out_usd,
+            now,
+            old.id,
+        ),
+    )
+    await _audit_income(conn, old.id, now, actor, action, _correction_detail(old, new))
 
 
 _CORRECTING = "book_row_correcting"
@@ -825,7 +835,8 @@ async def _rewrite_change(
         if unfinished is not None:
             values, target = unfinished
             row = await _store_sheet_row(tx, row, target)
-            await _store_change(tx, row, values, change, now)
+            async with tx() as conn:
+                await store_correction(conn, row, values, now, actor=change.actor)
             if same_values(row_values(values), new, {new.concept}):
                 return "corrected"
         else:
@@ -872,7 +883,8 @@ async def _correct(
         if row.state == "present":
             outcome = await _rewrite_change(tx, sheets, book, row, change, now)
         if outcome == "corrected":
-            await _store_change(tx, row, new, change, now)
+            async with tx() as conn:
+                await store_correction(conn, row, new, now, actor=change.actor)
         return outcome
 
 
@@ -895,8 +907,6 @@ async def correct_income(  # noqa: PLR0913  # the sheet, its settings, the row a
         kind=_INCOME,
         actor=actor,
         new_row=lambda row: _holding(row, income),
-        action="income_corrected",
-        detail=lambda old, new: {"old": _logged(old), "new": _logged(new)},
     )
     return await _correct(tx, sheets, book, row_id, change, now)
 
@@ -940,7 +950,5 @@ async def correct_itf(  # noqa: PLR0913  # the sheet, its settings, the row, amo
         kind=_ITF,
         actor=_ACTOR,
         new_row=lambda row: _itf_row(row, amount, concept),
-        action="itf_corrected",
-        detail=_itf_detail,
     )
     return await _correct(tx, sheets, book, row_id, change, now)
