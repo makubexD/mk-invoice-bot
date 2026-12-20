@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   audit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Check out
@@ -29,4 +29,4 @@ jobs:
       - name: Audit dependencies
         run: |
           uv export --frozen --all-groups --no-emit-project --no-emit-package mk-sunat-api -o "$RUNNER_TEMP/requirements.txt"
-          uv run pip-audit --require-hashes --disable-pip -r "$RUNNER_TEMP/requirements.txt"
+          uv run --frozen pip-audit --require-hashes --disable-pip -r "$RUNNER_TEMP/requirements.txt"
