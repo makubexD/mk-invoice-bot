@@ -11,6 +11,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel import numbers
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drive, records
@@ -23,8 +24,8 @@ logger = logging.getLogger(__name__)
 
 #: The focus steps: asking the name, waiting for "Es este", creating, and asking the lines (VE-006).
 ASK, CONFIRM, CREATING, LINES = "new_customer", "new_confirm", "new_creating", "lines"
-#: A list shows this many customers, then "Más" (R-Q19).
-_PAGE = 9
+#: A list shows this many customers, then "Más" (R-Q19, R-K45).
+_PAGE = 8
 
 
 @screen("new")
@@ -75,10 +76,14 @@ async def _show_hits(ctx: ModuleContext, text: str, offset: int) -> None:
         button("cust", hit.title[:BUTTONS_LABEL_MAX_CHARS], hit.id, hit.detail or None)
         for hit in hits[:_PAGE]
     ]
-    if len(hits) > _PAGE:
-        rows.append(button("more", ctx.texts["VE-177"], offset + _PAGE))
+    turns = page_turns(
+        offset,
+        len(hits) > _PAGE,
+        button("more", ctx.texts["VE-177"], offset + _PAGE),
+        button("more", ctx.texts["VE-139"], 0),
+    )
     await ctx.set_focus(ASK, {"text": text, **_copying(ctx)})
-    await ctx.reply("VE-004", buttons=tuple(rows), text=text)
+    await ctx.reply("VE-004", buttons=(*rows, *turns), text=text)
 
 
 @screen("cust")

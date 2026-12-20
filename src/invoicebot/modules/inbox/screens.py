@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import shown
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.inbox import ids, records, texts_es
 
@@ -50,9 +51,10 @@ def _when(ctx: ModuleContext, at: datetime) -> str:
 
 
 async def listing(ctx: ModuleContext, page: int = 0) -> None:
-    """The pending mails, newest first, five to a page (R-I6)."""
+    """The pending mails, newest first, five to a page (R-I6, R-K45)."""
     await ctx.close_focus()
-    entries, total = await records.page(ctx.conn, max(page, 0) * PAGE, PAGE)
+    page = max(page, 0)
+    entries, total = await records.page(ctx.conn, page * PAGE, PAGE)
     if not entries and page > 0:
         await listing(ctx)
         return
@@ -70,9 +72,13 @@ async def listing(ctx: ModuleContext, page: int = 0) -> None:
         for n, entry in enumerate(entries, 1)
     ]
     buttons = [button("open", str(n), entry.id) for n, entry in enumerate(entries, 1)]
-    if (max(page, 0) + 1) * PAGE < total:
-        buttons.append(button("list", ctx.texts[texts_es.MORE], max(page, 0) + 1))
-    await reply(ctx, "BZ-010", [*buttons, ignored], count=total, lines="\n".join(lines))
+    turns = page_turns(
+        page,
+        (page + 1) * PAGE < total,
+        button("list", ctx.texts[texts_es.MORE], page + 1),
+        button("list", ctx.texts[texts_es.BACK], 0),
+    )
+    await reply(ctx, "BZ-010", [*buttons, *turns, ignored], count=total, lines="\n".join(lines))
 
 
 async def open_entry(ctx: ModuleContext, arg: str) -> records.Entry | None:
