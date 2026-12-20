@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -23,12 +24,18 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
-from invoicebot.channels.base import OutboundMessage
+from integration.task_context import task_context
+from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.kernel import store as kernel_store
+from invoicebot.kernel.live_settings import LiveSection
+from invoicebot.kernel.registry import Module, ModuleContext
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.bank import api, ids
+from invoicebot.modules.bank import api, backfill, ids
 from invoicebot.modules.bank import store as bank_store
+from invoicebot.modules.bank.intake import Seams
+from invoicebot.modules.bank.settings import BankSettings
+from invoicebot.modules.bank.texts_es import BANK
 from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.queue.worker import HEAVY
 from invoicebot.store.ops_state import claim
@@ -279,6 +286,47 @@ async def test_a_statement_without_a_summary_is_filed_and_admins_get_ba_025(bank
     assert list(await bank.rows()) == ["BA-PEN"]
     assert await bank.stored_lines() == []
     assert await bank.lines_read() is False
+
+
+async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
+    """A handler the backfill tests never call."""
+
+
+async def _run_backfill(bank: _Bank) -> None:
+    """Run the lines backfill once at ``NOW`` against the same database and Drive."""
+    seams = Seams(
+        folders=bank.folders,
+        unlocker=HelperUnlocker(read_password=lambda _name: None, slot=HEAVY),
+        media=bank.media,
+        lines_on=True,
+        admins=(OWNER,),
+    )
+    live = LiveSection(
+        {"statements_folder_id": "root", "accounts": [dict(BA_PEN), dict(BB_USD)]},
+        BankSettings.model_validate,
+        (),
+    )
+    module = Module("bank", "admin", "Estados de cuenta", (), ids.PREFIX, _ignore, BANK, ())
+    task = backfill.backfill_task(live, seams, asyncio.Lock())
+    await task.run(task_context(bank.pool, module, NOW))
+
+
+@pytest.mark.parametrize(("summary", "rule_id"), [(BAD_SUMMARY, "BA-024"), (None, "BA-025")])
+async def test_failed_lines_filed_through_intake_are_not_told_again_by_the_backfill(
+    bank: _Bank, summary: str | None, rule_id: str
+) -> None:
+    """R-G42: intake marks a mismatch or unreadable statement failed so the backfill stays silent."""
+    last_id = await bank.last_outbox_id()
+
+    await bank.send(_statement(summary=summary))
+    notices = [m for m in await bank.queued_after(last_id) if m.rule_id == rule_id]
+    assert [m.profile_id for m in notices] == [OWNER]
+    last_id = await bank.last_outbox_id()
+
+    await _run_backfill(bank)
+
+    assert await bank.queued_after(last_id) == []
+    assert [args for call, args in bank.folders.calls if call == "read_file"] == []
 
 
 async def test_a_non_admin_with_bank_access_still_tells_the_owner(db_pool: Pool, tmp_path: Path) -> None:
