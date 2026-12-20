@@ -33,6 +33,7 @@ EXPECTED_TABLES = {
     "catalog_versions",
     "bank_statements",
     "bank_closed_months",
+    "bank_mail_files",
     "bank_lines",
     "expenses_containers",
     "exports_asked",
