@@ -109,14 +109,13 @@ async def test_otra_cuenta_later_pages_have_volver_to_the_first(db_pool: Pool, t
 
     assert first[-1].rule_id == "CP-050"
     assert len(first[-1].buttons) <= 10
-    assert _titles(first) == [f"Banco {n:02d}" for n in range(1, 10)] + ["Más"]
-    assert "Volver" not in _titles(first)
+    assert _titles(first) == [f"Banco {n:02d}" for n in range(1, 9)] + ["Más", "Volver"]
 
     second = await chat.press(_press(first, "Más"))
 
     assert second[-1].rule_id == "CP-050"
     assert len(second[-1].buttons) <= 10
-    assert _titles(second) == [f"Banco {n:02d}" for n in range(10, 18)] + ["Más", "Volver"]
+    assert _titles(second) == [f"Banco {n:02d}" for n in range(9, 17)] + ["Más", "Volver"]
 
     back = await chat.press(_press(second, "Volver"))
 
@@ -126,7 +125,7 @@ async def test_otra_cuenta_later_pages_have_volver_to_the_first(db_pool: Pool, t
 
     assert third[-1].rule_id == "CP-050"
     assert len(third[-1].buttons) <= 10
-    assert _titles(third) == ["Banco 18", "Banco 19", "Efectivo", "Volver"]
+    assert _titles(third) == ["Banco 17", "Banco 18", "Banco 19", "Efectivo", "Volver"]
 
 
 async def test_with_no_thread_nothing_is_asked(db_pool: Pool, tmp_path: Path) -> None:

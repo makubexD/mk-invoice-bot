@@ -13,15 +13,21 @@ import pytest
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
     OWNER,
+    CatalogChat,
     Channel,
     clean_catalog_chat,
 )
 from integration.purchases_chat import (  # noqa: F401  clean_purchases is autouse once imported
+    Paying,
+    clean_paying,
     clean_purchases,
     purchases_chat,
 )
 from integration.test_catalog_api import NOW
-from integration.test_purchases_supplier import _seed
+from integration.test_purchases_pay_ask import _accounts
+from integration.test_purchases_payments import ordered, pay
+from integration.test_purchases_prices import _rows
+from integration.test_purchases_supplier import _press, _seed, _titles
 from invoicebot.kernel import store as kernel_store
 from invoicebot.modules.purchases import records
 from invoicebot.modules.purchases.audit import By
@@ -29,6 +35,11 @@ from invoicebot.modules.purchases.screens import REASK, back_row, choice, chosen
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+_AMOUNT_TEXT = {"pay": "CP-049", "refund": "CP-068"}
+_ACCOUNT_TEXT = {"pay": "CP-050", "refund": "CP-069"}
+_PROOF = ("constancia.jpg", "image/jpeg", b"proof")
+_COUNTS = "SELECT (SELECT count(*) FROM purchases_payments), (SELECT count(*) FROM expenses_expenses)"
 
 
 async def _set_focus(pool: Pool, step: str, state: dict[str, Any], *, module: str = "purchases") -> None:
@@ -140,3 +151,200 @@ async def test_back_with_an_empty_trail_and_a_request_closes_the_focus_and_opens
     assert await _focus(db_pool) is None
     assert not any(r.rule_id and r.rule_id.startswith("CP-") for r in typed)
     assert await _focus(db_pool) is None
+
+
+async def _with_money(chat: CatalogChat, pool: Pool, kind: str) -> int:
+    """An ordered request ready for "Pagar" or for a refund, which needs something paid first."""
+    request = await ordered(chat, pool)
+    if kind == "refund":
+        await pay(chat, request, "10")
+    return request
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("kind", ["pay", "refund"])
+async def test_volver_on_the_amount_opens_the_card_and_closes_the_flow(
+    db_pool: Pool, tmp_path: Path, kind: str
+) -> None:
+    """R-K46: "Volver" on the first amount question opens the card and closes the flow."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await _with_money(chat, db_pool, kind)
+    asked = await chat.press(f"com_{kind}_{request}")
+
+    card = await chat.press(_press(asked, "Volver"))
+    typed = await chat.send("10")
+
+    assert [r.rule_id for r in asked] == [_AMOUNT_TEXT[kind]]
+    assert [r.rule_id for r in card] == ["CP-093"]
+    assert await _focus(db_pool) is None
+    assert not any(r.rule_id and r.rule_id.startswith("CP-") for r in typed)
+    assert await _focus(db_pool) is None
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("kind", ["pay", "refund"])
+async def test_volver_on_the_account_asks_the_amount_and_a_typed_amount_asks_the_account(
+    db_pool: Pool, tmp_path: Path, kind: str
+) -> None:
+    """R-K46: "Volver" on the account asks the amount again; the next amount asks the account again."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await _with_money(chat, db_pool, kind)
+    await chat.press(f"com_{kind}_{request}")
+    accounts = await chat.send("4" if kind == "refund" else "10")
+
+    again = await chat.press(_press(accounts, "Volver"))
+    next_accounts = await chat.send("3" if kind == "refund" else "5")
+
+    assert [r.rule_id for r in accounts] == [_ACCOUNT_TEXT[kind]]
+    assert [r.rule_id for r in again] == [_AMOUNT_TEXT[kind]]
+    assert [r.rule_id for r in next_accounts] == [_ACCOUNT_TEXT[kind]]
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("kind", ["pay", "refund"])
+async def test_volver_on_the_converted_amount_asks_the_account_and_then_the_amount(
+    db_pool: Pool, tmp_path: Path, kind: str
+) -> None:
+    """R-K46: "Volver" on CP-081 asks the account; "Volver" there asks the amount."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await _with_money(chat, db_pool, kind)
+    await chat.press(f"com_{kind}_{request}")
+    accounts = await chat.send("4" if kind == "refund" else "10")
+    others = await chat.press(_press(accounts, "Otra cuenta"))
+
+    converted = await chat.press(_press(others, "Banco B"))
+    account_again = await chat.press(_press(converted, "Volver"))
+    amount_again = await chat.press(_press(account_again, "Volver"))
+
+    assert [r.rule_id for r in converted] == ["CP-081"]
+    assert [r.rule_id for r in account_again] == [_ACCOUNT_TEXT[kind]]
+    assert [r.rule_id for r in amount_again] == [_AMOUNT_TEXT[kind]]
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("kind", ["pay", "refund"])
+@pytest.mark.parametrize("converted", [False, True], ids=["same_currency", "converted"])
+async def test_volver_on_the_proof_asks_the_question_before(
+    db_pool: Pool, tmp_path: Path, kind: str, *, converted: bool
+) -> None:
+    """R-K46: "Volver" on the proof asks CP-081 if it was asked, else the account."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await _with_money(chat, db_pool, kind)
+    await chat.press(f"com_{kind}_{request}")
+    accounts = await chat.send("4" if kind == "refund" else "10")
+    if converted:
+        others = await chat.press(_press(accounts, "Otra cuenta"))
+        await chat.press(_press(others, "Banco B"))
+        proof = await chat.send("2.70")
+    else:
+        proof = await chat.press(_press(accounts, "Banco A"))
+
+    back = await chat.press(_press(proof, "Volver"))
+
+    assert [r.rule_id for r in proof] == ["CP-051"]
+    assert [r.rule_id for r in back] == ["CP-081" if converted else _ACCOUNT_TEXT[kind]]
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("kind", ["pay", "refund"])
+async def test_pressing_the_same_volver_twice_goes_back_once(
+    db_pool: Pool, tmp_path: Path, kind: str
+) -> None:
+    """R-K46, R-C22: a second press of the same "Volver" keeps the reopened amount question."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await _with_money(chat, db_pool, kind)
+    await chat.press(f"com_{kind}_{request}")
+    accounts = await chat.send("4" if kind == "refund" else "10")
+    back = _press(accounts, "Volver")
+
+    once = await chat.press(back)
+    twice = await chat.press(back)
+
+    assert [r.rule_id for r in once] == [_AMOUNT_TEXT[kind]]
+    assert [r.rule_id for r in twice] == [_AMOUNT_TEXT[kind]]
+    focus = await _focus(db_pool)
+    assert focus is not None
+    assert focus[1] == "payamount"
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("kind", ["pay", "refund"])
+async def test_volver_on_an_old_message_after_the_money_was_saved_opens_the_home(
+    db_pool: Pool, tmp_path: Path, kind: str
+) -> None:
+    """R-K46: "Volver" on an old question after saving opens CP-001 and writes nothing."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await _with_money(chat, db_pool, kind)
+    await chat.press(f"com_{kind}_{request}")
+    accounts = await chat.send("4" if kind == "refund" else "10")
+    proof = await chat.press(_press(accounts, "Banco A"))
+    back = _press(proof, "Volver")
+    before = await _rows(db_pool, _COUNTS)
+
+    await chat.send_file(_PROOF[0], _PROOF[1], _PROOF[2])
+    saved = await _rows(db_pool, _COUNTS)
+    home = await chat.press(back)
+    after = await _rows(db_pool, _COUNTS)
+
+    assert saved != before
+    assert [r.rule_id for r in home] == ["CP-001"]
+    assert after == saved
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("kind", ["pay", "refund"])
+async def test_a_full_first_page_of_accounts_sends_ten_rows_and_page_two_keeps_its_own_volver(
+    db_pool: Pool, tmp_path: Path, kind: str
+) -> None:
+    """R-K46, R-K45: CP-050 page 1 sends ten rows including "Volver"; page 2 goes back to page 1."""
+    chat = Paying(db_pool, tmp_path).chat()
+    chat.erp_modules = {**chat.erp_modules, "bank": _accounts(14)}
+    request = await ordered(chat, db_pool)
+    if kind == "refund":
+        await pay(chat, request, "10", account="Banco 01")
+    await chat.press(f"com_{kind}_{request}")
+    accounts = await chat.send("4" if kind == "refund" else "10")
+
+    first = await chat.press(_press(accounts, "Otra cuenta"))
+    second = await chat.press(_press(first, "Más"))
+    again = await chat.press(second[-1].buttons[-1].id)
+
+    assert first[-1].rule_id == _ACCOUNT_TEXT[kind]
+    assert len(first[-1].buttons) == 10
+    assert _titles(first) == [f"Banco {n:02d}" for n in range(1, 9)] + ["Más", "Volver"]
+    assert first[-1].buttons[-1].id.startswith("com_back_1.payaccount_")
+    assert second[-1].rule_id == _ACCOUNT_TEXT[kind]
+    assert len(second[-1].buttons) <= 10
+    assert (second[-1].buttons[-1].title, second[-1].buttons[-1].id) == (
+        "Volver",
+        f"com_payother_{request}_0",
+    )
+    assert [b.id for b in again[-1].buttons] == [b.id for b in first[-1].buttons]
+
+
+async def test_another_refund_saved_meanwhile_starts_a_fresh_flow_at_the_amount(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46, R-Q70: a refund that no longer fits restarts at the amount with no trail."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await _with_money(chat, db_pool, "refund")
+    await chat.press(f"com_refund_{request}")
+    accounts = await chat.send("8")
+    await chat.press(_press(accounts, "Banco A"))
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO purchases_payments (request_id, direction, amount, currency, paid_on,"
+            " account_code, account_amount, created_by)"
+            " SELECT request_id, 'in', 5, currency, paid_on, account_code, 5, created_by"
+            " FROM purchases_payments"
+        )
+
+    again = await chat.send_file(_PROOF[0], _PROOF[1], _PROOF[2])
+    focus = await _focus(db_pool)
+    card = await chat.press(_press(again, "Volver"))
+
+    assert [r.rule_id for r in again] == ["CP-068"]
+    assert focus is not None
+    assert focus[1] == "payamount"
+    assert focus[2].get("trail") == []
+    assert [r.rule_id for r in card] == ["CP-093"]

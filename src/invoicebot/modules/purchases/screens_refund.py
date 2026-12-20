@@ -13,7 +13,7 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import money as purchase_money
 from invoicebot.modules.purchases import payments, records, screens_pay
-from invoicebot.modules.purchases.screens import Seams, button, screen, supplier_name
+from invoicebot.modules.purchases.screens import Seams, back_row, button, screen, supplier_name
 
 _KIND = "refund"
 
@@ -30,6 +30,7 @@ async def _ask_amount(ctx: ModuleContext, request: records.Request) -> None:
     await ctx.reply(
         "CP-068",
         record=await screens_pay.record_of(ctx, request),
+        buttons=(back_row(ctx),),
         supplier=await supplier_name(ctx, request.supplier_id),
         currency=request.currency,
     )
