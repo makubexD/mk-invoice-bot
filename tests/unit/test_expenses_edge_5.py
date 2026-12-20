@@ -320,6 +320,10 @@ async def test_a_mailed_nota_pdf_naming_an_invoice_is_not_offered_as_it() -> Non
             "NOTA DE CRÉDITO ELECTRÓNICA FC01-12 15/12/2026",
             ["F001-9"],
         ),
+        (
+            f"{RUC}\nDocumento relacionado: Factura Electrónica F001-9\nNOTA DE CRÉDITO ELECTRÓNICA\nFC01-5",
+            [],
+        ),
         (f"FACTURA ELECTRÓNICA {RUC}\nNota de crédito FC01–12\nF001-9", ["F001-9"]),
         (f"FACTURA ELECTRÓNICA {RUC}\nNota de crédito FC01  -  12\nF001-9", ["F001-9"]),
         (

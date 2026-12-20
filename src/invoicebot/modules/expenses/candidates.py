@@ -51,13 +51,15 @@ def _is_note(text: str) -> bool:
     """Whether ``text`` is a credit or debit note rather than an invoice that mentions one."""
     plain = unicodedata.normalize("NFKC", text)
     own = _OWN_NOTE_TITLE.search(plain)
-    # Under a "documentos relacionados" heading a note on its own line is a table row, not a title.
-    if own is not None and _RELATED_HEADING.search(plain, 0, own.start()) is None:
+    invoice = _INVOICE_TITLE.search(plain)
+    # On an invoice (its title, then "documentos relacionados") a note on its own line is a table row.
+    if own is not None and (
+        invoice is None or _RELATED_HEADING.search(plain, invoice.end(), own.start()) is None
+    ):
         return True
     note = _NOTE_NUMBER.search(plain)
     if note is None:
         return False
-    invoice = _INVOICE_TITLE.search(plain)
     return invoice is None or note.start() < invoice.start()
 
 
