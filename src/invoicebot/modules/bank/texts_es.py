@@ -90,6 +90,18 @@ BANK = Catalog(
             "{account} · {period}. Volvieron a enviar el estado y sigo sin escribir nada en el libro: "
             "no pude leer los totales del estado."
         ),
+        "BA-029": (
+            "{account} · {period}. No pude leer la copia de {name} en Drive y no escribí nada en el libro. "
+            "Envíame el PDF otra vez."
+        ),
+        "BA-030": (
+            "{account} · {period}. Leí la copia guardada y no escribí nada en el libro: "
+            "las líneas no suman los totales del estado.\n{figure}: líneas {lines}, estado {total}."
+        ),
+        "BA-031": (
+            "{account} · {period}. Leí la copia guardada y no escribí nada en el libro: "
+            "no pude leer los totales del estado."
+        ),
         "BA-040": "Nombre de estados",
         "BA-041": (
             "Ese nombre no sirve. Usa {{año}}, {{mes}}, {{moneda}} y {{cuenta}} ({{banco}} es opcional), "
@@ -170,5 +182,6 @@ BANK = Catalog(
         "total": ("lo que dice el estado de cuenta", "S/ 1,200.00"),
         "BA-024.lines": ("lo que suman las líneas", "S/ 1,100.00"),
         "BA-027.lines": ("lo que suman las líneas", "S/ 1,100.00"),
+        "BA-030.lines": ("lo que suman las líneas", "S/ 1,100.00"),
     },
 )

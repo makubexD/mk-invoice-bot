@@ -65,6 +65,65 @@ async def _stored_lines(conn: Conn) -> list[tuple[Any, ...]]:
     return list(await cur.fetchall())
 
 
+async def test_unread_statements_lists_a_filed_statement_without_lines(conn: Conn) -> None:
+    """R-G42: a filed statement with no lines read and no failure mark is unread."""
+    await _file(conn)
+
+    assert await store.unread_statements(conn) == [store.UnreadStatement("BA-PEN", 2026, 11, "f1", "nov.pdf")]
+
+
+async def test_unread_statements_excludes_a_statement_with_saved_lines(conn: Conn) -> None:
+    """R-G42: a statement whose lines were read is not unread."""
+    await _file(conn)
+    await store.save_lines(conn, "BA-PEN", 2026, 11, READ)
+
+    assert await store.unread_statements(conn) == []
+
+
+async def test_unread_statements_excludes_a_marked_statement(conn: Conn) -> None:
+    """R-G42: a statement marked as failed is not unread."""
+    await _file(conn)
+    await store.mark_lines_failed(conn, "BA-PEN", 2026, 11)
+
+    assert await store.unread_statements(conn) == []
+
+
+async def test_unread_statements_orders_by_account_year_and_month(conn: Conn) -> None:
+    """R-G42: unread statements are ordered by account, year and month."""
+    for code, year, month in (("BA-Z", 2026, 11), ("BA-A", 2026, 12), ("BA-A", 2026, 11), ("BA-A", 2025, 12)):
+        await store.record_statement(
+            conn,
+            account_code=code,
+            year=year,
+            month=month,
+            file_id="f1",
+            file_name="nov.pdf",
+            total_in=None,
+            total_out=None,
+            closing_balance=None,
+            filed_by="owner",
+        )
+
+    assert [(row.account_code, row.year, row.month) for row in await store.unread_statements(conn)] == [
+        ("BA-A", 2025, 12),
+        ("BA-A", 2026, 11),
+        ("BA-A", 2026, 12),
+        ("BA-Z", 2026, 11),
+    ]
+
+
+async def test_mark_lines_failed_returns_false_the_second_time_and_after_save_lines(conn: Conn) -> None:
+    """R-G42: mark_lines_failed is True once, then False again, after save_lines or with no row."""
+    await _file(conn)
+    await _file(conn, month=12)
+    await store.save_lines(conn, "BA-PEN", 2026, 12, READ)
+
+    assert await store.mark_lines_failed(conn, "BA-PEN", 2026, 11) is True
+    assert await store.mark_lines_failed(conn, "BA-PEN", 2026, 11) is False
+    assert await store.mark_lines_failed(conn, "BA-PEN", 2026, 12) is False
+    assert await store.mark_lines_failed(conn, "BA-PEN", 2026, 10) is False
+
+
 async def test_save_lines_stores_lines_in_order_stamps_and_writes_totals(conn: Conn) -> None:
     """R-G42: saving on a filed row inserts the lines in order, stamps lines_read_at and overwrites totals."""
     await _file(conn)

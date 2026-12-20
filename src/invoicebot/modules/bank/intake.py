@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from functools import partial
@@ -37,7 +37,7 @@ from invoicebot.modules.bank.names import (
     parse_file_name,
     statement_file_name,
 )
-from invoicebot.modules.bank.settings import BankSettings
+from invoicebot.modules.bank.settings import BankAccount, BankSettings
 from invoicebot.modules.bank.texts_es import (
     ACTION_IN_DRIVE,
     ACTION_PLAIN,
@@ -361,6 +361,27 @@ async def _already_filed(
     await ctx.reply("BA-008", record=ids.RECORD, name=row.file_name)
 
 
+def notice_values(
+    texts: Mapping[str, str],
+    account: BankAccount,
+    year: int,
+    month: int,
+    result: lines.Mismatch | lines.Unreadable,
+) -> dict[str, object]:
+    """The account, period and figures that a notice of unread statement lines takes (R-G42)."""
+    values: dict[str, object] = {
+        "account": account_label(texts, account),
+        "period": f"{month_name(month)} {year}",
+    }
+    if isinstance(result, lines.Mismatch):
+        values |= {
+            "figure": texts[FIGURE_NAMES[result.figure]],
+            "lines": money(result.lines_sum, account.currency),
+            "total": money(result.statement_sum, account.currency),
+        }
+    return values
+
+
 async def _tell_admins(
     ctx: ModuleContext,
     found: statement.Matched,
@@ -372,20 +393,14 @@ async def _tell_admins(
     """Tell every admin the statement's lines did not add up or its totals could not be read (R-G42).
 
     ``resent`` says the statement was already filed, so the notice says nothing new was written, not saved.
+    Marks the statement failed in the same transaction so the backfill never tells them again.
     """
-    values: dict[str, object] = {
-        "account": account_label(ctx.texts, found.account),
-        "period": f"{month_name(found.month)} {found.year}",
-    }
+    values = notice_values(ctx.texts, found.account, found.year, found.month, result)
     if isinstance(result, lines.Mismatch):
         text_id = "BA-027" if resent else "BA-024"
-        values |= {
-            "figure": ctx.texts[FIGURE_NAMES[result.figure]],
-            "lines": money(result.lines_sum, found.account.currency),
-            "total": money(result.statement_sum, found.account.currency),
-        }
     else:
         text_id = "BA-028" if resent else "BA-025"
+    await store.mark_lines_failed(ctx.conn, found.account.code, found.year, found.month)
     for admin in admins:
         await ctx.notify(admin, text_id, buttons=(), record=ids.RECORD, **values)
 
