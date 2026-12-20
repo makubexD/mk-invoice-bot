@@ -18,7 +18,16 @@ from invoicebot.modules.catalog.handler import CatalogContext, focus_state, scre
 from invoicebot.modules.catalog.normalize import normalize
 from invoicebot.modules.catalog.rights import require
 from invoicebot.modules.catalog.screens_history import history_row
-from invoicebot.modules.catalog.view import back, button, card_rows, clip, hide_row, page_number, show
+from invoicebot.modules.catalog.view import (
+    back,
+    button,
+    card_rows,
+    clip,
+    hide_row,
+    page_number,
+    pressable,
+    show,
+)
 
 _SCREEN: Final = "newproduct"
 _SOURCE: Final = "typed"
@@ -414,10 +423,11 @@ async def _typed_new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -
 
 async def _refuse_clash(ctx: CatalogContext, product: products.Product, holder: products.Product) -> None:
     """Say another product already has that name and offer to merge into it (R-C16)."""
-    rows = [
-        button(ids.button_id("prodclash", record=holder.id), ctx.texts[texts_es.MERGE]),
-        button(ids.button_id("product", record=product.id), ctx.texts[texts_es.CANCEL]),
-    ]
+    await ctx.set_focus("prod_rename", focus_state("product", record=product.id, draft={"clash": holder.id}))
+    rows = []
+    if pressable(ctx, "prodclash"):
+        rows.append(button(ids.button_id("prodclash", record=holder.id), ctx.texts[texts_es.MERGE]))
+    rows.append(button(ids.button_id("product", record=product.id), ctx.texts[texts_es.CANCEL]))
     await show(ctx, "CA-175", rows, record=product.name, other=holder.name)
 
 
@@ -521,13 +531,14 @@ async def _picked_other(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
 async def _clash_merge(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     product = await _editable(ctx, _record(ctx))
     holder = await _editable(ctx, int(arg) if arg.isdecimal() else None)
-    # An old "Unir" button merges nothing once the rename question is over.
+    # An old "Unir" button merges nothing once the rename question is over or offers another holder.
     if (
         ctx.focus is None
         or ctx.focus.step != "prod_rename"
         or product is None
         or holder is None
         or product.id == holder.id
+        or arg != str(_clashing(ctx))
     ):
         await ctx.open("products", msg)
         return
@@ -596,6 +607,14 @@ def _searched_for(ctx: CatalogContext) -> str | None:
         return None
     text: str | None = ctx.focus.state["draft"].get("text")
     return text
+
+
+def _clashing(ctx: CatalogContext) -> int | None:
+    """Return the product the refusal offered to merge with."""
+    if ctx.focus is None or ctx.focus.step != "prod_rename":
+        return None
+    clash: int | None = ctx.focus.state["draft"].get("clash")
+    return clash
 
 
 def _confirming(ctx: CatalogContext) -> int | None:

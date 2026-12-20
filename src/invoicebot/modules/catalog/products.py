@@ -178,17 +178,26 @@ async def family_ids(conn: AsyncConnection[Any], product_id: int) -> list[int]:
     return [row[0] for row in await cur.fetchall()]
 
 
+async def _alias_keys(conn: AsyncConnection[Any], dictionary: Dictionary) -> list[tuple[int, bool, MergeKey]]:
+    """Return each unmerged product alias as its product id, hidden flag and rebuilt merge key."""
+    cur = await conn.execute(
+        "SELECT a.product_id, p.hidden_at IS NOT NULL, a.raw FROM catalog_aliases a "
+        "JOIN catalog_products p ON p.id = a.product_id "
+        "WHERE p.merged_into IS NULL ORDER BY a.product_id, a.id"
+    )
+    return [(row[0], row[1], normalize(row[2], dictionary)) for row in await cur.fetchall()]
+
+
 async def candidates(conn: AsyncConnection[Any], dictionary: Dictionary) -> list[Candidate]:
     """Return what the matcher compares with: every alias of a visible, unmerged product (R-C14).
 
     Each key is rebuilt from the alias text, so a dictionary change applies to old aliases.
     """
-    cur = await conn.execute(
-        "SELECT a.product_id, a.raw FROM catalog_aliases a "
-        "JOIN catalog_products p ON p.id = a.product_id "
-        "WHERE p.hidden_at IS NULL AND p.merged_into IS NULL ORDER BY a.product_id, a.id"
-    )
-    return [Candidate(row[0], normalize(row[1], dictionary)) for row in await cur.fetchall()]
+    return [
+        Candidate(product_id, key)
+        for product_id, hidden, key in await _alias_keys(conn, dictionary)
+        if not hidden
+    ]
 
 
 async def name_holder(
@@ -202,12 +211,12 @@ async def name_holder(
     """
     if not key.tokens:
         return None
-    cur = await conn.execute(
-        "SELECT p.id, a.raw FROM catalog_aliases a "
-        "JOIN catalog_products p ON p.id = a.product_id "
-        "WHERE p.merged_into IS NULL ORDER BY p.id, a.id"
-    )
-    holders = {row[0] for row in await cur.fetchall() if normalize(row[1], dictionary).key == key.key}
+    # shortcut: two concurrent renames to one key can both pass; accepted for a small team, a merge fixes it.
+    holders = {
+        product_id
+        for product_id, _, alias_key in await _alias_keys(conn, dictionary)
+        if alias_key.key == key.key
+    }
     if not holders or besides in holders:
         return None
     return await get_product(conn, min(holders))
@@ -215,11 +224,7 @@ async def name_holder(
 
 async def hidden_keys(conn: AsyncConnection[Any], dictionary: Dictionary) -> frozenset[str]:
     """Return the merge key of every alias of a hidden, unmerged product, rebuilt as ``candidates`` does."""
-    cur = await conn.execute(
-        "SELECT a.raw FROM catalog_aliases a JOIN catalog_products p ON p.id = a.product_id "
-        "WHERE p.hidden_at IS NOT NULL AND p.merged_into IS NULL"
-    )
-    return frozenset(normalize(row[0], dictionary).key for row in await cur.fetchall())
+    return frozenset(key.key for _, hidden, key in await _alias_keys(conn, dictionary) if hidden)
 
 
 async def aliases(conn: AsyncConnection[Any], product_id: int) -> list[Alias]:

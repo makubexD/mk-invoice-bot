@@ -631,7 +631,7 @@ async def test_rename_to_the_other_name_is_refused_and_a_free_name_renames(
 
     assert refused.rule_id == "CA-175"
     assert refused.text == (
-        f'Catálogo · {CLASH_CARD}\nYa hay un producto con ese nombre: "{CLASH_HOLDER}". Escribe otro nombre.'
+        f'Catálogo · {CLASH_CARD}\nEse nombre ya es de "{CLASH_HOLDER}". Escribe otro nombre.'
     )
     assert [b.title for b in refused.buttons] == ["Unir", "Cancelar"]
     assert [b.id for b in refused.buttons] == [
@@ -716,7 +716,7 @@ async def test_a_hidden_holder_is_refused_and_unir_keeps_the_card_product(
     [refused] = await _rename_to_clash(chat, card_id, CLASH_HOLDER)
     assert refused.rule_id == "CA-175"
     assert refused.text == (
-        f'Catálogo · {CLASH_CARD}\nYa hay un producto con ese nombre: "{CLASH_HOLDER}". Escribe otro nombre.'
+        f'Catálogo · {CLASH_CARD}\nEse nombre ya es de "{CLASH_HOLDER}". Escribe otro nombre.'
     )
     assert [b.id for b in refused.buttons] == [
         f"cat_prodclash_{holder_id}",
@@ -763,6 +763,99 @@ async def test_an_old_unir_button_from_the_refusal_merges_nothing(
     assert (await _product(db_pool, card_id)).merged_into is None
     assert (await _product(db_pool, holder_id)).merged_into is None
     assert await _audit_actions(db_pool, "product_merged") == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_unir_button_after_cancel_and_another_rename_merges_nothing(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-C16: a refusal's "Unir", kept after cancelling and renaming another product, opens the list."""
+    card_id, holder_id = await _add_clash_pair(db_pool, seeded)
+    [refused] = await _rename_to_clash(chat, card_id, CLASH_HOLDER)
+    old_unir = refused.buttons[0].id
+    cancel = next(b.id for b in refused.buttons if b.title == "Cancelar")
+    await chat.press(cancel)
+    await chat.press(f"cat_product_{seeded.kept}")
+    await chat.press(f"cat_prodrename_{seeded.kept}")
+
+    pressed = await chat.press(old_unir)
+
+    assert old_unir == f"cat_prodclash_{holder_id}"
+    assert _rules(pressed) == ["CA-105"]
+    assert (await _product(db_pool, card_id)).merged_into is None
+    assert (await _product(db_pool, holder_id)).merged_into is None
+    assert await _audit_actions(db_pool, "product_merged") == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_unir_button_for_the_previous_holder_merges_nothing(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-C16: a refusal against an earlier holder merges nothing after the same question refuses another."""
+    card_id, first_holder = await _add_clash_pair(db_pool, seeded)
+    category_id = (await _product(db_pool, card_id)).category_id
+    async with db_pool.connection() as conn:
+        second_holder = await _add_product(conn, "Galleta Demo 1 kg", category_id)
+    [first] = await _rename_to_clash(chat, card_id, CLASH_HOLDER)
+    old_unir = first.buttons[0].id
+    [second] = await chat.send("GALLETA DEMO 1 KG")
+
+    pressed = await chat.press(old_unir)
+
+    assert first.rule_id == "CA-175"
+    assert old_unir == f"cat_prodclash_{first_holder}"
+    assert second.rule_id == "CA-175"
+    assert f"cat_prodclash_{second_holder}" in [b.id for b in second.buttons]
+    assert _rules(pressed) == ["CA-105"]
+    assert (await _product(db_pool, card_id)).merged_into is None
+    assert (await _product(db_pool, first_holder)).merged_into is None
+    assert (await _product(db_pool, second_holder)).merged_into is None
+    assert await _audit_actions(db_pool, "product_merged") == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_clash_names_the_lowest_id_holder(chat: CatalogChat, db_pool: Pool, seeded: Seeded) -> None:
+    """R-C16: when two unmerged products hold the typed key, CA-175 names the one with the lowest id."""
+    category_id = (await _product(db_pool, seeded.kept)).category_id
+    async with db_pool.connection() as conn:
+        card_id = await _add_product(conn, CLASH_CARD, category_id)
+        low = await _add_product(conn, CLASH_HOLDER, category_id)
+        high = await _add_product(conn, "FIDEO DEMO 1 KG", category_id)
+
+    [refused] = await _rename_to_clash(chat, card_id, CLASH_HOLDER)
+
+    assert low < high
+    assert refused.rule_id == "CA-175"
+    assert refused.text == (
+        f'Catálogo · {CLASH_CARD}\nEse nombre ya es de "{CLASH_HOLDER}". Escribe otro nombre.'
+    )
+    assert [b.id for b in refused.buttons] == [
+        f"cat_prodclash_{low}",
+        f"cat_product_{card_id}",
+    ]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_alias_of_a_merged_away_product_is_not_a_holder(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-C16: a merged-away product's alias never makes it a rename holder, named or offered."""
+    category_id = (await _product(db_pool, seeded.kept)).category_id
+    async with db_pool.connection() as conn:
+        card_id = await _add_product(conn, CLASH_CARD, category_id)
+        kept_id = await _add_product(conn, "Galleta Base 1 kg", category_id)
+        doomed_id = await _add_product(conn, "Helado Demo 1 kg", category_id)
+        await products.merge_products(conn, kept_id, doomed_id, actor=OWNER, now=NOW)
+        raw = "Galleta Demo 1 kg"
+        alias = products.NewAlias(raw, normalize(raw, DICTIONARY).key, "typed")
+        await products.add_alias(conn, doomed_id, alias, actor=OWNER, now=NOW)
+
+    replies = await _rename_to_clash(chat, card_id, raw)
+
+    assert _rules(replies) == ["CA-172", "CA-170"]
+    assert f'Ahora se llama "{raw.upper()}".' in replies[0].text
+    assert (await _product(db_pool, card_id)).name == raw.upper()
+    assert (await _product(db_pool, doomed_id)).merged_into == kept_id
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
