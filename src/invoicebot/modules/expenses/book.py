@@ -54,6 +54,8 @@ _NO_EXPENSE = (_INCOME, _ITF, _FEE, _MOVEMENT, _TRANSFER)
 _STARTED = "book_row_append_started"
 LANDED = "book_row_append_landed"
 _CONFIRMED = "book_row_written"
+#: Audit action of a written row the sheet changed before the bot confirmed it (R-G15).
+HELD = "book_row_held"
 
 
 @dataclass(frozen=True)
@@ -184,6 +186,19 @@ async def _audit(conn: Conn, row: BookRow, now: datetime, action: str, detail: d
     await audit_change(conn, now, _ACTOR, action, expense.number, detail)
 
 
+async def _record_held(tx: Tx, row: BookRow, now: datetime) -> None:
+    """Record the held audit of ``row`` once, however many attempts find it changed (R-G15)."""
+    async with tx() as conn:
+        cur = await conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM k_audit WHERE module = 'expenses' AND action = %s "
+            "AND detail->>'book_row' = %s)",
+            (HELD, str(row.id)),
+        )
+        found = await cur.fetchone()
+        if not (found and found[0]):
+            await _audit(conn, row, now, HELD, {"book_row": row.id, "sheet_row": row.sheet_row})
+
+
 async def _landed_unconfirmed(tx: Tx, row: BookRow) -> bool:
     """Tell whether an earlier attempt's write landed on the sheet and was never confirmed."""
     async with tx() as conn:
@@ -213,6 +228,7 @@ async def settle_earlier_attempt(
         await _mark_present(tx, row, now, concept=str(cells[_CONCEPT_INDEX]), sheet_row=row.sheet_row)
         return None, False
     if await _landed_unconfirmed(tx, row):
+        await _record_held(tx, row, now)
         logger.debug("book row %s: sheet row %s changed after its write; held", row.id, row.sheet_row)
         return None, True
     async with tx() as conn:

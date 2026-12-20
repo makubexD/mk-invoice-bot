@@ -27,11 +27,24 @@ ROW_BUTTON = "gas_row_{book_row}_{sheet_row}"
 _MAX_ROW_BUTTONS = 9
 _ASKED = "book_row_asked"
 _REPORTED = "book_row_gone_reported"
+_HELD_REPORTED = "book_row_held_reported"
 _ACTOR = "bot"
 
 _UNREPORTED_SQL = """
     SELECT * FROM expenses_book_rows b
     WHERE b.state = 'gone' AND NOT EXISTS (
+        SELECT 1 FROM k_audit a
+        WHERE a.module = 'expenses' AND a.action = %s AND a.detail->>'book_row' = b.id::text
+    )
+    ORDER BY b.id
+"""
+
+_UNREPORTED_HELD_SQL = """
+    SELECT * FROM expenses_book_rows b
+    WHERE b.origin = 'bot' AND b.state = 'pending' AND EXISTS (
+        SELECT 1 FROM k_audit h
+        WHERE h.module = 'expenses' AND h.action = %s AND h.detail->>'book_row' = b.id::text
+    ) AND NOT EXISTS (
         SELECT 1 FROM k_audit a
         WHERE a.module = 'expenses' AND a.action = %s AND a.detail->>'book_row' = b.id::text
     )
@@ -56,6 +69,7 @@ def after_message(env: ExpensesEnv, expense_id: int, *, person: str, rewrite: bo
             except StorageUnavailable:
                 logger.warning("expense %s: Drive or the sheet is unavailable; left unfinished", expense_id)
             await report_gone(task)
+            await report_held(task)
 
     return job
 
@@ -157,6 +171,40 @@ async def report_gone(task: TaskContext) -> None:
         for row in rows:
             await _tell_gone(task, conn, row)
             entry = store.AuditEntry(_ACTOR, "expenses", _REPORTED, f"book:{row.id}", {"book_row": row.id})
+            await store.audit(conn, task.now(), entry)
+
+
+def _amount_column(row: BookRow) -> str:
+    """Return the sheet column, D to G, that holds the row's amount."""
+    amounts = ((row.in_pen, "D"), (row.out_pen, "E"), (row.in_usd, "F"), (row.out_usd, "G"))
+    return next((column for value, column in amounts if value is not None), "")
+
+
+async def report_held(task: TaskContext) -> None:
+    """Tell the owner once of each row held after the sheet changed it before its confirmation (GA-056).
+
+    The rows come from the database, so one held by a run that then failed is still reported.
+    """
+    async with task.transaction() as conn:
+        async with conn.cursor(row_factory=class_row(BookRow)) as cur:
+            await cur.execute(_UNREPORTED_HELD_SQL, (book.HELD, _HELD_REPORTED))
+            rows = await cur.fetchall()
+        for row in rows:
+            await task.notify(
+                conn,
+                task.owner,
+                "GA-056",
+                row=row.sheet_row,
+                tab=row.tab,
+                code=row.sheet_code,
+                column=_amount_column(row),
+                date=row.date_text,
+                concept=row.concept,
+                amount=_amount_text(row),
+            )
+            entry = store.AuditEntry(
+                _ACTOR, "expenses", _HELD_REPORTED, f"book:{row.id}", {"book_row": row.id}
+            )
             await store.audit(conn, task.now(), entry)
 
 
