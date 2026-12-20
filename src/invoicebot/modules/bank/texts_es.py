@@ -90,6 +90,29 @@ BANK = Catalog(
             "{account} · {period}. Volvieron a enviar el estado y sigo sin escribir nada en el libro: "
             "no pude leer los totales del estado."
         ),
+        "BA-032": "Llegó por correo: {account} · {month} {year}. {action} {name}.\nPor enviar: {n}.",
+        "BA-033": (
+            "Llegó por correo: {account} · {month} {year}. {action} {name}.\n"
+            "Ya están todos los estados de cuenta hasta {last}."
+        ),
+        "BA-034": "Llegó por correo {account} · {month} {year}, que ya tenía ({name}). No cambié nada.",
+        "BA-035": (
+            "Llegó por correo un estado de cuenta y no pude abrirlo con las claves guardadas. "
+            "Envíamelo sin clave."
+        ),
+        "BA-036": (
+            "Llegó del banco un PDF por correo que no es un estado de cuenta de tus cuentas. "
+            "Revísalo en el correo."
+        ),
+        "BA-037": (
+            "Llegó por correo el estado de {account}, pero su periodo ({period}) no es un mes completo. "
+            "Pídelo cuando cierre el mes."
+        ),
+        "BA-038": (
+            "No pude archivar el estado de cuenta que llegó por correo. Descárgalo y envíamelo como PDF."
+        ),
+        "BA-039": "Correo de estados",
+        "BA-040": "Escribe una sola dirección de correo, como estados@banco.example.",
         "BA-101": "Enviar estados",
         "BA-102": "Más tarde",
         "BA-103": "Ver carpeta",
@@ -103,6 +126,9 @@ BANK = Catalog(
         "BA-514": "Salidas",
         "BA-515": "Saldo final",
         "BA-516": "Movimientos",
+        "BA-517": "pídelo en la app del banco",
+        "BA-518": "descárgalo y envíamelo",
+        "BA-519": "Los que pides en la app los tomo del correo. También puedes enviarme el PDF.",
         "BA-503": ("{title}: entradas {amount_in} y salidas {amount_out}, igual que el estado de cuenta."),
         "BA-504": "✗ {title}: el libro difiere del estado de cuenta en {diffs}.",
         "BA-505": "✗ {title}: falta el estado de cuenta.",
@@ -120,6 +146,9 @@ BANK = Catalog(
         "BA-015": LABEL,
         "BA-019": LABEL,
         "BA-026": LABEL,
+        "BA-039": LABEL,
+        "BA-517": VALUE_WORD,
+        "BA-518": VALUE_WORD,
         "BA-101": LABEL,
         "BA-102": LABEL,
         "BA-103": LABEL,
