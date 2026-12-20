@@ -241,3 +241,7 @@ library), BR-S06_decided, GA-047, RC-031. Left for the owner:
     folder was deleted or closed on Drive (a 403 or 404), the PDF is no longer retried and nothing is said: CP-196 ("Lo
     intento de nuevo") would be false and CP-197 ("no es un PDF") is the wrong reason. The prices stay.
     - Proposed: a text such as "No pude guardar {file} en Drive: la carpeta ya no está. Los precios quedan."
+
+40. **Impuestos, un importe sin guía (IM-519).** An amount typed with no guide file read "(guía recibida)", which was
+    false. It now reads "Noviembre · por pagar S/ 1,240.00 (falta la guía)", the words IM-504 already uses. This one is
+    built; change IM-519 in "Mensajes" if you want other words.

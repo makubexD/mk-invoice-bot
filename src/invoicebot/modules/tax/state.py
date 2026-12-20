@@ -13,7 +13,7 @@ def month_line(month: records.Month, paid: bool) -> str:
     has_amount = month.amount is not None
     if not paid:
         if has_amount:
-            return texts_es.DUE_LINE
+            return texts_es.DUE_LINE if has_guide else texts_es.DUE_NO_GUIDE_LINE
         return texts_es.NO_AMOUNT_LINE if has_guide else texts_es.FILES_ONLY_LINE
     if not month.proofs:
         if has_amount:

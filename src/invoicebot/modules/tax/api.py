@@ -108,14 +108,9 @@ async def upload_mail_files(
     for attachment in attachments:
         if kind_of(attachment.data) is None:
             continue
-        one = await tax_files.upload(
-            seams.folders,
-            folder_id,
-            target.year,
-            target.month,
-            target.kind,
-            attachment.data,
-        )
+        where = (seams.folders, folder_id, target.year, target.month, target.kind, attachment.data)
+        used = {done.drive_id for done in uploaded}
+        one = await tax_files.find_same(*where, used) or await tax_files.upload(*where)
         uploaded.append(one)
     return uploaded
 
