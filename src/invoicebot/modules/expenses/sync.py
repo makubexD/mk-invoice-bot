@@ -74,6 +74,7 @@ async def run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = False) -> N
                 error_where(err),
             )
         await after.report_gone(task)
+        await after.report_held(task)
     if unavailable or refused:
         raise TaskDegraded("storage unavailable" if unavailable else f"{len(refused)} step(s) refused")
 

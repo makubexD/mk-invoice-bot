@@ -379,6 +379,10 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-879 | cambió lo que se baja de las facturas                                                                                                                                                                                           |
 | AD-880 | volvió lo que se baja de las facturas al original                                                                                                                                                                               |
 | AD-881 | El servidor pide {kinds}; vale hasta que elijas una opción.                                                                                                                                                                     |
+| AD-840 | ¿Llega por correo? Sí |
+| AD-841 | ¿Llega por correo? No |
+| AD-842 | Llega por correo |
+| AD-843 | No llega por correo |
 | AD-198 | Nueva cuenta                                                                                                                                                                                                                    |
 
 ## 5. Decisions

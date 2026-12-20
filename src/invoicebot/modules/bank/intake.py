@@ -1,7 +1,8 @@
-"""File one statement a person sent: read it, name it, keep it in Drive and record it (R-G33).
+"""File one statement: read it, name it, keep it in Drive and record it (R-G33, R-G51).
 
-The file as sent stays in memory: only the copy that opens with no password reaches Drive. The database
-holds the movement lines once read, never the bytes or the whole text, and a log line holds neither.
+A person's upload and a mail are each a :class:`Source`, so both are filed by one path. The file as sent
+stays in memory: only the copy that opens with no password reaches Drive. The database holds the movement
+lines once read, never the bytes or the whole text, and a log line holds neither.
 
 A PDF is read after its message commits, one at a time, so the intake never holds more than one pool
 connection and none while it reads. Lock order: the month, then the person, taken last to answer.
@@ -14,8 +15,11 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import partial
-from typing import Any
+from typing import Any, Protocol, cast
+
+from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.files import Media, MediaRefused
@@ -24,10 +28,12 @@ from invoicebot.kernel.registry import (
     K_FILE,
     K_MODULE_FAILED,
     PARKED_STEP,
+    Focus,
     ModuleContext,
     TaskContext,
 )
 from invoicebot.kernel.storage import DriveItem, Folders
+from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.bank import coverage, ids, lines, statement, store
 from invoicebot.modules.bank.names import (
     account_label,
@@ -61,6 +67,109 @@ class Seams:
     media: Media
     lines_on: bool
     admins: tuple[str, ...]
+
+
+class Answers(Protocol):
+    """The part of ``ModuleContext`` that filing a statement uses, so a mail can be answered too."""
+
+    conn: AsyncConnection[Any]
+    focus: Focus | None
+
+    @property
+    def texts(self) -> LiveTexts:
+        """Every ERP text as it is sent now."""
+
+    async def reply(
+        self, text_id: str, *, buttons: tuple[Button, ...] = (), record: str | None = None, **values: object
+    ) -> None:
+        """Answer whoever the file came from. Each filing outcome replies exactly once."""
+
+    async def notify(
+        self,
+        profile_id: str,
+        text_id: str,
+        *,
+        record: str | None = None,
+        buttons: tuple[Button, ...] = (),
+        **values: object,
+    ) -> None:
+        """Queue a text to another person."""
+
+    async def audit(self, action: str, subject: str, detail: dict[str, Any]) -> None:
+        """Write one audit row in this transaction."""
+
+    async def set_focus(self, step: str, state: dict[str, Any]) -> None:
+        """Move the focus; only called when ``focus`` is not None."""
+
+    async def close_focus(self) -> None:
+        """End the focus; only called when ``focus`` is not None."""
+
+
+@dataclass(frozen=True)
+class Outcomes:
+    """The text ids that say how one filing ended."""
+
+    filed: str
+    filed_all: str
+    already: str
+    locked: str
+    wrong_currency: str
+    not_whole_month: str
+
+
+class Source(Protocol):
+    """Where a statement file came from: when, who filed it and how to answer."""
+
+    @property
+    def outcomes(self) -> Outcomes:
+        """The texts this source answers with."""
+
+    @property
+    def received_at(self) -> datetime:
+        """When the file arrived; only months closed by then are filed."""
+
+    @property
+    def filed_by(self) -> str:
+        """What the statement row records as who filed it."""
+
+    async def context(self, task: TaskContext, conn: AsyncConnection[Any]) -> Answers:
+        """Return what answers in ``conn``; call it after any slow work, as it may take a lock."""
+
+    async def not_statement(self, ctx: Answers) -> None:
+        """Say the file is not a statement of the company's accounts."""
+
+
+_UPLOADED = Outcomes(
+    filed="BA-002",
+    filed_all="BA-011",
+    already="BA-008",
+    locked="BA-005",
+    wrong_currency="BA-009",
+    not_whole_month="BA-007",
+)
+
+
+@dataclass(frozen=True)
+class _Upload:
+    """A statement a person sent in a message."""
+
+    msg: InboundMessage
+    outcomes: Outcomes = _UPLOADED
+
+    @property
+    def received_at(self) -> datetime:
+        return self.msg.received_at
+
+    @property
+    def filed_by(self) -> str:
+        return self.msg.profile_id
+
+    async def context(self, task: TaskContext, conn: AsyncConnection[Any]) -> Answers:
+        return await task.message_context(conn, self.msg)
+
+    async def not_statement(self, ctx: Answers) -> None:
+        # ``ctx`` is what :meth:`context` or the handler gave: only it can offer "Es una factura".
+        await _not_a_statement(cast(ModuleContext, ctx), self.msg)
 
 
 @dataclass
@@ -100,74 +209,95 @@ async def _read_and_file(
         TimeoutError: the unlock helper ran out of time.
         RuntimeError: the unlock helper failed.
     """
+    source = _Upload(msg)
     async with reading:
         try:
-            await _answer_pdf(task, msg, settings, seams)
+            await _answer_pdf(task, source, settings, seams)
         except Exception:  # R-K14: whatever failed, the person hears it; the caller logs the type
-            async with _answering(task, msg) as ctx:
+            async with _answering(task, source) as ctx:
                 await ctx.reply(K_MODULE_FAILED)
             raise
 
 
 @asynccontextmanager
-async def _answering(task: TaskContext, msg: InboundMessage) -> AsyncIterator[ModuleContext]:
-    """A transaction and the context to answer ``msg`` in it."""
+async def _answering(task: TaskContext, source: Source) -> AsyncIterator[Answers]:
+    """A transaction and what answers ``source`` in it."""
     async with task.transaction() as conn:
-        yield await task.message_context(conn, msg)
+        yield await source.context(task, conn)
 
 
-async def _answer_pdf(task: TaskContext, msg: InboundMessage, settings: BankSettings, seams: Seams) -> None:
-    unlocked = await _open_pdf(task, msg, seams, settings)
+async def _answer_pdf(task: TaskContext, source: _Upload, settings: BankSettings, seams: Seams) -> None:
+    try:
+        file = await seams.media.read(source.msg.channel, source.msg.attachments[0])
+    except MediaRefused:
+        async with _answering(task, source) as ctx:
+            await source.not_statement(ctx)
+        return
+    await file_statement(task, source, file.data, settings, seams)
+
+
+async def file_statement(
+    task: TaskContext, source: Source, data: bytes, settings: BankSettings, seams: Seams
+) -> None:
+    """Open the PDF ``data``, file it as a statement or say why it is not one (R-G33, R-G51).
+
+    The caller holds the reading lock, so one statement is read at a time.
+
+    Raises:
+        StorageUnavailable: Drive failed; nothing is recorded.
+        TimeoutError: the unlock helper ran out of time.
+        RuntimeError: the unlock helper failed.
+    """
+    unlocked = await _open_pdf(task, source, data, seams, settings)
     if unlocked is None:
         return
     # In a thread: it scans text nobody vouches for.
     found = await asyncio.to_thread(statement.match, unlocked.text, settings.active_accounts)
     if isinstance(found, statement.Matched):
-        await _file(task, msg, found, unlocked, settings, seams)
+        await _file(task, source, found, unlocked, settings, seams)
         return
-    async with _answering(task, msg) as ctx:
-        await _refuse(ctx, msg, found)
+    async with _answering(task, source) as ctx:
+        await _refuse(ctx, source, found)
 
 
 async def _refuse(
-    ctx: ModuleContext,
-    msg: InboundMessage,
+    ctx: Answers,
+    source: Source,
     found: statement.WrongCurrency | statement.NotOneMonth | statement.NotStatement,
 ) -> None:
     """Say why an opened PDF is not filed."""
     match found:
         case statement.WrongCurrency():
             await ctx.reply(
-                "BA-009",
+                source.outcomes.wrong_currency,
                 record=ids.RECORD,
                 currency=currency_word(ctx.texts, found.currency),
                 account=account_label(ctx.texts, found.account),
             )
         case statement.NotOneMonth():
             await ctx.reply(
-                "BA-007",
+                source.outcomes.not_whole_month,
                 record=ids.RECORD,
                 account=account_label(ctx.texts, found.account),
                 period=found.period_text,
             )
         case statement.NotStatement():
-            await _not_a_statement(ctx, msg)
+            await source.not_statement(ctx)
 
 
 async def _open_pdf(
-    task: TaskContext, msg: InboundMessage, seams: Seams, settings: BankSettings
+    task: TaskContext, source: Source, data: bytes, seams: Seams, settings: BankSettings
 ) -> UnlockedPdf | None:
-    """The sent PDF opened, or None after answering why it cannot be."""
+    """The PDF opened, or None after answering why it cannot be."""
     try:
-        file = await seams.media.read(msg.channel, msg.attachments[0])
         names = [a.password_secret for a in settings.active_accounts if a.password_secret]
-        return await seams.unlocker.unlock(file.data, names)
+        return await seams.unlocker.unlock(data, names)
     except PdfLocked:
-        async with _answering(task, msg) as ctx:
-            await ctx.reply("BA-005", record=ids.RECORD)
-    except (MediaRefused, PdfUnreadable):
-        async with _answering(task, msg) as ctx:
-            await _not_a_statement(ctx, msg)
+        async with _answering(task, source) as ctx:
+            await ctx.reply(source.outcomes.locked, record=ids.RECORD)
+    except PdfUnreadable:
+        async with _answering(task, source) as ctx:
+            await source.not_statement(ctx)
     return None
 
 
@@ -179,7 +309,7 @@ async def _not_a_statement(ctx: ModuleContext, msg: InboundMessage) -> None:
 
 async def _file(
     task: TaskContext,
-    msg: InboundMessage,
+    source: Source,
     found: statement.Matched,
     unlocked: UnlockedPdf,
     settings: BankSettings,
@@ -187,23 +317,26 @@ async def _file(
 ) -> None:
     """Keep a matched statement of a closed month, reading its lines when expenses is on."""
     year, month = found.year, found.month
-    if (year, month) > coverage.last_closed(msg.received_at, task.timezone):
+    if (year, month) > coverage.last_closed(source.received_at, task.timezone):
         # Filed early, it would keep the whole month's statement out as already filed.
         period = f"{month_name(month)} {year}"
-        async with _answering(task, msg) as ctx:
+        async with _answering(task, source) as ctx:
             await ctx.reply(
-                "BA-007", record=ids.RECORD, account=account_label(ctx.texts, found.account), period=period
+                source.outcomes.not_whole_month,
+                record=ids.RECORD,
+                account=account_label(ctx.texts, found.account),
+                period=period,
             )
         return
     drive = _Drive(seams.folders, admins=seams.admins)
     if seams.lines_on:
         drive.read = await asyncio.to_thread(lines.read, unlocked.text, year, month)
-    await _to_the_end(_record_or_keep_row(task, msg, found, unlocked, settings, drive), drive, found)
+    await _to_the_end(_record_or_keep_row(task, source, found, unlocked, settings, drive), drive, found)
 
 
 async def _record_or_keep_row(
     task: TaskContext,
-    msg: InboundMessage,
+    source: Source,
     found: statement.Matched,
     unlocked: UnlockedPdf,
     settings: BankSettings,
@@ -214,7 +347,7 @@ async def _record_or_keep_row(
     Without its row the month would count as filed and show no totals (R-G31).
     """
     try:
-        await _record(task, msg, found, unlocked, settings, drive)
+        await _record(task, source, found, unlocked, settings, drive)
     except Exception:  # whatever failed, the file stays in Drive; the error goes on to K-001
         # shortcut: the row alone: no audit entry, and the bank's focus stays open until the next
         # statement or the person leaves it, because the answer is what failed.
@@ -275,7 +408,7 @@ async def _to_the_end(filing: Coroutine[Any, Any, None], drive: _Drive, found: s
 
 async def _record(
     task: TaskContext,
-    msg: InboundMessage,
+    source: Source,
     found: statement.Matched,
     unlocked: UnlockedPdf,
     settings: BankSettings,
@@ -283,18 +416,18 @@ async def _record(
 ) -> None:
     """Record the statement and put it in Drive unless its file is already there (D10, D11, E-D670).
 
-    Nothing is read from Drive after the upload. The person's lock comes with ``message_context``, after
+    Nothing is read from Drive after the upload. A person's lock comes with ``source.context``, after
     the last Drive call, so a slow upload never holds up their next message.
     """
     account, year, month = found.account, found.year, found.month
     folders = drive.folders
-    last = coverage.last_closed(msg.received_at, task.timezone)
+    last = coverage.last_closed(source.received_at, task.timezone)
     async with task.transaction() as conn:
         await store.lock_month(conn, account.code, year, month)
         row = await store.get_statement(conn, account.code, year, month)
         if row is not None:
-            ctx = await task.message_context(conn, msg)
-            await _already_filed(ctx, found, row, drive)
+            ctx = await source.context(task, conn)
+            await _already_filed(ctx, source, found, row, drive)
             return
         read = drive.read
         total_in, total_out, closing = (
@@ -320,12 +453,12 @@ async def _record(
             total_in=total_in,
             total_out=total_out,
             closing_balance=closing,
-            filed_by=msg.profile_id,
+            filed_by=source.filed_by,
         )
         await drive.save_row(conn)
         if isinstance(read, lines.Read):
             await store.save_lines(conn, account.code, year, month, read)
-        ctx = await task.message_context(conn, msg)
+        ctx = await source.context(task, conn)
         if isinstance(read, lines.Mismatch | lines.Unreadable):
             await _tell_admins(ctx, found, read, drive.admins, resent=False)
         await ctx.audit(
@@ -336,11 +469,11 @@ async def _record(
         action = (
             ACTION_IN_DRIVE if kept is not None else ACTION_UNLOCKED if unlocked.was_locked else ACTION_PLAIN
         )
-        await _confirm(ctx, found, name, action, gaps, last)
+        await _confirm(ctx, source.outcomes, found, (name, action), gaps, last)
 
 
 async def _already_filed(
-    ctx: ModuleContext, found: statement.Matched, row: store.StatementRow, drive: _Drive
+    ctx: Answers, source: Source, found: statement.Matched, row: store.StatementRow, drive: _Drive
 ) -> None:
     """Answer a month already filed, reading its lines once when they were never read (R-G42)."""
     read = drive.read
@@ -358,7 +491,14 @@ async def _already_filed(
         ctx.conn, account.code, year, month
     ):
         await _tell_admins(ctx, found, read, drive.admins, resent=True)
-    await ctx.reply("BA-008", record=ids.RECORD, name=row.file_name)
+    await ctx.reply(
+        source.outcomes.already,
+        record=ids.RECORD,
+        name=row.file_name,
+        account=account_label(ctx.texts, account),
+        month=month_name(month),
+        year=year,
+    )
 
 
 def notice_values(
@@ -383,7 +523,7 @@ def notice_values(
 
 
 async def _tell_admins(
-    ctx: ModuleContext,
+    ctx: Answers,
     found: statement.Matched,
     result: lines.Mismatch | lines.Unreadable,
     admins: tuple[str, ...],
@@ -440,14 +580,18 @@ async def _missing_besides(
 
 
 async def _confirm(
-    ctx: ModuleContext,
+    ctx: Answers,
+    outcomes: Outcomes,
     found: statement.Matched,
-    name: str,
-    action: str,
+    kept_as: tuple[str, str],
     gaps: dict[str, list[tuple[int, int]]],
     last: tuple[int, int],
 ) -> None:
-    """Say it was kept and how many are left; after the last one stop waiting (D9)."""
+    """Say it was kept and how many are left; after the last one stop waiting (D9).
+
+    ``kept_as`` is the file's name and the text id that says what was done with it.
+    """
+    name, action = kept_as
     values: dict[str, object] = {
         "account": account_label(ctx.texts, found.account),
         "month": month_name(found.month),
@@ -457,13 +601,13 @@ async def _confirm(
     }
     if gaps:
         count = sum(len(months) for months in gaps.values())
-        await ctx.reply("BA-002", buttons=(), record=ids.RECORD, n=count, **values)
+        await ctx.reply(outcomes.filed, buttons=(), record=ids.RECORD, n=count, **values)
         return
-    await ctx.reply("BA-011", buttons=(), record=ids.RECORD, last=month_name(last[1]), **values)
+    await ctx.reply(outcomes.filed_all, buttons=(), record=ids.RECORD, last=month_name(last[1]), **values)
     await close_own_focus(ctx)
 
 
-async def close_own_focus(ctx: ModuleContext) -> None:
+async def close_own_focus(ctx: Answers) -> None:
     """End the bank's focus; another module's conversation stays (D7).
 
     A focus that still holds a file is parked instead: closing it would leave "Es una factura" unanswered.

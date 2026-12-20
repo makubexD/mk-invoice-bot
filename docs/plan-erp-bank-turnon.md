@@ -75,3 +75,16 @@ Test: `uv run pytest -q tests/unit/test_questions.py tests/integration/test_pipe
 - `specs/erp/mvp4a/spec.md`: E-D126.
 
 Test: `uv run python scripts/check_erp_config.py config/erp.example.yaml`
+
+## Statements by mail (E4e, after this plan)
+
+Not needed to turn `bank` on; it is off until the owner turns it on. The `mail` section of `erp.yaml` names the
+company mailbox (`mail.account`: the Google account of the company mailbox, pinned in `config.yaml`'s
+`google.accounts` and signed in with `auth-google` so the stored token gets the scopes to read, draft and send;
+`mail.poll_minutes` defaults to 5). Without `mail` the module has no mail handler and no `bank_mail` task. In `/admin`,
+"Ajustes" → "Archivos" → "Correo de estados" sets the sender address (`bank.mail_sender`, empty = off), and each
+account card's button turns `by_mail` on or off (default off; it changes only what the reminder says per account).
+Statement PDF passwords remain `password_secret` names stored as `bank_…` secrets (step 4 above). Only mail that
+arrives after the sender is set is taken (question 81=A); the mailbox is the company mailbox already watched
+(question 79=A). Details: [manual/erp-modules.md](manual/erp-modules.md#estados-de-cuenta-r-g29r-g35) and
+[plan-erp-bank-mail.md](plan-erp-bank-mail.md).

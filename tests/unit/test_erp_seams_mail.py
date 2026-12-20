@@ -20,7 +20,8 @@ def _inputs(config_dir: Path, erp: str, *, google: bool = True) -> SeamInputs:
         if google
         else None
     )
-    cfg = cast(Config, SimpleNamespace(google=settings))
+    limits = SimpleNamespace(media=SimpleNamespace(max_bytes=SimpleNamespace(pdf=1000)))
+    cfg = cast(Config, SimpleNamespace(google=settings, limits=limits))
     return SeamInputs(cfg, config_dir, httpx.AsyncClient(), lambda _: None, ())  # type: ignore[arg-type, return-value]  # no call is made
 
 

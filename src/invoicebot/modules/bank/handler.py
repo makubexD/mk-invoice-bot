@@ -19,14 +19,21 @@ _FOLDER_LINK = "https://drive.google.com/drive/folders/{folder_id}"
 class BankHandler:
     """Answers the ``ban_`` buttons and what a person sends while the bank waits for statements."""
 
-    def __init__(self, settings: LiveSection[BankSettings], seams: intake.Seams) -> None:
+    def __init__(
+        self,
+        settings: LiveSection[BankSettings],
+        seams: intake.Seams,
+        reading: asyncio.Lock,
+        mail_wired: bool,
+    ) -> None:
         self._settings = settings
         self._seams = seams
-        self._reading = asyncio.Lock()
+        self._reading = reading
+        self._mail_wired = mail_wired
 
     @property
     def reading(self) -> asyncio.Lock:
-        """The lock intake and the backfill share, so one PDF is read at a time (R-G42)."""
+        """The lock intake, the backfill and the mail share, so one PDF is read at a time (R-G42)."""
         return self._reading
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -68,7 +75,7 @@ class BankHandler:
         gaps = await coverage.missing(ctx.conn, self._seams.folders, settings, last)
         # E-D670: a last month only in Drive has no totals; its PDF is still taken, so the step stays open.
         unrecorded = await coverage.unrecorded(ctx.conn, settings, last)
-        status = status_message(ctx.texts, gaps, last, settings, unrecorded)
+        status = status_message(ctx.texts, gaps, last, settings, unrecorded, mail_wired=self._mail_wired)
         if gaps or unrecorded:
             await ctx.set_focus(ids.WAITING, {})
         else:

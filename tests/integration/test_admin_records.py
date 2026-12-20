@@ -141,7 +141,8 @@ async def test_cuentas_lists_each_account_with_its_name(bank: Owner) -> None:
     assert titles(listed) == ["Cuenta BA-PEN", "Cuenta BA-TWO", "Volver"]
     assert listed.buttons[0].description == "Banco A · activa"
     card = await _card(bank)
-    assert titles(card) == ["Nombre", "Código del libro", "Desactivar", "Volver"]
+    assert titles(card) == ["Nombre", "Código del libro", "Desactivar", "Llega por correo", "Volver"]
+    assert "¿Llega por correo? No" in card.text
     assert "1234" not in card.text
     assert "bank_ba_pen" not in card.text
 
@@ -153,17 +154,62 @@ async def test_cuentas_lists_each_account_with_its_name(bank: Owner) -> None:
 async def test_a_field_of_an_account_is_previewed_saved_and_audited(
     bank: Owner, button: str, typed: str, field: str, value: str
 ) -> None:
-    """R-A27, E-D253: the three editable fields are stored and audited, nothing else of the account."""
+    """R-A27, E-D253: the editable fields are stored and audited, nothing else of the account."""
     [question] = await bank.press(await _card(bank), button)
 
     [preview] = await bank.say(typed)
     await _saved(bank, preview)
 
-    after = {"name": "Banco A", "sheet_code": "BCA", "active": True, field: value}
+    before = {"name": "Banco A", "sheet_code": "BCA", "active": True, "by_mail": False}
+    after = {**before, field: value}
     assert question.rule_id == "AD-081"
     assert await bank.rows() == {KEY: after}
     [(_, _, detail)] = await bank.audits()
-    assert detail == {"before": {"name": "Banco A", "sheet_code": "BCA", "active": True}, "after": after}
+    assert detail == {"before": before, "after": after}
+
+
+async def test_an_account_is_marked_to_arrive_by_mail_and_back(bank: Owner) -> None:
+    """R-G49, R-A27: the switch is previewed and saved, and the card says Sí or No."""
+    card = await _card(bank)
+    [preview] = await bank.press(card, "Llega por correo")
+    await _saved(bank, preview)
+
+    after = {"name": "Banco A", "sheet_code": "BCA", "active": True, "by_mail": True}
+    assert await bank.rows() == {KEY: after}
+    card = await _card(bank)
+    assert "¿Llega por correo? Sí" in card.text
+    assert "No llega por correo" in titles(card)
+
+    [preview] = await bank.press(card, "No llega por correo")
+    await _saved(bank, preview)
+    assert await bank.rows() == {}
+
+
+async def test_a_stored_account_without_by_mail_reads_as_off(bank: Owner, db_pool: Pool) -> None:
+    """R-G49: an account saved before by_mail existed is shown as not by mail."""
+    stored = {"name": "Banco A", "sheet_code": "BCA", "active": True}
+    row = StoredSetting(KEY, stored, "ana", datetime.now(UTC))
+    async with db_pool.connection() as conn:
+        await save_setting(conn, row)
+    bank.shop.section.load([row])
+
+    card = await _card(bank)
+
+    assert "¿Llega por correo? No" in card.text
+    assert "Llega por correo" in titles(card)
+
+
+async def test_renaming_an_account_keeps_by_mail(bank: Owner) -> None:
+    """R-G49, R-A27: changing another field of the account keeps by_mail."""
+    [preview] = await bank.press(await _card(bank), "Llega por correo")
+    await _saved(bank, preview)
+    await bank.press(await _card(bank), "Nombre")
+    [preview] = await bank.say("Banco Z")
+    await _saved(bank, preview)
+
+    assert await bank.rows() == {
+        KEY: {"name": "Banco Z", "sheet_code": "BCA", "active": True, "by_mail": True}
+    }
 
 
 async def test_an_account_is_turned_off_and_original_brings_it_back(bank: Owner) -> None:

@@ -158,3 +158,29 @@ def test_a_valid_statements_folder_loads(folder_id: str) -> None:
     erp = ErpConfig(modules={"bank": {"statements_folder_id": folder_id, "accounts": [BA]}})
 
     assert BankSettings.from_erp(erp).statements_folder_id == folder_id
+
+
+def test_mail_sender_empty_is_off() -> None:
+    """R-G49: an absent or empty sender leaves mail off."""
+    assert BankSettings.from_erp(_erp(BA)).mail_sender == ""
+    assert BankSettings.from_erp(_erp(BA, mail_sender="  ")).mail_sender == ""
+
+
+def test_mail_sender_is_stored_lower_cased() -> None:
+    """R-G49: the sender is stored trimmed and lower-cased."""
+    assert BankSettings.from_erp(_erp(BA, mail_sender=" A@B.PE ")).mail_sender == "a@b.pe"
+
+
+@pytest.mark.parametrize("sender", ["Name <a@b.pe>", "a b", "a@"])
+def test_a_malformed_mail_sender_is_refused(sender: str) -> None:
+    """R-G49: only a bare mail address is accepted as the sender."""
+    with pytest.raises(ValidationError, match="mail_sender"):
+        BankSettings.from_erp(_erp(BA, mail_sender=sender))
+
+
+def test_by_mail_defaults_false() -> None:
+    """R-G49: an account without ``by_mail`` reads as off."""
+    settings = BankSettings.from_erp(_erp(BA))
+
+    assert settings.account("BA-PEN") is not None
+    assert settings.account("BA-PEN").by_mail is False

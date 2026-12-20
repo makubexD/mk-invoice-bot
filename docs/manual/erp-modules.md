@@ -535,6 +535,19 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   that cell only. The expense or payment keeps its own amount, so a later change of the receipt in Ventas writes the
   receipt's amount again. The summary also lists up to 10 rows of the month that the statement does not have; the bot
   leaves them as they are.
+- **Statements by mail (R-G49–R-G53).** With a sender address set, a mail to the company mailbox is taken only when
+  its sender is exactly that address, the mailbox verified it, the bot did not send it, it is not in spam or trash,
+  and an attachment name ends in `.pdf` (any case). Its subject and body are neither read nor stored, and no mail
+  text or attachment name reaches a message or a log. Each taken mail waits in the database until answered (a
+  restart loses nothing) and is filed by the same path as a sent PDF, with `filed_by` `mail`, one PDF at a time
+  under the same reading slot as uploaded PDFs and within the media size cap. The owner hears each outcome:
+  filed (BA-032, BA-033), already filed with no second copy (BA-034), locked (BA-035), not a statement or another
+  currency (BA-036), not a whole month (BA-037), or given up after 5 failed attempts (BA-038). A PDF over the
+  size cap answers BA-038 without being opened, beside any other PDF of the same mail. A mail with no PDF left
+  (none, gone or over the message cap) answers BA-038. A sign-in or a transient `StorageUnavailable` (not
+  `StorageRefused`) counts no failure and ends the run degraded; any other failure counts one. Mail the bot had
+  already read before the sender was set is not taken (one that arrived in the last few minutes and was not read
+  yet can be; question 81). Sending the PDF to the bot still works for every account.
 - **Unknown lines.** For a line that matches nothing, whoever holds both Admin and Gastos is asked what it is, one
   line at a time: "Cambio de moneda" (then "¿Entre tus cuentas?"), "Préstamo de socio" (then the partner's name) and
   "Otro" (then a short name) add a row to the book; "Es un gasto" and "Cobro de cliente" add nothing, and the bot
@@ -547,6 +560,11 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   - `statements_folder_id`: the Drive id of the `EECC` folder.
   - `reminder_day`: 1 to 28, default 1.
   - `reminder_at`: the time of the reminder, default `09:00`.
+  - `mail_sender`: the address the statements arrive from; empty (default) turns mail off; one bare address,
+    stored lower-cased (BA-039, BA-042). While it is set, a missing last-month line says
+    `label: pídelo en la app del banco` (BA-517) when the account is `by_mail` and
+    `label: descárgalo y envíamelo` (BA-518) otherwise; older-month lines get ` · ` and the same text, and BA-519
+    follows the list when a missing account is `by_mail`.
   - `accounts`, one entry per account. Gastos reads `code`, `name`, `currency`, `sheet_code` and `active` from this
     same list (E-D047).
 
@@ -564,6 +582,7 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   | `sheet_code`      | The account's code in the book                                                                      |
   | `password_secret` | The name of the secret that opens its PDFs, or `null`; it starts with `bank_`                       |
   | `active`          | `false` stops asking for the account; two active ones cannot share `last4` or sheet in one currency |
+  | `by_mail`         | `true` when its statement is asked for by mail; default `false`                                     |
 
   Folder names match ignoring case: an existing `BANCO A/SOLES` folder is used by an account whose folders say
   `Banco A` and `Soles`. Write each `legacy_pattern` from a listing of the existing `EECC` folders, or `null` when
@@ -604,6 +623,16 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   2. Add `bank` to `enabled`, check the file, then sign in for that account ([§1](accounts.md#1-re-authorize-google-and-microsoft), `auth-google --account <name>`): it
      asks for the full Drive (E-D049).
   3. Restart the app and publish the Menú.
+  4. **Statements by mail (optional).** Off until a sender is set. In `erp.yaml`, add the `mail` section:
+     `mail.account`: the Google account of the company mailbox. Pin its address in `config.yaml`'s `google.accounts`,
+     add the key, then sign the account in again ([§1](accounts.md#1-re-authorize-google-and-microsoft)) so the stored token gets the scopes to read, draft and send.
+     `mail.poll_minutes` defaults to 5. Without `mail` the bank module has no mail handler and no `bank_mail` task.
+     The bank's periodic task `bank_mail` then runs every `mail.poll_minutes` and shares one reading lock with
+     uploaded PDFs. In `/admin`, "Ajustes" → "Archivos" → "Correo de estados" sets the sender address
+     (BA-039, BA-042); the account card shows "¿Llega por correo? Sí/No" and its button turns `by_mail` on or off
+     ("Llega por correo" / "No llega por correo"). Mail the bot had already read before the sender was set is not
+     taken; one that arrived in the last few minutes and was not read yet can be. The
+     account PDF passwords stay `password_secret` names stored as `bank_…` secrets, as in **Passwords** above.
 - **A slow or missing answer.** Statements are read one at a time and wait for the same slot as OCR, so an answer can
   take a while. A PDF with no answer after a few minutes (for example after a restart) has to be sent again by the
   person; the month is never filed twice.

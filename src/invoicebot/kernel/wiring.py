@@ -113,6 +113,8 @@ class ModuleDeps:
     company_mail: CompanyMail | None = None
     #: That mailbox's own address, left out of a reply to everyone (R-E32).
     company_address: str = ""
+    #: The largest PDF a module files from the mailbox, from ``limits.media.max_bytes.pdf`` (R-G50).
+    mail_pdf_bytes: int = 0
     mail_sender: MailSenderSlot = field(default_factory=MailSenderSlot)
     pdf_unlocker: PdfUnlocker | None = None
     invoices: InvoiceRegistrar | None = None
