@@ -594,7 +594,7 @@ async def test_a_new_account_is_asked_previewed_and_stored(
 ) -> None:
     """R-A34: each field is asked, nothing is stored before "Guardar", the bank being off."""
     asked = await _new_account(switching)
-    assert asked.rule_id == "AD-631"
+    assert asked.rule_id == "AD-518"
     assert asked.text == "Admin\nCuenta nueva. ¿De qué banco es? Escribe su nombre, como BCP."
     preview = await _answered(switching)
     assert preview.rule_id == "AD-643"
@@ -625,13 +625,30 @@ async def test_an_answer_the_model_refuses_is_asked_again(switching: Chat) -> No
 async def test_currency_can_be_typed_by_its_title_ignoring_case_and_accents(switching: Chat) -> None:
     """R-A34: typed text matches a currency button's title ignoring case and accents."""
     asked = await _new_account(switching)
-    assert asked.rule_id == "AD-631"
+    assert asked.rule_id == "AD-518"
     [currency] = await switching.send("BCP")
     assert titles(currency) == ["Soles", "Dólares", "Cancelar"]
 
     [last4] = await switching.send("dolares")
 
     assert last4.rule_id == "AD-634"
+
+
+@_ASYNC
+@pytest.mark.parametrize(("typed", "word"), [("PEN", "SOL"), ("USD", "DOL")], ids=["pen", "usd"])
+async def test_currency_can_be_typed_by_its_code(switching: Chat, typed: str, word: str) -> None:
+    """R-A34, E-D748: typed "PEN" or "USD" picks the currency as its title does."""
+    await _new_account(switching)
+    [currency] = await switching.send("BCP")
+    assert currency.rule_id == "AD-633"
+
+    [shown] = await switching.send(typed)
+    assert shown.rule_id == "AD-634"
+    for answer in ("1234", "2026-01"):
+        [shown] = await switching.send(answer)
+
+    assert shown.rule_id == "AD-643"
+    assert f"Archivo: 2026-01_BCP_{word}_1234.pdf" in shown.text
 
 
 @_ASYNC
@@ -661,6 +678,33 @@ async def test_a_second_account_of_the_same_bank_and_currency_gets_the_next_code
             "currency_folder": "SOLES",
         },
     }
+
+
+@_ASYNC
+async def test_a_save_after_the_derived_code_changes_previews_again(switching: Chat, db_pool: Pool) -> None:
+    """R-A34, E-D748: Guardar re-derives the account and previews again when its code changed."""
+    preview = await _answered(switching)
+    added = {**_ACCOUNT, "last4": "9999", "name": "BCP añadida"}
+    async with db_pool.connection() as conn:
+        await save_setting(
+            conn,
+            StoredSetting("setup/modules.bank.accounts.BCP-S", added, OWNER, datetime.now(UTC)),
+        )
+
+    [again] = await switching.press(preview, "Guardar")
+
+    assert again.rule_id == "AD-643"
+    assert await _stored(db_pool) == {"setup/modules.bank.accounts.BCP-S": added}
+
+    [saved] = await switching.press(again, "Guardar")
+
+    assert saved.rule_id == "AD-629"
+    stored = await _stored(db_pool)
+    assert set(stored) == {
+        "setup/modules.bank.accounts.BCP-S",
+        "setup/modules.bank.accounts.BCP-S2",
+    }
+    assert stored["setup/modules.bank.accounts.BCP-S2"]["code"] == "BCP-S2"
 
 
 @_ASYNC

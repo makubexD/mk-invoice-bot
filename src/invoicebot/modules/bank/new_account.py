@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
 
@@ -25,6 +26,7 @@ def bank_name_fits(text: str) -> bool:
     return (
         1 <= len(collapsed) <= _BANK_NAME_MAX
         and "/" not in collapsed
+        and not any(unicodedata.category(char).startswith("C") for char in collapsed)
         and _ASCII_ALNUM.search(fold(collapsed)) is not None
     )
 
@@ -48,6 +50,22 @@ def _first_matching(others: Sequence[Mapping[str, Any]], field: str, value: str)
         ),
         None,
     )
+
+
+def _folder_secret(
+    others: Sequence[Mapping[str, Any]], bank_folder: str, passwords: Collection[str]
+) -> str | None:
+    """The one password secret the accounts of ``bank_folder`` name, when the server holds it."""
+    named = {
+        str(account["password_secret"])
+        for account in others
+        if str(account.get("bank_folder", "")).casefold() == bank_folder.casefold()
+        and account.get("password_secret")
+    }
+    if len(named) != 1:
+        return None
+    (secret,) = named
+    return secret if secret in passwords else None
 
 
 def new_account(  # noqa: PLR0913  # the plan fixes this signature (E-D748)
@@ -101,8 +119,10 @@ def new_account(  # noqa: PLR0913  # the plan fixes this signature (E-D748)
         "bank_folder": bank_folder,
         "currency_folder": currency_folder,
     }
-    secret = f"bank_{_NOT_ALNUM.sub('_', folded).strip('_')}"
-    if secret in passwords:
+    secret: str | None = f"bank_{_NOT_ALNUM.sub('_', folded).strip('_')}"
+    if secret not in passwords:
+        secret = _folder_secret(others, bank_folder, passwords)
+    if secret is not None and secret in passwords:
         account["password_secret"] = secret
     return account
 

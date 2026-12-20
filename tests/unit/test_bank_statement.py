@@ -433,6 +433,17 @@ def test_match_without_format_keeps_a_non_month_range_as_not_one_month() -> None
     assert result == NotOneMonth(UNFORMATTED, "01/11/2026 al 15/11/2026")
 
 
+def test_match_without_format_with_a_range_and_a_month_that_differ_is_not_a_statement() -> None:
+    """E-D748: with no format, a month header and a different range line are not a statement."""
+    lines = month_lines_of("1234", "SOLES", "NOVIEMBRE", 2026)
+    text = _text([*lines, "Promocion valida del 01/12/2026 al 31/12/2026"])
+    assert match(text, [UNFORMATTED]) == NotStatement()
+    # The range reader does read that promo line as December.
+    assert match(text, [BA_PEN.model_copy(update={"format": "range"})]) == Matched(
+        BA_PEN, 2026, 12, Decimal("1200.00"), Decimal("800.00"), Decimal("5000.00")
+    )
+
+
 def test_match_month_account_ignores_a_two_date_header() -> None:
     """E-D748: an account with format ``month`` still reads only a month name."""
     account = BA_PEN.model_copy(update={"format": "month"})

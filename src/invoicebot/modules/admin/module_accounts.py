@@ -51,7 +51,7 @@ class _Question:
 
 
 _QUESTIONS = (
-    _Question("bank", "AD-631"),
+    _Question("bank", "AD-518"),
     _Question("currency", "AD-633", (("PEN", texts.CURRENCY_PEN), ("USD", texts.CURRENCY_USD))),
     _Question("last4", "AD-634"),
     _Question("first_month", "AD-638"),
@@ -89,7 +89,7 @@ async def _preview(ctx: ModuleContext, answers: Mapping[str, str], control: Modu
     account = await _derived(ctx, answers, control)
     if await _refused(ctx, account, control):
         return
-    await ctx.set_focus(_CONFIRM_STEP, {"answers": dict(answers)})
+    await ctx.set_focus(_CONFIRM_STEP, {"answers": dict(answers), "account": account})
     save = Button(id=_SAVE, title=ctx.texts["AD-112"])
     folders = f"{account['bank_folder']}/{account['currency_folder']}"
     await ctx.reply(
@@ -159,7 +159,10 @@ async def _answer(ctx: ModuleContext, value: str, control: ModuleControl) -> Non
     options = _options(ctx, question)
     if options:
         wanted = bank_api.fold(value)
-        picked = next((v for v, title in options if bank_api.fold(title) == wanted), None)
+        picked = next(
+            (option for option, title in options if wanted in (bank_api.fold(option), bank_api.fold(title))),
+            None,
+        )
     elif question.field == "bank":
         picked = value if bank_api.bank_name_fits(value) else None
     else:
@@ -181,8 +184,13 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     if ctx.focus is None or ctx.focus.step != _CONFIRM_STEP:
         return False
     answers = ctx.focus.state["answers"]
+    if _next(answers) is not None:
+        return False  # an old focus without every answer, from before "Nueva cuenta" asked all four
     await lock_settings(ctx.conn)
     account = await _derived(ctx, answers, control)
+    if account != ctx.focus.state.get("account"):
+        await _preview(ctx, answers, control)
+        return True
     if await _refused(ctx, account, control):  # another change may have come since the preview
         return True
     row = _row(ctx, account)

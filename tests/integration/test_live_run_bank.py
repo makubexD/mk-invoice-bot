@@ -61,7 +61,7 @@ _OLD_PEN_NAME = "2026-11_BA-PEN_PEN_1234.pdf"
 _OLD_USD_NAME = "2026-11_BB-USD_USD_5678.pdf"
 #: "Nueva cuenta": each question's id, then the answer; True is a button.
 _NEW_ACCOUNT = (
-    ("AD-631", "BCP", False),
+    ("AD-518", "BCP", False),
     ("AD-633", "Soles", True),
     ("AD-634", "4321", False),
     ("AD-638", "2026-11", False),
@@ -419,7 +419,7 @@ async def _answer_all(walk: _Walk, answers: tuple[tuple[str, str, bool], ...]) -
 async def test_a_new_account_is_asked_saved_and_listed(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-A34: live-run #9 and #10, AD-631, AD-633, AD-634, AD-638, AD-643, AD-630, then Cuentas."""
+    """R-A34: live-run #9 and #10, AD-518, AD-633, AD-634, AD-638, AD-643, AD-630, then Cuentas."""
     walk = _Walk(db_pool, tmp_path, channel)
 
     preview = await _answer_all(walk, _NEW_ACCOUNT)
@@ -451,7 +451,7 @@ async def test_a_second_account_of_the_same_bank_and_currency_is_saved_as_the_ne
     """R-A34, E-D748: live-run #9, a second BCP account of soles is BCP-S2 and the first stays."""
     await walk.tap(await _answer_all(walk, _NEW_ACCOUNT), "Guardar")
     second_answers = (
-        ("AD-631", "BCP", False),
+        ("AD-518", "BCP", False),
         ("AD-633", "Soles", True),
         ("AD-634", "8765", False),
         ("AD-638", "2026-11", False),
@@ -488,7 +488,7 @@ async def test_a_new_account_refuses_a_clash_by_last_four_and_currency(
 ) -> None:
     """R-A34: live-run #9, AD-644 for a clash of last four in one currency."""
     answers = (
-        ("AD-631", bank, False),
+        ("AD-518", bank, False),
         ("AD-633", currency, True),
         ("AD-634", last4, False),
         ("AD-638", "2026-11", False),

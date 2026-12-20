@@ -13,6 +13,9 @@ from invoicebot.modules.bank.settings import BankAccount
 
 BCP_SECRET = "bank_bcp"  # noqa: S105  # a synthetic secret name
 BANCO_SECRET = "bank_banco_de_credito"  # noqa: S105  # a synthetic secret name
+FOLDER_SECRET = "bank_bcp_soles"  # noqa: S105  # a synthetic secret name
+ONE_SECRET = "bank_one"  # noqa: S105  # a synthetic secret name
+TWO_SECRET = "bank_two"  # noqa: S105  # a synthetic secret name
 
 
 def _existing(**change: Any) -> dict[str, Any]:
@@ -112,6 +115,27 @@ def test_a_password_secret_is_present_only_when_the_server_holds_it() -> None:
     assert "password_secret" not in _new(passwords={"bank_other"})
 
 
+def test_a_known_bank_folder_reuses_its_one_password_secret() -> None:
+    """R-A34, E-D748: when bank_bcp is not a password, the same bank_folder's one secret is used."""
+    existing = _existing(bank_folder="BCP", password_secret=FOLDER_SECRET)
+    account = _new(others=[existing], passwords={FOLDER_SECRET})
+    assert account["password_secret"] == FOLDER_SECRET
+
+
+def test_a_bank_folder_with_two_different_secrets_gives_none() -> None:
+    """R-A34, E-D748: accounts of the same bank_folder naming two secrets leave the new one without."""
+    one = _existing(bank_folder="BCP", password_secret=ONE_SECRET)
+    two = _existing(bank_folder="bcp", code="OTRA-S", password_secret=TWO_SECRET)
+    account = _new(others=[one, two], passwords={ONE_SECRET, TWO_SECRET})
+    assert "password_secret" not in account
+
+
+def test_a_bank_folder_secret_missing_from_the_server_gives_none() -> None:
+    """R-A34, E-D748: the bank_folder's secret is used only when the server holds it."""
+    existing = _existing(bank_folder="BCP", password_secret=FOLDER_SECRET)
+    assert "password_secret" not in _new(others=[existing], passwords={"bank_other"})
+
+
 def test_bank_with_accents_and_spaces_folds_to_code_and_secret() -> None:
     """R-A34, E-D748: "Banco de Crédito" collapses spaces and folds to BAN-S and bank_banco_de_credito."""
     account = _new(bank="  Banco   de  Crédito ", passwords={BANCO_SECRET})
@@ -149,8 +173,8 @@ def test_every_result_validates_with_bank_account() -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["", "a/b", "a" * 31, "###"],
-    ids=["empty", "slash", "too long", "no ASCII letter or digit"],
+    ["", "a/b", "a" * 31, "###", "BCP\u200b", "BC\x00P"],
+    ids=["empty", "slash", "too long", "no ASCII letter or digit", "zero-width space", "null"],
 )
 def test_bank_name_fits_rejects(text: str) -> None:
     """R-A34, E-D748: an empty, slashed, 31-char or symbol-only bank name is rejected."""

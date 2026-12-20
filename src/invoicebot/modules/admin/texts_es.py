@@ -101,8 +101,8 @@ GRANT_REFUSED = "AD-681"
 #: The word for a "Datos" setting that is in, next to "falta" (R-A39, on AD-682's card list).
 READY = "AD-683"
 NEW_ACCOUNT = "AD-198"
-CURRENCY_PEN = "AD-514"
-CURRENCY_USD = "AD-515"
+CURRENCY_PEN = "AD-516"
+CURRENCY_USD = "AD-517"
 _DATA_LABELS = tuple(f"AD-{number}" for number in (184, 185, 186, *range(189, 196)))
 CREDITS_LEFT = "AD-671"
 CREDITS_NONE = "AD-672"
@@ -521,7 +521,7 @@ ADMIN_CATALOG = Catalog(
         DOCS_SERVER_ASKS: "El servidor pide {kinds}; vale hasta que elijas una opción.",
         "AD-670": "No puedo volver a lo del servidor: ahí un flujo usa Perunio y falta su clave. "
         "SUNAT sigue como está.",
-        "AD-631": "Cuenta nueva. ¿De qué banco es? Escribe su nombre, como BCP.",
+        "AD-518": "Cuenta nueva. ¿De qué banco es? Escribe su nombre, como BCP.",
         "AD-633": "¿En qué moneda es la cuenta?",
         "AD-634": "Escribe los 4 últimos dígitos de la cuenta.",
         "AD-638": "Escribe el primer mes que se archiva, como 2026-01.",
