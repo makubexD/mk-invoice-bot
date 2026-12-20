@@ -810,8 +810,13 @@ only. Stop the app, load the dump into a new database, then continue [restore a 
 step 4 from "Read before starting the app", skipping its `shred` of `/tmp/db.dump`.
 
 ```sh
-podman stop "$APP"
-podman exec "$PG" createdb -U invoicebot invoicebot_new \
+set -o pipefail   # a new terminal is fine; step 6 replaced the app container, so look it up again
+eval "$(./deploy/deploy-live.sh --print-env | sed 's/^/export /')"
+service() { podman ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+    --filter "label=com.docker.compose.service=$1"; }
+PG=$(service postgres); TAG=$(cat "$STATE_DIR/current_tag")
+podman stop "$(service app)" \
+    && podman exec "$PG" createdb -U invoicebot invoicebot_new \
     && podman exec -i "$PG" pg_restore -U invoicebot --no-owner -d invoicebot_new < "$BACKUP_DIR/before-clear.dump" \
     && echo restored
 ```
