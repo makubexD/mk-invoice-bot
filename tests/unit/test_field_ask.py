@@ -10,6 +10,7 @@ from invoicebot.pipeline.field_ask import (
     ASKABLE_FIELDS,
     BUTTON_TITLE_MAX,
     EDIT_ACTION,
+    SUMMARY_ACTION,
     VALUE_ACTION,
     field_buttons,
     field_prompt,
@@ -49,10 +50,22 @@ def test_picker_puts_review_fields_first() -> None:
     """D215: the picker lists the review fields first, then the rest in ASKABLE_FIELDS order."""
     text, buttons = picker(5, ["total", "fecha_emision"])
     expected = ["total", "fecha_emision", *(n for n in ASKABLE_FIELDS if n not in ("total", "fecha_emision"))]
-    presses = [parse_button_id(button.id) for button in buttons]
+    presses = [parse_button_id(button.id) for button in buttons[:-1]]
     choices = [press.choice for press in presses if press is not None]
     assert choices == [ASKABLE_FIELDS.index(name) for name in expected]
+    assert len(presses) == len(expected)
     assert "#5" in text
+
+
+def test_picker_ends_with_the_summary_volver_and_at_most_ten_buttons() -> None:
+    """R-K46: the picker's last button is Volver with the summary press id and it has at most 10 buttons."""
+    _, buttons = picker(5, [])
+    assert len(buttons) <= 10
+    last = buttons[-1]
+    assert last.title == BUTTON_BACK
+    press = parse_button_id(last.id)
+    assert press is not None
+    assert (press.invoice_id, press.action) == (5, SUMMARY_ACTION)
 
 
 def test_likely_values_for_work_buyer_gives_work_then_owner() -> None:

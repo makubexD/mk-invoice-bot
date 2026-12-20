@@ -32,7 +32,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id
-from invoicebot.config.models import Extraction
+from invoicebot.config.models import Extraction, Flow
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.extract.validate import RULE_BAD_DATE, buyer_number_fits
 from invoicebot.pipeline.docs_help import send_pdf, teach_portal, wait_mail
@@ -44,6 +44,7 @@ from invoicebot.pipeline.field_ask import (
     EDIT_ACTION,
     FIELD_CHOICES_KEY,
     FIELD_MENU_KEY,
+    SUMMARY_ACTION,
     VALUE_ACTION,
     field_prompt,
     likely_values,
@@ -94,7 +95,7 @@ from invoicebot.pipeline.steps import (
     SEND_DOCUMENTS_STEP,
 )
 from invoicebot.pipeline.summary import review_fields
-from invoicebot.pipeline.summary_post import release_summary_inputs
+from invoicebot.pipeline.summary_post import release_summary_inputs, repost_summary
 from invoicebot.pipeline.unreadable import RULE_UNREADABLE, unreadable_text
 from invoicebot.queue.jobs import db_now_plus, enqueue
 from invoicebot.queue.outbox import last_rule
@@ -188,6 +189,7 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     # A parked invoice resumes to the state it waited in instead of answering here (D94).
     EDIT_ACTION: EDITABLE - frozenset({PENDING_USER}),
     ASK_ACTION: EDITABLE - frozenset({PENDING_USER}),
+    SUMMARY_ACTION: EDITABLE - frozenset({PENDING_USER}),
     # A value press answers the pinned field and unparks through apply_fields,
     # as a typed answer does (D94, D220).
     VALUE_ACTION: EDITABLE,
@@ -240,13 +242,15 @@ class PressResult:
 @dataclass(frozen=True)
 class FieldAskSetup:
     """What D215's field picker needs beyond the invoice: the owner's own RUCs, the supported
-    tipos, the extraction settings (review threshold) and the owner's timezone (D215).
+    tipos, the flows (for the summary), the extraction settings (review threshold) and the
+    owner's timezone (D215).
 
     ``own_rucs_by_profile`` holds, per profile id, the own RUCs that profile's flows route (D220).
     """
 
     own_rucs_by_profile: Mapping[str, frozenset[str]]
     tipos: tuple[str, ...]
+    flows: Mapping[str, Flow]
     extraction: Extraction
     timezone: str
 
@@ -281,6 +285,7 @@ async def handle_press(
         **ACTIONS,
         EDIT_ACTION: partial(_edit, field_ask=field_ask),
         ASK_ACTION: partial(_ask, field_ask=field_ask),
+        SUMMARY_ACTION: partial(_summary, field_ask=field_ask),
         VALUE_ACTION: partial(_value, answer_field=answer_field),
         INVALID_OK_ACTION: partial(_invalid_ok, progress_after_s=progress_after_s),
     }
@@ -547,11 +552,47 @@ async def _edit(
             buttons=unreadable_buttons(invoice_id),
         )
         return ()
+    text, buttons = await _picker_message(conn, invoice_id, field_ask)
+    await _reply(conn, msg, invoice_id, None, text, buttons=buttons)
+    return ()
+
+
+async def _picker_message(
+    conn: AsyncConnection[Any], invoice_id: int, field_ask: FieldAskSetup | None
+) -> tuple[str, list[Button]]:
+    """Return the field picker, the doubtful fields first when ``field_ask`` gives the config (D215)."""
     review: tuple[str, ...] = ()
-    if field_ask is not None and reading is not None:
-        today = await owner_today(conn, field_ask.timezone)
-        review = review_fields(reading, field_ask.extraction, today)
-    text, buttons = picker(invoice_id, review)
+    if field_ask is not None:
+        reading = await load_reading(conn, invoice_id)
+        if reading is not None:
+            today = await owner_today(conn, field_ask.timezone)
+            review = review_fields(reading, field_ask.extraction, today)
+    return picker(invoice_id, review)
+
+
+async def _summary(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    _press: ButtonPress,
+    _laptop_flows: frozenset[str],
+    *,
+    field_ask: FieldAskSetup | None,
+) -> tuple[Path, ...]:
+    """Queue the summary again, or the picker when it cannot be built (R-K46).
+
+    With no saved summary inputs or no ``field_ask`` setup, the picker is answered again
+    so the press is never a dead button.
+    """
+    if field_ask is not None and await repost_summary(
+        conn,
+        invoice_id,
+        flows=field_ask.flows,
+        extraction=field_ask.extraction,
+        timezone=field_ask.timezone,
+    ):
+        return ()
+    text, buttons = await _picker_message(conn, invoice_id, field_ask)
     await _reply(conn, msg, invoice_id, None, text, buttons=buttons)
     return ()
 

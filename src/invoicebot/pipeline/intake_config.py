@@ -83,10 +83,11 @@ def _own_rucs_of(cfg: Config, flows: Collection[str]) -> frozenset[str]:
 
 
 def field_ask_setup(cfg: Config) -> FieldAskSetup:
-    """Return the setup D215's field picker needs: own RUCs per profile, tipos, extraction and timezone."""
+    """Return the setup D215's field picker needs: own RUCs, tipos, flows, extraction and timezone."""
     return FieldAskSetup(
         own_rucs_by_profile={pid: _own_rucs_of(cfg, profile.flows) for pid, profile in cfg.profiles.items()},
         tipos=tuple(cfg.extraction.supported_tipos),
+        flows=cfg.flows,
         extraction=cfg.extraction,
         timezone=cfg.owner.timezone,
     )

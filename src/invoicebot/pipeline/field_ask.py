@@ -22,6 +22,8 @@ ASKABLE_FIELDS: tuple[str, ...] = (*REQUIRED, "num_doc_adq")
 ASK_ACTION = "ask"
 VALUE_ACTION = "value"
 EDIT_ACTION = "edit"
+#: The picker's last button, which queues the summary again (R-K46).
+SUMMARY_ACTION = "summary"
 #: An ask press's menu is fixed; its choice is the field's index in ASKABLE_FIELDS.
 ASK_MENU = 0
 #: The flow-data keys BR-E09's likely values and their menu number live under; the routing
@@ -48,9 +50,11 @@ def field_buttons(invoice_id: int, names: Sequence[str]) -> list[Button]:
 
 
 def picker(invoice_id: int, review: Sequence[str]) -> tuple[str, list[Button]]:
-    """Return the field picker text and buttons, the ``review`` fields first (D215)."""
+    """Return the field picker text and buttons, the ``review`` fields first, then [Volver] (D215, R-K46)."""
     rest = [name for name in ASKABLE_FIELDS if name not in review]
-    return FIELD_PICK.format(id=invoice_id), field_buttons(invoice_id, [*review, *rest])
+    buttons = field_buttons(invoice_id, [*review, *rest])
+    buttons.append(Button(id=button_id(invoice_id, SUMMARY_ACTION), title=BUTTON_BACK))
+    return FIELD_PICK.format(id=invoice_id), buttons
 
 
 def likely_values(name: str, reading: Reading, own_rucs: Collection[str], tipos: Sequence[str]) -> list[str]:
