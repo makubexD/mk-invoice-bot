@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from datetime import date
 from types import MappingProxyType
-from typing import Final
+from typing import Any, Final
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.registry import K_FILE, ModuleContext
 
 #: The screen every table opens when a message names no other.
 HOME: Final = "home"
@@ -28,6 +28,57 @@ def page_turns(start: int, has_more: bool, more: Button, back: Button) -> tuple[
     ``start`` is the page's offset or its number, 0 for the first one.
     """
     return ((more,) if has_more else ()) + ((back,) if start else ())
+
+
+def with_trail(
+    current: tuple[str, Mapping[str, Any]] | None,
+    step: str,
+    state: Mapping[str, Any],
+) -> dict[str, Any]:
+    """``state`` with ``trail`` holding the earlier questions of the same flow (R-K46)."""
+    if current is None or current[1].get("ask") is None or current[1].get("ask") != state.get("ask"):
+        return {**state, "trail": []}
+    current_step, current_state = current
+    trail = list(current_state.get("trail", []))
+    question = (step, state.get("field"))
+    if question == (current_step, current_state.get("field")):
+        return {**state, "trail": trail}
+    for index, entry in enumerate(trail):
+        if (entry[0], entry[1].get("field")) == question:
+            return {**state, "trail": trail[:index]}
+    kept = {key: value for key, value in current_state.items() if key not in ("trail", K_FILE)}
+    return {**state, "trail": [*trail, [current_step, kept]]}
+
+
+def step_back(state: Mapping[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """The last earlier question of ``state``'s trail, with the trail shortened by one (R-K46)."""
+    trail = state.get("trail") or []
+    if not trail:
+        return None
+    entry_step, entry_state = trail[-1]
+    return entry_step, {**entry_state, "trail": trail[:-1]}
+
+
+def rewind(
+    current: tuple[str, Mapping[str, Any]],
+    steps: Collection[str],
+) -> tuple[str, dict[str, Any]] | None:
+    """The question just before the first of ``steps`` in the trail and ``current`` (R-K46).
+
+    ``None`` when the first question is already one of ``steps``; ``current`` when none is.
+    """
+    current_step, current_state = current
+    entries: list[tuple[str, Mapping[str, Any]]] = [
+        (entry[0], entry[1]) for entry in current_state.get("trail") or []
+    ]
+    entries.append((current_step, current_state))
+    for index, (entry_step, _) in enumerate(entries):
+        if entry_step in steps:
+            if index == 0:
+                return None
+            before_step, before_state = entries[index - 1]
+            return before_step, {**before_state, "trail": entries[: index - 1]}
+    return current_step, dict(current_state)
 
 
 class ScreenTable[S]:
