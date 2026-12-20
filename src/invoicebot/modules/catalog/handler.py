@@ -81,10 +81,18 @@ def step(name: str, needs: Action | None) -> Callable[[ScreenFn], ScreenFn]:
 
 
 def focus_state(
-    screen: str, *, page: int = 0, record: int | None = None, draft: dict[str, Any] | None = None
+    screen: str,
+    *,
+    page: int = 0,
+    record: int | None = None,
+    draft: dict[str, Any] | None = None,
+    trail: list[Any] | None = None,
 ) -> dict[str, Any]:
     """Return the state the catalog keeps in a person's focus: where they are and what they typed."""
-    return {"screen": screen, "page": page, "record": record, "draft": draft or {}}
+    state: dict[str, Any] = {"screen": screen, "page": page, "record": record, "draft": draft or {}}
+    if trail is not None:
+        state["trail"] = trail
+    return state
 
 
 @dataclass(frozen=True)
@@ -195,3 +203,6 @@ class CatalogContext:
     async def audit(self, action: str, subject: str, detail: dict[str, Any]) -> None:
         """Write one audit row in the message's transaction."""
         await self.kernel.audit(action, subject, detail)
+
+
+from invoicebot.modules.catalog import back as _back  # noqa: E402, F401  registers its screens
