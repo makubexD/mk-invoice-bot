@@ -296,6 +296,8 @@ ADMIN_CATALOG = Catalog(
         "AD-142": "Esa solicitud ya fue respondida o venció.",
         "AD-168": "Solicitudes ({n})",
         "AD-169": "Solicitudes para entrar. Toca una para decidir:{more}",
+        "AD-882": "Después",
+        "AD-883": "Queda esperando en Solicitudes.",
         "AD-171": "¿Dar de baja a {name}? Pierde sus permisos y ya no podrá usar el bot. Lo que "
         "registró se conserva.",
         "AD-173": "Listo: {name} ya no tiene acceso.",
@@ -590,6 +592,7 @@ ADMIN_CATALOG = Catalog(
                 "AD-114",
                 "AD-832",
                 "AD-833",
+                "AD-882",
             ),
             LABEL,
         ),

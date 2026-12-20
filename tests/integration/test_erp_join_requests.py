@@ -257,7 +257,7 @@ async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str, owner_prefers: str) 
 
 
 async def test_a_telegram_stranger_gets_one_answer_and_the_owner_one_notice(bot: _Bot) -> None:
-    """R-K30, R-K31: one K-017, one AD-140 with both buttons, nothing of the message kept."""
+    """R-K30, R-K31: one K-017, one AD-140 with three buttons, nothing of the message kept."""
     await bot.telegram()
     await bot.telegram()
 
@@ -267,7 +267,7 @@ async def test_a_telegram_stranger_gets_one_answer_and_the_owner_one_notice(bot:
     [notice] = await bot.queued()
     assert notice["rule_id"] == "AD-140"
     assert "Eva quiere usar el bot por Telegram (@eva_ejemplo)" in notice["text"]
-    assert [b["title"] for b in notice["buttons"]] == ["Aprobar", "Rechazar"]
+    assert [b["title"] for b in notice["buttons"]] == ["Aprobar", "Rechazar", "Después"]
     [(stored,)] = await bot.rows("SELECT row_to_json(r)::text FROM k_join_requests r")
     assert MESSAGE not in stored
     assert await bot.rows("SELECT 1 FROM messages WHERE payload_json::text LIKE %s", f"%{MESSAGE}%") == []
@@ -605,28 +605,28 @@ def _titles(message: dict[str, Any]) -> list[str]:
 async def test_personas_offers_the_requests_only_while_one_waits(bot: _Bot) -> None:
     """R-K33: no button with nobody waiting; with two, it says 2 and lists the oldest first."""
     await bot.press("ad_people")
-    assert _titles(await _last(bot)) == ["Invitar", "Salir"]
+    assert _titles(await _last(bot)) == ["Invitar", "Volver", "Salir"]
 
     await _wait(bot, 2)
     await bot.press("ad_people")
-    assert _titles(await _last(bot)) == ["Invitar", "Solicitudes (2)", "Salir"]
+    assert _titles(await _last(bot)) == ["Invitar", "Solicitudes (2)", "Volver", "Salir"]
 
     await bot.press("ad_jlist")
     listed = await _last(bot)
     assert listed["rule_id"] == "AD-169"
-    assert _titles(listed) == ["Persona 1", "Persona 2"]
+    assert _titles(listed) == ["Persona 1", "Persona 2", "Volver"]
 
 
 async def test_a_listed_request_opens_its_card_and_can_be_approved(bot: _Bot) -> None:
     """R-K33: the row sends the notice's card, and "Aprobar" lets the person in."""
     await bot.telegram()
     await bot.press("ad_jlist")
-    [row] = (await _last(bot))["buttons"]
+    row = (await _last(bot))["buttons"][0]
 
     await bot.press(row["id"])
     card = await _last(bot)
     assert card["rule_id"] == "AD-140"
-    assert _titles(card) == ["Aprobar", "Rechazar"]
+    assert _titles(card) == ["Aprobar", "Rechazar", "Después"]
     await bot.press(card["buttons"][0]["id"])
     await bot.press("ad_choose_ventas")
     await bot.press("ad_done")
@@ -639,7 +639,7 @@ async def test_a_row_of_an_answered_request_says_so(bot: _Bot) -> None:
     await bot.telegram()
     buttons = await _buttons(bot)
     await bot.press("ad_jlist")
-    [row] = (await _last(bot))["buttons"]
+    row = (await _last(bot))["buttons"][0]
     await bot.press(buttons["Rechazar"])
 
     await bot.press(row["id"])
@@ -648,13 +648,13 @@ async def test_a_row_of_an_answered_request_says_so(bot: _Bot) -> None:
 
 
 async def test_a_long_list_shows_nine_and_counts_the_rest(bot: _Bot) -> None:
-    """R-K16, R-K33: 12 requests are 9 rows and "y 3 más"."""
+    """R-K16, R-K33, R-K46: 12 requests are 9 rows, "y 3 más" and "Volver" last."""
     await _wait(bot, 12)
 
     await bot.press("ad_jlist")
 
     listed = await _last(bot)
-    assert _titles(listed) == [f"Persona {number}" for number in range(1, 10)]
+    assert _titles(listed) == [f"Persona {number}" for number in range(1, 10)] + ["Volver"]
     assert "y 3 más" in listed["text"]
 
 

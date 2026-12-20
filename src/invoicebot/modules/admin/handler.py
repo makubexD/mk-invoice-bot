@@ -66,6 +66,9 @@ PERMISSIONS_BUTTON = f"{PREFIX}perms"
 MORE_BUTTON = f"{PREFIX}more"
 BACK_MORE_BUTTON = f"{PREFIX}moreback"
 EXIT_BUTTON = f"{PREFIX}exit"
+#: "Volver" on the fixed screens (AD-002, AD-018) opens the menu; on a question its id names its step.
+HOME_BUTTON = f"{PREFIX}home"
+PREV_PREFIX = f"{PREFIX}prev_"
 #: Person and area buttons end in the person's tag (a short hash of the profile id): an old
 #: message's button still acts on the person it showed, and the id stays under Telegram's
 #: 64-byte callback_data cap whatever the profile id is.
@@ -134,12 +137,19 @@ _MENU_BUTTONS = (
     (PERMISSIONS_BUTTON, texts.PERMISSIONS),
     (EXIT_BUTTON, texts.EXIT),
 )
-_PEOPLE_BUTTONS = ((INVITE_BUTTON, texts.INVITE), (EXIT_BUTTON, texts.EXIT))
+_PEOPLE_BUTTONS = (
+    (INVITE_BUTTON, texts.INVITE),
+    (HOME_BUTTON, "AD-104"),
+    (EXIT_BUTTON, texts.EXIT),
+)
 _PERMISSIONS_BUTTONS = (
     (VIEW_BUTTON, texts.VIEW_PERMISSIONS),
     (COVER_BUTTON, texts.LEAVE_IN_CHARGE),
+    (HOME_BUTTON, "AD-104"),
     (EXIT_BUTTON, texts.EXIT),
 )
+#: The answers after the holder choice that "Volver" at the date question drops (R-K46).
+_AFTER_HOLDER = frozenset({"holder", "holder_name", "date"})
 
 
 def _named(ctx: ModuleContext, pairs: tuple[tuple[str, str], ...]) -> tuple[Button, ...]:
@@ -235,7 +245,8 @@ class AdminHandler:
             COVERED_BACK_BUTTON: lambda ctx: _covered_page(ctx, 0),
             HOLDER_MORE_BUTTON: self._next_holder_page,
             HOLDER_BACK_BUTTON: self._first_holder_page,
-            join.LIST_BUTTON: join.show_list,
+            HOME_BUTTON: self._menu,
+            join.LIST_BUTTON: self._show_join_list,
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
             (PICK_PREFIX, self._pick),
@@ -258,7 +269,9 @@ class AdminHandler:
             (remove.YES_PREFIX, self._remove),
             (join_requests.APPROVE_PREFIX, _approve),
             (join_requests.REJECT_PREFIX, join.reject),
+            (join_requests.LATER_PREFIX, join.later),
             (join.ROW_PREFIX, join.show_card),
+            (PREV_PREFIX, self._previous),
         )
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -271,7 +284,7 @@ class AdminHandler:
             await settings_change.press(ctx, button, msg)
             return
         if button.startswith(invite_number.PREFIX):
-            await invite_number.press(ctx, button, self._number_step())
+            await invite_number.press(ctx, button, self._number_step(ctx))
             return
         if (section := _section(ctx, msg, self._control)) is not None:
             await section(ctx, button)
@@ -284,6 +297,114 @@ class AdminHandler:
                 await picked(ctx, button.removeprefix(prefix))
                 return
         await self._menu(ctx)
+
+    async def _previous(self, ctx: ModuleContext, step: str) -> None:
+        """Go back one step from the question that sent "Volver"; a stale press re-asks the open one (R-K46).
+
+        Admin keeps no trail: the button's id names the focus step it was shown at. A press from
+        that same step opens the step before with the state it already holds; any other press
+        saves nothing and asks the open admin question again, or shows the menu when the open
+        focus is not an admin one.
+        """
+        focus = ctx.focus
+        if focus is not None and focus.module == ctx.module.name:
+            if focus.step == step:
+                await self._back_from(ctx, step, focus.state)
+                return
+            if await self._ask_again(ctx, focus.step, focus.state):
+                return
+        await self._menu(ctx)
+
+    async def _back_from(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> None:
+        """Open the question before ``step`` with the state it already holds (R-K46).
+
+        shortcut: a join request that already had a name skips AD-008, so "Volver" from
+        AD-009 returns to the Solicitudes list, not to a question it never asked; when the admin
+        typed the name at AD-008 (``named``), "Volver" from AD-009 asks AD-008 again.
+        """
+        if step in (PERMISSIONS_STEP, COVERED_STEP):
+            await _permissions(ctx)
+        elif step == HOLDER_STEP:
+            await _covered_page(ctx, 0)
+        elif step == DATE_STEP:
+            before = {key: value for key, value in state.items() if key not in _AFTER_HOLDER}
+            await self._holder_page(ctx, before, 0)
+        elif step in (INVITE_NAME_STEP, INVITE_AREAS_STEP):
+            await self._back_from_invite(ctx, step, state)
+        elif step == INVITE_CHANNEL_STEP:
+            await _ask_areas(ctx, state)
+        elif step in invite_number.STEPS:
+            await self._ask_channel(ctx, invite_number.asked(state))
+        elif not await self._ask_again(ctx, step, state):
+            await self._menu(ctx)
+
+    async def _back_from_invite(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> None:
+        """The "Volver" from the invite's name or area question, for an invite or a join request (R-K46)."""
+        if step == INVITE_NAME_STEP:
+            await ctx.set_focus(MENU_STEP, {})
+            if "request" in state:
+                await self._show_join_list(ctx)
+            else:
+                await self._people(ctx)
+        elif "request" not in state:
+            await _ask_name(ctx)
+        elif state.get("named"):
+            await ctx.set_focus(INVITE_NAME_STEP, {"request": state["request"]})
+            await ctx.reply("AD-008", buttons=(_back_button(ctx, INVITE_NAME_STEP),))
+        else:
+            await ctx.set_focus(MENU_STEP, {})
+            await self._show_join_list(ctx)
+
+    async def _show_join_list(self, ctx: ModuleContext) -> None:
+        """Show the waiting requests with "Volver" to the people list (AD-169, R-K46)."""
+        back = Button(id=PEOPLE_BUTTON, title=ctx.texts["AD-104"])
+        await join.show_list(ctx, back)
+
+    async def _ask_again(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> bool:
+        """Ask the open admin question of ``step`` again for a stale press; False when not ours (R-K46)."""
+        if step == MENU_STEP:
+            await self._menu(ctx)
+        elif step == PERMISSIONS_STEP:
+            await _people_page(ctx, state.get("page", 0))
+        elif step == PERSON_STEP:
+            people = await store.list_people(ctx.conn)
+            person = next((p for p in people if p.profile_id == state.get("person")), None)
+            if person is None:
+                await _people_page(ctx, 0)
+            else:
+                await self._show_person(ctx, "AD-004", person, turn=state.get("areas", 0))
+        elif step == COVERED_STEP:
+            await _covered_page(ctx, state.get("page", 0))
+        elif step == HOLDER_STEP:
+            await self._holder_page(ctx, state, state.get("page", 0))
+        elif step == DATE_STEP:
+            await ctx.reply("AD-021", buttons=(_back_button(ctx, DATE_STEP),))
+        elif step == CONFIRM_STEP:
+            await _ask_confirm(ctx, state)
+        elif step in invite_number.STEPS:
+            await self._ask_number_again(ctx, step, state)
+        else:
+            return await self._ask_invite_again(ctx, step, state)
+        return True
+
+    async def _ask_invite_again(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> bool:
+        """Ask the open invite question of ``step`` again; False when it is not an invite step (R-K46)."""
+        if step == INVITE_NAME_STEP:
+            await ctx.reply("AD-008", buttons=(_back_button(ctx, INVITE_NAME_STEP),))
+        elif step == INVITE_AREAS_STEP:
+            await _ask_areas(ctx, state)
+        elif step == INVITE_CHANNEL_STEP:
+            await self._ask_channel(ctx, state)
+        else:
+            return False
+        return True
+
+    async def _ask_number_again(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> None:
+        """Ask the open number question of ``step`` again for a stale press (R-K46)."""
+        if step == invite_number.NUMBER_STEP:
+            await _number_question(ctx, state)
+        else:
+            await invite_number.ask_again(ctx, step, state, self._number_step(ctx))
 
     async def _menu(self, ctx: ModuleContext) -> None:
         """Show the admin menu and keep the person in the area (AD-001)."""
@@ -309,7 +430,7 @@ class AdminHandler:
         if step == INVITE_NAME_STEP:
             await _take_name(ctx, text)
         elif step in invite_number.STEPS:
-            await invite_number.answer(ctx, msg, self._number_step())
+            await invite_number.answer(ctx, msg, self._number_step(ctx))
         elif step == DATE_STEP:
             await _take_date(ctx, text, menu=self._menu)
         elif step == person_email.STEP:
@@ -323,8 +444,15 @@ class AdminHandler:
         else:
             await self._menu(ctx)
 
-    def _number_step(self) -> invite_number.NumberStep:
-        return invite_number.NumberStep(self._roles, self._bot_username, self._menu, TELEGRAM_LINK_PREFIX)
+    def _number_step(self, ctx: ModuleContext) -> invite_number.NumberStep:
+        return invite_number.NumberStep(
+            self._roles,
+            self._bot_username,
+            self._menu,
+            TELEGRAM_LINK_PREFIX,
+            back=partial(_back_button, ctx),
+            people=Button(id=PEOPLE_BUTTON, title=ctx.texts["AD-104"]),
+        )
 
     async def _link_telegram(self, ctx: ModuleContext, tag: str) -> None:
         """Send the admin a one-use link that adds the person's Telegram (AD-752, R-K36, E-D684)."""
@@ -354,16 +482,22 @@ class AdminHandler:
             await self._menu(ctx)
             return
         if not state["areas"]:
-            await ctx.reply("AD-010", buttons=_area_choices(ctx.texts, state["areas"]))
+            await ctx.reply("AD-010", buttons=_area_choices(ctx, state["areas"]))
             return
         if "request" in state:  # they already wrote to the bot: no channel to ask (R-K33)
             await join.admit(ctx, state)
             return
+        await self._ask_channel(ctx, state)
+
+    async def _ask_channel(self, ctx: ModuleContext, state: dict[str, Any]) -> None:
+        """Ask by which channel the invited person will use the bot (AD-011)."""
         await ctx.set_focus(INVITE_CHANNEL_STEP, state)
         channels = [Button(id=WHATSAPP_BUTTON, title=texts.WHATSAPP)]
         if self._bot_username is not None:
             channels.insert(0, Button(id=TELEGRAM_BUTTON, title=texts.TELEGRAM))
-        await ctx.reply("AD-011", buttons=tuple(channels), name=state["name"])
+        await ctx.reply(
+            "AD-011", buttons=(*channels, _back_button(ctx, INVITE_CHANNEL_STEP)), name=state["name"]
+        )
 
     async def _invite_by_telegram(self, ctx: ModuleContext) -> None:
         """Store a one-use invite and send the admin its link; only the hash is kept (AD-012, E-D012)."""
@@ -386,9 +520,9 @@ class AdminHandler:
                 lines.append("\n" + ctx.texts[texts.MORE_PEOPLE].format(count=len(people) - len(lines)))
                 break
             lines.append(line)
-        invite, leave = _named(ctx, _PEOPLE_BUTTONS)
+        invite, home, leave = _named(ctx, _PEOPLE_BUTTONS)
         asked = await join.list_button(ctx)
-        buttons = (invite, leave) if asked is None else (invite, asked, leave)
+        buttons = (invite, home, leave) if asked is None else (invite, asked, home, leave)
         await ctx.reply("AD-002", buttons=buttons, lines="".join(lines))
 
     async def _pick(self, ctx: ModuleContext, tag: str, *, later: bool = False) -> None:
@@ -627,7 +761,7 @@ class AdminHandler:
         await ctx.set_focus(
             DATE_STEP, {**state, "holder": holder.profile_id, "holder_name": holder.display_name}
         )
-        await ctx.reply("AD-021")
+        await ctx.reply("AD-021", buttons=(_back_button(ctx, DATE_STEP),))
 
     async def _end(self, ctx: ModuleContext, tag: str) -> None:
         """End the holder's one cover, or ask which when they hold several (AD-019)."""
@@ -705,6 +839,11 @@ def _back_to_person(ctx: ModuleContext, tag: str) -> Button:
     return Button(id=f"{PICK_PREFIX}{tag}", title=ctx.texts["AD-104"])
 
 
+def _back_button(ctx: ModuleContext, step: str) -> Button:
+    """The "Volver" button of the question open at ``step``; its id names that step (R-K46)."""
+    return Button(id=f"{PREV_PREFIX}{step}", title=ctx.texts["AD-104"])
+
+
 def _state(ctx: ModuleContext) -> dict[str, Any]:
     """The admin focus state, or empty when the open focus is not on a permissions screen."""
     if ctx.focus is None or ctx.focus.step not in {PERMISSIONS_STEP, PERSON_STEP}:
@@ -727,8 +866,9 @@ async def _names(ctx: ModuleContext) -> dict[str, str]:
 async def _list_page(
     ctx: ModuleContext, kind: _PeopleList, people: list[store.Person], page: int, state: dict[str, Any]
 ) -> None:
-    """Show one page of ``people`` as rows, with "Más" and "Volver" after the first (R-K16, R-K45).
+    """Show one page of ``people`` as rows, with "Más" and "Volver" after the first (R-K16, R-K45, R-K46).
 
+    Page 1 adds its own "Volver" to the question before; later pages keep theirs to page 1.
     A page past the end starts over at the first one. ``state`` is kept in the focus with the page.
     """
     start = page * _PEOPLE_PAGE
@@ -748,6 +888,8 @@ async def _list_page(
             Button(id=kind.back_id, title=ctx.texts["AD-104"]),
         )
     )
+    if page == 0:
+        rows.append(_back_button(ctx, kind.step))
     await ctx.set_focus(kind.step, {**state, "page": page})
     await ctx.reply(kind.text_id, buttons=tuple(rows), name=state.get("name", ""))
 
@@ -789,11 +931,17 @@ async def _take_date(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
         return
     chosen = cover_date(text, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
     if chosen is None:
-        await ctx.reply("AD-022")
+        await ctx.reply("AD-022", buttons=(_back_button(ctx, DATE_STEP),))
         return
     shown = {**state, "date": chosen.isoformat()}
     await ctx.set_focus(CONFIRM_STEP, shown)
-    confirm = (marked(CONFIRM_BUTTON, shown), texts.CONFIRM)
+    await _ask_confirm(ctx, shown)
+
+
+async def _ask_confirm(ctx: ModuleContext, state: dict[str, Any]) -> None:
+    """Ask to confirm the cover of ``state`` with its marked "Confirmar" (AD-023)."""
+    chosen = date.fromisoformat(state["date"])
+    confirm = (marked(CONFIRM_BUTTON, state), texts.CONFIRM)
     await ctx.reply(
         "AD-023",
         buttons=_named(ctx, (confirm, (CHANGE_BUTTON, texts.CHANGE))),
@@ -820,7 +968,7 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
     if ends_at <= ctx.now:
         # The date was checked when typed; its last day can pass before "Confirmar" (AD-022).
         await ctx.set_focus(DATE_STEP, {key: value for key, value in state.items() if key != "date"})
-        await ctx.reply("AD-022")
+        await ctx.reply("AD-022", buttons=(_back_button(ctx, DATE_STEP),))
         return
     holder, covered = state["holder"], state["covered"]
     if not await store.lock_active(ctx.conn, (holder, covered)):
@@ -853,24 +1001,28 @@ async def _end_cover(ctx: ModuleContext, holder: store.Person, covered: str) -> 
     ctx.refresh_menu(holder.profile_id)
 
 
-def _area_choices(texts_now: Mapping[str, str], chosen: list[str]) -> tuple[Button, ...]:
-    """One toggle row per area an invite grants, "✓" on the chosen ones, then "Listo"."""
+def _area_choices(ctx: ModuleContext, chosen: list[str]) -> tuple[Button, ...]:
+    """One toggle row per area an invite grants, "✓" on the chosen ones, then "Listo" and "Volver"."""
     rows = [
         Button(
             id=f"{CHOOSE_PREFIX}{area}",
-            title=texts_now[texts.CHOSEN].format(area=AREA_TITLES[area])
+            title=ctx.texts[texts.CHOSEN].format(area=AREA_TITLES[area])
             if area in chosen
             else AREA_TITLES[area],
         )
         for area in INVITE_AREAS
     ]
-    return (*rows, Button(id=DONE_BUTTON, title=texts_now[texts.DONE]))
+    return (
+        *rows,
+        Button(id=DONE_BUTTON, title=ctx.texts[texts.DONE]),
+        _back_button(ctx, INVITE_AREAS_STEP),
+    )
 
 
 async def _ask_name(ctx: ModuleContext) -> None:
     """Start an invite by asking the person's name (AD-008)."""
     await ctx.set_focus(INVITE_NAME_STEP, {})
-    await ctx.reply("AD-008")
+    await ctx.reply("AD-008", buttons=(_back_button(ctx, INVITE_NAME_STEP),))
 
 
 async def _take_name(ctx: ModuleContext, text: str) -> None:
@@ -878,9 +1030,9 @@ async def _take_name(ctx: ModuleContext, text: str) -> None:
     name = clean_name(text)
     # ``clean_name`` cuts at 40, so a longer name is told apart before it is cut.
     if not name or len(" ".join(text.split())) > NAME_MAX_CHARS:
-        await ctx.reply("AD-008")
+        await ctx.reply("AD-008", buttons=(_back_button(ctx, INVITE_NAME_STEP),))
         return
-    state: dict[str, Any] = {"name": name, "areas": []}
+    state: dict[str, Any] = {"name": name, "areas": [], "named": True}
     asked = _step_state(ctx, INVITE_NAME_STEP)
     if asked is not None and "request" in asked:
         state["request"] = asked["request"]
@@ -890,7 +1042,7 @@ async def _take_name(ctx: ModuleContext, text: str) -> None:
 async def _ask_areas(ctx: ModuleContext, state: dict[str, Any]) -> None:
     """Ask the areas of the person being invited or let in (AD-009)."""
     await ctx.set_focus(INVITE_AREAS_STEP, state)
-    await ctx.reply("AD-009", buttons=_area_choices(ctx.texts, state["areas"]), name=state["name"])
+    await ctx.reply("AD-009", buttons=_area_choices(ctx, state["areas"]), name=state["name"])
 
 
 async def _approve(ctx: ModuleContext, raw_id: str) -> None:
@@ -899,7 +1051,7 @@ async def _approve(ctx: ModuleContext, raw_id: str) -> None:
         return
     if not asked.name:
         await ctx.set_focus(INVITE_NAME_STEP, {"request": asked.id})
-        await ctx.reply("AD-008")
+        await ctx.reply("AD-008", buttons=(_back_button(ctx, INVITE_NAME_STEP),))
         return
     await _ask_areas(ctx, {"name": asked.name, "areas": [], "request": asked.id})
 
@@ -913,7 +1065,7 @@ async def _choose_area(ctx: ModuleContext, area: str, *, menu: _Screen) -> None:
     chosen = set(state["areas"]) ^ {area}
     state = {**state, "areas": [a for a in INVITE_AREAS if a in chosen]}
     await ctx.set_focus(INVITE_AREAS_STEP, state)
-    await ctx.reply("AD-009", buttons=_area_choices(ctx.texts, state["areas"]), name=state["name"])
+    await ctx.reply("AD-009", buttons=_area_choices(ctx, state["areas"]), name=state["name"])
 
 
 async def _ask_number(ctx: ModuleContext, *, menu: _Screen) -> None:
@@ -923,8 +1075,14 @@ async def _ask_number(ctx: ModuleContext, *, menu: _Screen) -> None:
         await menu(ctx)
         return
     await ctx.set_focus(invite_number.NUMBER_STEP, state)
+    await _number_question(ctx, state)
+
+
+async def _number_question(ctx: ModuleContext, state: dict[str, Any]) -> None:
+    """Ask the number at AD-013 with "No tengo el número" first and "Volver" last (R-K46)."""
     no_number = Button(id=NO_NUMBER_BUTTON, title=ctx.texts[texts.NO_NUMBER])
-    await ctx.reply("AD-013", buttons=(no_number,), name=state["name"])
+    buttons = (no_number, _back_button(ctx, invite_number.NUMBER_STEP))
+    await ctx.reply("AD-013", buttons=buttons, name=state["name"])
 
 
 async def _store_invite(ctx: ModuleContext, state: dict[str, Any], channel: str) -> str:
