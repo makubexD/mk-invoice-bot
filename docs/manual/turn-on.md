@@ -238,6 +238,8 @@ statement passwords.
 **First check:** `/admin` → "Estados de cuenta" lists the missing months. Send one PDF: it answers with the account, the
 month and the saved name. A month whose statement is already in Drive still takes its PDF: the totals are recorded and
 no second copy is made. Have the first real one checked on the server.
+For many months at once, send their PDFs in a `.zip` while the bot waits for statements (limits in
+[erp-modules.md](erp-modules.md)).
 
 ## 4. `expenses` (Gastos)
 
