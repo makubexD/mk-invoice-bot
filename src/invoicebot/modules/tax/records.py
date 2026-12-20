@@ -200,6 +200,17 @@ async def get_refund(conn: Conn, refund_id: int) -> Refund | None:
     return None if row is None else Refund(*row)
 
 
+async def lock_refund(conn: Conn, refund_id: int) -> Refund | None:
+    """The refund request with that id locked for this transaction, or None."""
+    cur = await conn.execute(
+        "SELECT id, year, month, amount, filed_on, state, decided_on FROM tax_refunds "
+        "WHERE id = %s FOR UPDATE",
+        (refund_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else Refund(*row)
+
+
 async def refund_files(conn: Conn, refund_id: int) -> list[str]:
     """The refund's file names, newest last."""
     cur = await conn.execute(

@@ -121,3 +121,14 @@ async def test_present_moves_skips_gone_rows_and_is_oldest_first(conn: Conn) -> 
         api.BookMove(in_row, date(2026, 11, 1), "BBVA", "Pago impuestos", Decimal("8500.00")),
         api.BookMove(out_row, date(2026, 11, 3), "BCA", "Pago impuestos", Decimal("1240.00")),
     ]
+
+
+async def test_present_moves_reports_out_pen_when_in_pen_is_zero(conn: Conn) -> None:
+    """R-TX5: a present row with in_pen 0 and out_pen set reports its out_pen amount."""
+    row = await _insert(conn, day=date(2026, 11, 3), in_pen="0.00", out_pen="1240.00")
+
+    moves = await api.present_moves(conn, [row])
+
+    assert moves == [
+        api.BookMove(row, date(2026, 11, 3), "BCA", "Pago impuestos", Decimal("1240.00")),
+    ]

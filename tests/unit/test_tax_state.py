@@ -39,8 +39,8 @@ def _month(*, amount: str | None = None, guides: tuple[str, ...] = (), proofs: t
         pytest.param(
             _month(guides=("Guia_11-2026.pdf",)),
             True,
-            texts_es.NO_PROOF_LINE,
-            id="paid-guide-no-proof",
+            texts_es.NO_PROOF_NO_AMOUNT_LINE,
+            id="paid-guide-no-amount-no-proof",
         ),
         pytest.param(_month(amount="1240.00"), True, texts_es.NO_PROOF_LINE, id="paid-amount-no-proof"),
         pytest.param(

@@ -169,7 +169,7 @@ async def present_moves(conn: Conn, ids: Collection[int]) -> list[BookMove]:
     """Return the given book rows that are still present, oldest first (R-TX5, E-D771)."""
     cur = await conn.execute(
         """
-        SELECT id, row_date, sheet_code, concept, coalesce(in_pen, out_pen) AS amount
+        SELECT id, row_date, sheet_code, concept, coalesce(nullif(out_pen, 0), in_pen) AS amount
         FROM expenses_book_rows
         WHERE id = ANY(%s) AND state = 'present'
         ORDER BY row_date, id

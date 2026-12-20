@@ -174,3 +174,14 @@ async def test_refunds_and_files_are_listed(conn: Conn) -> None:
     assert [refund.id for refund in listed] == [newer, older]
     assert await records.refund_files(conn, newer) == ["Devolucion_09-2026.pdf", "Devolucion_09-2026_2.pdf"]
     assert await records.get_refund(conn, -1) is None
+
+
+async def test_lock_refund_returns_the_refund(conn: Conn) -> None:
+    """R-TX8: lock_refund returns the refund request locked, or None when unknown."""
+    refund_id = await _refund(conn)
+
+    locked = await records.lock_refund(conn, refund_id)
+
+    assert locked is not None
+    assert (locked.id, locked.year, locked.month, locked.state) == (refund_id, 2026, 11, "filed")
+    assert await records.lock_refund(conn, -1) is None

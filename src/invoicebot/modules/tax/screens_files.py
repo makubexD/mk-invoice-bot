@@ -60,6 +60,11 @@ def _target(state: dict[str, Any]) -> _Target | None:
     return _Target(year, month, kind)
 
 
+def _waiting_for(ctx: ModuleContext, target: _Target) -> bool:
+    """Whether the person is still at the step opened for this file."""
+    return ctx.focus is not None and ctx.focus.step == FILE_STEP and _target(ctx.focus.state) == target
+
+
 async def _answer(task: TaskContext, msg: InboundMessage, text_id: str) -> None:
     """Reply to the file's sender in a transaction of its own."""
     async with task.transaction() as conn:
@@ -142,6 +147,8 @@ async def _file_job(msg: InboundMessage, seams: Seams, target: _Target, task: Ta
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         await ctx.reply("IM-017", file=name)
+        if not _waiting_for(ctx, target):
+            return
         if target.kind == "guide":
             await ctx.set_focus(AMOUNT_STEP, {"year": target.year, "month": target.month})
             await ctx.reply("IM-014")

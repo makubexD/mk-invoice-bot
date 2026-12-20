@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
+
+from psycopg import AsyncConnection
 
 from invoicebot.kernel.files import MediaFile, kind_of
 from invoicebot.kernel.live_settings import LiveSection
-from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import Folders
 from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.bank import api as bank_api
@@ -86,37 +88,45 @@ def months_buttons(seams: Seams, today: date) -> tuple[MonthButton, ...]:
     )
 
 
-async def save_mail_files(
-    task: TaskContext,
+async def upload_mail_files(
     seams: Seams,
     target: Target,
     attachments: Sequence[MediaFile],
-    person: str,
-) -> list[str]:
-    """Save each PDF, JPG or PNG of a mail as ``target``'s file and return the names (R-TX10, R-TX6).
+) -> list[tax_files.Uploaded]:
+    """Put each PDF, JPG or PNG of a mail in Drive and return them (R-TX10, R-TX6).
 
-    Files of any other type are left out. Drive work runs before the transaction that records each file.
+    Files of any other type are left out. No transaction is open while Drive runs.
 
     Raises:
         ValueError: ``target.kind`` is not guide or proof.
-        StorageUnavailable: Drive failed; that file and the rest are not recorded.
+        StorageUnavailable: Drive failed; none should be recorded.
     """
     if target.kind not in KINDS:
         raise ValueError(f"a mail is not filed as {target.kind!r}")
     folder_id = seams.settings.folder_id
-    saved: list[str] = []
+    uploaded: list[tax_files.Uploaded] = []
     for attachment in attachments:
         if kind_of(attachment.data) is None:
             continue
-        name = await tax_files.save(
-            task,
+        one = await tax_files.upload(
             seams.folders,
             folder_id,
             target.year,
             target.month,
             target.kind,
             attachment.data,
-            person,
         )
-        saved.append(name)
-    return saved
+        uploaded.append(one)
+    return uploaded
+
+
+async def record_mail_files(
+    conn: AsyncConnection[Any],
+    uploaded: Sequence[tax_files.Uploaded],
+    target: Target,
+    person: str,
+) -> list[str]:
+    """Record the uploaded mail files in ``conn`` and return their names (R-TX10, R-TX6)."""
+    for one in uploaded:
+        await tax_files.record(conn, one, person, year=target.year, month=target.month)
+    return [one.name for one in uploaded]

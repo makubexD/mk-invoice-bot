@@ -329,3 +329,49 @@ async def test_a_refund_file_is_saved_and_returns_to_the_card(db_pool: Pool, tmp
         assert await cur.fetchall() == [("refund", "Devolucion_09-2026.pdf", refund_id)]
         cur = await conn.execute("SELECT count(*) FROM k_focus")
         assert await cur.fetchone() == (0,)
+
+
+async def test_the_refund_list_pages_at_seven_buttons(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX7: the list fits 10 buttons a page: seven refunds plus Más, Nueva solicitud and Volver."""
+    for month in range(1, 10):
+        await _seed_refund(db_pool, month=month)
+    chat = _chat(db_pool, tmp_path)
+
+    listed = await _open_list(chat)
+
+    assert len(_titles(listed)) == 10
+    assert _titles(listed) == ["1", "2", "3", "4", "5", "6", "7", "Más", "Nueva solicitud", "Volver"]
+    [first_lines] = listed.texts_with("IM-020")
+    assert "set-2026" in first_lines
+    second = await _press(chat, _button(listed, "Más"))
+    assert _titles(second) == ["1", "2", "Nueva solicitud", "Volver"]
+    [second_lines] = second.texts_with("IM-020")
+    assert "feb-2026" in second_lines
+    assert "ene-2026" in second_lines
+    assert "set-2026" not in second_lines
+
+
+@pytest.mark.parametrize("state", ["rejected", "paid"])
+async def test_a_credit_row_for_a_closed_refund_gets_no_link(
+    db_pool: Pool, tmp_path: Path, state: str
+) -> None:
+    """R-TX8: a stale credit row press on a rejected or paid refund answers IM-030 and links nothing."""
+    refund_id = await _seed_refund(db_pool, month=10)
+    await _book_row(db_pool, day=date(2026, 10, 15), in_pen="8500.00", concept="Devolucion")
+    chat = _chat(db_pool, tmp_path)
+    card = await _open_card(chat)
+    approved = await _press(chat, _button(card, "Aprobada"))
+    offered = await _press(chat, _button(approved, "Marcar abono"))
+    row_button = _button(offered, "1")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE tax_refunds SET state = %s, decided_on = %s WHERE id = %s",
+            (state, date(2026, 12, 20), refund_id),
+        )
+
+    stale = await _press(chat, row_button)
+
+    assert stale.texts_with("IM-030")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM tax_links")
+        assert await cur.fetchone() == (0,)

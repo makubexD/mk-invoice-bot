@@ -29,6 +29,7 @@ from integration.inbox_chat import (
     watching,
 )
 from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 
@@ -211,5 +212,60 @@ async def test_a_storage_failure_puts_the_mail_back(db_pool: Pool, tmp_path: Pat
     done = await _press(chat, buttons(await _ask_kind(chat, card))["Guía"])
 
     assert done.texts_with("BZ-035")
+    assert await _state(db_pool) == "pending"
+    assert await _files(db_pool) == []
+
+
+class _SecondPutFails(FakeFolders):
+    """A fake Drive whose second file put fails."""
+
+    def __init__(self) -> None:
+        super().__init__("root")
+        self._puts = 0
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        self._puts += 1
+        if self._puts == 2:
+            raise StorageUnavailable("down")
+        return await super().put_file(folder_id, name, data, mime)
+
+
+async def test_a_drive_failure_on_the_second_file_records_none(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX10: a Drive failure on a later file records no tax file and puts the mail back on the list."""
+    mail, folders = FakeMail(), _SecondPutFails()
+    chat = _chat(db_pool, tmp_path, mail, folders)
+    files = (
+        MediaFile(PDF, "application/pdf", "guia.pdf"),
+        MediaFile(PDF, "application/pdf", "guia_2.pdf"),
+    )
+    card = await _open_card(chat, mail, files, names=("guia.pdf", "guia_2.pdf"))
+
+    done = await _press(chat, buttons(await _ask_kind(chat, card))["Guía"])
+
+    assert done.texts_with("BZ-035")
+    assert await _state(db_pool) == "pending"
+    assert await _files(db_pool) == []
+    chat.at(NOW)
+    listed = await chat.send("/correo")
+    assert "(1)" in said(listed)
+
+
+async def test_a_lost_hold_before_recording_saves_no_tax_file(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX10: when the hold is lost while files upload, no tax file is recorded."""
+    mail, folders = FakeMail(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, mail, folders)
+    card = await _open_card(chat, mail, (MediaFile(PDF, "application/pdf", "guia.pdf"),))
+    original = mail.attachments
+
+    async def lost(message_id: str) -> tuple[MediaFile, ...]:
+        async with db_pool.connection() as conn:
+            await conn.execute("UPDATE inbox_mail SET state = 'pending'")
+        return await original(message_id)
+
+    mail.attachments = lost  # type: ignore[method-assign]  # the hold is lost mid-job
+
+    done = await _press(chat, buttons(await _ask_kind(chat, card))["Guía"])
+
+    assert not done.texts_with("IM-032")
     assert await _state(db_pool) == "pending"
     assert await _files(db_pool) == []

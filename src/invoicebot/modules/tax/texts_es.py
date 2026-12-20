@@ -37,6 +37,7 @@ WAS_APPROVED = "IM-514"
 WAS_REJECTED = "IM-515"
 PAID = "IM-516"
 AMOUNT_MISSING = "IM-517"
+NO_PROOF_NO_AMOUNT_LINE = "IM-518"
 
 TAX = Catalog(
     "IM-",
@@ -109,6 +110,7 @@ TAX = Catalog(
         "IM-515": "rechazada {date}",
         "IM-516": "abonada {date}",
         "IM-517": "sin importe",
+        "IM-518": "{month} · pagado · falta la constancia",
     },
     title="Impuestos",
     kinds={
@@ -116,7 +118,7 @@ TAX = Catalog(
         "IM-101": MENU_DESCRIPTION,
         **{f"IM-{n}": LABEL for n in range(102, 116)},
         "IM-100": VALUE_WORD,
-        **{f"IM-{n}": SUMMARY_LINE for n in (501, 502, 503, 504, 505, 506, 507, 509, 510, 511, 512)},
+        **{f"IM-{n}": SUMMARY_LINE for n in (501, 502, 503, 504, 505, 506, 507, 509, 510, 511, 512, 518)},
         **{f"IM-{n}": VALUE_WORD for n in (508, 513, 514, 515, 516, 517)},
     },
     samples={

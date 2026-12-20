@@ -150,11 +150,11 @@ class TaxFiling:
         seams = api.seams_from(self._tax)
         attachments = await self._mail.attachments(order.message_id)
         target = api.Target(order.month.year, order.month.month, order.kind)
-        names = await api.save_mail_files(task, seams, target, attachments, order.person)
+        uploaded = await api.upload_mail_files(seams, target, attachments)
         async with task.transaction() as conn:
             if not await records.still_held(conn, order.hold):
                 return
-            if not names:
+            if not uploaded:
                 await records.release(conn, order.hold)
                 await task.notify(
                     conn,
@@ -165,6 +165,7 @@ class TaxFiling:
                     year=order.month.year,
                 )
                 return
+            names = await api.record_mail_files(conn, uploaded, target, order.person)
             await records.finish_seen(conn, order.hold)
             await task.notify(
                 conn,

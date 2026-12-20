@@ -27,6 +27,8 @@ from invoicebot.modules.tax.screens import (
 )
 
 #: Refunds listed at a time: with "Más", "Nueva solicitud" and "Volver" they fill the list's 10 rows.
+_LIST_PAGE = 7
+#: Credit rows listed at a time: with "Más" or "No está" and "Volver" they fill the list's 10 rows.
 _PAGE = 8
 #: The closed months "Nueva solicitud" offers.
 _MONTHS = 6
@@ -125,7 +127,7 @@ def _request(text: str, today: date) -> tuple[Decimal, date] | None:
 
 @screen("refunds")
 async def _refunds(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """Every refund request, newest month first, eight to a page (R-TX7)."""
+    """Every refund request, newest month first, seven to a page (R-TX7)."""
     await ctx.close_focus()
     all_refunds = await records.refunds(ctx.conn)
     if not all_refunds:
@@ -138,11 +140,11 @@ async def _refunds(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg:
     offset = _offset(arg)
     if offset >= len(all_refunds):
         offset = 0
-    page = all_refunds[offset : offset + _PAGE]
+    page = all_refunds[offset : offset + _LIST_PAGE]
     lines = "\n".join(_list_line(ctx, n, one) for n, one in enumerate(page, start=1))
     buttons = [button("refund", str(n), one.id) for n, one in enumerate(page, start=1)]
-    if offset + _PAGE < len(all_refunds):
-        buttons.append(button("refunds", ctx.texts[texts_es.MORE], offset + _PAGE))
+    if offset + _LIST_PAGE < len(all_refunds):
+        buttons.append(button("refunds", ctx.texts[texts_es.MORE], offset + _LIST_PAGE))
     buttons.append(button("newrefund", ctx.texts[texts_es.NEW_REFUND]))
     buttons.append(button("home", ctx.texts[texts_es.BACK]))
     await ctx.reply("IM-020", lines=lines, buttons=tuple(buttons))
@@ -296,7 +298,7 @@ async def _credit_row(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, a
         await ctx.reply("IM-030")
         return
     refund_id, row_id = int(found[1]), int(found[2])
-    refund = await records.get_refund(ctx.conn, refund_id)
+    refund = await records.lock_refund(ctx.conn, refund_id)
     if refund is None or refund.state not in _OPEN_STATES:
         await ctx.reply("IM-030")
         return

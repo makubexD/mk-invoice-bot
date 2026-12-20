@@ -47,6 +47,22 @@ class _Unlocker:
         raise PdfLocked
 
 
+class _FocusMovingFolders(FakeFolders):
+    """A fake Drive that moves the person's focus on while the file is put."""
+
+    def __init__(self, pool: Pool) -> None:
+        super().__init__("root")
+        self._pool = pool
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                "UPDATE k_focus SET step = 'tax_refund', state = %s::jsonb WHERE profile_id = %s",
+                ('{"year": 2026, "month": 10}', OWNER),
+            )
+        return await super().put_file(folder_id, name, data, mime)
+
+
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
 async def _no_data(db_pool: Pool) -> AsyncIterator[None]:
     """Empty the tax and expenses tables before and after each test."""
@@ -207,6 +223,24 @@ async def test_a_storage_failure_answers_im_018_and_stores_nothing(db_pool: Pool
 
     assert replies.texts_with("IM-018") == ["Admin\nNo pude guardar el archivo. Inténtalo otra vez."]
     assert await _file_rows(db_pool) == []
+
+
+async def test_a_guide_leaves_a_focus_that_moved_on_alone(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX6: when the focus moves while a guide is saved, the later step stays and IM-014 is not sent."""
+    folders, media = _FocusMovingFolders(db_pool), FakeMedia()
+    chat = _chat(db_pool, tmp_path, folders, media)
+    card = await _press(chat, _CARD)
+    ask = await _press(chat, _button(card, "Adjuntar archivo"))
+    await _press(chat, _button(ask, "Guía"))
+
+    replies = await _send_file(chat, "guia.pdf", "application/pdf", _PDF)
+
+    assert replies.texts_with("IM-017") == ["Admin\nGuardé Guia_11-2026.pdf."]
+    assert not replies.texts_with("IM-014")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT step, state FROM k_focus WHERE profile_id = %s", (OWNER,))
+        assert await cur.fetchone() == ("tax_refund", {"year": 2026, "month": 10})
+    assert await _file_rows(db_pool) == [("guide", "Guia_11-2026.pdf")]
 
 
 async def test_a_typed_amount_is_saved_and_shown(db_pool: Pool, tmp_path: Path) -> None:
