@@ -305,6 +305,7 @@ async def test_a_difference_question_is_sent_again(db_pool: Pool, tmp_path: Path
     assert [(button.id, button.title) for button in replies[1].buttons] == [
         ("gas_dfk_BA-PEN:2026-11:1", "Está bien"),
         ("gas_dfx_BA-PEN:2026-11:1", "Corregir"),
+        ("gas_later", "Después"),
     ]
 
 

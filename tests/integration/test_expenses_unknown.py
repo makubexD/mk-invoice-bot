@@ -441,6 +441,7 @@ async def test_a_remembered_description_offers_ga_581_and_other_direction_does_n
     assert [(button.id, button.title) for button in question.buttons] == [
         ("gas_lin_again:BA-PEN:2026-11:1", "Préstamo de socio"),
         ("gas_lin_ask:BA-PEN:2026-11:1", "Otra cosa"),
+        ("gas_lin_later:BA-PEN:2026-11:1", "Después"),
     ]
 
     await _link(db_pool, ("BA-PEN", 2026, 11, 1), 902)
@@ -509,6 +510,7 @@ async def test_a_remembered_answer_shows_its_piece_and_wording(
     assert [(button.id, button.title) for button in question.buttons] == [
         ("gas_lin_again:BA-PEN:2026-11:1", title),
         ("gas_lin_ask:BA-PEN:2026-11:1", "Otra cosa"),
+        ("gas_lin_later:BA-PEN:2026-11:1", "Después"),
     ]
 
 

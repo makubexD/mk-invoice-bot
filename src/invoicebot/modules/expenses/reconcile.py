@@ -20,6 +20,7 @@ from invoicebot.kernel.storage import StorageRefused
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import book, matching, names, rights
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
+from invoicebot.modules.expenses.screens import button
 from invoicebot.modules.expenses.settings import Account
 from invoicebot.modules.expenses.texts_es import PIECES
 
@@ -379,7 +380,7 @@ async def difference_question(
     conn: Conn,
     account: Account,
     open_line: bank_api.OpenLine,
-) -> tuple[str, str, tuple[Button, Button]] | None:
+) -> tuple[str, str, tuple[Button, ...]] | None:
     """Rebuild the record, body and buttons of ``open_line``'s open difference, or None (R-G44, R-G45).
 
     None when the line holds no open difference, or its book row is gone or cannot hold the amount
@@ -489,11 +490,12 @@ def _question_text(task: TaskContext, account: Account, question: _Question) -> 
     return record, lines
 
 
-def _question_buttons(task: TaskContext, code: str, year: int, month: int, nn: int) -> tuple[Button, Button]:
+def _question_buttons(task: TaskContext, code: str, year: int, month: int, nn: int) -> tuple[Button, ...]:
     keep_id, fix_id = difference_ids(code, year, month, nn)
     return (
         Button(id=keep_id, title=task.texts[PIECES["keep_book"]]),
         Button(id=fix_id, title=task.texts[PIECES["fix_book"]]),
+        button("later", task.texts[PIECES["later"]]),
     )
 
 

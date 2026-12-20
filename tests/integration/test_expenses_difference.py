@@ -488,3 +488,24 @@ async def test_a_sender_lacking_an_area_changes_nothing(db_pool: Pool, tmp_path:
     assert (await _rows(db_pool))[0].out_pen == Decimal("120.00")
     assert await _line(db_pool, 1) == (None, None, row.id)
     assert await _audits(db_pool, "difference_answered") == []
+
+
+async def test_later_on_a_difference_replies_ga_601_and_leaves_it_pending(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Después" on a difference replies GA-601 and leaves the difference in the pending list."""
+    sheet, folders = _Sheet(), FakeFolders("root")
+    env, task = _env(sheet, folders, tmp_path), _task(db_pool, tmp_path, folders, sheet)
+    await _expense_question(db_pool, env, task)
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    row = (await _rows(db_pool))[0]
+    writes = len(sheet.writes)
+
+    replies = await chat.press("gas_later")
+
+    assert [(r.rule_id, r.text) for r in replies] == [
+        ("GA-601", "Gastos\nQueda para después. Los botones de arriba siguen sirviendo.")
+    ]
+    assert len(sheet.writes) == writes
+    assert (await _rows(db_pool))[0].out_pen == Decimal("120.00")
+    assert await _line(db_pool, 1) == (None, None, row.id)

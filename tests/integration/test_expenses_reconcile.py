@@ -470,6 +470,7 @@ async def test_an_itf_difference_sends_one_question_with_both_buttons(
     assert [(button.id, button.title) for button in question.buttons] == [
         ("gas_dfk_BA-PEN:2026-11:2", "Está bien"),
         ("gas_dfx_BA-PEN:2026-11:2", "Corregir"),
+        ("gas_later", "Después"),
     ]
     itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
     assert (itf_row.concept, itf_row.out_pen) == (book.ITF_CONCEPT, Decimal("0.10"))
@@ -502,6 +503,7 @@ async def test_one_line_and_one_row_of_a_day_with_different_amounts_get_a_questi
     assert [button.id for button in question.buttons] == [
         "gas_dfk_BA-PEN:2026-11:1",
         "gas_dfx_BA-PEN:2026-11:1",
+        "gas_later",
     ]
     [row] = await _rows(db_pool)
     assert (row.concept, row.out_pen) == ("Taxi centro", Decimal("120.00"))
