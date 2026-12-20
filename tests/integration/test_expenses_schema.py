@@ -242,8 +242,8 @@ async def test_migration_0028_downgrades_with_gastos_data_and_upgrades_again(db_
     assert left == [0, 0, 0, 0]
 
 
-async def test_expenses_group_is_seeded_with_its_six_categories(db_pool: Pool) -> None:
-    """R-G1: the group Gastos operativos has purpose expenses and exactly the six seeded categories."""
+async def test_expenses_group_is_seeded_with_its_categories(db_pool: Pool) -> None:
+    """R-G1: the group Gastos operativos has purpose expenses and exactly the seeded categories."""
     async with db_pool.connection() as conn:
         purpose = await _scalar(conn, "SELECT purpose FROM catalog_groups WHERE name = %s", (EXPENSES_GROUP,))
         cur = await conn.execute(
