@@ -874,3 +874,82 @@ async def test_a_size_only_name_is_accepted_even_when_another_product_has_it(
     assert _rules(replies) == ["CA-172", "CA-170"]
     assert "Catálogo · 1 kg" in replies[1].text
     assert (await _product(db_pool, seeded.kept)).name == "1 kg"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_rename_volver_opens_the_card_and_changes_nothing(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-K46: CA-171's "Volver" opens the product card; a text typed afterwards renames nothing."""
+    await chat.press(f"cat_product_{seeded.kept}")
+    [asked] = await chat.press(f"cat_prodrename_{seeded.kept}")
+    before = await _product(db_pool, seeded.kept)
+
+    card = await chat.press(asked.buttons[-1].id)
+    typed = await chat.send("Otro nombre")
+
+    assert asked.rule_id == "CA-171"
+    assert asked.buttons[-1].title == "Volver"
+    assert [r.rule_id for r in card] == ["CA-170"]
+    assert f"Catálogo · {KEPT}" in card[0].text
+    assert _rules(typed) == ["CA-170"]
+    assert await _product(db_pool, seeded.kept) == before
+    assert await _audit_actions(db_pool, "product_renamed") == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_merge_search_volver_opens_the_card_and_changes_nothing(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-K46: CA-173's "Volver" opens the product card; a text typed afterwards merges nothing."""
+    before = [await _product(db_pool, seeded.kept), await _product(db_pool, seeded.other)]
+    await chat.press(f"cat_product_{seeded.kept}")
+    [asked] = await chat.press(f"cat_prodmerge_{seeded.kept}")
+
+    card = await chat.press(asked.buttons[-1].id)
+    typed = await chat.send("kola 2,25")
+
+    assert asked.rule_id == "CA-173"
+    assert asked.buttons[-1].title == "Volver"
+    assert [r.rule_id for r in card] == ["CA-170"]
+    assert f"Catálogo · {KEPT}" in card[0].text
+    assert _rules(typed) == ["CA-170"]
+    assert [await _product(db_pool, seeded.kept), await _product(db_pool, seeded.other)] == before
+    assert await _audit_actions(db_pool, "product_merged") == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_stale_rename_volver_asks_the_open_question(chat: CatalogChat, seeded: Seeded) -> None:
+    """R-K46: an old CA-171 "Volver" re-asks the product rename question now open."""
+    await chat.press(f"cat_product_{seeded.kept}")
+    [first] = await chat.press(f"cat_prodrename_{seeded.kept}")
+    await chat.press(f"cat_product_{seeded.other}")
+    await chat.press(f"cat_prodrename_{seeded.other}")
+
+    again = await chat.press(first.buttons[-1].id)
+
+    assert again[0].rule_id == "CA-171"
+    assert f"Catálogo · {OTHER}" in again[0].text
+    assert again[0].buttons[-1].title == "Volver"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_stale_merge_search_volver_asks_the_open_question(chat: CatalogChat, seeded: Seeded) -> None:
+    """R-K46: an old CA-173 "Volver" re-asks the open merge search, or its matches again."""
+    await chat.press(f"cat_product_{seeded.kept}")
+    [first] = await chat.press(f"cat_prodmerge_{seeded.kept}")
+    await chat.press(f"cat_product_{seeded.other}")
+    await chat.press(f"cat_prodmerge_{seeded.other}")
+
+    again = await chat.press(first.buttons[-1].id)
+
+    assert again[0].rule_id == "CA-173"
+    assert f"Catálogo · {OTHER}" in again[0].text
+    assert again[0].buttons[-1].title == "Volver"
+
+    [shown] = await chat.send("kola")
+    results = await chat.press(first.buttons[-1].id)
+
+    assert shown.rule_id == "CA-174"
+    assert [r.rule_id for r in results] == ["CA-174"]
+    assert f"Catálogo · {OTHER}" in results[0].text

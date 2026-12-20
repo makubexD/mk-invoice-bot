@@ -373,6 +373,40 @@ async def _reask_products(ctx: CatalogContext, msg: InboundMessage, _state: dict
     await ctx.open("products", msg)
 
 
+async def _reask_rename(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the product's new name again for "Volver" (R-K46)."""
+    require(ctx.areas, "edit_product")
+    if state.get("screen") != "product":
+        await ctx.open("products", msg)
+        return
+    record = state.get("record")
+    product = await _editable(ctx, record if isinstance(record, int) else None)
+    if product is None:
+        await ctx.open("products", msg)
+        return
+    await _ask_new_name(ctx, product)
+
+
+async def _reask_merge_search(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask what to merge the product with again for "Volver" (R-K46)."""
+    require(ctx.areas, "merge")
+    if state.get("screen") != "product":
+        await ctx.open("products", msg)
+        return
+    record = state.get("record")
+    product = await _editable(ctx, record if isinstance(record, int) else None)
+    if product is None:
+        await ctx.open("products", msg)
+        return
+    draft = state.get("draft")
+    text = draft.get("text") if isinstance(draft, Mapping) else None
+    if isinstance(text, str) and len(text) >= _SEARCH_MIN:
+        page = state.get("page")
+        await _show_matches(ctx, product, text, page=page if isinstance(page, int) else 0)
+        return
+    await _ask_merge_search(ctx, product)
+
+
 REASK["prod_name"] = _reask_name
 REASK["prod_category"] = _reask_category
 REASK["prod_buy"] = _reask_purchase
@@ -380,6 +414,8 @@ REASK["prod_export"] = _reask_export
 REASK["prod_export_typed"] = _reask_typed_export
 REASK["prod_factor"] = _reask_factor
 REASK["products"] = _reask_products
+REASK["prod_rename"] = _reask_rename
+REASK["prod_merge_search"] = _reask_merge_search
 
 
 async def _save(ctx: CatalogContext, msg: InboundMessage, draft: dict[str, Any], *, factor: int) -> None:
@@ -519,8 +555,13 @@ async def _rename(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
 
 
 async def _ask_new_name(ctx: CatalogContext, product: products.Product) -> None:
-    await ctx.set_focus("prod_rename", focus_state("product", record=product.id))
-    await show(ctx, "CA-171", record=product.name)
+    state = {
+        **focus_state("product", record=product.id),
+        "field": "prod_rename",
+        "target": ["product", product.id],
+    }
+    await ask_at(ctx, "prod_rename", state)
+    await show(ctx, "CA-171", [back_row(ctx)], record=product.name)
 
 
 @step("prod_rename", "edit_product")
@@ -545,7 +586,12 @@ async def _typed_new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -
 
 async def _refuse_clash(ctx: CatalogContext, product: products.Product, holder: products.Product) -> None:
     """Say another product already has that name and offer to merge into it (R-C16)."""
-    await ctx.set_focus("prod_rename", focus_state("product", record=product.id, draft={"clash": holder.id}))
+    state = {
+        **focus_state("product", record=product.id, draft={"clash": holder.id}),
+        "field": "prod_rename",
+        "target": ["product", product.id],
+    }
+    await ask_at(ctx, "prod_rename", state)
     rows = []
     if pressable(ctx, "prodclash"):
         rows.append(button(ids.button_id("prodclash", record=holder.id), ctx.texts[texts_es.MERGE]))
@@ -591,8 +637,17 @@ async def _merge(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     if product is None:
         await ctx.open("product", msg, arg)
         return
-    await ctx.set_focus("prod_merge_search", focus_state("product", record=product.id))
-    await show(ctx, "CA-173", record=product.name)
+    await _ask_merge_search(ctx, product)
+
+
+async def _ask_merge_search(ctx: CatalogContext, product: products.Product) -> None:
+    state = {
+        **focus_state("product", record=product.id),
+        "field": "prod_merge_search",
+        "target": ["product", product.id],
+    }
+    await ask_at(ctx, "prod_merge_search", state)
+    await show(ctx, "CA-173", [back_row(ctx)], record=product.name)
 
 
 @step("prod_merge_search", "merge")
@@ -602,7 +657,7 @@ async def _typed_merge_search(ctx: CatalogContext, msg: InboundMessage, text: st
         await ctx.open("product", msg, str(_record(ctx)))
         return
     if len(text) < _SEARCH_MIN:
-        await show(ctx, "CA-173", record=product.name)
+        await _ask_merge_search(ctx, product)
         return
     await _show_matches(ctx, product, text, page=0)
 
@@ -626,8 +681,12 @@ async def _show_matches(ctx: CatalogContext, product: products.Product, text: st
         ctx.conn, text, kinds=_PRODUCT_HITS, offset=0, limit=start + _MERGE_ROWS + 2
     )
     others = [hit for hit in hits if hit.id != product.id][start:]
-    state = focus_state("product", page=page, record=product.id, draft={"text": text})
-    await ctx.set_focus("prod_merge_search", state)
+    state = {
+        **focus_state("product", page=page, record=product.id, draft={"text": text}),
+        "field": "prod_merge_search",
+        "target": ["product", product.id],
+    }
+    await ask_at(ctx, "prod_merge_search", state)
     to_card = back(ctx, ids.button_id("product", record=product.id))
     if not others:
         await show(ctx, "CA-103", [to_card], record=product.name)
