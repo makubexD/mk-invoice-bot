@@ -301,6 +301,9 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-020 | ¿Cerrar sin estado de cuenta?                                                                                                                                                      |
 | BA-021 | {account} · {months} queda sin estado.\nSus ITF calculados quedan "sin verificar". Si envías el PDF después, los reviso.                                                           |
 | BA-022 | Listo: cerré sin estado de cuenta {account} · {months}.                                                                                                                            |
+| BA-023 | Ya tenía {name}. Ahora leí sus movimientos: {count}.                                                                                                                               |
+| BA-024 | {account} · {period}. Guardé el PDF, pero no escribí nada en el libro: las líneas no suman los totales del estado.\n{figure}: líneas {lines}, estado {total}.                      |
+| BA-025 | {account} · {period}. Guardé el PDF, pero no escribí nada en el libro: no pude leer los totales del estado.                                                                        |
 | BA-101 | Enviar estados                                                                                                                                                                     |
 | BA-102 | Más tarde                                                                                                                                                                          |
 | BA-103 | Ver carpeta                                                                                                                                                                        |
@@ -319,6 +322,10 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-510 | soles                                                                                                                                                                              |
 | BA-511 | dólares                                                                                                                                                                            |
 | BA-512 | Ya estaba en Drive como                                                                                                                                                            |
+| BA-513 | Entradas                                                                                                                                                                           |
+| BA-514 | Salidas                                                                                                                                                                            |
+| BA-515 | Saldo final                                                                                                                                                                        |
+| BA-516 | Movimientos                                                                                                                                                                        |
 
 GA-536 to GA-541: admin A3. The names of the expenses settings and what their checks expect (admin spec R-A16, R-A17).
 K-524 refuses an accountants' copy tab that is in use (admin spec R-A20, E-D211). It was GA-542 until Datos was
