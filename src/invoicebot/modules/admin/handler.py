@@ -23,7 +23,6 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import Button, InboundMessage, clean_name
 from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
-from invoicebot.kernel.invites import may_link_telegram
 from invoicebot.kernel.module_control import ModuleControl
 from invoicebot.kernel.people import new_invite_code
 from invoicebot.kernel.registry import (
@@ -333,7 +332,7 @@ class AdminHandler:
         if (
             person is None
             or self._bot_username is None
-            or not await may_link_telegram(ctx.conn, self._roles, ctx.person, person.profile_id)
+            or not self._roles.may_link(ctx.person, person.profile_id)
             or not await person_channels.link(ctx, person, self._bot_username)
         ):
             await self._pick(ctx, tag)
@@ -343,7 +342,7 @@ class AdminHandler:
         person = await _person_by_tag(ctx, tag)
         if (
             person is None
-            or not self._roles.may_link(ctx.person, person.profile_id)
+            or not self._roles.may_unlink(ctx.person, person.profile_id)
             or not await person_channels.unlink(ctx, person)
         ):
             await self._pick(ctx, tag)
@@ -455,7 +454,7 @@ class AdminHandler:
     async def _unlink_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
         """Forget the person's code-linked WhatsApp and their open link codes (AD-139, R-K29)."""
         person = await _person_by_tag(ctx, tag)
-        if person is None or not await self._may_link(ctx, person.profile_id):
+        if person is None or not await self._may_unlink(ctx, person.profile_id):
             await self._pick(ctx, tag)
             return
         await store.unlink_whatsapp(ctx.conn, person.profile_id)
@@ -504,16 +503,13 @@ class AdminHandler:
         tag = tag_of(person.profile_id)
         areas = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
         rows = [Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL])]
-        if await self._may_link(ctx, person.profile_id):
-            linked = await store.whatsapp_linked(ctx.conn, person.profile_id)
-            prefix, title = (
-                (UNLINK_PREFIX, texts.UNLINK_WHATSAPP) if linked else (LINK_PREFIX, texts.LINK_WHATSAPP)
-            )
-            rows.append(Button(id=f"{prefix}{tag}", title=ctx.texts[title]))
-        if self._roles.may_link(ctx.person, person.profile_id):
-            can_link = self._bot_username is not None and await may_link_telegram(
-                ctx.conn, self._roles, ctx.person, person.profile_id
-            )
+        if await store.whatsapp_linked(ctx.conn, person.profile_id):
+            if await self._may_unlink(ctx, person.profile_id):
+                rows.append(Button(id=f"{UNLINK_PREFIX}{tag}", title=ctx.texts[texts.UNLINK_WHATSAPP]))
+        elif await self._may_link(ctx, person.profile_id):
+            rows.append(Button(id=f"{LINK_PREFIX}{tag}", title=ctx.texts[texts.LINK_WHATSAPP]))
+        if self._roles.may_unlink(ctx.person, person.profile_id):
+            can_link = self._bot_username is not None and self._roles.may_link(ctx.person, person.profile_id)
             telegram = await person_channels.button(
                 ctx,
                 person.profile_id,
@@ -553,8 +549,14 @@ class AdminHandler:
         )
 
     async def _may_link(self, ctx: ModuleContext, profile_id: str) -> bool:
-        """Who may link or unlink, and never for a person who came by WhatsApp (R-K26, R-K29)."""
+        """Who may link, and never for a person who came by WhatsApp (R-K26, R-K29)."""
         if not self._roles.may_link(ctx.person, profile_id):
+            return False
+        return not await store.came_by_whatsapp(ctx.conn, profile_id)
+
+    async def _may_unlink(self, ctx: ModuleContext, profile_id: str) -> bool:
+        """Who may unlink, and never for a person who came by WhatsApp (R-K29, E-D215)."""
+        if not self._roles.may_unlink(ctx.person, profile_id):
             return False
         return not await store.came_by_whatsapp(ctx.conn, profile_id)
 

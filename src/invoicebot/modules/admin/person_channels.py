@@ -27,8 +27,8 @@ async def button(
 ) -> Button | None:
     """The Telegram row of the card: link a missing one, or unlink a code-linked one (R-K36, R-K37).
 
-    The caller has checked that this person may link ``profile_id``. ``can_link`` is False when the
-    bot has no Telegram username to link to.
+    The caller has checked that this actor may unlink ``profile_id``. ``can_link`` is False when the
+    bot has no Telegram username to link to or the caller may not link ``profile_id``.
     """
     channels = await store.channels_of(ctx.conn, profile_id)
     if channels is None:

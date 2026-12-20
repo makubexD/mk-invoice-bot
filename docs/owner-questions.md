@@ -93,7 +93,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 82    | Estados         | A different PDF for a filed month is read, not saved   | Decided 2026-12-20: B, built         |
 | 83    | Estados         | A statement sent with no step open goes to capture     | Decided: A, built                    |
 | 84    | Operation       | A bot that started with nothing running looks healthy  | Decided 2026-12-20: A, built         |
-| 85    | People          | An admin can link a phone and act as another person    | B                                    |
+| 85    | People          | An admin can link a phone and act as another person    | Decided 2026-12-20: B, built         |
 | **C** |                 | **Later or on hold**                                   |                                      |
 | 17    | Impuestos       | Tax trail, five points                                 | Decided 2026-12-20: recommended      |
 | 18    | Repo            | Make it private and rename it (O1 to O4)               | Decided: stay public                 |
@@ -110,7 +110,8 @@ confirmation; "Desvincular Telegram" only while a WhatsApp stays.
 
 ### 1b. People on both channels: who may add a Telegram
 
-**Decided** 2026-12-20: the recommended option of a, b and c (E-D747). Built.
+**Decided** 2026-12-20: the recommended option of a, b and c (E-D747). Built. Point a was replaced by question 85
+(E-D781).
 
 Built as the spec says (E-D215, E-D684): any admin may link a Telegram to a database person, also one who holds
 areas that admin does not, and could open the link from a second account and act as them. Only the admin is told.
@@ -1298,6 +1299,8 @@ statement is captured as an invoice. Mock-ups: [mockups-bank-any-time.md](mockup
 - **Source:** owner, live turn-on 2026-12-20.
 
 ### 85. People: an admin can link their own phone and act as another person
+
+**Decided** 2026-12-20: B (E-D781). Built. It replaces the "who may link" rule of 1b.
 
 Whoever links a phone to a person can then use the bot as that person. Question 1b limited "Vincular Telegram" to
 you, the person, or an admin who holds every area the person has. There are two ways around it, both written in the

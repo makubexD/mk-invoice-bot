@@ -15,7 +15,6 @@ from psycopg.errors import UniqueViolation
 from invoicebot.channels.base import Button, InboundMessage, SharedCard
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
-from invoicebot.kernel.invites import may_link_telegram
 from invoicebot.kernel.people import assumed_peru_number, normalize_whatsapp
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.admin import history
@@ -184,9 +183,7 @@ async def _add(ctx: ModuleContext, state: dict[str, Any], number: str, step: Num
     )
     await ctx.close_focus()
     buttons: tuple[Button, ...] = ()
-    if step.bot_username is not None and await may_link_telegram(
-        ctx.conn, step.roles, ctx.person, person.profile_id
-    ):
+    if step.bot_username is not None and step.roles.may_link(ctx.person, person.profile_id):
         link_id = f"{step.link_prefix}{tag_of(person.profile_id)}"
         buttons = (Button(id=link_id, title=ctx.texts[texts.LINK_TELEGRAM]),)
     await ctx.reply("AD-016", buttons=buttons, name=person.display_name, number=number)

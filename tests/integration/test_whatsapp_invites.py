@@ -69,7 +69,7 @@ async def _invite(pool: Pool, *, ttl: timedelta = timedelta(hours=24), by: str =
     return code
 
 
-async def _link_code(pool: Pool, profile_id: str, *, by: str = CREATOR) -> str:
+async def _link_code(pool: Pool, profile_id: str, *, by: str = OWNER) -> str:
     code = new_invite_code()
     link = store.LinkCode(profile_id, by)
     async with pool.connection() as conn:
@@ -244,18 +244,23 @@ async def test_an_invite_whose_maker_lost_admin_is_ignored(db_pool: Pool) -> Non
     assert after == before
 
 
-async def test_a_link_code_whose_maker_lost_admin_does_nothing(db_pool: Pool) -> None:
-    """R-K26: no binding, no audit row and no welcome."""
-    await _lose_admin(db_pool)
+@pytest.mark.parametrize("kept", [True, False], ids=["admin kept", "admin lost"])
+async def test_an_admins_own_link_code_works_only_while_admin(db_pool: Pool, kept: bool) -> None:
+    """R-K26: once admin is lost there is no binding, no audit row and no welcome."""
     async with db_pool.connection() as conn:
         person = await store.add_db_person(conn, "Rosa", now=NOW)
-    start = _start(await _link_code(db_pool, person.profile_id, by=LOST))
+        await store.grant(conn, person.profile_id, "admin", OWNER, NOW)
+        if not kept:
+            await store.revoke(conn, person.profile_id, "admin")
+    start = _start(await _link_code(db_pool, person.profile_id, by=person.profile_id))
 
-    assert await _redeem(db_pool, start, _services()) is None
+    outcome = await _redeem(db_pool, start, _services())
 
-    assert await _binding(db_pool, start.user_id) is None
-    assert await _rows(db_pool, "SELECT 1 FROM k_audit WHERE subject = %s", person.profile_id) == []
-    assert await _rows(db_pool, 'SELECT 1 FROM outbox WHERE "to" = %s', person.profile_id) == []
+    assert outcome == (Linked(person.profile_id) if kept else None)
+    if not kept:
+        assert await _binding(db_pool, start.user_id) is None
+        assert await _rows(db_pool, "SELECT 1 FROM k_audit WHERE subject = %s", person.profile_id) == []
+        assert await _rows(db_pool, 'SELECT 1 FROM outbox WHERE "to" = %s', person.profile_id) == []
 
 
 @pytest.mark.parametrize("by_self", [True, False], ids=["the owner", "another admin"])

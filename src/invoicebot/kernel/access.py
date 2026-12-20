@@ -33,9 +33,16 @@ class Roles:
         return sender_role(profile_id, self.owner_profile, self.admin_profiles)
 
     def may_link(self, actor: str, target: str) -> bool:
-        """Whether ``actor`` may give ``target`` a link code (E-D215).
+        """Whether ``actor`` may give ``target`` a link code (E-D781).
 
-        A link code lets its sender act as the person, so for the owner or a config admin only
-        that person or the owner may make one.
+        Only the owner or the person themself may link a channel, whatever areas anyone holds.
+        """
+        return actor in (target, self.owner_profile)
+
+    def may_unlink(self, actor: str, target: str) -> bool:
+        """Whether ``actor`` may remove a linked channel from ``target`` (E-D215).
+
+        A linked channel acts as the person it is linked to, so for the owner or a config admin
+        only that person or the owner may remove it.
         """
         return self.of(target) == "sender" or actor in (target, self.owner_profile)
