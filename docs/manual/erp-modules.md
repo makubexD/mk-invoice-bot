@@ -699,6 +699,8 @@ overwrites them. A person may edit `lines`, `total` and `terms` by hand; the bot
 Off until the owner turns it on: [turn-on.md](turn-on.md), step 9. The code requires `operations_folder_id`, `mail` and the Drive account; the turn-on order also
 expects `expenses` and `bank` working first (turn-on.md, step 9) (P1 to P8 of `specs/erp/mvp2b/spec.md`).
 
+Every question in Purchases carries "Volver", which asks the question before again, or opens the request's card (or the Purchases menu) on the first question; nothing saved is undone (R-K46).
+
 ### Embarques (`exports`)
 
 E6 covers the container from the confirmation to the DAM that closes it. For a booking with a mail thread the bot

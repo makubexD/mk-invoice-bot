@@ -209,8 +209,11 @@ async def test_a_failed_search_leaves_the_file_to_be_sent_by_hand(
     [failed] = await chat.send("F001-123")
     asked = await chat.press(f"com_invhave_{request}")
 
+    expected = [f"com_invhave_{request}"]
+    if text in ("CP-077", "CP-216"):
+        expected.append(f"com_card_{request}")
     assert failed.rule_id == text
-    assert [button.id for button in failed.buttons] == [f"com_invhave_{request}"]
+    assert [button.id for button in failed.buttons] == expected
     assert [sent.rule_id for sent in asked] == ["CP-075"]
 
 
@@ -226,7 +229,7 @@ async def test_a_fetched_pair_that_cannot_be_read_leaves_the_file_to_be_sent_by_
     [failed] = await chat.send("F001-123")
 
     assert failed.rule_id == "CP-077"
-    assert [button.id for button in failed.buttons] == [f"com_invhave_{request}"]
+    assert [button.id for button in failed.buttons] == [f"com_invhave_{request}", f"com_card_{request}"]
 
 
 async def test_a_search_made_while_both_slots_are_busy_is_filed(db_pool: Pool, tmp_path: Path) -> None:
@@ -667,3 +670,52 @@ async def test_a_file_announced_as_a_pdf_that_is_not_one_is_not_taken(db_pool: P
     await chat.send_file("factura.pdf", "application/pdf", b"<html>pay www.example.com</html>")
 
     assert await _rows(db_pool, "SELECT 1 FROM expenses_documents WHERE kind = 'invoice'") == []
+
+
+async def test_volver_on_cp_060_opens_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: CP-060 carries "Volver" that opens the request card."""
+    chat = _world(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+    await pay(chat, request, "23.60")
+
+    [filed] = await _attach(chat, request, _XML)
+    back = await chat.press(next(b.id for b in filed.buttons if b.title == "Volver"))
+
+    assert filed.rule_id == "CP-060"
+    assert back[-1].rule_id == "CP-093"
+
+
+async def test_volver_on_cp_061_opens_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: CP-061 carries "Volver" that opens the request card."""
+    chat = _world(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+
+    replies = await _attach(chat, request, _SHORT)
+    back = await chat.press(_press(replies, "Volver"))
+
+    assert replies[-1].rule_id == "CP-061"
+    assert back[-1].rule_id == "CP-093"
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (SunatDownloadsOff("no Perunio key"), "CP-216"),
+        (SunatNotDownloadable("guia"), "CP-077"),
+    ],
+)
+async def test_volver_on_a_failed_sunat_search_opens_the_card(
+    db_pool: Pool, tmp_path: Path, error: SunatPortError, text: str
+) -> None:
+    """R-K46: CP-077 and CP-216 carry "Volver" that opens the request card."""
+    sunat = FakeSunat({}, {})
+    sunat.fail(f"{_ruc(1)}-01-F001-123", error)
+    chat = _world(db_pool, tmp_path, sunat=sunat).chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invsunat_{request}")
+
+    [failed] = await chat.send("F001-123")
+    back = await chat.press(next(b.id for b in failed.buttons if b.title == "Volver"))
+
+    assert failed.rule_id == text
+    assert back[-1].rule_id == "CP-093"

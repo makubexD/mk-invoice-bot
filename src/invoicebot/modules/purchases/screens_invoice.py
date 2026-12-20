@@ -358,6 +358,7 @@ async def _buttons(ctx: ModuleContext, request: records.Request, product_id: int
         *tell,
         button("merma", ctx.texts["CP-144"], request.id),
         button("docs", ctx.texts["CP-145"], request.id),
+        button("card", ctx.texts["CP-112"], request.id),
     )
 
 
@@ -380,6 +381,7 @@ async def _compare(
         await ctx.reply(
             "CP-060",
             record=record,
+            buttons=(button("card", ctx.texts["CP-112"], request.id),),
             supplier=supplier,
             doc=found.doc,
             net=money(with_igv.net, found.currency),
@@ -581,14 +583,16 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
         supplier = await supplier_name(ctx, request.supplier_id)
         # SUNAT never blocks the filing: the file can always be sent by hand (E-D661).
         by_hand = (button("invhave", ctx.texts["CP-146"], request.id),)
+        card = (button("card", ctx.texts["CP-112"], request.id),)
         if pair is None:
-            await ctx.reply(failed, record=record, doc=doc, supplier=supplier, buttons=by_hand)
+            buttons = (*by_hand, *card) if failed in ("CP-077", "CP-216") else by_hand
+            await ctx.reply(failed, record=record, doc=doc, supplier=supplier, buttons=buttons)
             return
         pdf, content = pair
         xml = MediaFile(content, "application/xml", f"{doc}.xml")
         if (read := await _read_xml(ctx, seams, request, xml)) is None or not read.total:
             await records.drop_fetched(conn, *named)
-            await ctx.reply("CP-077", record=record, doc=doc, supplier=supplier, buttons=by_hand)
+            await ctx.reply("CP-077", record=record, doc=doc, supplier=supplier, buttons=(*by_hand, *card))
             return
         # The PDF is the document that is filed, as R-G20 files a pair; the XML gives what it says.
         found = replace(read, data=pdf, mime="application/pdf", ext="pdf")

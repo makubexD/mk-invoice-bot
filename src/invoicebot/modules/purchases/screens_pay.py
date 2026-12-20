@@ -459,12 +459,20 @@ async def _confirm(
     owed = money(left, request.currency)
     if (thread := await thread_mail.of(ctx, request)) is None:
         text_id = "CP-170" if left else "CP-171"
-        await ctx.reply(text_id, record=record, amount=amount, account=paid.account.name, owed=owed)
+        await ctx.reply(
+            text_id,
+            buttons=(button("card", ctx.texts["CP-112"], request.id),),
+            record=record,
+            amount=amount,
+            account=paid.account.name,
+            owed=owed,
+        )
         return
+    held = await pay_mail.hold(ctx, msg, request.id, said.payment_id, amount, said.proof or "")
     await ctx.reply(
         "CP-053" if left else "CP-054",
         record=record,
-        buttons=await pay_mail.hold(ctx, msg, request.id, said.payment_id, amount, said.proof or ""),
+        buttons=(*held, button("card", ctx.texts["CP-112"], request.id)),
         supplier=thread.supplier.short_name,
         amount=amount,
         account=paid.account.name,

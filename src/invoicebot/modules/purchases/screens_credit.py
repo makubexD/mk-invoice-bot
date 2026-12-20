@@ -20,6 +20,7 @@ from invoicebot.modules.purchases.screens import (
     Seams,
     ask_at,
     back_row,
+    button,
     expense_closed,
     keep_file,
     kept_message,
@@ -222,7 +223,14 @@ async def _save(ctx: ModuleContext, seams: Seams, request: records.Request, note
         return
     await ctx.close_focus()
     amount = money(note.amount, request.currency)
-    await ctx.reply("CP-073", record=record, doc=note.doc, amount=amount, folder=said.folder)
+    await ctx.reply(
+        "CP-073",
+        buttons=(button("card", ctx.texts["CP-112"], request.id),),
+        record=record,
+        doc=note.doc,
+        amount=amount,
+        folder=said.folder,
+    )
     ctx.after_commit(expenses_api.sync(env, said.expense_id, person=ctx.person))
 
 
