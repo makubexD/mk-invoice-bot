@@ -35,6 +35,7 @@ AS_OF = "RS-525"
 PROVISIONAL_ONES = "RS-526"
 LEFT_OUT = "RS-527"
 NOT_SUBTRACTED = "RS-528"
+MORE_NUMBERS = "RS-529"
 
 RESULTS = Catalog(
     "RS-",
@@ -105,6 +106,7 @@ RESULTS = Catalog(
         "RS-526": "Provisionales: {numbers}",
         "RS-527": "Sin resultado, fuera de los totales: {numbers}",
         "RS-528": "En otra moneda, no restados: {gastos}",
+        "RS-529": "y {n} más",
     },
     title="Resultados",
     kinds={
@@ -147,6 +149,7 @@ RESULTS = Catalog(
         "RS-526": SUMMARY_LINE,
         "RS-527": SUMMARY_LINE,
         "RS-528": SUMMARY_LINE,
+        "RS-529": SUMMARY_LINE,
     },
     samples={
         "loaded": ("cuántos embarques", "2"),
