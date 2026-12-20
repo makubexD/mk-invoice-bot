@@ -186,6 +186,69 @@ async def test_a_later_quotation_keeps_an_accepted_replacement(db_pool: Pool, tm
     ) == [(product, other, "accepted")]
 
 
+async def test_a_later_quotation_after_a_refused_replacement_asks_the_original(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q63: after a refused REEMPLAZO, the later quotation asks the product first requested."""
+    chat = Paying(db_pool, tmp_path).chat()
+    (supplier,), (product, _) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A 500 ml", "Agua B 1 L"])
+    request = await _draft(db_pool, OWNER, supplier, [product], 10)
+    asked = await chat.press(f"com_price_{request}")
+    await chat.press(_press(asked, "Sin IGV"))
+    await chat.send("otro")
+    await chat.send("Agua B 1 L")
+    question = await chat.press(_press(await chat.send("3"), "No dice"))
+    assert question[-1].rule_id == "CP-027"
+    refused = await chat.press(_press(question, "Rechazar"))
+    assert refused[-1].rule_id == "CP-030"
+
+    asked = await chat.press(f"com_price_{request}")
+    priced = await chat.press(_press(asked, "Sin IGV"))
+    assert priced[-1].rule_id == "CP-016"
+    assert "Gaseosa A 500 ml" in priced[-1].text
+    await chat.press(_press(await chat.send("4"), "No dice"))
+
+    assert await _rows(
+        db_pool,
+        "SELECT l.asked_product_id, l.product_id, l.replacement FROM purchases_lines l"
+        " JOIN purchases_versions v ON v.id = l.version_id WHERE v.version = 2",
+    ) == [(product, product, "none")]
+
+
+async def test_a_later_quotation_naming_the_original_clears_an_accepted_replacement(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q63: naming the asked product in the later quotation clears an accepted REEMPLAZO."""
+    chat = Paying(db_pool, tmp_path).chat()
+    (supplier,), (product, _) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A 500 ml", "Agua B 1 L"])
+    request = await _draft(db_pool, OWNER, supplier, [product], 10)
+    asked = await chat.press(f"com_price_{request}")
+    await chat.press(_press(asked, "Sin IGV"))
+    await chat.send("otro")
+    await chat.send("Agua B 1 L")
+    question = await chat.press(_press(await chat.send("3"), "No dice"))
+    offered = await chat.press(_press(question, "Aceptar reemplazo"))
+    await chat.press(_press(offered, "Solo pagar"))
+
+    asked = await chat.press(f"com_price_{request}")
+    repriced = await chat.press(_press(asked, "Sin IGV"))
+    assert "Agua B 1 L" in repriced[-1].text
+    which = await chat.send("otro")
+    assert which[-1].rule_id == "CP-022"
+    assert "Gaseosa A 500 ml" in which[-1].text
+    original = await chat.send("Gaseosa A 500 ml")
+    assert original[-1].rule_id == "CP-016"
+    assert "Gaseosa A 500 ml" in original[-1].text
+    compared = await chat.press(_press(await chat.send("4"), "No dice"))
+    await chat.press(_press(compared, "Es la final"))
+
+    assert await _rows(
+        db_pool,
+        "SELECT l.asked_product_id, l.product_id, l.replacement FROM purchases_lines l"
+        " JOIN purchases_versions v ON v.id = l.version_id WHERE v.version = 2",
+    ) == [(product, product, "none")]
+
+
 async def test_no_dice_after_escribir_fecha_saves_and_closes_the_focus(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q58: "No dice" still saves when "Escribir fecha" was pressed before it."""
     chat = Paying(db_pool, tmp_path).chat()

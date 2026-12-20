@@ -49,17 +49,17 @@ async def file(
     """
     if await records.invoice_of(ctx.conn, request.id) is not None:
         raise AlreadyFiled(request.number)
-    async with env.lock, ctx.conn.transaction():
-        expense_id = request.expense_id
-        if expense_id is None:
-            expense_id, _ = await payments.open_expense(ctx, env, request)
-        else:
-            if (await expenses_api.shown(ctx.conn, expense_id)).cancelled:
-                raise payments.ExpenseCancelled(request.number)
-            standing = (await expenses_api.standings(ctx.conn, [expense_id]))[expense_id]
-            if not standing.invoice_missing:
-                raise AlreadyFiled(request.number)
-        try:
+    try:
+        async with env.lock, ctx.conn.transaction():
+            expense_id = request.expense_id
+            if expense_id is None:
+                expense_id, _ = await payments.open_expense(ctx, env, request)
+            else:
+                if (await expenses_api.shown(ctx.conn, expense_id)).cancelled:
+                    raise payments.ExpenseCancelled(request.number)
+                standing = (await expenses_api.standings(ctx.conn, [expense_id]))[expense_id]
+                if not standing.invoice_missing:
+                    raise AlreadyFiled(request.number)
             await expenses_api.file_document(
                 ctx.conn,
                 ctx.areas,
@@ -74,8 +74,13 @@ async def file(
                 invoice=("factura", found.doc, found.total, found.currency),
                 now=ctx.now,
             )
-        except expenses_api.InvoiceAlreadyFiled as error:
+            stored = records.Invoice(found.doc, found.total, found.currency, found.lines)
+            await records.set_invoice(ctx.conn, By(ctx.person, ctx.now), request, stored)
+            return await expenses_api.shown(ctx.conn, expense_id)
+    except expenses_api.InvoiceAlreadyFiled as error:
+        if request.expense_id is None:
             raise FiledElsewhere(found.doc) from error
-        stored = records.Invoice(found.doc, found.total, found.currency, found.lines)
-        await records.set_invoice(ctx.conn, By(ctx.person, ctx.now), request, stored)
-        return await expenses_api.shown(ctx.conn, expense_id)
+        standing = (await expenses_api.standings(ctx.conn, [request.expense_id]))[request.expense_id]
+        if not standing.invoice_missing:
+            raise AlreadyFiled(request.number) from error
+        raise FiledElsewhere(found.doc) from error

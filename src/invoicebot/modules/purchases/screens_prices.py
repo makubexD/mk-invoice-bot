@@ -271,7 +271,7 @@ async def _open(
 
 
 async def _asked(ctx: ModuleContext, request: records.Request, state: dict[str, Any]) -> list[records.Line]:
-    base = state["base"]
+    base = state.get("base", 0)
     version = await records.get_version(ctx.conn, request.id, base)
     if version is None:
         raise RuntimeError(f"request {request.id} has no version {base}")

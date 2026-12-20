@@ -1067,3 +1067,15 @@ After a full "Llegó devolución", Anular still shows CP-082 with the gross amou
 
 - **Blocks:** a small brief in `purchases/screens_cancel.py` with a test.
 - **Source:** walk of Compras (1219).
+
+### 74. Compras: a later quotation takes all of the sale's quantities
+
+After a changed sale, E-D391 sets every product to the sale's quantity, so a purchase deliberately set lower (stock on hand, or split
+between two suppliers) gets the full quantity back, and CP-016 does not show the quantity. Nothing is changed.
+
+| Options                                                                                                | Recommended and why                                                                                              |
+| ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| A. Keep / B. Show the quantity in CP-016 (recommended) / C. Change only the products the sale changed | B: the person sees the quantity before pricing it; a purchase set lower by hand is not silently reset |
+
+- **Blocks:** a small brief in `purchases/screens_prices.py` with a test.
+- **Source:** walk of Compras (1219).
