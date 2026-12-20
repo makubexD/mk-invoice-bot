@@ -146,3 +146,23 @@ async def test_a_payees_history_is_not_listed_to_one_who_may_not_see_payees(
     [home] = await chat.press("cat_home")
     assert answer.rule_id == home.rule_id
     assert "Grifo Ejemplo" not in answer.text
+
+
+async def test_the_anexo_question_ends_in_volver_that_asks_the_services_again(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: CA-141 shows "Volver" last, and pressing it opens CA-140 without saving the branch."""
+    supplier = await _supplier(db_pool)
+    await chat.press(f"cat_newbranch_{supplier}")
+    await chat.send("Norte")
+    await chat.send("Av. Norte 1, Lima")
+    [asked] = await chat.choose("cat_brsvc_done")
+
+    [again] = await chat.press(asked.buttons[-1].id)
+
+    assert asked.rule_id == "CA-141"
+    assert asked.buttons[-1].title == "Volver"
+    assert again.rule_id == "CA-140"
+    assert again.buttons[-1].title == "Volver"
+    async with db_pool.connection() as conn:
+        assert await parties.branches(conn, supplier) == []
