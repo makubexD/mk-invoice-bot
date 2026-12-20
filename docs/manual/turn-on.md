@@ -647,3 +647,176 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
 first load's read permissions are only asked by the server sign-in (`--catalog-load`).
 
 Keep on the server: secrets (bank passwords, API keys, tokens), first loads, deploys, backups and restores.
+
+## Before real data: clearing the trial records
+
+For the day testing on copies ends. **The owner approves before any run**, and says which of the three blocks go:
+the ERP modules (always together), the invoices read by capture, and the catalog (**only together with ERP**). All commands are **[server]**, from
+the repository checkout, in one terminal. It cannot be undone except by restoring the dump of step 3.
+
+### What is cleared and what stays
+
+| Block   | Cleared                                                                                                  |
+| ------- | -------------------------------------------------------------------------------------------------------- |
+| ERP     | bank statements and lines; expenses; receipts; quotations and payments (`sales_*`, `results_rates`); shipments (`exports_*` records, with the carriers, vehicles and drivers it remembered); purchases; inbox mail; quotation numbers, mail threads and held notices |
+| Capture | invoices with their files, jobs, payments, batches, inbound messages and outbox                           |
+| Catalog | products, suppliers, customers, prices and their history. **Only if what was loaded is not real**        |
+
+Stays in every case: people, areas, sign-ins and invitations (`k_people`, `k_grants`, `whatsapp_user_ids`), settings
+and texts (`k_settings`, `k_texts`, `exports_images`), catalog groups and categories, learned portals and links,
+`padron`, `kv`, `ops_state`, `gaps`, `k_audit`, `api_tokens`, `event_subscribers`, the production invoice series, every
+other table the SQL below does not name, and the list of mail already handled (`k_mail_cursor`, `k_mail_seen`,
+`bank_mail_files`), so trial mails are not read again. A **real** mail or bank statement that arrived during the trial
+is not read again either: forward it once more afterwards. Secrets and Google tokens are not in these tables. Never
+run `compose down -v`: it deletes the database volume and the data volume, where the tokens are.
+
+The ERP tables point at each other, partly without a foreign key, so clear that block whole, never one module.
+
+### Outside the database
+
+Nothing below is deleted by these steps. What you remove, remove by hand; what you keep, stops being read once the
+settings point elsewhere (step 6).
+
+| Module      | Trial items                                                                                              |
+| ----------- | -------------------------------------------------------------------------------------------------------- |
+| `bank`      | renamed PDFs in the statements folder copy                                                               |
+| `expenses`  | folders in the invoices folder copy; rows in the Gastos book copy; the accountants' copy tab             |
+| `sales`     | quotation PDFs in the operations folder copy; the proforma Sheet copy; drafts and test mail in Gmail     |
+| `exports`, `purchases` | shipment and supplier files in the operations folder copy; drafts and test mail in Gmail      |
+| capture     | invoices already mailed to the accountant and files uploaded to OneDrive. Sent mail stays sent, and a cleared invoice sent in again is delivered again |
+
+Files of the cleared records on the data volume are harmless; the nightly housekeeping removes the invoice folders.
+Older backups still hold the trial records.
+
+### Steps
+
+1. **[/admin]** "Módulos" → "Apagar" for every module (`receipts` before `expenses`). Otherwise the Gastos sync copies
+   the trial book's rows back into the empty tables. From here until step 6 send nothing to the bot.
+2. Set the variables and check nothing is waiting. `outbox`, `jobs` and `mail` must be 0; if not, wait and look again.
+   Work planned for later is not counted: the capture block drops it, otherwise it stays. `held` (notices waiting for
+   someone to write on WhatsApp) and `held_files` (files waiting for an answer) must be 0 too, **unless both the ERP
+   and the capture blocks are cleared**: clearing only one loses or misfiles the other's.
+
+   ```sh
+   set -o pipefail
+   eval "$(./deploy/deploy-live.sh --print-env | sed 's/^/export /')"
+   service() { podman ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+       --filter "label=com.docker.compose.service=$1"; }
+   PG=$(service postgres); TAG=$(cat "$STATE_DIR/current_tag"); APP=$(service app)
+   live() { podman exec -i "$PG" psql -U invoicebot -d invoicebot -v ON_ERROR_STOP=1 "$@"; }
+   live -c "SELECT (SELECT count(*) FROM outbox WHERE state = 'pending' AND run_after <= now()) AS outbox,
+       (SELECT count(*) FROM jobs WHERE run_after <= now() OR lease_until > now()) AS jobs,
+       (SELECT count(*) FROM k_mail_sends WHERE state = 'sending') AS mail,
+       (SELECT count(*) FROM k_held_messages WHERE released_at IS NULL) AS held,
+       (SELECT count(*) FROM held_files) AS held_files"
+   ```
+
+   Then stop the app:
+
+   ```sh
+   podman stop "$APP"
+   ```
+
+3. Back up, and prove the dump restores on the **dev** Postgres. The nightly dump is not enough: it leaves out `kv`
+   and `padron` (D119). The file holds real names and settings; keep it private and `shred -u` it once the bot has
+   run well on real data.
+
+   ```sh
+   (umask 077; podman exec "$PG" pg_dump -U invoicebot -Fc invoicebot > "$BACKUP_DIR/before-clear.dump")
+   DEV=invoicebot-postgres-1
+   podman exec "$DEV" createdb -U invoicebot clear_check \
+       && podman exec -i "$DEV" pg_restore -U invoicebot --no-owner -d clear_check < "$BACKUP_DIR/before-clear.dump" \
+       && echo restored
+   podman exec "$DEV" dropdb -U invoicebot clear_check
+   ```
+
+   Go on only if it printed `restored`.
+
+4. Count every table, and stop if the last query is not 0: a production number is taken even before SUNAT answers,
+   and one SUNAT has is final, so ask first.
+
+   ```sh
+   counts() { live -At -F' ' -c "SELECT table_name, (xpath('/row/c/text()', query_to_xml(
+       format('SELECT count(*) AS c FROM public.%I', table_name), false, true, '')))[1]
+       FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1"; }
+   counts > /tmp/before.txt
+   live -c "SELECT count(*) FROM exports_issues WHERE environment = 'production'"
+   ```
+
+5. Save the SQL below as `/tmp/clear.sql`, **delete the blocks the owner did not approve**, and run it. It is one
+   transaction: an error changes nothing. There is no `CASCADE` on purpose: Postgres refuses a list that misses a table
+   pointing into it, so do not add `CASCADE` to get past that error (a later migration may have added a table: place it
+   in a list first). Ids are not restarted, so an old chat button never lands on a new record.
+
+   ```sql
+   -- ERP block (always whole)
+   TRUNCATE
+       bank_statements, bank_lines, bank_closed_months,
+       expenses_expenses, expenses_payments, expenses_documents, expenses_book_rows,
+       expenses_containers, expenses_months, expenses_checks,
+       receipts_claims,
+       sales_quotes, sales_versions, sales_lines, sales_events, sales_receipts, sales_shares,
+       sales_mail_requests, results_rates,
+       exports_operations, exports_documents, exports_files, exports_issues, exports_mail,
+       exports_reminders, exports_units, exports_weights, exports_asked, exports_remembered,
+       purchases_requests, purchases_versions, purchases_lines, purchases_events,
+       purchases_credit_notes, purchases_merma, purchases_payments, purchases_fetched,
+       inbox_mail,
+       k_numbers, k_mail_sends, k_mail_threads, k_mail_failures, k_notice_holds, k_notice_sent,
+       k_held_messages, k_held_template, k_focus;
+   DELETE FROM exports_series WHERE environment = 'test';
+
+   -- Capture block
+   TRUNCATE
+       invoices, files, jobs, messages, outbox, events, batches, payments, payment_proposals,
+       pending_actions, llm_usage, fetch_attempts, invoice_gaps, mail_jobs, upload_rejections,
+       portal_candidates, portal_captchas, portal_probes, held_files;
+
+   -- Catalog block (never without the ERP block above: it would clear expenses and leave the rest pointing at nothing)
+   ALTER TABLE catalog_prices DISABLE TRIGGER catalog_prices_no_truncate;
+   TRUNCATE
+       catalog_products, catalog_aliases, catalog_prices, catalog_doubts,
+       catalog_parties, catalog_branches, catalog_contacts, catalog_party_categories,
+       catalog_customer_reps, exports_representatives, expenses_expenses, expenses_payments,
+       expenses_documents, expenses_book_rows, expenses_containers, receipts_claims;
+   ALTER TABLE catalog_prices ENABLE TRIGGER catalog_prices_no_truncate;
+   DELETE FROM catalog_versions WHERE kind NOT IN ('category', 'group');
+   ```
+
+   ```sh
+   live -1 -f - < /tmp/clear.sql && counts > /tmp/after.txt && diff /tmp/before.txt /tmp/after.txt
+   ```
+
+   In the `diff`, only cleared tables changed, each to 0 (`exports_series` and `catalog_versions` may keep rows).
+   People, settings and texts must not appear in it.
+
+6. Start the app, then point the bot at the real things **before** turning anything on:
+
+   ```sh
+   ./deploy/deploy-live.sh "$TAG" && rm /tmp/clear.sql /tmp/before.txt /tmp/after.txt
+   ```
+
+   - **[/admin]** "Datos" and "Ajustes": the statements folder, the invoices folder, the Gastos book, tab and first
+     row, the accountants' copy, the operations folder, the proforma and its tab, the bank accounts, and the
+     forwarder's addresses.
+   - `erp.yaml`: the same items where set there, and `mail.send_only_to` / `send_enabled` (only on the owner's word).
+   - Then "Encender" one module at a time. The first Gastos sync records the real book's rows as the owner's.
+
+7. Check: "Gastos", "Ventas" and "Compras" list nothing (or only the real book's rows), and one test photo of an
+   invoice is answered.
+
+To undo, do it the same day: the nightly housekeeping deletes the files of cleared invoices, and the dump holds rows
+only. Stop the app, load the dump into a new database, then continue [restore a backup](host.md#7-restore-a-backup)
+step 4 from "Read before starting the app", skipping its `shred` of `/tmp/db.dump`.
+
+```sh
+set -o pipefail   # a new terminal is fine; step 6 replaced the app container, so look it up again
+eval "$(./deploy/deploy-live.sh --print-env | sed 's/^/export /')"
+service() { podman ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" \
+    --filter "label=com.docker.compose.service=$1"; }
+PG=$(service postgres); TAG=$(cat "$STATE_DIR/current_tag")
+podman stop "$(service app)" \
+    && podman exec "$PG" createdb -U invoicebot invoicebot_new \
+    && podman exec -i "$PG" pg_restore -U invoicebot --no-owner -d invoicebot_new < "$BACKUP_DIR/before-clear.dump" \
+    && echo restored
+```
