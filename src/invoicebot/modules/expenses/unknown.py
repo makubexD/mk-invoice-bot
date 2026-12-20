@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -108,9 +108,25 @@ async def send_question(
     if not people:
         return
     account = _account(env, open_line.code)
+    prior = await remembered(conn, open_line.line.direction, open_line.line.description)
+    record, lines, buttons = question(task.texts, account, open_line, prior)
+    for person in people:
+        await task.notify(conn, person, _BODY, record=record, lines=lines, buttons=buttons)
+    await bank_api.mark_asked(conn, _key(open_line))
+
+
+def question(
+    texts: Mapping[str, str],
+    account: Account,
+    open_line: bank_api.OpenLine,
+    prior: tuple[str, str | None] | None,
+) -> tuple[str, str, tuple[Button, ...]]:
+    """Return the GA-579 record, lines and buttons of ``open_line``'s question (R-G45, E-D741).
+
+    ``prior`` is the remembered answer and counterpart, or None for the plain question with six buttons.
+    """
     line = open_line.line
     key = _key(open_line)
-    texts = task.texts
     direction = texts[PIECES["money_in" if line.direction == "in" else "money_out"]]
     record = texts[_RECORD].format(
         account=account.name,
@@ -119,20 +135,17 @@ async def send_question(
         direction=direction,
         amount=names.money(line.amount, account.currency),
     )
-    prior = await remembered(conn, line.direction, line.description)
     if prior is None:
         lines = texts[_QUESTION].format(description=line.description)
-        buttons = _question_buttons(task, key)
+        buttons = _question_buttons(texts, key)
     else:
         answer, counterpart = prior
         lines = texts[_REMEMBERED].format(
             description=line.description,
-            answer=_remembered_said(task, answer, counterpart),
+            answer=_remembered_said(texts, answer, counterpart),
         )
-        buttons = _remembered_buttons(task, key, answer)
-    for person in people:
-        await task.notify(conn, person, _BODY, record=record, lines=lines, buttons=buttons)
-    await bank_api.mark_asked(conn, key)
+        buttons = _remembered_buttons(texts, key, answer)
+    return record, lines, buttons
 
 
 def memory_key(direction: str, description: str) -> tuple[str, str]:
@@ -194,28 +207,27 @@ def _account(env: ExpensesEnv, code: str) -> Account:
     raise ValueError(f"account {code!r} is not in the expenses settings")
 
 
-def _question_buttons(task: TaskContext, key: reconcile.DifferenceKey) -> tuple[Button, ...]:
+def _question_buttons(texts: Mapping[str, str], key: reconcile.DifferenceKey) -> tuple[Button, ...]:
     return tuple(
-        Button(id=button_id(choice, key), title=task.texts[PIECES[piece]])
-        for choice, piece in _QUESTION_BUTTONS
+        Button(id=button_id(choice, key), title=texts[PIECES[piece]]) for choice, piece in _QUESTION_BUTTONS
     )
 
 
 def _remembered_buttons(
-    task: TaskContext, key: reconcile.DifferenceKey, answer: str
+    texts: Mapping[str, str], key: reconcile.DifferenceKey, answer: str
 ) -> tuple[Button, Button]:
-    title = cut(task.texts[PIECES[_REMEMBERED_TITLES[answer]]])
+    title = cut(texts[PIECES[_REMEMBERED_TITLES[answer]]])
     return (
         Button(id=button_id("again", key), title=title),
-        Button(id=button_id("ask", key), title=task.texts[PIECES["something_else"]]),
+        Button(id=button_id("ask", key), title=texts[PIECES["something_else"]]),
     )
 
 
-def _remembered_said(task: TaskContext, answer: str, counterpart: str | None) -> str:
+def _remembered_said(texts: Mapping[str, str], answer: str, counterpart: str | None) -> str:
     if answer == "other":
         return counterpart or ""
     piece = "own_exchange_said" if answer == "exchange_own" else answer
-    said = task.texts[PIECES[piece]].lower()
+    said = texts[PIECES[piece]].lower()
     if answer == "loan" and counterpart:
         return f"{said} -- {counterpart}"
     return said
