@@ -39,9 +39,10 @@ against `src/invoicebot/modules/inbox/`, the leftover hook in `kernel/mail_watch
 
 Re-checked 2026-12-19, adding the company mail adapter and migration 0059.
 
-- R-I10: a mail over `max_message_bytes` (8 MiB for the whole message, base64 twice) answers BZ-036, "no files I can
-  save", though it has files; a single attachment of about 4.5 MiB is enough, under the 10 MiB of E-D646. The mail
-  goes back on the list. A fix needs the mail port to say "too big" apart from "no files".
+- R-I10, R-I7: a mail over the mailbox's size cap (`max_message_bytes`, 8 MiB of Gmail's encoded answer) or part cap
+  arrives with headers only: its card says "Adjuntos: ninguno" and "(sin texto)" although it has both, and offers no
+  "Vincular". A single attachment of about 4.4 MiB is enough, under the 10 MiB of E-D646. A fix needs the inbox to keep
+  the port's `oversized` flag when the mail arrives and say so on the card.
 
 Dropped from the spec's "Known gaps": an ignored address's cut-off filing is not listed again (0059).
 
