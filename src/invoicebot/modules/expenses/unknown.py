@@ -43,6 +43,42 @@ _REMEMBERED_TITLES = {
 }
 
 
+async def run(env: ExpensesEnv, task: TaskContext) -> None:
+    """Link open unknown lines to rows added later, then ask the next line (R-G45, E-D740)."""
+    accounts = {account.code: account for account in env.settings.accounts}
+    async with task.transaction() as conn:
+        lines = [line for line in await bank_api.open_lines(conn) if line.code in accounts]
+        taken = await bank_api.linked_rows(conn)
+        periods = dict.fromkeys((line.code, line.year, line.month) for line in lines)
+        for code, year, month in periods:
+            group = [
+                line
+                for line in lines
+                if _linkable(line) and (line.code, line.year, line.month) == (code, year, month)
+            ]
+            if group:
+                await _link(conn, accounts[code], year, month, group, taken)
+    await ask_next(env, task)
+
+
+async def _link(
+    conn: Conn,
+    account: Account,
+    year: int,
+    month: int,
+    lines: Sequence[bank_api.OpenLine],
+    taken: set[int],
+) -> None:
+    """Link ``lines`` of one statement to the unlinked plain, non-ITF rows (R-G45, E-D740)."""
+    candidates, _ = await reconcile.rows_of(conn, account, year, month, taken)
+    rows = [row for row in candidates if row.plain and not row.itf]
+    matched = matching.match([_matching_line(line) for line in lines], rows)
+    for line in lines:
+        row_id = matched.get(line.line.nn)
+        if row_id is not None and await bank_api.link_line(conn, _key(line), row_id):
+            taken.add(row_id)
+
+
 async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
     """Ask the next unknown line of the expenses accounts, if no question is open (R-G45, E-D736, E-D737)."""
     codes = {account.code for account in env.settings.accounts}
@@ -133,10 +169,18 @@ def _unanswered(line: bank_api.OpenLine) -> bool:
     return line.answer == "gone" or (line.answer is None and line.difference_row is None)
 
 
-def _kind_of(line: bank_api.OpenLine) -> matching.Kind:
+def _linkable(line: bank_api.OpenLine) -> bool:
+    """Tell whether an open line may still be linked to a book row added later (E-D740)."""
+    return _unanswered(line) or line.answer in ("later", "expense", "sale")
+
+
+def _matching_line(line: bank_api.OpenLine) -> matching.Line:
     stored = line.line
-    probe = matching.Line(stored.nn, stored.day, stored.description, stored.direction, stored.amount)
-    return matching.kind_of(probe)
+    return matching.Line(stored.nn, stored.day, stored.description, stored.direction, stored.amount)
+
+
+def _kind_of(line: bank_api.OpenLine) -> matching.Kind:
+    return matching.kind_of(_matching_line(line))
 
 
 def _key(line: bank_api.OpenLine) -> bank_api.LineKey:

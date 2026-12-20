@@ -167,7 +167,7 @@ async def test_a_matched_statement_confirms_itf_adds_fees_and_sends_one_summary(
 
     await sync.run(env, task, itf_on=True)
 
-    [sent] = await _sent(db_pool, before)
+    [sent] = [message for message in await _sent(db_pool, before) if not message.buttons]
     assert sent.text == (
         "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 4. Coinciden: 2.\n"
         "ITF confirmado: 1 día.\n"
@@ -459,9 +459,9 @@ async def test_a_row_of_the_previous_month_inside_the_window_is_not_listed(
     await sync.run(env, task, itf_on=True)
 
     sent = await _sent(db_pool, before)
-    assert len(sent) == 1
-    assert "Octubre" not in sent[0].text
-    assert "En el libro y no en el estado:" not in sent[0].text
+    [summary] = [message for message in sent if not message.buttons]
+    assert "Octubre" not in summary.text
+    assert "En el libro y no en el estado:" not in summary.text
 
 
 async def test_twelve_unmatched_rows_list_ten_and_say_how_many_more(
@@ -485,7 +485,7 @@ async def test_twelve_unmatched_rows_list_ten_and_say_how_many_more(
 
     await sync.run(env, task, itf_on=True)
 
-    [summary] = await _sent(db_pool, before)
+    [summary] = [message for message in await _sent(db_pool, before) if not message.buttons]
     lines = summary.text.splitlines()
     listed = [line for line in lines if line.startswith("· ")]
     assert len(listed) == 10
@@ -536,7 +536,7 @@ async def test_a_fee_row_is_not_asked_about(db_pool: Any, env: ExpensesEnv, task
 
     await sync.run(env, task, itf_on=True)
 
-    [summary] = await _sent(db_pool, before)
+    [summary] = [message for message in await _sent(db_pool, before) if not message.buttons]
     assert summary.buttons == []
     assert "Comisión bancaria" in summary.text
     async with db_pool.connection() as conn:

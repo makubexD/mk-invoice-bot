@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -20,12 +21,13 @@ from integration.task_context import CFG, task_context
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.registry import TaskContext, TaskDegraded
+from invoicebot.kernel.storage import StorageRefused
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
-from invoicebot.modules.expenses import module, reconcile, unknown
+from invoicebot.modules.expenses import module, reconcile, sync, unknown
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
 
@@ -87,15 +89,7 @@ def task(db_pool: Any, tmp_path: Path) -> TaskContext:
     return task_context(db_pool, expenses, NOW)
 
 
-async def _matched(
-    db_pool: Any,
-    code: str,
-    year: int,
-    month: int,
-    lines: Sequence[Line],
-    *,
-    asks: dict[int, int] | None = None,
-) -> None:
+async def _statement(db_pool: Any, code: str, year: int, month: int, lines: Sequence[Line]) -> None:
     total_in = sum((line.amount for line in lines if line.direction == "in"), Decimal("0.00"))
     total_out = sum((line.amount for line in lines if line.direction == "out"), Decimal("0.00"))
     read = Read(lines=tuple(lines), total_in=total_in, total_out=total_out, closing=-total_out)
@@ -113,8 +107,42 @@ async def _matched(
             filed_by="yo",
         )
         assert await bank_store.save_lines(conn, code, year, month, read)
+        await conn.commit()
+
+
+async def _matched(
+    db_pool: Any,
+    code: str,
+    year: int,
+    month: int,
+    lines: Sequence[Line],
+    *,
+    asks: dict[int, int] | None = None,
+) -> None:
+    await _statement(db_pool, code, year, month, lines)
+    async with db_pool.connection() as conn:
         assert await bank_store.save_matches(conn, code, year, month, {}, asks=asks)
         await conn.commit()
+
+
+async def _book_row(
+    db_pool: Any,
+    *,
+    day: date = DAY,
+    out_pen: Decimal = Decimal("100.00"),
+    concept: str = "Pago",
+    kind: str = "expense",
+) -> int:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+            "out_pen, state, kind) VALUES ('owner', %s, 'BA', %s, 'x', %s, %s, 'present', %s) RETURNING id",
+            (uuid4().hex, day, concept, out_pen, kind),
+        )
+        found = await cur.fetchone()
+        assert found is not None
+        await conn.commit()
+        return int(found[0])
 
 
 async def _max_outbox(db_pool: Any) -> int:
@@ -499,3 +527,98 @@ async def test_memory_key_keeps_only_letters_casefolded_with_single_spaces() -> 
     """E-D741: the remembered key is the direction and the description's letters, casefolded."""
     assert unknown.memory_key("out", "  Transferencia  124 – PÉREZ ") == ("out", "transferencia pérez")
     assert unknown.memory_key("out", "123 / --") == ("out", "")
+
+
+async def test_a_book_row_added_after_matching_links_the_line_and_asks_nothing(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D740: a book row added after matching takes its open line without a question."""
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),),
+    )
+    row_id = await _book_row(db_pool)
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, row_id, None)
+
+
+async def test_a_line_answered_expense_is_linked_by_a_later_row(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D738, E-D740: a line answered expense is still linked when its row arrives later."""
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),),
+    )
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(conn, ("BA-PEN", 2026, 11, 1), "expense")
+        await conn.commit()
+    row_id = await _book_row(db_pool)
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("expense", False, row_id, None)
+
+
+async def test_an_itf_or_fee_row_is_never_taken(db_pool: Any, env: ExpensesEnv, task: TaskContext) -> None:
+    """R-G45, E-D740: ITF and fee book rows do not take an open line."""
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (
+            Line(DAY, "IMPUESTO ITF", "out", Decimal("0.10")),
+            Line(DAY, "COMISION MANTENIMIENTO", "out", Decimal("12.50")),
+        ),
+    )
+    await _book_row(db_pool, out_pen=Decimal("0.10"), concept="Impuesto ITF", kind="itf")
+    await _book_row(db_pool, out_pen=Decimal("12.50"), concept="Comisión bancaria", kind="fee")
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("skip", False, None, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == ("skip", False, None, None)
+
+
+async def test_a_refused_statement_does_not_stop_the_question(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45: a statement whose append stays refused still lets the unknown question go out."""
+    await _statement(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (
+            Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),
+            Line(DAY, "COMISION MANTENIMIENTO", "out", Decimal("12.50")),
+        ),
+    )
+
+    def _refuse() -> None:
+        raise StorageRefused("sheet refused")
+
+    env.sheets.after_write = _refuse
+    before = await _max_outbox(db_pool)
+
+    with pytest.raises(TaskDegraded):
+        await sync.run(env, task, itf_on=True)
+
+    [question] = [message for message in await _sent(db_pool, before) if message.buttons]
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, True, None, None)
