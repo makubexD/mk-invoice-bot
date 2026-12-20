@@ -381,6 +381,7 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-038 | No pude archivar el estado de cuenta que llegó por correo. Descárgalo y envíamelo como PDF.                                                                                        |
 | BA-039 | Correo de estados                                                                                                                                                                  |
 | BA-040 | Escribe una sola dirección de correo, como estados@banco.example.                                                                                                                  |
+| BA-041 | Faltan por enviar ({n}):\n{lines}                                                                                                                                                  |
 | BA-101 | Enviar estados                                                                                                                                                                     |
 | BA-102 | Más tarde                                                                                                                                                                          |
 | BA-103 | Ver carpeta                                                                                                                                                                        |
