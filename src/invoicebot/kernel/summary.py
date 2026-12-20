@@ -34,6 +34,8 @@ from invoicebot.store.db import Pool
 
 #: The id of "Ver pendientes"; the front door answers it, no module owns it.
 PENDING_PRESS = "k_pend"
+#: The id of "Volver" on the pending list; the front door answers it, no module owns it (R-K46).
+BACK_PRESS = "k_back"
 #: The first line of the list, as an area's title is for a module (R-K10).
 _HEADING = "Resumen"
 #: R-Q19: no list shows more records than this.
@@ -52,6 +54,11 @@ logger = logging.getLogger(__name__)
 def is_pending_press(button_id: str) -> bool:
     """Whether the id is "Ver pendientes", with or without what its summary speaks of."""
     return button_id.partition(":")[0] == PENDING_PRESS
+
+
+def is_back_press(button_id: str) -> bool:
+    """Whether the id is the pending list's "Volver" (R-K46)."""
+    return button_id == BACK_PRESS
 
 
 def may_still_read(button_ids: Sequence[str], role: SenderRole, areas: frozenset[str]) -> bool:
@@ -91,6 +98,37 @@ async def _area_lines(
         area: texts[texts_es.SUMMARY_AREA_LINE].format(area=AREA_TITLES[area], parts=" ".join(said))
         for area, said in parts.items()
     }
+
+
+async def compose_summary(
+    conn: AsyncConnection[Any],
+    registry: Registry,
+    scope: SummaryScope,
+    areas: frozenset[str],
+    day: date,
+) -> tuple[str, tuple[Button, ...]] | None:
+    """Build the day's K-012 text and its "Ver pendientes" button; None when no line (R-Q5, R-Q7).
+
+    The scope carries the texts, the time zone and whether the person is an admin.
+    """
+    texts, admin = scope.texts, scope.everyone
+    said = await _area_lines(conn, registry, texts, scope, areas)
+    named = [*said, _ADMIN_MARK] if admin else list(said)
+    lines = list(said.values())
+    if admin:
+        saved = await delivered_count(conn, day - timedelta(days=1), scope.timezone)
+        if saved:
+            lines.append(texts[texts_es.SUMMARY_INVOICES].format(n=saved))
+    if not lines:
+        return None
+    text = texts[texts_es.SUMMARY_TEXT].format(
+        weekday=texts[_WEEKDAYS[day.weekday()]],
+        date=f"{day:%d/%m}",
+        lines="\n".join(lines),
+    )
+    press = f"{PENDING_PRESS}:{','.join(named)}"  # a held copy is checked by these names
+    buttons = fit_buttons((Button(id=press, title=texts[texts_es.BUTTON_PENDING]),))
+    return fit(text, buttons), buttons
 
 
 @dataclass(frozen=True)
@@ -173,24 +211,12 @@ class Summary:
             )
             if cur.rowcount == 0:
                 return
-            said = await _area_lines(conn, self.registry, self.texts, scope, areas)
-            named = [*said, _ADMIN_MARK] if admin else list(said)
-            lines = list(said.values())
-            if admin:
-                saved = await delivered_count(conn, day - timedelta(days=1), self.services.timezone)
-                if saved:
-                    lines.append(self.texts[texts_es.SUMMARY_INVOICES].format(n=saved))
-            if not lines:
+            composed = await compose_summary(conn, self.registry, scope, areas, day)
+            if composed is None:
                 return
-            body = self.texts[texts_es.SUMMARY_TEXT].format(
-                weekday=self.texts[_WEEKDAYS[day.weekday()]],
-                date=f"{day:%d/%m}",
-                lines="\n".join(lines),
-            )
-            press = f"{PENDING_PRESS}:{','.join(named)}"  # a held copy is checked by these names
-            buttons = fit_buttons((Button(id=press, title=self.texts[texts_es.BUTTON_PENDING]),))
+            body, buttons = composed
             to = Addressee(self.services.recipient_channel(person), person)
-            await queue_message(conn, to, fit(body, buttons), rule_id=texts_es.SUMMARY_TEXT, buttons=buttons)
+            await queue_message(conn, to, body, rule_id=texts_es.SUMMARY_TEXT, buttons=buttons)
 
 
 async def answer_pending(
@@ -210,7 +236,32 @@ async def answer_pending(
         items = await source.pending(conn, scope)
         rows.extend(Button(id=item.button_id, title=item.title) for item in items)
     text_id = texts_es.PENDING_LIST if rows else texts_es.NOTHING_PENDING
-    buttons = fit_buttons(tuple(rows[:_MAX_ROWS]))
+    buttons = fit_buttons((*rows[:_MAX_ROWS], Button(id=BACK_PRESS, title=texts[texts_es.BUTTON_BACK])))
     body = fit(f"{_HEADING}\n{texts[text_id]}", buttons)
     to = Addressee(msg.channel, msg.profile_id)
     await queue_message(conn, to, body, rule_id=text_id, buttons=buttons)
+
+
+async def answer_summary(
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    registry: Registry,
+    texts: Mapping[str, str],
+    services: KernelServices,
+) -> None:
+    """Queue today's summary again on "Volver", or K-016 when nothing is open (R-K46)."""
+    granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
+    areas = areas_for(msg.sender_role, granted)
+    admin = msg.sender_role in _ADMIN_ROLES
+    scope = SummaryScope(msg.profile_id, admin, services.settings, texts, services.timezone)
+    day = msg.received_at.astimezone(ZoneInfo(services.timezone)).date()
+    composed = await compose_summary(conn, registry, scope, areas, day)
+    to = Addressee(msg.channel, msg.profile_id)
+    if composed is None:
+        buttons: tuple[Button, ...] = ()
+        body = fit(f"{_HEADING}\n{texts[texts_es.NOTHING_PENDING]}", buttons)
+        rule_id = texts_es.NOTHING_PENDING
+    else:
+        body, buttons = composed
+        rule_id = texts_es.SUMMARY_TEXT
+    await queue_message(conn, to, body, rule_id=rule_id, buttons=buttons)

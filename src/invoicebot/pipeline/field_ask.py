@@ -9,11 +9,19 @@ from invoicebot.channels.buttons import button_id
 from invoicebot.config.checks import BUTTON_TITLE_MAX
 from invoicebot.extract.fields import REQUIRED, Reading
 from invoicebot.pipeline.summary import shown_value
-from invoicebot.rules.messages_es import BUTTON_ASK, BUTTON_ASK_NAME, FIELD_DESC, FIELD_PICK, MESSAGES
+from invoicebot.rules.messages_es import (
+    BUTTON_ASK,
+    BUTTON_ASK_NAME,
+    BUTTON_BACK,
+    FIELD_DESC,
+    FIELD_PICK,
+    MESSAGES,
+)
 
 ASKABLE_FIELDS: tuple[str, ...] = (*REQUIRED, "num_doc_adq")
 ASK_ACTION = "ask"
 VALUE_ACTION = "value"
+EDIT_ACTION = "edit"
 #: An ask press's menu is fixed; its choice is the field's index in ASKABLE_FIELDS.
 ASK_MENU = 0
 #: The flow-data keys BR-E09's likely values and their menu number live under; the routing
@@ -65,7 +73,7 @@ def likely_values(name: str, reading: Reading, own_rucs: Collection[str], tipos:
 def field_prompt(
     invoice_id: int, name: str, reading: Reading, values: Sequence[str], menu: int
 ) -> tuple[str, list[Button]]:
-    """Return the BR-E09 prompt for ``name`` and one confirm button per value (D215)."""
+    """Return the BR-E09 prompt for ``name``, one confirm button per value, then [Volver] (D215, R-K46)."""
     text = MESSAGES["BR-E09"].format(
         id=invoice_id,
         field_desc=FIELD_DESC[name],
@@ -78,4 +86,5 @@ def field_prompt(
         )
         for index, value in enumerate(values)
     ]
+    buttons.append(Button(id=button_id(invoice_id, EDIT_ACTION), title=BUTTON_BACK))
     return text, buttons
