@@ -1,4 +1,4 @@
-# Screens without "Volver" (plan only; nothing here is built)
+# Screens without "Volver" (approved; being built)
 
 Owner, 2026-12-20: "Every option MUST have an easy way to go back to the previous menu." Later list pages got
 "Volver" already (R-K45, `docs/plan-paged-lists-back.md`). This is the rest, for the owner to approve before it is
@@ -163,8 +163,10 @@ A module's focus already holds the step and its draft. Proposed, in `kernel/scre
 
 Capture is not an ERP module: a change there is its own plan.
 
-## To decide
+## Decided (owner, 2026-12-20)
 
-1. Pushed notices (kind **N**): leave without "Volver", as proposed?
-2. Typed questions get a "Volver" button (one more bubble of buttons on WhatsApp). Agreed?
-3. Build order proposed: Gastos, Sales, Purchases, Catalog, Admin, Exports, then the rest.
+1. Pushed notices (kind **N**) get no "Volver".
+2. Typed questions get a "Volver" button.
+3. Build order: Gastos, Sales, Purchases, Catalog, Admin, Exports, then the rest.
+
+Plan: `docs/plan-erp-back-button.md`.
