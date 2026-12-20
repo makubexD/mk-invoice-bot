@@ -244,6 +244,25 @@ async def test_a_hidden_supplier_is_never_offered(db_pool: Pool, tmp_path: Path)
     assert pressed[-1].rule_id == "CP-003"
 
 
+async def test_a_later_sellers_page_has_volver_to_the_first(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K45: CP-003 pages within ten rows; "Volver" goes back to the first page."""
+    names = [f"Proveedor {letter}" for letter in "ABCDEFGHIJKL"]
+    suppliers, (soda, box) = await _seed(db_pool, names, ["Gaseosa A", "Caja B"])
+    for day, supplier in enumerate(suppliers, 1):
+        # Only the second line has prices: the first decides the usual one, so there is none.
+        await _price(db_pool, box, supplier, date(2027, 1, day))
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    _, first = await _ask(db_pool, chat, [(soda, Decimal(5)), (box, Decimal(2))])
+
+    second = await chat.press(_press(first, "Más"))
+    back = await chat.press(_press(second, "Volver"))
+
+    assert first[-1].rule_id == "CP-003"
+    assert _titles(first)[-2:] == ["Más", "Otro proveedor"]
+    assert _titles(second)[-2:] == ["Volver", "Otro proveedor"]
+    assert _titles(back) == _titles(first)
+
+
 async def test_a_later_supplier_search_page_has_volver_to_the_first(db_pool: Pool, tmp_path: Path) -> None:
     """R-K45: CP-005 pages within ten rows; a later page has "Volver" back to the first."""
     names = [f"Proveedor {n:02d}" for n in range(1, 21)]
