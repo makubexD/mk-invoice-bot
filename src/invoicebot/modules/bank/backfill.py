@@ -1,8 +1,9 @@
 """Reads the lines of statements filed earlier from their Drive copy (R-G42).
 
 The periodic task lists the statements whose lines were never read, opens each saved copy one at a time
-and stores its lines or marks it and tells the admins once. A Drive failure ends the run so the next
-one retries it; every other failure marks that statement and moves on to the next.
+and stores its lines or marks it and tells the admins once. A lapsed sign-in ends the run at once; any
+other Drive failure lets the run go on with the rest and is raised after it so the next run retries it;
+every other failure marks that statement and moves on to the next.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from functools import partial
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.pdf_unlock import PdfLocked, PdfUnreadable
 from invoicebot.kernel.registry import PeriodicTask, TaskContext
-from invoicebot.kernel.storage import StorageRefused
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import ids, intake, lines, statement, store
 from invoicebot.modules.bank.names import account_label, month_name
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
@@ -26,8 +27,9 @@ logger = logging.getLogger(__name__)
 
 _NAME = "lines_backfill"
 _EVERY = timedelta(minutes=10)
-#: The largest saved copy the backfill reads; a longer file is refused as unreadable.
-_MAX_PDF_BYTES = 20 * 1024 * 1024
+#: The largest saved copy the backfill reads, the same size as the PDF unlocker cap
+#: (``pdfunlock/unlock.py`` ``DEFAULT_MAX_BYTES``); a longer file is refused as unreadable.
+_MAX_PDF_BYTES = 20_000_000
 _COPY_UNREADABLE = "BA-029"
 _LINES_MISMATCH = "BA-030"
 _TOTALS_UNREADABLE = "BA-031"
@@ -57,11 +59,20 @@ async def _run(
     settings = live.current  # E-D204: one run, one set of values
     async with ctx.transaction() as conn:
         unread = await store.unread_statements(conn)
+    retryable: StorageUnavailable | None = None
     for row in unread:
         account = settings.account(row.account_code)
         if account is None:
             continue
-        await _one(ctx, seams, reading, account, row)
+        try:
+            await _one(ctx, seams, reading, account, row)
+        except SignInNeeded:
+            raise
+        except StorageUnavailable as err:
+            if retryable is None:
+                retryable = err
+    if retryable is not None:
+        raise retryable
 
 
 async def _one(
@@ -74,6 +85,8 @@ async def _one(
     """Read one statement's saved copy and store its lines, or mark it failed and tell the admins (R-G42)."""
     try:
         result = await _read_copy(seams, account, row, reading)
+    except SignInNeeded:
+        raise
     except StorageRefused as err:
         values = _copy_values(ctx.texts, account, row)
         await _mark_failed(ctx, seams, row, _COPY_UNREADABLE, values, type(err).__name__)
@@ -97,11 +110,11 @@ async def _read_copy(
     row: store.UnreadStatement,
     reading: asyncio.Lock,
 ) -> lines.Read | lines.Mismatch | lines.Unreadable | _Unusable:
-    """Open the saved copy one at a time and read its lines; StorageUnavailable goes on to the caller."""
+    """Open the saved copy and read its lines one at a time; a Drive failure goes on to the caller."""
+    data = await seams.folders.read_file(row.file_id, _MAX_PDF_BYTES)
+    if len(data) > _MAX_PDF_BYTES:
+        return _Unusable("TooLarge")
     async with reading:
-        data = await seams.folders.read_file(row.file_id, _MAX_PDF_BYTES)
-        if len(data) > _MAX_PDF_BYTES:
-            return _Unusable("TooLarge")
         try:
             unlocked = await seams.unlocker.unlock(data, [])
         except (PdfLocked, PdfUnreadable, TimeoutError, RuntimeError) as err:

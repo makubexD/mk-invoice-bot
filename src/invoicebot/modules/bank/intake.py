@@ -388,9 +388,13 @@ async def _tell_admins(
     result: lines.Mismatch | lines.Unreadable,
     admins: tuple[str, ...],
 ) -> None:
-    """Tell every admin the statement's lines did not add up or its totals could not be read (R-G42)."""
+    """Tell every admin the statement's lines did not add up or its totals could not be read (R-G42).
+
+    Marks the statement failed in the same transaction so the backfill never tells them again.
+    """
     values = notice_values(ctx.texts, found.account, found.year, found.month, result)
     text_id = "BA-024" if isinstance(result, lines.Mismatch) else "BA-025"
+    await store.mark_lines_failed(ctx.conn, found.account.code, found.year, found.month)
     for admin in admins:
         await ctx.notify(admin, text_id, buttons=(), record=ids.RECORD, **values)
 

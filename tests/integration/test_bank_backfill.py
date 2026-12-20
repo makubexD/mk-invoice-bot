@@ -7,6 +7,7 @@ import calendar
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Any, cast
 
 import pytest
@@ -24,11 +25,12 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.pdf_unlock import PdfLocked, PdfUnreadable, UnlockedPdf
 from invoicebot.kernel.registry import Module, ModuleContext
-from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import backfill, ids
 from invoicebot.modules.bank import store as bank_store
+from invoicebot.modules.bank.handler import BankHandler
 from invoicebot.modules.bank.intake import Seams
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.bank.texts_es import BANK
@@ -386,6 +388,38 @@ async def test_storage_unavailable_marks_nothing_and_the_next_run_succeeds(db_po
     assert await _notices(db_pool) == []
 
 
+async def test_a_lapsed_sign_in_marks_nothing_sends_nothing_and_raises(db_pool: Pool) -> None:
+    """R-G42: a lapsed Drive sign-in ends the backfill unmarked, sends nothing and raises."""
+    folders = FakeFolders("root")
+    await _seed_statement(db_pool, await _seed_file(folders))
+    folders.fail("read_file", times=1, error=SignInNeeded)
+    world = _World(db_pool, folders=folders, unlocker=_Unlocker(_text()))
+
+    with pytest.raises(SignInNeeded):
+        await world.run()
+
+    assert await _flags(db_pool) == (False, False)
+    assert await _notices(db_pool) == []
+
+
+async def test_a_retryable_drive_error_still_reads_the_next_statement_and_raises(db_pool: Pool) -> None:
+    """R-G42: a Drive failure on one statement lets the backfill read the rest, then raises unmarked."""
+    folders = FakeFolders("root")
+    first = await _seed_file(folders)
+    await _seed_statement(db_pool, first)
+    second = await _seed_file(folders, name="2026-12_BA-PEN_PEN_1234.pdf")
+    await _seed_statement(db_pool, second, month=12, file_name="2026-12_BA-PEN_PEN_1234.pdf")
+    folders.fail("read_file", times=1, error=StorageUnavailable)
+    world = _World(db_pool, folders=folders, unlocker=_Unlocker(_text(month=12)))
+
+    with pytest.raises(StorageUnavailable):
+        await world.run()
+
+    assert await _flags(db_pool, month=11) == (False, False)
+    assert await _flags(db_pool, month=12) == (True, False)
+    assert await _notices(db_pool) == []
+
+
 async def test_an_unknown_account_is_skipped_and_not_marked(db_pool: Pool) -> None:
     """R-G42: a statement of an account no longer in the settings is skipped and left unmarked."""
     folders = FakeFolders("root")
@@ -439,3 +473,11 @@ async def test_the_backfill_is_a_periodic_task_only_with_expenses(
 ) -> None:
     """R-G42: with Gastos on the module has the one periodic backfill; with it off, none."""
     assert len(_built(*enabled).periodic) == tasks
+
+
+async def test_the_backfill_shares_the_handler_reading_lock() -> None:
+    """R-G42: api.build gives the periodic backfill the handler's shared reading lock."""
+    module = _built("bank", "expenses")
+    [task] = module.periodic
+    assert isinstance(task.run, partial)
+    assert task.run.args[2] is cast(BankHandler, module.handle).reading

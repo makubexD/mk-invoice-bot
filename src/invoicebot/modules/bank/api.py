@@ -155,17 +155,16 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         *_account_settings(BankSettings.from_erp(erp)),
     )
     settings = LiveSection(erp.modules["bank"], BankSettings.model_validate, items)
+    lines_on = "expenses" in erp.enabled
     seams = intake.Seams(
         deps.folders,
         deps.pdf_unlocker,
         deps.media,
-        lines_on="expenses" in erp.enabled,
+        lines_on=lines_on,
         admins=admins(roles.owner_profile, roles.admin_profiles),
     )
     handler = BankHandler(settings, seams)
-    periodic = (
-        (backfill.backfill_task(settings, seams, handler.reading),) if "expenses" in erp.enabled else ()
-    )
+    periodic = (backfill.backfill_task(settings, seams, handler.reading),) if lines_on else ()
     return Module(
         name=NAME,
         area=ids.AREA,
