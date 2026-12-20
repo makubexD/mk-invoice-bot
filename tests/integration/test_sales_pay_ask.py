@@ -300,6 +300,7 @@ async def test_ten_accounts_give_at_most_ten_rows(db_pool: Pool, tmp_path: Path)
     assert accounts[-1].rule_id == "VE-055"
     assert len(accounts[-1].buttons) == 10
     assert accounts[-1].buttons[-1].title == "Volver"
+    assert "Efectivo" in [b.title for b in accounts[-1].buttons]
 
 
 async def test_cambiar_on_the_card_leads_to_an_amount_that_goes_back_to_the_card(

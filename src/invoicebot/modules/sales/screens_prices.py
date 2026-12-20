@@ -73,6 +73,7 @@ async def _reprice(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: s
         await SCREENS["resume"](ctx, seams, msg, arg)
         return
     margin = seams.settings.current.margin_pct if version.margin_pct is None else version.margin_pct
+    # Recomputed from current costs: costs, rate and audit row may be rewritten; nothing saved is undone.
     _suggest_after_commit(ctx, seams, msg, quote, _Terms(margin, version.rate))
 
 

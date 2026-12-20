@@ -340,3 +340,22 @@ async def test_old_favor_and_confirm_after_changing_the_amount_write_nothing(
     assert stale_check[-1].rule_id == "VE-065"
     assert "USD 1,550.00" in stale_check[-1].text
     assert await rows(db_pool, "SELECT count(*) FROM sales_receipts") == [(0,)]
+
+
+async def test_an_older_quotation_owed_at_ve_065_shows_ve_063(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: if what is owed changes while at VE-065, typed text shows VE-063 and writes nothing."""
+    customer = await add_customer(db_pool)
+    older = await add_quote(db_pool, "COT-2027-000", "400", customer_id=customer, state="sent")
+    first = await add_quote(db_pool, "COT-2027-001", "1000", customer_id=customer, state="accepted")
+    await add_quote(db_pool, "COT-2027-002", "600", customer_id=customer, state="accepted")
+    chat = _chat(db_pool, tmp_path)
+    await chat.press(_press(await _over(chat, first, "1600"), "Repartir"))
+    check = await chat.send("1000")
+    assert check[-1].rule_id == "VE-065"
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET state = 'accepted' WHERE id = %s", (older,))
+
+    replies = await chat.send("600")
+
+    assert replies[-1].rule_id == "VE-063"
+    assert await rows(db_pool, "SELECT count(*) FROM sales_receipts") == [(0,)]

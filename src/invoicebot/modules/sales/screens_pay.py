@@ -224,8 +224,11 @@ async def _typed_amount(ctx: ModuleContext, seams: Seams, msg: InboundMessage, t
 async def _ask_account(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Draft) -> None:
     await ask_at(ctx, ACCOUNT, draft)
     usual = seams.settings.current.usual_account()
-    # shortcut: the tenth account is not listed; it would leave no room for "Volver".
-    listed = accounts(ctx, seams, quote.currency)[: _ACCOUNT_ROWS - 1]
+    offered = accounts(ctx, seams, quote.currency)
+    # shortcut: a bank account is not listed; a tenth row would leave no room for "Volver".
+    listed = offered[: _ACCOUNT_ROWS - 1]
+    if len(offered) > len(listed) and offered[-1].code == expenses_api.CASH_CODE:
+        listed = [*listed[:-1], offered[-1]]
     rows = tuple(
         button(
             "pacct",
@@ -414,7 +417,7 @@ async def show(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Dr
     if (account := account_of(ctx, seams, draft, quote.currency)) is None:
         await _ask_account(ctx, seams, quote, draft)
         return
-    draft["shown"] = new_ask()
+    draft = {**draft, "shown": new_ask()}
     await ask_at(ctx, CONFIRM, draft)
     amount = drafts.money(quote.currency, Decimal(draft["amount"]))
     if account.currency != quote.currency:

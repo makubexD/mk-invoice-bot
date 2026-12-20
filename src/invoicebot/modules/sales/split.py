@@ -207,17 +207,28 @@ async def _typed_part(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
         )
         return
     if last or rest == 0:
-        await _check(ctx, quote, {**draft, "parts": [str(p) for p in (*parts, rest)]}, owing)
+        await _check(ctx, seams, msg, quote, {**draft, "parts": [str(p) for p in (*parts, rest)]}, owing)
         return
     await _ask_part(ctx, quote, {**draft, "parts": [str(p) for p in parts]}, owing)
 
 
-async def _check(ctx: ModuleContext, quote: records.Quote, draft: screens_pay.Draft, owing: _Owed) -> None:
+async def _check(
+    ctx: ModuleContext,
+    seams: Seams,
+    msg: InboundMessage,
+    quote: records.Quote,
+    draft: screens_pay.Draft,
+    owing: _Owed,
+) -> None:
     """VE-065 with "Confirmar" and "Cambiar"."""
+    if [each.id for each, _ in owing] != draft["split"]:  # what is owed changed meanwhile
+        await SCREENS["over"](ctx, seams, msg, "")
+        return
     amounts = [Decimal(part) for part in draft["parts"]]
+    by_id = {each.id: each for each, _ in owing}
     shared = [
-        ctx.texts["VE-306"].format(amount=drafts.money(quote.currency, part), number=each.number)
-        for (each, _), part in zip(owing, amounts, strict=False)
+        ctx.texts["VE-306"].format(amount=drafts.money(quote.currency, part), number=by_id[quote_id].number)
+        for quote_id, part in zip(draft["split"], amounts, strict=True)
         if part > 0
     ]
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
@@ -242,7 +253,7 @@ async def _check(ctx: ModuleContext, quote: records.Quote, draft: screens_pay.Dr
 async def _typed_at_check(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: str) -> None:
     if (open_ := await screens_pay.open_draft(ctx, seams, msg)) is not None:
         draft, quote = open_
-        await _check(ctx, quote, draft, await _owing(ctx, quote, draft))
+        await _check(ctx, seams, msg, quote, draft, await _owing(ctx, quote, draft))
 
 
 @screen("psok")
