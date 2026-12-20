@@ -116,6 +116,7 @@ class ModuleContext(Protocol):
     conn: AsyncConnection[Any]
     person: str
     role: SenderRole
+    module: Module
     #: The channel this message came by.
     channel: ChannelName
     areas: frozenset[str]

@@ -22,8 +22,11 @@ class _Texts(defaultdict[str, str]):
 class _Ctx:
     """What a screen reads of the chat: its focus, its texts, and what it sends."""
 
-    def __init__(self, step: str, state: dict[str, Any]) -> None:
-        self.focus = SimpleNamespace(step=step, state=state)
+    def __init__(
+        self, step: str, state: dict[str, Any], *, module: str = "expenses", focus_module: str | None = None
+    ) -> None:
+        self.module = SimpleNamespace(name=module)
+        self.focus = SimpleNamespace(module=focus_module or module, step=step, state=state)
         self.texts = _Texts()
         self.replies: list[tuple[str, dict[str, Any]]] = []
         self.focus_set: list[tuple[str, dict[str, Any]]] = []
@@ -33,11 +36,31 @@ class _Ctx:
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         self.focus_set.append((step, state))
-        self.focus = SimpleNamespace(step=step, state=state)
+        self.focus = SimpleNamespace(module=self.module.name, step=step, state=state)
 
 
 _MSG: Any = SimpleNamespace()
 _SEAMS: Any = SimpleNamespace()
+
+
+@pytest.mark.asyncio
+async def test_a_gas_back_button_while_another_module_focus_is_open_opens_the_menu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-K46: "Volver" pressed with another module's focus open ignores that focus and opens GA-001."""
+
+    async def home(_ctx: Any, _seams: Any, _msg: Any, _arg: str) -> None:
+        seen.append("home")
+
+    seen: list[str] = []
+    monkeypatch.setattr(screens_proof, "SCREENS", {"home": home})
+    draft = screens_proof.new_draft("new")
+    state = {**draft, "trail": [["otro_paso", {"ask": draft["ask"]}]]}
+    ctx = _Ctx(screens_new.PROOF_STEP, state, focus_module="bank")
+    await screens_proof._back(ctx, _SEAMS, _MSG, f"1.{screens_new.PROOF_STEP}_{draft['ask']}")  # type: ignore[arg-type]
+    assert seen == ["home"]
+    assert ctx.focus_set == []
+    assert ctx.replies == []
 
 
 @pytest.mark.asyncio
@@ -61,7 +84,7 @@ async def test_a_stale_kind_with_a_kind_chosen_asks_the_file_again() -> None:
     state = {"expense_id": 7, "number": "G-2026-12-07", "ask": _OPEN_TOKEN, "kind": "guia"}
     ctx = _Ctx(screens_attach.ATTACH_STEP, state)
     await screens_attach._picked_kind(ctx, _SEAMS, _MSG, f"quote_{_OLD_TOKEN}")  # type: ignore[arg-type]
-    assert ctx.replies == [("GA-011", {"record": "G-2026-12-07"})]
+    assert [(key, kw["record"]) for key, kw in ctx.replies] == [("GA-011", "G-2026-12-07")]
     assert ctx.focus_set[0][1]["kind"] == "guia"
 
 
@@ -71,7 +94,7 @@ async def test_a_stale_account_at_registrar_pago_asks_the_proof_again() -> None:
     state = {**screens_proof.new_draft("pay"), "expense_id": 7, "number": "G-2026-12-07"}
     ctx = _Ctx(screens_actions.PAY_STEP, state)
     await screens_proof._picked_account(ctx, _SEAMS, _MSG, f"BCP_{_OLD_TOKEN}")  # type: ignore[arg-type]
-    assert ctx.replies == [("GA-011", {"record": "G-2026-12-07"})]
+    assert [(key, kw["record"]) for key, kw in ctx.replies] == [("GA-011", "G-2026-12-07")]
 
 
 @pytest.mark.asyncio
@@ -79,7 +102,7 @@ async def test_a_stale_button_at_nuevo_gasto_asks_the_proof_again() -> None:
     """R-C22: an old button while GA-002 waits for the proof shows GA-002, not the home."""
     ctx = _Ctx(screens_new.PROOF_STEP, screens_proof.new_draft("new"))
     await screens_new._without_ruc(ctx, _SEAMS, _MSG, f"si_{_OLD_TOKEN}")  # type: ignore[arg-type]
-    assert ctx.replies == [("GA-002", {})]
+    assert [key for key, _ in ctx.replies] == ["GA-002"]
 
 
 @pytest.mark.asyncio
@@ -89,7 +112,9 @@ async def test_a_stale_category_button_at_cambiar_categoria_lists_the_categories
     """R-C22: an old "Más" while a newer category list is open shows the open list from its first page."""
     seen: list[tuple[int, int, str, str]] = []
 
-    async def category_page(_ctx: Any, start: int, token: int, pick: str, more: str) -> tuple[Any, ...]:
+    async def category_page(
+        _ctx: Any, start: int, token: int, pick: str, more: str, root: Any = None
+    ) -> tuple[Any, ...]:
         seen.append((start, token, pick, more))
         return ()
 

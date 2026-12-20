@@ -47,8 +47,9 @@ logger = logging.getLogger(__name__)
 
 Conn = AsyncConnection[Any]
 
-#: Document rows of one GA-020 page; "Más", "Volver" and "Ninguno" follow, 10 rows in all (R-K16, R-K45).
-_PAGE = 7
+#: Document rows of one GA-020 page; "Más", "Volver", "Ninguno" and "Después" follow, 10 rows in all
+#: (R-K16, R-K45, R-K46).
+_PAGE = 6
 #: Fewer when some came by mail: each of those adds its sender and subject to the message (E-D191).
 _MAIL_PAGE = 3
 _ACTOR = "bot"
@@ -413,7 +414,7 @@ def _page(found: Sequence[Candidate]) -> int:
 def rows(
     expense_id: int, found: Sequence[Candidate], texts: Mapping[str, str], offset: int = 0
 ) -> tuple[Button, ...]:
-    """Return one page of GA-020's list: documents, "Más" or "Volver", and "Ninguno" (R-K45)."""
+    """Return one page of GA-020's list: documents, "Más" or "Volver", "Ninguno" and "Después" (R-K45)."""
     size = _page(found)
     page = [
         Button(
@@ -433,6 +434,7 @@ def rows(
         )
     )
     page.append(screens.button(f"invnone_{expense_id}", texts[PIECES["none_of_these"]]))
+    page.append(screens.later_button(texts))
     return tuple(page)
 
 

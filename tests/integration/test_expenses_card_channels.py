@@ -118,8 +118,9 @@ async def test_pending_lists_each_expense_with_its_vendor(
     replies = await chat.press("gas_pending")
 
     assert [r.rule_id for r in replies] == ["GA-034"]
-    rows = [(b.title, b.description) for b in replies[0].buttons]
+    rows = [(b.title, b.description) for b in replies[0].buttons[:-1]]
     assert rows == [(f"G-2026-11-{n:02d}", "Grifo Sur") for n in (1, 2, 3)]
+    assert (replies[0].buttons[-1].title, replies[0].buttons[-1].id) == ("Volver", "gas_home")
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -130,14 +131,42 @@ async def test_pending_pages_at_eight_rows(db_pool: Pool, tmp_path: Path, channe
     await _say(chat, "/gastos")
 
     first = await chat.press("gas_pending")
-    rest = await chat.press(first[0].buttons[-1].id)
+    more = next(b for b in first[0].buttons if b.title == "Más")
+    rest = await chat.press(more.id)
     back = await chat.press(rest[0].buttons[-1].id)
 
     assert len(first[0].buttons) <= 10
-    assert _titles(first) == [f"G-2026-11-{n:02d}" for n in range(1, 9)] + ["Más"]
+    assert _titles(first) == [f"G-2026-11-{n:02d}" for n in range(1, 9)] + ["Más", "Volver"]
     assert len(rest[0].buttons) <= 10
     assert _titles(rest) == ["G-2026-11-09", "G-2026-11-10", "G-2026-11-11", "Volver"]
     assert _titles(back) == _titles(first)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_pending_page_one_is_the_menu_and_on_page_two_page_one(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: GA-034 page 1 "Volver" opens GA-001; page 2 keeps one "Volver" to page 1."""
+    await _expenses(db_pool, 11)
+    chat = _chat(db_pool, tmp_path, channel)
+    await _say(chat, "/gastos")
+
+    first = await chat.press("gas_pending")
+    first_backs = [b for b in first[0].buttons if b.title == "Volver"]
+    more = next(b for b in first[0].buttons if b.title == "Más")
+    later = await chat.press(more.id)
+    later_backs = [b for b in later[0].buttons if b.title == "Volver"]
+    page_one = await chat.press(later_backs[0].id)
+    home = await chat.press(first_backs[0].id)
+
+    assert [r.rule_id for r in first] == ["GA-034"]
+    assert len(first[0].buttons) <= 10
+    assert [(b.title, b.id) for b in first_backs] == [("Volver", "gas_home")]
+    assert [r.rule_id for r in later] == ["GA-034"]
+    assert len(later[0].buttons) <= 10
+    assert [(b.title, b.id) for b in later_backs] == [("Volver", "gas_pending_0")]
+    assert [b.id for b in page_one[0].buttons] == [b.id for b in first[0].buttons]
+    assert [r.rule_id for r in home] == ["GA-001"]
 
 
 async def test_pending_with_nothing_says_so(db_pool: Pool, tmp_path: Path) -> None:
@@ -175,13 +204,14 @@ async def test_a_vendor_name_lists_its_expenses_newest_first(
 
     first = await _search(chat, "grifo")
     chat.at(SENT + timedelta(minutes=1))  # the focus holding the search must still be live
-    rest = await chat.press(first[0].buttons[-1].id)
+    more = next(b for b in first[0].buttons if b.title == "Más")
+    rest = await chat.press(more.id)
     chat.at(SENT + timedelta(minutes=2))
     back = await chat.press(rest[0].buttons[-1].id)
 
     assert _titles(first)[0] == "G-2026-11-11"
     assert len(first[0].buttons) <= 10
-    assert _titles(first) == [f"G-2026-11-{n:02d}" for n in range(11, 3, -1)] + ["Más"]
+    assert _titles(first) == [f"G-2026-11-{n:02d}" for n in range(11, 3, -1)] + ["Más", "Volver"]
     assert len(rest[0].buttons) <= 10
     assert _titles(rest) == ["G-2026-11-03", "G-2026-11-02", "G-2026-11-01", "Volver"]
     assert _titles(back) == _titles(first)
@@ -209,7 +239,7 @@ async def test_a_number_that_is_no_expense_is_searched_as_a_vendor_name(
     replies = await _search(chat, "24")
 
     assert [r.rule_id for r in replies] == ["GA-034"]
-    assert _titles(replies) == ["G-2026-11-02", "G-2026-11-01"]
+    assert _titles(replies) == ["G-2026-11-02", "G-2026-11-01", "Volver"]
 
 
 async def test_the_card_says_the_stored_word_for_a_missing_invoice(db_pool: Pool, tmp_path: Path) -> None:

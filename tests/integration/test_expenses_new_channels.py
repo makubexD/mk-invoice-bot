@@ -125,6 +125,63 @@ async def test_new_expense_asks_for_the_proof(db_pool: Pool, tmp_path: Path, cha
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_expense_offers_volver_to_the_menu(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: GA-002 carries "Volver", which opens GA-001 when it is the first question."""
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+
+    asked = await chat.press("gas_new")
+    home = await chat.press(_button(asked, "Volver"))
+
+    assert [b.title for b in asked[-1].buttons] == ["Volver"]
+    assert [r.rule_id for r in home] == ["GA-001"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_from_the_date_asks_the_amount_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on GA-004 reopens the question before and drops the answer."""
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=None))
+
+    amount = await _send_proof(chat)
+    day = await chat.send("S/ 1,200.00")
+    back = await chat.press(_button(day, "Volver"))
+
+    assert [r.rule_id for r in amount] == ["GA-004"]
+    assert "el monto" in amount[-1].text
+    assert "la fecha" in day[-1].text
+    assert [r.rule_id for r in back] == ["GA-004"]
+    assert "el monto" in back[-1].text
+    step, draft = await _focus(db_pool, chat)
+    assert (step, draft["field"]) == ("nuevo_dato", "amount")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_pressing_the_same_volver_twice_goes_back_once(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46, R-C22: a second press of the same "Volver" keeps the reopened question."""
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=None))
+
+    await _send_proof(chat)
+    await chat.send("S/ 1,200.00")
+    payee = await chat.send("14/11")
+    back_id = _button(payee, "Volver")
+    once = await chat.press(back_id)
+    twice = await chat.press(back_id)
+
+    assert [r.rule_id for r in once] == ["GA-004"]
+    assert "la fecha" in once[-1].text
+    assert [r.rule_id for r in twice] == ["GA-004"]
+    assert "la fecha" in twice[-1].text
+    step, draft = await _focus(db_pool, chat)
+    assert (step, draft["field"]) == ("nuevo_dato", "paid_on")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_fully_read_proof_goes_to_the_payee_unsaved(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
@@ -278,7 +335,7 @@ async def test_the_category_press_creates_the_expense_once(
     assert asked.texts_with("GA-003") == [
         "Gastos\nTransferencia de S/ 1,200.00 a Grifo Sur. ¿En qué categoría?"
     ]
-    assert [b.title for b in asked[-1].buttons] == ["Combustible", "Otra categoría"]
+    assert [b.title for b in asked[-1].buttons] == ["Combustible", "Otra categoría", "Volver"]
     saved = done.texts_with("GA-008")[0]
     assert "/Compras - Pagos/01_Grifo Sur -- FACTURA PENDIENTE" in saved  # E-D671: the name the folder gets
     assert CONCEPT in saved
@@ -494,7 +551,7 @@ async def test_two_accounts_are_asked(db_pool: Pool, tmp_path: Path, channel: Ch
     asked = await _send_proof(chat)
     picked = await chat.press(_button(asked, "Banco B · PEN"))
 
-    assert [b.title for b in asked[-1].buttons] == ["Banco A · PEN", "Banco B · PEN"]
+    assert [b.title for b in asked[-1].buttons] == ["Banco A · PEN", "Banco B · PEN", "Volver"]
     assert [r.rule_id for r in picked] == ["GA-003"]
 
 
@@ -534,7 +591,7 @@ async def test_an_account_turned_off_mid_draft_is_asked_again(
 
     asked = await again.press(fuel)
 
-    assert [b.title for b in asked[-1].buttons] == ["Banco A · PEN", "Banco C · PEN"]
+    assert [b.title for b in asked[-1].buttons] == ["Banco A · PEN", "Banco C · PEN", "Volver"]
     assert await _count(db_pool, "expenses_book_rows") == 0
 
 
@@ -731,7 +788,7 @@ async def _prove_turns(first: Replies, later: Replies, back: Replies) -> None:
     assert [r.rule_id for r in first] == ["GA-007"]
     assert len(later[-1].buttons) <= 10
     assert [b.title for b in later[-1].buttons][-1] == "Volver"
-    assert [b.title for b in first[-1].buttons][-1] == "Más"
+    assert "Más" in [b.title for b in first[-1].buttons]
     assert all(b.id not in {other.id for other in first[-1].buttons} for b in later[-1].buttons[:-1])
     assert [r.rule_id for r in back] == ["GA-007"]
     assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
@@ -752,8 +809,9 @@ async def test_a_new_payee_with_proof_gets_the_category_list_at_once(
         "Gastos\nTransferencia de S/ 1,200.00 a GRIFO SUR. ¿En qué categoría?"
     ]
     assert "Otra categoría" not in titles
-    assert titles[-1] == "Más"
-    assert len(titles) == 9
+    assert "Más" in titles
+    assert titles[-1] == "Volver"
+    assert len(titles) == 10
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -768,8 +826,9 @@ async def test_a_new_payee_without_proof_gets_the_category_list_at_once(
     titles = [b.title for b in asked[-1].buttons]
     assert [r.rule_id for r in asked] == ["GA-007"]
     assert "Otra categoría" not in titles
-    assert titles[-1] == "Más"
-    assert len(titles) == 9
+    assert "Más" in titles
+    assert titles[-1] == "Volver"
+    assert len(titles) == 10
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -781,7 +840,7 @@ async def test_a_payee_with_history_gets_two_buttons(db_pool: Pool, tmp_path: Pa
     asked = await _send_proof(chat)
 
     assert [r.rule_id for r in asked] == ["GA-003"]
-    assert [b.title for b in asked[-1].buttons] == ["Combustible", "Otra categoría"]
+    assert [b.title for b in asked[-1].buttons] == ["Combustible", "Otra categoría", "Volver"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -825,3 +884,169 @@ async def test_a_later_change_category_page_has_volver_to_the_first_page(
     back = await chat.press(_button(later, "Volver"))
 
     await _prove_turns(first, later, back)
+
+
+# --- "Volver" on the payee, RUC, name and category questions (R-K46) ---
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_new_payee_questions_goes_back_one_by_one(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: GA-006 "Volver" -> GA-028 "Volver" -> GA-006 "Volver" -> GA-002."""
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    unknown = await chat.send("Taxi Lima")
+    name = await chat.press(_button(unknown, "Sin RUC"))
+    ruc = await chat.press(_button(name, "Volver"))
+    proof = await chat.press(_button(ruc, "Volver"))
+
+    assert [r.rule_id for r in name] == ["GA-028"]
+    assert [r.rule_id for r in ruc] == ["GA-006"]
+    assert [r.rule_id for r in proof] == ["GA-002"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_from_the_category_question_of_a_typed_name_returns_to_the_proof(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: a vendor saved at GA-028 is not asked again; "Volver" on GA-007 opens GA-002."""
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+    unknown = await chat.send("Taxi Lima")
+    await chat.press(_button(unknown, "Sin RUC"))
+
+    categories = await chat.send("Taxi Lima")
+    back = await chat.press(_button(categories, "Volver"))
+
+    assert [r.rule_id for r in categories] == ["GA-007"]
+    assert [r.rule_id for r in back] == ["GA-002"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM catalog_parties WHERE short_name = 'Taxi Lima'")
+        assert await cur.fetchall() == [(1,)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_from_a_new_payee_offer_lists_the_payees_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Ninguno" -> GA-006, "Volver" searches and lists GA-029 again without taking a party."""
+    async with db_pool.connection() as conn:
+        await add_party(conn, "Grifo Sur Norte")
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    listed = await chat.send("Grifo Sur")
+    offered = await chat.press(_button(listed, "Ninguno"))
+    again = await chat.press(_button(offered, "Volver"))
+
+    assert [r.rule_id for r in listed] == ["GA-029"]
+    assert [r.rule_id for r in offered] == ["GA-006"]
+    assert [r.rule_id for r in again] == ["GA-029"]
+    assert "Grifo Sur Norte" in [b.title for b in again[-1].buttons]
+    assert [b.title for b in again[-1].buttons][-1] == "Volver"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_an_empty_ga029_after_ninguno_returns_to_the_proof(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Ninguno" -> GA-006, then the listed party is hidden and "Volver" twice ends at GA-002."""
+    async with db_pool.connection() as conn:
+        party = await add_party(conn, "Grifo Sur Norte")
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    listed = await chat.send("Grifo Sur")
+    offered = await chat.press(_button(listed, "Ninguno"))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET hidden_at = now() WHERE id = %s", (party,))
+    empty = await chat.press(_button(offered, "Volver"))
+    back = await chat.press(_button(empty, "Volver"))
+
+    assert [r.rule_id for r in listed] == ["GA-029"]
+    assert [r.rule_id for r in offered] == ["GA-006"]
+    assert [r.rule_id for r in empty] == ["GA-029"]
+    assert [b.title for b in empty[-1].buttons] == ["Ninguno", "Volver"]
+    assert [r.rule_id for r in back] == ["GA-002"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_volver_after_the_category_creates_the_expense_opens_the_menu(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: an old "Volver" from GA-003 after the press creates the expense opens GA-001 once."""
+    chat = _chat(db_pool, tmp_path, channel)
+    unknown = await _send_proof(chat)
+    categories = await chat.send(RUC)
+    old_back = _button(categories, "Volver")
+    done = await chat.press(_button(categories, "Combustible"))
+    home = await chat.press(old_back)
+
+    assert [r.rule_id for r in unknown] == ["GA-006"]
+    assert [r.rule_id for r in categories] == ["GA-003"]
+    assert [r.rule_id for r in done] == ["GA-008"]
+    assert [r.rule_id for r in home] == ["GA-001"]
+    assert await _count(db_pool, "expenses_expenses") == 1
+    assert await _count(db_pool, "expenses_book_rows") == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_from_the_category_of_a_new_payee_shows_ga029_not_ga028(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: GA-029 "Ninguno" -> "Sin RUC" -> GA-028 -> name -> category -> "Volver" shows GA-029."""
+    async with db_pool.connection() as conn:
+        await add_party(conn, "Grifo Sur Norte")
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    listed = await chat.send("Grifo Sur")
+    offered = await chat.press(_button(listed, "Ninguno"))
+    asked = await chat.press(_button(offered, "Sin RUC"))
+    categories = await chat.send("Grifo Sur")
+    back = await chat.press(_button(categories, "Volver"))
+
+    assert [r.rule_id for r in listed] == ["GA-029"]
+    assert [r.rule_id for r in offered] == ["GA-006"]
+    assert [r.rule_id for r in asked] == ["GA-028"]
+    assert [r.rule_id for r in categories] == ["GA-007"]
+    assert [r.rule_id for r in back] == ["GA-029"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_from_the_category_of_a_vendor_created_by_ruc_does_not_show_ga006(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: a RUC typed at GA-006 creates the vendor; "Volver" from GA-003 does not reopen GA-006."""
+    chat = _chat(db_pool, tmp_path, channel)
+    unknown = await _send_proof(chat)
+    categories = await chat.send(RUC)
+    back = await chat.press(_button(categories, "Volver"))
+
+    assert [r.rule_id for r in unknown] == ["GA-006"]
+    assert [r.rule_id for r in categories] == ["GA-003"]
+    assert "GA-006" not in [r.rule_id for r in back]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_from_the_category_question_of_an_unpaid_expense_returns_to_the_proof(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on GA-007 of a known payee reopens GA-002."""
+    await _known_payee(db_pool)
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    asked = await chat.send("grifo sur")
+    back = await chat.press(_button(asked, "Volver"))
+
+    assert [r.rule_id for r in asked] == ["GA-007"]
+    assert [r.rule_id for r in back] == ["GA-002"]

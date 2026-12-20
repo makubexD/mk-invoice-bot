@@ -145,10 +145,10 @@ async def _line(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
         await _ask_own(ctx, key)
     elif choice == "loan":
         await ctx.set_focus(_LOAN_STEP, {_LINE: reconcile.line_key(*key)})
-        await ctx.reply(_LOAN_QUESTION)
+        await _ask_typed(ctx, _LOAN_QUESTION, key)
     elif choice == "oth":
         await ctx.set_focus(_OTHER_STEP, {_LINE: reconcile.line_key(*key)})
-        await ctx.reply(_NAME_QUESTION)
+        await _ask_typed(ctx, _NAME_QUESTION, key)
     elif choice == "ask":
         await _ask_plain(ctx, seams, open_line)
     elif choice == "again":
@@ -180,7 +180,7 @@ async def _typed_name(ctx: ModuleContext, seams: Seams, text: str, answer: Liter
         return
     name = _clean_name(text)
     if not name:
-        await ctx.reply(_LOAN_QUESTION if answer == "loan" else _NAME_QUESTION)
+        await _ask_typed(ctx, _LOAN_QUESTION if answer == "loan" else _NAME_QUESTION, key)
         return
     await ctx.set_focus(HOME, {})
     await _store(ctx, seams, _Reply(key, answer, ctx.person, name))
@@ -202,8 +202,14 @@ async def _ask_own(ctx: ModuleContext, key: bank_api.LineKey) -> None:
     buttons = (
         Button(id=unknown.button_id("xo", key), title=ctx.texts[PIECES["own_yes"]]),
         Button(id=unknown.button_id("xn", key), title=ctx.texts[PIECES["own_no"]]),
+        Button(id=unknown.button_id("later", key), title=ctx.texts[PIECES["later"]]),
     )
     await ctx.reply(_OWN_QUESTION, buttons=buttons)
+
+
+async def _ask_typed(ctx: ModuleContext, question: str, key: bank_api.LineKey) -> None:
+    back = Button(id=unknown.button_id("ask", key), title=ctx.texts[PIECES["back"]])
+    await ctx.reply(question, buttons=(back,))
 
 
 async def _ask_plain(ctx: ModuleContext, seams: Seams, open_line: bank_api.OpenLine) -> None:

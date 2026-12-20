@@ -232,6 +232,6 @@ async def test_gastos_asks_the_container_by_number_alone(db_pool: Pool, tmp_path
     asked = await _register(db_pool, chat, "Transporte")
 
     [question] = [sent for sent in asked if any(b.title == "De ninguno" for b in sent.buttons)]
-    assert [b.title for b in question.buttons] == ["RK-2026-014", "RK-2026-013", "De ninguno"]
+    assert [b.title for b in question.buttons] == ["RK-2026-014", "RK-2026-013", "De ninguno", "Después"]
     assert "S/" not in question.text
     assert "USD" not in question.text

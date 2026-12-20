@@ -497,7 +497,7 @@ async def test_approving_a_container_category_asks_the_question_and_links(
 
     assert "Aprobado" in done.texts_with("RC-017")[0]
     [question] = [sent for sent in done if sent.rule_id == "GA-041"]
-    assert [b.title for b in question.buttons] == ["COT-2026-014", "De ninguno"]
+    assert [b.title for b in question.buttons] == ["COT-2026-014", "De ninguno", "Después"]
     answered = await owner.press(next(b.id for b in question.buttons if b.title == "COT-2026-014"))
 
     assert "COT-2026-014" in answered.texts_with("GA-042")[0]

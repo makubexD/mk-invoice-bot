@@ -7,8 +7,16 @@ from typing import cast
 import pytest
 
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Attachment, InboundMessage
-from invoicebot.kernel.registry import ModuleContext
-from invoicebot.kernel.screens import HOME, Screen, ScreenTable, today
+from invoicebot.kernel.registry import K_FILE, ModuleContext
+from invoicebot.kernel.screens import (
+    HOME,
+    Screen,
+    ScreenTable,
+    rewind,
+    step_back,
+    today,
+    with_trail,
+)
 
 _FILE = [cast(Attachment, object())]
 
@@ -102,3 +110,111 @@ def test_today_is_the_owners_date() -> None:
     ctx = SimpleNamespace(now=datetime(2026, 1, 2, 3, tzinfo=UTC), timezone="America/Lima")
 
     assert today(cast(ModuleContext, ctx)) == date(2026, 1, 1)
+
+
+@pytest.mark.parametrize(
+    "current",
+    [None, ("first", {"ask": None, "field": "amount"}), ("first", {"ask": "other", "field": "amount"})],
+)
+def test_with_trail_without_same_ask_starts_empty(
+    current: tuple[str, dict[str, object]] | None,
+) -> None:
+    """R-K46: no current focus, or another ask, starts an empty trail."""
+    state = {"ask": "a", "field": "amount", "trail": [["old", {}]]}
+
+    assert with_trail(current, "second", state)["trail"] == []
+
+
+def test_with_trail_adds_the_previous_question_without_trail_or_file() -> None:
+    """R-K46: a second question keeps the first one as an entry without trail or k_file."""
+    current = (
+        "first",
+        {"ask": "a", "field": "amount", "trail": [], K_FILE: "f1", "expense_id": 7},
+    )
+    state = {"ask": "a", "field": "proof"}
+
+    result = with_trail(current, "second", state)
+
+    assert result == {
+        "ask": "a",
+        "field": "proof",
+        "trail": [["first", {"ask": "a", "field": "amount", "expense_id": 7}]],
+    }
+
+
+def test_with_trail_keeps_the_same_question_unchanged() -> None:
+    """R-K46: the same step and field is the same question, so the trail stays."""
+    trail = [["before", {"ask": "a", "field": "kind"}]]
+    current = ("proof", {"ask": "a", "field": "proof", "trail": trail})
+    state = {"ask": "a", "field": "proof"}
+
+    assert with_trail(current, "proof", state)["trail"] == trail
+
+
+def test_with_trail_pushes_a_same_step_other_field() -> None:
+    """R-K46: the same step with another field is a new question."""
+    current = ("proof", {"ask": "a", "field": "proof", "trail": []})
+    state = {"ask": "a", "field": "proof_retry"}
+
+    result = with_trail(current, "proof", state)
+
+    assert result["trail"] == [["proof", {"ask": "a", "field": "proof"}]]
+
+
+def test_with_trail_cuts_before_a_question_already_in_the_trail() -> None:
+    """R-K46: going back to an earlier question drops the entries after it."""
+    trail = [
+        ["a", {"ask": "a", "field": "amount"}],
+        ["b", {"ask": "a", "field": "proof"}],
+    ]
+    current = ("c", {"ask": "a", "field": "payee", "trail": trail})
+    state = {"ask": "a", "field": "amount"}
+
+    assert with_trail(current, "a", state)["trail"] == []
+
+
+def test_step_back_without_trail_is_none() -> None:
+    """R-K46: a state with no trail has nowhere to go back to."""
+    assert step_back({"ask": "a"}) is None
+    assert step_back({"ask": "a", "trail": []}) is None
+
+
+def test_step_back_returns_the_last_entry_and_shorter_trail() -> None:
+    """R-K46: stepping back pops the last entry and gives it the rest of the trail."""
+    first = ["a", {"ask": "a", "field": "amount"}]
+    second = ["b", {"ask": "a", "field": "proof"}]
+
+    assert step_back({"ask": "a", "trail": [first, second]}) == (
+        "b",
+        {"ask": "a", "field": "proof", "trail": [first]},
+    )
+
+
+def test_rewind_with_no_step_listed_returns_current() -> None:
+    """R-K46: when no trail entry is in the steps, the current question stays."""
+    state = {"ask": "a", "field": "payee", "trail": [["a", {"ask": "a", "field": "amount"}]]}
+
+    assert rewind(("c", state), {"z"}) == ("c", state)
+
+
+def test_rewind_returns_the_question_before_a_listed_step() -> None:
+    """R-K46: rewinding a step returns the entry before it with the entries before that."""
+    trail = [
+        ["a", {"ask": "a", "field": "amount"}],
+        ["b", {"ask": "a", "field": "ruc"}],
+        ["c", {"ask": "a", "field": "name"}],
+    ]
+    current = ("b2", {"ask": "a", "field": "name_again", "trail": trail})
+
+    assert rewind(current, {"b"}) == ("a", {"ask": "a", "field": "amount", "trail": []})
+
+
+def test_rewind_on_the_first_listed_question_is_none() -> None:
+    """R-K46: when the first question is already in the steps, there is no earlier one."""
+    trail = [
+        ["a", {"ask": "a", "field": "amount"}],
+        ["b", {"ask": "a", "field": "ruc"}],
+    ]
+    current = ("b2", {"ask": "a", "field": "name", "trail": trail})
+
+    assert rewind(current, {"a"}) is None

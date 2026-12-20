@@ -110,7 +110,8 @@ async def test_the_button_opens_the_pending_list_without_a_focus(
     listed = await _run(db_pool, tmp_path, channel).press(sent.buttons[0].id)
 
     assert [message.rule_id for message in listed] == ["GA-034"]
-    assert [button.title for button in listed[0].buttons] == [expense.number]
+    assert [button.title for button in listed[0].buttons] == [expense.number, "Volver"]
+    assert listed[0].buttons[-1].id == "gas_home"
 
 
 async def test_an_unreadable_book_does_not_stop_the_reminder(

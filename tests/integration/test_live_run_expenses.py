@@ -437,7 +437,7 @@ async def test_two_accounts_of_the_currency_ask_which_one_paid(
     done = await _pick_category(chat, category)
 
     assert _rules(asked) == ["GA-005"]
-    assert len(asked[-1].buttons) == 2
+    assert len(asked[-1].buttons) == 3  # the two accounts and "Volver"
     assert _rules(done) == ["GA-008"]
     assert company.sheet.grid[_BOOK][7][0] == "B S/"
 

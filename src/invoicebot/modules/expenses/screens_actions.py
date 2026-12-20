@@ -10,7 +10,14 @@ from invoicebot.kernel.report_format import shown_date
 from invoicebot.modules.expenses import after, api, changes, drive, expenses, names, queries, rights
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import Expense
-from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
+from invoicebot.modules.expenses.screens import (
+    Seams,
+    ask_at,
+    button,
+    choice,
+    screen,
+    step,
+)
 from invoicebot.modules.expenses.screens_card import may, row_id, show_card
 from invoicebot.modules.expenses.screens_new import categories, category_page
 from invoicebot.modules.expenses.screens_proof import (
@@ -59,13 +66,19 @@ async def allowed_expense(
 # --- "Registrar pago" (R-G14) ---
 
 
+async def _ask_proof(ctx: ModuleContext, expense_id: int, number: str) -> None:
+    """GA-011 with "Volver" to the expense's card (R-K46)."""
+    back = button(f"card_{expense_id}", ctx.texts[PIECES["back"]])
+    await ctx.reply("GA-011", buttons=(back,), record=number)
+
+
 @screen("pay")
 async def _start_payment(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     expense = await allowed_expense(ctx, row_id(arg), "change")
     if expense is None:
         return
-    await ctx.set_focus(PAY_STEP, {**new_draft("pay"), "expense_id": expense.id, "number": expense.number})
-    await ctx.reply("GA-011", record=expense.number)
+    await ask_at(ctx, PAY_STEP, {**new_draft("pay"), "expense_id": expense.id, "number": expense.number})
+    await _ask_proof(ctx, expense.id, expense.number)
 
 
 @step(PAY_STEP)
@@ -77,7 +90,7 @@ async def _payment_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     if expense is None:
         return
     if taken is None:
-        await ctx.reply("GA-011", record=expense.number)
+        await _ask_proof(ctx, expense.id, expense.number)
         return
     # The payee is the expense's, whatever the proof calls it.
     vendor, _ = await queries.labels(ctx.conn, expense)
@@ -92,10 +105,8 @@ async def _record_payment(ctx: ModuleContext, seams: Seams, draft: Draft) -> Non
     env = seams.env(ctx.timezone)
     kept = await payment_of(seams, with_currency(seams, draft))
     if kept is None:  # the proof expired: ask for it again
-        await ctx.set_focus(
-            PAY_STEP, {**new_draft("pay"), "expense_id": expense.id, "number": expense.number}
-        )
-        await ctx.reply("GA-011", record=expense.number)
+        await ask_at(ctx, PAY_STEP, {**new_draft("pay"), "expense_id": expense.id, "number": expense.number})
+        await _ask_proof(ctx, expense.id, expense.number)
         return
     payment, proof = kept
     try:
@@ -126,7 +137,7 @@ async def _record_payment(ctx: ModuleContext, seams: Seams, draft: Draft) -> Non
 
 
 async def _reask_payment(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
-    await ctx.reply("GA-011", record=draft["number"])
+    await _ask_proof(ctx, draft["expense_id"], draft["number"])
 
 
 FLOWS["pay"] = Flow(fields_done=choose_account, account_done=_record_payment)
@@ -143,12 +154,26 @@ async def _start_category(ctx: ModuleContext, _seams: Seams, _msg: InboundMessag
         return
     token = new_token()
     await ctx.set_focus(_CATEGORY_STEP, {"expense_id": expense.id, "number": expense.number, "ask": token})
-    rows = await category_page(ctx, 0, token, "setcat", "recats")
+    rows = await category_page(
+        ctx,
+        0,
+        token,
+        "setcat",
+        "recats",
+        root=button(f"card_{expense.id}", ctx.texts[PIECES["back"]]),
+    )
     await ctx.reply("GA-007", buttons=rows, record=expense.number)
 
 
 async def _reask_category(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
-    rows = await category_page(ctx, 0, draft["ask"], "setcat", "recats")
+    rows = await category_page(
+        ctx,
+        0,
+        draft["ask"],
+        "setcat",
+        "recats",
+        root=button(f"card_{draft['expense_id']}", ctx.texts[PIECES["back"]]),
+    )
     await ctx.reply("GA-007", buttons=rows, record=draft["number"])
 
 
@@ -161,7 +186,15 @@ async def _more_categories(ctx: ModuleContext, seams: Seams, msg: InboundMessage
     if value is None or not value.isdecimal():
         await stale(ctx, seams, msg)
         return
-    rows = await category_page(ctx, int(value), draft_of(ctx)["ask"], "setcat", "recats")
+    draft = draft_of(ctx)
+    rows = await category_page(
+        ctx,
+        int(value),
+        draft["ask"],
+        "setcat",
+        "recats",
+        root=button(f"card_{draft['expense_id']}", ctx.texts[PIECES["back"]]),
+    )
     await ctx.reply("GA-007", buttons=rows)
 
 

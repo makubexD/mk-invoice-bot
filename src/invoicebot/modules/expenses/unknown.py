@@ -259,11 +259,12 @@ def _question_buttons(texts: Mapping[str, str], key: reconcile.DifferenceKey) ->
 
 def _remembered_buttons(
     texts: Mapping[str, str], key: reconcile.DifferenceKey, answer: str
-) -> tuple[Button, Button]:
+) -> tuple[Button, ...]:
     title = cut(texts[PIECES[_REMEMBERED_TITLES[answer]]])
     return (
         Button(id=button_id("again", key), title=title),
         Button(id=button_id("ask", key), title=texts[PIECES["something_else"]]),
+        Button(id=button_id("later", key), title=texts[PIECES["later"]]),
     )
 
 

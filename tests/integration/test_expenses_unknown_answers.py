@@ -154,8 +154,53 @@ async def test_x_asks_between_own_accounts_and_stores_nothing(db_pool: Pool, tmp
     assert [(button.id, button.title) for button in replies[0].buttons] == [
         ("gas_lin_xo:BA-PEN:2026-11:1", "Sí"),
         ("gas_lin_xn:BA-PEN:2026-11:1", "No, con un tercero"),
+        ("gas_lin_later:BA-PEN:2026-11:1", "Después"),
     ]
     assert await _line(db_pool) == (None, None, None, False)
+    assert await _rows(db_pool) == []
+
+
+async def test_later_on_the_own_accounts_question_stores_later(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Después" on GA-589 stores later and replies GA-597 without a row."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),))
+    await chat.press(_id("x"))
+
+    replies = await chat.press(_id("later"))
+
+    assert _texts(replies) == [("GA-597", "Gastos\nQueda pendiente. Lo encuentras en «Estados de cuenta».")]
+    assert await _line(db_pool) == ("later", None, None, False)
+    assert await _rows(db_pool) == []
+
+
+async def test_later_on_the_remembered_question_stores_later(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Después" on GA-581 stores later and replies GA-597 without a row."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(
+        db_pool,
+        (Line(date(2026, 10, 14), "TRANSFERENCIA 123", "out", Decimal("100.00")),),
+        month=10,
+    )
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(
+            conn, ("BA-PEN", 2026, 10, 1), "loan", counterpart="Ana", row_id=901
+        )
+        await conn.commit()
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA 456", "out", Decimal("100.00")),))
+
+    asked = await chat.press("gas_pend")
+
+    assert [(button.id, button.title) for button in asked[1].buttons] == [
+        ("gas_lin_again:BA-PEN:2026-11:1", "Préstamo de socio"),
+        ("gas_lin_ask:BA-PEN:2026-11:1", "Otra cosa"),
+        ("gas_lin_later:BA-PEN:2026-11:1", "Después"),
+    ]
+    replies = await chat.press(_id("later"))
+
+    assert _texts(replies) == [("GA-597", "Gastos\nQueda pendiente. Lo encuentras en «Estados de cuenta».")]
+    assert await _line(db_pool) == ("later", None, None, True)
     assert await _rows(db_pool) == []
 
 
@@ -194,6 +239,9 @@ async def test_loan_asks_the_partner_and_writes_the_named_row(db_pool: Pool, tmp
 
     asked = await chat.press(_id("loan"))
     assert _texts(asked) == [("GA-592", "Gastos\n¿De qué socio?")]
+    assert [(button.id, button.title) for button in asked[0].buttons] == [
+        ("gas_lin_ask:BA-PEN:2026-11:1", "Volver"),
+    ]
     assert await _focus(db_pool) == (
         "expenses",
         "linloan",
@@ -216,6 +264,38 @@ async def test_loan_asks_the_partner_and_writes_the_named_row(db_pool: Pool, tmp
     assert await _focus(db_pool) == ("expenses", "home", {})
 
 
+async def test_ask_on_the_loan_question_shows_the_plain_question_and_drops_the_name_step(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" on GA-592 shows the plain question; a later text is no longer taken as a name."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),))
+    await chat.press(_id("loan"))
+
+    replies = await chat.press(_id("ask"))
+
+    assert _texts(replies) == [
+        (
+            "GA-037",
+            'Gastos · Banco A · PEN · 14/11/2026 · salida S/ 100.00\n"TRANSFERENCIA EJEMPLO"\n¿Qué es?',
+        )
+    ]
+    assert [button.id for button in replies[0].buttons] == [
+        "gas_lin_x:BA-PEN:2026-11:1",
+        "gas_lin_loan:BA-PEN:2026-11:1",
+        "gas_lin_exp:BA-PEN:2026-11:1",
+        "gas_lin_sale:BA-PEN:2026-11:1",
+        "gas_lin_oth:BA-PEN:2026-11:1",
+        "gas_lin_later:BA-PEN:2026-11:1",
+    ]
+    typed = await chat.send("Ana")
+
+    assert [sent.rule_id for sent in typed] == ["GA-001"]
+    assert await _line(db_pool) == (None, None, None, False)
+    assert await _rows(db_pool) == []
+
+
 async def test_other_uses_the_typed_text_as_the_concept(db_pool: Pool, tmp_path: Path) -> None:
     """R-G45: oth asks for the name and writes the typed text as the row's concept."""
     sheet, folders = FakeSheet(), FakeFolders("root")
@@ -224,6 +304,9 @@ async def test_other_uses_the_typed_text_as_the_concept(db_pool: Pool, tmp_path:
 
     asked = await chat.press(_id("oth"))
     assert _texts(asked) == [("GA-593", "Gastos\nEscribe un nombre corto.")]
+    assert [(button.id, button.title) for button in asked[0].buttons] == [
+        ("gas_lin_ask:BA-PEN:2026-11:1", "Volver"),
+    ]
     assert await _focus(db_pool) == (
         "expenses",
         "linother",

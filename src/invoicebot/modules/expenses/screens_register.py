@@ -19,7 +19,7 @@ from invoicebot.kernel.wiring import InvoiceRefused
 from invoicebot.modules.expenses import after, api, expenses
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.records import Expense
-from invoicebot.modules.expenses.screens import PREFIX, Seams, screen
+from invoicebot.modules.expenses.screens import PREFIX, Seams, later_button, screen
 from invoicebot.modules.expenses.screens_card import row_id
 from invoicebot.modules.expenses.screens_proof import stale
 from invoicebot.modules.expenses.texts_es import PIECES
@@ -48,6 +48,7 @@ def offer_for(ctx: ModuleContext, seams: Seams) -> Offer | None:
             buttons = (
                 Button(id=f"{PREFIX}reg_{expense.id}", title=task.texts[PIECES["register"]]),
                 Button(id=f"{PREFIX}regno_{expense.id}", title=task.texts[PIECES["register_no"]]),
+                later_button(task.texts),
             )
             await task.notify(
                 conn, person, "GA-044", record=expense.number, buttons=buttons, doc=expense.invoice_doc

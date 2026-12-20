@@ -78,6 +78,12 @@ async def _exit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: s
     await ctx.reply("K-004", area=AREA_TITLES[rights.AREA])
 
 
+@screen("later")
+async def _later(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
+    """GA-601: "Después" leaves the question open without touching the focus or any record (R-K46)."""
+    await ctx.reply("GA-601")
+
+
 @screen("row")
 async def _row(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """GA-022's answer, from the person asked or the admin; it needs no focus (D12, R-G20)."""
@@ -173,7 +179,8 @@ async def _picked_without_total(ctx: ModuleContext, _seams: Seams, _msg: Inbound
     expense = await _waiting_expense(ctx, found)
     if expense is not None and found is not None:
         await ctx.set_focus(_TOTAL_STEP, {"expense_id": expense.id, "doc": found[2]})
-        await ctx.reply("GA-013", record=expense.number)
+        back = button(f"card_{expense.id}", ctx.texts[PIECES["back"]])
+        await ctx.reply("GA-013", buttons=(back,), record=expense.number)
 
 
 @step(_TOTAL_STEP)
@@ -187,7 +194,8 @@ async def _picked_total(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, 
         return
     money = reading.typed_amount(text)
     if money is None:
-        await ctx.reply("GA-013", record=expense.number)
+        back = button(f"card_{expense.id}", ctx.texts[PIECES["back"]])
+        await ctx.reply("GA-013", buttons=(back,), record=expense.number)
         return
     typed = (money[0], money[1] or await typed_currency(ctx, expense.id))
     await ctx.set_focus(HOME, {})
