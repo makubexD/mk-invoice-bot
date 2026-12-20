@@ -61,7 +61,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 52    | All modules     | Cap the replies to one person                          | Waiting                              |
 | 55    | Gastos          | Same invoice number twice for one vendor               | Decided: A, built                    |
 | 63    | Host            | The webhook watch alerts only on the desktop           | A: also a Telegram message           |
-| 65    | Catálogo        | Renaming a product to another product's name           | Decided 2026-12-20: A, built          |
+| 65    | Catálogo        | Renaming a product to another product's name           | Decided 2026-12-20: A, built         |
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
 | 73    | Gastos          | A book row typed over before the bot confirmed it      | Decided 2026-12-20: A, built         |
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
