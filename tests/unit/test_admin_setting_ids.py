@@ -28,6 +28,7 @@ def _setting_keys() -> list[str]:
     head, sections = _EXAMPLE.read_text(encoding="utf-8").split("modules: {}\n")
     sections = re.sub(r"(?m)^  # ", "  ", sections)
     raw = yaml.safe_load(head + "modules:\n" + re.sub(r'"<[^<>"\n]*>"', '"1ExampleId0000000"', sections))
+    raw.setdefault("modules", {})["tax"] = {"folder_id": "1ExampleId0000000"}
     shared = {"operations_folder_id": "1ExampleId0000000", "mail": {"account": "ejemplo"}}  # sales needs both
     erp = ErpConfig.model_validate({**raw, **shared, "enabled": list(AVAILABLE)})
     modules = [build(erp, Roles("owner", frozenset()), MagicMock()) for build in AVAILABLE.values()]

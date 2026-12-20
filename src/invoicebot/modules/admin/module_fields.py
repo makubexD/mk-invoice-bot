@@ -109,6 +109,7 @@ FIELDS: Mapping[str, tuple[Field, ...]] = {
     "purchases": (_DRIVE_ACCOUNT, _OPERATIONS, _MAIL),
     "exports": (_DRIVE_ACCOUNT, _OPERATIONS),
     "inbox": (_MAIL,),
+    "tax": (Field(texts.TAX_FOLDER, "modules.tax.folder_id", "folder"),),
 }
 
 
