@@ -26,11 +26,21 @@ def upgrade() -> None:
         "ALTER TABLE expenses_book_rows ADD CONSTRAINT expenses_book_rows_kind_check "
         "CHECK (kind IN ('expense', 'income', 'itf', 'fee'))"
     )
+    op.execute("ALTER TABLE expenses_book_rows DROP CONSTRAINT expenses_book_rows_check")
+    op.execute(
+        "ALTER TABLE expenses_book_rows ADD CONSTRAINT expenses_book_rows_check "
+        "CHECK (origin <> 'bot' OR payment_id IS NOT NULL OR kind IN ('income', 'itf', 'fee'))"
+    )
 
 
 def downgrade() -> None:
-    """Drop the line-to-row link and ``matched_at``, and restore the previous kind check."""
+    """Drop the line-to-row link and ``matched_at``, and restore the previous checks."""
     op.execute("DELETE FROM expenses_book_rows WHERE kind = 'fee'")
+    op.execute("ALTER TABLE expenses_book_rows DROP CONSTRAINT expenses_book_rows_check")
+    op.execute(
+        "ALTER TABLE expenses_book_rows ADD CONSTRAINT expenses_book_rows_check "
+        "CHECK (origin <> 'bot' OR payment_id IS NOT NULL OR kind IN ('income', 'itf'))"
+    )
     op.execute("ALTER TABLE expenses_book_rows DROP CONSTRAINT expenses_book_rows_kind_check")
     op.execute(
         "ALTER TABLE expenses_book_rows ADD CONSTRAINT expenses_book_rows_kind_check "
