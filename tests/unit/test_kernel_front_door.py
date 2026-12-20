@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from invoicebot.channels.base import Attachment, InboundMessage
-from invoicebot.kernel.front_door import Claim, Decision, Pass, PassAndCloseFocus, decide
+from invoicebot.kernel.front_door import Claim, Decision, Pass, PassAndCloseFocus, _open_archive, decide
 from invoicebot.kernel.registry import FileSteps, Focus, MenuEntry, Module, ModuleContext, Registry
 from invoicebot.kernel.texts import Catalog
 
@@ -202,3 +202,63 @@ def test_decide_other_step_or_old_focus_reads_the_word_as_a_command() -> None:
     """R-A23: only a live free-text step keeps the word."""
     assert _claimed(_decide_typed("ventas", "menu")) == ("ventas", "command")
     assert _claimed(_decide_typed("ventas", "typing", age_minutes=600)) == ("ventas", "command")
+
+
+ARCHIVE = Attachment(kind="zip", media_ref="mz", mime="application/zip", size=10, name="estados.zip")
+BANK = replace(
+    GASTOS,
+    name="bank",
+    commands=(MenuEntry("bank", "Banco"),),
+    button_prefix="ba_",
+    catalog=Catalog(prefix="BA-", entries={}),
+    files=FileSteps(frozenset({"foto"}), lambda _focus: None, "foto", zips=True),
+)
+ZIP_REGISTRY = Registry.build([BANK, replace(GASTOS, name="gastos")], BOT_COMMANDS)
+
+
+def _zip_msg() -> InboundMessage:
+    return InboundMessage(
+        channel="telegram",
+        external_id="2",
+        profile_id="p1",
+        sender_role="owner",
+        refused_file=True,
+        archive=ARCHIVE,
+        received_at=NOW,
+    )
+
+
+def test_zip_at_a_zips_file_step_becomes_the_attachment() -> None:
+    """R-G55: a kept zip at a file step of a module that takes zips is claimed with the zip attachment."""
+    msg = _zip_msg()
+    focus = Focus("bank", "foto", {}, NOW - timedelta(minutes=5))
+
+    opened = _open_archive(msg, ZIP_REGISTRY, focus, TIMEOUT)
+
+    assert opened.attachments == [ARCHIVE]
+    assert opened.refused_file is False
+    assert decide(opened, ZIP_REGISTRY, focus, TIMEOUT, BOT_COMMANDS) == Claim(BANK, "focus")
+
+
+def test_zip_at_a_module_without_zips_stays_refused() -> None:
+    """R-G55: a module that does not take zips leaves the message unchanged."""
+    msg = _zip_msg()
+    focus = Focus("gastos", "foto", {}, NOW - timedelta(minutes=5))
+
+    assert _open_archive(msg, ZIP_REGISTRY, focus, TIMEOUT) is msg
+
+
+@pytest.mark.parametrize("focus", [None, Focus("bank", "foto", {}, NOW - timedelta(minutes=121))])
+def test_zip_without_a_live_focus_stays_refused(focus: Focus | None) -> None:
+    """R-G55: with no live focus the zip is not opened for a module."""
+    msg = _zip_msg()
+
+    assert _open_archive(msg, ZIP_REGISTRY, focus, TIMEOUT) is msg
+
+
+def test_zip_at_another_step_stays_refused() -> None:
+    """R-G55: a zip at a step that is not a file step of the module stays refused."""
+    msg = _zip_msg()
+    focus = Focus("bank", "monto", {}, NOW - timedelta(minutes=5))
+
+    assert _open_archive(msg, ZIP_REGISTRY, focus, TIMEOUT) is msg

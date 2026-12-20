@@ -348,7 +348,8 @@ class FileSteps:
     ``record`` identifies the record a file at another step would join, or None when the focus has none;
     ``named`` words it for the question with the texts in use ("el gasto G-2026-11-14"); ``attach_step`` is
     the step that attaches such a file. With ``ask_elsewhere`` off, a file at another step goes to capture
-    as if the module took none. Focus state keys starting with ``k_`` belong to the kernel.
+    as if the module took none. With ``zips``, a .zip sent at a file step reaches the module as its attachment
+    (R-G55). Focus state keys starting with ``k_`` belong to the kernel.
     """
 
     steps: frozenset[str]
@@ -356,6 +357,7 @@ class FileSteps:
     attach_step: str
     named: Callable[[str, Mapping[str, str]], str] | None = None
     ask_elsewhere: bool = True
+    zips: bool = False
 
 
 @dataclass(frozen=True)
