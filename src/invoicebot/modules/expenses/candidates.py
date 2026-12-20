@@ -29,6 +29,7 @@ _OWN_NOTE_TITLE = re.compile(
     r"(?:[ \t]*\r?$|[ \t]+electr[oó]nica(?![ \t]*(?::|relacionad|asociad|aplicad|emitid))|[ \t]+r\.?u\.?c\b)",
     re.IGNORECASE | re.MULTILINE,
 )
+_RELATED_HEADING = re.compile(r"\bdocumentos?\s+relacionados?\b", re.IGNORECASE)
 #: A note's number mention, never taken for the invoice's number.
 _NOTE_NUMBER = re.compile(
     r"\bnota\s+de\s+(?:cr[eé]dito|d[eé]bito)"
@@ -49,7 +50,9 @@ _INVOICE_TITLE = re.compile(
 def _is_note(text: str) -> bool:
     """Whether ``text`` is a credit or debit note rather than an invoice that mentions one."""
     plain = unicodedata.normalize("NFKC", text)
-    if _OWN_NOTE_TITLE.search(plain):
+    own = _OWN_NOTE_TITLE.search(plain)
+    # Under a "documentos relacionados" heading a note on its own line is a table row, not a title.
+    if own is not None and _RELATED_HEADING.search(plain, 0, own.start()) is None:
         return True
     note = _NOTE_NUMBER.search(plain)
     if note is None:
