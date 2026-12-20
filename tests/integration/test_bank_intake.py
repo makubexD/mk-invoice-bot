@@ -28,7 +28,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import clear_expenses
-from integration.expenses_fakes import FakeFolders, FakeMedia
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
 from invoicebot.api.intake_route import persist
 from invoicebot.channels.base import Attachment, InboundMessage, OutboundMessage
 from invoicebot.config.models import MediaLimits, MediaMaxBytes
@@ -37,7 +37,9 @@ from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.pdf_unlock import UnlockedPdf
 from invoicebot.kernel.registry import PARKED_STEP
 from invoicebot.kernel.setting_store import StoredSetting
+from invoicebot.kernel.storage import StorageRefused
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import api, ids, intake
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.pdfunlock.unlock import HelperUnlocker
@@ -55,6 +57,15 @@ PDF = "application/pdf"
 NAME_PEN = "2026-11_BA_SOL_1234.pdf"
 NAME_USD = "2026-11_BB_DOL_5678.pdf"
 OLD_PEN = "2026-11_BA-PEN_PEN_1234.pdf"
+NAME_COPY = "2026-11_BA_SOL_1234 (2).pdf"
+MOVES = (
+    "03-11 ALTURA UNO 100.00 500.00",
+    "05-11 ALTURA DOS 250.50 750.50",
+    "07-11 BAJADA TRES 40.99- 709.51",
+    "09-11 BAJADA CUATRO 60.00- 649.51",
+)
+SUMMARY = "0.00 200.00 100.50 40.99 60.00 50.00 0.00 649.51 0.00"
+BAD_SUMMARY = "0.00 200.01 100.50 40.99 60.00 50.00 0.00 649.51 0.00"
 HEADING = "Admin · Estados de cuenta\n"
 BA_PEN = {
     "code": "BA-PEN",
@@ -88,6 +99,19 @@ def _pen(currency: str = "SOLES", end: date = date(2026, 11, 30), **totals: floa
 
 def _usd(password: str | None = PASSWORD) -> bytes:
     lines = month_lines_of("5678", "USD", "NOVIEMBRE", 2026)
+    return statement_pdf(lines, password=password)
+
+
+def _with_lines(
+    first: str = "ALTURA UNO", *, summary: str | None = SUMMARY, password: str | None = None
+) -> bytes:
+    """A Banco A statement whose movement lines match ``summary`` (R-G42)."""
+    lines = range_lines(
+        "1234", "SOLES", date(2026, 11, 1), date(2026, 11, 30), total_in=None, total_out=None, closing=None
+    )
+    lines += [f"03-11 {first} 100.00 500.00", *MOVES[1:]]
+    if summary is not None:
+        lines.append(summary)
     return statement_pdf(lines, password=password)
 
 
@@ -138,23 +162,31 @@ class _Unlocker:
 class _Bank:
     """The owner in the bank's waiting step, with the Drive tree the intake writes to."""
 
-    def __init__(self, pool: Pool, tmp_path: Path) -> None:
+    def __init__(self, pool: Pool, tmp_path: Path, *, expenses: bool = False) -> None:
         self.pool = pool
         self.folders = FakeFolders("root")
+        self.sheet = FakeSheet()
         self.media = FakeMedia()
         self.unlocker = _Unlocker()
+        accounts = [{**BA_PEN, "password_secret": "bank_ba_pen"}, BB_USD] if expenses else [BA_PEN, BB_USD]
         deps = ModuleDeps(
             sunat=catalog_fake_sunat(),
             company_ruc=COMPANY_RUC,
             folders=self.folders,
+            sheets=self.sheet,
             media=self.media,
+            data_dir=tmp_path,
             media_limits=_media_limits(),
             pdf_unlocker=self.unlocker,
         )
-        self.chat = CatalogChat(
-            pool, tmp_path, "telegram", factories={"bank": api.build}, deps=deps, sender=OWNER
+        factories = (
+            {"bank": api.build, "expenses": AVAILABLE["expenses"]} if expenses else {"bank": api.build}
         )
-        self.chat.erp_modules = {"bank": {"statements_folder_id": "root", "accounts": [BA_PEN, BB_USD]}}
+        self.chat = CatalogChat(pool, tmp_path, "telegram", factories=factories, deps=deps, sender=OWNER)
+        modules: dict[str, Any] = {"bank": {"statements_folder_id": "root", "accounts": accounts}}
+        if expenses:
+            modules["expenses"] = SETTINGS
+        self.chat.erp_modules = modules
 
     async def open(self) -> None:
         self.chat.at(NOW)
@@ -221,6 +253,23 @@ class _Bank:
         async with self.pool.connection() as conn:
             return await bank_store.statements_of_month(conn, 2026, 11)
 
+    async def line_count(self) -> int:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT count(*) FROM bank_lines WHERE account_code = 'BA-PEN' AND year = 2026 AND month = 11"
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return int(row[0])
+
+    async def lines_read(self) -> bool:
+        async with self.pool.connection() as conn:
+            return await bank_store.lines_read(conn, "BA-PEN", 2026, 11)
+
+    async def audit_details(self, action: str) -> list[dict[str, Any]]:
+        async with self.pool.connection() as conn:
+            return await kernel_store.audit_details(conn, "bank", action, "statement:BA-PEN:2026-11")
+
     async def focus(self) -> str | None:
         async with self.pool.connection() as conn:
             focus = await kernel_store.get_focus(conn, OWNER)
@@ -255,6 +304,23 @@ async def bank(db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture) 
         # sees it. Taking the window here keeps it out of every bank test; the kernel tests cover it.
         await claim(conn, "K-033:bank", timedelta(days=1))
     chat = _Bank(db_pool, tmp_path)
+    await chat.open()
+    yield chat
+    assert PASSWORD not in await chat.stored_text()
+    assert PASSWORD not in caplog.text
+    assert all(PASSWORD.encode() not in data for _, _, data, _ in chat.uploads())
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def copy_bank(db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> AsyncIterator[_Bank]:
+    """An open waiting step with expenses on for the statement copy tests (R-G56)."""
+    caplog.set_level("DEBUG")
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+        await claim(conn, "K-033:bank", timedelta(days=1))
+    chat = _Bank(db_pool, tmp_path, expenses=True)
     await chat.open()
     yield chat
     assert PASSWORD not in await chat.stored_text()
@@ -843,11 +909,335 @@ async def test_a_shutdown_gives_up_on_an_upload_that_never_returns(
     assert (cut.__dict__["account"], cut.__dict__["period"]) == ("BA-PEN", "2026-11")
 
 
+async def test_a_shutdown_gives_up_on_a_copy_upload_that_never_returns(
+    copy_bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G56, E-D121, E-D123: a copy upload that never returns is named as unused, not as missing a row."""
+    monkeypatch.setattr(intake, "_FINISH_S", 0.1)
+    await _seed_month(copy_bank, _with_lines())
+    upload = _HeldUpload(copy_bank, monkeypatch)
+    await copy_bank.deliver([copy_bank.message(_with_lines("ALTURA OTRA"))])
+    async with asyncio.timeout(10):
+        await upload.stored.wait()
+        await _shut_down(copy_bank)
+
+    assert upload.cancelled
+    assert "statement copy may be in Drive unused; send it again" in caplog.messages
+    assert "statement may be in Drive with no row; send it again" not in caplog.messages
+
+
+async def test_a_copy_upload_finishing_in_the_extra_time_is_saved(
+    copy_bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G56, E-D123: a copy upload that finishes during the shutdown's extra time logs the copy as saved."""
+    caplog.set_level(logging.INFO, logger=intake.__name__)
+    await _seed_month(copy_bank, _with_lines())
+    upload = _HeldUpload(copy_bank, monkeypatch)
+    await copy_bank.deliver([copy_bank.message(_with_lines("ALTURA OTRA"))])
+    async with asyncio.timeout(10):
+        await upload.stored.wait()
+
+    stopping = asyncio.create_task(_shut_down(copy_bank))
+    await asyncio.sleep(0.2)  # the cancel has reached the job
+    upload.release.set()
+    await stopping
+
+    assert "statement copy saved in the shutdown's extra time" in caplog.messages
+
+
 async def test_nothing_is_read_from_drive_after_the_upload(bank: _Bank) -> None:
     """R-G33: what is still missing is read first, so a Drive failure cannot undo a stored file's row."""
     await bank.send(_pen())
 
     assert bank.folders.calls[-1][0] == "put_file"
+
+
+async def _seed_month(bank: _Bank, data: bytes, name: str = NAME_PEN) -> tuple[str, str]:
+    """Seed the month's file in Drive and a row whose lines were never read (R-G56)."""
+    folder_id = await bank.year_folder("Banco A", "Soles")
+    file_id = await bank.folders.put_file(folder_id, name, data, PDF)
+    async with bank.pool.connection() as conn:
+        await bank_store.record_statement(
+            conn,
+            account_code="BA-PEN",
+            year=2026,
+            month=11,
+            file_id=file_id,
+            file_name=name,
+            total_in=None,
+            total_out=None,
+            closing_balance=None,
+            filed_by=OWNER,
+        )
+    return folder_id, file_id
+
+
+async def test_different_pdf_for_an_unread_row_is_saved_as_a_copy(copy_bank: _Bank) -> None:
+    """R-G56: a different PDF for a filed month with unread lines is saved as (2) and read; BA-044."""
+    folder_id, first_id = await _seed_month(copy_bank, _with_lines())
+    before = len(copy_bank.uploads())
+
+    replies = await copy_bank.send(_with_lines("ALTURA OTRA"))
+
+    assert [r.rule_id for r in replies] == ["BA-044"]
+    assert replies[0].text == (
+        f"{HEADING}Ya tenía {NAME_PEN} y este es distinto. Guardé este como {NAME_COPY} "
+        "y leí sus movimientos: 4."
+    )
+    assert [args[1] for args in copy_bank.uploads()[before:]] == [NAME_COPY]
+    assert NAME_COPY in copy_bank.folders.files_in(folder_id)
+    row = (await copy_bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == (first_id, NAME_PEN)
+    assert (row.total_in, row.total_out, row.closing_balance) == (
+        Decimal("350.50"),
+        Decimal("100.99"),
+        Decimal("649.51"),
+    )
+    assert await copy_bank.line_count() == 4
+    assert await copy_bank.lines_read() is True
+    assert await copy_bank.audit_details("statement_copy_saved") == [{"copy": NAME_COPY, "count": 4}]
+
+
+async def test_same_plain_pdf_again_for_an_unread_row_is_not_uploaded(copy_bank: _Bank) -> None:
+    """R-G56: the same plain PDF for a filed month with unread lines is not saved again; BA-023."""
+    folder_id, first_id = await _seed_month(copy_bank, _with_lines())
+    before = len(copy_bank.uploads())
+
+    replies = await copy_bank.send(_with_lines())
+
+    assert [r.rule_id for r in replies] == ["BA-023"]
+    assert replies[0].text == f"{HEADING}Ya tenía {NAME_PEN}. Ahora leí sus movimientos: 4."
+    assert copy_bank.uploads()[before:] == []
+    assert list(copy_bank.folders.files_in(folder_id)) == [NAME_PEN]
+    row = (await copy_bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == (first_id, NAME_PEN)
+    assert await copy_bank.line_count() == 4
+    assert await copy_bank.audit_details("statement_lines_read") == [{"count": 4}]
+
+
+async def test_same_locked_pdf_again_for_an_unread_row_is_not_uploaded(copy_bank: _Bank) -> None:
+    """R-G56, E-D749: same extracted text as the saved copy, so a locked PDF is not saved again; BA-023."""
+    folder_id, first_id = await _seed_month(copy_bank, _with_lines())
+    before = len(copy_bank.uploads())
+
+    replies = await copy_bank.send(_with_lines(password=PASSWORD))
+
+    assert [r.rule_id for r in replies] == ["BA-023"]
+    assert replies[0].text == f"{HEADING}Ya tenía {NAME_PEN}. Ahora leí sus movimientos: 4."
+    assert copy_bank.uploads()[before:] == []
+    assert list(copy_bank.folders.files_in(folder_id)) == [NAME_PEN]
+    row = (await copy_bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == (first_id, NAME_PEN)
+    assert await copy_bank.line_count() == 4
+
+
+async def test_different_pdf_after_lines_were_read_is_not_uploaded(copy_bank: _Bank) -> None:
+    """R-G56: once the month's lines were read, a different PDF changes nothing; BA-008."""
+    first = await copy_bank.send(_with_lines())
+    assert [r.rule_id for r in first] == ["BA-002"]
+    before = len(copy_bank.uploads())
+
+    replies = await copy_bank.send(_with_lines("ALTURA OTRA"))
+
+    assert [r.rule_id for r in replies] == ["BA-008"]
+    assert copy_bank.uploads()[before:] == []
+    row = (await copy_bank.rows())["BA-PEN"]
+    assert row.file_name == NAME_PEN
+    assert await copy_bank.line_count() == 4
+
+
+async def test_different_pdf_whose_lines_do_not_add_up_is_not_uploaded(copy_bank: _Bank) -> None:
+    """R-G56, R-G42: a different PDF whose lines do not add up is not saved; admins get BA-027."""
+    folder_id, _ = await _seed_month(copy_bank, _with_lines())
+    before = len(copy_bank.uploads())
+    last_id = await copy_bank.last_outbox_id()
+
+    await copy_bank.send(_with_lines("ALTURA OTRA", summary=BAD_SUMMARY))
+
+    queued = await copy_bank.queued_after(last_id)
+    assert "BA-027" in [message.rule_id for message in queued]
+    assert copy_bank.uploads()[before:] == []
+    assert list(copy_bank.folders.files_in(folder_id)) == [NAME_PEN]
+    assert await copy_bank.line_count() == 0
+    assert await copy_bank.lines_read() is False
+
+
+async def test_taken_copy_name_gets_the_next_number(copy_bank: _Bank) -> None:
+    """R-G56: when (2) is taken by another content, the copy is saved as (3)."""
+    folder_id, first_id = await _seed_month(copy_bank, _with_lines())
+    await copy_bank.folders.put_file(folder_id, NAME_COPY, _with_lines("ALTURA DOS"), PDF)
+    before = len(copy_bank.uploads())
+
+    replies = await copy_bank.send(_with_lines("ALTURA TRES"))
+
+    assert [r.rule_id for r in replies] == ["BA-044"]
+    assert "Guardé este como 2026-11_BA_SOL_1234 (3).pdf" in replies[0].text
+    assert [args[1] for args in copy_bank.uploads()[before:]] == ["2026-11_BA_SOL_1234 (3).pdf"]
+    files = copy_bank.folders.files_in(folder_id)
+    assert set(files) == {NAME_PEN, NAME_COPY, "2026-11_BA_SOL_1234 (3).pdf"}
+    assert _text_of(files[NAME_COPY]) == _text_of(_with_lines("ALTURA DOS"))
+    row = (await copy_bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == (first_id, NAME_PEN)
+
+
+async def test_different_pdf_for_a_drive_file_without_a_row_is_recorded_as_copy(copy_bank: _Bank) -> None:
+    """R-G56: a different PDF for a month only in Drive is saved as (2) and a new row records the copy."""
+    folder_id = await copy_bank.year_folder("Banco A", "Soles")
+    first_id = await copy_bank.folders.put_file(folder_id, NAME_PEN, _with_lines(), PDF)
+    before = len(copy_bank.uploads())
+
+    replies = await copy_bank.send(_with_lines("ALTURA OTRA"))
+
+    assert [r.rule_id for r in replies] == ["BA-002"]
+    assert f"Lo guardé como {NAME_COPY}." in replies[0].text
+    assert [args[1] for args in copy_bank.uploads()[before:]] == [NAME_COPY]
+    items = await copy_bank.folders.children(folder_id)
+    copy_id = next(item.id for item in items if item.name == NAME_COPY)
+    row = (await copy_bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == (copy_id, NAME_COPY)
+    assert row.file_id != first_id
+    assert (row.total_in, row.total_out, row.closing_balance) == (
+        Decimal("350.50"),
+        Decimal("100.99"),
+        Decimal("649.51"),
+    )
+    assert await copy_bank.line_count() == 4
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [_with_lines(password=PASSWORD), b"synthetic, not a PDF"],
+    ids=["locked", "unreadable"],
+)
+async def test_an_unopenable_candidate_counts_as_different_and_gets_a_copy(
+    copy_bank: _Bank, candidate: bytes
+) -> None:
+    """R-G56: a locked or unreadable month file counts as different, so the new PDF is saved as (2)."""
+    folder_id, first_id = await _seed_month(copy_bank, candidate)
+    before = len(copy_bank.uploads())
+
+    replies = await copy_bank.send(_with_lines("ALTURA OTRA"))
+
+    assert [r.rule_id for r in replies] == ["BA-044"]
+    assert [args[1] for args in copy_bank.uploads()[before:]] == [NAME_COPY]
+    assert NAME_COPY in copy_bank.folders.files_in(folder_id)
+    row = (await copy_bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == (first_id, NAME_PEN)
+    assert await copy_bank.line_count() == 4
+    assert await copy_bank.lines_read() is True
+
+
+async def test_a_failed_unlock_of_the_drive_copy_still_saves_the_statement(
+    copy_bank: _Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G56: a RuntimeError opening the Drive copy leaves it as different; the new PDF is saved as (2)."""
+    folder_id, first_id = await _seed_month(copy_bank, _with_lines())
+    unlock = copy_bank.unlocker.unlock
+
+    async def only_the_copy(data: bytes, names: Sequence[str]) -> UnlockedPdf:
+        if not names:
+            raise RuntimeError("helper crashed")
+        return await unlock(data, names)
+
+    monkeypatch.setattr(copy_bank.unlocker, "unlock", only_the_copy)
+    before = len(copy_bank.uploads())
+
+    replies = await copy_bank.send(_with_lines("ALTURA OTRA"))
+
+    assert [r.rule_id for r in replies] == ["BA-044"]
+    assert [args[1] for args in copy_bank.uploads()[before:]] == [NAME_COPY]
+    assert NAME_COPY in copy_bank.folders.files_in(folder_id)
+    row = (await copy_bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == (first_id, NAME_PEN)
+    assert await copy_bank.line_count() == 4
+
+
+async def test_custom_pattern_ending_in_cuenta_gets_a_copy(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G56: with a pattern ending in "({cuenta})" a different PDF is saved as the next copy name."""
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    original = "2026-11_SOL (1234).pdf"
+    copy = "2026-11_SOL (1234) (2).pdf"
+    bank = _Bank(db_pool, tmp_path, expenses=True)
+    bank.chat.erp_modules["bank"]["file_name"] = "{año}-{mes}_{moneda} ({cuenta})"
+    await bank.open()
+    folder_id, first_id = await _seed_month(bank, _with_lines(), name=original)
+    before = len(bank.uploads())
+
+    replies = await bank.send(_with_lines("ALTURA OTRA"))
+
+    assert [r.rule_id for r in replies] == ["BA-044"]
+    assert f"Guardé este como {copy}" in replies[0].text
+    assert [args[1] for args in bank.uploads()[before:]] == [copy]
+    assert copy in bank.folders.files_in(folder_id)
+    row = (await bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == (first_id, original)
+    assert await bank.lines_read() is True
+
+
+async def test_a_missing_month_file_and_unreadable_row_file_still_get_the_copy(copy_bank: _Bank) -> None:
+    """R-G56: a row whose file is gone and unreadable still saves a different PDF as (2); BA-044."""
+    copy_bank.folders.fail("read_file", times=1, error=StorageRefused)
+    async with copy_bank.pool.connection() as conn:
+        await bank_store.record_statement(
+            conn,
+            account_code="BA-PEN",
+            year=2026,
+            month=11,
+            file_id="gone-file-id",
+            file_name=NAME_PEN,
+            total_in=None,
+            total_out=None,
+            closing_balance=None,
+            filed_by=OWNER,
+        )
+    before = len(copy_bank.uploads())
+
+    replies = await copy_bank.send(_with_lines("ALTURA OTRA"))
+
+    assert [r.rule_id for r in replies] == ["BA-044"]
+    assert f"Guardé este como {NAME_COPY}" in replies[0].text
+    assert [args[1] for args in copy_bank.uploads()[before:]] == [NAME_COPY]
+    folder_id = await copy_bank.year_folder("Banco A", "Soles")
+    assert NAME_COPY in copy_bank.folders.files_in(folder_id)
+    row = (await copy_bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == ("gone-file-id", NAME_PEN)
+    assert await copy_bank.line_count() == 4
+    assert await copy_bank.lines_read() is True
+
+
+async def test_a_copy_with_the_same_text_is_reused_without_upload(copy_bank: _Bank) -> None:
+    """R-G56: a new PDF with the same text as an earlier copy is not uploaded; BA-044 names (2)."""
+    folder_id, first_id = await _seed_month(copy_bank, _with_lines())
+    await copy_bank.folders.put_file(folder_id, NAME_COPY, _with_lines("ALTURA DOS"), PDF)
+    before = len(copy_bank.uploads())
+
+    replies = await copy_bank.send(_with_lines("ALTURA DOS"))
+
+    assert [r.rule_id for r in replies] == ["BA-044"]
+    assert f"Guardé este como {NAME_COPY}" in replies[0].text
+    assert copy_bank.uploads()[before:] == []
+    assert set(copy_bank.folders.files_in(folder_id)) == {NAME_PEN, NAME_COPY}
+    row = (await copy_bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == (first_id, NAME_PEN)
+    assert await copy_bank.line_count() == 4
+    assert await copy_bank.audit_details("statement_copy_saved") == [{"copy": NAME_COPY, "count": 4}]
+
+
+async def test_same_text_as_the_original_for_a_drive_only_month_is_not_uploaded(copy_bank: _Bank) -> None:
+    """R-G56: with no row, a PDF with the same text as the original in Drive is not uploaded."""
+    folder_id = await copy_bank.year_folder("Banco A", "Soles")
+    original_id = await copy_bank.folders.put_file(folder_id, NAME_PEN, _with_lines(), PDF)
+    before = len(copy_bank.uploads())
+
+    replies = await copy_bank.send(_with_lines())
+
+    assert [r.rule_id for r in replies] == ["BA-002"]
+    assert f"Ya estaba en Drive como {NAME_PEN}." in replies[0].text
+    assert copy_bank.uploads()[before:] == []
+    row = (await copy_bank.rows())["BA-PEN"]
+    assert (row.file_id, row.file_name) == (original_id, NAME_PEN)
+    assert await copy_bank.line_count() == 4
 
 
 async def test_zip_with_two_statements_files_both(bank: _Bank) -> None:

@@ -138,6 +138,9 @@ BANK = Catalog(
         ),
         "BA-042": "Escribe una sola dirección de correo, como estados@banco.example.",
         "BA-043": "Faltan por enviar ({n}):\n{lines}",
+        "BA-044": (
+            "Ya tenía {name} y este es distinto. Guardé este como {copy} y leí sus movimientos: {count}."
+        ),
         "BA-050": "Sin cambios, no parecen estados de cuenta: {names}.",
         "BA-051": "No pude abrir con las claves guardadas: {names}. Envía sin clave lo que falte.",
         "BA-052": "No pude abrir el .zip. Si pesa mucho, envíalo en partes o manda los PDF sueltos.",
@@ -214,6 +217,7 @@ BANK = Catalog(
         "title": ("el banco y su moneda", "Banco A · PEN"),
         "account": ("la cuenta", "Cuenta soles"),
         "action": ("lo que se hizo con el archivo", "Guardado como"),
+        "copy": ("el nombre con el que guardé el nuevo", "2026-11_soles (2).pdf"),
         "currency": ("la moneda del PDF", "USD"),
         "last": ("el último mes completo", "noviembre"),
         "lines": ("los estados que faltan", "· Cuenta soles: octubre"),

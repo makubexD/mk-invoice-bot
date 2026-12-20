@@ -141,4 +141,5 @@ RULES: dict[str, Rule] = {
     "BR-O08": Rule("BR-O08", None, "BR-O08"),
     "BR-O09": Rule("BR-O09", None, "BR-O09"),
     "BR-O10": Rule("BR-O10", None, "BR-O10"),
+    "BR-O11": Rule("BR-O11", None, "BR-O11"),
 }
