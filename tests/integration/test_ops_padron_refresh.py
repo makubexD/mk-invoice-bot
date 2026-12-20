@@ -6,6 +6,7 @@ import asyncio
 import io
 import zipfile
 from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,9 +18,10 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot import padron
 from invoicebot.config.models import Padron
-from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
+from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_is_due, refresh_padron
 from invoicebot.padron import ImportResult
-from invoicebot.store.padron import PadronRow, lookup
+from invoicebot.store import kv
+from invoicebot.store.padron import RUC_LOADED_KEY, PadronRow, lookup
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -289,3 +291,31 @@ async def test_refresh_reports_a_padron_that_stayed_locked_and_keeps_the_old_row
         found = await lookup(conn, SECOND_RUC)
     assert found is not None
     assert found.razon_social == "VIEJA"
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def empty_loaded_at(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
+    """Start and end each test with no stored padrón load time."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM kv WHERE key = %s", (RUC_LOADED_KEY,))
+    yield
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM kv WHERE key = %s", (RUC_LOADED_KEY,))
+
+
+async def test_refresh_is_due_for_a_padron_loaded_15_days_ago(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O10: loaded 15 days ago is due."""
+    async with db_pool.connection() as conn:
+        await kv.put(conn, RUC_LOADED_KEY, (datetime.now(UTC) - timedelta(days=15)).isoformat(), ttl=None)
+    assert await refresh_is_due(db_pool, _cfg(), "America/Lima") is True
+
+
+async def test_refresh_is_not_due_for_a_padron_loaded_just_now(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O10: loaded now is not due."""
+    async with db_pool.connection() as conn:
+        await kv.put(conn, RUC_LOADED_KEY, datetime.now(UTC).isoformat(), ttl=None)
+    assert await refresh_is_due(db_pool, _cfg(), "America/Lima") is False

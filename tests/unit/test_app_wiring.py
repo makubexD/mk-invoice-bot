@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from datetime import date, time
+from datetime import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -933,18 +933,41 @@ def test_folder_flows_are_the_flows_with_a_onedrive_folder() -> None:
 async def test_padron_refresh_failure_fails_the_daily_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """A failed padrón download fails the run, so BR-O06 tells the admins."""
 
-    async def today(_pool: object, _tz: str) -> date:
-        return date(2026, 12, 14)
+    async def due(_pool: object, _padron: object, _tz: str) -> bool:
+        return True
 
     async def refresh(*_args: object) -> None:
         raise PadronRefreshError("status")
 
-    monkeypatch.setattr(app_module, "_owner_today", today)
+    monkeypatch.setattr(app_module, "refresh_is_due", due)
     monkeypatch.setattr(app_module, "refresh_padron", refresh)
     cfg = SimpleNamespace(
         owner=SimpleNamespace(timezone="UTC"),
-        sunat=SimpleNamespace(padron=SimpleNamespace(weekday=date(2026, 12, 14).weekday())),
+        sunat=SimpleNamespace(padron=SimpleNamespace()),
     )
     with pytest.raises(TaskDegraded, match="padron refresh failed") as raised:
         await app_module._run_padron_refresh(cast(Any, None), cast(Any, None), cast(Any, cfg), Path())
     assert isinstance(raised.value.__cause__, PadronRefreshError)
+
+
+async def test_padron_refresh_skips_the_download_when_not_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BR-O10: _run_padron_refresh does not download the padrón when refresh_is_due is False."""
+    called = False
+
+    async def not_due(_pool: object, _padron: object, _tz: str) -> bool:
+        return False
+
+    async def refresh(*_args: object) -> None:
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(app_module, "refresh_is_due", not_due)
+    monkeypatch.setattr(app_module, "refresh_padron", refresh)
+    cfg = SimpleNamespace(
+        owner=SimpleNamespace(timezone="UTC"),
+        sunat=SimpleNamespace(padron=SimpleNamespace()),
+    )
+
+    await app_module._run_padron_refresh(cast(Any, None), cast(Any, None), cast(Any, cfg), Path())
+
+    assert not called

@@ -30,6 +30,7 @@ from invoicebot.pipeline.outgoing import queue_rate_limited_alert
 from invoicebot.queue.held import AREA_LOST
 from invoicebot.rules.messages_es import BACKUP_REASON_DESC, MESSAGES
 from invoicebot.store import ops_state, padron
+from invoicebot.store.clock import db_now
 from invoicebot.store.db import Pool
 from invoicebot.store.ops_state import not_claimed_since
 
@@ -184,11 +185,11 @@ async def _queue_stale_alerts(
         ):
             queued.append({"rule_id": RULE_DAILY_STALE, "task": key})
     loaded = await padron.loaded_at(conn)
-    db_now = (await (await conn.execute("SELECT now()")).fetchone() or (None,))[0]
-    if loaded is not None and db_now is not None and db_now - loaded > PADRON_STALE_AFTER:
-        text = MESSAGES[RULE_PADRON_STALE].format(days=(db_now - loaded).days)
+    now = await db_now(conn)
+    if loaded is not None and now - loaded > PADRON_STALE_AFTER:
+        text = MESSAGES[RULE_PADRON_STALE].format(days=(now - loaded).days)
         if await queue_rate_limited_alert(conn, profiles, RULE_PADRON_STALE, every, RULE_PADRON_STALE, text):
-            queued.append({"rule_id": RULE_PADRON_STALE, "age_days": (db_now - loaded).days})
+            queued.append({"rule_id": RULE_PADRON_STALE, "age_days": (now - loaded).days})
     return queued
 
 

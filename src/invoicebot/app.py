@@ -155,7 +155,7 @@ from invoicebot.ops.google_signin import (
     finish,
 )
 from invoicebot.ops.housekeeping import housekeep
-from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
+from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_is_due, refresh_padron
 from invoicebot.ops.reset import BackgroundReset
 from invoicebot.ops.selfcheck import Watch, disk_used_pct, selfcheck_forever
 from invoicebot.ops.supervision import Supervision
@@ -1869,7 +1869,8 @@ def _daily_tasks(cfg: Config, runs: DailyRuns) -> list[DailyTask]:
     Retention runs ``RETENTION_DELAY`` after the backup; the sum is taken on a
     ``date.min`` base so a late backup wraps to the next day's early time.
     Housekeeping runs at the retention time. The padrón refresh runs at its
-    configured weekly time, its task checking the weekday when it runs (S12.4).
+    configured weekly time; its task checks whether a refresh is due against
+    the stored load time instead of the weekday (S12.4, BR-O10).
     The GitHub App health check runs at the digest time only when GitHub is
     configured; so do the Google and Microsoft token checks (R-6.7), each only when it has accounts.
     """
@@ -1959,9 +1960,11 @@ async def _run_backup(settings: Settings, cfg: Config, pool: Pool, drive: Drive)
 
 
 async def _run_padron_refresh(pool: Pool, http: httpx.AsyncClient, cfg: Config, data_dir: Path) -> None:
-    """Refresh the padrón on its configured weekday; a failed download is logged and fails the run (S12.4)."""
-    today = await _owner_today(pool, cfg.owner.timezone)
-    if today.weekday() != cfg.sunat.padron.weekday:
+    """Refresh the padrón when due, catching up after a missed week or failed run (BR-O10).
+
+    A failed download is logged and fails the run (S12.4).
+    """
+    if not await refresh_is_due(pool, cfg.sunat.padron, cfg.owner.timezone):
         return
     try:
         await refresh_padron(pool, http, cfg.sunat.padron, data_dir)
