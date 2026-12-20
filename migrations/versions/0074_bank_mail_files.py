@@ -4,7 +4,7 @@ Expand-only: the previous image never reads the table and ignores its rows. A ro
 so the mails taken while the new image ran are not filed afterwards.
 
 Revision ID: 0074
-Revises: 0072
+Revises: 0073
 Create Date: 2026-12-20
 """
 
@@ -12,7 +12,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "0074"
-down_revision: str | None = "0072"
+down_revision: str | None = "0073"
 branch_labels: str | None = None
 depends_on: str | None = None
 

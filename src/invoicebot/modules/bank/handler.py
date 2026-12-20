@@ -24,6 +24,11 @@ class BankHandler:
         self._seams = seams
         self._reading = asyncio.Lock()
 
+    @property
+    def reading(self) -> asyncio.Lock:
+        """The lock intake and the backfill share, so one PDF is read at a time (R-G42)."""
+        return self._reading
+
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
         """Handle one claimed message; anything not named here shows the status (R-G29, D8).
 
