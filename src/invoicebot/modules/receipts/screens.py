@@ -78,12 +78,39 @@ def admin_values(claim: claims.Claim) -> dict[str, Any]:
     }
 
 
+def later_button(texts: LiveTexts, claim_id: int) -> Button:
+    """The button that leaves a question about the claim pending for later (R-K46)."""
+    return TABLE.button("later", texts[t.BUTTON_LATER], claim_id)
+
+
 def paid_buttons(texts: LiveTexts, claim_id: int) -> tuple[Button, ...]:
-    """The two answers to "¿La pagaste tú?"."""
+    """The two answers to "¿La pagaste tú?", and the one that leaves it pending (R-K46)."""
     return (
         TABLE.button("paid", texts[t.BUTTON_PAID], claim_id),
         TABLE.button("notpaid", texts[t.BUTTON_NOT_PAID], claim_id),
+        later_button(texts, claim_id),
     )
+
+
+async def _close_question_of(ctx: ModuleContext, claim_id: int) -> None:
+    """End the open typed question when it is about this claim, so a later line is not taken by it (R-K46)."""
+    focus = ctx.focus
+    if focus is not None and focus.state.get("claim") == claim_id:
+        await ctx.close_focus()
+
+
+@TABLE.screen("later")
+async def _later(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Leave the claim's question pending: end its typed question, undo nothing (R-K46)."""
+    number = number_in(arg)
+    claim = await claims.get(ctx.conn, number) if number is not None else None
+    asked = claim is not None and claim.sender == ctx.person and claim.state == claims.ASKING
+    deciding = claim is not None and ctx.person in seams.admins and claim.state == claims.PENDING
+    if claim is None or not (asked or deciding):
+        await ctx.reply(t.SETTLED)
+        return
+    await _close_question_of(ctx, claim.id)
+    await ctx.reply(t.LATER)
 
 
 async def for_each_claim(
@@ -131,13 +158,30 @@ async def _own(ctx: ModuleContext, claim_id: str) -> claims.Claim | None:
     return claim if claim is not None and claim.sender == ctx.person else None
 
 
+async def _ask_reason(ctx: ModuleContext, claim_id: int) -> None:
+    """Ask "¿Para qué fue?" with its way back to the paid question (R-K46)."""
+    back = TABLE.button("askpaid", ctx.texts[t.BUTTON_BACK], claim_id)
+    await ctx.reply(t.ASK_REASON, buttons=(back,))
+
+
 async def _answer(ctx: ModuleContext, arg: str, *, paid: bool) -> None:
     claim = await _own(ctx, arg)
     if claim is None or not await claims.set_paid(ctx.conn, claim.id, paid):
         await ctx.reply(t.SETTLED)
         return
     await ctx.set_focus(REASON_STEP, {"claim": claim.id})
-    await ctx.reply(t.ASK_REASON)
+    await _ask_reason(ctx, claim.id)
+
+
+@TABLE.screen("askpaid")
+async def _ask_paid(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Ask "¿La pagaste tú?" again after stepping back from the reason (R-K46)."""
+    claim = await _own(ctx, arg)
+    if claim is None or claim.state != claims.ASKING:
+        await ctx.reply(t.SETTLED)
+        return
+    await _close_question_of(ctx, claim.id)
+    await ctx.reply(t.ASK_PAID, buttons=paid_buttons(ctx.texts, claim.id), **values_of(claim))
 
 
 @TABLE.screen("paid")
@@ -159,7 +203,7 @@ async def _reason(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: 
     line = " ".join(text.split())
     if claim is not None and claim.state == claims.ASKING and not 0 < len(line) <= REASON_MAX:
         await ctx.set_focus(REASON_STEP, state)
-        await ctx.reply(t.ASK_REASON)
+        await _ask_reason(ctx, claim.id)
         return
     await ctx.close_focus()
     if claim is None or not await claims.submit(ctx.conn, claim.id, line):
@@ -188,7 +232,7 @@ async def _warning(ctx: ModuleContext, claim: claims.Claim) -> str:
 
 
 async def send_card(ctx: ModuleContext, seams: Seams, claim: claims.Claim, to: tuple[str, ...]) -> None:
-    """Send each of ``to`` the file, then the card with [Aprobar] [Rechazar] (R-U11, E-D497)."""
+    """Send each of ``to`` the file, then the card with [Aprobar] [Rechazar] [Después] (R-U11, E-D497)."""
     path = (seams.data_dir / RECEIPTS_FOLDER / claim.file_name).resolve()
     size = (await asyncio.to_thread(path.stat)).st_size
     document = Document(path=str(path), filename=claim.file_name, mime=claim.mime, size=size)
@@ -197,6 +241,7 @@ async def send_card(ctx: ModuleContext, seams: Seams, claim: claims.Claim, to: t
     buttons = (
         TABLE.button("ok", ctx.texts[t.BUTTON_APPROVE], claim.id),
         TABLE.button("no", ctx.texts[t.BUTTON_REJECT], claim.id),
+        later_button(ctx.texts, claim.id),
     )
     for admin in to:
         await ctx.send_file(admin, t.ROW_TO_APPROVE, document)

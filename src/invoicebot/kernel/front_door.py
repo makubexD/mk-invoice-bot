@@ -47,7 +47,7 @@ from invoicebot.kernel.registry import (
     area_list,
     command_word,
 )
-from invoicebot.kernel.summary import answer_pending, is_pending_press
+from invoicebot.kernel.summary import answer_pending, answer_summary, is_back_press, is_pending_press
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.logging import error_where
 from invoicebot.pipeline.intake import LOCK_PREFIX
@@ -99,7 +99,12 @@ class ShowPending:
     """Answer the daily summary's "Ver pendientes" (R-Q5)."""
 
 
-type Decision = Pass | PassAndCloseFocus | Claim | Swallow | ShowPending | held_files.OfferPress
+@dataclass(frozen=True)
+class ShowSummary:
+    """Send the day's summary again on the pending list's "Volver" (R-K46)."""
+
+
+type Decision = Pass | PassAndCloseFocus | Claim | Swallow | ShowPending | ShowSummary | held_files.OfferPress
 
 
 def _file_decision(
@@ -155,9 +160,11 @@ def _button_decision(
 
 
 def _kernel_press(button: str) -> Decision | None:
-    """A button only the kernel owns: the pending list, the notices' release or a held file's answer."""
+    """A button only the kernel owns: the pending list, its "Volver", the notices or a held file."""
     if is_pending_press(button):
         return ShowPending()
+    if is_back_press(button):
+        return ShowSummary()
     if button == NOTICES_PRESS:
         return Swallow()  # R-Q8: the release before this decision was all it asked for
     if button.startswith(held_files.OFFER_PREFIX):
@@ -261,8 +268,8 @@ class FrontDoor:
             return await self._capture_or_hold(conn, msg, close_focus=isinstance(decision, PassAndCloseFocus))
         if isinstance(decision, held_files.OfferPress):
             return await self._held_press(conn, msg, decision)
-        if isinstance(decision, Swallow | ShowPending):
-            return await self._own_press(conn, msg, show_pending=isinstance(decision, ShowPending))
+        if isinstance(decision, Swallow | ShowPending | ShowSummary):
+            return await self._own_press(conn, msg, decision)
         ctx: KernelContext | None = None
         try:
             async with conn.transaction():
@@ -284,14 +291,17 @@ class FrontDoor:
         return True
 
     async def _own_press(
-        self, conn: AsyncConnection[Any], msg: InboundMessage, *, show_pending: bool
+        self, conn: AsyncConnection[Any], msg: InboundMessage, decision: Swallow | ShowPending | ShowSummary
     ) -> bool:
-        """Store a press of the kernel's once under the person's lock; answer only "Ver pendientes"."""
+        """Store a press of the kernel's once under the person's lock and answer its own buttons."""
         async with conn.transaction():
             await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
-            if await store_inbound(conn, msg) and show_pending:
+            if await store_inbound(conn, msg) and not isinstance(decision, Swallow):
                 await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
-                await answer_pending(conn, msg, self.registry, self.texts, self.services)
+                if isinstance(decision, ShowPending):
+                    await answer_pending(conn, msg, self.registry, self.texts, self.services)
+                else:
+                    await answer_summary(conn, msg, self.registry, self.texts, self.services)
         return True
 
     async def _mark_after_commit(self, conn: AsyncConnection[Any], ctx: KernelContext) -> dict[str, str]:

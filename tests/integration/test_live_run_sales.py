@@ -237,7 +237,7 @@ async def _pay(walk: Walk, quote: int, amount: str, evidence: str) -> None:
     assert walk.rules() == ["VE-057"]
     await walk.file(evidence)
     assert walk.rules() == ["VE-059"]
-    assert walk.titles() == ["Confirmar", "Cambiar fecha", "Cambiar"]
+    assert walk.titles() == ["Confirmar", "Cambiar fecha", "Cambiar", "Volver"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -345,7 +345,7 @@ async def _payment_steps(walk: Walk, quote: int) -> None:
     await _pay(walk, quote, "100", "voucher2.jpg")  # 17
     await walk.tap("Confirmar")
     assert walk.rules() == ["VE-063"]
-    assert walk.titles() == ["Queda a favor", "Corregir monto"]  # no other debt: no "Repartir"
+    assert walk.titles() == ["Queda a favor", "Corregir monto", "Cancelar"]  # no other debt: no "Repartir"
     await walk.tap("Queda a favor")
     assert walk.rules() == ["VE-067"]
     assert "40.00" in walk.text(), walk.text()  # 90 + 100 against 150
@@ -382,7 +382,7 @@ async def test_missing_price_and_hand_edit_stop_the_send(walk: Walk) -> None:
     quote = await walk.quote()
     await walk.press("send", quote)  # 8
     assert walk.rules() == ["VE-027"]
-    assert walk.titles() == ["Escribir precio", "Quitar línea"]
+    assert walk.titles() == ["Escribir precio", "Quitar línea", "Volver"]
     assert walk.mail.sent == []
 
     await walk.tap("Escribir precio")
@@ -561,7 +561,7 @@ async def test_cancel_a_paid_quotation_and_the_owed_list(walk: Walk, choice: str
     await walk.card(quote)  # 22
     await walk.tap("Anular")
     assert walk.rules() == ["VE-082"], (walk.rules(), walk.text())
-    assert walk.titles() == ["Devolución", "Queda a favor", "Otro"]
+    assert walk.titles() == ["Devolución", "Queda a favor", "Otro", "Volver"]
     await walk.tap(choice)
     if choice == "Otro":
         assert walk.rules() == ["VE-069"], (walk.rules(), walk.text())

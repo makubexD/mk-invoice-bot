@@ -72,7 +72,7 @@ async def test_without_purchases_there_is_no_button(db_pool: Pool, tmp_path: Pat
 
     lines = await _draft_sale(db_pool, chat)
 
-    assert _titles(lines) == ["Poner precios ya", "Salir (borrador)"]
+    assert _titles(lines) == ["Poner precios ya", "Salir (borrador)", "Volver"]
 
 
 async def _order(pool: Pool, price: str, name: str = "Gaseosa Ejemplo 500 ml") -> None:

@@ -11,6 +11,8 @@ STATEMENTS = "Estados de cuenta"
 SEND = "BA-101"
 LATER = "BA-102"
 FOLDER = "BA-103"
+#: The button that closes the bank's waiting step (R-K46).
+EXIT = "BA-107"
 #: The button that lists the bank lines still open (R-G45).
 PENDING = "BA-026"
 #: The piece of BA-003 for when the last closed month is missing too.
@@ -160,6 +162,7 @@ BANK = Catalog(
         "BA-104": "Confirmar",
         "BA-105": "Sí, cerrar",
         "BA-106": "Volver",
+        "BA-107": "Salir",
         "BA-501": "Quité la clave y lo guardé como",
         "BA-502": "Lo guardé como",
         "BA-512": "Ya estaba en Drive como",
@@ -197,6 +200,7 @@ BANK = Catalog(
         "BA-104": LABEL,
         "BA-105": LABEL,
         "BA-106": LABEL,
+        "BA-107": LABEL,
         "BA-062": LABEL,
         "BA-503": SUMMARY_LINE,
         "BA-504": SUMMARY_LINE,

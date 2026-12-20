@@ -24,6 +24,22 @@ from invoicebot.modules.sales.screens_new import LINES
 NAME, CATEGORY = "product_name", "product_category"
 #: A list shows this many categories, then "Más" (R-Q19, R-K45).
 _PAGE = 8
+#: Candidates in VE-013, with "Crear", "Quitar" and "Volver" still under a list's 10 rows (R-K46).
+# shortcut: an 8th candidate is not listed; typing its exact name still matches it.
+_OFFER_ROWS = 7
+
+
+@screen("lines")
+async def _lines(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """Ask for the lines again; a press on what is no longer a draft shows its card (R-Q38, R-K46)."""
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is not None:
+        await ask_lines(ctx, quote)
+
+
+async def ask_lines(ctx: ModuleContext, quote: records.Quote) -> None:
+    """VE-006 with "Volver" to the menu, the focus on the draft's lines (R-Q23, R-K46)."""
+    await ctx.set_focus(LINES, {"quote": quote.id})
+    await ctx.reply("VE-006", record=quote.number, buttons=(button("home", ctx.texts["VE-139"]),))
 
 
 @screen("buy")
@@ -48,8 +64,10 @@ async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     if typed.over or len(kept) + len(typed.lines) > typed_lines.LINE_ROWS:
         await ctx.reply("VE-091", n=typed_lines.LINE_ROWS)
         return
-    for line in typed.unread:
-        await ctx.reply("VE-008", line=line)
+    for index, line in enumerate(typed.unread):
+        last = not typed.lines and index == len(typed.unread) - 1
+        buttons = (button("lines", ctx.texts["VE-139"], quote.id),) if last else ()
+        await ctx.reply("VE-008", line=line, buttons=buttons)
     if not typed.lines:
         return
     await save(ctx, seams, msg, quote, [*kept, *await matched(ctx, seams, typed.lines)])
@@ -107,14 +125,18 @@ async def _make(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
         return
     quote, kept, index = target
     await ctx.set_focus(NAME, {"quote": quote.id, "line": drafts.token(kept[index])})
-    await ctx.reply("VE-010")
+    await ctx.reply("VE-010", buttons=(button("lines", ctx.texts["VE-139"], quote.id),))
 
 
 @step(NAME)
 async def _named(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
-    name = " ".join(text.split())
-    if ctx.focus is None or not catalog_api.NAME_MIN <= len(name) <= catalog_api.NAME_MAX:
+    if ctx.focus is None:
         await ctx.reply("VE-010")
+        return
+    quote_id = ctx.focus.state["quote"]
+    name = " ".join(text.split())
+    if not catalog_api.NAME_MIN <= len(name) <= catalog_api.NAME_MAX:
+        await ctx.reply("VE-010", buttons=(button("lines", ctx.texts["VE-139"], quote_id),))
         return
     await ctx.set_focus(CATEGORY, {**ctx.focus.state, "name": name})
     await _categories(ctx, 0)
@@ -167,6 +189,8 @@ async def _categories(ctx: ModuleContext, offset: int) -> None:
         button("cats", ctx.texts["VE-177"], offset + _PAGE),
         button("cats", ctx.texts["VE-139"], 0),
     )
+    if offset == 0 and ctx.focus is not None:
+        turns = (*turns, button("lines", ctx.texts["VE-139"], ctx.focus.state["quote"]))
     await ctx.reply("VE-011", buttons=(*rows, *turns))
 
 
@@ -236,16 +260,21 @@ async def ask_next(ctx: ModuleContext, seams: Seams, quote: records.Quote) -> No
             button("make", ctx.texts["VE-115"], arg),
             button("near", ctx.texts["VE-116"], arg),
             button("drop", ctx.texts["VE-117"], arg),
+            button("lines", ctx.texts["VE-139"], quote.id),
         )
         await ctx.reply("VE-009", buttons=buttons, text=open_line.text)
         return
     if not kept:
-        await ctx.reply("VE-006", record=quote.number)
+        if ctx.focus is None or ctx.focus.module == ctx.module.name:
+            await ask_lines(ctx, quote)
+        else:
+            await ctx.reply("VE-006", record=quote.number)
         return
     ready = (
         button("price", ctx.texts["VE-113"], quote.id),
         *buy_buttons(ctx, quote.id),
         button("exit", ctx.texts["VE-114"]),
+        button("lines", ctx.texts["VE-139"], quote.id),
     )
     await ctx.reply("VE-007", buttons=ready, lines=drafts.listing(kept))
 
@@ -256,12 +285,13 @@ async def _offer(
     line: records.Line,
     candidates: Sequence[catalog_api.Product],
 ) -> None:
-    """VE-013: the products the line may be, with "Crear producto" and "Quitar línea"."""
+    """VE-013: the products the line may be, with "Crear producto", "Quitar línea" and "Volver"."""
     arg = f"{quote.id}_{drafts.token(line)}"
     rows: list[Button] = [
         button("prod", found.name[:BUTTONS_LABEL_MAX_CHARS], f"{arg}_{found.id}", found.name)
-        for found in candidates
+        for found in candidates[:_OFFER_ROWS]
     ]
     rows.append(button("make", ctx.texts["VE-115"], arg))
     rows.append(button("drop", ctx.texts["VE-117"], arg))
+    rows.append(button("lines", ctx.texts["VE-139"], quote.id))
     await ctx.reply("VE-013", buttons=tuple(rows), text=line.text)

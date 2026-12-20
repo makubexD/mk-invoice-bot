@@ -169,7 +169,7 @@ async def test_a_payment_that_settles_at_once_is_corrected(db_pool: Pool, tmp_pa
     chat = _chat(db_pool, tmp_path)
     answered = await _confirm(chat, await ask_payment(chat, quote_id, "1000"))
     assert answered[-1].rule_id == "VE-062"
-    assert [b.title for b in answered[-1].buttons] == ["Corregir monto"]
+    assert [b.title for b in answered[-1].buttons] == ["Corregir monto", "Volver"]
     done = await _confirm(chat, await _again(chat, answered[-1].buttons[0].id, "900"))
     assert done[-1].rule_id == "VE-076"
     assert await rows(db_pool, _QUOTE, (quote_id,)) == [("partial", None)]
@@ -182,7 +182,7 @@ async def test_a_payment_above_the_total_is_corrected(db_pool: Pool, tmp_path: P
     over = await _confirm(chat, await ask_payment(chat, quote_id, "1200"))
     answered = await chat.press(_button(over, "Queda a favor"))
     assert answered[-1].rule_id == "VE-067"
-    assert [b.title for b in answered[-1].buttons] == ["Corregir monto"]
+    assert [b.title for b in answered[-1].buttons] == ["Corregir monto", "Volver"]
     done = await _confirm(chat, await _again(chat, answered[-1].buttons[0].id, "1000"))
     assert done[-1].rule_id == "VE-076"
     assert await rows(db_pool, _QUOTE, (quote_id,)) == [("paid", None)]

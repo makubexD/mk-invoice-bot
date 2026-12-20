@@ -741,6 +741,8 @@ LINK_OPEN_PORTAL = "🔗 Abrir el portal"
 #: BR-D06's two reply buttons (R-7.13).
 BUTTON_CONTINUE = "Continuar"
 BUTTON_CANCEL = "Cancelar"
+# Same words as the kernel's K-116; capture cannot import the kernel.
+BUTTON_BACK = "Volver"
 #: BR-S10 and BR-E03: the sender confirms the routed summary (D126).
 BUTTON_CONFIRM = "Confirmar"
 #: The [Editar] button of a question that waits: BR-E01 and the confirmation (R-3.4, D126).

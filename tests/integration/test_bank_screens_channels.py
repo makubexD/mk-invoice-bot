@@ -128,7 +128,10 @@ async def test_open_with_november_missing_waits_for_statements(
 
     assert [r.rule_id for r in replies] == ["BA-001"]
     assert replies[0].text.startswith(MISSING)
-    assert [(b.id, b.title) for b in replies[0].buttons] == [(ids.FOLDER, "Ver carpeta")]
+    assert [(b.id, b.title) for b in replies[0].buttons] == [
+        (ids.FOLDER, "Ver carpeta"),
+        (ids.EXIT, "Salir"),
+    ]
     assert all(len(b.title) <= 20 for b in replies[0].buttons)
     assert await _focus(db_pool) == ("bank", ids.WAITING)
 

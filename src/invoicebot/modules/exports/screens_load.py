@@ -16,7 +16,7 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import ids, mail_out, records
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.notice import due_notice, offer_notice
-from invoicebot.modules.exports.screens import Seams, button, screen, step
+from invoicebot.modules.exports.screens import Seams, back_button, button, screen, step
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import load_at, show_places, workable
 from invoicebot.modules.exports.screens_send import offer_confirmation
@@ -104,7 +104,11 @@ async def _ask(ctx: ModuleContext, seams: Seams, operation: records.Operation, f
             button("usual", usual, operation.id),
             button("typed", ctx.texts["EM-176"], f"{operation.id}_hour"),
         )
-    await ctx.reply(_ASKS[fact][1], record=operation.number, buttons=buttons)
+    await ctx.reply(
+        _ASKS[fact][1],
+        record=operation.number,
+        buttons=(*buttons, back_button(ctx.texts, operation.id)),
+    )
 
 
 async def _carry_on(ctx: ModuleContext, seams: Seams, operation_id: int) -> None:
@@ -141,7 +145,12 @@ async def _typed(ctx: ModuleContext, seams: Seams, fact: str, text: str) -> None
         return
     if (value := _read(ctx, fact, text)) is None:
         hint = ctx.texts[_ASKS[fact][1]]
-        await ctx.reply("EM-066", record=operation.number, hint=hint)
+        await ctx.reply(
+            "EM-066",
+            record=operation.number,
+            hint=hint,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )
         return
     await _save(ctx, seams, operation, fact, value)
 
@@ -215,7 +224,11 @@ async def _other(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: s
     if fact not in _ASKS or (operation := await workable(ctx, operation_id)) is None:
         return
     await ctx.set_focus(fact, {"operation": operation.id})
-    await ctx.reply(_ASKS[fact][1], record=operation.number)
+    await ctx.reply(
+        _ASKS[fact][1],
+        record=operation.number,
+        buttons=(back_button(ctx.texts, operation.id),),
+    )
 
 
 @screen("reload")

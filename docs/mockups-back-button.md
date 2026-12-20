@@ -120,6 +120,8 @@ A module's focus already holds the step and its draft. Proposed, in `kernel/scre
 | Reminder, BA-006, BA-060     | Q    | "Más tarde" on the reminder; add it to BA-006 and BA-060 |
 | BA-005, BA-007 ask to resend | N    | none                                                     |
 
+Built (2026-12-20): "Salir" (BA-107, `ban_exit`) closes the waiting step on the status screens that wait for PDFs; BA-006 has "Más tarde". BA-060 is not changed: a third answer on a held file touches the kernel's held-file timeout (owner to decide).
+
 ## Exports
 
 | Screen                                                                       | Kind | Volver goes to                                |
@@ -132,12 +134,18 @@ A module's focus already holds the step and its draft. Proposed, in `kernel/scre
 | EM-019, 024, 041, 045, 047, 049..051, 055, 056, 063, 064, 083, 085 results   | W    | the card                                      |
 | EM-002, 003, 018, 027, 028, 054, 059, 070..076, 082, 096, 611                | Q/N  | "Aún no", "Posponer" stay; else proposed none |
 
+Built (2026-12-20): "Volver" is `emb_back_<operation>`, which closes the open question and shows the card. EM-006 and
+EM-008 sent to an admin have no card yet, so they stay without it. EM-019 sent from the mail (`mail_in.py`) and EM-024,
+EM-026 (guide results) are not changed. EM-010 goes back to EM-008.
+
 ## Results
 
 | Screen                                              | Kind | Volver goes to |
 | --------------------------------------------------- | ---- | -------------- |
 | RS-001/008 card, RS-020 month, RS-010 list (page 1) | F    | Results menu   |
 | RS-003 exchange rate                                | S    | the card       |
+
+Built (2026-12-20): "Volver" (`res_home_0`) on the first list page and the month opens the newest container's card, which is the module's home; the card and RS-003 stay as they are ("Otros embarques" and "Mes" are their ways out).
 
 ## Admin
 

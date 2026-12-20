@@ -191,7 +191,7 @@ async def _draft_quote(rig: _Rig) -> None:
     await rig.press("Poner precios ya")
     await rig.say("2")
     await rig.press("Usar estas")
-    assert rig.titles() == ["Enviar", "Editar", "Ver PDF"]
+    assert rig.titles() == ["Enviar", "Editar", "Ver PDF", "Volver"]
 
 
 async def test_sales_turned_on_from_the_chat_sells_gets_paid_and_lists_what_is_owed(rig: _Rig) -> None:

@@ -35,7 +35,7 @@ from invoicebot.config.models import MediaLimits, MediaMaxBytes
 from invoicebot.kernel import setting_store
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.pdf_unlock import UnlockedPdf
-from invoicebot.kernel.registry import PARKED_STEP
+from invoicebot.kernel.registry import PARKED_STEP, PRESS_CAPTURE
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.storage import StorageRefused
 from invoicebot.kernel.wiring import ModuleDeps
@@ -451,7 +451,7 @@ async def test_unfit_file_is_answered_and_nothing_is_kept(bank: _Bank, data: byt
     assert bank.uploads() == []
     assert await bank.rows() == {}
     titles = [b.title for b in replies[0].buttons]
-    assert titles == (["Es una factura"] if rule_id == "BA-006" else [])
+    assert titles == (["Es una factura", "Más tarde"] if rule_id == "BA-006" else [])
 
 
 async def test_wrong_currency_and_half_month_say_what_they_read(bank: _Bank) -> None:
@@ -471,7 +471,18 @@ async def test_photo_is_not_a_statement(bank: _Bank) -> None:
     replies = await bank.send(b"\xff\xd8synthetic", "image/jpeg", "foto.jpg")
 
     assert [r.rule_id for r in replies] == ["BA-006"]
-    assert [b.title for b in replies[0].buttons] == ["Es una factura"]
+    assert [b.title for b in replies[0].buttons] == ["Es una factura", "Más tarde"]
+
+
+async def test_ba_006_with_the_bank_focus_open_ends_with_mas_tarde(bank: _Bank) -> None:
+    """R-G26, R-K46: BA-006 in the open bank step has "Más tarde" after "Es una factura"."""
+    replies = await bank.send(b"\xff\xd8synthetic", "image/jpeg", "foto.jpg")
+
+    assert [r.rule_id for r in replies] == ["BA-006"]
+    assert [(b.id, b.title) for b in replies[0].buttons] == [
+        (PRESS_CAPTURE, "Es una factura"),
+        (ids.LATER, "Más tarde"),
+    ]
 
 
 async def test_same_month_twice_changes_nothing(bank: _Bank) -> None:

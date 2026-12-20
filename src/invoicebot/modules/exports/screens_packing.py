@@ -19,7 +19,7 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import documents, packing, packing_data, packing_file, records
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import Seams, button, screen, step
+from invoicebot.modules.exports.screens import Seams, back_button, button, screen, step
 from invoicebot.modules.exports.screens_bl import resealed
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_place import workable
@@ -73,12 +73,22 @@ async def _advance(
         state = {"operation": operation.id, "version": version, "position": asked.position}
         await ctx.set_focus("net_weight", state | {"every": every_after is not None})
         unit = asked.sold.unit or ctx.texts["EM-529"]
-        await ctx.reply("EM-043", record=operation.number, unit=unit, product=asked.sold.text)
+        await ctx.reply(
+            "EM-043",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+            unit=unit,
+            product=asked.sold.text,
+        )
         return
     ticket_kg = (await documents.get(ctx.conn, operation.id)).ticket_kg
     if ticket_kg is None:  # a newer ticket that could not be read
         await ctx.set_focus("ticket_weight", {"operation": operation.id})
-        await ctx.reply("EM-040", record=operation.number)
+        await ctx.reply(
+            "EM-040",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )
         return
     await ctx.close_focus()
     net = sum((line.sold.quantity * line.net_kg for line in lines if line.net_kg is not None), Decimal(0))
@@ -113,16 +123,25 @@ async def _print(
             made = await packing_file.make(ctx, seams, operation, lines)
     except packing_data.PackingListError as error:
         await ctx.reply(
-            "EM-083", record=operation.number, buttons=(again,), cell=error.cell, field=error.name
+            "EM-083",
+            record=operation.number,
+            buttons=(again, back_button(ctx.texts, operation.id)),
+            cell=error.cell,
+            field=error.name,
         )
         return
     except (MediaUnavailable, StorageUnavailable):
-        await ctx.reply("EM-064", record=operation.number, buttons=(again,))
+        await ctx.reply(
+            "EM-064",
+            record=operation.number,
+            buttons=(again, back_button(ctx.texts, operation.id)),
+        )
         return
     buttons = (
         button("packok", ctx.texts["EM-123"], f"{operation.id}_{_stamp(ctx.now)}"),
         again,
         button("reweigh", ctx.texts["EM-124"], operation.id),
+        back_button(ctx.texts, operation.id),
     )
     await ctx.reply("EM-045", record=operation.number, buttons=buttons, **_summary(ctx, made))
 
@@ -175,10 +194,17 @@ async def new_lines(ctx: ModuleContext, seams: Seams, operation: records.Operati
             await packing_file.rewrite(seams, noted.packing_sheet_id, _weighed(lines, ticket_kg), ticket_kg)
     except (packing_data.PackingListError, MediaUnavailable, StorageUnavailable):
         again = button("packing", ctx.texts["EM-130"], operation.id)  # stale: writes the lines again
-        await ctx.reply("EM-064", record=operation.number, buttons=(again,))
+        await ctx.reply(
+            "EM-064",
+            record=operation.number,
+            buttons=(again, back_button(ctx.texts, operation.id)),
+        )
         return
     await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, {"packing_stale": False})
-    buttons = (button("repdf", ctx.texts["EM-533"], operation.id),)
+    buttons = (
+        button("repdf", ctx.texts["EM-533"], operation.id),
+        back_button(ctx.texts, operation.id),
+    )
     await ctx.reply("EM-085", record=operation.number, buttons=buttons)
 
 
@@ -219,7 +245,11 @@ async def seals_taken(
     try:
         await change_seals(ctx, seams, operation, read)
     except (packing_data.PackingListError, StorageUnavailable):
-        await ctx.reply("EM-064", record=operation.number)
+        await ctx.reply(
+            "EM-064",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )
         return False
     return True
 
@@ -290,8 +320,21 @@ async def _typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
         unit = line.sold.unit or ctx.texts["EM-529"]
         # "12,5" has a decimal comma: say what is wanted, not the same question again.
         comma = packing.typed_net_weight(text.replace(",", ".", 1)) is not None
+        if comma:
+            await ctx.reply(
+                "EM-537",
+                record=operation.number,
+                buttons=(back_button(ctx.texts, operation.id),),
+                unit=unit,
+                product=line.sold.text,
+            )
+            return
         await ctx.reply(
-            "EM-537" if comma else "EM-043", record=operation.number, unit=unit, product=line.sold.text
+            "EM-043",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+            unit=unit,
+            product=line.sold.text,
         )
         return
     if line.product_id is None:

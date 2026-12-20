@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,15 +13,20 @@ from integration.catalog_chat import (
     OWNER,
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
+from integration.expenses_fakes import FakeFolders
 from integration.exports_chat import (
     add_branch,
     add_supplier,
     clean_exports,  # noqa: F401  autouse once imported
+    exports_chat,
     sent,
 )
 from integration.mail_rig import FakeMail
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
+from integration.sales_chat import OPERATIONS, sales_deps, with_data_dir
 from integration.task_context import task_context
+from integration.test_exports_guide import _SEALS, _UNIT, _one
+from integration.test_exports_guide import _operation as _make_operation
 from integration.test_exports_mail_send import Reply
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.mail import MailDraft, ReadMail
@@ -28,6 +34,7 @@ from invoicebot.kernel.registry import MailSend
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.exports import documents, letters, mail_out, records
 from invoicebot.modules.exports.audit import By
+from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -448,3 +455,46 @@ async def test_a_thread_changed_during_the_read_addresses_nobody(
 
     assert await sent(reply.rig.pool, "EM-079")
     assert not await sent(reply.rig.pool, "EM-077")
+
+
+async def test_the_mail_unit_ask_ends_in_volver_to_the_card(reply: Reply) -> None:
+    """R-K46: EM-019 ends in "Volver", which opens the card with the focus closed."""
+    operation = reply.operation
+    await reply.rig.arrives("t1", "ABC123456", html_text="Contenedor: ABCU1234567\nPlaca: ABC-123")
+    [offer] = await sent(reply.rig.pool, "EM-019")
+    await reply.rig.chat.press(f"emb_unit_{operation.id}")
+    await reply.rig.chat.send("Chofer: Juan Prueba")
+
+    again = _one(await reply.rig.chat.press(offer.buttons[0].id), "EM-019")
+
+    assert again.buttons[-1].id == f"emb_back_{operation.id}"
+    assert again.buttons[-1].title == "Volver"
+    card = _one(await reply.rig.chat.press(again.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with reply.rig.pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_the_use_file_error_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-064 ends in "Volver", which opens the card with the focus closed."""
+    folders = FakeFolders(OPERATIONS)
+    chat = exports_chat(db_pool, tmp_path, "telegram", deps=with_data_dir(sales_deps(folders), tmp_path))
+    operation_id = await _make_operation(db_pool, chat, _UNIT | _SEALS)
+    file_id = await folders.put_file(OPERATIONS, "x.pdf", b"not a file", "application/pdf")
+    async with db_pool.connection() as conn:
+        operation = await records.get_operation(conn, operation_id)
+        assert operation is not None
+        added = await records.add_file(
+            conn, By(OWNER, datetime.now(UTC)), operation, records.NewFile("mail", file_id, "x.pdf")
+        )
+
+    refused = _one(await chat.press(f"emb_muse_{operation_id}_{added.id}_booking"), "EM-064")
+
+    assert refused.buttons[-1].id == f"emb_back_{operation_id}"
+    assert refused.buttons[-1].title == "Volver"
+    card = _one(await chat.press(refused.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)

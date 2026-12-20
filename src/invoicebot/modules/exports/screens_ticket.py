@@ -15,7 +15,16 @@ from invoicebot.kernel.amounts import plain
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import checks, documents, records, ticket, unit
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, mark, screen, step
+from invoicebot.modules.exports.screens import (
+    FILED,
+    Seams,
+    Upload,
+    back_button,
+    button,
+    mark,
+    screen,
+    step,
+)
 from invoicebot.modules.exports.screens_files import ask_file
 from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_packing import seals_taken
@@ -61,6 +70,7 @@ async def _show(ctx: ModuleContext, operation: records.Operation, rows: Sequence
         answers = (
             button("sealticket", ctx.texts["EM-131"], asked),
             button("sealnoted", ctx.texts["EM-132"], asked),
+            back_button(ctx.texts, operation.id),
         )
         values = {"found": differing["found"], "expected": differing["value"]}
         await ctx.reply("EM-042", record=operation.number, buttons=answers, **values)
@@ -70,6 +80,7 @@ async def _show(ctx: ModuleContext, operation: records.Operation, rows: Sequence
     buttons = (
         button("packing", ctx.texts["EM-130"], operation.id),
         button("reticket", ctx.texts["EM-124"], operation.id),
+        back_button(ctx.texts, operation.id),
     )
     values = {"weight": plain(weight), "checks": "\n".join(_line(ctx, row) for row in rows)}
     await ctx.reply("EM-041", record=operation.number, buttons=buttons, **values)
@@ -118,7 +129,11 @@ async def _filed(ctx: ModuleContext, _seams: Seams, operation: records.Operation
         await _show(ctx, operation, rows)
         return
     await ctx.set_focus("ticket_weight", {"operation": operation.id, "checks": rows})
-    await ctx.reply("EM-040", record=operation.number)
+    await ctx.reply(
+        "EM-040",
+        record=operation.number,
+        buttons=(back_button(ctx.texts, operation.id),),
+    )
 
 
 FILED["ticket"] = _filed
@@ -138,7 +153,11 @@ async def _correct(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg:
     if (operation := await workable(ctx, arg)) is None:
         return
     await ctx.set_focus("ticket_weight", {"operation": operation.id, "then": "seals"})
-    await ctx.reply("EM-040", record=operation.number)
+    await ctx.reply(
+        "EM-040",
+        record=operation.number,
+        buttons=(back_button(ctx.texts, operation.id),),
+    )
 
 
 @step("ticket_weight")
@@ -147,12 +166,20 @@ async def _weight(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text:
         return
     operation, state = found
     if (weight := ticket.typed_weight(text)) is None:
-        await ctx.reply("EM-040", record=operation.number)
+        await ctx.reply(
+            "EM-040",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )
         return
     await _save_weight(ctx, operation, weight)
     if state.get("then") == "seals":
         await ctx.set_focus("ticket_seals", {"operation": operation.id})
-        await ctx.reply("EM-022", record=operation.number)
+        await ctx.reply(
+            "EM-022",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )
         return
     await _show(ctx, operation, state.get("checks", []))
 
@@ -163,7 +190,12 @@ async def _seals(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
         return
     operation, _state = found
     if not (seals := unit.read_seals(text)):
-        await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-022"])
+        await ctx.reply(
+            "EM-066",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+            hint=ctx.texts["EM-022"],
+        )
         return
     if not await _note_seals(ctx, seams, operation, seals):
         return

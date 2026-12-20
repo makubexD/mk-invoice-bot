@@ -294,7 +294,11 @@ async def test_cancelar_during_the_question_leaves_the_claim_to_be_answered_late
     assert listed[0].buttons[0].id == f"rc_show_{claim_id}"
     [asked] = await world.chat.press(listed[0].buttons[0].id)
     assert asked.rule_id == "RC-003"
-    assert [b.id for b in asked.buttons] == [f"rc_paid_{claim_id}", f"rc_notpaid_{claim_id}"]
+    assert [b.id for b in asked.buttons] == [
+        f"rc_paid_{claim_id}",
+        f"rc_notpaid_{claim_id}",
+        f"rc_later_{claim_id}",
+    ]
     await world.chat.press(f"rc_paid_{claim_id}")
     assert _ids(await world.chat.send("Cinta"))[0] == "RC-007"
 
@@ -697,7 +701,7 @@ def _prove_turns(first: Replies, later: Replies, back: Replies) -> None:
     assert _ids(first) == ["RC-015"]
     assert len(later[-1].buttons) <= 10
     assert [b.title for b in later[-1].buttons][-1] == "Volver"
-    assert [b.title for b in first[-1].buttons][-1] == "Más categorías"
+    assert [b.title for b in first[-1].buttons][-2:] == ["Más categorías", "Volver"]
     assert all(b.id not in {other.id for other in first[-1].buttons} for b in later[-1].buttons[:-1])
     assert _ids(back) == ["RC-015"]
     assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]

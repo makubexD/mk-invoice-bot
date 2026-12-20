@@ -44,6 +44,8 @@ WARN_TYPED = "RC-040"
 WARN_UNCONFIRMED = "RC-041"
 NO_CATEGORIES = "RC-042"
 BUTTON_BACK = "RC-043"
+BUTTON_LATER = "RC-044"
+LATER = "RC-045"
 
 _CARD_BODY = "{documento} de {proveedor}\nTotal: {total}\nPara: {motivo}{aviso}"
 
@@ -97,6 +99,8 @@ RECEIPTS = Catalog(
             "El comprobante sigue por aprobar."
         ),
         BUTTON_BACK: "Volver",
+        BUTTON_LATER: "Después",
+        LATER: "Queda pendiente. Toca uno de los botones del mensaje cuando quieras.",
     },
     title="Recibos",
     kinds={
@@ -110,6 +114,7 @@ RECEIPTS = Catalog(
                 BUTTON_PAY,
                 BUTTON_MORE,
                 BUTTON_BACK,
+                BUTTON_LATER,
             ),
             LABEL,
         ),

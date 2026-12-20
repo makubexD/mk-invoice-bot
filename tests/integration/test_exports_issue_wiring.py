@@ -167,7 +167,7 @@ async def test_a_missing_secret_offers_nothing_and_tells_the_admin_once(
     assert "sunat_sol_user" not in notice.text
     assert "synthetic" not in notice.text
     invoice = _one(await chat.press(f"emb_invoice_{operation_id}"), "EM-047")
-    assert _titles(invoice) == ["Subir factura"]
+    assert _titles(invoice) == ["Subir factura", "Volver"]
 
 
 async def _restarted_ready(
@@ -193,7 +193,7 @@ async def test_production_in_development_offers_nothing_and_tells_the_admin(
     [notice] = await sent(db_pool, "EM-099")
     assert "env: production" in notice.text
     invoice = _one(await chat.press(f"emb_invoice_{operation_id}"), "EM-047")
-    assert _titles(invoice) == ["Subir factura"]
+    assert _titles(invoice) == ["Subir factura", "Volver"]
 
 
 async def test_the_fake_issuer_is_refused_with_env_production(tmp_path: Path) -> None:
