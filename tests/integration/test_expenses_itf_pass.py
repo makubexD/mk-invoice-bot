@@ -1,0 +1,269 @@
+"""The calculated ITF pass: rows written, corrected and left alone (R-G41)."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+import pytest_asyncio
+from psycopg.rows import class_row
+
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
+from integration.task_context import task_context
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.storage import Cell
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.expenses import module, sync
+from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
+from invoicebot.modules.expenses.settings import ExpenseSettings
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
+TODAY = "14/11/2026"
+START = "01/11/2026"
+BANK_PEN = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA"}
+BANK_USD = {"code": "BA-USD", "name": "Banco A USD", "currency": "USD", "sheet_code": "BA"}
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_expenses(db_pool: Any) -> AsyncIterator[None]:
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+def _settings(**changes: Any) -> ExpenseSettings:
+    return ExpenseSettings.model_validate({**SETTINGS, "accounts": [BANK_PEN], "itf_start": START, **changes})
+
+
+def _env(tmp_path: Path, **changes: Any) -> ExpensesEnv:
+    return ExpensesEnv(
+        FakeFolders("root"),
+        FakeSheet(),
+        _settings(**changes),
+        tmp_path,
+        ZoneInfo("America/Lima"),
+        asyncio.Lock(),
+        asyncio.Lock(),
+    )
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> ExpensesEnv:
+    return _env(tmp_path)
+
+
+@pytest.fixture
+def task(db_pool: Any, tmp_path: Path) -> TaskContext:
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders("root"),
+        sheets=FakeSheet(),
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    erp = ErpConfig(enabled=("expenses",), modules={"expenses": SETTINGS})
+    expenses = module.build(erp, Roles("ana", frozenset()), deps)
+    return task_context(db_pool, expenses, NOW)
+
+
+def _seed(env: ExpensesEnv, row: int, *values: Cell) -> None:
+    env.sheets.seed(env.settings.book.spreadsheet_id, env.settings.book.tab, row, values)
+
+
+async def _cells(env: ExpensesEnv, row: int) -> list[Cell]:
+    found = await env.sheets.read(env.settings.book.spreadsheet_id, env.settings.book.tab, row, row, "A", "G")
+    return found[0] if found else []
+
+
+async def _rows(db_pool: Any) -> list[BookRow]:
+    async with db_pool.connection() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute("SELECT * FROM expenses_book_rows ORDER BY id")
+        return await cur.fetchall()
+
+
+async def _run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = True) -> None:
+    await sync.run(env, task, itf_on=itf_on)
+
+
+async def test_an_unset_start_date_adds_no_row(db_pool: Any, tmp_path: Path, task: TaskContext) -> None:
+    """R-G41: with no start date ITF is off."""
+    env = _env(tmp_path, itf_start=None)
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+
+    await _run(env, task)
+
+    assert [row for row in await _rows(db_pool) if row.kind == "itf"] == []
+
+
+async def test_sync_without_itf_on_adds_no_row(env: ExpensesEnv, db_pool: Any, task: TaskContext) -> None:
+    """R-G41: the pass runs only when bank is on."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+
+    await sync.run(env, task)
+
+    assert [row for row in await _rows(db_pool) if row.kind == "itf"] == []
+
+
+async def test_an_owner_movement_gets_its_itf_row_on_the_sheet(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: a 2,500 owner movement pays 0.10 and the row is appended to the sheet."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert len(itf_rows) == 1
+    row = itf_rows[0]
+    assert (row.origin, row.concept, row.out_pen, row.out_usd, row.state) == (
+        "bot",
+        "ITF -- calculado",
+        Decimal("0.10"),
+        None,
+        "present",
+    )
+    assert await _cells(env, 8) == [
+        "BA",
+        TODAY,
+        "ITF -- calculado",
+        None,
+        Decimal("0.10"),
+        None,
+        None,
+    ]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT detail->>'amount' FROM k_audit WHERE module = 'expenses' AND action = 'itf_added'"
+        )
+        assert await cur.fetchall() == [("0.10",)]
+
+
+async def test_a_second_run_adds_nothing(env: ExpensesEnv, db_pool: Any, task: TaskContext) -> None:
+    """R-G41: an unchanged day keeps its one ITF row."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.concept, row.out_pen) for row in itf_rows] == [("ITF -- calculado", Decimal("0.10"))]
+    assert (await _cells(env, 8))[4] == Decimal("0.10")
+
+
+async def test_another_movement_rewrites_the_itf_row(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: adding 1,000 to the same day raises the row to 0.15 on the sheet and in the table."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    _seed(env, 9, "BA", TODAY, "Pago 2", None, Decimal("1000.00"))
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.out_pen, row.state) for row in itf_rows] == [(Decimal("0.15"), "present")]
+    assert await _cells(env, 8) == [
+        "BA",
+        TODAY,
+        "ITF -- calculado",
+        None,
+        Decimal("0.15"),
+        None,
+        None,
+    ]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT detail FROM k_audit WHERE module = 'expenses' AND action = 'itf_corrected'"
+        )
+        assert await cur.fetchall() == [({"old": "0.10", "new": "0.15"},)]
+
+
+async def test_a_removed_movement_rewrites_the_itf_row_to_zero(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: a day whose movement is gone keeps its ITF row at 0.00."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    del env.sheets.grid[(env.settings.book.spreadsheet_id, env.settings.book.tab)][7]
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.out_pen, row.state) for row in itf_rows] == [(Decimal("0.00"), "present")]
+    assert (await _cells(env, 8))[4] == Decimal("0.00")
+
+
+async def test_a_day_before_the_start_gets_no_row(env: ExpensesEnv, db_pool: Any, task: TaskContext) -> None:
+    """R-G41: only days from the start date count."""
+    _seed(env, 7, "BA", "31/10/2026", "Pago", None, Decimal("2500.00"))
+
+    await _run(env, task)
+
+    assert [row for row in await _rows(db_pool) if row.kind == "itf"] == []
+
+
+async def test_a_usd_account_sharing_the_sheet_code_has_its_own_row(
+    db_pool: Any, tmp_path: Path, task: TaskContext
+) -> None:
+    """R-G41: two accounts with one sheet code keep their ITF rows apart, in their own column."""
+    env = _env(tmp_path, accounts=[BANK_PEN, BANK_USD])
+    _seed(env, 7, "BA", TODAY, "Pago USD", None, None, None, Decimal("2500.00"))
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.idem_key, row.out_pen, row.out_usd) for row in itf_rows] == [
+        ("itf:BA-USD:2026-11-14", None, Decimal("0.10"))
+    ]
+    assert await _cells(env, 8) == [
+        "BA",
+        TODAY,
+        "ITF -- calculado",
+        None,
+        None,
+        None,
+        Decimal("0.10"),
+    ]
+
+
+async def test_a_gone_itf_row_is_not_added_again(env: ExpensesEnv, db_pool: Any, task: TaskContext) -> None:
+    """R-G41: the owner removed the ITF row; the pass leaves it gone."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    del env.sheets.grid[(env.settings.book.spreadsheet_id, env.settings.book.tab)][8]
+
+    await _run(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.out_pen, row.state) for row in itf_rows] == [(Decimal("0.10"), "gone")]
+    assert not any(
+        len(cells) > 2 and cells[2] == "ITF -- calculado"
+        for cells in env.sheets.grid[(env.settings.book.spreadsheet_id, env.settings.book.tab)].values()
+    )
+
+
+async def test_rows_of_another_account_or_cash_are_not_counted(
+    env: ExpensesEnv, db_pool: Any, task: TaskContext
+) -> None:
+    """R-G41: only the rows of the account's own sheet code are its movements."""
+    _seed(env, 7, "BB", TODAY, "Otro banco", None, Decimal("2500.00"))
+    _seed(env, 8, "Efectivo", TODAY, "Caja", None, Decimal("2500.00"))
+
+    await _run(env, task)
+
+    assert [row for row in await _rows(db_pool) if row.kind == "itf"] == []
