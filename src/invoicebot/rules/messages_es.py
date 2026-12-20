@@ -831,11 +831,13 @@ HELP_GAP = "/gap ignorar <id>: deja de avisar de esa brecha"
 #: ``/reiniciar``'s own line in the command list, shown to admins only (D229, R-10.1).
 HELP_RESET = "/reiniciar: borra todos los comprobantes y empieza de cero"
 #: ``/salud``'s own line in the command list, shown to admins only (R-9.14).
-HELP_SALUD = "/salud: tareas de fondo que se reinician sin parar"
-#: What ``/salud`` answers when no background task keeps restarting.
-SALUD_OK = "Ninguna tarea de fondo se reinicia sin parar."
-#: What ``/salud`` answers when some do; ``{tasks}`` is their names.
+HELP_SALUD = "/salud: tareas de fondo que se reinician o fallan seguido"
+#: What ``/salud`` answers when no background task keeps restarting or failing.
+SALUD_OK = "Ninguna tarea de fondo se reinicia ni falla seguido."
+#: What ``/salud`` answers when some keep restarting; ``{tasks}`` is their names.
 SALUD_LOOPING = "Se reinician sin parar: {tasks}. Revisa el diario del servidor."
+#: What ``/salud`` answers when some keep failing; ``{tasks}`` is their names.
+SALUD_FAILING = "Fallan varias veces seguidas: {tasks}. Revisa el diario del servidor."
 #: ``/reiniciar`` when the bot has no reset wired (D229).
 RESET_UNAVAILABLE = "No puedo reiniciar desde aquí."
 #: ``/reiniciar`` with no argument: what would go and how to confirm; ``{count}`` is the invoice count (D229).

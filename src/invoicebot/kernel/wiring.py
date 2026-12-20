@@ -31,6 +31,7 @@ from invoicebot.kernel.daily import (
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.held import HeldNotice
+from invoicebot.kernel.held_files import release_due
 from invoicebot.kernel.mail import CompanyMail, MailSearch
 from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
@@ -47,6 +48,7 @@ from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_peo
 from invoicebot.kernel.summary import Summary
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.ops.daily import DailyTask, stuck_alert
+from invoicebot.ops.supervision import FailingTasks
 from invoicebot.pipeline.commands import COMMANDS
 from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
@@ -133,6 +135,8 @@ class ModuleDeps:
     issuing_off: tuple[str, ...] = ()
     #: The names of the issuer's secrets the encrypted store holds, for /admin's read-only rows (E-D610).
     secrets_held: frozenset[str] = frozenset()
+    #: The app's record of periodic tasks failing now, for ``/salud`` (R-9.14); None outside the app.
+    failing: FailingTasks | None = None
 
 
 #: Builds the receipt users' intake from the enabled modules and the database people (R-U3).
@@ -143,6 +147,8 @@ type ReceiptIntakeFactory = Callable[[Registry, DbSenders], ReceiptIntake | None
 type ModuleFactory = Callable[[ErpConfig, Roles, ModuleDeps | None], Module]
 
 _MODULES_OFF = "every ERP module stays off"
+#: How often a held file past its release time is released (R-G54).
+_HELD_FILES_EVERY = timedelta(minutes=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,10 +217,25 @@ async def erp_wiring(
     after = AfterCommit(pool, services, texts, settings)
     # Before any message is taken, so every marker found is from an earlier run.
     await after.report_unfinished(registry.modules)
-    front_door = FrontDoor(registry, focus_timeout, texts, services, after, cfg.limits.held_notices)
+    front_door = FrontDoor(
+        registry,
+        focus_timeout,
+        texts,
+        services,
+        after,
+        cfg.limits.held_notices,
+        held_file_minutes=erp.held_file_minutes,
+        held_file_check_minutes=erp.held_file_check_minutes,
+    )
     daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
     on_stuck = stuck_alert(pool, cfg.profiles, timedelta(hours=cfg.ops.self_alerts.realert_hours))
+    if deps is not None and deps.failing is not None:
+        on_stuck = deps.failing.watch(on_stuck)
     periodic = module_periodic_loops(registry, pool, services, texts, settings, on_stuck)
+    periodic = (
+        *periodic,
+        partial(repeat, "held_files", _HELD_FILES_EVERY, partial(release_due, pool, services), on_stuck),
+    )
     if any(module.summary is not None for module in registry.modules):
         periodic = (*periodic, Summary(registry, pool, texts, services, settings, on_stuck).run)
     if erp.mail is not None and deps is not None and deps.company_mail is not None:

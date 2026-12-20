@@ -632,7 +632,10 @@ async def test_last_statement_keeps_a_file_still_waiting_for_an_answer(bank: _Ba
 
     assert [r.rule_id for r in replies] == ["BA-011"]
     assert await bank.focus() == PARKED_STEP
-    assert [r.rule_id for r in await bank.send(_pen())] == ["BR-S09"]  # capture's, not BA-008
+    uploaded = len(bank.uploads())
+    assert [r.rule_id for r in await bank.send(_pen())] == ["BA-060"]  # asked first (R-G54), not BA-008
+    assert len(bank.uploads()) == uploaded
+    assert await bank.focus() == PARKED_STEP
 
 
 async def test_later_with_a_file_waiting_stops_taking_statements(bank: _Bank) -> None:
@@ -641,7 +644,8 @@ async def test_later_with_a_file_waiting_stops_taking_statements(bank: _Bank) ->
     bank.chat.at(NOW)
     await bank.chat.press(ids.LATER)
 
-    assert [r.rule_id for r in await bank.send(_pen())] == ["BR-S09"]
+    assert [r.rule_id for r in await bank.send(_pen())] == ["BA-060"]  # asked first (R-G54)
+    assert bank.uploads() == []
     bank.chat.at(NOW)
     assert list(await bank.chat.press("k_fq_att")) == []
     assert await bank.rows() == {}

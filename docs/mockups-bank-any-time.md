@@ -1,6 +1,6 @@
 # Mock-ups: a statement sent with no step open (question 83, R-G54)
 
-Synthetic values. Nothing here is built.
+Synthetic values. Built (E-D750).
 
 The person holds `admin` and sends a PDF without opening "Estados de cuenta". The bot reads it as a whole month of a
 configured account and asks before doing anything:

@@ -14,9 +14,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
+from fastapi.testclient import TestClient
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.app import create_app
 from invoicebot.channels.base import Button, ChannelName, InboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import MediaMaxBytes
@@ -24,6 +26,7 @@ from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.chain import Run, decide
 from invoicebot.gaps.kinds import GAP_KINDS
 from invoicebot.net.guard import Resolver
+from invoicebot.ops.supervision import FailingTasks
 from invoicebot.pipeline.actions import cancel_invoice
 from invoicebot.pipeline.commands import (
     COMMANDS,
@@ -81,6 +84,7 @@ from invoicebot.rules.messages_es import (
     RESET_PREVIEW,
     RESET_STARTED,
     REVIEW_STARTED,
+    SALUD_FAILING,
     SALUD_LOOPING,
     SALUD_OK,
     STATUS,
@@ -2143,10 +2147,13 @@ async def _run_as(
     *,
     is_admin: bool,
     looping: Callable[[], list[str]] | None = None,
+    failing: Callable[[], list[str]] | None = None,
 ) -> list[tuple[str, str | None]]:
     """Run ``text`` for profile_id, admin or not, and return its replies (S8.9)."""
     admins = frozenset({profile_id}) if is_admin else frozenset()
-    context = CommandContext(admins=admins, timezone=TIMEZONE, reprocess_min_interval_s=0, looping=looping)
+    context = CommandContext(
+        admins=admins, timezone=TIMEZONE, reprocess_min_interval_s=0, looping=looping, failing=failing
+    )
     parsed = parse_command(text)
     assert parsed is not None
     name, arg = parsed
@@ -2527,16 +2534,74 @@ async def test_admin_salud_names_the_looping_tasks(
     assert replies == [(SALUD_LOOPING.format(tasks="daily, outbox"), None)]
 
 
-@pytest.mark.parametrize("looping", [None, list])
-async def test_admin_salud_with_nothing_looping_says_so(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], looping: Callable[[], list[str]] | None
+async def test_admin_salud_names_the_failing_tasks(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-9.14: with no task restarting (or no supervision yet) /salud answers SALUD_OK."""
+    """R-9.14: /salud names the periodic tasks failing several runs in a row, which /health does not."""
     profile_id = _profile()
     async with db_pool.connection() as conn, conn.transaction():
-        replies = await _run_as(conn, profile_id, "/salud", is_admin=True, looping=looping)
+        replies = await _run_as(
+            conn, profile_id, "/salud", is_admin=True, failing=lambda: ["erp-demo_sync", "park"]
+        )
+
+    assert replies == [(SALUD_FAILING.format(tasks="erp-demo_sync, park"), None)]
+
+
+async def test_admin_salud_lists_looping_and_failing_tasks(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-9.14: /salud answers both lines, one per kind, when a task loops and another fails."""
+    profile_id = _profile()
+    async with db_pool.connection() as conn, conn.transaction():
+        replies = await _run_as(
+            conn,
+            profile_id,
+            "/salud",
+            is_admin=True,
+            looping=lambda: ["daily"],
+            failing=lambda: ["erp-demo_sync"],
+        )
+
+    expected = "\n".join(
+        [
+            SALUD_LOOPING.format(tasks="daily"),
+            SALUD_FAILING.format(tasks="erp-demo_sync"),
+        ]
+    )
+    assert replies == [(expected, None)]
+
+
+@pytest.mark.parametrize(("looping", "failing"), [(None, None), (list, None), (None, list), (list, list)])
+async def test_admin_salud_with_nothing_wrong_says_so(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    looping: Callable[[], list[str]] | None,
+    failing: Callable[[], list[str]] | None,
+) -> None:
+    """R-9.14: with no task restarting or failing (or no supervision yet) /salud answers SALUD_OK."""
+    profile_id = _profile()
+    async with db_pool.connection() as conn, conn.transaction():
+        replies = await _run_as(conn, profile_id, "/salud", is_admin=True, looping=looping, failing=failing)
 
     assert replies == [(SALUD_OK, None)]
+
+
+async def test_periodic_failures_never_change_health() -> None:
+    """R-9.14: a periodic task failing several runs in a row is named by /salud, never /health."""
+
+    async def ping() -> bool:
+        return True
+
+    app = create_app(ping)
+    failing: FailingTasks = app.state.failing
+
+    async def alert(name: str, failures: int) -> None:
+        """Record nothing: the test only checks the failing list."""
+
+    await failing.watch(alert)("erp-demo_sync", 3)
+    response = TestClient(app).get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "db": "ok"}
 
 
 async def test_salud_is_for_admins_only(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:

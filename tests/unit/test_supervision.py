@@ -1,20 +1,34 @@
 """Unit tests for what ``/health`` says of a restarting background task (BR-O06, BR-O07, R-9.14)."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
+import pyrage
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 import invoicebot.app as app_module
-from invoicebot.app import _looping, create_app
-from invoicebot.kernel.daily import repeat
-from invoicebot.ops.supervision import LOOP_AFTER, WINDOW_S, Supervision
+from invoicebot.api.intake_route import IntakeDeps
+from invoicebot.app import LAPTOP_AGENT_KEY, _looping, create_app
+from invoicebot.config.loader import load_config
+from invoicebot.config.models import Config
+from invoicebot.kernel.daily import PERIODIC_STUCK_AFTER, repeat
+from invoicebot.ops.daily import stuck_alert
+from invoicebot.ops.supervision import LOOP_AFTER, WINDOW_S, FailingTasks, Supervision
+from invoicebot.pipeline.intake import _command_context
+from invoicebot.pipeline.intake_config import intake_settings
 from invoicebot.pipeline.park import PARK_SWEEP_S
+from invoicebot.secrets import SecretStore
+from invoicebot.settings import Settings
+
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLE = ROOT / "config" / "example.yaml"
 
 
 class _Clock:
@@ -166,5 +180,175 @@ def test_salud_reads_the_supervision_the_app_state_holds() -> None:
     assert looping() == ["outbox"]
 
 
+async def test_a_failing_task_is_listed_sorted_and_the_alert_gets_its_failures() -> None:
+    """R-9.14: the watched hook lists a failing task and passes the failures to the alert."""
+    failing = FailingTasks()
+    alerts: list[tuple[str, int]] = []
+
+    async def alert(name: str, failures: int) -> None:
+        alerts.append((name, failures))
+
+    watch = failing.watch(alert)
+    await watch("demo_sync", 3)
+    await watch("other_task", 5)
+
+    assert failing.names() == ["demo_sync", "other_task"]
+    assert alerts == [("demo_sync", 3), ("other_task", 5)]
+
+
+async def test_a_zero_failure_removes_the_task_without_alerting() -> None:
+    """R-9.14: a good run removes the task from the list and does not call the alert."""
+    failing = FailingTasks()
+    alerts: list[tuple[str, int]] = []
+
+    async def alert(name: str, failures: int) -> None:
+        alerts.append((name, failures))
+
+    watch = failing.watch(alert)
+    await watch("demo_sync", 3)
+    await watch("demo_sync", 0)
+
+    assert failing.names() == []
+    assert alerts == [("demo_sync", 3)]
+
+
+async def test_a_task_stays_listed_when_the_alert_raises() -> None:
+    """R-9.14: the name is added before the alert runs, so a failed alert leaves it listed."""
+
+    async def alert(name: str, failures: int) -> None:
+        raise ValueError("outbox unavailable")
+
+    failing = FailingTasks()
+    watch = failing.watch(alert)
+
+    with pytest.raises(ValueError, match="outbox unavailable"):
+        await watch("demo_sync", 3)
+
+    assert failing.names() == ["demo_sync"]
+
+
 async def _no_ping() -> bool:
     return True
+
+
+class _UntouchedPool:
+    """A pool that fails the test if anything asks it for a connection."""
+
+    def connection(self) -> Any:
+        raise AssertionError("the pool must not be touched")
+
+
+async def test_stuck_alert_with_zero_failures_returns_without_touching_the_pool() -> None:
+    """R-9.14: a periodic task that works again has nothing to alert and needs no database."""
+    hook = stuck_alert(cast(Any, _UntouchedPool()), {}, timedelta(hours=1))
+
+    await hook("some_task", 0)
+
+
+async def _run_until_failing_is_recorded(monkeypatch: pytest.MonkeyPatch, factory: Callable[[], Any]) -> None:
+    """Run ``factory`` through three failed sweeps, then cancel it instead of sleeping again."""
+    waited = 0
+
+    async def sleep(_: float) -> None:
+        nonlocal waited
+        waited += 1
+        if waited > PERIODIC_STUCK_AFTER:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await factory()
+
+
+async def test_the_park_loop_from_background_tasks_records_a_failing_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-9.14: the park sweep built by ``_background_tasks`` reaches FailingTasks after three
+    failures in a row."""
+    cfg = SimpleNamespace(
+        profiles={},
+        ops=SimpleNamespace(self_alerts=SimpleNamespace(realert_hours=1)),
+        limits=SimpleNamespace(question_timeout_h=24),
+        owner=SimpleNamespace(timezone="America/Lima"),
+    )
+    steps = SimpleNamespace(pool=object(), directory=None, settings=SimpleNamespace(data_dir=Path("/data")))
+    started: Any = SimpleNamespace(cfg=cfg, steps=steps)
+    worker: Any = SimpleNamespace(run=None)
+    failing = FailingTasks()
+    alerts: list[tuple[str, int]] = []
+
+    async def alert(name: str, failures: int) -> None:
+        alerts.append((name, failures))
+
+    async def failing_sweep(*_: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(app_module, "stuck_alert", lambda *_: alert)
+    monkeypatch.setattr(app_module, "_park", failing_sweep)
+    factory: Any = app_module._background_tasks(started, worker, worker, [], None, failing)["park"]
+
+    await _run_until_failing_is_recorded(monkeypatch, factory)
+
+    assert "park" in failing.names()
+    assert alerts == [("park", PERIODIC_STUCK_AFTER)]
+
+
+def _laptop_config(tmp_path: Path) -> Config:
+    """Load the example config with its mailer listing the laptop mode (R-7.14)."""
+    document: dict[str, Any] = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    for sink in document["flows"]["work_microsoft"]["sinks"]:
+        if sink.get("kind") == "mailer":
+            sink["modes"] = ["laptop_outlook"]
+    path = tmp_path / "laptop.yaml"
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    return load_config(path)
+
+
+async def test_the_laptop_loop_from_deliver_handlers_records_a_failing_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.14: the laptop sweep that ``_deliver_handlers`` returns and ``_optional_tasks`` adds
+    reaches FailingTasks after three failures in a row."""
+    cfg = _laptop_config(tmp_path)
+    identity_path = tmp_path / "identity.key"
+    identity_path.write_text(str(pyrage.x25519.Identity.generate()) + "\n", encoding="utf-8")
+    settings = Settings(age_identity_path=identity_path, data_dir=tmp_path)
+    store = SecretStore({LAPTOP_AGENT_KEY: "test-key"})
+    failing = FailingTasks()
+    alerts: list[tuple[str, int]] = []
+
+    async def alert(name: str, failures: int) -> None:
+        alerts.append((name, failures))
+
+    async def failing_sweep(*_: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(app_module, "stuck_alert", lambda *_: alert)
+    monkeypatch.setattr(app_module, "laptop_sweep", failing_sweep)
+    deliver = app_module._deliver_handlers(
+        settings, cfg, cast(Any, None), cast(Any, None), cast(Any, None), store
+    )
+
+    assert deliver is not None
+    assert deliver.laptop is not None
+    factory = app_module._optional_tasks(deliver, None, failing=failing)["laptop"]
+
+    await _run_until_failing_is_recorded(monkeypatch, factory)
+
+    assert "laptop" in failing.names()
+    assert alerts == [("laptop", PERIODIC_STUCK_AFTER)]
+
+
+def test_with_failing_puts_the_callable_in_the_command_context() -> None:
+    """R-9.14: ``_with_failing`` rebuilds the intake roles so a command's context reads the
+    failing tasks through the callable the app passes."""
+    cfg = load_config(EXAMPLE)
+    deps = IntakeDeps(pool=cast(Any, object()), intake=intake_settings(cfg))
+
+    def failing() -> list[str]:
+        return ["park"]
+
+    wired = app_module._with_failing(deps, failing)
+
+    context = _command_context(wired.intake.roles, wired.intake.timezone)
+    assert context.failing is failing
