@@ -7,7 +7,7 @@ E4a part 3's monthly check (R-G19) calls ``month_lines`` and appends each line's
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -44,23 +44,33 @@ __all__ = [
     "NAME",
     "OPEN_BUTTON_ID",
     "AccountFacts",
+    "Answer",
     "BankLine",
     "BookTotals",
+    "LineKey",
+    "OpenLine",
     "StatementDifference",
     "StatementLine",
     "account_value_fits",
     "accounts_fit",
     "answer_difference",
+    "answer_line",
+    "answered_lines",
     "build",
     "closed_months",
     "host_accounts",
+    "link_line",
     "linked_rows",
+    "mark_asked",
     "matched_months",
     "month_lines",
     "month_name",
     "open_difference",
+    "open_line",
+    "open_lines",
     "open_statements",
     "save_matches",
+    "skip_lines",
     "statement_lines",
     "unmatched_statements",
 ]
@@ -174,6 +184,9 @@ async def closed_months(conn: store.Conn) -> set[tuple[str, int, int]]:
 
 StatementLine = store.StatementLine
 StatementDifference = store.StatementDifference
+OpenLine = store.OpenLine
+LineKey = store.LineKey
+Answer = store.Answer
 
 
 async def unmatched_statements(conn: store.Conn) -> list[tuple[str, int, int]]:
@@ -203,6 +216,47 @@ async def answer_difference(
 ) -> bool:
     """Store the answer to an open difference question; never commits (R-G44)."""
     return await store.answer_difference(conn, code, year, month, nn, answer)
+
+
+async def open_lines(conn: store.Conn) -> list[OpenLine]:
+    """Return the open lines of matched statements, oldest statement first (R-G45)."""
+    return await store.open_lines(conn)
+
+
+async def open_line(conn: store.Conn, key: LineKey) -> OpenLine | None:
+    """Return the answerable line of ``key``, or None (R-G45)."""
+    return await store.open_line(conn, key)
+
+
+async def skip_lines(conn: store.Conn, keys: Iterable[LineKey]) -> None:
+    """Mark unanswered lines as skip; never commits (R-G45)."""
+    await store.skip_lines(conn, keys)
+
+
+async def mark_asked(conn: store.Conn, key: LineKey) -> None:
+    """Stamp when the line's unknown-line question was sent; never commits (R-G45)."""
+    await store.mark_asked(conn, key)
+
+
+async def answer_line(
+    conn: store.Conn,
+    key: LineKey,
+    answer: Answer,
+    counterpart: str | None = None,
+    row_id: int | None = None,
+) -> bool:
+    """Store an unknown-line answer, its counterpart and linked row; never commits (R-G45)."""
+    return await store.answer_line(conn, key, answer, counterpart, row_id)
+
+
+async def link_line(conn: store.Conn, key: LineKey, row_id: int) -> bool:
+    """Link an open line to a book row found later; never commits (R-G45)."""
+    return await store.link_line(conn, key, row_id)
+
+
+async def answered_lines(conn: store.Conn) -> list[tuple[str, str, str, str | None]]:
+    """Return the remembered answers, latest first (R-G45)."""
+    return await store.answered_lines(conn)
 
 
 async def matched_months(conn: store.Conn) -> set[tuple[str, int, int]]:

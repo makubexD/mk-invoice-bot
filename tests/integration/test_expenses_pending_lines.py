@@ -1,0 +1,381 @@
+"""R-G45: the pending list of bank lines and the questions it sends again."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    OWNER,
+    SENDER,
+    CatalogChat,
+    Replies,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
+from integration.task_context import CFG, task_context
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel import store
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.bank import store as bank_store
+from invoicebot.modules.bank.lines import Line, Read
+from invoicebot.modules.expenses import module, unknown
+from invoicebot.modules.expenses.records import ExpensesEnv
+from invoicebot.modules.expenses.settings import ExpenseSettings
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
+DAY = date(2026, 11, 14)
+BANK_PEN = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA"}
+FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+        await conn.execute("DELETE FROM k_grants")  # the chat's grants would add question holders
+        await conn.commit()
+
+
+def _settings() -> ExpenseSettings:
+    return ExpenseSettings.model_validate({**SETTINGS, "accounts": [BANK_PEN], "itf_start": "01/11/2026"})
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> ExpensesEnv:
+    return ExpensesEnv(
+        FakeFolders("root"),
+        FakeSheet(),
+        _settings(),
+        tmp_path,
+        ZoneInfo("America/Lima"),
+        asyncio.Lock(),
+        asyncio.Lock(),
+    )
+
+
+@pytest.fixture
+def task(db_pool: Pool, tmp_path: Path) -> TaskContext:
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders("root"),
+        sheets=FakeSheet(),
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    erp = ErpConfig(enabled=("expenses",), modules={"expenses": SETTINGS})
+    expenses = module.build(erp, Roles(CFG.owner.profile, frozenset()), deps)
+    return task_context(db_pool, expenses, NOW)
+
+
+def _chat(
+    db_pool: Pool,
+    tmp_path: Path,
+    *,
+    sheet: FakeSheet,
+    folders: FakeFolders,
+    sender: str = OWNER,
+    accounts: Sequence[dict[str, str]] = (BANK_PEN,),
+) -> CatalogChat:
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=folders,
+        sheets=sheet,
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    chat = CatalogChat(db_pool, tmp_path, "telegram", factories=FACTORIES, deps=deps, sender=sender)
+    chat.erp_modules = {
+        "expenses": {**SETTINGS, "itf_start": "01/11/2026"},
+        "bank": {"accounts": list(accounts)},
+    }
+    return chat
+
+
+async def _matched(
+    db_pool: Pool,
+    lines: Sequence[Line],
+    *,
+    code: str = "BA-PEN",
+    year: int = 2026,
+    month: int = 11,
+    asks: dict[int, int] | None = None,
+) -> None:
+    total_in = sum((line.amount for line in lines if line.direction == "in"), Decimal("0.00"))
+    total_out = sum((line.amount for line in lines if line.direction == "out"), Decimal("0.00"))
+    read = Read(lines=tuple(lines), total_in=total_in, total_out=total_out, closing=-total_out)
+    async with db_pool.connection() as conn:
+        await bank_store.record_statement(
+            conn,
+            account_code=code,
+            year=year,
+            month=month,
+            file_id="f1",
+            file_name="2026-11.pdf",
+            total_in=total_in,
+            total_out=total_out,
+            closing_balance=-total_out,
+            filed_by="yo",
+        )
+        assert await bank_store.save_lines(conn, code, year, month, read)
+        assert await bank_store.save_matches(conn, code, year, month, {}, asks=asks)
+        await conn.commit()
+
+
+async def _book_row(
+    db_pool: Pool,
+    *,
+    day: date = DAY,
+    out_pen: Decimal = Decimal("120.00"),
+    concept: str = "Taxi centro",
+    kind: str = "expense",
+) -> int:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+            "out_pen, state, kind) VALUES ('owner', %s, 'BA', %s, 'x', %s, %s, 'present', %s) RETURNING id",
+            (uuid4().hex, day, concept, out_pen, kind),
+        )
+        found = await cur.fetchone()
+        assert found is not None
+        await conn.commit()
+        return int(found[0])
+
+
+async def _stored(db_pool: Pool, key: bank_api.LineKey) -> tuple[Any, ...]:
+    code, year, month, nn = key
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT answer, asked_at IS NOT NULL, book_row_id, asked_row_id FROM bank_lines "
+            "WHERE account_code = %s AND year = %s AND month = %s AND nn = %s",
+            (code, year, month, nn),
+        )
+        found = await cur.fetchone()
+    assert found is not None
+    return tuple(found)
+
+
+async def _max_outbox(db_pool: Pool) -> int:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT coalesce(max(id), 0) FROM outbox")
+        found = await cur.fetchone()
+        assert found is not None
+        return int(found[0])
+
+
+async def _sent(db_pool: Pool, after_id: int) -> list[OutboundMessage]:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", (after_id,))
+        return [OutboundMessage.model_validate(found[0]) for found in await cur.fetchall()]
+
+
+def _texts(replies: Replies) -> list[tuple[str | None, str]]:
+    return [(sent.rule_id, sent.text) for sent in replies]
+
+
+async def test_pending_list_shows_ten_lines_and_the_more_line_at_eleven(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G45, E-D742: the pending list counts every open line, shows ten and says how many remain."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    lines = tuple(
+        Line(DAY, f"TRANSFERENCIA {index}", "out", Decimal(f"{index}.00")) for index in range(1, 12)
+    )
+    await _matched(db_pool, lines)
+
+    replies = await chat.press("gas_pend")
+
+    listed = "\n".join(
+        f'· Banco A · 14/11/2026 · salida S/ {index}.00 · "TRANSFERENCIA {index}"' for index in range(1, 11)
+    )
+    assert _texts(replies)[0] == (
+        "GA-037",
+        f"Gastos · Movimientos pendientes (11):\n{listed}\n… y 1 más.",
+    )
+    assert replies[1].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+
+
+async def test_a_line_of_a_removed_account_is_counted_but_not_listed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45, E-D742: the count covers the bank module's lines, but only settings accounts are listed."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA VIEJA", "out", Decimal("50.00")),), code="BA-OLD")
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA NUEVA", "out", Decimal("100.00")),))
+
+    replies = await chat.press("gas_pend")
+
+    assert _texts(replies)[0] == (
+        "GA-037",
+        "Gastos · Movimientos pendientes (2):\n"
+        '· Banco A · 14/11/2026 · salida S/ 100.00 · "TRANSFERENCIA NUEVA"',
+    )
+    assert replies[1].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+
+
+async def test_a_difference_without_its_row_is_stored_gone_and_the_line_asked(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G45, E-D742: a difference whose book row is gone is stored gone and its line asked."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    row_id = await _book_row(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row_id,))
+        await conn.commit()
+    await _matched(
+        db_pool,
+        (Line(DAY, "TAXI EJEMPLO", "out", Decimal("125.00")),),
+        asks={1: row_id},
+    )
+
+    replies = await chat.press("gas_pend")
+
+    assert replies[1].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("gone", True, None, row_id)
+
+
+async def test_with_only_removed_account_lines_the_list_replies_ga_571(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45, E-D742: with open lines only for removed accounts the pending list replies GA-571."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA VIEJA", "out", Decimal("50.00")),), code="BA-OLD")
+
+    replies = await chat.press("gas_pend")
+
+    assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
+
+
+async def test_with_nothing_pending_the_list_replies_ga_571(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45, E-D742: with nothing pending the screen replies GA-571 and sends nothing else."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+
+    replies = await chat.press("gas_pend")
+
+    assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
+
+
+async def test_a_difference_question_is_sent_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45, E-D742: pressing the pending list sends each unanswered difference question again."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    row_id = await _book_row(db_pool)
+    await _matched(
+        db_pool,
+        (Line(DAY, "TAXI EJEMPLO", "out", Decimal("125.00")),),
+        asks={1: row_id},
+    )
+
+    replies = await chat.press("gas_pend")
+
+    assert _texts(replies) == [
+        (
+            "GA-037",
+            "Gastos · Movimientos pendientes (1):\n"
+            '· Banco A · 14/11/2026 · salida S/ 125.00 · "TAXI EJEMPLO"',
+        ),
+        (
+            "GA-037",
+            "Gastos · Banco A · PEN · 14/11/2026\n"
+            "Libro: Taxi centro, S/ 120.00. Banco: TAXI EJEMPLO, S/ 125.00.",
+        ),
+    ]
+    assert [(button.id, button.title) for button in replies[1].buttons] == [
+        ("gas_dfk_BA-PEN:2026-11:1", "Está bien"),
+        ("gas_dfx_BA-PEN:2026-11:1", "Corregir"),
+    ]
+
+
+async def test_the_open_unknown_question_is_sent_again_and_the_periodic_pass_waits(
+    db_pool: Pool, tmp_path: Path, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D737, E-D742: the same asked line is sent again and the periodic pass sends nothing."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(
+        db_pool,
+        (
+            Line(DAY, "TRANSFERENCIA UNO", "out", Decimal("100.00")),
+            Line(DAY, "TRANSFERENCIA DOS", "out", Decimal("200.00")),
+        ),
+    )
+    async with db_pool.connection() as conn:
+        await bank_api.mark_asked(conn, ("BA-PEN", 2026, 11, 1))
+        await conn.commit()
+
+    replies = await chat.press("gas_pend")
+
+    assert len(replies) == 2
+    assert replies[1].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, None)
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    assert await _sent(db_pool, before) == []
+
+
+async def test_pending_asks_the_first_never_asked_line_and_marks_it(
+    db_pool: Pool, tmp_path: Path, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D737, E-D742: the first never-asked line is asked and marked; the periodic pass waits."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(
+        db_pool,
+        (
+            Line(DAY, "TRANSFERENCIA UNO", "out", Decimal("100.00")),
+            Line(DAY, "TRANSFERENCIA DOS", "out", Decimal("200.00")),
+        ),
+    )
+
+    replies = await chat.press("gas_pend")
+
+    assert len(replies) == 2
+    assert replies[1].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, True, None, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, None)
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    assert await _sent(db_pool, before) == []
+
+
+async def test_the_unknown_question_goes_to_the_presser_only(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45, E-D742: the pending list sends its unknown question only to the person who pressed it."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await chat.ready()
+    async with db_pool.connection() as conn:
+        now = await store.db_now(conn)
+        await store.grant(conn, SENDER, "admin", OWNER, now)
+        await store.grant(conn, SENDER, "gastos", OWNER, now)
+        await conn.commit()
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),))
+    before = await _max_outbox(db_pool)
+
+    await chat.press("gas_pend")
+
+    sent = await _sent(db_pool, before)
+    assert [message.profile_id for message in sent] == [OWNER, OWNER]
+    assert sent[1].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"

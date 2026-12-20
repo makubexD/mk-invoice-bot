@@ -11,6 +11,8 @@ STATEMENTS = "Estados de cuenta"
 SEND = "BA-101"
 LATER = "BA-102"
 FOLDER = "BA-103"
+#: The button that lists the bank lines still open (R-G45).
+PENDING = "BA-026"
 #: The piece of BA-003 for when the last closed month is missing too.
 ALSO_LAST = "BA-017"
 #: ``{action}`` of BA-002 and BA-011: whether a password was removed.
@@ -79,6 +81,7 @@ BANK = Catalog(
             "{account} · {period}. Guardé el PDF, pero no escribí nada en el libro: "
             "no pude leer los totales del estado."
         ),
+        "BA-026": "Pendientes ({n})",
         "BA-101": "Enviar estados",
         "BA-102": "Más tarde",
         "BA-103": "Ver carpeta",
@@ -108,6 +111,7 @@ BANK = Catalog(
         "BA-014": LABEL,
         "BA-015": LABEL,
         "BA-019": LABEL,
+        "BA-026": LABEL,
         "BA-101": LABEL,
         "BA-102": LABEL,
         "BA-103": LABEL,

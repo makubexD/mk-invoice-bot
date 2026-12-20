@@ -7,10 +7,11 @@ import asyncio
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.bank import closing, coverage, ids, intake
+from invoicebot.modules.bank import closing, coverage, ids, intake, store
 from invoicebot.modules.bank.reminder import status_message
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.bank.texts_es import FOLDER
+from invoicebot.modules.bank.texts_es import PENDING as PENDING_TEXT
 
 _FOLDER_LINK = "https://drive.google.com/drive/folders/{folder_id}"
 
@@ -67,5 +68,16 @@ class BankHandler:
             await ctx.set_focus(ids.WAITING, {})
         else:
             await intake.close_own_focus(ctx)
-        buttons = (Button(id=ids.FOLDER, title=ctx.texts[FOLDER]),)
+        folder = Button(id=ids.FOLDER, title=ctx.texts[FOLDER])
+        pending = await self._pending_button(ctx)
+        buttons = (folder,) if pending is None else (pending, folder)
         await ctx.reply(status.text_id, buttons=buttons, record=status.record, **status.values)
+
+    async def _pending_button(self, ctx: ModuleContext) -> Button | None:
+        """The pending list button with its count, or ``None`` (R-G45, E-D742)."""
+        if not ctx.module_on("expenses") or ids.GASTOS not in ctx.areas:
+            return None
+        count = len(await store.open_lines(ctx.conn))
+        if count == 0:
+            return None
+        return Button(id=ids.PENDING, title=ctx.texts[PENDING_TEXT].format(n=count))

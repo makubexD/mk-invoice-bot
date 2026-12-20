@@ -533,6 +533,14 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   that cell only. The expense or payment keeps its own amount, so a later change of the receipt in Ventas writes the
   receipt's amount again. The summary also lists up to 10 rows of the month that the statement does not have; the bot
   leaves them as they are.
+- **Unknown lines.** For a line that matches nothing, whoever holds both Admin and Gastos is asked what it is, one
+  line at a time: "Cambio de moneda" (then "¿Entre tus cuentas?"), "Préstamo de socio" (then the partner's name) and
+  "Otro" (then a short name) add a row to the book; "Es un gasto" and "Cobro de cliente" add nothing, and the bot
+  matches the line once you register the expense in /gastos or the payment on the sale; "Después" leaves it pending.
+  A description you answered before offers that answer first. "Pendientes ({n})" in Estados de cuenta lists what is
+  left and asks again. Statements matched before this release are asked too. Rolling back to a release before this
+  one needs `alembic downgrade 0071` first; it deletes the rows these answers added from the database (remove them
+  from the sheet by hand).
 - **Config** is `modules.bank` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape:
   - `statements_folder_id`: the Drive id of the `EECC` folder.
   - `reminder_day`: 1 to 28, default 1.

@@ -15,7 +15,7 @@ from psycopg.rows import class_row
 
 from invoicebot.kernel import store
 from invoicebot.kernel.storage import Cell, SheetValues
-from invoicebot.modules.expenses import expenses, names
+from invoicebot.modules.expenses import expenses, matching, names
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.records import BookRow, Expense, Tx
 from invoicebot.modules.expenses.settings import Account, BookSettings
@@ -37,6 +37,8 @@ _ACTOR = "bot"
 _INCOME = "income"
 _ITF = "itf"
 _FEE = "fee"
+_MOVEMENT = "movement"
+_TRANSFER = "transfer"
 _FEE_CONCEPT: Final = "Comisión bancaria"
 #: The bot's concepts for an ITF row: calculated, confirmed by a statement, or unverified when closed (R-G46).
 ITF_CONCEPT: Final = "ITF -- calculado"
@@ -44,7 +46,7 @@ ITF_CONFIRMED: Final = "ITF"
 ITF_UNVERIFIED: Final = "ITF -- sin verificar"
 ITF_CONCEPTS: Final = frozenset({ITF_CONCEPT, ITF_CONFIRMED, ITF_UNVERIFIED})
 #: Bot row kinds that have no expense and keep their own concept.
-_NO_EXPENSE = (_INCOME, _ITF, _FEE)
+_NO_EXPENSE = (_INCOME, _ITF, _FEE, _MOVEMENT, _TRANSFER)
 #: Audit markers of one append, in order: chosen before the write, written right after it, confirmed by the
 #: read-back (``book_row_written``). They tell a write that never landed from one the sheet then changed.
 _STARTED = "book_row_append_started"
@@ -117,7 +119,7 @@ async def _pending(tx: Tx) -> list[int]:
         cur = await conn.execute(
             "SELECT id FROM expenses_book_rows "
             "WHERE origin = 'bot' AND state = 'pending' "
-            "AND (expense_id IS NOT NULL OR kind IN ('income', 'itf', 'fee')) "
+            "AND (expense_id IS NOT NULL OR kind IN ('income', 'itf', 'fee', 'movement', 'transfer')) "
             "ORDER BY id"
         )
         return [int(found[0]) for found in await cur.fetchall()]
@@ -534,6 +536,59 @@ async def record_itf(
     await _audit_income(conn, int(created[0]), now, _ACTOR, "itf_added", detail)
 
 
+@dataclass(frozen=True)
+class _PendingRow:
+    """One pending bot row with no expense, to insert once by its idempotency key."""
+
+    key: str
+    kind: str
+    sheet_code: str
+    day: date
+    concept: str
+    in_pen: Decimal | None = None
+    out_pen: Decimal | None = None
+    in_usd: Decimal | None = None
+    out_usd: Decimal | None = None
+
+
+async def _insert_pending(conn: Conn, row: _PendingRow) -> tuple[int, bool]:
+    """Insert ``row`` unless its key exists; return its id and whether this call created it."""
+    cur = await conn.execute(
+        "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+        "in_pen, out_pen, in_usd, out_usd, state, kind) "
+        "VALUES ('bot', %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s) "
+        "ON CONFLICT (idem_key) DO NOTHING RETURNING id",
+        (
+            row.key,
+            row.sheet_code,
+            row.day,
+            names.date_text(row.day),
+            row.concept,
+            row.in_pen,
+            row.out_pen,
+            row.in_usd,
+            row.out_usd,
+            row.kind,
+        ),
+    )
+    if (created := await cur.fetchone()) is not None:
+        return int(created[0]), True
+    cur = await conn.execute("SELECT id FROM expenses_book_rows WHERE idem_key = %s", (row.key,))
+    found = await cur.fetchone()
+    if found is None:
+        raise RuntimeError(f"the book row {row.key} conflicts and cannot be read")
+    return int(found[0]), False
+
+
+def _amount_columns(
+    account: Account, amount: Decimal, direction: matching.Direction
+) -> tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]:
+    """Return the in and out, PEN and USD columns for ``amount`` in ``direction`` on ``account``."""
+    if account.currency == "PEN":
+        return (amount, None, None, None) if direction == "in" else (None, amount, None, None)
+    return (None, None, amount, None) if direction == "in" else (None, None, None, amount)
+
+
 async def record_fee(
     conn: Conn,
     account: Account,
@@ -547,24 +602,62 @@ async def record_fee(
     A second call for the same ``line_key`` changes nothing and returns the same id.
     """
     key = f"{_FEE}:{line_key}"
-    out_pen = amount if account.currency == "PEN" else None
-    out_usd = amount if account.currency == "USD" else None
-    cur = await conn.execute(
-        "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
-        "out_pen, out_usd, state, kind) "
-        "VALUES ('bot', %s, %s, %s, %s, %s, %s, %s, 'pending', %s) "
-        "ON CONFLICT (idem_key) DO NOTHING RETURNING id",
-        (key, account.sheet_code, day, names.date_text(day), _FEE_CONCEPT, out_pen, out_usd, _FEE),
+    in_pen, out_pen, in_usd, out_usd = _amount_columns(account, amount, "out")
+    row_id, created = await _insert_pending(
+        conn,
+        _PendingRow(
+            key=key,
+            kind=_FEE,
+            sheet_code=account.sheet_code,
+            day=day,
+            concept=_FEE_CONCEPT,
+            in_pen=in_pen,
+            out_pen=out_pen,
+            in_usd=in_usd,
+            out_usd=out_usd,
+        ),
     )
-    if (created := await cur.fetchone()) is None:
-        cur = await conn.execute("SELECT id FROM expenses_book_rows WHERE idem_key = %s", (key,))
-        found = await cur.fetchone()
-        if found is None:
-            raise RuntimeError(f"the book row {key} conflicts and cannot be read")
-        return int(found[0])
-    row_id = int(created[0])
-    detail = {"book_row": row_id, "amount": str(amount)}
-    await _audit_income(conn, row_id, now, _ACTOR, "fee_added", detail)
+    if created:
+        detail = {"book_row": row_id, "amount": str(amount)}
+        await _audit_income(conn, row_id, now, _ACTOR, "fee_added", detail)
+    return row_id
+
+
+@dataclass(frozen=True)
+class NewMovement:
+    """A movement or own-account transfer row for an answered bank line (R-G45)."""
+
+    account: Account
+    line_key: str
+    day: date
+    direction: matching.Direction
+    amount: Decimal
+    concept: str
+    own: bool
+
+
+async def record_movement(conn: Conn, movement: NewMovement, *, actor: str, now: datetime) -> int:
+    """Record the pending row of an answered bank line once; return its id (R-G45).
+
+    The row is a transfer for a move between own accounts and a movement otherwise. A second call for the
+    same line changes nothing and returns the same id.
+    """
+    in_pen, out_pen, in_usd, out_usd = _amount_columns(movement.account, movement.amount, movement.direction)
+    row = _PendingRow(
+        key=f"line:{movement.line_key}",
+        kind=_TRANSFER if movement.own else _MOVEMENT,
+        sheet_code=movement.account.sheet_code,
+        day=movement.day,
+        concept=movement.concept,
+        in_pen=in_pen,
+        out_pen=out_pen,
+        in_usd=in_usd,
+        out_usd=out_usd,
+    )
+    row_id, created = await _insert_pending(conn, row)
+    if created:
+        detail = {"book_row": row_id, "amount": str(movement.amount)}
+        await _audit_income(conn, row_id, now, actor, "movement_added", detail)
     return row_id
 
 

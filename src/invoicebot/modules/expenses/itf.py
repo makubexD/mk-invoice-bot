@@ -117,7 +117,7 @@ async def _movements(conn: Conn, account: Account, start: date, today: date) -> 
     cur = await conn.execute(
         "SELECT row_date, in_pen, out_pen, in_usd, out_usd FROM expenses_book_rows "
         "WHERE lower(sheet_code) = lower(%s) AND row_date BETWEEN %s AND %s "
-        "AND state <> 'gone' AND kind <> 'itf' AND kind <> 'fee'",
+        "AND state <> 'gone' AND kind <> 'itf' AND kind <> 'fee' AND kind <> 'transfer'",
         (account.sheet_code, start, today),
     )
     found: dict[date, list[Decimal]] = defaultdict(list)

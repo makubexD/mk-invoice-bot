@@ -167,7 +167,7 @@ async def test_a_matched_statement_confirms_itf_adds_fees_and_sends_one_summary(
 
     await sync.run(env, task, itf_on=True)
 
-    [sent] = await _sent(db_pool, before)
+    [sent] = [message for message in await _sent(db_pool, before) if not message.buttons]
     assert sent.text == (
         "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 4. Coinciden: 2.\n"
         "ITF confirmado: 1 día.\n"
@@ -223,6 +223,20 @@ async def test_a_confirmed_itf_row_of_an_unmatched_month_is_left_and_counted(
         "· 14/11/2026 · salida S/ 2,500.00 · Pago\n"
         "· 14/11/2026 · salida S/ 1,000.00 · Pago 2"
     )
+
+
+async def test_an_unmatched_itf_line_with_no_row_is_not_in_por_preguntar(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: an unmatched ITF line with no ITF row is left out of "Por preguntar"."""
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    [sent] = await _sent(db_pool, before)
+    assert sent.text == "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 1. Coinciden: 0.\n"
 
 
 async def test_a_refusal_on_an_older_statement_still_matches_the_newer_and_raises(
@@ -445,9 +459,9 @@ async def test_a_row_of_the_previous_month_inside_the_window_is_not_listed(
     await sync.run(env, task, itf_on=True)
 
     sent = await _sent(db_pool, before)
-    assert len(sent) == 1
-    assert "Octubre" not in sent[0].text
-    assert "En el libro y no en el estado:" not in sent[0].text
+    [summary] = [message for message in sent if not message.buttons]
+    assert "Octubre" not in summary.text
+    assert "En el libro y no en el estado:" not in summary.text
 
 
 async def test_twelve_unmatched_rows_list_ten_and_say_how_many_more(
@@ -471,7 +485,7 @@ async def test_twelve_unmatched_rows_list_ten_and_say_how_many_more(
 
     await sync.run(env, task, itf_on=True)
 
-    [summary] = await _sent(db_pool, before)
+    [summary] = [message for message in await _sent(db_pool, before) if not message.buttons]
     lines = summary.text.splitlines()
     listed = [line for line in lines if line.startswith("· ")]
     assert len(listed) == 10
@@ -522,7 +536,7 @@ async def test_a_fee_row_is_not_asked_about(db_pool: Any, env: ExpensesEnv, task
 
     await sync.run(env, task, itf_on=True)
 
-    [summary] = await _sent(db_pool, before)
+    [summary] = [message for message in await _sent(db_pool, before) if not message.buttons]
     assert summary.buttons == []
     assert "Comisión bancaria" in summary.text
     async with db_pool.connection() as conn:
@@ -588,7 +602,7 @@ async def test_a_question_with_nobody_to_receive_it_is_logged_and_not_sent(
     async def nobody(*_args: Any) -> list[str]:
         return []
 
-    monkeypatch.setattr(reconcile, "_question_holders", nobody)
+    monkeypatch.setattr(reconcile, "question_holders", nobody)
     _seed(env, 7, "BA", "14/11/2026", "Taxi centro", None, Decimal("120.00"))
     await sync.run(env, task, itf_on=True)
     day = datetime(2026, 11, 14, tzinfo=UTC).date()

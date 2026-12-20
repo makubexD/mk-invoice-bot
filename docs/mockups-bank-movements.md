@@ -32,7 +32,7 @@ Por preguntar: 1.
 ```
 
 The summary is one message to the admins, with no buttons: each difference is its own question (section 3), and lines
-the bot does not know are still only counted (R-G45 comes later). A confirmed ITF row reads `ITF` (it loses the word "calculado"), and an added fee row reads
+the bot does not know are counted and then asked one at a time (section 4). A confirmed ITF row reads `ITF` (it loses the word "calculado"), and an added fee row reads
 `Comisión bancaria`.
 
 ## 3. A difference: nothing changes without your answer
@@ -154,4 +154,4 @@ The reminder for that account and month stops. The others go on.
 | 7   | IBK and dollar accounts                                    | One formula for every bank and currency: 0.05 per full 1,000 of each movement, in the account's currency |
 | 8   | "Confirmar" with several old months                        | It closes all the missing months of the account picked                                                   |
 
-For point 2, "Cambio de moneda" gets a second question, "¿Entre tus cuentas?" with `[Sí] [No]`.
+For point 2, "Cambio de moneda" gets a second question, "¿Entre tus cuentas?" with `[Sí] [No, con un tercero]`.

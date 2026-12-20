@@ -681,6 +681,50 @@ async def test_a_quotation_has_one_operation_not_cancelled(
         await conn.rollback()
 
 
+async def test_unknown_lines_downgrade_keeps_answered_differences_gone(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-G45, R-9.4: downgrading 0072 unlinks movement lines, keeping an answered difference gone."""
+    account = "BA-DOWN"
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, date_text, concept, state, kind) "
+            "VALUES ('owner', 'down-0072', 'BA', '14/11', 'Prestamo', 'pending', 'movement') RETURNING id"
+        )
+        row = await cur.fetchone()
+        assert row is not None
+        row_id = int(row[0])
+        for nn, asked_row_id in ((1, None), (2, row_id)):
+            await conn.execute(
+                "INSERT INTO bank_lines (account_code, year, month, nn, day, description, direction, "
+                "amount, answer, asked_row_id, book_row_id, asked_at, counterpart) "
+                "VALUES (%s, 2026, 11, %s, '2026-11-14', 'TRANSFERENCIA', 'out', 100, 'other', %s, %s, "
+                "now(), 'X')",
+                (account, nn, asked_row_id, row_id),
+            )
+    try:
+        await asyncio.to_thread(_run_alembic, db_pool.conninfo, "0071", downgrade=True)
+        async with db_pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT nn, answer, book_row_id, asked_row_id FROM bank_lines "
+                "WHERE account_code = %s ORDER BY nn",
+                (account,),
+            )
+            answers = await cur.fetchall()
+            cur = await conn.execute("SELECT count(*) FROM expenses_book_rows WHERE id = %s", (row_id,))
+            found = await cur.fetchone()
+            assert found is not None
+            rows_left = found[0]
+    finally:
+        await asyncio.to_thread(_run_alembic, db_pool.conninfo, "head")
+        async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM bank_lines WHERE account_code = %s", (account,))
+            await conn.execute("DELETE FROM expenses_book_rows WHERE id = %s", (row_id,))
+            await conn.commit()
+    assert answers == [(1, None, None, None), (2, "gone", None, row_id)]
+    assert rows_left == 0
+
+
 async def test_contenedor_is_accepted_as_an_area(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

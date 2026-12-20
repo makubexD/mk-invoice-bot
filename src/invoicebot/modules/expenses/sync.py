@@ -23,6 +23,7 @@ from invoicebot.modules.expenses import (
     itf,
     reconcile,
     rights,
+    unknown,
 )
 from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv
 
@@ -113,6 +114,8 @@ async def _match_statements(env: ExpensesEnv, task: TaskContext, refused: list[s
     with _skipping_refused("the statement matching", refused):
         if await reconcile.run(env, task):
             await book.append_pending(task.transaction, env.sheets, env.settings.book, task.now())
+    with _skipping_refused("the unknown lines", refused):
+        await unknown.run(env, task)
 
 
 async def _copy_book(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:

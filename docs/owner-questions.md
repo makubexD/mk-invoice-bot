@@ -1170,3 +1170,15 @@ operation reads as sailed. Nothing is changed.
 
 - **Blocks:** a small brief in `exports/screens_close.py` with a test.
 - **Source:** brief 1220-0101 (from PR #582).
+
+### 78. Estados de cuenta: the partner's name of a loan is typed
+
+"Préstamo de socio" asks "¿De qué socio?" and the person types the name. The same partner can end up written two ways
+in the book.
+
+| Options                                                    | Recommended and why                                               |
+| ---------------------------------------------------------- | ----------------------------------------------------------------- |
+| A. As today / B. A list of partners in /admin, with "Otro" | A: the name is offered again for a line with the same description |
+
+- **Blocks:** nothing.
+- **Source:** E-D739 (R-G45).

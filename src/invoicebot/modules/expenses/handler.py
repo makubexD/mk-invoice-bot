@@ -24,6 +24,7 @@ from invoicebot.modules.expenses import (
     screens_expected,  # noqa: F401  importing it registers its screens
     screens_new,  # noqa: F401  importing it registers its screens
     screens_register,
+    screens_unknown,  # noqa: F401  importing it registers its screens
 )
 from invoicebot.modules.expenses.records import Expense
 from invoicebot.modules.expenses.screens import TABLE, Seams, button, screen, step
