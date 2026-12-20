@@ -79,6 +79,10 @@ async def _product_typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage,
     if found.product is not None:
         await _ask_lines(ctx, product=found.product)
         return
+    if not found.candidates:
+        await ask_at(ctx, PRODUCT, kept(ctx, PRODUCT))
+        await ctx.reply("CP-232", buttons=(back_row(ctx),))
+        return
     offered = {**kept(ctx, PRODUCT), "offered": [p.id for p in found.candidates]}
     await _reply_product(ctx, offered, found.candidates)
 
@@ -101,9 +105,12 @@ async def _by_category(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, 
 async def _ask_categories(ctx: ModuleContext, offset: int = 0) -> None:
     """CP-096 page at ``offset``; page 1 carries "Volver" (R-Q51, R-K46)."""
     categories = await catalog_api.product_categories(ctx.conn, ctx.areas)
-    rows = [button("newcat", c.name[:BUTTONS_LABEL_MAX_CHARS], c.id, c.group_name) for c in categories]
     state = {**kept(ctx, CATEGORY), "field": "category"}
     await ask_at(ctx, CATEGORY, state)
+    if not categories:
+        await ctx.reply("CP-231", buttons=(back_row(ctx),))
+        return
+    rows = [button("newcat", c.name[:BUTTONS_LABEL_MAX_CHARS], c.id, c.group_name) for c in categories]
     fixed = [] if offset else [back_row(ctx)]
     await ctx.reply("CP-096", buttons=paged(ctx, rows, offset, fixed, "bycategory"))
 
