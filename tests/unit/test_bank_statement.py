@@ -248,6 +248,42 @@ def test_match_a_currency_account_on_a_movement_line_is_not_a_fallback() -> None
     assert match(_text(lines), [account]) == NotStatement()
 
 
+def test_match_an_interbank_cuenta_line_does_not_block_the_currency_fallback() -> None:
+    """D14: an interbank account line is not this account, so the currency-word fallback still runs."""
+    account = BA_PEN.model_copy(update={"last4": "2344"})
+    lines = [
+        "ESTADO DE CUENTA CORRIENTE",
+        "MONEDA CODIGO DE CUENTA",
+        "SOLES 111-2222222-3-44",
+        "Codigo de Cuenta Interbancario 002-111-002222222344-55",
+        "DEL01/06/2026AL30/06/2026",
+    ]
+    assert match(_text(lines), [account]) == Matched(account, 2026, 6, None, None, None)
+
+
+def test_match_a_year_on_a_cuenta_line_does_not_block_the_currency_fallback() -> None:
+    """D14: a year in a ``cuenta`` line is not an account, so the currency-word fallback still runs."""
+    account = BA_PEN.model_copy(update={"last4": "2344"})
+    lines = [
+        "ESTADO DE CUENTA DEL 01/06/2026 AL 30/06/2026",
+        "MONEDA",
+        "SOLES 111-2222222-3-44",
+    ]
+    assert match(_text(lines), [account]) == Matched(account, 2026, 6, None, None, None)
+
+
+def test_match_reads_a_period_on_a_saldo_line_and_a_masked_cuenta_line_blocks_the_fallback() -> None:
+    """D14, R-G33: a masked account on a ``cuenta`` line names it; a saldo line can carry the period."""
+    account = BA_PEN.model_copy(update={"last4": "2344"})
+    lines = [
+        "ESTADO DE CUENTA",
+        "Cuenta: 111-****2344",
+        "Moneda: SOLES",
+        "Saldo anterior 1,000.00 Periodo del 01/06/2026 al 30/06/2026",
+    ]
+    assert match(_text(lines), [account]) == Matched(account, 2026, 6, None, None, None)
+
+
 def test_match_a_currency_account_uses_only_the_first_header_match() -> None:
     """D14: the currency-word fallback takes only the first header match, not a movement's account."""
     account = BA_PEN.model_copy(update={"last4": "4034"})

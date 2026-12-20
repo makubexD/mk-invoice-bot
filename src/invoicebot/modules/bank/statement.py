@@ -120,29 +120,54 @@ def _is_account_alone(part: str) -> bool:
     return "*" in part or len(part.replace("-", "")) >= _MIN_UNMASKED_CHARS
 
 
+_INTERBANK = re.compile(r"interbancari|\bcci\b")
+
+
+def _is_interbank(folded: str) -> bool:
+    return _INTERBANK.search(folded) is not None
+
+
+def _names_account(run: str) -> bool:
+    """True when a digit run names an account: masked, or long enough without spaces and dashes."""
+    return "*" in run or len(re.sub(r"[\s-]", "", run)) >= _MIN_UNMASKED_CHARS
+
+
+def _account_runs(found: str) -> list[str]:
+    """The tokens one digit run gives: the run joined and each part that is an account alone."""
+    tokens: list[str] = []
+    parts = [part for part in found.split() if _is_account_alone(part)]
+    for run in (found, *parts):
+        token = re.sub(r"[\s-]", "", run)
+        if len(token) >= _MIN_ACCOUNT_CHARS:
+            tokens.append(token)
+    return tokens
+
+
 def _account_tokens(lines: Sequence[str]) -> list[str]:
-    """Account numbers of ``cuenta`` lines, else the first after a currency word in the header (D14, R-G33).
+    """Account numbers of ``cuenta`` lines, plus the first header match after a currency word (D14, R-G33).
 
     A ``cuenta`` line gives each run of digits, joined, and each of its parts that is an account alone.
-    A currency word followed by a full account number is a fallback only: used when no ``cuenta`` line
-    gave a token, taken from the header lines only, and only its first match.
+    A currency word followed by a full account number is a fallback, taken from the header lines only, and
+    only its first match. It is skipped when a ``cuenta`` line that is not interbank (or CCI) names an
+    account: a run masked with ``*`` or of at least ``_MIN_UNMASKED_CHARS`` without spaces and dashes.
     """
     tokens: list[str] = []
+    named = False
     for line in lines:
         folded = fold(line)
-        if "cuenta" in folded:
-            for found in _ACCOUNT_TOKEN.findall(line):
-                parts = [part for part in found.split() if _is_account_alone(part)]
-                for run in (found, *parts):
-                    token = re.sub(r"[\s-]", "", run)
-                    if len(token) >= _MIN_ACCOUNT_CHARS:
-                        tokens.append(token)
-    if tokens:
+        if "cuenta" not in folded:
+            continue
+        runs = _ACCOUNT_TOKEN.findall(line)
+        for run in runs:
+            tokens.extend(_account_runs(run))
+        if not _is_interbank(folded) and any(_names_account(run) for run in runs):
+            named = True
+    if named:
         return tokens
     for line in _header(lines):
         found = _CURRENCY_ACCOUNT.search(fold(line))
         if found is not None:
-            return [found.group(1).replace("-", "")]
+            return [*tokens, found.group(1).replace("-", "")]
     return tokens
 
 
@@ -173,7 +198,7 @@ def _range_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
     """``(year, month, text)`` for one calendar month, ``(None, None, text)`` for another range."""
     for line in lines:
         folded = fold(line)
-        if folded.startswith("saldo"):
+        if folded.startswith("saldo") and "periodo" not in folded:
             continue
         found = _RANGE.search(line)
         if found is None or not ("periodo" in folded or _DEL_WORD.search(folded)):
