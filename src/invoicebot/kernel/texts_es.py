@@ -51,6 +51,7 @@ SUMMARY_INVOICES = "K-014"
 PENDING_LIST = "K-015"
 NOTHING_PENDING = "K-016"
 BUTTON_PENDING = "K-101"
+# Same words as rules/messages_es.BUTTON_BACK.
 BUTTON_BACK = "K-116"
 WEEKDAYS = {
     "K-501": "lunes",

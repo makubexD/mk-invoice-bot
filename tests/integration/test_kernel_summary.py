@@ -251,8 +251,8 @@ async def test_ver_pendientes_lists_what_is_still_open(db_pool: Pool) -> None:
     assert [button["id"] for button in answer["buttons"]] == ["ga_open_taller", BACK_PRESS]
 
 
-async def test_ver_pendientes_shows_at_most_nine_rows(db_pool: Pool) -> None:
-    """R-Q19: twelve open items, nine rows."""
+async def test_ver_pendientes_shows_at_most_nine_rows_plus_volver(db_pool: Pool) -> None:
+    """R-Q19, R-K46: twelve open items, nine rows plus Volver."""
     registry = _registry(Expenses(**{f"item{n}": OWNER for n in range(12)}))
 
     answer = await _press(db_pool, registry, channel="whatsapp")
@@ -321,8 +321,8 @@ async def test_volver_with_nothing_open_queues_k016(db_pool: Pool) -> None:
     assert answer["text"] == "Resumen\nYa no hay nada pendiente."
 
 
-async def test_volver_press_held_for_another_person_is_not_answered(db_pool: Pool) -> None:
-    """R-K46: a press message already stored for another person is not answered."""
+async def test_volver_press_already_stored_is_not_answered_again(db_pool: Pool) -> None:
+    """R-K46: a redelivery of an already stored press is not answered."""
     registry = _registry(Expenses(taller=OWNER))
     external_id = f"sum-{next(_ids)}"
     other = InboundMessage(

@@ -28,7 +28,7 @@ from invoicebot.pipeline.actions import (
 )
 from invoicebot.pipeline.done import MAIL_TO_KEY
 from invoicebot.pipeline.fetch_progress import make_fetch_progress_handler
-from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_prompt
+from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_prompt, picker
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.intake_config import field_ask_setup
@@ -62,6 +62,7 @@ from invoicebot.store.invoices import (
     FileRecord,
     add_file,
     create_invoice,
+    editing_field,
     get_file_path,
     load_reading,
     mark_editing,
@@ -1230,6 +1231,75 @@ async def test_ask_press_sends_br_e09_pins_the_field_and_stores_the_choices(
     assert [button.title for button in buttons] == ["✅ 10.00", BUTTON_BACK]
     assert [button["id"] for button in sent_buttons] == [button.id for button in buttons]
     assert [button["title"] for button in sent_buttons] == ["✅ 10.00", BUTTON_BACK]
+
+
+async def test_volver_press_after_ask_sends_the_picker_and_makes_the_value_press_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K46, D215, BR-S02: BR-E09's Volver sends the picker, unpins the field and stales its value button."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS)
+    reading = Reading(fields={"total": Field(value="10.00", source="ocr", confidence=0.1)}, document_url=None)
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading)
+    roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=field_ask_setup(load_config(EXAMPLE_CONFIG)))
+    ask_msg = _press(invoice_id, "ask", profile_id, choice=ASKABLE_FIELDS.index("total"), menu=0)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            ask_msg,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+        messages = await _messages(conn, profile_id)
+
+    _, _, ask_buttons = messages[0]
+    back_id = next(button["id"] for button in ask_buttons if button["title"] == BUTTON_BACK)
+    value_id = next(button["id"] for button in ask_buttons if button["title"] != BUTTON_BACK)
+    back_msg = ask_msg.model_copy(update={"external_id": f"ext-{uuid4().hex}", "button_id": back_id})
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            back_msg,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+        editing = await editing_field(conn, invoice_id)
+        messages = await _messages(conn, profile_id)
+
+    picker_text, _ = picker(invoice_id, [])
+    assert editing is None
+    assert len(messages) == 2
+    rule_id, sent_text, _ = messages[-1]
+    assert (rule_id, sent_text) == (None, picker_text)
+
+    stale_msg = back_msg.model_copy(update={"external_id": f"ext-{uuid4().hex}", "button_id": value_id})
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            stale_msg,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        editing = await editing_field(conn, invoice_id)
+        messages = await _messages(conn, profile_id)
+
+    stale_rule, stale_text, _ = messages[-1]
+    assert invoice == (FETCHING_DOCS, None)
+    assert editing is None
+    assert (stale_rule, stale_text) == (
+        "BR-S02",
+        MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(FETCHING_DOCS)),
+    )
 
 
 async def test_field_press_for_the_buyer_offers_only_the_senders_own_rucs(
