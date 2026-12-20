@@ -81,10 +81,12 @@ Files: `expenses/screens_new.py`, `tests/integration/test_expenses_new_channels.
   "Volver" to page 1).
 - "Volver" to GA-029 must only re-show the list, never take a party. Split the list out of `_find_payee` into a
   function that sends GA-029 for the hits of `draft["payee"]`, and register a re-ask that only searches and lists
-  (no auto-take, no new-vendor offer) as `REASK[PAYEE_STEP]`. `_another_name`, `FLOWS["new"]` keep `_find_payee`.
+  (no auto-take) as `REASK[PAYEE_STEP]`; with no hits
+  it calls `_offer_new` (GA-006, which saves nothing). `_another_name`, `FLOWS["new"]` keep `_find_payee`.
 - A saved vendor must not be asked for again (it would be saved twice). In `_add_vendor`, on
-  `VendorCreated`/`VendorExisting` and before `_take_party`: `kept = rewind((ctx.focus.step, ctx.focus.state),
-{_RUC_STEP, _NAME_STEP})`, and `if kept is not None: await ctx.set_focus(*kept)`.
+  `VendorCreated`/`VendorExisting` and before `_take_party`: when `ctx.focus` is not None (mypy is strict: no `assert`, no
+  `type: ignore`), `kept = rewind((ctx.focus.step, ctx.focus.state), {_RUC_STEP, _NAME_STEP})`, and
+  `if kept is not None: await ctx.set_focus(*kept)`.
 - `_PAYEE_SHOWN` becomes 8 (10 rows with "Ninguno" and "Volver"); fix its comment in `_find_payee` ("show nine").
 
 Tests: typed payee → GA-006 → "Sin RUC" → GA-028; "Volver" → GA-006; "Volver" → GA-002. A name typed at GA-028, then
