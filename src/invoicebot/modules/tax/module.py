@@ -8,12 +8,23 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import FILES, SCHEDULES, FolderKind, LiveSection, Setting, TextKind
-from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, ModuleOff
+from invoicebot.kernel.registry import FileSteps, Focus, MenuEntry, Module, ModuleContext, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.tax import ids, screens, screens_pay, texts_es  # noqa: F401  registers screens
+from invoicebot.modules.tax import (  # noqa: F401  imports register their screens
+    ids,
+    screens,
+    screens_files,
+    screens_pay,
+    texts_es,
+)
 from invoicebot.modules.tax.settings import TaxSettings
 
 NAME = ids.NAME
+
+
+def _no_record(_focus: Focus) -> str | None:
+    """A tax file joins no record: the month and its kind live in the focus state."""
+    return None
 
 
 @dataclass(frozen=True)
@@ -40,6 +51,7 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("tax needs Drive folders and the media seam")
     TaxSettings.from_erp(erp)
     folders = deps.folders
+    media = deps.media
     settings = LiveSection(
         erp.modules["tax"],
         TaxSettings.model_validate,
@@ -54,7 +66,9 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         title=texts_es.TAX.title,
         commands=(MenuEntry(ids.COMMAND, "IM-101"),),
         button_prefix=ids.PREFIX,
-        handle=Handler(screens.Seams(settings)),
+        handle=Handler(screens.Seams(settings, folders, media)),
         catalog=texts_es.TAX,
         settings=settings,
+        files=FileSteps(frozenset({screens_files.FILE_STEP}), _no_record, screens_files.FILE_STEP),
+        text_steps=frozenset({screens_files.AMOUNT_STEP}),
     )

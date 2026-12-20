@@ -10,8 +10,10 @@ from decimal import Decimal
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
+from invoicebot.kernel.files import Media
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.storage import Folders
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.tax import ids, records, state, texts_es
@@ -26,9 +28,11 @@ _OPEN_REFUNDS = frozenset({"filed", "approved"})
 
 @dataclass(frozen=True)
 class Seams:
-    """What the tax screens need beyond the kernel: its live settings."""
+    """What the tax screens need beyond the kernel: its live settings, Drive and the media seam."""
 
     live: LiveSection[TaxSettings]
+    folders: Folders
+    media: Media
 
     @property
     def settings(self) -> TaxSettings:
@@ -191,6 +195,8 @@ async def show_month(ctx: ModuleContext, year: int, month: int) -> None:
     key = month_key(year, month)
     buttons = (
         button("pay", ctx.texts[texts_es.MARK], key),
+        button("attach", ctx.texts[texts_es.ATTACH], key),
+        button("amount", ctx.texts[texts_es.TYPE_AMOUNT], key),
         button("home", ctx.texts[texts_es.BACK]),
     )
     await ctx.reply(

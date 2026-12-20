@@ -3,7 +3,7 @@
 Expand-only: the previous image never reads or writes these tables.
 
 Revision ID: 0076
-Revises: 0074
+Revises: 0075
 Create Date: 2026-12-20
 """
 
@@ -11,7 +11,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "0076"
-down_revision: str | None = "0074"
+down_revision: str | None = "0075"
 branch_labels: str | None = None
 depends_on: str | None = None
 

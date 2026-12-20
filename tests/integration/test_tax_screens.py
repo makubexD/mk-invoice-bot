@@ -219,7 +219,7 @@ async def test_marking_a_payment_shows_it_and_changes_the_month_state(
     assert "Guía: Guia_11-2026.pdf · S/ 1,240.00" in before
     assert "Pago: —" in before
     assert "Constancia: —" in before
-    assert _titles(card) == ["Marcar pago", "Volver"]
+    assert _titles(card) == ["Marcar pago", "Adjuntar archivo", "Escribir importe", "Volver"]
 
     offered = await _press(chat, _button(card, "Marcar pago"))
     [lines] = offered.texts_with("IM-011")
