@@ -1,4 +1,4 @@
-"""SQL for ``bank_statements`` (R-G33) and ``bank_closed_months``, months closed without a statement (R-G46).
+"""SQL for ``bank_statements`` (R-G33), ``bank_closed_months`` (R-G46) and statement mails (R-G50).
 
 Every function takes the caller's connection and never commits; the caller owns the transaction.
 """
@@ -495,3 +495,55 @@ async def save_matches(
                 [(row_id, code, year, month, nn) for nn, row_id in asks.items()],
             )
     return True
+
+
+@dataclass(frozen=True)
+class MailFile:
+    """One ``bank_mail_files`` row: a mail waiting to be filed, or finished."""
+
+    message_id: str
+    received_at: datetime
+    attempts: int
+    done_at: datetime | None
+
+
+_MAIL_FILE_COLUMNS = ", ".join(field.name for field in fields(MailFile))
+
+
+async def add_mail_file(conn: Conn, message_id: str, received_at: datetime) -> None:
+    """Add a mail to the waiting list; the same message twice leaves one row (R-G50, R-G51)."""
+    await conn.execute(
+        """
+        INSERT INTO bank_mail_files (message_id, received_at)
+        VALUES (%s, %s)
+        ON CONFLICT (message_id) DO NOTHING
+        """,
+        (message_id, received_at),
+    )
+
+
+async def pending_mail_files(conn: Conn) -> list[MailFile]:
+    """The mails still waiting to be filed, oldest first (R-G51)."""
+    cur = await conn.execute(
+        f"SELECT {_MAIL_FILE_COLUMNS} FROM bank_mail_files "  # noqa: S608  # nosec B608  # fixed column list
+        "WHERE done_at IS NULL ORDER BY received_at, message_id"
+    )
+    return [MailFile(*values) for values in await cur.fetchall()]
+
+
+async def fail_mail_file(conn: Conn, message_id: str) -> int:
+    """Count one failure on a waiting mail and return its attempts; zero when it is gone."""
+    cur = await conn.execute(
+        "UPDATE bank_mail_files SET attempts = attempts + 1 WHERE message_id = %s RETURNING attempts",
+        (message_id,),
+    )
+    row = await cur.fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def finish_mail_file(conn: Conn, message_id: str) -> None:
+    """Mark a mail's row finished; one already finished keeps its first ``done_at`` (R-G51)."""
+    await conn.execute(
+        "UPDATE bank_mail_files SET done_at = now() WHERE message_id = %s AND done_at IS NULL",
+        (message_id,),
+    )
