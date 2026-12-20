@@ -11,6 +11,7 @@ from invoicebot.kernel.live_settings import FILES, SCHEDULES, FolderKind, LiveSe
 from invoicebot.kernel.registry import FileSteps, Focus, MenuEntry, Module, ModuleContext, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.tax import (  # noqa: F401  imports register their screens
+    api,
     ids,
     screens,
     screens_files,
@@ -62,6 +63,8 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
             Setting("tax.first_month", SCHEDULES, "IM-061", TextKind(max_chars=7), "IM-062"),
         ),
     )
+    if isinstance(deps, ModuleDeps):
+        deps.tax_seams.held = api.Seams(settings, folders)
     return Module(
         name=NAME,
         area=ids.AREA,

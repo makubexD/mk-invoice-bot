@@ -99,8 +99,11 @@ async def _link_buttons(ctx: ModuleContext, entry: records.Entry) -> list[Button
 
 
 async def card_buttons(ctx: ModuleContext, entry: records.Entry) -> list[Button]:
-    """What can be done with a mail (R-I8 to R-I11)."""
-    buttons = [*await _link_buttons(ctx, entry), button("seen", ctx.texts[texts_es.SEEN], entry.id)]
+    """What can be done with a mail (R-I8 to R-I11, R-TX10)."""
+    buttons = [*await _link_buttons(ctx, entry)]
+    if entry.files and ctx.module_on("tax"):
+        buttons.append(button("tax", ctx.texts[texts_es.TAX_MONTH], entry.id))
+    buttons.append(button("seen", ctx.texts[texts_es.SEEN], entry.id))
     if entry.sender:
         buttons.append(button("ign", ctx.texts[texts_es.IGNORE], entry.id))
     buttons.append(button("list", ctx.texts[texts_es.BACK], 0))
