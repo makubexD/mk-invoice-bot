@@ -952,6 +952,90 @@ async def test_volver_from_a_new_payee_offer_lists_the_payees_again(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_an_empty_ga029_after_ninguno_returns_to_the_proof(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Ninguno" -> GA-006, then the listed party is hidden and "Volver" twice ends at GA-002."""
+    async with db_pool.connection() as conn:
+        party = await add_party(conn, "Grifo Sur Norte")
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    listed = await chat.send("Grifo Sur")
+    offered = await chat.press(_button(listed, "Ninguno"))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET hidden_at = now() WHERE id = %s", (party,))
+    empty = await chat.press(_button(offered, "Volver"))
+    back = await chat.press(_button(empty, "Volver"))
+
+    assert [r.rule_id for r in listed] == ["GA-029"]
+    assert [r.rule_id for r in offered] == ["GA-006"]
+    assert [r.rule_id for r in empty] == ["GA-029"]
+    assert [b.title for b in empty[-1].buttons] == ["Ninguno", "Volver"]
+    assert [r.rule_id for r in back] == ["GA-002"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_volver_after_the_category_creates_the_expense_opens_the_menu(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: an old "Volver" from GA-003 after the press creates the expense opens GA-001 once."""
+    chat = _chat(db_pool, tmp_path, channel)
+    unknown = await _send_proof(chat)
+    categories = await chat.send(RUC)
+    old_back = _button(categories, "Volver")
+    done = await chat.press(_button(categories, "Combustible"))
+    home = await chat.press(old_back)
+
+    assert [r.rule_id for r in unknown] == ["GA-006"]
+    assert [r.rule_id for r in categories] == ["GA-003"]
+    assert [r.rule_id for r in done] == ["GA-008"]
+    assert [r.rule_id for r in home] == ["GA-001"]
+    assert await _count(db_pool, "expenses_expenses") == 1
+    assert await _count(db_pool, "expenses_book_rows") == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_from_the_category_of_a_new_payee_shows_ga029_not_ga028(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: GA-029 "Ninguno" -> "Sin RUC" -> GA-028 -> name -> category -> "Volver" shows GA-029."""
+    async with db_pool.connection() as conn:
+        await add_party(conn, "Grifo Sur Norte")
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    listed = await chat.send("Grifo Sur")
+    offered = await chat.press(_button(listed, "Ninguno"))
+    asked = await chat.press(_button(offered, "Sin RUC"))
+    categories = await chat.send("Grifo Sur")
+    back = await chat.press(_button(categories, "Volver"))
+
+    assert [r.rule_id for r in listed] == ["GA-029"]
+    assert [r.rule_id for r in offered] == ["GA-006"]
+    assert [r.rule_id for r in asked] == ["GA-028"]
+    assert [r.rule_id for r in categories] == ["GA-007"]
+    assert [r.rule_id for r in back] == ["GA-029"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_from_the_category_of_a_vendor_created_by_ruc_does_not_show_ga006(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: a RUC typed at GA-006 creates the vendor; "Volver" from GA-003 does not reopen GA-006."""
+    chat = _chat(db_pool, tmp_path, channel)
+    unknown = await _send_proof(chat)
+    categories = await chat.send(RUC)
+    back = await chat.press(_button(categories, "Volver"))
+
+    assert [r.rule_id for r in unknown] == ["GA-006"]
+    assert [r.rule_id for r in categories] == ["GA-003"]
+    assert "GA-006" not in [r.rule_id for r in back]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_volver_from_the_category_question_of_an_unpaid_expense_returns_to_the_proof(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:

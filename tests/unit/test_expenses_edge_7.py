@@ -24,6 +24,7 @@ class _Ctx:
         self.focus_set: list[tuple[str, dict[str, Any]]] = []
         self.after: list[Any] = []
         self.timezone = "UTC"
+        self.module = SimpleNamespace(name="expenses")
         self.focus: Any = None
         self.texts: defaultdict[str, str] = defaultdict(str)
 
@@ -32,7 +33,7 @@ class _Ctx:
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         self.focus_set.append((step, state))
-        self.focus = SimpleNamespace(step=step, state=state)
+        self.focus = SimpleNamespace(module=self.module.name, step=step, state=state)
 
     def after_commit(self, job: Any) -> None:
         self.after.append(job)

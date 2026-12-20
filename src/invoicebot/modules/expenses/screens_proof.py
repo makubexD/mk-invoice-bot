@@ -94,7 +94,9 @@ def pressed(ctx: ModuleContext, step_name: str, arg: str) -> str | None:
 
 async def stale(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> None:
     """Answer an older question's button: show the open question again, else the home (R-C22)."""
-    ask_again = REASK.get(ctx.focus.step) if ctx.focus is not None else None
+    ask_again = None
+    if ctx.focus is not None and ctx.focus.module == ctx.module.name:
+        ask_again = REASK.get(ctx.focus.step)
     if ask_again is None:
         await SCREENS["home"](ctx, seams, msg, "")
         return
@@ -194,8 +196,8 @@ async def _ask_account(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
 
 @screen("back")
 async def _back(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    """ "Volver": reopen the question before, else the expense's card or the menu (R-K46)."""
-    if ctx.focus is None:
+    """ "Volver": reopen the question before, else the module's menu (R-K46)."""
+    if ctx.focus is None or ctx.focus.module != ctx.module.name:
         await stale(ctx, seams, msg)
         return
     trail = ctx.focus.state.get("trail", [])
@@ -210,10 +212,6 @@ async def _back(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
             return
         await ctx.set_focus(*previous)
         await ask_again(ctx, seams, draft_of(ctx))
-        return
-    expense_id = ctx.focus.state.get("expense_id")
-    if expense_id is not None:
-        await SCREENS["card"](ctx, seams, msg, str(expense_id))
         return
     await SCREENS["home"](ctx, seams, msg, "")
 

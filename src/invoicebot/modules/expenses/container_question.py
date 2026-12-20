@@ -9,7 +9,7 @@ from __future__ import annotations
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.expenses import containers
 from invoicebot.modules.expenses.records import Expense
-from invoicebot.modules.expenses.screens import Seams, button
+from invoicebot.modules.expenses.screens import Seams, button, later_button
 from invoicebot.modules.expenses.texts_es import PIECES
 
 #: The modules without which there is nothing to ask.
@@ -41,5 +41,5 @@ async def ask(ctx: ModuleContext, seams: Seams, expense: Expense) -> None:
         return
     rows = [button("box", number, f"{expense.id}-{quote_id}") for quote_id, number in found]
     rows.append(button("box", ctx.texts[PIECES["no_container"]], f"{expense.id}-{NONE}"))
-    rows.append(button("later", ctx.texts[PIECES["later"]]))
+    rows.append(later_button(ctx.texts))
     await ctx.reply("GA-041", buttons=tuple(rows), record=expense.number)

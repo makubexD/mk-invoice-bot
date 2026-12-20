@@ -434,7 +434,7 @@ def rows(
         )
     )
     page.append(screens.button(f"invnone_{expense_id}", texts[PIECES["none_of_these"]]))
-    page.append(screens.button("later", texts[PIECES["later"]]))
+    page.append(screens.later_button(texts))
     return tuple(page)
 
 

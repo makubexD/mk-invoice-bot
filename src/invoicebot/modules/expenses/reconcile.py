@@ -20,7 +20,7 @@ from invoicebot.kernel.storage import StorageRefused
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import book, matching, names, rights
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
-from invoicebot.modules.expenses.screens import button
+from invoicebot.modules.expenses.screens import later_button
 from invoicebot.modules.expenses.settings import Account
 from invoicebot.modules.expenses.texts_es import PIECES
 
@@ -495,7 +495,7 @@ def _question_buttons(task: TaskContext, code: str, year: int, month: int, nn: i
     return (
         Button(id=keep_id, title=task.texts[PIECES["keep_book"]]),
         Button(id=fix_id, title=task.texts[PIECES["fix_book"]]),
-        button("later", task.texts[PIECES["later"]]),
+        later_button(task.texts),
     )
 
 

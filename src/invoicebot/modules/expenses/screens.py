@@ -90,8 +90,15 @@ def chosen(arg: str, token: object) -> str | None:
 
 async def ask_at(ctx: ModuleContext, step_name: str, state: Mapping[str, Any]) -> None:
     """Open ``step_name`` with ``state``, keeping the flow's trail (R-K46)."""
-    current = None if ctx.focus is None else (ctx.focus.step, ctx.focus.state)
+    current = None
+    if ctx.focus is not None and ctx.focus.module == ctx.module.name:
+        current = (ctx.focus.step, ctx.focus.state)
     await ctx.set_focus(step_name, kernel_screens.with_trail(current, step_name, state))
+
+
+def later_button(texts: Mapping[str, str]) -> Button:
+    """The "Después" button that leaves a question open for later (R-K46)."""
+    return button("later", texts[PIECES["later"]])
 
 
 def back_row(ctx: ModuleContext) -> Button:

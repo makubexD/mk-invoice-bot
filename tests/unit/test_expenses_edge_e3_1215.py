@@ -22,8 +22,11 @@ class _Texts(defaultdict[str, str]):
 class _Ctx:
     """What a screen reads of the chat: its focus, its texts, and what it sends."""
 
-    def __init__(self, step: str, state: dict[str, Any]) -> None:
-        self.focus = SimpleNamespace(step=step, state=state)
+    def __init__(
+        self, step: str, state: dict[str, Any], *, module: str = "expenses", focus_module: str | None = None
+    ) -> None:
+        self.module = SimpleNamespace(name=module)
+        self.focus = SimpleNamespace(module=focus_module or module, step=step, state=state)
         self.texts = _Texts()
         self.replies: list[tuple[str, dict[str, Any]]] = []
         self.focus_set: list[tuple[str, dict[str, Any]]] = []
@@ -33,11 +36,31 @@ class _Ctx:
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         self.focus_set.append((step, state))
-        self.focus = SimpleNamespace(step=step, state=state)
+        self.focus = SimpleNamespace(module=self.module.name, step=step, state=state)
 
 
 _MSG: Any = SimpleNamespace()
 _SEAMS: Any = SimpleNamespace()
+
+
+@pytest.mark.asyncio
+async def test_a_gas_back_button_while_another_module_focus_is_open_opens_the_menu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-K46: "Volver" pressed with another module's focus open ignores that focus and opens GA-001."""
+
+    async def home(_ctx: Any, _seams: Any, _msg: Any, _arg: str) -> None:
+        seen.append("home")
+
+    seen: list[str] = []
+    monkeypatch.setattr(screens_proof, "SCREENS", {"home": home})
+    draft = screens_proof.new_draft("new")
+    state = {**draft, "trail": [["otro_paso", {"ask": draft["ask"]}]]}
+    ctx = _Ctx(screens_new.PROOF_STEP, state, focus_module="bank")
+    await screens_proof._back(ctx, _SEAMS, _MSG, f"1.{screens_new.PROOF_STEP}_{draft['ask']}")  # type: ignore[arg-type]
+    assert seen == ["home"]
+    assert ctx.focus_set == []
+    assert ctx.replies == []
 
 
 @pytest.mark.asyncio

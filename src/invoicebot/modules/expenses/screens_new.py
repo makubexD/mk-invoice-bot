@@ -145,9 +145,6 @@ async def _find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
 async def _reask_payee(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
     """Re-list the payees of the draft's name without taking one (R-K46)."""
     hits, exact = await _payee_hits(ctx, draft["payee"])
-    if not hits:
-        await _offer_new(ctx, draft)
-        return
     await _list_payees(ctx, draft, hits, exact)
 
 

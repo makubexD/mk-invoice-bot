@@ -16,7 +16,7 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import book, book_owner, drive, expenses, names
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
-from invoicebot.modules.expenses.screens import button
+from invoicebot.modules.expenses.screens import later_button
 from invoicebot.modules.expenses.texts_es import PIECES
 
 logger = logging.getLogger(__name__)
@@ -219,7 +219,7 @@ async def ask_which(task: TaskContext, row: BookRow, found: Sequence[int], perso
             )
             for number in found[:_MAX_ROW_BUTTONS]
         ),
-        button("later", task.texts[PIECES["later"]]),
+        later_button(task.texts),
     )
     async with task.transaction() as conn:
         if row.expense_id is None:

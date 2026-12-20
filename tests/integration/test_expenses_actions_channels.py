@@ -320,6 +320,23 @@ async def test_volver_on_the_payment_account_question_asks_ga011_again(db_pool: 
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_ga004_of_pay_asks_ga011_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on GA-004 of "Registrar pago" asks GA-011 again."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.press(f"gas_pay_{expense.id}")
+
+    asked = await chat.send_file("proof.jpg", "image/jpeg", b"unread proof")
+    back = next(b.id for b in asked[-1].buttons if b.title == "Volver")
+    again = await chat.press(back)
+
+    assert [r.rule_id for r in asked] == ["GA-004"]
+    assert [r.rule_id for r in again] == ["GA-011"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_volver_on_change_category_goes_to_the_card_and_later_page_to_page_one(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
@@ -334,12 +351,13 @@ async def test_volver_on_change_category_goes_to_the_card_and_later_page_to_page
     page_back = later[-1].buttons[-1]
     first_again = await chat.press(page_back.id)
     card = await chat.press(root.id)
+    token = more.id.rsplit("_", 1)[1]
 
     assert [r.rule_id for r in first] == ["GA-007"]
     assert len(first[-1].buttons) <= 10
     assert (root.title, root.id) == ("Volver", f"gas_card_{expense.id}")
     assert len(later[-1].buttons) <= 10
-    assert (page_back.title, page_back.id) != (root.title, root.id)
+    assert (page_back.title, page_back.id) == ("Volver", f"gas_recats_0_{token}")
     assert [r.rule_id for r in first_again] == ["GA-007"]
     assert [b.id for b in first_again[-1].buttons] == [b.id for b in first[-1].buttons]
     assert [r.rule_id for r in card] == ["GA-009"]

@@ -290,6 +290,24 @@ async def test_two_identical_rows_are_asked_and_the_pick_is_rewritten_once(world
     assert again == []
 
 
+async def test_a_full_ga022_list_has_at_most_ten_buttons(world: _World) -> None:
+    """R-K46: GA-022 with nine identical rows and "Después" has at most ten buttons."""
+    chat = world.chat()
+    env, expense = await _appended(world, chat)
+    grid = world.sheet.grid[("book-sheet-id", "2026")]
+    values = grid.pop(FIRST_ROW)
+    for number in range(12, 21):
+        grid[number] = list(values)
+    await _file_invoice(world, expense.id)
+
+    sent = await world.run(chat, after.after_message(env, expense.id, person=OWNER, rewrite=True))
+
+    assert [(m.rule_id, m.profile_id) for m in sent] == [("GA-022", OWNER)]
+    assert len(sent[0].buttons) <= 10
+    assert [b.title for b in sent[0].buttons][-1] == "Después"
+    assert sent[0].buttons[-1].id == "gas_later"
+
+
 async def test_a_picked_row_no_longer_there_is_reported(world: _World) -> None:
     """D12: a row gone by the time of the press gets GA-021 and nothing is written."""
     chat = world.chat()

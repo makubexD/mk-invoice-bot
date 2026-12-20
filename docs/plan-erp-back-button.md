@@ -16,5 +16,5 @@ order. Each phase writes its own `docs/plan-erp-back-button-<phase>.md` when it 
 
 **Mechanism.** A question's focus state keeps `trail`: the earlier questions of the same flow as `[step, state]`
 pairs, oldest first. A flow is the states that share one `ask` token. "Volver" reopens the last pair with the step's
-re-ask function, so answers given after it are dropped. With no earlier question it opens the record's card when the
-state has `expense_id`, else the module's menu. Nothing saved is undone.
+re-ask function, so answers given after it are dropped. With no earlier question it opens the module's menu; the
+first question of a card flow carries its own button to the card. Nothing saved is undone.
