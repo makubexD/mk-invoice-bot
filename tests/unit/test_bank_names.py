@@ -347,3 +347,8 @@ def test_a_legacy_name_is_never_read_as_its_sibling_account() -> None:
     assert parse_file_name("2026_EC_IBK_1111_04_042026_DOL.pdf", [soles, dollars]) == ("IBK-USD", 2026, 4)
     assert parse_file_name("2026_EC_IBK_2222_04_042026_SOL.pdf", [dollars, soles]) == ("IBK-PEN", 2026, 4)
     assert parse_file_name("2026_EC_IBK_1111_04_042026_DOL.pdf", [soles]) is None
+
+
+def test_copy_name_is_not_read_as_a_statement_file() -> None:
+    """R-G56: parse_file_name gives None for a (n) copy name."""
+    assert parse_file_name("2026-11_BA_SOL_1234 (2).pdf", [_account()]) is None
