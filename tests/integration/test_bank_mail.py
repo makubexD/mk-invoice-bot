@@ -3,30 +3,38 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from bank_pdfs import month_lines_of, range_lines, statement_pdf
 from integration.catalog_chat import clean_catalog_chat  # noqa: F401  clean_catalog_chat is autouse
+from integration.catalog_db import COMPANY_RUC
 from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import FakeFolders, FakeMedia
 from integration.mail_rig import FakeMail
 from integration.task_context import CFG, task_context
 from invoicebot.channels.base import InboundMessage, OutboundMessage
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import Module, ModuleContext, TaskContext, TaskDegraded
+from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.storage import SignInNeeded, StorageUnavailable
-from invoicebot.modules.bank import ids, intake, store
+from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
+from invoicebot.modules.bank import api, ids, intake, store
 from invoicebot.modules.bank import mail as bank_mail
 from invoicebot.modules.bank.mail import BankMail, file_mails
 from invoicebot.modules.bank.settings import BankSettings
@@ -366,6 +374,9 @@ async def _clean_mail(db_pool: Pool) -> AsyncIterator[None]:
             await clear_expenses(conn)
             await conn.execute("DELETE FROM bank_mail_files")
             await conn.execute("DELETE FROM k_audit WHERE module = 'bank'")
+            await conn.execute(
+                "TRUNCATE k_mail_sends, k_mail_threads, k_mail_seen, k_mail_cursor, k_mail_failures"
+            )
 
     await reset()
     yield
@@ -656,3 +667,156 @@ async def test_a_lost_sign_in_counts_no_failure_and_degrades_the_run(db_pool: Po
     rows = await rig.mail_rows()
     assert [(row[0], row[1], row[2]) for row in rows] == [("m-1", 0, None), ("m-2", 0, None)]
     assert await rig.statements() == {}
+
+
+class _Kernel:
+    """The bank module through the kernel wiring: its mail watch and its periodic mail task."""
+
+    def __init__(self, pool: Pool, tmp_path: Path, *, sender: str = SENDER) -> None:
+        self.pool = pool
+        self.tmp_path = tmp_path
+        self.sender = sender
+        self.folders = FakeFolders("root")
+        self.media = FakeMedia()
+        self.mailbox = FakeMail()
+        self.unlocker = HelperUnlocker(read_password=lambda _name: PASSWORD, slot=HEAVY)
+        self.wiring: ErpWiring | None = None
+
+    async def build(self) -> None:
+        """Write ``erp.yaml`` and wire the bank module with the fake seams."""
+        bank = {
+            "statements_folder_id": "root",
+            "mail_sender": self.sender,
+            "accounts": [dict(BA_PEN), dict(BB_USD)],
+        }
+        document = {"enabled": ["bank"], "modules": {"bank": bank}, "mail": {"account": "company"}}
+        (self.tmp_path / "erp.yaml").write_text(json.dumps(document), encoding="utf-8")
+        deps = ModuleDeps(
+            sunat=cast(Any, object()),
+            company_ruc=COMPANY_RUC,
+            folders=self.folders,
+            media=self.media,
+            pdf_unlocker=self.unlocker,
+            company_mail=self.mailbox,
+            mail_pdf_bytes=1_000_000,
+        )
+        self.wiring = await erp_wiring(
+            self.pool, self.tmp_path, CFG, {"bank": api.build}, code_key=CODE_KEY, deps=deps
+        )
+        assert self.wiring is not None
+
+    def add(self, thread: str, data: bytes, *, received: datetime = RECEIVED) -> ReadMail:
+        """Add a verified statement mail from the sender with one PDF."""
+        mail = self.mailbox.add(
+            thread,
+            "INBOX",
+            received=received,
+            sender=SENDER,
+            verified=True,
+            attachment_names=("estado.pdf",),
+        )
+        self.mailbox.files[mail.id] = (MediaFile(data, PDF, "estado.pdf"),)
+        return mail
+
+    async def watch(self) -> None:
+        """Run the kernel's mail watch once."""
+        assert self.wiring is not None
+        [tick] = [
+            loop.args[2] for loop in self.wiring.periodic if getattr(loop, "args", ())[:1] == ("mail_watch",)
+        ]
+        await tick()
+
+    async def run_mail_task(self) -> None:
+        """Run the bank module's ``bank_mail`` periodic task once."""
+        assert self.wiring is not None
+        [(task, context)] = [
+            (loop.args[1], loop.args[2])
+            for loop in self.wiring.periodic
+            if getattr(loop, "args", ())[:1] == ("bank",) and loop.args[1].key == "bank_mail"
+        ]
+        await task.run(context)
+
+
+async def _files_rows(pool: Pool) -> list[tuple[Any, ...]]:
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT message_id, attempts, done_at FROM bank_mail_files ORDER BY message_id"
+        )
+        return list(await cur.fetchall())
+
+
+async def _statement_row(pool: Pool, code: str) -> store.StatementRow | None:
+    async with pool.connection() as conn:
+        return await store.get_statement(conn, code, 2026, 11)
+
+
+async def test_a_mail_goes_through_the_watch_and_bank_mail_task_and_is_filed(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G51: a statement mail taken by the kernel's watch is filed by the bank's periodic task."""
+    rig = _Kernel(db_pool, tmp_path)
+    await rig.build()
+    await rig.watch()  # the first look only notes where the mailbox is
+    mail = rig.add("t-1", _pen())
+
+    await rig.watch()
+    await rig.run_mail_task()
+
+    rows = await _files_rows(db_pool)
+    assert [(row[0], row[1]) for row in rows] == [(mail.id, 0)]
+    assert rows[0][2] is not None
+    row = await _statement_row(db_pool, "BA-PEN")
+    assert row is not None
+    assert (row.file_name, row.filed_by) == (NAME_PEN, "mail")
+
+
+async def test_mail_that_arrived_before_the_sender_was_set_is_not_taken(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G50: mail that arrived before the sender was set is not taken (decision 81=A)."""
+    rig = _Kernel(db_pool, tmp_path, sender="")
+    await rig.build()
+    await rig.watch()
+    old = rig.add("t-old", _usd())
+    await rig.watch()  # read while the sender is off: the mail is left
+
+    assert rig.wiring is not None
+    rig.wiring.services.settings.put(
+        "bank.mail_sender", StoredSetting("bank.mail_sender", SENDER, OWNER, RECEIVED)
+    )
+    new = rig.add("t-new", _pen(), received=RECEIVED + timedelta(minutes=1))
+    await rig.watch()
+    await rig.run_mail_task()
+
+    assert [row[0] for row in await _files_rows(db_pool)] == [new.id]
+    assert old.id not in [row[0] for row in await _files_rows(db_pool)]
+    assert await _statement_row(db_pool, "BB-USD") is None
+    assert await _statement_row(db_pool, "BA-PEN") is not None
+
+
+async def test_build_without_mail_gives_no_mail_handler_and_no_mail_task() -> None:
+    """R-G49: without a mail section the bank module has no mail handler and no bank_mail task."""
+    erp = ErpConfig(
+        enabled=("bank",),
+        modules={
+            "bank": {
+                "statements_folder_id": "root",
+                "mail_sender": SENDER,
+                "accounts": [dict(ACCOUNT)],
+            }
+        },
+    )
+    deps = ModuleDeps(
+        sunat=cast(Any, object()),
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders("root"),
+        media=FakeMedia(),
+        pdf_unlocker=HelperUnlocker(read_password=lambda _name: PASSWORD, slot=HEAVY),
+        company_mail=FakeMail(),
+        mail_pdf_bytes=1_000_000,
+    )
+
+    module = api.build(erp, Roles(OWNER, frozenset()), deps)
+
+    assert module.mail is None
+    assert [task.key for task in module.periodic] == []

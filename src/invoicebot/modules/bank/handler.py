@@ -19,14 +19,16 @@ _FOLDER_LINK = "https://drive.google.com/drive/folders/{folder_id}"
 class BankHandler:
     """Answers the ``ban_`` buttons and what a person sends while the bank waits for statements."""
 
-    def __init__(self, settings: LiveSection[BankSettings], seams: intake.Seams) -> None:
+    def __init__(
+        self, settings: LiveSection[BankSettings], seams: intake.Seams, reading: asyncio.Lock
+    ) -> None:
         self._settings = settings
         self._seams = seams
-        self._reading = asyncio.Lock()
+        self._reading = reading
 
     @property
     def reading(self) -> asyncio.Lock:
-        """The lock intake and the backfill share, so one PDF is read at a time (R-G42)."""
+        """The lock intake, the backfill and the mail share, so one PDF is read at a time (R-G42)."""
         return self._reading
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:

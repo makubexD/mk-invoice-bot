@@ -7,8 +7,11 @@ E4a part 3's monthly check (R-G19) calls ``month_lines`` and appends each line's
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import timedelta
 from decimal import Decimal
+from functools import partial
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -28,13 +31,15 @@ from invoicebot.kernel.live_settings import (
     TextKind,
     TimeKind,
 )
+from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.notices import admins
-from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module, ModuleOff
+from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module, ModuleOff, PeriodicTask
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import backfill, ids, intake, store
 from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
 from invoicebot.modules.bank.handler import BankHandler
+from invoicebot.modules.bank.mail import BankMail, file_mails
 from invoicebot.modules.bank.names import month_name
 from invoicebot.modules.bank.reminder import reminder_tasks
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
@@ -140,9 +145,32 @@ def _account_settings(settings: BankSettings) -> tuple[Setting, ...]:
     )
 
 
+def _mail_task(
+    mailbox: CompanyMail,
+    poll_minutes: int,
+    settings: LiveSection[BankSettings],
+    seams: intake.Seams,
+    reading: asyncio.Lock,
+    max_bytes: int,
+) -> PeriodicTask:
+    """Return the task that files the statement mails waiting in the company mailbox (R-G51)."""
+    return PeriodicTask(
+        "bank_mail",
+        timedelta(minutes=poll_minutes),
+        partial(
+            file_mails,
+            mailbox=mailbox,
+            live=settings,
+            seams=seams,
+            reading=reading,
+            max_bytes=max_bytes,
+        ),
+    )
+
+
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
-    """Return the bank module: no command, one file step, the daily reminder and, with Gastos on,
-    the lines backfill (R-G29, R-G32, R-G42).
+    """Return the bank module: no command, one file step, the daily reminder, and with Gastos on
+    the lines backfill and with mail wired the statement mails (R-G29, R-G32, R-G42, R-G51).
 
     Raises:
         ValueError: a seam the module needs is not wired, or ``modules.bank`` is missing or bad.
@@ -167,8 +195,22 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         lines_on=lines_on,
         admins=admins(roles.owner_profile, roles.admin_profiles),
     )
-    handler = BankHandler(settings, seams)
-    periodic = (backfill.backfill_task(settings, seams, handler.reading),) if lines_on else ()
+    reading = asyncio.Lock()
+    handler = BankHandler(settings, seams, reading)
+    periodic = [backfill.backfill_task(settings, seams, reading)] if lines_on else []
+    mail: BankMail | None = None
+    if erp.mail is not None and deps.company_mail is not None:
+        mail = BankMail(settings)
+        periodic.append(
+            _mail_task(
+                deps.company_mail,
+                erp.mail.poll_minutes,
+                settings,
+                seams,
+                reading,
+                deps.mail_pdf_bytes,
+            )
+        )
     return Module(
         name=NAME,
         area=ids.AREA,
@@ -178,9 +220,10 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         handle=handler,
         catalog=BANK,
         daily=reminder_tasks(settings, deps.folders),
-        periodic=periodic,
+        periodic=tuple(periodic),
         files=FileSteps(frozenset({ids.WAITING}), _no_record, ids.WAITING),
         settings=settings,
+        mail=mail,
     )
 
 
