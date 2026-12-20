@@ -146,6 +146,8 @@ BANK = Catalog(
         "BA-052": "No pude abrir el .zip. Si pesa mucho, envíalo en partes o manda los PDF sueltos.",
         "BA-053": "El .zip no tiene archivos.",
         "BA-054": "El .zip trae demasiados archivos o pesa demasiado. Envíalo en partes.",
+        "BA-055": "No pude archivar: {names}. Envíalos de nuevo en un momento.",
+        "BA-056": "Sin cambios, pesan demasiado: {names}.",
         "BA-060": "Parece el estado de cuenta {account} de {month} {year}. ¿Qué es?",
         "BA-061": (
             "No respondiste: traté el archivo como factura. Si era el estado de cuenta, envíalo otra vez "
