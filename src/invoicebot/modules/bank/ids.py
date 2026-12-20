@@ -15,6 +15,10 @@ CONFIRM = "ban_confirm"
 BACK = "ban_back"
 PICK = "ban_close_"
 YES = "ban_yes_"
+#: The button that opens the expenses module's pending list (R-G45).
+PENDING = "gas_pend"
+#: The expenses area a person must hold to see it (R-G45).
+GASTOS = "gastos"
 
 WAITING = "esperando_estados"
 
