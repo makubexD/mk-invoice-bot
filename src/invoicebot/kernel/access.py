@@ -39,3 +39,11 @@ class Roles:
         that person or the owner may make one.
         """
         return self.of(target) == "sender" or actor in (target, self.owner_profile)
+
+    def may_unlink(self, actor: str, target: str) -> bool:
+        """Whether ``actor`` may remove a linked channel from ``target`` (E-D215).
+
+        A linked channel acts as the person it is linked to, so for the owner or a config admin
+        only that person or the owner may remove it.
+        """
+        return self.of(target) == "sender" or actor in (target, self.owner_profile)
