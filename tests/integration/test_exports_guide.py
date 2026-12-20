@@ -235,3 +235,58 @@ async def test_seals_taken_from_the_guide_undo_the_bl_approval(db_pool: Pool, tm
     await chat.press(warned.buttons[1].id)
 
     assert await bl_approved_at(db_pool, operation_id) is None
+
+
+async def test_a_guide_ask_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-021 ends in "Volver", which opens the card with the focus closed."""
+    chat = _chat(db_pool, tmp_path)
+    operation_id = await _operation(db_pool, chat, _UNIT)
+
+    asked = _one(await chat.press(f"emb_guide_{operation_id}"), "EM-021")
+
+    assert asked.buttons[-1].id == f"emb_back_{operation_id}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_the_seals_ask_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-022 ends in "Volver", which opens the card with the focus closed."""
+    chat = _chat(db_pool, tmp_path)
+    operation_id = await _operation(db_pool, chat, _UNIT)
+    await chat.press(f"emb_guide_{operation_id}")
+    for answer in ("MTC-1", "TUC-1"):
+        await chat.send(answer)
+
+    asked = _one(await chat.send("TUC-2"), "EM-022")
+
+    assert asked.buttons[-1].id == f"emb_back_{operation_id}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_the_gross_weight_ask_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-036 ends in "Volver", which opens the card with the focus closed."""
+    chat = _chat(db_pool, tmp_path)
+    operation_id = await _operation(db_pool, chat, _UNIT | _SEALS)
+    await chat.press(f"emb_guide_{operation_id}")
+    for answer in ("MTC-1", "TUC-1", "TUC-2"):
+        await chat.send(answer)
+    data = _one(await chat.send("20"), "EM-024")
+
+    asked = _one(await chat.press(data.buttons[1].id), "EM-036")
+
+    assert asked.buttons[-1].id == f"emb_back_{operation_id}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)

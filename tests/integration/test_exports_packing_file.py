@@ -109,7 +109,7 @@ async def test_the_first_list_makes_one_sheet_and_one_pdf(db_pool: Pool, tmp_pat
     assert "https://docs.google.com/spreadsheets/d/" in shown.text
     assert "https://drive.google.com/file/d/" in shown.text
     assert "⚠" not in shown.text
-    assert [b.title for b in shown.buttons] == ["Correcto", "Nuevo PDF", "Corregir"]
+    assert [b.title for b in shown.buttons] == ["Correcto", "Nuevo PDF", "Corregir", "Volver"]
     assert "Empresa Ejemplo SAC" in packing.printed()
     assert "ABCU1234567" in packing.printed()
 
@@ -319,3 +319,42 @@ async def test_a_list_follows_the_saved_look(db_pool: Pool, tmp_path: Path) -> N
     pdf = packing.files()["COT-2027-001_packing_list.pdf"]
     assert b"LiberationSerif" in pdf
     assert b"Carlito" not in pdf
+
+
+async def test_the_net_weight_ask_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-043 ends in "Volver", which opens the card with the focus closed."""
+    packing = _List(db_pool, tmp_path)
+    packing.id = await _operation(db_pool, packing.chat, {"container": "ABCU1234567", "pallets": "20"})
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO exports_documents (operation_id, ticket_kg) VALUES (%s, 22100)",
+            (packing.id,),
+        )
+        await conn.execute("UPDATE sales_lines SET quantity = 1000")
+
+    asked = _one(await packing.chat.press(f"emb_packing_{packing.id}"), "EM-043")
+
+    assert asked.buttons[-1].id == f"emb_back_{packing.id}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await packing.chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_the_packing_error_result_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-083 ends in "Volver", which opens the card with the focus closed."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+    packing.row("Línea")[1] = "muchas"
+
+    refused = _one(await packing.press("repdf"), "EM-083")
+
+    assert refused.buttons[-1].id == f"emb_back_{packing.id}"
+    assert refused.buttons[-1].title == "Volver"
+    card = _one(await packing.chat.press(refused.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)

@@ -24,6 +24,7 @@ from integration.exports_chat import (
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.sales_chat import sales_deps, with_data_dir
 from integration.test_exports_guide import _SEALS, _UNIT, _one, _operation
+from invoicebot.channels.base import Button
 from invoicebot.kernel import store
 from invoicebot.modules.exports import ids, issue_codec, issues, records
 from invoicebot.modules.exports.audit import By
@@ -118,11 +119,17 @@ def _titles(sent: Sent) -> list[str]:
     return [button.title for button in sent.buttons]
 
 
+def _emit(sent: Sent) -> Button:
+    """The "Emitir" button: "Volver" now ends the list (R-K46)."""
+    [emit] = [button for button in sent.buttons if button.title == "Emitir"]
+    return emit
+
+
 async def _confirmation(chat: CatalogChat, operation_id: int, screen: str = "invoice") -> Sent:
     """Press "Emitir" on EM-047 (or EM-024) and return EM-090."""
     text_id = "EM-047" if screen == "invoice" else "EM-024"
     shown = _one(await chat.press(f"emb_{screen}_{operation_id}"), text_id)
-    return _one(await chat.press(shown.buttons[-1].id), "EM-090")
+    return _one(await chat.press(_emit(shown).id), "EM-090")
 
 
 @pytest.mark.parametrize(
@@ -139,8 +146,8 @@ async def test_switch_off_the_screens_read_as_today(
     correct = _one(await chat.press(f"emb_correct_{operation_id}"), "EM-050")
 
     assert _titles(guide) == ["Subir guía", "Cambiar peso", "Ya la hice en SOL"]
-    assert _titles(invoice) == ["Subir factura"]
-    assert correct.buttons == ()
+    assert _titles(invoice) == ["Subir factura", "Volver"]
+    assert _titles(correct) == ["Volver"]
     assert await _attempts(db_pool, operation_id) == []
 
 
@@ -150,10 +157,10 @@ async def test_the_tap_stores_one_waiting_attempt_and_sends_nothing(db_pool: Poo
 
     shown = await chat.press(f"emb_invoice_{operation_id}")
     invoice = _one(shown, "EM-047")
-    assert _titles(invoice) == ["Subir factura", "Emitir"]
-    confirmation = _one(await chat.press(invoice.buttons[-1].id), "EM-090")
+    assert _titles(invoice) == ["Subir factura", "Emitir", "Volver"]
+    confirmation = _one(await chat.press(_emit(invoice).id), "EM-090")
 
-    assert _titles(confirmation) == ["Emitir ahora", "Cancelar"]
+    assert _titles(confirmation) == ["Emitir ahora", "Cancelar", "Volver"]
     for part in (
         "Factura · serie F001",
         "Cliente:",
@@ -276,7 +283,7 @@ async def test_a_non_admin_neither_sees_nor_taps_emitir(db_pool: Pool, tmp_path:
     replies = await chat.press(confirmation.buttons[0].id)
     await chat.press(f"emb_issue_{operation_id}_i")
 
-    assert _titles(shown) == ["Subir factura"]
+    assert _titles(shown) == ["Subir factura", "Volver"]
     assert "EM-091" not in [m.rule_id for m in replies]
     assert await _attempts(db_pool, operation_id) == []
     assert await _last_number(db_pool, "F001") is None
@@ -291,7 +298,7 @@ async def test_missing_values_answer_em099(db_pool: Pool, tmp_path: Path) -> Non
             "UPDATE catalog_parties SET tax_id = NULL, ruc = NULL, address = NULL WHERE kind = 'customer'"
         )
 
-    replies = await chat.press(shown.buttons[-1].id)
+    replies = await chat.press(_emit(shown).id)
 
     missing = _one(replies, "EM-099")
     assert "Identificación" in missing.text
@@ -311,7 +318,7 @@ async def test_data_over_the_limit_is_sent_first_without_buttons(db_pool: Pool, 
         )
     shown = _one(await chat.press(f"emb_invoice_{operation_id}"), "EM-047")
 
-    replies = await chat.press(shown.buttons[-1].id)
+    replies = await chat.press(_emit(shown).id)
 
     data = [m for m in replies if m.rule_id == "EM-534"]
     confirmation = _one(replies, "EM-090")
@@ -319,7 +326,7 @@ async def test_data_over_the_limit_is_sent_first_without_buttons(db_pool: Pool, 
     assert all(m.buttons == () for m in data)
     assert [m.rule_id for m in replies][-1] == "EM-090"
     assert "Producto de prueba número 60" in "\n".join(m.text for m in data)
-    assert _titles(confirmation) == ["Emitir ahora", "Cancelar"]
+    assert _titles(confirmation) == ["Emitir ahora", "Cancelar", "Volver"]
     assert confirmation.text.endswith(f"{_TEST_LINE}\n{_DEADLINE}")
     assert "Producto de prueba" not in confirmation.text
     _one(await chat.press(confirmation.buttons[0].id), "EM-091")
@@ -338,7 +345,7 @@ async def test_a_credit_note_is_offered_for_the_invoice_the_bot_issued(db_pool: 
         await records.add_file(conn, By("ana", await store.db_now(conn)), operation, new)
 
     correct = _one(await chat.press(f"emb_correct_{operation_id}"), "EM-050")
-    assert _titles(correct) == ["Emitir"]
+    assert _titles(correct) == ["Emitir", "Volver"]
     note = _one(await chat.press(correct.buttons[0].id), "EM-090")
     done = _one(await chat.press(note.buttons[0].id), "EM-091")
 
@@ -352,3 +359,18 @@ async def test_a_credit_note_is_offered_for_the_invoice_the_bot_issued(db_pool: 
     assert isinstance(original, Invoice)
     assert stored.invoice == original
     assert stored.invoice_doc == "F001-1"
+
+
+async def test_the_issue_confirmation_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-090 ends in "Volver", which opens the card with the focus closed."""
+    chat, operation_id, _ = await _ready(db_pool, tmp_path)
+
+    confirmation = await _confirmation(chat, operation_id)
+
+    assert confirmation.buttons[-1].id == f"emb_back_{operation_id}"
+    assert confirmation.buttons[-1].title == "Volver"
+    card = _one(await chat.press(confirmation.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)

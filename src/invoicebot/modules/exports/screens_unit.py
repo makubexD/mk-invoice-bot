@@ -8,7 +8,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import records, unit
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import Seams, button, mark, screen, step
+from invoicebot.modules.exports.screens import Seams, back_button, button, mark, screen, step
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_packing import seals_taken
@@ -27,7 +27,11 @@ _KEPT: Mapping[str, tuple[records.Remembered, str]] = {
 async def ask(ctx: ModuleContext, operation: records.Operation) -> None:
     """Ask for the pasted block (EM-020)."""
     await ctx.set_focus("unit", {"operation": operation.id})
-    await ctx.reply("EM-020", record=operation.number)
+    await ctx.reply(
+        "EM-020",
+        record=operation.number,
+        buttons=(back_button(ctx.texts, operation.id),),
+    )
 
 
 async def _driver_dni(
@@ -100,6 +104,7 @@ async def _ask_right(ctx: ModuleContext, operation: records.Operation, noted: re
     buttons = (
         button("unitok", ctx.texts["EM-123"], f"{operation.id}_{mark(shown)}"),
         button("unit", ctx.texts["EM-124"], operation.id),
+        back_button(ctx.texts, operation.id),
     )
     await ctx.reply("EM-019", record=operation.number, buttons=buttons, unit=shown)
 
@@ -132,12 +137,22 @@ async def _block(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     # ``text`` has the lines joined by spaces (E-D273).
     read = typed_facts("\n".join(msg.text_lines) or text)
     if not read:
-        await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-020"])
+        await ctx.reply(
+            "EM-066",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+            hint=ctx.texts["EM-020"],
+        )
         return
     if not await seals_taken(ctx, seams, operation, read):
         return
     if (noted := await note(ctx, operation, read)) is None:
-        await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-020"])
+        await ctx.reply(
+            "EM-066",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+            hint=ctx.texts["EM-020"],
+        )
         return
     await records.unconfirm_unit(ctx.conn, operation.id)
     await ctx.close_focus()

@@ -68,7 +68,7 @@ async def test_a_branch_then_its_suppliers_contact(db_pool: Pool, tmp_path: Path
 
     assert "contacto de carga en Alfa" in contacts.texts_with("EM-010")[0]
     rows = _buttons(contacts, "EM-010")
-    assert [title for _, title in rows] == ["Rosa", "Luis"]
+    assert [title for _, title in rows] == ["Rosa", "Luis", "Volver"]
     await chat.press(rows[1][0])
     operation = await _operation(db_pool)
     assert (operation.load_mode, operation.branch_id) == ("branch", branch)
@@ -135,7 +135,8 @@ async def test_many_branches_page_with_the_last_used_first(db_pool: Pool, tmp_pa
         "Va al puerto",
     ]
     back = _buttons(await chat.press(rest[-2][0]), "EM-008")
-    assert [title for _, title in back] == [title for _, title in first]
+    assert [title for _, title in back[:7]] == [title for _, title in first[:7]]
+    assert [title for _, title in back[-3:]] == ["Ver más", "Va al puerto", "Volver"]
     await chat.press(f"emb_at_{op}_{ids[11]}")
 
     second = _buttons(await _confirm(chat, db_pool, "COT-2027-002"), "EM-008")
@@ -157,7 +158,7 @@ async def test_places_pages_never_pass_ten_rows_and_volver_returns_to_the_first(
     assert [title for _, title in first[-2:]] == ["Ver más", "Va al puerto"]
     second = _buttons(await chat.press(first[-2][0]), "EM-008")
     assert len(second) <= 10
-    assert [title for _, title in second[:7]] == [f"Patio {n:02}" for n in range(8, 15)]
+    assert [title for _, title in second[:6]] == [f"Patio {n:02}" for n in range(8, 14)]
     assert [title for _, title in second[-3:]] == ["Ver más", "Volver", "Va al puerto"]
     third = _buttons(await chat.press(second[-3][0]), "EM-008")
     assert len(third) <= 10
@@ -166,7 +167,8 @@ async def test_places_pages_never_pass_ten_rows_and_volver_returns_to_the_first(
 
     back = _buttons(await chat.press(second[-2][0]), "EM-008")
 
-    assert [title for _, title in back] == [title for _, title in first]
+    assert [title for _, title in back[:7]] == [title for _, title in first[:7]]
+    assert [title for _, title in back[-3:]] == ["Ver más", "Va al puerto", "Volver"]
 
 
 async def test_the_open_list_pages_carry_volver_to_the_first(db_pool: Pool, tmp_path: Path) -> None:
@@ -243,3 +245,53 @@ async def test_a_representatives_confirmation_asks_the_admin_where(db_pool: Pool
     assert [b.title for b in question.buttons] == ["Patio", "Va al puerto"]
     await chat.press(f"emb_at_{(await _operation(db_pool)).id}_{branch}")
     assert (await _operation(db_pool)).branch_id is None
+
+
+async def test_places_screen_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-008 from "places" ends in "Volver", which opens the operation's card."""
+    supplier = await add_supplier(db_pool, "Rosa")
+    await add_branch(db_pool, supplier, "Patio")
+    chat = await _chat(db_pool, tmp_path)
+    await _confirm(chat, db_pool)
+    op = (await _operation(db_pool)).id
+
+    places = _buttons(await chat.press(f"emb_places_{op}_0"), "EM-008")
+
+    assert places[-1] == (f"emb_back_{op}", "Volver")
+    card = await chat.press(places[-1][0])
+    assert "COT-2027-001" in card.texts_with("EM-011")[0]
+
+
+async def test_a_contact_question_ends_in_volver_to_the_places(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-010 ends in "Volver", which shows EM-008 again."""
+    supplier = await add_supplier(db_pool, "Rosa", "Luis")
+    branch = await add_branch(db_pool, supplier, "Patio")
+    chat = await _chat(db_pool, tmp_path)
+    await _confirm(chat, db_pool)
+    op = (await _operation(db_pool)).id
+
+    contacts = _buttons(await chat.press(f"emb_at_{op}_{branch}"), "EM-010")
+
+    assert contacts[-1] == (f"emb_places_{op}_0", "Volver")
+    again = await chat.press(contacts[-1][0])
+    assert (f"emb_at_{op}_{branch}", "Patio") in _buttons(again, "EM-008")
+
+
+async def test_a_list_of_ten_places_fits_with_volver(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-008 never goes over ten rows, even with its "Volver", and still pages the rest."""
+    supplier = await add_supplier(db_pool)
+    for n in range(10):
+        await add_branch(db_pool, supplier, f"Patio {n:02}")
+    chat = await _chat(db_pool, tmp_path, "whatsapp")
+    await _confirm(chat, db_pool)
+    op = (await _operation(db_pool)).id
+
+    first = _buttons(await chat.press(f"emb_places_{op}_0"), "EM-008")
+
+    assert len(first) == 10
+    assert [title for _, title in first[:7]] == [f"Patio {n:02}" for n in range(7)]
+    assert [title for _, title in first[-3:]] == ["Ver más", "Va al puerto", "Volver"]
+    second = _buttons(await chat.press(first[-3][0]), "EM-008")
+    assert len(second) <= 10
+    assert [title for _, title in second[:3]] == ["Patio 07", "Patio 08", "Patio 09"]
+    assert [title for _, title in second[-2:]] == ["Volver", "Va al puerto"]  # page 1 "Volver", no card one

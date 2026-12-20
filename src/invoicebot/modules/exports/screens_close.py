@@ -9,7 +9,15 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import documents, records, unit
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
+from invoicebot.modules.exports.screens import (
+    FILED,
+    Seams,
+    Upload,
+    back_button,
+    button,
+    screen,
+    step,
+)
 from invoicebot.modules.exports.screens_card import card, collected
 from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_load import load_day
@@ -61,7 +69,11 @@ async def _seal_of(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
     if await waits(ctx, operation, GUIDE):
         return
     await ctx.set_focus("new_seal", {"operation": operation.id, "column": column})
-    await ctx.reply("EM-062", record=operation.number)
+    await ctx.reply(
+        "EM-062",
+        record=operation.number,
+        buttons=(back_button(ctx.texts, operation.id),),
+    )
 
 
 @step("new_seal")
@@ -83,7 +95,11 @@ async def _new_seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text
     noted = await records.get_unit(ctx.conn, operation.id)
     new = str(unit.read(column, text.strip()) or "")
     if noted is None or not new:
-        await ctx.reply("EM-062", record=operation.number)
+        await ctx.reply(
+            "EM-062",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )
         return
     if not await seals_taken(ctx, seams, operation, {column: new}):
         return
@@ -92,7 +108,10 @@ async def _new_seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text
     if (await documents.get(ctx.conn, operation.id)).packing_sheet_id is None:
         await card(ctx, seams, operation.id)
         return
-    again = (button("repdf", ctx.texts["EM-533"], operation.id),)
+    again = (
+        button("repdf", ctx.texts["EM-533"], operation.id),
+        back_button(ctx.texts, operation.id),
+    )
     await ctx.reply("EM-063", record=operation.number, buttons=again)
 
 
@@ -105,7 +124,11 @@ async def _sail(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
         await card(ctx, seams, operation.id)
         return
     await ctx.set_focus("sailing", {"operation": operation.id})
-    await ctx.reply("EM-060", record=operation.number)
+    await ctx.reply(
+        "EM-060",
+        record=operation.number,
+        buttons=(back_button(ctx.texts, operation.id),),
+    )
 
 
 def _sailing(text: str, today: date) -> dict[str, object] | str:
@@ -134,9 +157,12 @@ async def _sailing_taken(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     today = ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
     changes = _sailing("\n".join(msg.text_lines) or text, today)
     if isinstance(changes, str):
-        await ctx.reply(changes, record=operation.number)
+        back = (back_button(ctx.texts, operation.id),)
         if changes == "EM-619":  # it says what is wrong; EM-060 says what to type again
-            await ctx.reply("EM-060", record=operation.number)
+            await ctx.reply(changes, record=operation.number)
+            await ctx.reply("EM-060", record=operation.number, buttons=back)
+        else:
+            await ctx.reply(changes, record=operation.number, buttons=back)
         return
     await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
     await records.drop_reminder(ctx.conn, operation.id, "bl")

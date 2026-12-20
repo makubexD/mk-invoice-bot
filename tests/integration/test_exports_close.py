@@ -82,7 +82,7 @@ async def test_a_new_seal_goes_to_the_sheet_and_the_list_is_sent_again(db_pool: 
     await made.chat.press(line.id)
     done = _one(await made.chat.send("NEW222"), "EM-063")
 
-    assert [b.title for b in done.buttons] == ["Nuevo PDF"]
+    assert [b.title for b in done.buttons] == ["Nuevo PDF", "Volver"]
     assert made.row("Precinto línea")[1] == "NEW222"
     noted = await _noted(db_pool, operation_id)
     assert (noted.packing_list_at, noted.bl_approved_at) == (None, None)
@@ -255,3 +255,43 @@ async def test_whoever_works_on_embarques_may_close(db_pool: Pool, tmp_path: Pat
     _one(await other.press(asked.buttons[0].id), "EM-061")
 
     assert (await _state(db_pool, operation_id))[0] == "closed"
+
+
+async def test_the_sailing_ask_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-060 ends in "Volver", which opens the card with the focus closed."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _documents_done(db_pool, operation_id, quote_id)
+
+    asked = _one(await chat.press(f"emb_sail_{operation_id}"), "EM-060")
+
+    assert asked.buttons[-1].id == f"emb_back_{operation_id}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_the_seal_question_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-062 ends in "Volver", which opens the card with the focus closed."""
+    made = _List(db_pool, tmp_path)
+    await made.start()
+    await made.confirm()
+    operation_id = made.id
+    async with db_pool.connection() as conn:
+        operation = await records.get_operation(conn, operation_id)
+        assert operation is not None
+        await records.save_unit(conn, By("o", operation.confirmed_at), operation, {"seal_line": "OLD111"})
+    await _documents_done(db_pool, operation_id, operation.quote_id)
+
+    asked = _one(await made.chat.press(f"emb_sealof_{operation_id}_seal_line"), "EM-062")
+
+    assert asked.buttons[-1].id == f"emb_back_{operation_id}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await made.chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)
