@@ -109,6 +109,39 @@ async def test_split_among_three(db_pool: Pool, tmp_path: Path) -> None:
     ]
 
 
+async def test_split_that_stops_early_shows_ve_065_without_crashing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: parts that cover the amount before the last quotation show VE-065 and save only those."""
+    first, _, _, _ = await _owed(db_pool, "1000", "600", "400", "300")
+    chat = _chat(db_pool, tmp_path)
+    await chat.press(_press(await _over(chat, first, "1600"), "Repartir"))
+    part = await chat.send("1000")
+    assert part[-1].rule_id == "VE-064"
+
+    check = await chat.send("600")
+
+    assert check[-1].rule_id == "VE-065"
+    assert "USD 1,000.00 a COT-2027-001" in check[-1].text
+    assert "USD 600.00 a COT-2027-002" in check[-1].text
+    assert "COT-2027-003" not in check[-1].text
+    assert "COT-2027-004" not in check[-1].text
+    again = await chat.send("hola")
+    assert again[-1].rule_id == "VE-065"
+
+    await chat.press(_press(again, "Confirmar"))
+
+    assert await rows(db_pool, _SHARES) == [
+        ("COT-2027-001", Decimal("1000.00"), "paid", None),
+        ("COT-2027-002", Decimal("600.00"), "paid", None),
+    ]
+    assert await rows(db_pool, "SELECT number, pay_state FROM sales_quotes ORDER BY id") == [
+        ("COT-2027-001", "paid"),
+        ("COT-2027-002", "paid"),
+        ("COT-2027-003", "pending"),
+        ("COT-2027-004", "pending"),
+    ]
+    assert await rows(db_pool, "SELECT in_usd FROM expenses_book_rows") == [(Decimal("1600.00"),)]
+
+
 async def test_parts_that_do_not_add_up_are_asked_again(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q42: VE-066, and nothing is saved; a part above what that one owes is refused."""
     first, _ = await _owed(db_pool, "1000", "600")
