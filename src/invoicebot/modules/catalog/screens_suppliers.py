@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.mail_address import is_mail_address
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import ids, parties, prices, texts_es
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import CURRENCY_CODES, currency_word, day, month, row_title
@@ -42,8 +43,8 @@ _TYPED_RUC: Final = re.compile(r"[0-9 -]{1,15}")
 _LEGAL_FORMS: Final = frozenset({"SAC", "SA", "SRL", "EIRL", "SAA"})
 _SHORT_NAME_SUGGESTED: Final = 20
 _SHORT_NAME_MAX: Final = 40
-#: With "Más" and "Listo" a page of categories fills the list's 10 rows.
-_CATEGORY_ROWS: Final = 8
+#: With "Listo", "Más" and "Volver" a page of categories fills the list's 10 rows (R-K45).
+_CATEGORY_ROWS: Final = 7
 #: How many RUCs of an email are offered: the list's 10 rows but "Volver".
 _RUC_ROWS: Final = 9
 #: With "Más" and "Volver" a page of a supplier's products fills the list's 10 rows.
@@ -339,10 +340,13 @@ async def _show_categories(
         marked = category.id in draft["categories"]
         title = texts_es.MARKED.format(name=category.name) if marked else category.name
         rows.append(button(choice_id("supcat", f"toggle{category.id}", draft), title))
-    if len(available) > _CATEGORY_ROWS:
-        # "Más" goes round, so an earlier page's marks can be reached again.
-        following = 0 if (page + 1) * _CATEGORY_ROWS >= len(available) else page + 1
-        rows.append(button(choice_id("supcat", f"page{following}", draft), ctx.texts[texts_es.MORE]))
+    turns = page_turns(
+        page,
+        len(available) > (page + 1) * _CATEGORY_ROWS,
+        button(choice_id("supcat", f"page{page + 1}", draft), ctx.texts[texts_es.MORE]),
+        button(choice_id("supcat", "page0", draft), ctx.texts[texts_es.BACK]),
+    )
+    rows.extend(turns)
     rows.append(button(choice_id("supcat", "done", draft), ctx.texts[texts_es.DONE]))
     await show(ctx, text_id, rows, record=draft["short_name"])
 

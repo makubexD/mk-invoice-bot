@@ -24,7 +24,7 @@ from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import add_party, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from integration.test_expenses_after import Pool, _World
-from integration.test_expenses_channels import FACTORIES, _button, _counts
+from integration.test_expenses_channels import FACTORIES, _counts
 from integration.test_expenses_month_message import _OnDay
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.files import FileText
@@ -133,8 +133,7 @@ async def _pay(chat: CatalogChat) -> list[str | None]:
     await chat.send("/gastos")
     await chat.press("gas_new")
     asked = await chat.send_file("proof.jpg", "image/jpeg", _PROOF)
-    listed = await chat.press(_button(asked, "Otra categoría"))
-    done = await chat.press(listed[0].buttons[0].id)
+    done = await chat.press(asked[0].buttons[0].id)
     return [message.rule_id for message in done]
 
 

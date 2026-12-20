@@ -13,6 +13,7 @@ from typing import Any
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import ids, records, screens_place, suggest
 from invoicebot.modules.purchases.screens import (
@@ -119,13 +120,14 @@ async def _others(ctx: ModuleContext, state: dict[str, Any], offset: int) -> Non
 
 
 async def _search_list(ctx: ModuleContext, state: dict[str, Any], offset: int) -> None:
-    """The suppliers matching the typed text; CP-005 again when none does."""
+    """CP-005: the suppliers matching the typed text, paged within ten rows (R-K45)."""
     text = state["text"]
     hits = await catalog_api.search_suppliers(ctx.conn, ctx.areas, text, offset=offset, limit=ROWS)
     if not hits:
         await ctx.reply("CP-005", record=state["number"])
         return
     more = len(hits) == ROWS
+    room = ROWS - (1 if offset else 0) - more
     rows = [
         button(
             "sup",
@@ -133,11 +135,15 @@ async def _search_list(ctx: ModuleContext, state: dict[str, Any], offset: int) -
             hit.id,
             hit.detail or None,
         )
-        for hit in hits[: ROWS - more]
+        for hit in hits[:room]
     ]
-    if more:
-        rows.append(button("supmore", ctx.texts["CP-163"], offset + ROWS - 1))
-    await ctx.reply("CP-005", buttons=tuple(rows), record=state["number"])
+    turns = page_turns(
+        offset,
+        more,
+        button("supmore", ctx.texts["CP-163"], offset + len(rows)),
+        button("supmore", ctx.texts["CP-112"], 0),
+    )
+    await ctx.reply("CP-005", buttons=(*rows, *turns), record=state["number"])
 
 
 def _marked(party: catalog_api.Party) -> str:

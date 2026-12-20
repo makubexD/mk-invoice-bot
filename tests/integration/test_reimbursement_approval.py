@@ -267,12 +267,12 @@ async def test_a_photo_invoice_keeps_its_extension(db_pool: Pool, tmp_path: Path
 
 
 async def test_more_categories_pages_the_list(db_pool: Pool, tmp_path: Path) -> None:
-    """R-U13: a list holds nine categories and "Más categorías", which brings the next ones."""
+    """R-U13: a list holds eight categories and "Más categorías", which brings the next ones."""
     world = _World(db_pool, tmp_path)
     claim_id = await world.claim(1)
 
     [first] = await world.chat.press(f"rc_ok_{claim_id}")
-    assert len(first.buttons) == 10
+    assert len(first.buttons) == 9
     [second] = await world.chat.press(first.buttons[-1].id)
     answers = await world.chat.press(second.buttons[0].id)
 

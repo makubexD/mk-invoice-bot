@@ -12,6 +12,7 @@ from dataclasses import replace
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel import typed_lines
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import api as purchases_api
 from invoicebot.modules.sales import drafts, records
@@ -21,8 +22,8 @@ from invoicebot.modules.sales.screens_new import LINES
 
 #: The focus steps while a product is being created.
 NAME, CATEGORY = "product_name", "product_category"
-#: A list shows this many categories, then "Más" (R-Q19).
-_PAGE = 9
+#: A list shows this many categories, then "Más" (R-Q19, R-K45).
+_PAGE = 8
 
 
 @screen("buy")
@@ -160,9 +161,13 @@ async def _categories(ctx: ModuleContext, offset: int) -> None:
         button("cat", category.name[:BUTTONS_LABEL_MAX_CHARS], category.id, category.name)
         for category in found[offset : offset + _PAGE]
     ]
-    if len(found) > offset + _PAGE:
-        rows.append(button("cats", ctx.texts["VE-177"], offset + _PAGE))
-    await ctx.reply("VE-011", buttons=tuple(rows))
+    turns = page_turns(
+        offset,
+        len(found) > offset + _PAGE,
+        button("cats", ctx.texts["VE-177"], offset + _PAGE),
+        button("cats", ctx.texts["VE-139"], 0),
+    )
+    await ctx.reply("VE-011", buttons=(*rows, *turns))
 
 
 async def _target(

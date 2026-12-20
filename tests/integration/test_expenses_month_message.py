@@ -173,7 +173,7 @@ async def test_a_late_run_still_checks(db_pool: Pool, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_see_all_pages_every_item(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-G19, R-K16: nine items, then "Más" and the rest, with no focus."""
+    """R-K45, R-G19, R-K16: eight items, then "Más" and the rest with "Volver", with no focus."""
     folders = FakeFolders(_ROOT)
     chat = _chat(db_pool, tmp_path, channel, folders)
     for number in range(10, 21):
@@ -184,12 +184,17 @@ async def test_see_all_pages_every_item(db_pool: Pool, tmp_path: Path, channel: 
     [first] = await chat.press(see_all.id)
     [more] = first.buttons
     [second] = await chat.press(more.id)
+    [back] = second.buttons
+    [returned] = await chat.press(back.id)
 
     assert "✗ 11 gastos sin pago registrado" in sent.text
-    assert first.text.count("✗ sin pago: ") == 9
+    assert first.text.count("✗ sin pago: ") == 8
+    assert len(first.buttons) <= 10
     assert more.title == "Más"
-    assert second.text.count("✗ sin pago: ") == 2
-    assert not second.buttons
+    assert second.text.count("✗ sin pago: ") == 3
+    assert len(second.buttons) <= 10
+    assert back.title == "Volver"
+    assert returned.text == first.text
 
 
 async def test_see_all_gives_a_person_without_the_area_nothing(db_pool: Pool, tmp_path: Path) -> None:

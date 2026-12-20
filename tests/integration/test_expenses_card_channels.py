@@ -123,18 +123,21 @@ async def test_pending_lists_each_expense_with_its_vendor(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_pending_pages_at_nine_rows(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-G3: nine rows plus "Más", which shows the rest."""
+async def test_pending_pages_at_eight_rows(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-K45, R-G3: eight rows plus "Más"; the second page has "Volver" back to the first."""
     await _expenses(db_pool, 11)
     chat = _chat(db_pool, tmp_path, channel)
     await _say(chat, "/gastos")
 
     first = await chat.press("gas_pending")
     rest = await chat.press(first[0].buttons[-1].id)
+    back = await chat.press(rest[0].buttons[-1].id)
 
-    assert len(first[0].buttons) == 10
-    assert _titles(first)[-1] == "Más"
-    assert _titles(rest) == ["G-2026-11-10", "G-2026-11-11"]
+    assert len(first[0].buttons) <= 10
+    assert _titles(first) == [f"G-2026-11-{n:02d}" for n in range(1, 9)] + ["Más"]
+    assert len(rest[0].buttons) <= 10
+    assert _titles(rest) == ["G-2026-11-09", "G-2026-11-10", "G-2026-11-11", "Volver"]
+    assert _titles(back) == _titles(first)
 
 
 async def test_pending_with_nothing_says_so(db_pool: Pool, tmp_path: Path) -> None:
@@ -166,17 +169,22 @@ async def test_a_typed_number_opens_the_card(
 async def test_a_vendor_name_lists_its_expenses_newest_first(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G22: other text searches vendor names, nine rows plus "Más"."""
+    """R-K45, R-G22: other text searches vendor names, eight rows plus "Más" and "Volver" back."""
     await _expenses(db_pool, 11)
     chat = _chat(db_pool, tmp_path, channel)
 
     first = await _search(chat, "grifo")
     chat.at(SENT + timedelta(minutes=1))  # the focus holding the search must still be live
     rest = await chat.press(first[0].buttons[-1].id)
+    chat.at(SENT + timedelta(minutes=2))
+    back = await chat.press(rest[0].buttons[-1].id)
 
     assert _titles(first)[0] == "G-2026-11-11"
-    assert len(first[0].buttons) == 10
-    assert _titles(rest) == ["G-2026-11-02", "G-2026-11-01"]
+    assert len(first[0].buttons) <= 10
+    assert _titles(first) == [f"G-2026-11-{n:02d}" for n in range(11, 3, -1)] + ["Más"]
+    assert len(rest[0].buttons) <= 10
+    assert _titles(rest) == ["G-2026-11-03", "G-2026-11-02", "G-2026-11-01", "Volver"]
+    assert _titles(back) == _titles(first)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

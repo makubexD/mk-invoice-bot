@@ -103,7 +103,7 @@ async def test_another_persons_request_is_refused(db_pool: Pool, tmp_path: Path)
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_the_list_is_newest_first_and_paged(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-Q74, R-Q19: ten rows at most with "Más", each with supplier and state."""
+    """R-K45, R-Q74, R-Q19: ten rows at most with "Más"; page 2 has "Volver" to the first."""
     (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
     chat = purchases_chat(db_pool, tmp_path, channel)
     me = await chat.ready()
@@ -117,5 +117,7 @@ async def test_the_list_is_newest_first_and_paged(db_pool: Pool, tmp_path: Path,
     assert len(first[-1].buttons) == 10
     assert all(len(title) <= 20 for title in _titles(first))
     second = await chat.press(_press(first, "Más"))
-
-    assert _titles(second) == ["COT-2027-002", "COT-2027-001"]
+    assert len(second[-1].buttons) <= 10
+    assert _titles(second) == ["COT-2027-002", "COT-2027-001", "Volver"]
+    back = await chat.press(_press(second, "Volver"))
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]

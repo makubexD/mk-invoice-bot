@@ -674,3 +674,30 @@ async def test_a_stale_more_categories_button_never_leaves_a_question_without_an
 
     assert _ids(await owner.press(f"rc_more_{claim_id}_999")) == ["RC-008"]
     assert (await _state(world, claim_id))[0] == "pending"
+
+
+async def test_a_later_category_page_has_volver_to_the_first_page(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K45: RC-015 page 2 has "Volver" to page 1, and no page has over 10 rows."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    _person, claim_id = await _sender_and_claim(world)
+    await world.chat.press(f"rc_paid_{claim_id}")
+    await world.chat.send("Cinta")
+    owner = world.owner_chat("telegram")
+
+    first = await owner.press(f"rc_ok_{claim_id}")
+    later = await owner.press(next(b.id for b in first[0].buttons if b.title == "Más categorías"))
+    back = await owner.press(next(b.id for b in later[0].buttons if b.title == "Volver"))
+
+    _prove_turns(first, later, back)
+
+
+def _prove_turns(first: Replies, later: Replies, back: Replies) -> None:
+    """Prove "Más", then "Volver", turn the RC-015 category list between pages two and one (R-K45)."""
+    assert len(first[-1].buttons) <= 10
+    assert _ids(first) == ["RC-015"]
+    assert len(later[-1].buttons) <= 10
+    assert [b.title for b in later[-1].buttons][-1] == "Volver"
+    assert [b.title for b in first[-1].buttons][-1] == "Más categorías"
+    assert all(b.id not in {other.id for other in first[-1].buttons} for b in later[-1].buttons[:-1])
+    assert _ids(back) == ["RC-015"]
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]

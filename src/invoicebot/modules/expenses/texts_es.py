@@ -11,7 +11,7 @@ EXPENSES = Catalog(
         "GA-002": (
             "Envíame la constancia de pago (foto o PDF). Si aún no pagas, escribe el nombre del proveedor."
         ),
-        "GA-003": "Transferencia de {amount} a {payee}. ¿Qué es?",
+        "GA-003": "Transferencia de {amount} a {payee}. ¿En qué categoría?",
         "GA-004": "No pude leer {field} en la constancia. Escribe el dato.",
         "GA-005": "¿De qué cuenta salió el pago?",
         "GA-006": 'No tengo a "{text}". Envíame su RUC para registrarlo, o toca "Sin RUC".',

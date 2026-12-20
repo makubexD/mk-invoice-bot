@@ -222,14 +222,28 @@ async def test_a_malformed_id_is_ignored(db_pool: Pool, tmp_path: Path, button_i
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_more_shows_the_next_rows(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-G20, R-K16: the ninth candidate is on the second page."""
+    """R-K45, R-G20, R-K16: the mail page stays at three; a later page has "Volver" to the first."""
     asked = await _asked(db_pool, tmp_path, channel)
     for number in range(1, 10):
         asked.mail.deliver(doc=f"F001-{number}")
 
-    [sent] = await asked.chat.press(f"gas_invmore_{asked.expense.id}_8")
+    [first] = await asked.chat.press(f"gas_invmore_{asked.expense.id}_0")
+    [second] = await asked.chat.press(f"gas_invmore_{asked.expense.id}_3")
+    [back] = await asked.chat.press(second.buttons[-2].id)
 
-    assert [button.title for button in sent.buttons] == ["F001-9", "Ninguno"]
+    assert len(first.buttons) <= 10
+    assert [button.title for button in first.buttons] == ["F001-1", "F001-2", "F001-3", "Más", "Ninguno"]
+    assert len(second.buttons) <= 10
+    assert [button.title for button in second.buttons] == [
+        "F001-4",
+        "F001-5",
+        "F001-6",
+        "Más",
+        "Volver",
+        "Ninguno",
+    ]
+    assert second.buttons[-2].id == f"gas_invmore_{asked.expense.id}_0"
+    assert [button.title for button in back.buttons] == [button.title for button in first.buttons]
 
 
 async def test_none_of_these_is_recorded_and_not_asked_again(db_pool: Pool, tmp_path: Path) -> None:

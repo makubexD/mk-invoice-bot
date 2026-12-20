@@ -11,6 +11,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.button_ids import number_in
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.report_format import date_format
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import changes, expenses, names, queries, rights
 from invoicebot.modules.expenses.format import invoice_text, missing_text, payment_state, payments_text
@@ -20,7 +21,7 @@ from invoicebot.modules.expenses.texts_es import PIECES
 
 CARD_STEP: Final = "ficha"
 _SEARCH_STEP: Final = "buscar"
-_PAGE: Final = 9
+_PAGE: Final = 8
 _DESCRIPTION_MAX: Final = 72  # what a WhatsApp list row holds (R-G3)
 _QUERY_MAX: Final = 60
 # shortcut: the payees of a search are taken from the catalog's first hits only; a text that matches
@@ -37,8 +38,8 @@ def _back(texts: Mapping[str, str]) -> Button:
     return button("home", texts[PIECES["back"]])
 
 
-async def _list(ctx: ModuleContext, found: Sequence[queries.PendingRow], more: str) -> None:
-    """GA-034 with a row per expense; ``more`` opens the next page when there is one."""
+async def _list(ctx: ModuleContext, found: Sequence[queries.PendingRow], start: int, name: str) -> None:
+    """GA-034 with a row per expense; ``name`` carries "Más" and "Volver" back to offset 0 (R-K45)."""
     rows = [
         Button(
             id=f"{PREFIX}card_{row.expense_id}",
@@ -47,9 +48,13 @@ async def _list(ctx: ModuleContext, found: Sequence[queries.PendingRow], more: s
         )
         for row in found[:_PAGE]
     ]
-    if len(found) > _PAGE:
-        rows.append(button(more, ctx.texts[PIECES["more"]]))
-    await ctx.reply("GA-034", buttons=tuple(rows))
+    turns = page_turns(
+        start,
+        len(found) > _PAGE,
+        button(f"{name}_{start + _PAGE}", ctx.texts[PIECES["more"]]),
+        button(f"{name}_0", ctx.texts[PIECES["back"]]),
+    )
+    await ctx.reply("GA-034", buttons=(*rows, *turns))
 
 
 @screen("pending")
@@ -61,7 +66,7 @@ async def _pending(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg:
     if not found:
         await ctx.reply("GA-035", buttons=(_back(ctx.texts),))
         return
-    await _list(ctx, found, f"pending_{offset + _PAGE}")
+    await _list(ctx, found, offset, "pending")
 
 
 @screen("search")
@@ -103,7 +108,7 @@ async def _results(ctx: ModuleContext, query: str, offset: int) -> None:
     if not found:
         await ctx.reply("GA-017", buttons=(_back(ctx.texts),), text=query)
         return
-    await _list(ctx, found, f"found_{offset + _PAGE}")
+    await _list(ctx, found, offset, "found")
 
 
 @screen("card")

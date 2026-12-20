@@ -17,9 +17,11 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     CatalogChat,
     Channel,
     Replies,
+    Sent,
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.catalog import api, parties
@@ -184,6 +186,16 @@ def _button_id(replies: Replies, base: str) -> str:
     return next(b.id for sent in replies for b in sent.buttons if b.id.startswith(f"{base}_"))
 
 
+def _title_button(sent: Sent, title: str) -> str:
+    return next(b.id for b in sent.buttons if b.title == title)
+
+
+async def _add_people(pool: Pool, count: int) -> None:
+    async with pool.connection() as conn:
+        for number in range(count):
+            await store.add_db_person(conn, f"Persona {number:02d}", now=NOW)
+
+
 async def _second_customer(pool: Pool) -> int:
     new = parties.NewCustomer(
         short_name="Segundo", country="Chile", tax_id=None, address="Av. 2", currency="EUR"
@@ -327,3 +339,36 @@ async def test_quitar_removes_the_picked_email_only(chat: CatalogChat, db_pool: 
     assert replies[0].rule_id == "CA-577"
     assert "mal@example.com" in replies[0].text
     assert (await _only_customer(db_pool)).emails == ("compras@example.com",)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_representative_page_has_volver_and_keeps_the_picks(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K45, R-C10: CA-160 page 2 has "Volver" to page 1 and keeps the picks; no page has over 10 rows."""
+    await _add_spanish(chat)
+    customer = await _only_customer(db_pool)
+    await _add_people(db_pool, 10)
+    async with db_pool.connection() as conn:
+        people = [person.display_name for person in await store.list_people(conn)]
+    [first] = await chat.press(f"cat_cusreps_{customer.id}")
+
+    assert first.rule_id == "CA-160"
+    assert len(first.buttons) <= 10
+    assert [b.title for b in first.buttons] == [*people[:7], "Más", "Listo"]
+    [marked_first] = await chat.press(first.buttons[0].id)
+    assert marked_first.buttons[0].title == f"✓ {people[0]}"
+    [later] = await chat.press(_title_button(marked_first, "Más"))
+
+    assert later.rule_id == "CA-160"
+    assert len(later.buttons) <= 10
+    assert [b.title for b in later.buttons] == [*people[7:], "Volver", "Listo"]
+    [marked_later] = await chat.press(later.buttons[0].id)
+    assert marked_later.buttons[0].title == f"✓ {people[7]}"
+    [back] = await chat.press(_title_button(marked_later, "Volver"))
+
+    assert back.rule_id == "CA-160"
+    assert len(back.buttons) <= 10
+    assert [b.id for b in back.buttons] == [b.id for b in marked_first.buttons]
+    assert [b.title for b in back.buttons] == [b.title for b in marked_first.buttons]
+    [again] = await chat.press(_title_button(back, "Más"))
+
+    assert again.buttons[0].title == f"✓ {people[7]}"

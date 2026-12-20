@@ -22,6 +22,14 @@ def today(ctx: ModuleContext) -> date:
     return ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
 
 
+def page_turns(start: int, has_more: bool, more: Button, back: Button) -> tuple[Button, ...]:
+    """The rows that turn a list's pages: ``more`` while rows are left, ``back`` after the first (R-K45).
+
+    ``start`` is the page's offset or its number, 0 for the first one.
+    """
+    return ((more,) if has_more else ()) + ((back,) if start else ())
+
+
 class ScreenTable[S]:
     """The screens of the module whose button ids start with ``prefix``; ``S`` is what they need."""
 

@@ -28,6 +28,7 @@ from invoicebot.kernel.files import (
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.kernel.screens import today as today
 from invoicebot.kernel.storage import Folders
 from invoicebot.kernel.wiring import MailSenderSlot, SeamSlot
@@ -157,13 +158,23 @@ def read_lines(rows: Sequence[dict[str, Any]]) -> list[records.Line]:
 def paged(
     ctx: ModuleContext, rows: list[Button], offset: int, fixed: list[Button], more: str = "supmore"
 ) -> tuple[Button, ...]:
-    """A page of ``rows`` under the fixed ones, counted first (R-Q19); ``more`` opens the next."""
-    room = ROWS - len(fixed)
+    """A page of ``rows`` under the fixed ones, counted first (R-Q19); ``more`` opens the next.
+
+    A later page carries "Volver" to the first unless ``fixed`` already sends one (R-K45).
+    """
+    own_back = any(row.title == ctx.texts["CP-112"] for row in fixed)
+    room = ROWS - len(fixed) - (1 if offset and not own_back else 0)
     shown = rows[offset:]
-    if len(shown) > room:
-        room -= 1
-        shown = [*shown[:room], button(more, ctx.texts["CP-163"], offset + room)]
-    return (*shown, *fixed)
+    has_more = len(shown) > room
+    if has_more:
+        shown = shown[: room - 1]
+    more_row = button(more, ctx.texts["CP-163"], offset + len(shown))
+    turns: tuple[Button, ...]
+    if own_back:
+        turns = (more_row,) if has_more else ()
+    else:
+        turns = page_turns(offset, has_more, more_row, button(more, ctx.texts["CP-112"], 0))
+    return (*shown, *turns, *fixed)
 
 
 async def listing(ctx: ModuleContext, lines: Sequence[records.Line]) -> str:

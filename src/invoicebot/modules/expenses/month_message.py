@@ -16,6 +16,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import heading
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import books_check, month_check, rights, screens
@@ -30,8 +31,8 @@ _MESSAGE_MAX = 1024
 #: Entries a list inside GA-023 shows, and the length of each other finding (spec §4).
 _ENTRIES = 9
 _OTHER_MAX = 60
-#: A page of "Ver los {n}"; a line is cut so that nine and the heading fit one message.
-_PAGE = 9
+#: A page of "Ver los {n}"; a line is cut so that eight, the heading and "Más" or "Volver" fit one message.
+_PAGE = 8
 _ITEM_MAX = 105
 
 
@@ -130,7 +131,7 @@ async def _is_checked(conn: AsyncConnection[Any], month: date) -> bool:
 
 
 async def show(ctx: ModuleContext, check_id: int, offset: int) -> None:
-    """Send the items of a saved check from ``offset``, with "Más" while some are left."""
+    """Send the items of a saved check from ``offset``, with "Más" and "Volver" (R-K45)."""
     cur = await ctx.conn.execute("SELECT month, result FROM expenses_checks WHERE id = %s", (check_id,))
     row = await cur.fetchone()
     if row is None:
@@ -139,9 +140,12 @@ async def show(ctx: ModuleContext, check_id: int, offset: int) -> None:
     page = items[offset : offset + _PAGE]
     if not page:
         return
-    buttons: tuple[Button, ...] = ()
-    if len(items) > offset + _PAGE:
-        buttons = (screens.button(f"check_{check_id}_{offset + _PAGE}", ctx.texts[PIECES["more"]]),)
+    buttons = page_turns(
+        offset,
+        len(items) > offset + _PAGE,
+        screens.button(f"check_{check_id}_{offset + _PAGE}", ctx.texts[PIECES["more"]]),
+        screens.button(f"check_{check_id}_0", ctx.texts[PIECES["back"]]),
+    )
     await ctx.reply("GA-037", record=_record(month, ctx.texts), buttons=buttons, lines="\n".join(page))
 
 

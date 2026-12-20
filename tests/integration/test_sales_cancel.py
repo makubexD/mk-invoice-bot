@@ -188,7 +188,7 @@ async def test_money_received_still_offers_the_purchases(db_pool: Pool, tmp_path
 
 
 async def test_more_than_nine_purchases_are_paged(db_pool: Pool, tmp_path: Path) -> None:
-    """R-Q47, R-Q19: eight rows, "Más", then the rest."""
+    """R-K45, R-Q47, R-Q19: eight rows and "Más" on page 1; page 2 has "Volver" to it."""
     chat = purchases_chat(db_pool, tmp_path, "whatsapp")
     me = await chat.ready()
     quote = await add_quote(db_pool, "COT-2027-001")
@@ -196,14 +196,50 @@ async def test_more_than_nine_purchases_are_paged(db_pool: Pool, tmp_path: Path)
 
     done = await _cancel_sale(chat, quote)
     rest = await chat.press(_button(done, "Más"))
+    back = await chat.press(_button(rest, "Volver"))
 
+    assert len(done[-1].buttons) <= 10
     assert len(done[-1].buttons) == 10
+    assert len(rest[-1].buttons) <= 10
     assert [b.title for b in rest[-1].buttons] == [
         "Anular Proveedor 08",
         "Anular Proveedor 09",
         "Anular Proveedor 10",
+        "Volver",
         "Dejarlas",
     ]
+    assert [b.id for b in back[-1].buttons] == [b.id for b in done[-1].buttons]
+
+
+async def test_a_later_page_with_volver_and_mas_fits_ten_rows(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K45: page 2 shows one purchase fewer for "Volver"; every page has at most 10 rows."""
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    me = await chat.ready()
+    quote = await add_quote(db_pool, "COT-2027-001")
+    await _bought(db_pool, "COT-2027-001", me, 18)
+
+    first = await _cancel_sale(chat, quote)
+    second = await chat.press(_button(first, "Más"))
+    third = await chat.press(_button(second, "Más"))
+    back = await chat.press(_button(third, "Volver"))
+
+    assert len(first[-1].buttons) <= 10
+    assert len(second[-1].buttons) <= 10
+    assert len(third[-1].buttons) <= 10
+    assert [b.title for b in second[-1].buttons] == [
+        *(f"Anular Proveedor {n:02d}" for n in range(8, 15)),
+        "Más",
+        "Volver",
+        "Dejarlas",
+    ]
+    assert [b.title for b in third[-1].buttons] == [
+        "Anular Proveedor 15",
+        "Anular Proveedor 16",
+        "Anular Proveedor 17",
+        "Volver",
+        "Dejarlas",
+    ]
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
 
 
 async def test_a_seller_who_does_not_buy_is_told(db_pool: Pool, tmp_path: Path) -> None:
@@ -255,3 +291,7 @@ async def test_a_closed_or_anothers_purchase_gets_no_row(db_pool: Pool, tmp_path
     assert "otras compras abiertas (1)" in done[1].text
     assert "que puedes anular: 1." in done[-1].text
     assert [b.id for b in done[-1].buttons] == [f"com_cancel_{mine}", f"ven_open_{quote}"]
+
+    # "Volver" opens the first page again without repeating VE-099.
+    back = await chat.press(f"ven_cbuys_{quote}_0")
+    assert [r.rule_id for r in back] == ["VE-085"]

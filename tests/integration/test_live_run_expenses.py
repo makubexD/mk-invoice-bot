@@ -158,7 +158,7 @@ async def _menu(chat: CatalogChat, title: str) -> Replies:
 
 
 async def _pick_category(chat: CatalogChat, asked: Replies) -> Replies:
-    """A payee with no history offers only "Otra categoría", which lists them all."""
+    """A payee's first category is the one on the list, or under "Otra categoría" when it is a favourite."""
     if "Combustible" not in _titles(asked):
         asked = await chat.press(_button(asked, "Otra categoría"))
     return await chat.press(_button(asked, "Combustible"))
@@ -179,7 +179,9 @@ async def _first_payment(company: _Company, chat: CatalogChat) -> None:
     assert _rules(asked_for_proof) == ["GA-002"]
 
     asked = await chat.send_file("proof.jpg", "image/jpeg", _PROOF)
-    assert asked.texts_with("GA-003") == ["Gastos\nTransferencia de S/ 1,200.00 a Grifo Sur. ¿Qué es?"]
+    assert asked.texts_with("GA-003") == [
+        "Gastos\nTransferencia de S/ 1,200.00 a Grifo Sur. ¿En qué categoría?"
+    ]
     done = await _pick_category(chat, asked)
 
     [saved] = done.texts_with("GA-008")

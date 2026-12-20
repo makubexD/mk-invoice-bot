@@ -8,6 +8,7 @@ from decimal import Decimal
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import money as purchase_money
 from invoicebot.modules.purchases import records, reminders, rights, thread_mail
@@ -41,8 +42,10 @@ async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
     """CP-089, the admin CP-090: the requests this person may see, newest first."""
     offset = number_in(arg)
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
-    found = await records.recent(ctx.conn, visible, offset=offset, limit=ROWS + 1)
-    shown = found if len(found) <= ROWS else found[: ROWS - 1]
+    room = ROWS - (1 if offset else 0)
+    found = await records.recent(ctx.conn, visible, offset=offset, limit=room + 1)
+    has_more = len(found) > room
+    shown = found[: room - 1] if has_more else found
     rows = []
     for request in shown:
         described = ctx.texts["CP-503"].format(
@@ -50,8 +53,14 @@ async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
             state=ctx.texts[_STATE_TEXTS[request.state]],
         )
         rows.append(button("card", request.number, request.id, described))
-    if len(shown) < len(found):
-        rows.append(button("list", ctx.texts["CP-163"], offset + len(shown)))
+    rows.extend(
+        page_turns(
+            offset,
+            has_more,
+            button("list", ctx.texts["CP-163"], offset + len(shown)),
+            button("list", ctx.texts["CP-112"], 0),
+        )
+    )
     if not rows:
         rows.append(button("home", ctx.texts["CP-112"]))
     await ctx.reply("CP-090" if "admin" in ctx.areas else "CP-089", buttons=tuple(rows))
