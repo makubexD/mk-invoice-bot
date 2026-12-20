@@ -29,7 +29,7 @@ from invoicebot.kernel.storage import Cell, StorageRefused
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
-from invoicebot.modules.expenses import book, module, reconcile, sync
+from invoicebot.modules.expenses import book, book_owner, module, reconcile, sync
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.settings import Account, ExpenseSettings
 
@@ -42,12 +42,25 @@ BANK_USD = {"code": "BA-USD", "name": "Banco A USD", "currency": "USD", "sheet_c
 
 
 class _Sheet(FakeSheet):
-    """A sheet that can drop its next writes or refuse them with ``StorageRefused``."""
+    """A sheet that can drop its next writes, refuse them, or refuse a read of a missing tab."""
 
     def __init__(self) -> None:
         super().__init__()
         self.drop_writes = 0
         self.refuse_writes = 0
+
+    async def read(
+        self,
+        spreadsheet_id: str,
+        tab: str,
+        first_row: int,
+        last_row: int | None,
+        first_col: str,
+        last_col: str,
+    ) -> list[list[Cell]]:
+        if (spreadsheet_id, tab) not in self.grid:
+            raise StorageRefused("missing tab")
+        return await super().read(spreadsheet_id, tab, first_row, last_row, first_col, last_col)
 
     async def write(
         self,
@@ -933,3 +946,51 @@ async def test_a_refused_retry_is_reported_and_the_other_statement_is_still_matc
         assert await bank_store.matched_months(conn) == {("BA-PEN", 2026, 11), ("BA-PEN", 2026, 12)}
     itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
     assert itf_row.concept == book.ITF_CONCEPT
+
+
+async def test_a_skipped_owner_sync_leaves_a_linked_itf_line_unchanged(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G43: a skipped owner sync leaves stale places alone, so the linked ITF line is not confirmed."""
+    await _prepared(env, task)
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert itf_row.sheet_row is not None
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    async with db_pool.connection() as conn:
+        assert await bank_store.save_matches(conn, "BA-PEN", 2026, 11, {1: itf_row.id})
+        await conn.commit()
+    before = await _cells(env, itf_row.sheet_row)
+
+    async def skipped(*_args: Any, **_kwargs: Any) -> book_owner.OwnerSync:
+        return book_owner.OwnerSync(0, [], skipped=True)
+
+    monkeypatch.setattr(book_owner, "sync_owner_rows", skipped)
+    await sync.run(env, task, itf_on=True)
+
+    assert await _cells(env, itf_row.sheet_row) == before
+    row = next(row for row in await _rows(db_pool) if row.id == itf_row.id)
+    assert row.concept == book.ITF_CONCEPT
+
+
+async def test_a_linked_itf_row_of_a_deleted_tab_is_left_alone(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: a linked ITF row whose tab was deleted is skipped without being read or written."""
+    sheet = _Sheet()
+    env = replace(env, sheets=sheet)
+    await _prepared(env, task)
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    async with db_pool.connection() as conn:
+        assert await bank_store.save_matches(conn, "BA-PEN", 2026, 11, {1: itf_row.id})
+        await conn.commit()
+    del sheet.grid[(env.settings.book.spreadsheet_id, env.settings.book.tab)]
+    writes_before = len(sheet.writes)
+
+    await reconcile.run(env, task)
+
+    assert len(sheet.writes) == writes_before
+    row = next(row for row in await _rows(db_pool) if row.id == itf_row.id)
+    assert row.concept == book.ITF_CONCEPT

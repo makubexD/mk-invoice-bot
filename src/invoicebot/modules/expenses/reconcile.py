@@ -122,12 +122,16 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
 async def _retry_confirmations(
     env: ExpensesEnv, task: TaskContext, accounts: dict[str, Account]
 ) -> StorageRefused | None:
-    """Retry the ITF confirmation of each matched line whose row still reads calculated (R-G43)."""
+    """Retry the ITF confirmation of each matched line whose row still reads calculated (R-G43).
+
+    A row whose tab is no longer in its spreadsheet is skipped: its stored place is stale.
+    """
     async with task.transaction() as conn:
         links = await bank_api.linked_lines(conn)
         rows = await _book_rows(conn, {book_row_id for _, book_row_id, _ in links})
         confirmed = await _confirmed_before(conn, rows)
     refused: StorageRefused | None = None
+    tabs: dict[str, frozenset[str]] = {}
     for code, row_id, amount in links:
         account = accounts.get(code)
         row = rows.get(row_id)
@@ -135,12 +139,24 @@ async def _retry_confirmations(
             continue
         if not _needs_itf_retry(row, account.currency, amount):
             continue
+        if not await _tab_exists(env, row, tabs):
+            continue
         try:
             await _confirm_itf(env, task, account.currency, [row.id], {row.id: row})
         except StorageRefused as err:
             if refused is None:
                 refused = err
     return refused
+
+
+async def _tab_exists(env: ExpensesEnv, row: BookRow, tabs: dict[str, frozenset[str]]) -> bool:
+    """Tell whether ``row``'s tab is still in its spreadsheet, reading each spreadsheet once per run."""
+    target = book.book_of(row, env.settings.book)
+    names = tabs.get(target.spreadsheet_id)
+    if names is None:
+        names = frozenset(name.casefold() for name in await env.sheets.tabs(target.spreadsheet_id))
+        tabs[target.spreadsheet_id] = names
+    return target.tab.casefold() in names
 
 
 async def _book_rows(conn: Conn, row_ids: set[int]) -> dict[int, BookRow]:
