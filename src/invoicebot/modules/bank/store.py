@@ -154,6 +154,46 @@ async def lines_read(conn: Conn, account_code: str, year: int, month: int) -> bo
     return False if row is None else bool(row[0])
 
 
+@dataclass(frozen=True)
+class UnreadStatement:
+    """One filed statement whose movement lines were not read and not marked failed (R-G42)."""
+
+    account_code: str
+    year: int
+    month: int
+    file_id: str
+    file_name: str
+
+
+async def unread_statements(conn: Conn) -> list[UnreadStatement]:
+    """The filed statements with neither read nor failed lines, ordered by account, year and month (R-G42)."""
+    cur = await conn.execute(
+        """
+        SELECT account_code, year, month, file_id, file_name FROM bank_statements
+        WHERE lines_read_at IS NULL AND lines_failed_at IS NULL
+        ORDER BY account_code, year, month
+        """
+    )
+    return [UnreadStatement(*values) for values in await cur.fetchall()]
+
+
+async def mark_lines_failed(conn: Conn, code: str, year: int, month: int) -> bool:
+    """Mark a statement whose saved copy cannot be read, unless its lines were read or it was marked (R-G42).
+
+    Returns True when it marked the row. Never commits.
+    """
+    cur = await conn.execute(
+        """
+        UPDATE bank_statements
+        SET lines_failed_at = now()
+        WHERE account_code = %s AND year = %s AND month = %s
+          AND lines_read_at IS NULL AND lines_failed_at IS NULL
+        """,
+        (code, year, month),
+    )
+    return cur.rowcount == 1
+
+
 async def save_lines(conn: Conn, account_code: str, year: int, month: int, read: lines.Read) -> bool:
     """Store ``read``'s lines and totals on a statement whose lines were never read (R-G42).
 
