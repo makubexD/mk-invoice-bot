@@ -105,9 +105,8 @@ GRANT_REFUSED = "AD-681"
 #: The word for a "Datos" setting that is in, next to "falta" (R-A39, on AD-682's card list).
 READY = "AD-683"
 NEW_ACCOUNT = "AD-198"
-OPENS_WITHOUT = "AD-513"
-FORMAT_RANGE = "AD-514"
-FORMAT_MONTH = "AD-515"
+CURRENCY_PEN = "AD-516"
+CURRENCY_USD = "AD-517"
 _DATA_LABELS = tuple(f"AD-{number}" for number in (184, 185, 186, *range(189, 196)))
 CREDITS_LEFT = "AD-671"
 CREDITS_NONE = "AD-672"
@@ -417,9 +416,8 @@ ADMIN_CATALOG = Catalog(
         SWITCH_ON: "Encender",
         SWITCH_OFF: "Apagar",
         NEW_ACCOUNT: "Nueva cuenta",
-        OPENS_WITHOUT: "Sin contraseña",
-        FORMAT_RANGE: "Dos fechas",
-        FORMAT_MONTH: "Nombre del mes",
+        CURRENCY_PEN: "Soles",
+        CURRENCY_USD: "Dólares",
         MODULE_DATA: "Datos",
         GOOGLE_ACCOUNT: "Cuenta Google",
         MAILBOX_ACCOUNT: "Correo de facturas",
@@ -531,21 +529,12 @@ ADMIN_CATALOG = Catalog(
         DOCS_SERVER_ASKS: "El servidor pide {kinds}; vale hasta que elijas una opción.",
         "AD-670": "No puedo volver a lo del servidor: ahí un flujo usa Perunio y falta su clave. "
         "SUNAT sigue como está.",
-        "AD-631": "Cuenta nueva. Escribe un código corto para ella, como BCP-S.",
-        "AD-632": "Escribe el nombre de la cuenta.",
+        "AD-518": "Cuenta nueva. ¿De qué banco es? Escribe su nombre, como BCP.",
         "AD-633": "¿En qué moneda es la cuenta?",
         "AD-634": "Escribe los 4 últimos dígitos de la cuenta.",
-        "AD-635": "Escribe el nombre de la carpeta del banco, dentro de la carpeta de estados.",
-        "AD-636": "Escribe el nombre de la carpeta de la moneda, dentro de la del banco.",
-        "AD-637": "¿Cómo dice el estado de cuenta de qué mes es?",
         "AD-638": "Escribe el primer mes que se archiva, como 2026-01.",
-        "AD-639": "Escribe el código del libro de esta cuenta.",
-        "AD-640": "¿Con qué contraseña se abre el PDF? Las contraseñas se ponen en el servidor.",
         "AD-641": "No lo puedo usar así. Escríbelo de otra forma o elige una opción.",
-        "AD-642": "El servidor ya tiene una cuenta {account}. Escribe otro código.",
-        "AD-643": "Cuenta {account}: {name}\nMoneda: {currency}\nTermina en: {digits}\n"
-        "Carpetas: {folders}\nEl mes sale de: {kind}\nDesde: {month}\n"
-        "Código del libro: {sheet}\nContraseña: {password}",
+        "AD-643": "Cuenta {name}\nCarpeta: {folders}\nArchivo: {file}",
         "AD-644": "No guardé la cuenta: choca con otra. Dos cuentas activas de la misma moneda no "
         "comparten los 4 dígitos ni el código del libro, y el del efectivo tampoco se repite.",
         "AD-800": "Cuentas de Google\n{accounts}",
@@ -673,7 +662,8 @@ ADMIN_CATALOG = Catalog(
             (MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET, GRANT_OK, GRANT_REFUSED, READY),
             VALUE_WORD,
         ),
-        **dict.fromkeys((OPENS_WITHOUT, FORMAT_RANGE, FORMAT_MONTH, ACTION), VALUE_WORD),
+        **dict.fromkeys((CURRENCY_PEN, CURRENCY_USD), LABEL),
+        ACTION: VALUE_WORD,
         NO_CONTACT: VALUE_WORD,
         **dict.fromkeys(("AD-817", "AD-818", "AD-819", "AD-820"), VALUE_WORD),
         DOWNLOADS_ON: VALUE_WORD,
@@ -760,13 +750,8 @@ ADMIN_CATALOG = Catalog(
         "account": ("el código de la cuenta", "BCP-S"),
         "AD-643.name": ("el nombre de la cuenta", "Banco A"),
         "AD-816.options": ("las opciones sin efecto", "llm_fallback.flows.personal_google"),
-        "currency": ("la moneda", "PEN"),
-        "digits": ("los 4 últimos dígitos", "1234"),
         "folders": ("las carpetas de la cuenta", "Banco A/Soles"),
-        "kind": ("de dónde sale el mes", "Dos fechas"),
-        "month": ("el primer mes", "2026-01"),
-        "sheet": ("el código del libro", "BCA"),
-        "password": ("el nombre de la contraseña", "bank_a"),
+        "file": ("el archivo de ejemplo", "2026-01_BCP_SOL_1234.pdf"),
         "accounts": ("las cuentas y su estado", "owner (owner@example.com): falta permiso para Drive"),
         "flow": ("el flujo", "Mi empresa (Google)"),
         "docs": ("lo que se baja", "Solo el PDF"),
