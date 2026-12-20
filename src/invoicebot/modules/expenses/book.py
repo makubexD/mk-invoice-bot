@@ -811,26 +811,29 @@ async def _record_correcting(
 async def _unfinished_in_sheet(
     tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, cells: list[Cell]
 ) -> tuple[BookRow, int | None] | None:
-    """Return the row's unfinished values and where they stand, when the sheet holds them.
+    """Return the row's unfinished values and where they stand, or None for the own-values path.
 
-    They are taken at the row's own place, elsewhere only when its own values stand on no row. A place
-    of ``None`` means they stand on several rows: the row is ambiguous.
+    They are taken at the row's own place when the sheet holds them there; else, when the place holds
+    neither them nor the row's own values, at the single row holding them. ``None`` as the place means
+    they are ambiguous: several rows hold them, or a row holding the row's own values is not one of
+    them. When no row holds them, the normal own-values path applies.
     """
     async with tx() as conn:
         unfinished = (await unfinished_corrections(conn, [row])).get(row.id)
     if unfinished is None:
         return None
-    concepts = match_concepts(unfinished)
-    if row.sheet_row is not None and same_values(cells, unfinished, concepts):
+    own_concepts = match_concepts(row)
+    unfinished_concepts = match_concepts(unfinished)
+    if row.sheet_row is not None and same_values(cells, unfinished, unfinished_concepts):
         return unfinished, row.sheet_row
-    if await _candidates(sheets, book, row, match_concepts(row)):
+    if row.sheet_row is not None and same_values(cells, row, own_concepts):
         return None
-    found = await _candidates(sheets, book, unfinished, concepts)
-    if len(found) == 1:
-        return unfinished, found[0]
-    if len(found) > 1:
-        return unfinished, None
-    return None
+    found = await _candidates(sheets, book, unfinished, unfinished_concepts)
+    if not found:
+        return None
+    own = await _candidates(sheets, book, row, own_concepts)
+    at = found[0] if len(found) == 1 and all(number in found for number in own) else None
+    return unfinished, at
 
 
 async def _rewrite_change(

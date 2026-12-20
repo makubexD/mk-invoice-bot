@@ -825,10 +825,10 @@ async def test_the_owner_sync_keeps_an_itf_row_whose_write_never_landed(
         assert await book.unfinished_corrections(conn, [row]) == {}
 
 
-async def test_a_retry_writes_the_moved_bot_row_and_leaves_the_owner_line_alone(
+async def test_a_retry_with_own_values_beside_an_owner_line_of_unfinished_values_writes_nothing(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:
-    """R-G41: own values on a moved row win over an owner line holding the unfinished values."""
+    """R-G41: own values on a moved row beside an owner line of unfinished values are ambiguous."""
     _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
     await _run(env, task)
     await _set_movement(db_pool, Decimal("3500.00"))
@@ -837,15 +837,120 @@ async def test_a_retry_writes_the_moved_bot_row_and_leaves_the_owner_line_alone(
         await itf.refresh(env, task)
     await _set_movement(db_pool, Decimal("4500.00"))
     _insert_above(env, 8, ["BA", "13/11/2026", "Otro", None, Decimal("100.00"), None, None])
-    _seed(env, 10, "BA", TODAY, book.ITF_CONCEPT, None, Decimal("0.15"), None, None)
+    owner_values = ["BA", TODAY, book.ITF_CONCEPT, None, Decimal("0.15"), None, None]
+    _seed(env, 10, *owner_values)
+    writes = len(env.sheets.writes)
 
     await itf.refresh(env, task)
 
+    assert len(env.sheets.writes) == writes
     itf_rows = [r for r in await _rows(db_pool) if r.kind == "itf"]
-    assert [(r.out_pen, r.state, r.sheet_row) for r in itf_rows] == [(Decimal("0.20"), "present", 9)]
+    assert [(r.out_pen, r.state, r.sheet_row) for r in itf_rows] == [(Decimal("0.10"), "present", 8)]
     assert await _cells(env, 8) == ["BA", "13/11/2026", "Otro", None, Decimal("100.00"), None, None]
-    assert (await _cells(env, 9))[4] == Decimal("0.20")
-    assert await _cells(env, 10) == ["BA", TODAY, book.ITF_CONCEPT, None, Decimal("0.15"), None, None]
+    assert (await _cells(env, 9))[4] == Decimal("0.10")
+    assert await _cells(env, 10) == owner_values
+
+
+async def test_a_landed_unread_correction_beside_an_owner_line_of_old_values_writes_nothing(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: a landed unread correction beside an owner line of old values stays put everywhere."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    row = next(r for r in await _rows(db_pool) if r.kind == "itf")
+    await _set_movement(db_pool, Decimal("3500.00"))
+    env.sheets.after_write = lambda: env.sheets.fail("read")
+    with pytest.raises(StorageUnavailable):
+        await itf.refresh(env, task)
+    env.sheets.after_write = None
+    _insert_above(env, 8, ["BA", "13/11/2026", "Otro", None, Decimal("100.00"), None, None])
+    old_values = ["BA", TODAY, book.ITF_CONCEPT, None, Decimal("0.10"), None, None]
+    _seed(env, 10, *old_values)
+    writes = len(env.sheets.writes)
+
+    await itf.refresh(env, task)
+
+    assert len(env.sheets.writes) == writes
+    assert (await _cells(env, 9))[4] == Decimal("0.15")
+    assert await _cells(env, 10) == old_values
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert synced.gone == []
+    bot = next(r for r in await _rows(db_pool) if r.id == row.id)
+    assert (bot.out_pen, bot.state, bot.sheet_row) == (Decimal("0.10"), "present", 8)
+    assert await _cells(env, 10) == old_values
+
+    await itf.refresh(env, task)
+
+    assert await _cells(env, 10) == old_values
+
+
+async def test_two_equal_income_rows_after_an_unread_correction_and_a_shift_stay_apart(
+    db_pool: Any, env: ExpensesEnv
+) -> None:
+    """R-G41: two equal bot income rows, the first's correction landed unread, stay on their own lines."""
+    account = env.settings.accounts[0]
+    income = book.NewIncome(account, date(2026, 11, 14), Decimal("100.00"), "PEN", "Cliente COT-1")
+    async with db_pool.connection() as conn:
+        first = await book.record_income(conn, income, ref="r1", actor="luis", now=NOW)
+        second = await book.record_income(conn, income, ref="r2", actor="luis", now=NOW)
+        await conn.commit()
+    await book.append_pending(db_pool.connection, env.sheets, env.settings.book, NOW)
+    corrected = book.NewIncome(account, date(2026, 11, 14), Decimal("250.00"), "PEN", "Cliente COT-2")
+    env.sheets.after_write = lambda: env.sheets.fail("read")
+    with pytest.raises(StorageUnavailable):
+        await book.correct_income(
+            db_pool.connection, env.sheets, env.settings.book, first, corrected, actor="luis", now=NOW
+        )
+    env.sheets.after_write = None
+    _insert_above(env, 7, [])
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (synced.added, synced.gone) == (0, [])
+    by_id = {r.id: r for r in await _rows(db_pool)}
+    assert (by_id[first].in_pen, by_id[first].sheet_row, by_id[first].state) == (
+        Decimal("250.00"),
+        8,
+        "present",
+    )
+    assert (by_id[second].in_pen, by_id[second].sheet_row, by_id[second].state) == (
+        Decimal("100.00"),
+        9,
+        "present",
+    )
+    assert (await _cells(env, 8))[3] == Decimal("250.00")
+    assert (await _cells(env, 9))[3] == Decimal("100.00")
+
+
+async def test_a_landed_unread_itf_confirmation_is_not_overwritten_by_the_pass(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: a landed unread correction to the confirmed concept is not retried by the pass."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    row = next(r for r in await _rows(db_pool) if r.kind == "itf")
+    env.sheets.after_write = lambda: env.sheets.fail("read")
+    with pytest.raises(StorageUnavailable):
+        await book.correct_itf(
+            db_pool.connection,
+            env.sheets,
+            env.settings.book,
+            row.id,
+            Decimal("0.10"),
+            concept=book.ITF_CONFIRMED,
+            now=NOW,
+        )
+    env.sheets.after_write = None
+    assert (await _cells(env, 8))[2] == book.ITF_CONFIRMED
+    writes = len(env.sheets.writes)
+
+    await itf.refresh(env, task)
+
+    assert len(env.sheets.writes) == writes
+    assert (await _cells(env, 8))[2] == book.ITF_CONFIRMED
+    assert (await _cells(env, 8))[4] == Decimal("0.10")
 
 
 async def test_a_correction_whose_unfinished_values_stand_twice_is_ambiguous(
@@ -918,6 +1023,10 @@ async def test_the_owner_sync_counts_one_row_of_two_unfinished_lines_as_the_bots
     assert [(r.out_pen, r.state, r.sheet_row) for r in itf_rows] == [(Decimal("0.10"), "present", 8)]
     assert await _cells(env, 9) == values
     assert await _cells(env, 10) == values
+
+    again = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (again.added, again.gone) == (0, [])
 
 
 async def test_a_dropped_correction_makes_a_typed_line_the_owners(

@@ -250,7 +250,10 @@ def _unfinished_in_sheet(
 ) -> tuple[BookRow, int | None] | None:
     """Return the unfinished values and the sheet row holding them, if the sync may take them.
 
-    ``None`` as the place means they stand on several rows: the bot row is unsure among them.
+    They are taken at the row's own place when the sheet holds them there. Else, when no free row
+    holds them, the normal own-values path applies; when a free row holds the row's own values that
+    is not one of those holding them, or several hold them, the place is ``None``: the bot row is
+    unsure.
     """
     if values is None:
         return None
@@ -258,22 +261,24 @@ def _unfinished_in_sheet(
     place = row.sheet_row if row.sheet_row in free else None
     if place is not None and same_values(free[place].cells, values, unfinished_concepts):
         return values, place
-    if any(same_values(found.cells, row, concepts) for found in free.values()):
+    found = [n for n, sheet in free.items() if same_values(sheet.cells, values, unfinished_concepts)]
+    if not found:
         return None
-    equal = [n for n, found in free.items() if same_values(found.cells, values, unfinished_concepts)]
-    if len(equal) == 1:
-        return values, equal[0]
-    if len(equal) > 1:
+    own = [n for n, sheet in free.items() if same_values(sheet.cells, row, concepts)]
+    if any(n not in found for n in own):
         return values, None
-    return None
+    if len(found) == 1:
+        return values, found[0]
+    return values, None
 
 
 @dataclass(frozen=True)
 class _Unsure:
-    """A bot row with several equal free rows, and the values one of them is counted for."""
+    """A stored bot row unsure among free rows, with the values of its unfinished correction, if any."""
 
     row: BookRow
     concepts: set[str]
+    fallback: BookRow | None = None
 
 
 async def _match_present(
@@ -295,7 +300,7 @@ async def _match_present(
     if taken is not None:
         values, at = taken
         if at is None:
-            return _Unsure(values, match_concepts(values))
+            return _Unsure(row, concepts, fallback=values)
         await _claim_unfinished(conn, now, row, values, at, free)
         return "matched"
     equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
@@ -308,17 +313,52 @@ async def _match_present(
     return "matched"
 
 
+async def _settle_unsure(
+    conn: Conn,
+    now: datetime,
+    candidate: _Unsure,
+    free: dict[int, _SheetRow],
+    held: dict[str, int],
+) -> BookRow | None:
+    """Count or claim the free rows of one unsure bot row, or mark its stored row gone.
+
+    A free row equal to the stored row is counted as its own; else its unfinished values are taken
+    when one free row holds them, or one of several is counted; else the stored row is gone.
+    """
+    equal = [n for n, found in free.items() if same_values(found.cells, candidate.row, candidate.concepts)]
+    if equal:
+        # The bot row cannot be told from its equals, so one of them is counted as its own: a free row
+        # no present owner row accounts for; the rest are matched to owner rows by count.
+        # Its concept is not taken: the chosen row may be the owner's copy.
+        del free[_choose_equal(free, equal, held)]
+        return None
+    fallback = candidate.fallback
+    if fallback is not None:
+        found = [
+            n for n, sheet in free.items() if same_values(sheet.cells, fallback, match_concepts(fallback))
+        ]
+        if len(found) == 1:
+            await _claim_unfinished(conn, now, candidate.row, fallback, found[0], free)
+            return None
+        if found:
+            del free[_choose_equal(free, found, held)]
+            return None
+    await _mark_gone(conn, now, candidate.row)
+    return candidate.row
+
+
 async def _match_bot_rows(
     conn: Conn, now: datetime, book: BookSettings, free: dict[int, _SheetRow]
 ) -> list[BookRow]:
     """Match each present bot row to a sheet row, at its own place first, else to the one equal row.
 
     A present row whose correction wrote the sheet but was not read back takes its unfinished values when
-    they stand at its place or alone on one row. With several equal rows the bot row cannot be told from
-    the owner's: after the loop, one of the still free rows equal to it that no present owner row accounts
-    for is counted as its own and the rest are left for the owner rows by count. Returns the bot rows no
-    longer found. A pending bot row still equal to the sheet row it was written to claims it too: the first
-    load runs in another process and may read between the bot's write and its mark."""
+    they stand at its place or alone on one row. When the bot row is unsure (several equal rows, or a
+    row holding its own values beside rows of its unfinished values), the after-loop counts one free row
+    equal to it that no present owner row accounts for, or takes its unfinished values from the one free
+    row holding them or counts one of several; with none left, the stored row is gone. Returns the bot
+    rows no longer found. A pending bot row still equal to the sheet row it was written to claims it too:
+    the first load runs in another process and may read between the bot's write and its mark."""
     gone: list[BookRow] = []
     unsure: list[_Unsure] = []
     held = [r for r in await _book_rows(conn, "bot") if _held_in(r, book)]
@@ -338,17 +378,9 @@ async def _match_bot_rows(
             gone.append(row)
     owner_held = await _held_digests(conn, book)
     for candidate in unsure:
-        equal = [
-            n for n, found in free.items() if same_values(found.cells, candidate.row, candidate.concepts)
-        ]
-        if equal:
-            # The bot row cannot be told from its equals, so one of them is counted as its own: a free row
-            # no present owner row accounts for; the rest are matched to owner rows by count.
-            # Its concept is not taken: the chosen row may be the owner's copy.
-            del free[_choose_equal(free, equal, owner_held)]
-        else:
-            await _mark_gone(conn, now, candidate.row)
-            gone.append(candidate.row)
+        lost = await _settle_unsure(conn, now, candidate, free, owner_held)
+        if lost is not None:
+            gone.append(lost)
     return gone
 
 
