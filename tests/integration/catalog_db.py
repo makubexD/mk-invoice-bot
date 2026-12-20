@@ -22,7 +22,8 @@ _CATALOG_TABLES = (
     "catalog_parties",
 )
 SEEDED_GROUPS = ("Alimentos y bebidas", "Embalaje y logística")
-# Migrations 0028 and 0044 seed this group and its categories; expense tests need them to survive.
+# Migrations 0028 and 0044 seed this group and its categories, and 0077 splits "Impuestos y bancos"
+# into "Impuestos" and "Bancos"; expense tests need them all to survive.
 EXPENSES_GROUP = "Gastos operativos"
 SEEDED_EXPENSE_CATEGORIES = (
     "Combustible",
@@ -30,6 +31,8 @@ SEEDED_EXPENSE_CATEGORIES = (
     "Alimentación",
     "Salud",
     "Impuestos y bancos",
+    "Impuestos",
+    "Bancos",
     "Otros",
     "Transporte",
     "Pallets",
