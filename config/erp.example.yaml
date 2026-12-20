@@ -9,6 +9,7 @@ enabled:
   # - receipts  # needs expenses: approved receipts become expenses to reimburse
   # - results  # needs sales; only the owner sees /resultados
   # - inbox  # needs the mail section; /correo, admin only; linking a mail also needs expenses
+  # - tax  # needs expenses; /impuestos, admin only
 
 # Minutes of inactivity before a person's module focus ends (1 to 1440).
 focus_timeout_minutes: 120
@@ -45,6 +46,10 @@ focus_timeout_minutes: 120
 # Per-module sections, keyed by module name.
 # To set one, delete the `{}` and uncomment its block.
 modules: {}
+  # tax:
+  #   # /impuestos, admin only; needs expenses on. /admin changes both.
+  #   folder_id: "example-folder-id"
+  #   first_month: "2026-01"
   # catalog:
   #   # E-D025: score from which a description is taken as a known alias.
   #   alias_threshold: 0.9

@@ -518,6 +518,26 @@ can read it.
 3. From another address, mail the company mailbox an invoice.
 4. `/correo` → the mail → "Vincular a un gasto" → the expense → "Es la factura".
 
+## 11. `tax` (Impuestos)
+
+**Before:** `expenses` on and working: a month is marked paid with a row of its bank book.
+
+**You provide:** a Drive folder for the accountants' guides and payment proofs.
+
+**[/admin]** "Módulos" → "Impuestos" → "Datos": send the folder's link. Then "Encender" → "Confirmar". "Ajustes" →
+"Fechas y horarios" → "Primer mes de impuestos" (default 2026-01); older months are not offered.
+
+**First check:** `/impuestos`. Pick last month: attach the guide and type its amount, then "Marcar pago" and tap the
+book row that paid it. While a month has an amount and no payment, the 08:00 summary says so. "Devoluciones" keeps the
+export IGV refund requests until the bank inflow is marked. A mail with those files can be filed from `/correo` with
+"Un mes de impuestos". The bot never declares, pays or works out a tax.
+
+**Owner checklist:**
+
+1. Gastos is on.
+2. "Módulos" → "Impuestos" → "Datos" → the folder, then "Encender".
+3. `/impuestos`: open last month, attach the guide, type the amount, mark the payment.
+
 ## Optional: WhatsApp notices outside the 24-hour window
 
 Leave `notices.whatsapp_template` (in `erp.yaml`) unset: each template message is paid. If ever wanted, it needs a template approved by

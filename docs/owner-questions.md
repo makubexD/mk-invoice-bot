@@ -777,7 +777,7 @@ asked without Resultados and Embarques on, without an accepted quotation, or for
 
 ### 17. Impuestos (tax trail, lowest priority)
 
-**Decided** 2026-12-20: every recommended option. Phase A (months and refunds) is being built (R-TX1); b was
+**Decided** 2026-12-20: every recommended option. Phase A (months and refunds) is built, off until turned on (R-TX1); b was
 settled earlier by E-D041 (lines are read).
 
 `/impuestos` would show each month's tax as paid or unpaid, with its papers, and the pending IGV refunds.

@@ -1,6 +1,6 @@
 # E10 `erp-tax-trail`: chat mock-ups
 
-Draft for the owner, 2026-12-08. No spec, plan or code. Every name, number and amount here is invented. Lowest priority
+Draft for the owner, 2026-12-08. Sections 1 to 3 are built (2026-12-20, [spec](../specs/erp/tax/spec.md)); the rest is not. Every name, number and amount here is invented. Lowest priority
 on the roadmap.
 
 It answers two questions: is each month's tax paid, with its papers? And which export IGV refunds are still to arrive?

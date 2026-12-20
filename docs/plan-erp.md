@@ -91,16 +91,16 @@ was merged by 2026-12-08 (9 days). Since then the lanes have hardened it (input 
 owner rounds 1 to 49) and live runs `813eda2e3a52` (deployed 2026-12-15). Catalog is on in live; the other eight
 modules are built, tested and off.
 
-| Phase                              | State                                                                                              |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------- |
-| E0 to E8, A1 to A6                 | built and merged, deployed; modules except catalog off                                             |
-| E3b catalog load                   | done; catalog on                                                                                   |
-| E4c bank sheet switch              | is phase E of E4d: not released, and needs live data                                               |
-| E4d bank movements                 | phases A to D built, E not released (`plan-erp-bank-movements.md`)                                 |
+| Phase                              | State                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| E0 to E8, A1 to A6                 | built and merged, deployed; modules except catalog off                                                 |
+| E3b catalog load                   | done; catalog on                                                                                       |
+| E4c bank sheet switch              | is phase E of E4d: not released, and needs live data                                                   |
+| E4d bank movements                 | phases A to D built, E not released (`plan-erp-bank-movements.md`)                                     |
 | E4e statements by mail             | built 2026-12-20 (questions 79 to 81 decided A); off until the sender is set (`plan-erp-bank-mail.md`) |
-| E6d issuing through `mk-sunat-api` | open; SUNAT never blocks (above); tag `v0.3.0` (exchange rate) exists, no issuing release          |
-| E9 closing                         | open: turn-on of the eight modules, WhatsApp live run of every interface, repo private and renamed |
-| E10 tax trail                      | open, lowest priority                                                                              |
+| E6d issuing through `mk-sunat-api` | open; SUNAT never blocks (above); tag `v0.3.0` (exchange rate) exists, no issuing release              |
+| E9 closing                         | open: turn-on of the eight modules, WhatsApp live run of every interface, repo private and renamed     |
+| E10 tax trail                      | phase A (months, refunds) built, off; detracciones and exchanges not built                             |
 
 Remaining critical path (owner-bound, no code left on it): turn the eight modules on in live /admin one at a time with
 `docs/manual/turn-on.md` (expenses, bank, sales, purchases, exports, inbox, results, mail), then the E9 live run, then
