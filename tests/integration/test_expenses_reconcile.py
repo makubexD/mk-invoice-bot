@@ -576,6 +576,31 @@ async def test_an_admin_without_gastos_gets_the_summary_without_the_listing(
             await conn.commit()
 
 
+async def test_a_question_with_nobody_to_receive_it_is_logged_and_not_sent(
+    db_pool: Any,
+    env: ExpensesEnv,
+    task: TaskContext,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """R-G44: with nobody holding admin and gastos the question is not sent and a warning says so."""
+
+    async def nobody(*_args: Any) -> list[str]:
+        return []
+
+    monkeypatch.setattr(reconcile, "_question_holders", nobody)
+    _seed(env, 7, "BA", "14/11/2026", "Taxi centro", None, Decimal("120.00"))
+    await sync.run(env, task, itf_on=True)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "TAXI EJEMPLO", "out", Decimal("125.00")),))
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    assert [message for message in await _sent(db_pool, before) if message.buttons] == []
+    assert "nobody holding admin and gastos" in caplog.text
+
+
 async def test_a_person_holding_only_admin_gets_no_question(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:

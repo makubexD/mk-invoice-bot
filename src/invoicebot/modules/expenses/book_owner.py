@@ -484,7 +484,8 @@ async def correct_amount(
     Works for any origin and kind; the row's other amounts stay. A pending row changes only in the
     database, settling an earlier attempt first. A present row is found as a rewrite finds it and is
     never marked gone; a missing row or a row already gone is ``not_found``, and an ambiguous one
-    ``ambiguous``. A sheet row already holding the new amount is not written again. The owner sync's
+    ``ambiguous``, as is a pending row held by an unsettled earlier attempt. A sheet row already
+    holding the new amount is not written again. The owner sync's
     key of an owner or backfill row is recomputed in the same database update so the next sync keeps
     it. An empty target amount raises ``ValueError``.
     """
