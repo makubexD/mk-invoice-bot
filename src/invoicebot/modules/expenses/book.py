@@ -120,6 +120,7 @@ async def _pending(tx: Tx) -> list[int]:
             "SELECT id FROM expenses_book_rows "
             "WHERE origin = 'bot' AND state = 'pending' "
             "AND (expense_id IS NOT NULL OR kind IN ('income', 'itf', 'fee', 'movement', 'transfer')) "
+            "AND NOT (kind = 'itf' AND sheet_row IS NULL AND coalesce(out_pen, out_usd) = 0) "
             "ORDER BY id"
         )
         return [int(found[0]) for found in await cur.fetchall()]

@@ -750,6 +750,50 @@ async def test_the_owner_sync_takes_an_unseen_income_correction(db_pool: Any, en
         assert await book.unfinished_corrections(conn, rows) == {}
 
 
+async def test_a_pending_itf_row_at_zero_is_not_appended_until_its_total_is_positive(
+    db_pool: Any, env: ExpensesEnv
+) -> None:
+    """R-G41: a never-written ITF row at 0.00 stays pending; once its total is positive it is appended."""
+    account = env.settings.accounts[0]
+    async with db_pool.connection() as conn:
+        await book.record_itf(
+            conn, account, date(2026, 11, 14), Decimal("0.10"), NOW, concept=book.ITF_CONCEPT
+        )
+        await conn.commit()
+    row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    await book.correct_itf(
+        db_pool.connection,
+        env.sheets,
+        env.settings.book,
+        row.id,
+        Decimal("0.00"),
+        concept=book.ITF_CONCEPT,
+        now=NOW,
+    )
+    await book.append_pending(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.out_pen, row.state, row.sheet_row) for row in itf_rows] == [
+        (Decimal("0.00"), "pending", None)
+    ]
+    assert not any(await _cells(env, 7))
+
+    await book.correct_itf(
+        db_pool.connection,
+        env.sheets,
+        env.settings.book,
+        row.id,
+        Decimal("0.10"),
+        concept=book.ITF_CONCEPT,
+        now=NOW,
+    )
+    await book.append_pending(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.out_pen, row.state, row.sheet_row) for row in itf_rows] == [(Decimal("0.10"), "present", 7)]
+    assert (await _cells(env, 7))[4] == Decimal("0.10")
+
+
 async def test_the_owner_sync_keeps_an_itf_row_whose_write_never_landed(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:
