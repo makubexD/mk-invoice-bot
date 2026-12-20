@@ -35,6 +35,9 @@ _CONCEPT_INDEX = 2
 _BOT_COLUMNS = 7
 _ACTOR = "bot"
 _INCOME = "income"
+_ITF = "itf"
+#: Bot row kinds that have no expense and keep their own concept.
+_NO_EXPENSE = (_INCOME, _ITF)
 #: Audit markers of one append, in order: chosen before the write, written right after it, confirmed by the
 #: read-back (``book_row_written``). They tell a write that never landed from one the sheet then changed.
 _STARTED = "book_row_append_started"
@@ -61,8 +64,8 @@ def row_values(row: BookRow) -> list[Cell]:
 
 
 async def target_concept(conn: Conn, row: BookRow) -> str:
-    """Return the concept the row's expense wants now; a money-in row keeps its own (R-Q16)."""
-    if row.kind == _INCOME:
+    """Return the concept the row's expense wants now; a money-in or ITF row keeps its own (R-Q16, R-G41)."""
+    if row.kind in _NO_EXPENSE:
         return row.concept
     if row.expense_id is None:
         raise ValueError(f"book row {row.id} has no expense")
@@ -99,7 +102,8 @@ async def _pending(tx: Tx) -> list[int]:
     async with tx() as conn:
         cur = await conn.execute(
             "SELECT id FROM expenses_book_rows "
-            "WHERE origin = 'bot' AND state = 'pending' AND (expense_id IS NOT NULL OR kind = 'income') "
+            "WHERE origin = 'bot' AND state = 'pending' "
+            "AND (expense_id IS NOT NULL OR kind IN ('income', 'itf')) "
             "ORDER BY id"
         )
         return [int(found[0]) for found in await cur.fetchall()]
@@ -150,7 +154,7 @@ async def _mark_present(tx: Tx, row: BookRow, now: datetime, *, concept: str, sh
 
 
 async def _audit(conn: Conn, row: BookRow, now: datetime, action: str, detail: dict[str, Any]) -> None:
-    if row.kind == _INCOME:
+    if row.kind in _NO_EXPENSE:
         await _audit_income(conn, row.id, now, _ACTOR, action, detail)
         return
     if row.expense_id is None:
