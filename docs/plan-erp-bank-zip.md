@@ -74,7 +74,8 @@ Test: `uv run pytest -q tests/unit/test_kernel_front_door.py`
 
 ## Step 4: unpack a statement zip `[worker]`
 
-Files: new `src/invoicebot/modules/bank/archive.py`, new `tests/unit/test_bank_archive.py`.
+Files: new `src/invoicebot/kernel/zip_files.py`, new `tests/unit/test_kernel_zip_files.py` (the kernel, because a
+module may not import `channels` or `config`, R-C2).
 
 `unpack(data: bytes, limits: MediaLimits) -> list[Entry] | Unopened`, `Entry(name: str, data: bytes | None)` frozen
 dataclass, `Unopened` a `StrEnum` with `BROKEN` and `TOO_BIG`. `name` is the entry's base name, cleaned with the
@@ -89,7 +90,7 @@ Tests: two PDFs and a `.txt` give three entries, the `.txt` with `data` None; fo
 encrypted give `BROKEN`; too many entries gives `TOO_BIG`; a PDF over the pdf cap has `data` None while the other
 entries keep theirs; an empty zip gives `[]`.
 
-Test: `uv run pytest -q tests/unit/test_bank_archive.py`
+Test: `uv run pytest -q tests/unit/test_kernel_zip_files.py`
 
 ## Step 5: the media limits reach the bank `[worker]`
 
@@ -97,8 +98,10 @@ Files: `src/invoicebot/kernel/registry.py`, `src/invoicebot/app.py`, `src/invoic
 `src/invoicebot/modules/bank/intake.py`.
 
 `ModuleDeps.media_limits: MediaLimits | None = None`, set from `cfg.limits.media` where `app.py` builds the deps
-with `media=late.media`. `intake.Seams` gets a last field `limits: MediaLimits | None = None`, filled by
-`api.build`; the bank's `FileSteps` has `zips=deps.media_limits is not None`.
+with `media=late.media`. `intake.Seams` gets a last field
+`unzip: Callable[[bytes], list[Entry] | Unopened] | None = None` (from `kernel.zip_files`); `api.build` fills it
+with `partial(zip_files.unpack, limits=deps.media_limits)` when `media_limits` is set, and the bank's `FileSteps`
+has `zips=deps.media_limits is not None`. `modules.bank` imports neither `config` nor `channels`.
 
 Test: `uv run pytest -q tests/unit/test_bank_settings.py tests/unit/test_erp_seams_bank.py`
 
