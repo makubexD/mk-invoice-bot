@@ -177,7 +177,6 @@ _RUN_TIME_IDS = frozenset(
         # The held file's module offer picks the yes title at run time (R-G54).
         "kernel.held_files: texts[offer.yes]",
         "modules.admin.handler: ctx.texts[text_id]",
-        "modules.admin.handler: ctx.texts[title]",
         "modules.admin.messages: ctx.texts[label_id]",
         "modules.admin.module_fields: ctx.texts[field.label]",
         "modules.admin.module_screens: ctx.texts[label]",

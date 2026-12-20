@@ -69,7 +69,7 @@ async def _invite(pool: Pool, *, ttl: timedelta = timedelta(hours=24), by: str =
     return code
 
 
-async def _link_code(pool: Pool, profile_id: str, *, by: str = CREATOR) -> str:
+async def _link_code(pool: Pool, profile_id: str, *, by: str = OWNER) -> str:
     code = new_invite_code()
     link = store.LinkCode(profile_id, by)
     async with pool.connection() as conn:
@@ -245,11 +245,12 @@ async def test_an_invite_whose_maker_lost_admin_is_ignored(db_pool: Pool) -> Non
 
 
 async def test_a_link_code_whose_maker_lost_admin_does_nothing(db_pool: Pool) -> None:
-    """R-K26: no binding, no audit row and no welcome."""
-    await _lose_admin(db_pool)
+    """R-K26: no binding, no audit row and no welcome, even for the person's own code."""
     async with db_pool.connection() as conn:
         person = await store.add_db_person(conn, "Rosa", now=NOW)
-    start = _start(await _link_code(db_pool, person.profile_id, by=LOST))
+        await store.grant(conn, person.profile_id, "admin", OWNER, NOW)
+        await store.revoke(conn, person.profile_id, "admin")
+    start = _start(await _link_code(db_pool, person.profile_id, by=person.profile_id))
 
     assert await _redeem(db_pool, start, _services()) is None
 
