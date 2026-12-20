@@ -16,6 +16,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 4     | Recibos         | Answer to a plain "hola"                           | Decided: once a day, built           |
 | 24    | Embarques       | Font, sizes and positions of the packing list      | Decided: yes, built                  |
 | 38    | All modules     | ERP mail while the send switch is off              | Decided: B, built                    |
+| 73    | Operation       | A bot that started with nothing running looks healthy | A |
 | **B** |                 | **A fix or a spec correction waits for you**       |                                      |
 | 5     | Captura         | Reply when a file cannot be downloaded             | Decided: A, built                    |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open         | Decided: A                           |
@@ -1055,3 +1056,39 @@ test pins this. Also, the seal-differs buttons (`sealticket`, `sealnoted`) stay 
 
 - **Blocks:** a small brief in `exports/screens_guide.py` and `screens_ticket.py`.
 - **Source:** brief 1215-1753 (edge review 13, exports).
+
+### 73. Operation: a bot that is running nothing still looks healthy
+
+Today four startup paths leave the web server up with no channel and no background task: no config or secrets file, no
+`DATABASE_URL`, a channel problem (D174) and missing SUNAT validation secrets (D124). `/health` answers 200 `ok` in all
+four, so the deploy health check passes and keeps the new image, and the uptime check stays green. `/salud` cannot
+answer, because no chat channel is mounted. Apart from that, a module periodic task that fails again and again is told
+once by BR-O08 and is not listed by `/salud` (R-9.14 names only the restarting tasks).
+
+`/health` would answer (nothing is named in the public body):
+
+| Case                                        | Today    | A                | B        |
+| ------------------------------------------- | -------- | ---------------- | -------- |
+| No config or secrets file (first install)   | 200 ok   | 200 ok           | 200 ok   |
+| No `DATABASE_URL`, D174 or D124             | 200 ok   | 503 degraded     | 200 ok   |
+| A module periodic task keeps failing        | 200 ok   | 200 ok           | 200 ok   |
+
+With A, a deploy with that mistake fails the health check and rolls back to the previous image. The first install keeps
+answering 200, as `deploy.sh` needs.
+
+`/salud` mock-up (drafts; the task names are invented):
+
+```text
+Se reinician sin parar: outbox. Revisa el diario del servidor.
+Fallan varias veces seguidas: catalog_sync, sales_summary. Revisa el diario del servidor.
+```
+
+Only the lines that apply are sent. With neither: `Ninguna tarea de fondo se reinicia ni falla seguido.` A periodic
+task is listed from its third failure in a row, as BR-O08, and leaves the list after one good run.
+
+| Options                                                                                             | Recommended and why                                                 |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| A. 503 for a fail-closed startup, and `/salud` lists failing periodic tasks / B. Only the `/salud` list / C. As today | A: a broken deploy rolls back by itself instead of answering nothing |
+
+- **Blocks:** a small brief in `app.py`, `kernel/daily.py`, `pipeline/commands.py`; R-9.14 and the BR text change.
+- **Source:** brief 1219-2300 (from PR #566).
