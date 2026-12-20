@@ -444,10 +444,15 @@ async def _open_zip(task: TaskContext, source: _Upload, seams: Seams) -> list[En
 
 
 async def _not_a_statement(ctx: ModuleContext, msg: InboundMessage) -> None:
-    """BA-006 with "Es una factura" and "Más tarde" (R-G26, D13, R-K46)."""
+    """BA-006 with "Es una factura" and, while the bank focus is open, "Más tarde" (R-G26, D13, R-K46)."""
     button: Button | None = await ctx.capture_button(msg)
-    later = Button(id=ids.LATER, title=ctx.texts[LATER])
-    buttons = (later,) if button is None else (button, later)
+    buttons: tuple[Button, ...]
+    focus = ctx.focus
+    if focus is not None and focus.module == ids.NAME:
+        later = Button(id=ids.LATER, title=ctx.texts[LATER])
+        buttons = (later,) if button is None else (button, later)
+    else:
+        buttons = () if button is None else (button,)
     await ctx.reply("BA-006", record=ids.RECORD, buttons=buttons)
 
 

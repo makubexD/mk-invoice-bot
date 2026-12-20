@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -23,12 +24,14 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import clear_expenses
-from integration.expenses_fakes import FakeFolders, FakeMedia
+from integration.expenses_fakes import SETTINGS as EXPENSE_SETTINGS
+from integration.expenses_fakes import FakeFolders, FakeMedia, FakeSheet
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import api, ids
 from invoicebot.modules.bank import store as bank_store
+from invoicebot.modules.bank.lines import Line, Read
 from invoicebot.pdfunlock.unlock import HelperUnlocker
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -36,6 +39,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 NOW = datetime(2026, 12, 1, 15, tzinfo=UTC)
+DAY = date(2026, 10, 14)
 PASSWORD = "clave-a"  # noqa: S105  # synthetic, opens only the PDFs built here
 PDF = "application/pdf"
 SETTINGS = {
@@ -65,18 +69,27 @@ class _Owner:
             sunat=catalog_fake_sunat(),
             company_ruc=COMPANY_RUC,
             folders=FakeFolders("root"),
+            sheets=FakeSheet(),
             media=FakeMedia(),
+            data_dir=tmp_path,
             pdf_unlocker=HelperUnlocker(read_password=lambda _name: PASSWORD),
         )
         self.chat = CatalogChat(
             pool,
             tmp_path,
             channel,
-            factories={"catalog": AVAILABLE["catalog"], "bank": api.build},
+            factories={
+                "catalog": AVAILABLE["catalog"],
+                "bank": api.build,
+                "expenses": AVAILABLE["expenses"],
+            },
             deps=deps,
             sender=sender,
         )
-        self.chat.erp_modules = {"bank": SETTINGS}
+        self.chat.erp_modules = {
+            "bank": SETTINGS,
+            "expenses": {**EXPENSE_SETTINGS, "itf_start": "01/11/2026"},
+        }
 
     async def press(self, button_id: str) -> Replies:
         self.chat.at(NOW)
@@ -85,6 +98,32 @@ class _Owner:
     async def send(self, data: bytes, mime: str = PDF, name: str = "estado.pdf") -> Replies:
         self.chat.at(NOW)
         return await self.chat.send_file(name, mime, data)
+
+
+async def _pending_lines(pool: Pool) -> None:
+    """An October statement with two open lines while November is still missing."""
+    lines = (
+        Line(DAY, "TAXI EJEMPLO", "out", Decimal("125.00")),
+        Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),
+    )
+    read = Read(
+        lines=lines, total_in=Decimal("0.00"), total_out=Decimal("225.00"), closing=Decimal("-225.00")
+    )
+    async with pool.connection() as conn:
+        await bank_store.record_statement(
+            conn,
+            account_code="BA-PEN",
+            year=2026,
+            month=10,
+            file_id="f1",
+            file_name="2026-10.pdf",
+            total_in=read.total_in,
+            total_out=read.total_out,
+            closing_balance=read.closing,
+            filed_by=OWNER,
+        )
+        assert await bank_store.save_lines(conn, "BA-PEN", 2026, 10, read)
+        assert await bank_store.save_matches(conn, "BA-PEN", 2026, 10, {}, asks={1: 7})
 
 
 async def _focus(pool: Pool, profile: str = OWNER) -> tuple[str, str] | None:
@@ -160,3 +199,23 @@ async def test_ba_006_carries_mas_tarde_and_pressing_it_closes_the_focus(
 
     assert await owner.press(ids.LATER) == []
     assert await _focus(db_pool, profile) is None
+
+
+async def test_status_with_pending_lines_and_a_missing_month_ends_with_salir(owner: _Owner) -> None:
+    """R-K46, R-G45: pending lines come before "Ver carpeta" and "Salir" stays last."""
+    await _pending_lines(owner.pool)
+
+    opened = await owner.press(ids.OPEN)
+
+    assert [r.rule_id for r in opened] == ["BA-001"]
+    assert [(b.id, b.title) for b in opened[0].buttons] == [
+        (ids.PENDING, "Pendientes (2)"),
+        (ids.FOLDER, "Ver carpeta"),
+        (ids.EXIT, "Salir"),
+    ]
+
+
+async def test_pressing_salir_with_no_bank_focus_replies_nothing_and_changes_no_focus(owner: _Owner) -> None:
+    """R-K46: "Salir" outside the bank focus answers nothing and leaves the focus as it was."""
+    assert await owner.press(ids.EXIT) == []
+    assert await _focus(owner.pool) is None

@@ -45,10 +45,11 @@ async def test_the_lists_first_page_goes_back_home(db_pool: Pool, tmp_path: Path
     assert "Resultados · RK-2026-006 · Hostelería Ejemplo · provisional\n" in shown
 
 
-async def test_the_months_volver_goes_home(db_pool: Pool, tmp_path: Path) -> None:
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_months_volver_goes_home(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
     """R-K46: RS-020 has "Volver" and pressing it opens the newest container's card."""
     await rs001(db_pool)
-    chat = chat_for(db_pool, tmp_path, CHANNELS[0])
+    chat = chat_for(db_pool, tmp_path, channel)
 
     month = await chat.press("res_month_202612")
     assert _button(month, "Volver") == "res_home_0"
