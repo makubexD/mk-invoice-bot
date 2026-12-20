@@ -48,6 +48,7 @@ from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_peo
 from invoicebot.kernel.summary import Summary
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.ops.daily import DailyTask, stuck_alert
+from invoicebot.ops.supervision import FailingTasks
 from invoicebot.pipeline.commands import COMMANDS
 from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
@@ -134,6 +135,8 @@ class ModuleDeps:
     issuing_off: tuple[str, ...] = ()
     #: The names of the issuer's secrets the encrypted store holds, for /admin's read-only rows (E-D610).
     secrets_held: frozenset[str] = frozenset()
+    #: The app's record of periodic tasks failing now, for ``/salud`` (R-9.14); None outside the app.
+    failing: FailingTasks | None = None
 
 
 #: Builds the receipt users' intake from the enabled modules and the database people (R-U3).
@@ -226,6 +229,8 @@ async def erp_wiring(
     )
     daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
     on_stuck = stuck_alert(pool, cfg.profiles, timedelta(hours=cfg.ops.self_alerts.realert_hours))
+    if deps is not None and deps.failing is not None:
+        on_stuck = deps.failing.watch(on_stuck)
     periodic = module_periodic_loops(registry, pool, services, texts, settings, on_stuck)
     periodic = (
         *periodic,

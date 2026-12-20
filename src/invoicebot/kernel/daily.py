@@ -216,7 +216,8 @@ async def repeat(
     A failure or timeout is logged with the count of runs failed in a row, and the first run that
     works again says so, so a task that keeps failing shows in the log without a message per success.
     From the ``PERIODIC_STUCK_AFTER``-th failure in a row, each failed run also tells ``on_stuck``,
-    whose alert is rate-limited per task (BR-O08).
+    whose alert is rate-limited per task (BR-O08). The first good run after that tells it with 0,
+    meaning the task works again.
     """
     failures = 0
     while True:
@@ -246,6 +247,8 @@ async def repeat(
         else:
             if failures:
                 logger.info("periodic task %s works again after %d failures", name, failures)
+            if failures >= PERIODIC_STUCK_AFTER and on_stuck is not None:
+                await _tell_stuck(name, 0, on_stuck)
             failures = 0
             continue
         if failures >= PERIODIC_STUCK_AFTER and on_stuck is not None:

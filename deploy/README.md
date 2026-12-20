@@ -485,6 +485,8 @@ Record each run:
 Postgres is unreachable it answers `503 {"status": "degraded", "db": "down"}`, and when the
 self-check, the daily runner or the outbox sender keeps restarting (three ends within an hour)
 `503 {"status": "degraded", "db": "ok"}`, without the task name; an admin reads it with `/salud` in the chat.
+It also answers 503 when startup failed closed (a channel problem, or SUNAT validation without its secrets): no
+chat is mounted, so read the reason in the app's log. A periodic task that keeps failing never changes `/health`.
 Point an external uptime monitor (any free service) at the public tunnel URL's
 `/health` and alert on any non-200. On the local MVP host that URL is
 `https://<machine>.<tailnet>.ts.net/health` (D146).

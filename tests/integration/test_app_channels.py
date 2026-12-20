@@ -129,7 +129,7 @@ async def test_no_chat_channel_serves_health_only(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """D174: with no chat channel the app logs, mounts no webhook and still serves /health."""
+    """R-9.14: with no chat channel the app logs, mounts no webhook and answers /health 503 degraded."""
     _write_config(runtime_env, _no_channel_document())
     _write_secrets(runtime_env, SECRET_VALUES)
     # configure_logging replaces the root handlers, which would hide the records from caplog.
@@ -142,7 +142,8 @@ async def test_no_chat_channel_serves_health_only(
 
     assert "no chat channel enabled" in caplog.text
     assert webhook.status_code == 404
-    assert health.status_code == 200
+    assert health.status_code == 503
+    assert health.json()["status"] == "degraded"
 
 
 async def test_reload_refuses_a_config_with_no_chat_channel(runtime_env: Path) -> None:
@@ -167,7 +168,8 @@ async def test_reload_accepts_a_console_only_config(runtime_env: Path) -> None:
 async def test_failed_startup_check_mounts_no_webhook(
     runtime_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D174: a chat channel's router is mounted only after every fail-closed check passed (D124)."""
+    """R-9.14: a chat channel's router is mounted only after every fail-closed check passed (D124),
+    and missing SUNAT secrets answer /health 503 degraded."""
     _write_config(runtime_env, yaml.safe_load(EXAMPLE.read_text(encoding="utf-8")))
     _write_secrets(runtime_env, SECRET_VALUES)
     missing = SimpleNamespace(enabled=False, missing=frozenset({"sunat_client_secret"}))
@@ -176,8 +178,11 @@ async def test_failed_startup_check_mounts_no_webhook(
 
     async with _app_client() as client:
         response = await client.get("/webhook/whatsapp", params=params)
+        health = await client.get("/health")
 
     assert response.status_code == 404
+    assert health.status_code == 503
+    assert health.json()["status"] == "degraded"
 
 
 def _telegram_without_secrets_document() -> dict[str, Any]:
@@ -194,7 +199,8 @@ async def test_configured_channel_without_secrets_starts_nothing(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """D174: WhatsApp complete, Telegram enabled without secrets: no channel starts, as reload refuses it."""
+    """R-9.14: WhatsApp complete, Telegram enabled without secrets: no channel starts, as reload refuses
+    it, and /health answers 503 degraded."""
     _write_config(runtime_env, _telegram_without_secrets_document())
     _write_secrets(runtime_env, SECRET_VALUES)
     monkeypatch.setattr(invoicebot.app, "configure_logging", lambda *_args, **_kwargs: None)
@@ -206,4 +212,5 @@ async def test_configured_channel_without_secrets_starts_nothing(
 
     assert "a configured chat channel is missing its secrets" in caplog.text
     assert webhook.status_code == 404
-    assert health.status_code == 200
+    assert health.status_code == 503
+    assert health.json()["status"] == "degraded"

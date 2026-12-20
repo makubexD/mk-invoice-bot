@@ -10,6 +10,7 @@ import pytest
 
 from invoicebot.kernel.daily import DailySettings, module_periodic_loops
 from invoicebot.kernel.registry import Module, PeriodicTask, Registry, TaskContext, TaskDegraded
+from invoicebot.ops.supervision import FailingTasks
 
 _EVERY = timedelta(minutes=5)
 
@@ -265,7 +266,61 @@ async def test_a_later_streak_alerts_again(monkeypatch: pytest.MonkeyPatch) -> N
     outcomes: list[Exception | None] = [RuntimeError()] * 3 + [None] + [RuntimeError()] * 3
     await _fail_with_hook(monkeypatch, hook, outcomes)
 
-    assert heard == [3, 3]
+    assert heard == [3, 0, 3]
+
+
+async def test_a_good_run_after_a_streak_tells_the_hook_the_task_works_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-9.14: the first good run after three or more failures in a row tells the hook with 0."""
+    heard: list[tuple[str, int]] = []
+
+    async def hook(name: str, failures: int) -> None:
+        heard.append((name, failures))
+
+    await _fail_with_hook(monkeypatch, hook, [RuntimeError()] * 4 + [None])
+
+    assert heard == [("demo_sync", 3), ("demo_sync", 4), ("demo_sync", 0)]
+
+
+async def test_a_task_is_listed_from_its_third_failure_and_gone_after_one_good_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-9.14: a task is listed only after its third failure in a row and dropped on its first good run."""
+    failing = FailingTasks()
+    alerts: list[tuple[str, int]] = []
+    listed_during_runs: list[list[str]] = []
+
+    async def alert(name: str, failures: int) -> None:
+        alerts.append((name, failures))
+
+    pending = iter([RuntimeError(), RuntimeError(), RuntimeError(), None])
+
+    async def run(context: TaskContext) -> None:
+        listed_during_runs.append(failing.names())
+        outcome = next(pending)
+        if outcome is not None:
+            raise outcome
+
+    waited: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waited.append(seconds)
+        if len(waited) > 4:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    settings = DailySettings("owner", lambda: datetime.now(UTC), timedelta(minutes=30))
+    registry = cast(Registry, _Registry(_module(PeriodicTask("sync", _EVERY, run))))
+    [loop] = module_periodic_loops(
+        registry, cast(Any, None), cast(Any, None), {}, settings, failing.watch(alert)
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await loop()
+
+    assert listed_during_runs == [[], [], [], ["demo_sync"]]
+    assert failing.names() == []
+    assert alerts == [("demo_sync", 3)]
 
 
 async def test_a_cancel_inside_the_hook_ends_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:

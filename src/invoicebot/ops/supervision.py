@@ -10,6 +10,8 @@ import time
 from collections import defaultdict, deque
 from collections.abc import Callable
 
+from invoicebot.ops.daily import StuckHook
+
 #: Ends of one task within :data:`WINDOW_S` that make it "restarting in a loop".
 LOOP_AFTER = 3
 
@@ -40,3 +42,33 @@ class Supervision:
             if ends is not None and len(ends) == LOOP_AFTER and now - ends[0] <= WINDOW_S:
                 found.append(name)
         return found
+
+
+class FailingTasks:
+    """The periodic tasks failing several runs in a row now, for ``/salud`` (R-9.14)."""
+
+    # shortcut: a loop restarted while listed starts at 0 failures and never reports 0, so its
+    # name stays until it fails three more times and recovers, or the process restarts; rare, as
+    # ``repeat`` catches every run's error.
+
+    def __init__(self) -> None:
+        self._names: set[str] = set()
+
+    def watch(self, alert: StuckHook) -> StuckHook:
+        """Return a hook that notes ``name`` while it fails and passes the failures to ``alert``.
+
+        A failure count of 0 means the task works again: the name is dropped and ``alert`` is not called.
+        """
+
+        async def watched(name: str, failures: int) -> None:
+            if failures > 0:
+                self._names.add(name)
+                await alert(name, failures)
+            else:
+                self._names.discard(name)
+
+        return watched
+
+    def names(self) -> list[str]:
+        """The sorted names of the periodic tasks failing now."""
+        return sorted(self._names)
