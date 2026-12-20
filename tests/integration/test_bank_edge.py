@@ -37,7 +37,7 @@ async def test_an_empty_file_is_not_a_statement(bank: _Bank) -> None:
     replies = await bank.send(b"")
 
     assert [r.rule_id for r in replies] == ["BA-006"]
-    assert [b.title for b in replies[0].buttons] == ["Es una factura"]
+    assert [b.title for b in replies[0].buttons] == ["Es una factura", "Más tarde"]
     assert (bank.uploads(), await bank.rows()) == ([], {})
     assert await bank.focus() == ids.WAITING
 
@@ -59,7 +59,7 @@ async def test_a_file_the_channel_refuses_is_not_a_statement(bank: _Bank) -> Non
     replies = await bank.send(_pen())
 
     assert [r.rule_id for r in replies] == ["BA-006"]
-    assert [b.title for b in replies[0].buttons] == ["Es una factura"]
+    assert [b.title for b in replies[0].buttons] == ["Es una factura", "Más tarde"]
     assert bank.unlocker.calls == 0
 
 

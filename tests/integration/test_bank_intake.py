@@ -451,7 +451,7 @@ async def test_unfit_file_is_answered_and_nothing_is_kept(bank: _Bank, data: byt
     assert bank.uploads() == []
     assert await bank.rows() == {}
     titles = [b.title for b in replies[0].buttons]
-    assert titles == (["Es una factura"] if rule_id == "BA-006" else [])
+    assert titles == (["Es una factura", "Más tarde"] if rule_id == "BA-006" else [])
 
 
 async def test_wrong_currency_and_half_month_say_what_they_read(bank: _Bank) -> None:
@@ -471,7 +471,7 @@ async def test_photo_is_not_a_statement(bank: _Bank) -> None:
     replies = await bank.send(b"\xff\xd8synthetic", "image/jpeg", "foto.jpg")
 
     assert [r.rule_id for r in replies] == ["BA-006"]
-    assert [b.title for b in replies[0].buttons] == ["Es una factura"]
+    assert [b.title for b in replies[0].buttons] == ["Es una factura", "Más tarde"]
 
 
 async def test_same_month_twice_changes_nothing(bank: _Bank) -> None:
@@ -729,7 +729,7 @@ async def test_an_unlock_that_times_out_answers_k001_and_records_nothing(bank: _
 
 @pytest.mark.parametrize("moved_to", [None, "catalog"])
 async def test_a_focus_that_left_while_reading_is_not_taken_back(bank: _Bank, moved_to: str | None) -> None:
-    """R-G33: the answer to a person who left the bank offers no button and leaves their focus."""
+    """R-G33, R-K46: the answer offers only "Más tarde" to a person who left the bank, keeping their focus."""
     last_id = await bank.last_outbox_id()
     bank.unlocker.release.clear()
     try:
@@ -746,7 +746,10 @@ async def test_a_focus_that_left_while_reading_is_not_taken_back(bank: _Bank, mo
         await bank.settle()
 
     (reply,) = await bank.queued_after(last_id)
-    assert (reply.rule_id, tuple(reply.buttons)) == ("BA-006", ())
+    assert (reply.rule_id, [(b.id, b.title) for b in reply.buttons]) == (
+        "BA-006",
+        [(ids.LATER, "Más tarde")],
+    )
     assert await bank.focus() == (None if moved_to is None else "pick")
 
 

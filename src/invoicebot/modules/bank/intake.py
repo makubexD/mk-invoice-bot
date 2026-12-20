@@ -52,6 +52,7 @@ from invoicebot.modules.bank.texts_es import (
     ACTION_PLAIN,
     ACTION_UNLOCKED,
     FIGURE_NAMES,
+    LATER,
 )
 
 logger = logging.getLogger(__name__)
@@ -443,9 +444,11 @@ async def _open_zip(task: TaskContext, source: _Upload, seams: Seams) -> list[En
 
 
 async def _not_a_statement(ctx: ModuleContext, msg: InboundMessage) -> None:
-    """BA-006 with "Es una factura", so the file can still reach capture (R-G26, D13)."""
+    """BA-006 with "Es una factura" and "Más tarde" (R-G26, D13, R-K46)."""
     button: Button | None = await ctx.capture_button(msg)
-    await ctx.reply("BA-006", record=ids.RECORD, buttons=() if button is None else (button,))
+    later = Button(id=ids.LATER, title=ctx.texts[LATER])
+    buttons = (later,) if button is None else (button, later)
+    await ctx.reply("BA-006", record=ids.RECORD, buttons=buttons)
 
 
 async def _file(

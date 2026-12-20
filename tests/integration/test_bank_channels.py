@@ -241,7 +241,8 @@ async def test_not_a_statement_can_go_to_capture(owner: _Owner) -> None:
     """R-G26: "Es una factura" hands the file to capture."""
     await owner.remind(NOW)
     answered = await owner.send(INVOICE_PDF)
-    [button] = answered[0].buttons
+    assert [b.title for b in answered[0].buttons] == ["Es una factura", "Más tarde"]
+    button = next(b for b in answered[0].buttons if b.title == "Es una factura")
     before = await owner.invoices()
 
     await owner.press(button.id)
@@ -277,5 +278,5 @@ async def test_the_folder_button_and_currency_say_the_stored_words(owner: _Owner
         async with owner.pool.connection() as conn:
             await conn.execute("DELETE FROM k_texts")
 
-    assert [b.title for b in replies[0].buttons] == ["Abrir carpeta"]
+    assert [b.title for b in replies[0].buttons] == ["Abrir carpeta", "Salir"]
     assert "· verdes" in replies[0].text

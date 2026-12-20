@@ -13,6 +13,7 @@ LATER = "ban_later"
 FOLDER = "ban_folder"
 CONFIRM = "ban_confirm"
 BACK = "ban_back"
+EXIT = "ban_exit"
 PICK = "ban_close_"
 YES = "ban_yes_"
 #: The button that opens the expenses module's pending list (R-G45).

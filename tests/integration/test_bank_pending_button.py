@@ -150,7 +150,10 @@ async def test_status_hides_pending_button_with_no_lines(db_pool: Pool, tmp_path
 
     replies = await _press(chat, ids.OPEN)
 
-    assert [(b.id, b.title) for b in replies[0].buttons] == [(ids.FOLDER, "Ver carpeta")]
+    assert [(b.id, b.title) for b in replies[0].buttons] == [
+        (ids.FOLDER, "Ver carpeta"),
+        (ids.EXIT, "Salir"),
+    ]
 
 
 async def test_status_hides_pending_button_without_gastos(db_pool: Pool, tmp_path: Path) -> None:
