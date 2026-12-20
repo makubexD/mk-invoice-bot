@@ -60,8 +60,15 @@ _HOUR = re.compile(
 )
 _INSPECTION = re.compile(r"\b(?:inspeccion\w*|aforo fisico|canal rojo)\b")
 #: A denial stops at the clause: "sin novedad, hay inspeccion" announces one.
-_CLAUSE = re.compile(r"[,;]")
+_CLAUSE = re.compile(r"[,;]|\.(?=\s)")
 _NO_INSPECTION = re.compile(r"\b(?:sin|no|ni)\b[^.;]{0,30}\b(?:inspeccion\w*|aforo|canal rojo)\b")
+#: A form's answer ("Inspección: NO"): only when the line ends or the next label follows it, as
+#: "no, recién el lunes" announces one.
+_ANSWERED_NO = re.compile(
+    r"\b(?:inspeccion\w*|aforo(?: fisico)?|canal rojo)(?:\s+\w+)?\s*[:?-]"
+    r"\s*(?:no(?:\s+(?:aplica|hay|tiene))?|ninguna|n/a)"
+    r"(?=\s*\.?\s*$|\s*[.,;]\s*(?:inspeccion|aforo|canal rojo))"
+)
 
 #: A document's own words, in the order they are tried: a BL names its booking, a DAM its BL.
 _DOCUMENTS = (
@@ -176,7 +183,8 @@ def unit_facts(text: str) -> dict[str, unit.Value]:
 
 def inspection(text: str) -> bool:
     """Whether a line announces an inspection, not that there is none."""
-    clauses = (clause for line in map(_plain, text.splitlines()) for clause in _CLAUSE.split(line))
+    lines = (_ANSWERED_NO.sub("", _plain(line)) for line in text.splitlines())
+    clauses = (clause for line in lines for clause in _CLAUSE.split(line))
     return any(_INSPECTION.search(words) and not _NO_INSPECTION.search(words) for words in clauses)
 
 
