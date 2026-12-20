@@ -220,14 +220,19 @@ async def test_search_words_question_shows_volver_to_the_menu(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_a_word_typed_at_the_search_question_opens_the_menu(chat: CatalogChat, seeded: None) -> None:
-    """R-K46: a word typed at the CA-104 question opens the menu and does not search."""
+async def test_a_word_typed_at_the_search_question_searches(chat: CatalogChat, seeded: None) -> None:
+    """R-K46, R-C4: a word typed at the CA-104 question searches the screen it came from."""
     await chat.press("cat_open")
     assert _only(await chat.send("x"))[0] == "CA-104"
 
-    replies = await chat.send("bebidas")
+    rule_id, _, titles = _only(await chat.send("bebidas"))
+    assert rule_id == "CA-101"
+    assert titles == ["Bebidas Ejemplo", "Bebidas", "Nuevo proveedor", "Volver"]
 
-    assert _only(replies)[0] == "CA-001"
+    await chat.press("cat_suppliers")
+    assert _only(await chat.send("x"))[0] == "CA-104"
+    rule_id, _, titles = _only(await chat.send("bebidas"))
+    assert (rule_id, titles) == ("CA-101", ["Bebidas Ejemplo", "Nuevo proveedor", "Volver"])
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

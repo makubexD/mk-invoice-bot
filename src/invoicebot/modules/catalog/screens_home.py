@@ -243,7 +243,7 @@ async def _search(
     hits = await catalog_search.search(
         ctx.conn, text, kinds=kinds, offset=page * _HIT_ROWS, limit=_HIT_ROWS + 1
     )
-    await ask_at(ctx, name, focus_state(name, page=page, draft={"text": text}))
+    await ctx.set_focus(name, focus_state(name, page=page, draft={"text": text}))
     if hits:
         await _show_hits(ctx, name, hits, page=page)
     elif msg is not None and name in (ids.HOME, "suppliers") and is_valid_ruc(text):
@@ -257,6 +257,18 @@ async def _ask_search_words(ctx: CatalogContext, state: Mapping[str, Any]) -> No
     """Ask for search words, with "Volver" to the catalog menu (R-K46)."""
     await ask_at(ctx, _SEARCH_WORDS, {**state, "target": [ids.HOME, ""]})
     await show(ctx, "CA-104", [back_row(ctx)])
+
+
+@step(_SEARCH_WORDS, INSIDE)
+async def _typed_at_search_words(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    """Search the screen whose CA-104 question was asked, with its right (R-K46, R-C4, R-C18)."""
+    state = ctx.focus.state if ctx.focus is not None else {}
+    name = str(state.get("screen", ids.HOME))
+    page = state.get("page", 0)
+    needs = NEEDS.get(("step", name))
+    if needs is not None:
+        require(ctx.areas, needs)
+    await _search(ctx, name, text, page=page if isinstance(page, int) else 0, msg=msg)
 
 
 async def _reask_search_words(ctx: CatalogContext, _msg: InboundMessage, state: dict[str, Any]) -> None:
