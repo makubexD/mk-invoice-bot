@@ -22,6 +22,7 @@ from invoicebot.modules.expenses import expenses, names
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.book import (
     BOOK_LOCK,
+    ITF_CONCEPTS,
     LANDED,
     match_concepts,
     same_values,
@@ -36,6 +37,7 @@ _FIRST_COL = "A"
 _LAST_SCANNED_COL = "K"
 _BOT_COLUMNS = 7
 _SHEET_COLUMNS = 11
+_CONCEPT_INDEX = 2
 _TAG_INDEX = 10
 _MONTHS_BACK = 2
 _MONTHS_IN_YEAR = 12
@@ -198,6 +200,15 @@ def _choose_equal(free: dict[int, _SheetRow], equal: list[int], held: dict[str, 
     )
 
 
+async def _adopt_sheet_concept(conn: Conn, row: BookRow, found: _SheetRow) -> None:
+    """Take the sheet's other bot ITF concept into the row so the next pass rewrites it (R-G47)."""
+    if row.kind != "itf":
+        return
+    concept = _plain(found.cells[_CONCEPT_INDEX])
+    if concept in ITF_CONCEPTS and concept != row.concept:
+        await conn.execute("UPDATE expenses_book_rows SET concept = %s WHERE id = %s", (concept, row.id))
+
+
 async def _match_bot_rows(
     conn: Conn, now: datetime, book: BookSettings, free: dict[int, _SheetRow]
 ) -> list[BookRow]:
@@ -231,6 +242,7 @@ async def _match_bot_rows(
             gone.append(row)
             continue
         await _set_sheet_row(conn, row, place)
+        await _adopt_sheet_concept(conn, row, free[place])
         del free[place]
     owner_held = await _held_digests(conn, book)
     for row, concepts in unsure:
@@ -238,7 +250,9 @@ async def _match_bot_rows(
         if equal:
             # The bot row cannot be told from its equals, so one of them is counted as its own: a free row
             # no present owner row accounts for; the rest are matched to owner rows by count.
-            del free[_choose_equal(free, equal, owner_held)]
+            chosen = _choose_equal(free, equal, owner_held)
+            await _adopt_sheet_concept(conn, row, free[chosen])
+            del free[chosen]
         else:
             await _mark_gone(conn, now, row)
             gone.append(row)

@@ -367,7 +367,7 @@ async def test_an_ambiguous_itf_correction_keeps_the_amount_and_warns(
 async def test_the_owner_sync_keeps_an_itf_row_with_the_other_bot_concept(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:
-    """R-G46: an ITF row whose sheet concept is the other bot concept stays present."""
+    """R-G46, R-G47: an ITF row whose sheet concept is the other bot concept stays present and takes it."""
     _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
     await _run(env, task)
     _seed(env, 8, "BA", TODAY, book.ITF_UNVERIFIED, None, Decimal("0.10"))
@@ -376,7 +376,9 @@ async def test_the_owner_sync_keeps_an_itf_row_with_the_other_bot_concept(
 
     assert (synced.added, synced.gone) == (0, [])
     itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
-    assert [(row.concept, row.state, row.sheet_row) for row in itf_rows] == [(book.ITF_CONCEPT, "present", 8)]
+    assert [(row.concept, row.state, row.sheet_row) for row in itf_rows] == [
+        (book.ITF_UNVERIFIED, "present", 8)
+    ]
 
 
 async def test_an_owner_typed_concept_is_not_the_bot_itf_row(
@@ -478,3 +480,63 @@ async def test_a_statement_row_returns_a_closed_months_itf_rows_to_calculated(
     itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
     assert [(row.concept, row.state) for row in itf_rows] == [(book.ITF_CONCEPT, "present")]
     assert (await _cells(env, 8))[2] == book.ITF_CONCEPT
+
+
+async def test_the_owner_sync_adopts_the_sheets_itf_concept_so_the_pass_rewrites_it(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G47: a sheet ITF concept the database lacks is taken so the next pass restores 'calculado'."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    _seed(env, 8, "BA", TODAY, book.ITF_UNVERIFIED, None, Decimal("0.10"))
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (synced.added, synced.gone) == (0, [])
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.concept, row.state, row.sheet_row) for row in itf_rows] == [
+        (book.ITF_UNVERIFIED, "present", 8)
+    ]
+    await _run(env, task)
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.concept, row.out_pen, row.state) for row in itf_rows] == [
+        (book.ITF_CONCEPT, Decimal("0.10"), "present")
+    ]
+    assert [*(await _cells(env, 8))[:5]] == [
+        "BA",
+        TODAY,
+        book.ITF_CONCEPT,
+        None,
+        Decimal("0.10"),
+    ]
+
+
+async def test_a_moved_itf_row_with_the_other_bot_concept_is_rewritten_in_place(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G47: a moved ITF row under the other bot concept is found on an amount change and rewritten."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    del env.sheets.grid[(env.settings.book.spreadsheet_id, env.settings.book.tab)][8]
+    _seed(env, 9, "BA", TODAY, book.ITF_UNVERIFIED, None, Decimal("0.10"))
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET out_pen = %s WHERE kind <> 'itf' AND state <> 'gone'",
+            (Decimal("3500.00"),),
+        )
+        await conn.commit()
+
+    await itf.refresh(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.concept, row.out_pen, row.state, row.sheet_row) for row in itf_rows] == [
+        (book.ITF_CONCEPT, Decimal("0.15"), "present", 9)
+    ]
+    assert [*(await _cells(env, 9))[:5]] == [
+        "BA",
+        TODAY,
+        book.ITF_CONCEPT,
+        None,
+        Decimal("0.15"),
+    ]
+    assert not any(await _cells(env, 8))
