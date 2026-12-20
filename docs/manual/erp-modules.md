@@ -151,8 +151,9 @@ for. The values in `erp.yaml` are only the defaults (admin spec R-A25).
 Empresa holds the company's own anexos, added and removed one at a time (admin spec R-A26). Cuentas, shown with `bank`
 on, changes an account's name, book code and whether it is on (R-A27); rows already in the book keep their old code, so
 the check of a past month compares the new code with them. A new account is added in
-**Módulos** → Estados de cuenta → Datos → Nueva cuenta (R-A34) or in `erp.yaml`; its other fields are changed where it
-was added (a code added in the chat can be written again). A changed account is stored as `bank.accounts.<code>` and Gastos reads it even with `bank` off.
+**Módulos** → Estados de cuenta → Datos → Nueva cuenta (R-A34), which asks only the bank, currency, last four digits and
+first month and derives the code, name, book code, folders and password, or in `erp.yaml`; its other fields are changed
+where it was added (one added in the chat is redone by removing it with "Original" and adding it again). A changed account is stored as `bank.accounts.<code>` and Gastos reads it even with `bank` off.
 
 ### A person's e-mail (admin spec R-A22)
 
@@ -555,16 +556,18 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   | `name`            | The bank's name as the chat shows it, up to 40 characters                                           |
   | `currency`        | `PEN` or `USD`                                                                                      |
   | `last4`           | The account's last four digits, as the statement prints them                                        |
-  | `bank_folder`     | The bank's folder inside `EECC`                                                                     |
-  | `currency_folder` | The currency's folder inside the bank's                                                             |
-  | `format`          | `range` when the header gives two dates, `month` when it names the month                            |
+  | `bank_folder`     | The bank's folder inside `EECC`; matched ignoring case                                              |
+  | `currency_folder` | The currency's folder inside the bank's; matched ignoring case                                      |
+  | `format`          | `range` when the header gives two dates, `month` when it names the month; optional, read from the statement when absent |
   | `first_month`     | `"YYYY-MM"`, the first month that must have a statement                                             |
   | `legacy_pattern`  | A regular expression for the older file names, with the groups `year` and `month`                   |
   | `sheet_code`      | The account's code in the book                                                                      |
   | `password_secret` | The name of the secret that opens its PDFs, or `null`; it starts with `bank_`                       |
   | `active`          | `false` stops asking for the account; two active ones cannot share `last4` or sheet in one currency |
 
-  Write each `legacy_pattern` from a listing of the existing `EECC` folders, or `null` when there are no older files.
+  Folder names match ignoring case: an existing `BANCO A/SOLES` folder is used by an account whose folders say
+  `Banco A` and `Soles`. Write each `legacy_pattern` from a listing of the existing `EECC` folders, or `null` when
+  there are no older files.
   A month whose old name does not match is asked for again. Two accounts that share a folder need patterns that
   cannot match each other's files. Check the file with
   `uv run python scripts/check_erp_config.py "$LIVE_ROOT/config/erp.yaml"`.
@@ -612,7 +615,7 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   | Id     | Meaning                                                | What to do                                             |
   | ------ | ------------------------------------------------------ | ------------------------------------------------------ |
   | BA-005 | No saved password opens the PDF                        | Send it without a password, or fix the secret          |
-  | BA-006 | Not a readable PDF statement of a configured account   | Check `last4` and `format`. An invoice: tap its button |
+  | BA-006 | Not a readable PDF statement of a configured account   | Check `last4` (and `format` if set). An invoice: tap its button |
   | BA-007 | The account's statement, but not for one whole month   | Send the month's statement                             |
   | BA-008 | That month was already filed; the file is not replaced | Nothing                                                |
   | BA-009 | The PDF's currency is not the account's                | Check `currency` for that account, or the file sent    |

@@ -102,6 +102,7 @@ modules: {}
   #   reminder_at: "09:00"
   #   # E-D047: Gastos reads `code`, `name`, `currency`, `sheet_code` and `active` from this same list.
   #   # /admin changes `name`, `sheet_code` and `active`; a new account is added here or there (R-A27, R-A34).
+  #   # Folder names are matched ignoring case: an existing `BANCO A/SOLES` is reused as it is.
   #   accounts:
   #     - code: BA-PEN
   #       name: Banco A
@@ -109,7 +110,9 @@ modules: {}
   #       last4: "1234"  # the account's last four digits, as the statement prints them
   #       bank_folder: Banco A  # EECC/<bank_folder>/<currency_folder>/<year>
   #       currency_folder: Soles
-  #       format: range  # range: the header gives two dates; month: it names the month
+  #       # Optional: range = the header gives two dates; month = it names the month;
+  #       # without it the statement's header decides.
+  #       format: range
   #       first_month: "2026-01"  # the first month that must have a statement
   #       legacy_pattern: 'EC (?P<month>[a-z]+) (?P<year>\d{4})\.pdf'  # names of older files; null if none
   #       sheet_code: BCA
@@ -121,7 +124,7 @@ modules: {}
   #       last4: "5678"
   #       bank_folder: Banco B
   #       currency_folder: Dolares
-  #       format: month
+  #       format: month  # optional, see above
   #       first_month: "2026-01"
   #       legacy_pattern: null
   #       sheet_code: BBD
