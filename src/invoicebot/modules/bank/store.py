@@ -232,6 +232,16 @@ async def linked_rows(conn: Conn) -> set[int]:
     return {row_id for (row_id,) in await cur.fetchall()}
 
 
+async def linked_lines(conn: Conn) -> list[tuple[str, int, Decimal]]:
+    """The matched, unanswered bank lines as ``(account_code, book_row_id, amount)``."""
+    cur = await conn.execute(
+        "SELECT account_code, book_row_id, amount FROM bank_lines "
+        "WHERE book_row_id IS NOT NULL AND answer IS NULL "
+        "ORDER BY account_code, year, month, nn"
+    )
+    return [(code, int(book_row_id), amount) for code, book_row_id, amount in await cur.fetchall()]
+
+
 @dataclass(frozen=True)
 class StatementDifference:
     """An open difference question: the asked line and the book row it was paired with (R-G44)."""

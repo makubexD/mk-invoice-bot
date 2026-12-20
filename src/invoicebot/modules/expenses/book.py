@@ -45,6 +45,8 @@ ITF_CONCEPT: Final = "ITF -- calculado"
 ITF_CONFIRMED: Final = "ITF"
 ITF_UNVERIFIED: Final = "ITF -- sin verificar"
 ITF_CONCEPTS: Final = frozenset({ITF_CONCEPT, ITF_CONFIRMED, ITF_UNVERIFIED})
+#: Audit action of an ITF row whose corrected values were written to the sheet.
+ITF_CORRECTED: Final = "itf_corrected"
 #: Bot row kinds that have no expense and keep their own concept.
 _NO_EXPENSE = (_INCOME, _ITF, _FEE, _MOVEMENT, _TRANSFER)
 #: Audit markers of one append, in order: chosen before the write, written right after it, confirmed by the
@@ -680,7 +682,7 @@ class _Change:
     new_row: Callable[[BookRow], BookRow]
 
 
-_CORRECTED_ACTIONS = {_INCOME: "income_corrected", _ITF: "itf_corrected"}
+_CORRECTED_ACTIONS = {_INCOME: "income_corrected", _ITF: ITF_CORRECTED}
 
 
 def _correction_detail(old: BookRow, new: BookRow) -> dict[str, Any]:
@@ -717,7 +719,7 @@ async def store_correction(conn: Conn, old: BookRow, new: BookRow, now: datetime
 _CORRECTING = "book_row_correcting"
 _RESOLVED_ACTIONS = (
     "income_corrected",
-    "itf_corrected",
+    ITF_CORRECTED,
     "book_row_gone",
     "book_row_correction_dropped",
     "amount_corrected",

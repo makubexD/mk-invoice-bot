@@ -94,33 +94,85 @@ class _Summary:
     listed: tuple[_Listed, ...]
 
 
-async def run(env: ExpensesEnv, task: TaskContext) -> bool:
-    """Match every read, unmatched statement of an expenses account; return whether a row was added.
+async def run(env: ExpensesEnv, task: TaskContext) -> None:
+    """Match every read, unmatched statement of an expenses account (R-G43).
+
+    Before the statements, retry the ITF confirmation of each matched line whose row still reads calculated.
 
     Raises:
-        StorageRefused: one statement was refused, after the others were still matched.
+        StorageRefused: one statement or retry was refused, after the others were still matched.
     """
+    accounts = {account.code: account for account in env.settings.accounts}
+    refused = await _retry_confirmations(env, task, accounts)
     async with task.transaction() as conn:
         statements = await bank_api.unmatched_statements(conn)
-    accounts = {account.code: account for account in env.settings.accounts}
-    added = False
-    refused: StorageRefused | None = None
     for code, year, month in statements:
         account = accounts.get(code)
         if account is None:
             continue
         try:
-            if await _reconcile(env, task, account, year, month):
-                added = True
+            await _reconcile(env, task, account, year, month)
         except StorageRefused as err:
             if refused is None:
                 refused = err
     if refused is not None:
         raise refused
-    return added
 
 
-async def _reconcile(env: ExpensesEnv, task: TaskContext, account: Account, year: int, month: int) -> bool:
+async def _retry_confirmations(
+    env: ExpensesEnv, task: TaskContext, accounts: dict[str, Account]
+) -> StorageRefused | None:
+    """Retry the ITF confirmation of each matched line whose row still reads calculated (R-G43)."""
+    async with task.transaction() as conn:
+        links = await bank_api.linked_lines(conn)
+        rows = await _book_rows(conn, {book_row_id for _, book_row_id, _ in links})
+        confirmed = await _confirmed_before(conn, rows)
+    refused: StorageRefused | None = None
+    for code, row_id, amount in links:
+        account = accounts.get(code)
+        row = rows.get(row_id)
+        if account is None or row is None or row.id in confirmed:
+            continue
+        if not _needs_itf_retry(row, account.currency, amount):
+            continue
+        try:
+            await _confirm_itf(env, task, account.currency, [row.id], {row.id: row})
+        except StorageRefused as err:
+            if refused is None:
+                refused = err
+    return refused
+
+
+async def _book_rows(conn: Conn, row_ids: set[int]) -> dict[int, BookRow]:
+    if not row_ids:
+        return {}
+    async with conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute("SELECT * FROM expenses_book_rows WHERE id = ANY(%s)", (list(row_ids),))
+        return {row.id: row for row in await cur.fetchall()}
+
+
+async def _confirmed_before(conn: Conn, rows: dict[int, BookRow]) -> set[int]:
+    """Return the row ids whose ``itf_corrected`` audit already says ``ITF`` (R-G43)."""
+    subjects = [f"book:{row_id}" for row_id in rows]
+    if not subjects:
+        return set()
+    cur = await conn.execute(
+        "SELECT DISTINCT subject FROM k_audit "
+        "WHERE module = 'expenses' AND action = %s "
+        "AND detail->>'new_concept' = %s AND subject = ANY(%s)",
+        (book.ITF_CORRECTED, book.ITF_CONFIRMED, subjects),
+    )
+    return {int(subject.removeprefix("book:")) for (subject,) in await cur.fetchall()}
+
+
+def _needs_itf_retry(row: BookRow, currency: str, amount: Decimal) -> bool:
+    _, out = _columns(row, currency)
+    return (
+        row.kind == "itf" and row.state == "present" and row.concept != book.ITF_CONFIRMED and out == amount
+    )
+
+
+async def _reconcile(env: ExpensesEnv, task: TaskContext, account: Account, year: int, month: int) -> None:
     async with task.transaction() as conn:
         stored = await bank_api.statement_lines(conn, account.code, year, month)
         linked = await bank_api.linked_rows(conn)
@@ -148,8 +200,7 @@ async def _reconcile(env: ExpensesEnv, task: TaskContext, account: Account, year
         listed,
     )
     questions = _questions(account, lines, rows, asks)
-    saved = await _save(task, summary, matched, asks, questions)
-    return bool(fees) and saved
+    await _save(task, summary, matched, asks, questions)
 
 
 async def rows_of(
@@ -340,7 +391,7 @@ async def _save(
     matched: dict[int, int],
     asks: dict[int, int],
     questions: tuple[_Question, ...],
-) -> bool:
+) -> None:
     account = summary.account
     try:
         async with task.transaction() as conn:
@@ -350,8 +401,7 @@ async def _save(
             await _send_summary(task, conn, summary)
             await _send_questions(task, conn, summary, questions)
     except _NotSaved:
-        return False
-    return True
+        return
 
 
 async def _links(conn: Conn, task: TaskContext, summary: _Summary, matched: dict[int, int]) -> dict[int, int]:
