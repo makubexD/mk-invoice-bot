@@ -137,7 +137,7 @@ async def test_the_usual_supplier_is_offered_and_takes_what_it_sells(
     assert "120 × Gaseosa A" in replies[-1].text
     assert "Caja B" not in replies[-1].text
     assert "Bebidas Alfa (última compra 01/2027)" in replies[-1].text
-    assert _titles(replies) == ["Bebidas Alfa", "Añadir otro", "Otro proveedor"]
+    assert _titles(replies) == ["Bebidas Alfa", "Añadir otro", "Otro proveedor", "Volver"]
 
     chosen = await chat.press(_press(replies, "Bebidas Alfa"))
 
@@ -212,7 +212,7 @@ async def test_a_searched_supplier_that_sells_none_takes_every_line(
     _, replies = await _ask(db_pool, chat, [(soda, Decimal(5)), (box, Decimal(2))])
 
     assert replies[-1].rule_id == "CP-003"
-    assert _titles(replies) == ["Otro proveedor"]
+    assert _titles(replies) == ["Otro proveedor", "Volver"]
 
     asked = await chat.press(_press(replies, "Otro proveedor"))
     found = await chat.send("gama")
@@ -239,8 +239,8 @@ async def test_a_hidden_supplier_is_never_offered(db_pool: Pool, tmp_path: Path)
     pressed = await chat.press(f"com_sup_{alfa}")
 
     assert replies[-1].rule_id == "CP-003"
-    assert _titles(replies) == ["Otro proveedor"]
-    assert searched[-1].buttons == ()
+    assert _titles(replies) == ["Otro proveedor", "Volver"]
+    assert _titles(searched) == ["Volver"]
     assert pressed[-1].rule_id == "CP-003"
 
 
@@ -258,7 +258,7 @@ async def test_a_later_sellers_page_has_volver_to_the_first(db_pool: Pool, tmp_p
     back = await chat.press(_press(second, "Volver"))
 
     assert first[-1].rule_id == "CP-003"
-    assert _titles(first)[-2:] == ["Más", "Otro proveedor"]
+    assert _titles(first)[-3:] == ["Más", "Otro proveedor", "Volver"]
     assert _titles(second)[-2:] == ["Volver", "Otro proveedor"]
     assert _titles(back) == _titles(first)
 
@@ -275,13 +275,13 @@ async def test_a_later_supplier_search_page_has_volver_to_the_first(db_pool: Poo
     assert asked[-1].rule_id == "CP-005"
     assert first[-1].rule_id == "CP-005"
     assert len(first[-1].buttons) <= 10
-    assert _titles(first) == [f"Proveedor {n:02d}" for n in range(1, 10)] + ["Más"]
-    assert "Volver" not in _titles(first)
+    assert _titles(first) == [f"Proveedor {n:02d}" for n in range(1, 9)] + ["Más", "Volver"]
+    assert _titles(first)[-1] == "Volver"
 
     second = await chat.press(_press(first, "Más"))
 
     assert len(second[-1].buttons) <= 10
-    assert _titles(second) == [f"Proveedor {n:02d}" for n in range(10, 18)] + ["Más", "Volver"]
+    assert _titles(second) == [f"Proveedor {n:02d}" for n in range(9, 17)] + ["Más", "Volver"]
 
     back = await chat.press(_press(second, "Volver"))
 
@@ -290,7 +290,7 @@ async def test_a_later_supplier_search_page_has_volver_to_the_first(db_pool: Poo
     third = await chat.press(_press(second, "Más"))
 
     assert len(third[-1].buttons) <= 10
-    assert _titles(third) == [f"Proveedor {n:02d}" for n in range(18, 21)] + ["Volver"]
+    assert _titles(third) == [f"Proveedor {n:02d}" for n in range(17, 21)] + ["Volver"]
 
 
 async def test_more_than_nine_suppliers_are_paged(db_pool: Pool, tmp_path: Path) -> None:

@@ -43,6 +43,7 @@ async def show(ctx: ModuleContext, request: records.Request) -> None:
             button("isfinal", ctx.texts["CP-133"], arg),
             *ask,
             button("notfinal", ctx.texts["CP-126"], arg),
+            button("card", ctx.texts["CP-112"], request.id),
         ),
         record=await _record(ctx, request),
         supplier=await supplier_name(ctx, request.supplier_id),

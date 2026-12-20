@@ -66,7 +66,7 @@ async def test_a_replacement_is_out_of_the_total_until_accepted(
     assert [reply.rule_id for reply in saved[-2:]] == ["CP-017", "CP-027"]
     assert "pediste Gaseosa A" in saved[-1].text
     assert "ofrece Nectar C · S/ 3.00" in saved[-1].text
-    assert _titles(saved) == ["Aceptar reemplazo", "Rechazar"]
+    assert _titles(saved) == ["Aceptar reemplazo", "Rechazar", "Volver"]
     assert await _versions(db_pool) == [(1, False, Decimal("0.00"), Decimal("0.00"), None, None)]
     assert await _lines(db_pool) == [(soda, nectar, "pending")]
     assert await _history(db_pool) == [(Decimal("3.0000"), False, "typed", None)]

@@ -18,9 +18,12 @@ from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import money as purchase_money
 from invoicebot.modules.purchases import pay_mail, payments, quote_files, records, thread_mail
 from invoicebot.modules.purchases.screens import (
+    REASK,
     ROWS,
     SCREENS,
     Seams,
+    ask_at,
+    back_row,
     button,
     expense_closed,
     may_pay,
@@ -129,6 +132,7 @@ async def _ask_amount(ctx: ModuleContext, request: records.Request) -> None:
     await ctx.reply(
         "CP-049",
         record=await record_of(ctx, request),
+        buttons=(back_row(ctx),),
         owed=money(await owed_on(ctx, request), request.currency),
         supplier=await supplier_name(ctx, request.supplier_id),
         bank=bank,
@@ -140,7 +144,7 @@ async def start(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str,
     """Ask the first question of a flow; nothing is saved before the last answer."""
     if (request := await _allowed(ctx, seams, msg, arg, kind)) is None:
         return
-    await ctx.set_focus(_AMOUNT, {"request": request.id, "kind": kind})
+    await ask_at(ctx, _AMOUNT, {"request": request.id, "kind": kind})
     await FLOWS[kind].ask_amount(ctx, request)
 
 
@@ -181,7 +185,11 @@ async def _ask_account(
     rows = [_account_button(ctx, request, first)]
     if others:
         rows.append(button("payother", ctx.texts["CP-138"], request.id))
-    await ctx.reply(_flow(state).account_text, record=await record_of(ctx, request), buttons=tuple(rows))
+    await ctx.reply(
+        _flow(state).account_text,
+        record=await record_of(ctx, request),
+        buttons=(*rows, back_row(ctx)),
+    )
 
 
 @step(_AMOUNT)
@@ -194,7 +202,7 @@ async def _typed_amount(ctx: ModuleContext, seams: Seams, msg: InboundMessage, t
         await flow.ask_amount(ctx, request)
         return
     state = {**state, "amount": str(amount)}
-    await ctx.set_focus(_ACCOUNT, state)
+    await ask_at(ctx, _ACCOUNT, state)
     await _ask_account(ctx, seams, request, state)
 
 
@@ -225,7 +233,7 @@ async def _other_account(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     state, request = found
     offset = number_in(first)
     rest = _accounts(ctx, seams, request.currency)[1:][offset:]
-    room = ROWS - (1 if offset else 0)
+    room = ROWS - 1
     shown = rest if len(rest) <= room else rest[: room - 1]
     rows = [_account_button(ctx, request, account) for account in shown]
     turns = page_turns(
@@ -234,12 +242,17 @@ async def _other_account(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
         button("payother", ctx.texts["CP-163"], f"{request.id}_{offset + len(shown)}"),
         button("payother", ctx.texts["CP-112"], f"{request.id}_0"),
     )
-    await ctx.reply(_flow(state).account_text, record=await record_of(ctx, request), buttons=(*rows, *turns))
+    fixed = (back_row(ctx),) if offset == 0 else ()
+    await ctx.reply(
+        _flow(state).account_text,
+        record=await record_of(ctx, request),
+        buttons=(*rows, *turns, *fixed),
+    )
 
 
 async def _ask_proof(ctx: ModuleContext, request: records.Request, code: str) -> None:
     text = "CP-052" if code == expenses_api.CASH_CODE else "CP-051"
-    await ctx.reply(text, record=await record_of(ctx, request))
+    await ctx.reply(text, record=await record_of(ctx, request), buttons=(back_row(ctx),))
 
 
 @screen("payfrom")
@@ -254,10 +267,10 @@ async def _picked(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         return
     state = {**state, "account": account.code}
     if account.currency != request.currency:
-        await ctx.set_focus(_CONVERTED, state)
+        await ask_at(ctx, _CONVERTED, state)
         await _ask_converted(ctx, request, account)
         return
-    await ctx.set_focus(_PROOF, {**state, "account_amount": state["amount"]})
+    await ask_at(ctx, _PROOF, {**state, "account_amount": state["amount"]})
     await _ask_proof(ctx, request, account.code)
 
 
@@ -265,6 +278,7 @@ async def _ask_converted(ctx: ModuleContext, request: records.Request, account: 
     await ctx.reply(
         "CP-081",
         record=await record_of(ctx, request),
+        buttons=(back_row(ctx),),
         account=account.name,
         account_currency=account.currency,
     )
@@ -281,8 +295,8 @@ def _drafted(
 async def _pick_again(
     ctx: ModuleContext, seams: Seams, request: records.Request, state: dict[str, Any]
 ) -> None:
-    state = {name: state[name] for name in ("request", "kind", "amount")}
-    await ctx.set_focus(_ACCOUNT, state)
+    state = {name: state[name] for name in ("request", "kind", "amount", "ask", "trail") if name in state}
+    await ask_at(ctx, _ACCOUNT, state)
     await _ask_account(ctx, seams, request, state)
 
 
@@ -297,7 +311,7 @@ async def _typed_converted(ctx: ModuleContext, seams: Seams, msg: InboundMessage
     if (amount := typed_amount(text)) is None:
         await _ask_converted(ctx, request, account)
         return
-    await ctx.set_focus(_PROOF, {**state, "account_amount": str(amount)})
+    await ask_at(ctx, _PROOF, {**state, "account_amount": str(amount)})
     await _ask_proof(ctx, request, account.code)
 
 
@@ -312,7 +326,7 @@ async def _proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: s
         return
     flow, amount = _flow(state), Decimal(state["amount"])
     if not await flow.takes(ctx, request, amount):  # another refund was saved while this one waited
-        await ctx.set_focus(_AMOUNT, {name: state[name] for name in ("request", "kind")})
+        await ask_at(ctx, _AMOUNT, {name: state[name] for name in ("request", "kind")})
         await flow.ask_amount(ctx, request)
         return
     try:
@@ -337,7 +351,60 @@ async def _refuse(
     if not msg.attachments:
         await _ask_proof(ctx, request, state["account"])
         return
-    await ctx.reply("CP-059", record=await record_of(ctx, request), kind=ctx.texts["CP-518"])
+    await ctx.reply(
+        "CP-059",
+        record=await record_of(ctx, request),
+        buttons=(back_row(ctx),),
+        kind=ctx.texts["CP-518"],
+    )
+
+
+async def _reask_amount(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask the flow's amount question again for "Volver" (R-K46)."""
+    if (request := await _drafting(ctx, seams, msg, state)) is None:
+        return
+    await ask_at(ctx, _AMOUNT, state)
+    await _flow(state).ask_amount(ctx, request)
+
+
+async def _reask_account(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]
+) -> None:
+    """Ask for the account again for "Volver" (R-K46)."""
+    if (request := await _drafting(ctx, seams, msg, state)) is None:
+        return
+    await ask_at(ctx, _ACCOUNT, state)
+    await _ask_account(ctx, seams, request, state)
+
+
+async def _reask_converted(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]
+) -> None:
+    """Ask for the account's amount again for "Volver" (R-K46)."""
+    if (request := await _drafting(ctx, seams, msg, state)) is None:
+        return
+    if (account := _drafted(ctx, seams, request, state)) is None:
+        await _pick_again(ctx, seams, request, state)
+        return
+    await ask_at(ctx, _CONVERTED, state)
+    await _ask_converted(ctx, request, account)
+
+
+async def _reask_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the proof again for "Volver" (R-K46)."""
+    if (request := await _drafting(ctx, seams, msg, state)) is None:
+        return
+    if (account := _drafted(ctx, seams, request, state)) is None:
+        await _pick_again(ctx, seams, request, state)
+        return
+    await ask_at(ctx, _PROOF, state)
+    await _ask_proof(ctx, request, account.code)
+
+
+REASK[_AMOUNT] = _reask_amount
+REASK[_ACCOUNT] = _reask_account
+REASK[_CONVERTED] = _reask_converted
+REASK[_PROOF] = _reask_proof
 
 
 async def written(
@@ -392,12 +459,20 @@ async def _confirm(
     owed = money(left, request.currency)
     if (thread := await thread_mail.of(ctx, request)) is None:
         text_id = "CP-170" if left else "CP-171"
-        await ctx.reply(text_id, record=record, amount=amount, account=paid.account.name, owed=owed)
+        await ctx.reply(
+            text_id,
+            buttons=(button("card", ctx.texts["CP-112"], request.id),),
+            record=record,
+            amount=amount,
+            account=paid.account.name,
+            owed=owed,
+        )
         return
+    held = await pay_mail.hold(ctx, msg, request.id, said.payment_id, amount, said.proof or "")
     await ctx.reply(
         "CP-053" if left else "CP-054",
         record=record,
-        buttons=await pay_mail.hold(ctx, msg, request.id, said.payment_id, amount, said.proof or ""),
+        buttons=(*held, button("card", ctx.texts["CP-112"], request.id)),
         supplier=thread.supplier.short_name,
         amount=amount,
         account=paid.account.name,

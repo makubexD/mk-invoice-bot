@@ -49,8 +49,8 @@ async def test_the_second_priced_offer_opens_the_comparison(
 
     assert compared[-1].rule_id == "CP-038"
     assert "Respondieron 2 de 2" in compared[-1].text
-    assert _titles(compared) == ["Bebidas Beta", "Bebidas Alfa"]
-    assert _described(compared) == ["S/ 20.00 · la menor", "S/ 30.00"]
+    assert _titles(compared) == ["Bebidas Beta", "Bebidas Alfa", "Volver"]
+    assert _described(compared) == ["S/ 20.00 · la menor", "S/ 30.00", None]
     chosen = await chat.press(_press(compared, "Bebidas Alfa"))
     assert chosen[-1].rule_id == "CP-033"
     done = await chat.press(_press(chosen, "Solo pagar"))
@@ -61,6 +61,22 @@ async def test_the_second_priced_offer_opens_the_comparison(
 
     assert again[-1].rule_id == "CP-169"
     assert await _states(db_pool) == [("accepted", 1), ("rejected", None)]
+
+
+async def test_volver_on_the_comparison_opens_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on CP-038 opens the request card."""
+    (alfa, beta), (soda,) = await _seed(db_pool, ["Bebidas Alfa", "Bebidas Beta"], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    me = await chat.ready()
+    first = await _draft(db_pool, me, alfa, [soda])
+    second = await _draft(db_pool, me, beta, [soda])
+    await _priced(chat, first, "3")
+
+    compared = await _priced(chat, second, "2")
+    back = await chat.press(_press(compared, "Volver"))
+
+    assert compared[-1].rule_id == "CP-038"
+    assert back[-1].rule_id == "CP-169"
 
 
 async def test_the_card_orders_the_only_offer_that_came(db_pool: Pool, tmp_path: Path) -> None:
@@ -104,6 +120,7 @@ async def test_ties_and_incomplete_offers(db_pool: Pool, tmp_path: Path) -> None
         "S/ 10.00 · incompleta, falta 1 línea",
         "S/ 40.00 · la menor",
         "S/ 40.00 · la menor",
+        None,
     ]
 
 
@@ -120,7 +137,7 @@ async def test_two_currencies_have_no_lowest(db_pool: Pool, tmp_path: Path) -> N
     await _priced(chat, first, "3")
     compared = await _priced(chat, second, "2")
 
-    assert _described(compared) == ["USD 20.00", "S/ 30.00"]
+    assert _described(compared) == ["USD 20.00", "S/ 30.00", None]
 
 
 async def test_other_products_are_not_compared(db_pool: Pool, tmp_path: Path) -> None:

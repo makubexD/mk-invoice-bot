@@ -60,7 +60,7 @@ async def test_enviar_mails_the_proof_once(db_pool: Pool, tmp_path: Path, channe
 
     offered = _offer(await pay(chat, request, "5"))
     assert "Faltan S/ 18.60" in offered[0].text
-    assert _titles(offered) == ["Enviar", "Solo guardar"]
+    assert _titles(offered) == ["Enviar", "Solo guardar", "Volver"]
     send = _press(offered, "Enviar")
     await chat.press(send)
     await chat.press(send)
@@ -88,6 +88,38 @@ async def test_solo_guardar_keeps_the_payment_and_sends_nothing(db_pool: Pool, t
     assert len(await _rows(db_pool, _PAYMENTS)) == 1
 
 
+@pytest.mark.parametrize(("amount", "rule_id"), [("5", "CP-053"), ("23.60", "CP-054")])
+async def test_volver_on_a_saved_payment_opens_the_card(
+    db_pool: Pool, tmp_path: Path, amount: str, rule_id: str
+) -> None:
+    """R-K46: CP-053 and CP-054 carry "Volver" that opens the request card."""
+    world = Paying(db_pool, tmp_path)
+    chat = world.chat()
+    request = await _asked_by_mail(world, chat)
+    offered = _offer(await pay(chat, request, amount))
+
+    back = await chat.press(_press(offered, "Volver"))
+
+    assert offered[0].rule_id == rule_id
+    assert back[-1].rule_id == "CP-093"
+
+
+@pytest.mark.parametrize(("amount", "rule_id"), [("5", "CP-170"), ("23.60", "CP-171")])
+async def test_volver_on_a_payment_without_a_thread_opens_the_card(
+    db_pool: Pool, tmp_path: Path, amount: str, rule_id: str
+) -> None:
+    """R-K46: CP-170 and CP-171 carry "Volver" that opens the request card."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+    replies = await pay(chat, request, amount)
+    saved = replies[0]
+
+    back = await chat.press(next(b.id for b in saved.buttons if b.title == "Volver"))
+
+    assert saved.rule_id == rule_id
+    assert back[-1].rule_id == "CP-093"
+
+
 async def test_cash_is_asked_too(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q64: cash files a proof, so the supplier can be told."""
     world = Paying(db_pool, tmp_path)
@@ -109,14 +141,13 @@ async def test_otra_cuenta_later_pages_have_volver_to_the_first(db_pool: Pool, t
 
     assert first[-1].rule_id == "CP-050"
     assert len(first[-1].buttons) <= 10
-    assert _titles(first) == [f"Banco {n:02d}" for n in range(1, 10)] + ["Más"]
-    assert "Volver" not in _titles(first)
+    assert _titles(first) == [f"Banco {n:02d}" for n in range(1, 9)] + ["Más", "Volver"]
 
     second = await chat.press(_press(first, "Más"))
 
     assert second[-1].rule_id == "CP-050"
     assert len(second[-1].buttons) <= 10
-    assert _titles(second) == [f"Banco {n:02d}" for n in range(10, 18)] + ["Más", "Volver"]
+    assert _titles(second) == [f"Banco {n:02d}" for n in range(9, 17)] + ["Más", "Volver"]
 
     back = await chat.press(_press(second, "Volver"))
 
@@ -126,7 +157,7 @@ async def test_otra_cuenta_later_pages_have_volver_to_the_first(db_pool: Pool, t
 
     assert third[-1].rule_id == "CP-050"
     assert len(third[-1].buttons) <= 10
-    assert _titles(third) == ["Banco 18", "Banco 19", "Efectivo", "Volver"]
+    assert _titles(third) == ["Banco 17", "Banco 18", "Banco 19", "Efectivo", "Volver"]
 
 
 async def test_with_no_thread_nothing_is_asked(db_pool: Pool, tmp_path: Path) -> None:

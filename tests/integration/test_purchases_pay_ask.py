@@ -97,7 +97,7 @@ async def test_otra_cuenta_pages_and_a_later_account_can_be_picked(db_pool: Pool
     offered = await chat.send("10")
     first = await chat.press(_press(offered, "Otra cuenta"))
 
-    second = await chat.press(first[-1].buttons[-1].id)
+    second = await chat.press(_press(first, "Más"))
     picked = await chat.press(_press(second, "Banco 13"))
 
     assert "Banco 13" not in _titles(first)

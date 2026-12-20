@@ -81,9 +81,9 @@ async def test_the_place_and_date_save_a_draft(db_pool: Pool, tmp_path: Path, ch
 
     places = await _to_place(chat, "Gaseosa A")
     assert places[-1].rule_id == "CP-006"
-    assert _titles(places) == ["Sede Uno", "Sede Dos", "Otra sede"]
+    assert _titles(places) == ["Sede Uno", "Sede Dos", "Otra sede", "Volver"]
     every = await chat.press(_press(places, "Otra sede"))
-    assert _titles(every) == ["Sede Uno", "Sede Dos", "Sede Tres"]
+    assert _titles(every) == ["Sede Uno", "Sede Dos", "Sede Tres", "Volver"]
     asked = await chat.press(_press(every, "Sede Tres"))
     assert asked[-1].rule_id == "CP-007"
     assert "Sede Tres (anexo 0002)" in asked[-1].text
@@ -94,7 +94,7 @@ async def test_the_place_and_date_save_a_draft(db_pool: Pool, tmp_path: Path, ch
 
     assert saved[-1].rule_id == "CP-009"
     assert "5 × Gaseosa A. Entrega 14/01." in saved[-1].text
-    assert _titles(saved) == ["Enviar", "Ver correo"]
+    assert _titles(saved) == ["Enviar", "Ver correo", "Volver"]
     [(number, supplier, state, placed, _, folder_id)] = await _requests(db_pool)
     assert (supplier, state, placed) == (alfa, "draft", True)
     assert number.startswith("COT-")
@@ -117,7 +117,7 @@ async def test_no_place_on_record_asks_the_date(db_pool: Pool, tmp_path: Path) -
     saved = await chat.send("14/01")
 
     assert saved[-1].rule_id == "CP-012"
-    assert _titles(saved) == ["Escribir correo", "Precio a mano"]
+    assert _titles(saved) == ["Escribir correo", "Precio a mano", "Volver"]
     [(_, _, _, placed, _, _)] = await _requests(db_pool)
     assert not placed
 
@@ -191,7 +191,7 @@ async def test_a_sale_with_drinks_and_boxes_takes_two_presses(db_pool: Pool, tmp
 
 
 async def test_all_places_page_with_volver_to_the_first_page(db_pool: Pool, tmp_path: Path) -> None:
-    """R-K45: CP-006 "Otra sede" page 2 has "Volver" to page 1, and no page has over 10 rows."""
+    """R-K45, R-K46: CP-006 "Otra sede" page 1 ends in "Volver"; page 2 has its own to page 1."""
     alfa, _ = await _one_supplier(db_pool)
     for n in range(1, 13):
         await _branch(db_pool, alfa, f"Sede {n:02d}")
@@ -200,11 +200,13 @@ async def test_all_places_page_with_volver_to_the_first_page(db_pool: Pool, tmp_
     offered = await _to_place(chat, "Gaseosa A")
     first = await chat.press(_press(offered, "Otra sede"))
     assert first[-1].rule_id == "CP-006"
-    assert len(first[-1].buttons) <= 10
-    assert _titles(first)[-1] == "Más"
+    assert len(first[-1].buttons) == 10
+    assert _titles(first)[-1] == "Volver"
+    assert first[-1].buttons[-1].id.startswith("com_back_")
     later = await chat.press(_press(first, "Más"))
     assert len(later[-1].buttons) <= 10
     assert _titles(later)[-1] == "Volver"
+    assert later[-1].buttons[-1].id == "com_plcall_0"
     back = await chat.press(_press(later, "Volver"))
     assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
 

@@ -110,6 +110,19 @@ async def test_an_xml_note_is_filed_and_lowers_what_comes_back(
     assert await _rows(db_pool, _BOOK) == [(1,)]
 
 
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_cp_073_opens_the_card(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-K46: CP-073 carries "Volver" that opens the request card."""
+    chat = _world(db_pool, tmp_path).chat(channel)
+    request = await _overpaid(chat, db_pool)
+
+    saved = await _send(chat, request, _XML)
+    back = await chat.press(_press(saved, "Volver"))
+
+    assert saved[-1].rule_id == "CP-073"
+    assert back[-1].rule_id == "CP-093"
+
+
 async def test_a_pdf_note_asks_the_number_and_the_amount(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q71: CP-076 and CP-072, asked again until they read."""
     chat = _world(db_pool, tmp_path).chat()

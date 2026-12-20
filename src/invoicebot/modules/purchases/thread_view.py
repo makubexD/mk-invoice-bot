@@ -11,7 +11,7 @@ from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.purchases import thread_mail
-from invoicebot.modules.purchases.screens import SCREENS, Seams, screen, visible_request
+from invoicebot.modules.purchases.screens import SCREENS, Seams, button, screen, visible_request
 
 #: Five messages of this size fit one message of the chat.
 _MESSAGES = 5
@@ -50,7 +50,14 @@ async def _thread(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         said = "\n\n".join(entry(mail, zone) for mail in mails)
         async with task.transaction() as conn:
             if said:
-                await task.notify(conn, person, "CP-010", record=heading, mail=said)
+                await task.notify(
+                    conn,
+                    person,
+                    "CP-010",
+                    record=heading,
+                    mail=said,
+                    buttons=(button("card", ctx.texts["CP-112"], request.id),),
+                )
             else:
                 await task.notify(conn, person, "CP-195", record=heading)
 

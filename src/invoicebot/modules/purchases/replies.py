@@ -13,6 +13,7 @@ from invoicebot.modules.purchases.mail_events import SNIPPET_CHARS
 from invoicebot.modules.purchases.screens import (
     SCREENS,
     Seams,
+    button,
     number_in,
     screen,
     supplier_name,
@@ -23,12 +24,16 @@ from invoicebot.modules.purchases.screens import (
 async def _answer(
     ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str, text_id: str, mail: str = ""
 ) -> None:
-    """Reply about the request ``arg`` names; one this person may not see opens the home."""
+    """Reply about the request ``arg`` names; one this person may not see opens the home.
+
+    CP-010 ("Ver correo") carries "Volver" to the request card (R-K46).
+    """
     if (request := await visible_request(ctx, arg)) is None:
         await SCREENS["home"](ctx, seams, msg, "")
         return
     record = f"{request.number} · {await supplier_name(ctx, request.supplier_id) or ''}"
-    await ctx.reply(text_id, record=record, mail=mail)
+    buttons = (button("card", ctx.texts["CP-112"], request.id),) if text_id == "CP-010" else ()
+    await ctx.reply(text_id, record=record, mail=mail, buttons=buttons)
 
 
 @screen("wait")

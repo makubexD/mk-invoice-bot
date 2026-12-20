@@ -76,7 +76,7 @@ async def test_a_doubtful_line_asks_which_product(db_pool: Pool, tmp_path: Path,
     await chat.press("com_byproduct")
 
     found = await chat.send("Gaseosa")
-    assert sorted(_titles(found)) == ["Gaseosa Cola", "Gaseosa Lima"]
+    assert sorted(_titles(found)) == ["Gaseosa Cola", "Gaseosa Lima", "Volver"]
     await chat.press(_press(found, "Gaseosa Cola"))
 
     which = await chat.send("4 Gaseosa")
@@ -129,7 +129,7 @@ async def test_by_category_picks_the_supplier_first(db_pool: Pool, tmp_path: Pat
     assert categories[-1].rule_id == "CP-096"
     suppliers = await chat.press(_press(categories, "Bebidas"))
     assert suppliers[-1].rule_id == "CP-097"
-    assert _titles(suppliers) == ["Bebidas Alfa"]
+    assert _titles(suppliers) == ["Bebidas Alfa", "Volver"]
     lines = await chat.press(_press(suppliers, "Bebidas Alfa"))
     assert lines[-1].rule_id == "CP-095"
 
@@ -211,7 +211,13 @@ async def test_a_long_history_is_paged(db_pool: Pool, tmp_path: Path) -> None:
     assert len(first[-1].buttons) == 10
     second = await chat.press(_press(first, "Más"))
     assert len(second[-1].buttons) <= 10
-    assert _titles(second) == ["COT-2027-003", "COT-2027-002", "COT-2027-001", "Volver"]
+    assert _titles(second) == [
+        "COT-2027-004",
+        "COT-2027-003",
+        "COT-2027-002",
+        "COT-2027-001",
+        "Volver",
+    ]
     back = await chat.press(_press(second, "Volver"))
     assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
 
@@ -228,8 +234,9 @@ async def test_by_category_pages_with_volver_to_the_first_page(
 
     first = await chat.press("com_bycategory")
     assert first[-1].rule_id == "CP-096"
-    assert len(first[-1].buttons) <= 10
-    assert _titles(first)[-1] == "Más"
+    assert len(first[-1].buttons) == 10
+    assert "Más" in _titles(first)
+    assert _titles(first)[-1] == "Volver"
     later = await chat.press(_press(first, "Más"))
     assert len(later[-1].buttons) <= 10
     assert _titles(later)[-1] == "Volver"
@@ -252,8 +259,9 @@ async def test_category_suppliers_page_with_volver_to_the_first_page(
 
     first = await chat.press(_press(categories, "Bebidas"))
     assert first[-1].rule_id == "CP-097"
-    assert len(first[-1].buttons) <= 10
-    assert _titles(first)[-1] == "Más"
+    assert len(first[-1].buttons) == 10
+    assert "Más" in _titles(first)
+    assert _titles(first)[-1] == "Volver"
     later = await chat.press(_press(first, "Más"))
     assert len(later[-1].buttons) <= 10
     assert _titles(later)[-1] == "Volver"

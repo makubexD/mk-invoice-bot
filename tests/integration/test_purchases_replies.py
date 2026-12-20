@@ -22,6 +22,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
 )
 from integration.task_context import task_context
 from integration.test_purchases_send import asking, state_of
+from integration.test_purchases_supplier import _press, _titles
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.store.db import Pool
 
@@ -111,6 +112,20 @@ async def test_text_only_offers_to_wait_or_read_it(db_pool: Pool, tmp_path: Path
     (shown,) = await chat.press(read)
     assert (shown.rule_id, "xxxx" in shown.text) == ("CP-010", True)
     assert await state_of(db_pool, request) == "sent"
+
+
+async def test_ver_correo_carries_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: CP-010 from "Ver correo" carries "Volver" to the request card."""
+    chat, mail, _request = await _sent_request(db_pool, tmp_path)
+    told = await _answered(db_pool, chat, mail)
+    read = _ids(told[0])[2]
+
+    shown = await chat.press(read)
+    back = await chat.press(_press(shown, "Volver"))
+
+    assert shown[-1].rule_id == "CP-010"
+    assert _titles(shown) == ["Volver"]
+    assert back[-1].rule_id == "CP-168"
 
 
 @pytest.mark.parametrize(

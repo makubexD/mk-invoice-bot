@@ -97,6 +97,21 @@ async def test_rechazar_keeps_the_previous_version(db_pool: Pool, tmp_path: Path
     assert await _cost(db_pool) == Decimal(2)
 
 
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_cp_042_opens_the_card(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-K46: "Volver" on CP-042 opens the request card, with the channel's buttons rule."""
+    world = Paying(db_pool, tmp_path)
+    chat = world.chat(channel)
+    request = await _asked_by_mail(world, chat)
+    compared = await _reprice(chat, request, "3")
+
+    back = await chat.press(_press(compared, "Volver"))
+
+    assert compared[-1].rule_id == "CP-042"
+    assert _titles(compared) == ["Es la final", "Pedir otro cambio", "Rechazar", "Volver"]
+    assert back[-1].rule_id == "CP-093"
+
+
 async def test_an_old_versions_button_changes_nothing(db_pool: Pool, tmp_path: Path) -> None:
     """E-D385: only the newest version can be answered."""
     chat = Paying(db_pool, tmp_path).chat()

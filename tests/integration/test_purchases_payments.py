@@ -224,3 +224,19 @@ async def test_without_expenses_there_is_no_pay_row(db_pool: Pool, tmp_path: Pat
 
     assert "Pagar" not in _titles(card)
     assert "¿Cuánto pagaste" not in card[-1].text
+
+
+async def test_saved_payment_and_next_row_keep_a_button_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: CP-055 and CP-056 keep "Listo" to the request card."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+
+    first = await pay(chat, request, "5")
+    second = await pay(chat, request, "18.60")
+    card = await chat.press(_press(first, "Listo"))
+
+    assert first[1].rule_id == "CP-055"
+    assert second[1].rule_id == "CP-056"
+    assert "Listo" in _titles(first)
+    assert "Listo" in _titles(second)
+    assert card[-1].rule_id == "CP-093"

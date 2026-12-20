@@ -83,5 +83,8 @@ async def _show(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
         return
     thread, mail = held
     draft = await draft_of(ctx, thread, mail)
-    send = (button("postmail", ctx.texts["CP-115"], arg),)
-    await ctx.reply("CP-010", record=thread.heading, mail=draft.body[:SHOWN_CHARS], buttons=send)
+    buttons = (
+        button("postmail", ctx.texts["CP-115"], arg),
+        button("card", ctx.texts["CP-112"], thread.request.id),
+    )
+    await ctx.reply("CP-010", record=thread.heading, mail=draft.body[:SHOWN_CHARS], buttons=buttons)
