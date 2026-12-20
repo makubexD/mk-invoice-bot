@@ -1,7 +1,7 @@
 """File one statement a person sent: read it, name it, keep it in Drive and record it (R-G33).
 
-The file as sent stays in memory: only the copy that opens with no password reaches Drive, and neither the
-database nor a log line ever holds the bytes or the text of a statement.
+The file as sent stays in memory: only the copy that opens with no password reaches Drive. The database
+holds the movement lines once read, never the bytes or the whole text, and a log line holds neither.
 
 A PDF is read after its message commits, one at a time, so the intake never holds more than one pool
 connection and none while it reads. Lock order: the month, then the person, taken last to answer.
@@ -28,16 +28,22 @@ from invoicebot.kernel.registry import (
     TaskContext,
 )
 from invoicebot.kernel.storage import DriveItem, Folders
-from invoicebot.modules.bank import coverage, ids, statement, store
+from invoicebot.modules.bank import coverage, ids, lines, statement, store
 from invoicebot.modules.bank.names import (
     account_label,
     currency_word,
+    money,
     month_name,
     parse_file_name,
     statement_file_name,
 )
 from invoicebot.modules.bank.settings import BankSettings
-from invoicebot.modules.bank.texts_es import ACTION_IN_DRIVE, ACTION_PLAIN, ACTION_UNLOCKED
+from invoicebot.modules.bank.texts_es import (
+    ACTION_IN_DRIVE,
+    ACTION_PLAIN,
+    ACTION_UNLOCKED,
+    FIGURE_NAMES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,21 +54,25 @@ _FINISH_S = 10.0
 
 @dataclass(frozen=True)
 class Seams:
-    """What the bank reaches outside the database: Drive, the PDF unlocker and the person's file."""
+    """What the bank reaches outside the database: Drive, the PDF unlocker, the file, the admins and lines."""
 
     folders: Folders
     unlocker: PdfUnlocker
     media: Media
+    lines_on: bool
+    admins: tuple[str, ...]
 
 
 @dataclass
 class _Drive:
-    """The Drive of one filing, whether its upload has started and the row of the file kept there."""
+    """The Drive of one filing, its admins, the lines read and the row of the file kept there."""
 
     folders: Folders
+    admins: tuple[str, ...] = ()
     uploading: bool = False
     save_row: Callable[[store.Conn], Awaitable[object]] | None = None
     row_kept: bool = False
+    read: lines.Read | lines.Mismatch | lines.Unreadable | None = None
 
 
 async def take_statement(
@@ -113,7 +123,7 @@ async def _answer_pdf(task: TaskContext, msg: InboundMessage, settings: BankSett
     # In a thread: it scans text nobody vouches for.
     found = await asyncio.to_thread(statement.match, unlocked.text, settings.active_accounts)
     if isinstance(found, statement.Matched):
-        await _file(task, msg, found, unlocked, settings, seams.folders)
+        await _file(task, msg, found, unlocked, settings, seams)
         return
     async with _answering(task, msg) as ctx:
         await _refuse(ctx, msg, found)
@@ -173,9 +183,9 @@ async def _file(
     found: statement.Matched,
     unlocked: UnlockedPdf,
     settings: BankSettings,
-    folders: Folders,
+    seams: Seams,
 ) -> None:
-    """Keep a matched statement of a closed month."""
+    """Keep a matched statement of a closed month, reading its lines when expenses is on."""
     year, month = found.year, found.month
     if (year, month) > coverage.last_closed(msg.received_at, task.timezone):
         # Filed early, it would keep the whole month's statement out as already filed.
@@ -185,7 +195,9 @@ async def _file(
                 "BA-007", record=ids.RECORD, account=account_label(ctx.texts, found.account), period=period
             )
         return
-    drive = _Drive(folders)
+    drive = _Drive(seams.folders, admins=seams.admins)
+    if seams.lines_on:
+        drive.read = await asyncio.to_thread(lines.read, unlocked.text, year, month)
     await _to_the_end(_record_or_keep_row(task, msg, found, unlocked, settings, drive), drive, found)
 
 
@@ -282,8 +294,14 @@ async def _record(
         row = await store.get_statement(conn, account.code, year, month)
         if row is not None:
             ctx = await task.message_context(conn, msg)
-            await ctx.reply("BA-008", record=ids.RECORD, name=row.file_name)
+            await _already_filed(ctx, found, row, drive)
             return
+        read = drive.read
+        total_in, total_out, closing = (
+            (read.total_in, read.total_out, read.closing)
+            if isinstance(read, lines.Read)
+            else (found.total_in, found.total_out, found.closing)
+        )
         folder_id, kept = await _find_in_drive(found, settings, folders)
         gaps = await _missing_besides(conn, folders, settings, found, last)
         if kept is None:
@@ -299,13 +317,17 @@ async def _record(
             month=month,
             file_id=file_id,
             file_name=name,
-            total_in=found.total_in,
-            total_out=found.total_out,
-            closing_balance=found.closing,
+            total_in=total_in,
+            total_out=total_out,
+            closing_balance=closing,
             filed_by=msg.profile_id,
         )
         await drive.save_row(conn)
+        if isinstance(read, lines.Read):
+            await store.save_lines(conn, account.code, year, month, read)
         ctx = await task.message_context(conn, msg)
+        if isinstance(read, lines.Mismatch | lines.Unreadable):
+            await _tell_admins(ctx, found, read, drive.admins)
         await ctx.audit(
             "statement_filed",
             f"statement:{account.code}:{year}-{month:02d}",
@@ -315,6 +337,52 @@ async def _record(
             ACTION_IN_DRIVE if kept is not None else ACTION_UNLOCKED if unlocked.was_locked else ACTION_PLAIN
         )
         await _confirm(ctx, found, name, action, gaps, last)
+
+
+async def _already_filed(
+    ctx: ModuleContext, found: statement.Matched, row: store.StatementRow, drive: _Drive
+) -> None:
+    """Answer a month already filed, reading its lines once when they were never read (R-G42)."""
+    read = drive.read
+    account, year, month = found.account, found.year, found.month
+    if isinstance(read, lines.Read) and await store.save_lines(ctx.conn, account.code, year, month, read):
+        count = len(read.lines)
+        await ctx.reply("BA-023", record=ids.RECORD, name=row.file_name, count=count)
+        await ctx.audit(
+            "statement_lines_read",
+            f"statement:{account.code}:{year}-{month:02d}",
+            {"count": count},
+        )
+        return
+    if isinstance(read, lines.Mismatch | lines.Unreadable) and not await store.lines_read(
+        ctx.conn, account.code, year, month
+    ):
+        await _tell_admins(ctx, found, read, drive.admins)
+    await ctx.reply("BA-008", record=ids.RECORD, name=row.file_name)
+
+
+async def _tell_admins(
+    ctx: ModuleContext,
+    found: statement.Matched,
+    result: lines.Mismatch | lines.Unreadable,
+    admins: tuple[str, ...],
+) -> None:
+    """Tell every admin the statement's lines did not add up or its totals could not be read (R-G42)."""
+    values: dict[str, object] = {
+        "account": account_label(ctx.texts, found.account),
+        "period": f"{month_name(found.month)} {found.year}",
+    }
+    if isinstance(result, lines.Mismatch):
+        text_id = "BA-024"
+        values |= {
+            "figure": ctx.texts[FIGURE_NAMES[result.figure]],
+            "lines": money(result.lines_sum, found.account.currency),
+            "total": money(result.statement_sum, found.account.currency),
+        }
+    else:
+        text_id = "BA-025"
+    for admin in admins:
+        await ctx.notify(admin, text_id, buttons=(), record=ids.RECORD, **values)
 
 
 async def _find_in_drive(
