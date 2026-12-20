@@ -377,7 +377,7 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   | `month_check_day`     | 1 to 28, default 3: the day the month before is checked                             |
   | `invoice_days_before` | 0 to 90, default 15: how far before an expense its invoice is looked for            |
   | `copy_delay_minutes`  | 1 to 1440, default 5: how often pending work and the copy are written               |
-  | `itf_start`           | empty (default) = off; the 1st of a month, `DD/MM/YYYY`: ITF is calculated from that day. Set it in /admin, and stop typing ITF rows from then |
+  | `itf_start`           | empty (default) = off; the 1st of a month, `DD/MM/YYYY`: ITF is calculated from that day. Set it in /admin (which takes no month before the current one), and stop typing ITF rows from then |
 
 - **Bank accounts** come from `modules.bank.accounts` (E-D047). Gastos reads `code`, `name`, `currency`,
   `sheet_code` (what column A of the book holds for that account) and `active`. Write at least one active account,
