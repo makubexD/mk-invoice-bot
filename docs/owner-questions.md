@@ -1250,7 +1250,7 @@ Bot: Ya tenía Estado BCP 03-2026.pdf.   Bot: Ya tenía Estado BCP 03-2026.pdf y
 | ---------------------------------------------------------------------------------------- | -------------------------------------------------------- |
 | A. As today / B. Save the second PDF next to the first / C. Keep the first, read nothing | B: the numbers in the book come from a file you can open |
 
-- **Decided 2026-12-20: B.** Built (R-G55, E-D749).
+- **Decided 2026-12-20: B.** Built (R-G56, E-D749).
 - **Source:** brief 1220-0257 (from PR #598).
 
 ### 83. Estados de cuenta: a statement sent with no step open goes to invoice capture

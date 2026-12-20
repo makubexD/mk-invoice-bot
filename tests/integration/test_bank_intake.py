@@ -315,7 +315,7 @@ async def bank(db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture) 
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def copy_bank(db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> AsyncIterator[_Bank]:
-    """An open waiting step with expenses on for the statement copy tests (R-G55)."""
+    """An open waiting step with expenses on for the statement copy tests (R-G56)."""
     caplog.set_level("DEBUG")
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
@@ -908,7 +908,7 @@ async def test_a_shutdown_gives_up_on_an_upload_that_never_returns(
 async def test_a_shutdown_gives_up_on_a_copy_upload_that_never_returns(
     copy_bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """R-G55, E-D121, E-D123: a copy upload that never returns is named as unused, not as missing a row."""
+    """R-G56, E-D121, E-D123: a copy upload that never returns is named as unused, not as missing a row."""
     monkeypatch.setattr(intake, "_FINISH_S", 0.1)
     await _seed_month(copy_bank, _with_lines())
     upload = _HeldUpload(copy_bank, monkeypatch)
@@ -925,7 +925,7 @@ async def test_a_shutdown_gives_up_on_a_copy_upload_that_never_returns(
 async def test_a_copy_upload_finishing_in_the_extra_time_is_saved(
     copy_bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """R-G55, E-D123: a copy upload that finishes during the shutdown's extra time logs the copy as saved."""
+    """R-G56, E-D123: a copy upload that finishes during the shutdown's extra time logs the copy as saved."""
     caplog.set_level(logging.INFO, logger=intake.__name__)
     await _seed_month(copy_bank, _with_lines())
     upload = _HeldUpload(copy_bank, monkeypatch)
@@ -949,7 +949,7 @@ async def test_nothing_is_read_from_drive_after_the_upload(bank: _Bank) -> None:
 
 
 async def _seed_month(bank: _Bank, data: bytes, name: str = NAME_PEN) -> tuple[str, str]:
-    """Seed the month's file in Drive and a row whose lines were never read (R-G55)."""
+    """Seed the month's file in Drive and a row whose lines were never read (R-G56)."""
     folder_id = await bank.year_folder("Banco A", "Soles")
     file_id = await bank.folders.put_file(folder_id, name, data, PDF)
     async with bank.pool.connection() as conn:
@@ -969,7 +969,7 @@ async def _seed_month(bank: _Bank, data: bytes, name: str = NAME_PEN) -> tuple[s
 
 
 async def test_different_pdf_for_an_unread_row_is_saved_as_a_copy(copy_bank: _Bank) -> None:
-    """R-G55: a different PDF for a filed month with unread lines is saved as (2) and read; BA-044."""
+    """R-G56: a different PDF for a filed month with unread lines is saved as (2) and read; BA-044."""
     folder_id, first_id = await _seed_month(copy_bank, _with_lines())
     before = len(copy_bank.uploads())
 
@@ -995,7 +995,7 @@ async def test_different_pdf_for_an_unread_row_is_saved_as_a_copy(copy_bank: _Ba
 
 
 async def test_same_plain_pdf_again_for_an_unread_row_is_not_uploaded(copy_bank: _Bank) -> None:
-    """R-G55: the same plain PDF for a filed month with unread lines is not saved again; BA-023."""
+    """R-G56: the same plain PDF for a filed month with unread lines is not saved again; BA-023."""
     folder_id, first_id = await _seed_month(copy_bank, _with_lines())
     before = len(copy_bank.uploads())
 
@@ -1012,7 +1012,7 @@ async def test_same_plain_pdf_again_for_an_unread_row_is_not_uploaded(copy_bank:
 
 
 async def test_same_locked_pdf_again_for_an_unread_row_is_not_uploaded(copy_bank: _Bank) -> None:
-    """R-G55, E-D749: same extracted text as the saved copy, so a locked PDF is not saved again; BA-023."""
+    """R-G56, E-D749: same extracted text as the saved copy, so a locked PDF is not saved again; BA-023."""
     folder_id, first_id = await _seed_month(copy_bank, _with_lines())
     before = len(copy_bank.uploads())
 
@@ -1028,7 +1028,7 @@ async def test_same_locked_pdf_again_for_an_unread_row_is_not_uploaded(copy_bank
 
 
 async def test_different_pdf_after_lines_were_read_is_not_uploaded(copy_bank: _Bank) -> None:
-    """R-G55: once the month's lines were read, a different PDF changes nothing; BA-008."""
+    """R-G56: once the month's lines were read, a different PDF changes nothing; BA-008."""
     first = await copy_bank.send(_with_lines())
     assert [r.rule_id for r in first] == ["BA-002"]
     before = len(copy_bank.uploads())
@@ -1043,7 +1043,7 @@ async def test_different_pdf_after_lines_were_read_is_not_uploaded(copy_bank: _B
 
 
 async def test_different_pdf_whose_lines_do_not_add_up_is_not_uploaded(copy_bank: _Bank) -> None:
-    """R-G55, R-G42: a different PDF whose lines do not add up is not saved; admins get BA-027."""
+    """R-G56, R-G42: a different PDF whose lines do not add up is not saved; admins get BA-027."""
     folder_id, _ = await _seed_month(copy_bank, _with_lines())
     before = len(copy_bank.uploads())
     last_id = await copy_bank.last_outbox_id()
@@ -1059,7 +1059,7 @@ async def test_different_pdf_whose_lines_do_not_add_up_is_not_uploaded(copy_bank
 
 
 async def test_taken_copy_name_gets_the_next_number(copy_bank: _Bank) -> None:
-    """R-G55: when (2) is taken by another content, the copy is saved as (3)."""
+    """R-G56: when (2) is taken by another content, the copy is saved as (3)."""
     folder_id, first_id = await _seed_month(copy_bank, _with_lines())
     await copy_bank.folders.put_file(folder_id, NAME_COPY, _with_lines("ALTURA DOS"), PDF)
     before = len(copy_bank.uploads())
@@ -1077,7 +1077,7 @@ async def test_taken_copy_name_gets_the_next_number(copy_bank: _Bank) -> None:
 
 
 async def test_different_pdf_for_a_drive_file_without_a_row_is_recorded_as_copy(copy_bank: _Bank) -> None:
-    """R-G55: a different PDF for a month only in Drive is saved as (2) and a new row records the copy."""
+    """R-G56: a different PDF for a month only in Drive is saved as (2) and a new row records the copy."""
     folder_id = await copy_bank.year_folder("Banco A", "Soles")
     first_id = await copy_bank.folders.put_file(folder_id, NAME_PEN, _with_lines(), PDF)
     before = len(copy_bank.uploads())
@@ -1108,7 +1108,7 @@ async def test_different_pdf_for_a_drive_file_without_a_row_is_recorded_as_copy(
 async def test_an_unopenable_candidate_counts_as_different_and_gets_a_copy(
     copy_bank: _Bank, candidate: bytes
 ) -> None:
-    """R-G55: a locked or unreadable month file counts as different, so the new PDF is saved as (2)."""
+    """R-G56: a locked or unreadable month file counts as different, so the new PDF is saved as (2)."""
     folder_id, first_id = await _seed_month(copy_bank, candidate)
     before = len(copy_bank.uploads())
 
@@ -1126,7 +1126,7 @@ async def test_an_unopenable_candidate_counts_as_different_and_gets_a_copy(
 async def test_a_failed_unlock_of_the_drive_copy_still_saves_the_statement(
     copy_bank: _Bank, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-G55: a RuntimeError opening the Drive copy leaves it as different; the new PDF is saved as (2)."""
+    """R-G56: a RuntimeError opening the Drive copy leaves it as different; the new PDF is saved as (2)."""
     folder_id, first_id = await _seed_month(copy_bank, _with_lines())
     unlock = copy_bank.unlocker.unlock
 
@@ -1149,7 +1149,7 @@ async def test_a_failed_unlock_of_the_drive_copy_still_saves_the_statement(
 
 
 async def test_custom_pattern_ending_in_cuenta_gets_a_copy(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G55: with a pattern ending in "({cuenta})" a different PDF is saved as the next copy name."""
+    """R-G56: with a pattern ending in "({cuenta})" a different PDF is saved as the next copy name."""
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
     original = "2026-11_SOL (1234).pdf"
@@ -1172,7 +1172,7 @@ async def test_custom_pattern_ending_in_cuenta_gets_a_copy(db_pool: Pool, tmp_pa
 
 
 async def test_a_missing_month_file_and_unreadable_row_file_still_get_the_copy(copy_bank: _Bank) -> None:
-    """R-G55: a row whose file is gone and unreadable still saves a different PDF as (2); BA-044."""
+    """R-G56: a row whose file is gone and unreadable still saves a different PDF as (2); BA-044."""
     copy_bank.folders.fail("read_file", times=1, error=StorageRefused)
     async with copy_bank.pool.connection() as conn:
         await bank_store.record_statement(
@@ -1203,7 +1203,7 @@ async def test_a_missing_month_file_and_unreadable_row_file_still_get_the_copy(c
 
 
 async def test_a_copy_with_the_same_text_is_reused_without_upload(copy_bank: _Bank) -> None:
-    """R-G55: a new PDF with the same text as an earlier copy is not uploaded; BA-044 names (2)."""
+    """R-G56: a new PDF with the same text as an earlier copy is not uploaded; BA-044 names (2)."""
     folder_id, first_id = await _seed_month(copy_bank, _with_lines())
     await copy_bank.folders.put_file(folder_id, NAME_COPY, _with_lines("ALTURA DOS"), PDF)
     before = len(copy_bank.uploads())
@@ -1221,7 +1221,7 @@ async def test_a_copy_with_the_same_text_is_reused_without_upload(copy_bank: _Ba
 
 
 async def test_same_text_as_the_original_for_a_drive_only_month_is_not_uploaded(copy_bank: _Bank) -> None:
-    """R-G55: with no row, a PDF with the same text as the original in Drive is not uploaded."""
+    """R-G56: with no row, a PDF with the same text as the original in Drive is not uploaded."""
     folder_id = await copy_bank.year_folder("Banco A", "Soles")
     original_id = await copy_bank.folders.put_file(folder_id, NAME_PEN, _with_lines(), PDF)
     before = len(copy_bank.uploads())

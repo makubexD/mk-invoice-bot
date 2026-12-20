@@ -62,7 +62,7 @@ _PDF_MIME = "application/pdf"
 MAX_PDF_BYTES = 20_000_000
 #: The extra time an upload cut by the shutdown gets to be recorded (E-D123).
 _FINISH_S = 10.0
-#: A copy of a month's statement in Drive: its name with `` (n)`` before ``.pdf`` (R-G55).
+#: A copy of a month's statement in Drive: its name with `` (n)`` before ``.pdf`` (R-G56).
 _COPY_SUFFIX = re.compile(r" \(\d+\)\.pdf$", re.IGNORECASE)
 _PDF_SUFFIX = ".pdf"
 
@@ -482,7 +482,7 @@ async def _record(
     settings: BankSettings,
     drive: _Drive,
 ) -> None:
-    """Record the statement and put it in Drive unless its file is already there (D10, D11, E-D670, R-G55).
+    """Record the statement and put it in Drive unless its file is already there (D10, D11, E-D670, R-G56).
 
     Nothing is read from Drive after the upload. A person's lock comes with ``source.context``, after
     the last Drive call, so a slow upload never holds up their next message.
@@ -544,7 +544,7 @@ async def _store_file(
     settings: BankSettings,
     drive: _Drive,
 ) -> tuple[str, str, bool]:
-    """The name, id and whether it was uploaded now for a new row's file (R-G33, R-G55)."""
+    """The name, id and whether it was uploaded now for a new row's file (R-G33, R-G56)."""
     if kept is None:
         name = statement_file_name(found.account, found.year, found.month, settings.file_name)
         drive.uploading = True
@@ -565,7 +565,7 @@ async def _filed_copy(
     drive: _Drive,
     row: store.StatementRow,
 ) -> str | None:
-    """Save a different PDF as a `` (n)`` copy of an unread filed month; return the copy's name (R-G55)."""
+    """Save a different PDF as a `` (n)`` copy of an unread filed month; return the copy's name (R-G56)."""
     if not isinstance(drive.read, lines.Read):
         return None
     account, year, month = found.account, found.year, found.month
@@ -585,7 +585,7 @@ async def _different_copy(
     drive: _Drive,
     row: store.StatementRow | None,
 ) -> tuple[str, str, bool] | None:
-    """Compare originals then copies; return a matching copy or upload the next free `` (n)`` (R-G55)."""
+    """Compare originals then copies; return a matching copy or upload the next free `` (n)`` (R-G56)."""
     items = await drive.folders.children(folder_id)
     originals = [item for item in items if _is_month_original(item, found, settings)]
     if row is not None and all(item.id != row.file_id for item in originals):
@@ -607,7 +607,7 @@ async def _different_copy(
 
 
 def _is_month_original(item: DriveItem, found: statement.Matched, settings: BankSettings) -> bool:
-    """Whether ``item``'s raw name reads as the month's statement file (R-G55)."""
+    """Whether ``item``'s raw name reads as the month's statement file (R-G56)."""
     return not item.is_folder and parse_file_name(item.name, [found.account], settings.file_name) == (
         found.account.code,
         found.year,
@@ -616,7 +616,7 @@ def _is_month_original(item: DriveItem, found: statement.Matched, settings: Bank
 
 
 def _is_month_copy(item: DriveItem, found: statement.Matched, settings: BankSettings) -> bool:
-    """Whether only ``item``'s name with `` (n)`` stripped reads as the month's statement file (R-G55)."""
+    """Whether only ``item``'s name with `` (n)`` stripped reads as the month's statement file (R-G56)."""
     if item.is_folder or parse_file_name(item.name, [found.account], settings.file_name) is not None:
         return False
     stripped = _COPY_SUFFIX.sub(_PDF_SUFFIX, item.name)
@@ -628,7 +628,7 @@ def _is_month_copy(item: DriveItem, found: statement.Matched, settings: BankSett
 
 
 async def _same_text(item: DriveItem, text: str, drive: _Drive) -> bool:
-    """Whether the file in Drive opens without a password and has the same text (R-G55)."""
+    """Whether the file in Drive opens without a password and has the same text (R-G56)."""
     try:
         data = await drive.folders.read_file(item.id, MAX_PDF_BYTES)
     except StorageRefused:
@@ -643,7 +643,7 @@ async def _same_text(item: DriveItem, text: str, drive: _Drive) -> bool:
 
 
 def _free_copy_name(items: list[DriveItem], base: str) -> str:
-    """The first ``<base> (n).pdf`` with ``n >= 2`` that no file in the folder has (R-G55)."""
+    """The first ``<base> (n).pdf`` with ``n >= 2`` that no file in the folder has (R-G56)."""
     names = {item.name for item in items}
     stem = base.removesuffix(_PDF_SUFFIX)
     number = 2
@@ -660,7 +660,7 @@ async def _already_filed(
     drive: _Drive,
     copy: str | None,
 ) -> None:
-    """Answer a month already filed, reading its lines once when they were never read (R-G42, R-G55)."""
+    """Answer a month already filed, reading its lines once when they were never read (R-G42, R-G56)."""
     read = drive.read
     account, year, month = found.account, found.year, found.month
     if isinstance(read, lines.Read) and await store.save_lines(ctx.conn, account.code, year, month, read):
@@ -687,7 +687,7 @@ async def _reply_lines_read(
     count: int,
     copy: str | None,
 ) -> None:
-    """Say the lines were read, and that a different PDF was kept as a copy (R-G42, R-G55)."""
+    """Say the lines were read, and that a different PDF was kept as a copy (R-G42, R-G56)."""
     account, year, month = found.account, found.year, found.month
     subject = f"statement:{account.code}:{year}-{month:02d}"
     if copy is not None:
