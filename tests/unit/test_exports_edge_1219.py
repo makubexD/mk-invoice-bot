@@ -34,6 +34,10 @@ def test_an_inspection_answered_no_is_not_announced(line: str) -> None:
         "Inspección: no olvidar llevar los originales",
         "Inspección: NO. Canal rojo: SI",
         "Inspección: SI",
+        "Inspección: no, recién el lunes",
+        "Inspección: no, la hacen el lunes 9am",
+        "Inspección: NO. Será el lunes",
+        "Canal rojo: SI. Inspección: no",
     ],
 )
 def test_an_inspection_is_announced_beside_a_no_that_is_not_an_answer(line: str) -> None:
