@@ -237,7 +237,7 @@ async def _pay(walk: Walk, quote: int, amount: str, evidence: str) -> None:
     assert walk.rules() == ["VE-057"]
     await walk.file(evidence)
     assert walk.rules() == ["VE-059"]
-    assert walk.titles() == ["Confirmar", "Cambiar fecha", "Cambiar"]
+    assert walk.titles() == ["Confirmar", "Cambiar fecha", "Cambiar", "Volver"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
@@ -40,6 +41,21 @@ def _back(replies: Replies) -> str:
     return _button(replies, "Volver")
 
 
+async def _reply(pool: Pool, quote: int, *names: str) -> int:
+    """A verified customer reply to ``quote`` with one attachment per name."""
+    attachments = [{"part": part, "name": name, "file_id": None} for part, name in enumerate(names)]
+    async with pool.connection() as conn:
+        row = await (
+            await conn.execute(
+                "INSERT INTO sales_events (quote_id, kind, message_id, attachments, verified) "
+                "VALUES (%s, 'reply', %s, %s, true) RETURNING id",
+                (quote, f"reply-{quote}", Jsonb(attachments)),
+            )
+        ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_the_steps_end_on_the_card_with_nothing_stored(
     db_pool: Pool, tmp_path: Path, channel: Channel
@@ -69,7 +85,7 @@ async def test_the_steps_end_on_the_card_with_nothing_stored(
     assert shown[-1].rule_id == "VE-059"
     assert "USD 600.00" in shown[-1].text
     assert "voucher.jpg" in shown[-1].text
-    assert [b.title for b in shown[-1].buttons] == ["Confirmar", "Cambiar fecha", "Cambiar"]
+    assert [b.title for b in shown[-1].buttons] == ["Confirmar", "Cambiar fecha", "Cambiar", "Volver"]
     assert await _stored(db_pool) == 0
 
 
@@ -299,4 +315,182 @@ async def test_cambiar_on_the_card_leads_to_an_amount_that_goes_back_to_the_card
     assert asked[-1].rule_id == "VE-054"
     assert [b.title for b in asked[-1].buttons] == ["Volver"]
     assert (await chat.press(_back(asked)))[-1].rule_id == "VE-051"
+    assert await _stored(db_pool) == 0
+
+
+async def test_volver_on_the_evidence_asks_the_account(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on VE-057 asks VE-055 again, with nothing saved."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"ven_pay_{quote}")
+    accounts = await chat.send("600")
+
+    evidence = await chat.press(next(b.id for b in accounts[-1].buttons if b.id.endswith("_usd")))
+
+    assert evidence[-1].rule_id == "VE-057"
+    assert [b.title for b in evidence[-1].buttons] == ["Volver"]
+    assert (await chat.press(_back(evidence)))[-1].rule_id == "VE-055"
+    assert await _stored(db_pool) == 0
+
+
+async def test_volver_on_the_evidence_after_another_currency_asks_that_amount(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" on VE-057 after VE-056 asks VE-056 again."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"ven_pay_{quote}")
+    accounts = await chat.send("100")
+    await chat.press(next(b.id for b in accounts[-1].buttons if b.id.endswith("_pen")))
+
+    evidence = await chat.send("375.50")
+
+    assert evidence[-1].rule_id == "VE-057"
+    assert [b.title for b in evidence[-1].buttons] == ["Volver"]
+    assert (await chat.press(_back(evidence)))[-1].rule_id == "VE-056"
+    assert await _stored(db_pool) == 0
+
+
+async def test_volver_on_the_refused_file_asks_the_account(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on VE-078 asks VE-055 again, with nothing saved."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"ven_pay_{quote}")
+    accounts = await chat.send("600")
+    await chat.press(next(b.id for b in accounts[-1].buttons if b.id.endswith("_usd")))
+
+    refused = await chat.send_file("pago.zip", "application/zip", PHOTO)
+
+    assert refused[-1].rule_id == "VE-078"
+    assert [b.title for b in refused[-1].buttons] == ["Volver"]
+    assert (await chat.press(_back(refused)))[-1].rule_id == "VE-055"
+    assert await _stored(db_pool) == 0
+
+
+async def test_volver_on_the_card_asks_the_evidence_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on VE-059 asks the evidence again; sending it returns to the card."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    shown = await ask_payment(chat, quote, "600")
+
+    assert shown[-1].rule_id == "VE-059"
+    assert [b.title for b in shown[-1].buttons] == ["Confirmar", "Cambiar fecha", "Cambiar", "Volver"]
+    back = await chat.press(_back(shown))
+    assert back[-1].rule_id == "VE-057"
+    assert [b.title for b in back[-1].buttons] == ["Volver"]
+    assert (await chat.send_file("voucher.jpg", "image/jpeg", PHOTO))[-1].rule_id == "VE-059"
+    assert await _stored(db_pool) == 0
+
+
+async def test_volver_on_the_card_after_a_reply_file_asks_the_account(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: with one reply file, "Volver" on VE-059 asks VE-055 without asking for a file."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    event = await _reply(db_pool, quote, "voucher.pdf")
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"ven_rpay_{event}")
+    accounts = await chat.send("600")
+
+    shown = await chat.press(next(b.id for b in accounts[-1].buttons if b.id.endswith("_usd")))
+
+    assert shown[-1].rule_id == "VE-059"
+    assert "voucher.pdf" in shown[-1].text
+    assert (await chat.press(_back(shown)))[-1].rule_id == "VE-055"
+    assert await _stored(db_pool) == 0
+
+
+async def test_volver_on_the_date_shows_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on VE-060 shows VE-059 again, with nothing saved."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    shown = await ask_payment(chat, quote, "600")
+
+    asked = await chat.press(_button(shown, "Cambiar fecha"))
+
+    assert asked[-1].rule_id == "VE-060"
+    assert [b.title for b in asked[-1].buttons] == ["Volver"]
+    again = await chat.press(_back(asked))
+    assert again[-1].rule_id == "VE-059"
+    assert [b.title for b in again[-1].buttons] == ["Confirmar", "Cambiar fecha", "Cambiar", "Volver"]
+    assert await _stored(db_pool) == 0
+
+
+async def test_volver_on_the_card_with_several_reply_files_shows_the_file_list(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: with several reply files, "Volver" on VE-059 shows VE-068 again."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    event = await _reply(db_pool, quote, "voucher.pdf", "recibo.jpg")
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"ven_rpay_{event}")
+    accounts = await chat.send("600")
+
+    listed = await chat.press(next(b.id for b in accounts[-1].buttons if b.id.endswith("_usd")))
+
+    assert listed[-1].rule_id == "VE-068"
+    assert [b.title for b in listed[-1].buttons] == ["voucher.pdf", "recibo.jpg", "Volver"]
+    shown = await chat.press(next(b.id for b in listed[-1].buttons if b.title == "recibo.jpg"))
+    assert shown[-1].rule_id == "VE-059"
+    assert "recibo.jpg" in shown[-1].text
+    again = await chat.press(_back(shown))
+    assert again[-1].rule_id == "VE-068"
+    assert [b.title for b in again[-1].buttons] == ["voucher.pdf", "recibo.jpg", "Volver"]
+    assert await _stored(db_pool) == 0
+
+
+async def test_twelve_reply_files_give_ten_rows(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: twelve reply files fit in one list with "Volver" as its last row."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    names = [f"recibo-{n:02d}.jpg" for n in range(12)]
+    event = await _reply(db_pool, quote, *names)
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"ven_rpay_{event}")
+    accounts = await chat.send("600")
+
+    listed = await chat.press(next(b.id for b in accounts[-1].buttons if b.id.endswith("_usd")))
+
+    assert listed[-1].rule_id == "VE-068"
+    assert len(listed[-1].buttons) == 10
+    assert [b.title for b in listed[-1].buttons] == [*names[:9], "Volver"]
+    assert await _stored(db_pool) == 0
+
+
+async def test_nothing_is_written_before_confirmar(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46, R-Q40: going back and forth before "Confirmar" still saves nothing."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    folders = FakeFolders("root")
+    folders.add_top_folder("example-operations-folder-id")
+    chat = pay_chat(db_pool, tmp_path, "telegram", deps=sales_deps(folders, FakeSheet()))
+    shown = await ask_payment(chat, quote, "600")
+
+    assert await _stored(db_pool) == 0
+    await chat.press(_back(shown))
+    again = await chat.send_file("voucher.jpg", "image/jpeg", PHOTO)
+    assert await _stored(db_pool) == 0
+
+    done = await chat.press(_button(again, "Confirmar"))
+
+    assert "VE-061" in [r.rule_id for r in done]
+    assert await _stored(db_pool) == 1
+
+
+async def test_an_old_confirmar_shows_the_current_summary(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Confirmar" from before going back and changing the amount saves nothing."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    first = await ask_payment(chat, quote, "600")
+    evidence = await chat.press(_back(first))
+    accounts = await chat.press(_back(evidence))
+    assert (await chat.press(_back(accounts)))[-1].rule_id == "VE-054"
+    accounts = await chat.send("700")
+    evidence = await chat.press(next(b.id for b in accounts[-1].buttons if b.id.endswith("_usd")))
+    assert evidence[-1].rule_id == "VE-057"
+    shown = await chat.send_file("voucher.jpg", "image/jpeg", PHOTO)
+    assert shown[-1].rule_id == "VE-059"
+    assert "USD 700.00" in shown[-1].text
+
+    again = await chat.press(_button(first, "Confirmar"))
+
+    assert again[-1].rule_id == "VE-059"
+    assert "USD 700.00" in again[-1].text
+    assert "USD 600.00" not in again[-1].text
     assert await _stored(db_pool) == 0

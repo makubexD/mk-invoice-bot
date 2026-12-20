@@ -43,6 +43,7 @@ DATE: Final = "pay_date"
 CLOSE_NOTE: Final = "pay_close_note"
 
 _ACCOUNT_ROWS: Final = 10
+_FILE_ROWS: Final = 9
 _TOKEN_MAX: Final = 10**9
 _NOTE_MAX: Final = 500
 
@@ -290,28 +291,34 @@ async def _typed_account_amount(ctx: ModuleContext, seams: Seams, msg: InboundMe
 
 
 async def _ask_proof(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> None:
+    """VE-057/058 for the evidence, or VE-068 when the reply brought several files."""
     await ask_at(ctx, PROOF, draft)
+    back = back_row(ctx, quote.id)
+    reply = await replies.get_reply(ctx.conn, draft["event"]) if "event" in draft else None
+    if reply is not None and len(reply.attachments) > 1:
+        # shortcut: a tenth file is not listed; a file can still be sent in the chat instead.
+        rows = tuple(
+            button(
+                "pfile",
+                file["name"][:BUTTONS_LABEL_MAX_CHARS],
+                f"{draft['ask']}_{file['part']}",
+                file["name"],
+            )
+            for file in reply.attachments[:_FILE_ROWS]
+        )
+        await ctx.reply("VE-068", record=quote.number, buttons=(*rows, back))
+        return
     text_id = "VE-058" if draft["account"] == expenses_api.CASH_CODE else "VE-057"
-    await ctx.reply(text_id, record=quote.number)
+    await ctx.reply(text_id, record=quote.number, buttons=(back,))
 
 
 async def _after_account(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Draft) -> None:
-    """The evidence is the reply's file when there is one; VE-068 asks which of several."""
+    """The evidence is the reply's file when there is one; otherwise it is asked for."""
     reply = await replies.get_reply(ctx.conn, draft["event"]) if "event" in draft else None
-    if reply is None or not reply.attachments:
-        await _ask_proof(ctx, quote, draft)
-        return
-    if len(reply.attachments) == 1:
+    if reply is not None and len(reply.attachments) == 1:
         await _with_reply_file(ctx, seams, quote, draft, reply, reply.attachments[0])
         return
-    await ask_at(ctx, PROOF, draft)
-    rows = tuple(
-        button(
-            "pfile", file["name"][:BUTTONS_LABEL_MAX_CHARS], f"{draft['ask']}_{file['part']}", file["name"]
-        )
-        for file in reply.attachments
-    )
-    await ctx.reply("VE-068", record=quote.number, buttons=rows)
+    await _ask_proof(ctx, quote, draft)
 
 
 async def _with_reply_file(  # a payment screen's three, its draft and the file picked
@@ -386,7 +393,12 @@ async def _sent_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
         file, ext = await evidence_of(seams, msg.channel, msg.attachments[0])
     if file is None or ext is None:
         await ask_at(ctx, PROOF, draft)
-        await ctx.reply("VE-078", record=quote.number, kind=ctx.texts["VE-526"])
+        await ctx.reply(
+            "VE-078",
+            record=quote.number,
+            kind=ctx.texts["VE-526"],
+            buttons=(back_row(ctx, quote.id),),
+        )
         return
     proof = {
         "channel": msg.channel,
@@ -398,10 +410,11 @@ async def _sent_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
 
 
 async def show(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Draft) -> None:
-    """VE-059 with "Confirmar", "Cambiar fecha" and "Cambiar"."""
+    """VE-059 with "Confirmar", "Cambiar fecha" and "Cambiar", and "Volver"."""
     if (account := account_of(ctx, seams, draft, quote.currency)) is None:
         await _ask_account(ctx, seams, quote, draft)
         return
+    draft["shown"] = new_ask()
     await ask_at(ctx, CONFIRM, draft)
     amount = drafts.money(quote.currency, Decimal(draft["amount"]))
     if account.currency != quote.currency:
@@ -409,7 +422,7 @@ async def show(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Dr
     await ctx.reply(
         "VE-059",
         record=quote.number,
-        buttons=_confirm_buttons(ctx, draft),
+        buttons=(*_confirm_buttons(ctx, draft), back_row(ctx, quote.id)),
         amount=amount,
         date=shown_date(ctx.settings, date.fromisoformat(draft["on"])),
         account=account.name,
@@ -418,11 +431,11 @@ async def show(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Dr
 
 
 def _confirm_buttons(ctx: ModuleContext, draft: Draft) -> tuple[Button, ...]:
-    ask = draft["ask"]
+    shown = draft["shown"]
     return (
-        button("pok", ctx.texts["VE-159"], ask),
-        button("pdate", ctx.texts["VE-160"], ask),
-        button("pchange", ctx.texts["VE-161"], ask),
+        button("pok", ctx.texts["VE-159"], shown),
+        button("pdate", ctx.texts["VE-160"], shown),
+        button("pchange", ctx.texts["VE-161"], shown),
     )
 
 
@@ -432,7 +445,7 @@ async def confirming(
     """The payment a button of VE-059 is about; an older question's button shows the open one."""
     if (open_ := await open_draft(ctx, seams, msg)) is None:
         return None
-    if ctx.focus is None or ctx.focus.step != CONFIRM or arg != str(open_[0]["ask"]):
+    if ctx.focus is None or ctx.focus.step != CONFIRM or arg != str(open_[0].get("shown")):
         await ask_again(ctx, seams, msg)
         return None
     return open_
@@ -501,7 +514,7 @@ async def _change_date(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
 
 async def _ask_date(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> None:
     await ask_at(ctx, DATE, draft)
-    await ctx.reply("VE-060", record=quote.number)
+    await ctx.reply("VE-060", record=quote.number, buttons=(back_row(ctx, quote.id),))
 
 
 @step(DATE)
@@ -530,7 +543,7 @@ async def _confirm(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: s
     if (open_ := await confirming(ctx, seams, msg, arg)) is None:
         return
     if open_[0].get("resplit") and "split" not in open_[0]:  # R-Q44: a split is asked again
-        await SCREENS["resplit"](ctx, seams, msg, arg)
+        await SCREENS["resplit"](ctx, seams, msg, str(open_[0]["ask"]))
         return
     await register(ctx, seams, msg, open_[0], open_[1])
 
