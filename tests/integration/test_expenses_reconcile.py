@@ -19,6 +19,7 @@ from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
 from integration.task_context import CFG, task_context
 from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import TaskContext
@@ -216,7 +217,11 @@ async def test_a_confirmed_itf_row_of_an_unmatched_month_is_left_and_counted(
     assert (itf_row.concept, itf_row.out_pen) == (book.ITF_CONFIRMED, Decimal("0.10"))
     [sent] = await _sent(db_pool, before)
     assert sent.text == (
-        "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 1. Coinciden: 1.\nITF confirmado: 1 día."
+        "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 1. Coinciden: 1.\n"
+        "ITF confirmado: 1 día.\n"
+        "En el libro y no en el estado:\n"
+        "· 14/11/2026 · salida S/ 2,500.00 · Pago\n"
+        "· 14/11/2026 · salida S/ 1,000.00 · Pago 2"
     )
 
 
@@ -318,3 +323,250 @@ async def test_with_itf_off_nothing_is_matched(db_pool: Any, env: ExpensesEnv, t
     assert [row.kind for row in await _rows(db_pool)] == ["expense"]
     async with db_pool.connection() as conn:
         assert await bank_store.unmatched_statements(conn) == [("BA-PEN", 2026, 11)]
+
+
+async def test_difference_ids_round_trip_through_parse_difference() -> None:
+    """R-G44: the button ids carry the account, month and line both ways and refuse malformed args."""
+    keep, fix = reconcile.difference_ids("BA-PEN", 2026, 11, 7)
+    assert (keep, fix) == ("gas_dfk_BA-PEN:2026-11:7", "gas_dfx_BA-PEN:2026-11:7")
+    assert reconcile.parse_difference("BA-PEN:2026-11:7") == ("BA-PEN", 2026, 11, 7)
+    assert reconcile.parse_difference("ba-pen:2026-11:7") is None
+    assert reconcile.parse_difference("BA-PEN:2026-11") is None
+
+
+async def test_an_itf_difference_sends_one_question_with_both_buttons(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G44: a differing ITF line is asked once with keep and fix buttons and its row stored."""
+    await _prepared(env, task)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (
+            Line(day, "PAGO PROVEEDOR EJEMPLO", "out", Decimal("2500.00")),
+            Line(day, "IMPUESTO ITF", "out", Decimal("0.15")),
+        ),
+    )
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    sent = await _sent(db_pool, before)
+    [summary] = [message for message in sent if not message.buttons]
+    [question] = [message for message in sent if message.buttons]
+    assert summary.text == (
+        "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 2. Coinciden: 1.\nPor preguntar: 1."
+    )
+    assert question.profile_id == OWNER
+    assert question.text == (
+        "Gastos · Banco A · PEN · 14/11/2026\nITF: el libro dice S/ 0.10, el banco S/ 0.15."
+    )
+    assert [(button.id, button.title) for button in question.buttons] == [
+        ("gas_dfk_BA-PEN:2026-11:2", "Está bien"),
+        ("gas_dfx_BA-PEN:2026-11:2", "Corregir"),
+    ]
+    itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    assert (itf_row.concept, itf_row.out_pen) == (book.ITF_CONCEPT, Decimal("0.10"))
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT asked_row_id, book_row_id FROM bank_lines "
+            "WHERE account_code = 'BA-PEN' AND year = 2026 AND month = 11 AND nn = 2"
+        )
+        found = await cur.fetchone()
+    assert found == (itf_row.id, None)
+
+
+async def test_one_line_and_one_row_of_a_day_with_different_amounts_get_a_question(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G44: a lone line and row of the same day and direction with different amounts are asked."""
+    _seed(env, 7, "BA", "14/11/2026", "Taxi centro", None, Decimal("120.00"))
+    await sync.run(env, task, itf_on=True)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "TAXI EJEMPLO", "out", Decimal("125.00")),))
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    sent = await _sent(db_pool, before)
+    [question] = [message for message in sent if message.buttons]
+    assert question.text == (
+        "Gastos · Banco A · PEN · 14/11/2026\nLibro: Taxi centro, S/ 120.00. Banco: TAXI EJEMPLO, S/ 125.00."
+    )
+    assert [button.id for button in question.buttons] == [
+        "gas_dfk_BA-PEN:2026-11:1",
+        "gas_dfx_BA-PEN:2026-11:1",
+    ]
+    [row] = await _rows(db_pool)
+    assert (row.concept, row.out_pen) == ("Taxi centro", Decimal("120.00"))
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT asked_row_id, book_row_id FROM bank_lines "
+            "WHERE account_code = 'BA-PEN' AND year = 2026 AND month = 11 AND nn = 1"
+        )
+        found = await cur.fetchone()
+    assert found == (row.id, None)
+
+
+async def test_an_unmatched_row_of_the_month_is_listed(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G44: a book row of the statement's month that no line matched or asked is listed and left."""
+    _seed(env, 7, "BA", "14/11/2026", "Pago uno", None, Decimal("120.00"))
+    _seed(env, 8, "BA", "20/11/2026", "Taxi", None, Decimal("80.00"))
+    await sync.run(env, task, itf_on=True)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "PAGO EJEMPLO", "out", Decimal("120.00")),))
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    [summary] = await _sent(db_pool, before)
+    assert summary.text == (
+        "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 1. Coinciden: 1.\n"
+        "En el libro y no en el estado:\n"
+        "· 20/11/2026 · salida S/ 80.00 · Taxi"
+    )
+
+
+async def test_a_row_of_the_previous_month_inside_the_window_is_not_listed(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G44: a row of the previous month within 3 days of the statement is neither matched nor listed."""
+    _seed(env, 7, "BA", "31/10/2026", "Octubre", None, Decimal("50.00"))
+    await sync.run(env, task, itf_on=True)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "OTRO EJEMPLO", "out", Decimal("50.00")),))
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    sent = await _sent(db_pool, before)
+    assert len(sent) == 1
+    assert "Octubre" not in sent[0].text
+    assert "En el libro y no en el estado:" not in sent[0].text
+
+
+async def test_twelve_unmatched_rows_list_ten_and_say_how_many_more(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G44: the summary lists at most ten unmatched rows and closes with how many remain."""
+    for index in range(12):
+        _seed(
+            env,
+            7 + index,
+            "BA",
+            f"{index + 1:02d}/11/2026",
+            f"Fila {index + 1}",
+            None,
+            Decimal(f"{10 * (index + 1)}.00"),
+        )
+    await sync.run(env, task, itf_on=True)
+    day = datetime(2026, 11, 20, tzinfo=UTC).date()
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "OTRO EJEMPLO", "out", Decimal("50.00")),))
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    [summary] = await _sent(db_pool, before)
+    lines = summary.text.splitlines()
+    listed = [line for line in lines if line.startswith("· ")]
+    assert len(listed) == 10
+    assert listed[0] == "· 01/11/2026 · salida S/ 10.00 · Fila 1"
+    assert listed[-1] == "· 10/11/2026 · salida S/ 100.00 · Fila 10"
+    assert lines[-1] == "… y 2 más."
+    assert "Fila 11" not in summary.text
+    assert "Fila 12" not in summary.text
+
+
+async def test_a_second_run_of_a_statement_with_a_difference_sends_nothing(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G44: a matched statement with its question asked is not read again."""
+    await _prepared(env, task)
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    await _file_statement(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (
+            Line(day, "PAGO PROVEEDOR EJEMPLO", "out", Decimal("2500.00")),
+            Line(day, "IMPUESTO ITF", "out", Decimal("0.15")),
+        ),
+    )
+    await sync.run(env, task, itf_on=True)
+    before = await _max_outbox(db_pool)
+    rows_before = await _rows(db_pool)
+    writes_before = len(env.sheets.writes)
+
+    await sync.run(env, task, itf_on=True)
+
+    assert await _sent(db_pool, before) == []
+    assert await _rows(db_pool) == rows_before
+    assert len(env.sheets.writes) == writes_before
+
+
+async def test_a_fee_row_is_not_asked_about(db_pool: Any, env: ExpensesEnv, task: TaskContext) -> None:
+    """R-G44: a fee row is never paired with a line, so no difference question is sent for it."""
+    day = datetime(2026, 11, 14, tzinfo=UTC).date()
+    async with db_pool.connection() as conn:
+        await book.record_fee(conn, _account(), "BA-PEN:2026-11:1", day, Decimal("10.00"), NOW)
+        await conn.commit()
+    await sync.run(env, task, itf_on=True)
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, (Line(day, "PAGO EJEMPLO", "out", Decimal("12.00")),))
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    [summary] = await _sent(db_pool, before)
+    assert summary.buttons == []
+    assert "Comisión bancaria" in summary.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT asked_row_id FROM bank_lines "
+            "WHERE account_code = 'BA-PEN' AND year = 2026 AND month = 11 AND nn = 1"
+        )
+        found = await cur.fetchone()
+    assert found == (None,)
+
+
+async def test_a_person_holding_only_admin_gets_no_question(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G44, E-D735: the summary reaches an admin, but a question needs both admin and gastos."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active, created_at) "
+            "VALUES ('ana', 'Ana', 'config', true, %s) "
+            "ON CONFLICT (profile_id) DO UPDATE SET active = true",
+            (NOW,),
+        )
+        await kernel_store.grant(conn, "ana", "admin", OWNER, NOW)
+        await conn.commit()
+    try:
+        _seed(env, 7, "BA", "14/11/2026", "Taxi centro", None, Decimal("120.00"))
+        await sync.run(env, task, itf_on=True)
+        day = datetime(2026, 11, 14, tzinfo=UTC).date()
+        await _file_statement(
+            db_pool, "BA-PEN", 2026, 11, (Line(day, "TAXI EJEMPLO", "out", Decimal("125.00")),)
+        )
+        before = await _max_outbox(db_pool)
+
+        await sync.run(env, task, itf_on=True)
+
+        sent = await _sent(db_pool, before)
+        ana = [message for message in sent if message.profile_id == "ana"]
+        owner_questions = [message for message in sent if message.profile_id == OWNER and message.buttons]
+        assert len(ana) == 1
+        assert ana[0].buttons == []
+        assert "Banco A" in ana[0].text
+        assert len(owner_questions) == 1
+    finally:
+        async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM k_grants WHERE profile_id = 'ana'")
+            await conn.execute("DELETE FROM k_people WHERE profile_id = 'ana'")
+            await conn.commit()

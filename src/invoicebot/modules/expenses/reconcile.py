@@ -1,8 +1,9 @@
-"""Match each read statement's lines to the book and send the summary (R-G43)."""
+"""Match each read statement's lines to the book, ask the differences and send the summary (R-G43, R-G44)."""
 
 from __future__ import annotations
 
 import logging
+import re
 from calendar import monthrange
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -13,12 +14,14 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
+from invoicebot.channels.base import Button
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageRefused
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import book, matching, names
+from invoicebot.modules.expenses import book, matching, names, rights
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.settings import Account
+from invoicebot.modules.expenses.texts_es import PIECES
 
 logger = logging.getLogger(__name__)
 
@@ -31,12 +34,45 @@ _ITF_ONE = "GA-562"
 _ITF_MANY = "GA-563"
 _FEES = "GA-564"
 _LEFT = "GA-565"
-#: The generic body holder of the summary's optional lines.
+_QUESTION_HEADER = "GA-566"
+_ITF_DIFFERENCE = "GA-567"
+_OTHER_DIFFERENCE = "GA-568"
+_LISTED_HEADING = "GA-573"
+_LISTED_ROW = "GA-574"
+_LISTED_MORE = "GA-575"
+#: The generic body holder of the summary and difference questions.
 _BODY = "GA-037"
+_MAX_LISTED = 10
+_DIFFERENCE_ARG = re.compile(r"([A-Z0-9-]{1,12}):([0-9]{4})-([0-9]{2}):([0-9]{1,4})")
+_ITF_CONCEPTS = frozenset(concept.casefold() for concept in book.ITF_CONCEPTS)
 
 
 class _NotSaved(Exception):
     """The statement was already matched or gone; the transaction is rolled back."""
+
+
+@dataclass(frozen=True)
+class _Listed:
+    """One unmatched book row listed at the end of a statement's summary."""
+
+    day: date
+    direction: matching.Direction
+    amount: Decimal
+    concept: str
+
+
+@dataclass(frozen=True)
+class _Question:
+    """One difference question: the bank line and the book row it is paired with."""
+
+    nn: int
+    day: date
+    description: str
+    direction: matching.Direction
+    bank: Decimal
+    concept: str
+    book: Decimal
+    itf: bool
 
 
 @dataclass(frozen=True)
@@ -51,6 +87,7 @@ class _Summary:
     fees: tuple[matching.Line, ...]
     confirmed: int
     left: int
+    listed: tuple[_Listed, ...]
 
 
 async def run(env: ExpensesEnv, task: TaskContext) -> bool:
@@ -88,13 +125,25 @@ async def _reconcile(env: ExpensesEnv, task: TaskContext, account: Account, year
         matching.Line(line.nn, line.day, line.description, line.direction, line.amount) for line in stored
     ]
     matched = matching.match(lines, candidates)
+    asks = matching.differences(lines, candidates, matched)
     confirmed = await _confirm_itf(env, task, account.currency, matched.values(), rows)
     unmatched = [line for line in lines if line.nn not in matched]
     fees = tuple(line for line in unmatched if matching.kind_of(line) == "fee")
+    taken = set(matched.values()) | set(asks.values())
+    listed = _listed(rows.values(), year, month, taken, account.currency)
     summary = _Summary(
-        account, year, month, len(lines), len(matched), fees, confirmed, len(unmatched) - len(fees)
+        account,
+        year,
+        month,
+        len(lines),
+        len(matched),
+        fees,
+        confirmed,
+        len(unmatched) - len(fees),
+        listed,
     )
-    saved = await _save(task, summary, matched)
+    questions = _questions(account, lines, rows, asks)
+    saved = await _save(task, summary, matched, asks, questions)
     return bool(fees) and saved
 
 
@@ -121,11 +170,25 @@ async def _rows(
             continue
         rows[row.id] = row
         is_itf = row.kind == "itf"
+        plain = _is_plain(row)
         if money_in is not None:
-            candidates.append(matching.Row(row.id, row.row_date, "in", money_in, is_itf))
+            candidates.append(matching.Row(row.id, row.row_date, "in", money_in, is_itf, plain))
         if money_out is not None:
-            candidates.append(matching.Row(row.id, row.row_date, "out", money_out, is_itf))
+            candidates.append(matching.Row(row.id, row.row_date, "out", money_out, is_itf, plain))
     return candidates, rows
+
+
+def _is_plain(row: BookRow) -> bool:
+    """Tell whether a row may differ with an ordinary line (E-D732)."""
+    if row.kind == "fee" or row.concept.casefold() in _ITF_CONCEPTS:
+        return False
+    return not _reads_as_fee(row.concept)
+
+
+def _reads_as_fee(concept: str) -> bool:
+    """Tell whether ``concept`` reads as a bank fee by the matching pass's wording (E-D732)."""
+    probe = matching.Line(0, date.min, concept, "out", Decimal("0.00"))
+    return matching.kind_of(probe) == "fee"
 
 
 def _columns(row: BookRow, currency: str) -> tuple[Decimal | None, Decimal | None]:
@@ -154,7 +217,7 @@ async def _confirm_itf(
             env.sheets,
             env.settings.book,
             row.id,
-            _out_amount(row, currency),
+            _side_amount(row, currency, "out"),
             concept=book.ITF_CONFIRMED,
             now=task.now(),
         )
@@ -165,31 +228,164 @@ async def _confirm_itf(
     return confirmed
 
 
-def _out_amount(row: BookRow, currency: str) -> Decimal:
-    _, out = _columns(row, currency)
-    if out is None:
-        raise ValueError(f"book row {row.id} has no out amount in {currency}")
-    return out
+def _side_amount(row: BookRow, currency: str, direction: matching.Direction) -> Decimal:
+    money_in, money_out = _columns(row, currency)
+    amount = money_in if direction == "in" else money_out
+    if amount is None:
+        raise ValueError(f"book row {row.id} has no {direction} amount in {currency}")
+    return amount
 
 
-async def _save(task: TaskContext, summary: _Summary, matched: dict[int, int]) -> bool:
+def _listed(
+    rows: Iterable[BookRow], year: int, month: int, taken: set[int], currency: str
+) -> tuple[_Listed, ...]:
+    first = date(year, month, 1)
+    last = date(year, month, monthrange(year, month)[1])
+    found: list[_Listed] = []
+    for row in rows:
+        if row.row_date is None or not first <= row.row_date <= last or row.id in taken:
+            continue
+        item = _listed_one(row, currency)
+        if item is not None:
+            found.append(item)
+    return tuple(found)
+
+
+def _listed_one(row: BookRow, currency: str) -> _Listed | None:
+    if row.row_date is None:
+        return None
+    money_in, money_out = _columns(row, currency)
+    if money_out is not None:
+        return _Listed(row.row_date, "out", money_out, row.concept)
+    if money_in is not None:
+        return _Listed(row.row_date, "in", money_in, row.concept)
+    return None
+
+
+def _questions(
+    account: Account,
+    lines: Iterable[matching.Line],
+    rows: dict[int, BookRow],
+    asks: dict[int, int],
+) -> tuple[_Question, ...]:
+    by_nn = {line.nn: line for line in lines}
+    found: list[_Question] = []
+    for nn, row_id in sorted(asks.items()):
+        line = by_nn[nn]
+        row = rows[row_id]
+        found.append(
+            _Question(
+                line.nn,
+                line.day,
+                line.description,
+                line.direction,
+                line.amount,
+                row.concept,
+                _side_amount(row, account.currency, line.direction),
+                row.kind == "itf",
+            )
+        )
+    return tuple(found)
+
+
+async def _save(
+    task: TaskContext,
+    summary: _Summary,
+    matched: dict[int, int],
+    asks: dict[int, int],
+    questions: tuple[_Question, ...],
+) -> bool:
     account = summary.account
     try:
         async with task.transaction() as conn:
-            links = dict(matched)
-            now = task.now()
-            for line in summary.fees:
-                key = _line_key(account.code, summary.year, summary.month, line.nn)
-                links[line.nn] = await book.record_fee(conn, account, key, line.day, line.amount, now)
-            if not await bank_api.save_matches(conn, account.code, summary.year, summary.month, links):
+            links = await _links(conn, task, summary, matched)
+            if not await bank_api.save_matches(conn, account.code, summary.year, summary.month, links, asks):
                 raise _NotSaved
-            record = _header(task, summary)
-            body = _body(task, summary)
-            for person in await task.holders(conn, bank_api.AREA):
-                await task.notify(conn, person, _BODY, record=record, lines=body)
+            await _send_summary(task, conn, summary)
+            await _send_questions(task, conn, summary, questions)
     except _NotSaved:
         return False
     return True
+
+
+async def _links(conn: Conn, task: TaskContext, summary: _Summary, matched: dict[int, int]) -> dict[int, int]:
+    account = summary.account
+    links = dict(matched)
+    now = task.now()
+    for line in summary.fees:
+        key = _line_key(account.code, summary.year, summary.month, line.nn)
+        links[line.nn] = await book.record_fee(conn, account, key, line.day, line.amount, now)
+    return links
+
+
+async def _send_summary(task: TaskContext, conn: Conn, summary: _Summary) -> None:
+    record = _header(task, summary)
+    body = _body(task, summary)
+    for person in await task.holders(conn, bank_api.AREA):
+        await task.notify(conn, person, _BODY, record=record, lines=body)
+
+
+async def _send_questions(
+    task: TaskContext, conn: Conn, summary: _Summary, questions: tuple[_Question, ...]
+) -> None:
+    if not questions:
+        return
+    people = await _question_holders(task, conn)
+    account = summary.account
+    for question in questions:
+        record, lines = _question_text(task, account, question)
+        buttons = _question_buttons(task, account.code, summary.year, summary.month, question.nn)
+        for person in people:
+            await task.notify(conn, person, _BODY, record=record, lines=lines, buttons=buttons)
+
+
+async def _question_holders(task: TaskContext, conn: Conn) -> list[str]:
+    admins = frozenset(await task.holders(conn, bank_api.AREA))
+    gastos = frozenset(await task.holders(conn, rights.AREA))
+    return sorted(admins & gastos)
+
+
+def _question_text(task: TaskContext, account: Account, question: _Question) -> tuple[str, str]:
+    texts = task.texts
+    record = texts[_QUESTION_HEADER].format(
+        account=account.name,
+        currency=account.currency,
+        date=names.date_text(question.day),
+    )
+    book_amount = names.money(question.book, account.currency)
+    bank_amount = names.money(question.bank, account.currency)
+    if question.itf:
+        lines = texts[_ITF_DIFFERENCE].format(book=book_amount, bank=bank_amount)
+    else:
+        lines = texts[_OTHER_DIFFERENCE].format(
+            concept=question.concept,
+            book=book_amount,
+            description=question.description,
+            bank=bank_amount,
+        )
+    return record, lines
+
+
+def _question_buttons(task: TaskContext, code: str, year: int, month: int, nn: int) -> tuple[Button, Button]:
+    keep_id, fix_id = difference_ids(code, year, month, nn)
+    return (
+        Button(id=keep_id, title=task.texts[PIECES["keep_book"]]),
+        Button(id=fix_id, title=task.texts[PIECES["fix_book"]]),
+    )
+
+
+def difference_ids(code: str, year: int, month: int, nn: int) -> tuple[str, str]:
+    """Return the keep and fix button ids of one difference question (R-G44)."""
+    arg = _line_key(code, year, month, nn)
+    return f"gas_dfk_{arg}", f"gas_dfx_{arg}"
+
+
+def parse_difference(arg: str) -> tuple[str, int, int, int] | None:
+    """Read the ``CODE:YYYY-MM:NN`` of a difference button, or None when malformed (R-G44)."""
+    found = _DIFFERENCE_ARG.fullmatch(arg)
+    if found is None:
+        return None
+    return found[1], int(found[2]), int(found[3]), int(found[4])
 
 
 def _line_key(code: str, year: int, month: int, nn: int) -> str:
@@ -219,4 +415,21 @@ def _body(task: TaskContext, summary: _Summary) -> str:
         )
     if summary.left:
         parts.append(texts[_LEFT].format(left=summary.left))
+    if summary.listed:
+        parts.append(texts[_LISTED_HEADING])
+        parts.extend(_listed_text(task, summary.account, item) for item in summary.listed[:_MAX_LISTED])
+        more = len(summary.listed) - _MAX_LISTED
+        if more > 0:
+            parts.append(texts[_LISTED_MORE].format(n=more))
     return "\n".join(parts)
+
+
+def _listed_text(task: TaskContext, account: Account, item: _Listed) -> str:
+    texts = task.texts
+    direction = texts[PIECES["money_in" if item.direction == "in" else "money_out"]]
+    return texts[_LISTED_ROW].format(
+        date=names.date_text(item.day),
+        direction=direction,
+        amount=names.money(item.amount, account.currency),
+        concept=item.concept,
+    )
