@@ -105,7 +105,7 @@ async def _may_press(conn: AsyncConnection[Any], profile_id: str, button_id: str
 #: All a representative may do and receive in exports; the kernel refuses everything else (R-E5).
 GUEST = GuestAccess(
     area=CONTAINER_AREA,
-    button_prefixes=("emb_ok_", "emb_later_"),
+    button_prefixes=(f"{ids.PREFIX}ok_", f"{ids.PREFIX}later_"),
     text_ids=frozenset({"EM-003", "EM-004", "EM-005", "EM-007"}),
     may_press=_may_press,
 )

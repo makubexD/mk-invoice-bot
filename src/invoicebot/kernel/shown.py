@@ -50,12 +50,16 @@ def has_link(text: str) -> bool:
 
 
 def address(text: str, limit: int = _ADDRESS_MAX) -> str:
-    """Return a mail address as a chat may show it; a long one loses its local part, never its domain."""
+    """Return a mail address as a chat may show it, at most ``limit`` characters, keeping its end.
+
+    A long one loses its local part first, so the domain that says who sent it stays.
+    """
     shown = text.translate(_ADDRESS)
     local, at, domain = shown.rpartition("@")
     if len(shown) <= limit or not at:
         return _cut(shown, limit)
-    return f"{local[: max(limit - len(domain) - 2, 1)]}…@{domain}"
+    kept = limit - len(domain) - 2
+    return f"{local[:kept]}…@{domain}" if kept > 0 else f"…{shown[1 - limit :]}"
 
 
 def _cut(text: str, limit: int) -> str:

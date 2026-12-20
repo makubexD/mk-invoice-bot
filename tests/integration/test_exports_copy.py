@@ -39,7 +39,7 @@ async def test_a_reply_from_the_senders_copy_is_not_from_outside(reply: Reply) -
 
     text, _ = await reply.screen()
     assert address(FORWARDER) in text
-    assert PERSONAL not in text
+    assert address(PERSONAL) not in text
 
 
 async def test_the_senders_own_address_is_not_in_a_reply_all(reply: Reply) -> None:
@@ -51,7 +51,7 @@ async def test_the_senders_own_address_is_not_in_a_reply_all(reply: Reply) -> No
 
     text, _ = await reply.screen()
     assert address(BOSS) in text
-    assert PERSONAL not in text.lower()
+    assert address(PERSONAL) not in text.lower()
 
 
 async def test_a_reply_all_carries_the_copy_of_who_pressed(reply: Reply) -> None:

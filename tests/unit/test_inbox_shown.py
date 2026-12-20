@@ -73,3 +73,17 @@ def test_a_long_address_loses_its_local_part_and_keeps_its_domain() -> None:
 
     assert len(shown) == 64
     assert shown.endswith("…@evil․io")
+
+
+def test_an_address_with_a_domain_past_the_limit_keeps_its_end() -> None:
+    """R-E35: the limit holds, and what is left is the end of the domain."""
+    shown = address("a@" + "b" * 80 + ".evil.io")
+
+    assert len(shown) == 64
+    assert shown.startswith("…b")
+    assert shown.endswith("․evil․io")
+
+
+def test_a_long_text_with_no_at_sign_is_cut_like_any_other() -> None:
+    """R-I5: not an address, so only the length is bounded."""
+    assert address("a" * 100) == "a" * 63 + "…"
