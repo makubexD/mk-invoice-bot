@@ -226,13 +226,14 @@ async def _check(
         return
     amounts = [Decimal(part) for part in draft["parts"]]
     by_id = {each.id: each for each, _ in owing}
+    # The parts may stop early (the amount ran out): the quotations after them get nothing.
     shared = [
         ctx.texts["VE-306"].format(amount=drafts.money(quote.currency, part), number=by_id[quote_id].number)
-        for quote_id, part in zip(draft["split"], amounts, strict=True)
+        for quote_id, part in zip(draft["split"], amounts, strict=False)
         if part > 0
     ]
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
-    draft["shown"] = screens_pay.new_ask()
+    draft = {**draft, "shown": screens_pay.new_ask()}
     await screens_pay.ask_at(ctx, CHECK, draft)
     await ctx.reply(
         "VE-065",
