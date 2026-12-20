@@ -12,7 +12,7 @@ from typing import Final
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
-from invoicebot.kernel.screens import page_turns
+from invoicebot.kernel.screens import page_turns, rewind
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import (
     after,
@@ -62,7 +62,7 @@ _NAME_STEP: Final = "nuevo_nombre"
 _CATEGORY_STEP: Final = "nuevo_categoria"
 _PAYEE_KINDS: Final = frozenset({"supplier", "vendor"})
 _PAYEE_SEARCH: Final = 50
-_PAYEE_SHOWN: Final = 9
+_PAYEE_SHOWN: Final = 8
 _PAGE: Final = 8
 _PURPOSES: Final = ("catalog", "expenses")
 
@@ -109,27 +109,46 @@ def _plain(text: str) -> str:
     return " ".join(reading.fold(text).split())
 
 
-async def _find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
-    """Take the one payee of that name, list the others that match, or offer to add it (GA-006)."""
-    text = draft["payee"]
-    # The exact one may rank past the first nine, so search wide and show nine.
+async def _payee_hits(ctx: ModuleContext, text: str) -> tuple[list[catalog.Hit], list[catalog.Hit]]:
+    # The exact one may rank past the first eight, so search wide and show eight.
     found = await catalog.search(ctx.conn, ctx.areas, text, limit=_PAYEE_SEARCH)
     hits = [hit for hit in found if hit.kind in _PAYEE_KINDS]
     exact = [hit for hit in hits if _plain(hit.title) == _plain(text)]
+    return hits, exact
+
+
+async def _list_payees(
+    ctx: ModuleContext, draft: Draft, hits: list[catalog.Hit], exact: list[catalog.Hit]
+) -> None:
+    """Send GA-029 for the hits of the draft's payee, with "Ninguno" and "Volver"."""
+    await ask_at(ctx, PAYEE_STEP, draft)
+    shown = [*exact, *(hit for hit in hits if hit not in exact)][:_PAYEE_SHOWN]  # an exact one is never cut
+    rows = tuple(choice("payee", hit.id, draft["ask"], cut(hit.title)) for hit in shown)
+    none = choice("nopayee", "si", draft["ask"], ctx.texts[PIECES["none_of_these"]])
+    await ctx.reply("GA-029", buttons=(*rows, none, back_row(ctx)), text=draft["payee"])
+
+
+async def _find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
+    """Take the one payee of that name, list the others that match, or offer to add it (GA-006)."""
+    text = draft["payee"]
+    hits, exact = await _payee_hits(ctx, text)
     if len(exact) == 1:
         await _take_party(ctx, seams, draft, exact[0].id, exact[0].title)
     elif hits:
-        await ctx.set_focus(PAYEE_STEP, draft)
-        shown = [*exact, *(hit for hit in hits if hit not in exact)][
-            :_PAYEE_SHOWN
-        ]  # an exact one is never cut
-        rows = tuple(choice("payee", hit.id, draft["ask"], cut(hit.title)) for hit in shown)
-        none = choice("nopayee", "si", draft["ask"], ctx.texts[PIECES["none_of_these"]])
-        await ctx.reply("GA-029", buttons=(*rows, none), text=text)
+        await _list_payees(ctx, draft, hits, exact)
     elif (ruc := _ruc_in(text)) is not None and len(ruc) == catalog.RUC_LENGTH:
         await _ask_name(ctx, {**draft, "ruc": ruc})  # a RUC is no name: it names nothing
     else:
         await _offer_new(ctx, draft)
+
+
+async def _reask_payee(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    """Re-list the payees of the draft's name without taking one (R-K46)."""
+    hits, exact = await _payee_hits(ctx, draft["payee"])
+    if not hits:
+        await _offer_new(ctx, draft)
+        return
+    await _list_payees(ctx, draft, hits, exact)
 
 
 async def _offer_new(ctx: ModuleContext, draft: Draft) -> None:
@@ -138,9 +157,9 @@ async def _offer_new(ctx: ModuleContext, draft: Draft) -> None:
 
 async def _ask_ruc(ctx: ModuleContext, draft: Draft, rule: str, **values: str | None) -> None:
     """Wait for a RUC, saying ``rule``, with "Sin RUC" to go on without one."""
-    await ctx.set_focus(_RUC_STEP, draft)
+    await ask_at(ctx, _RUC_STEP, draft)
     without = choice("sinruc", "si", draft["ask"], ctx.texts[PIECES["no_ruc"]])
-    await ctx.reply(rule, buttons=(without,), **values)
+    await ctx.reply(rule, buttons=(without, back_row(ctx)), **values)
 
 
 async def _reoffer_new(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
@@ -222,8 +241,8 @@ async def _without_ruc(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
 
 
 async def _ask_name(ctx: ModuleContext, draft: Draft) -> None:
-    await ctx.set_focus(_NAME_STEP, draft)
-    await ctx.reply("GA-028")
+    await ask_at(ctx, _NAME_STEP, draft)
+    await ctx.reply("GA-028", buttons=(back_row(ctx),))
 
 
 @step(_NAME_STEP)
@@ -231,7 +250,7 @@ async def _typed_name(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, te
     draft = draft_of(ctx)
     name = names.clean_short_name(text)
     if name is None:
-        await ctx.reply("GA-028")
+        await _ask_name(ctx, draft)
         return
     request = catalog.VendorRequest(name, draft.get("ruc"))
     await _add_vendor(ctx, seams, {**draft, "payee": name}, request)
@@ -243,6 +262,10 @@ async def _add_vendor(ctx: ModuleContext, seams: Seams, draft: Draft, request: c
         ctx.conn, ctx.areas, seams.sunat, request, actor=ctx.person, now=ctx.now
     )
     if isinstance(result, catalog.VendorCreated | catalog.VendorExisting):
+        if ctx.focus is not None:
+            kept = rewind((ctx.focus.step, ctx.focus.state), {_RUC_STEP, _NAME_STEP})
+            if kept is not None:
+                await ctx.set_focus(*kept)
         await _take_party(ctx, seams, draft, result.party.id, result.party.short_name)
         return
     draft = {key: value for key, value in draft.items() if key != "ruc"}
@@ -274,9 +297,17 @@ async def categories(ctx: ModuleContext) -> list[tuple[int, str, str]]:
 
 
 async def category_page(
-    ctx: ModuleContext, start: int, token: int, pick: str, more: str
+    ctx: ModuleContext,
+    start: int,
+    token: int,
+    pick: str,
+    more: str,
+    root: Button | None = None,
 ) -> tuple[Button, ...]:
-    """Return the rows of one page of categories: ``pick`` chooses one, ``more`` turns the page."""
+    """Return the rows of one page of categories: ``pick`` chooses one, ``more`` turns the page.
+
+    The first page carries ``root`` after its rows, when given (R-K46).
+    """
     found = await categories(ctx)
     rows = [
         choice(pick, category_id, token, cut(name), group)
@@ -288,23 +319,25 @@ async def category_page(
         choice(more, start + _PAGE, token, ctx.texts[PIECES["more"]]),
         choice(more, 0, token, ctx.texts[PIECES["back"]]),
     )
-    return (*rows, *turns)
+    root_row = (root,) if root is not None and start == 0 else ()
+    return (*rows, *turns, *root_row)
 
 
 async def _ask_category(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     """GA-003 with a payment, else GA-007: the payee's last category first, else the category list."""
     if draft["proof"] is not None:
         draft = with_currency(seams, draft)
-    await ctx.set_focus(_CATEGORY_STEP, draft)
+    await ask_at(ctx, _CATEGORY_STEP, draft)
     last = await queries.last_category(ctx.conn, draft["party_id"])
     # A last category that is no longer listed counts as none.
     name = next((name for found, name, _ in await categories(ctx) if found == last), None)
     if last is None or name is None:
-        rows = await category_page(ctx, 0, draft["ask"], "cat", "cats")
+        rows = await category_page(ctx, 0, draft["ask"], "cat", "cats", root=back_row(ctx))
     else:
         rows = (
             choice("cat", last, draft["ask"], cut(name)),
             choice("cats", 0, draft["ask"], ctx.texts[PIECES["other_category"]]),
+            back_row(ctx),
         )
     if draft["proof"] is None:
         await ctx.reply("GA-007", buttons=rows)
@@ -313,7 +346,7 @@ async def _ask_category(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     await ctx.reply("GA-003", buttons=rows, amount=amount, payee=draft["payee"])
 
 
-REASK[PAYEE_STEP] = _find_payee
+REASK[PAYEE_STEP] = _reask_payee
 REASK[_CATEGORY_STEP] = _ask_category
 REASK[_RUC_STEP] = _reoffer_new
 REASK[_NAME_STEP] = _reask_name
@@ -331,7 +364,7 @@ async def _category_list(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     if value is None or not value.isdecimal():
         await stale(ctx, seams, msg)
         return
-    rows = await category_page(ctx, int(value), draft_of(ctx)["ask"], "cat", "cats")
+    rows = await category_page(ctx, int(value), draft_of(ctx)["ask"], "cat", "cats", root=back_row(ctx))
     await ctx.reply("GA-007", buttons=rows)
 
 

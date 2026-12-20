@@ -89,7 +89,9 @@ async def test_a_stale_category_button_at_cambiar_categoria_lists_the_categories
     """R-C22: an old "Más" while a newer category list is open shows the open list from its first page."""
     seen: list[tuple[int, int, str, str]] = []
 
-    async def category_page(_ctx: Any, start: int, token: int, pick: str, more: str) -> tuple[Any, ...]:
+    async def category_page(
+        _ctx: Any, start: int, token: int, pick: str, more: str, root: Any = None
+    ) -> tuple[Any, ...]:
         seen.append((start, token, pick, more))
         return ()
 
