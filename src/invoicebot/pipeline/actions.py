@@ -68,6 +68,7 @@ from invoicebot.pipeline.questions import (
     CONTINUE_ACTION,
     DOCS_ACTION,
     INVALID_OK_ACTION,
+    LATER_ACTION,
     PICK_ACTION,
     RULE_BRAND,
     RULE_BUYER,
@@ -176,6 +177,8 @@ RULE_SENDING = "BR-D21"
 
 #: BR-E09: the prompt for one field the sender corrects (D215).
 RULE_FIELD_ASK = "BR-E09"
+#: R-K46: "Después" leaves the question open for later.
+RULE_LATER = "BR-S11"
 
 #: The invoice states each action applies to; another state gets BR-S02 (R-3.5, BR-S02).
 VALID_STATES: Mapping[str, frozenset[str]] = {
@@ -208,6 +211,8 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     TEACH_PORTAL_ACTION: frozenset({FETCHING_DOCS}),
     # [Ver #{id}] asks for the invoice's status, so every state answers it (D188).
     STATUS_ACTION: ALL_STATES,
+    # [Después] leaves the question open and changes nothing, so every state answers it (R-K46).
+    LATER_ACTION: ALL_STATES,
     # [📎 Ver documentos] sits on a final message, so only a finished invoice answers it (D206).
     DOCS_ACTION: TERMINAL,
 }
@@ -679,6 +684,18 @@ async def _status(
     return ()
 
 
+async def _later(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    _press: ButtonPress,
+    _laptop_flows: frozenset[str],
+) -> tuple[Path, ...]:
+    """Answer a [Después] press with BR-S11 and change nothing (R-K46)."""
+    await _reply(conn, msg, invoice_id, RULE_LATER, MESSAGES[RULE_LATER])
+    return ()
+
+
 async def _docs(
     conn: AsyncConnection[Any],
     invoice_id: int,
@@ -989,6 +1006,7 @@ ACTIONS: Mapping[str, Action] = {
     INVALID_OK_ACTION: _invalid_ok,
     CANCEL_ACTION: _cancel,
     STATUS_ACTION: _status,
+    LATER_ACTION: _later,
     DOCS_ACTION: _docs,
     SENT_ACTION: _sent,
     NOT_ARRIVED_ACTION: _not_arrived,
@@ -1002,10 +1020,18 @@ ACTIONS: Mapping[str, Action] = {
     TEACH_PORTAL_ACTION: teach_portal,
 }
 #: Actions that run with the pin still set, so a pending [Editar] or BR-E09 pin is not ended by the
-#: press itself (D90, D188, D189, D215): [Ver #id], [📎 Ver documentos], [⏳] and [🔗] leave it be; a value
-#: press reads the pinned field and :func:`apply_fields` clears the pin once the answer is stored or
-#: confirmed; [📎 Enviar PDF] sees it first, since BR-F13 is stale while a field is asked, and clears it
-#: itself once that guard passes.
+#: press itself (D90, D188, D189, D215, R-K46): [Ver #id], [Después], [📎 Ver documentos], [⏳] and [🔗]
+#: leave it be; a value press reads the pinned field and :func:`apply_fields` clears the pin once the
+#: answer is stored or confirmed; [📎 Enviar PDF] sees it first, since BR-F13 is stale while a field is
+#: asked, and clears it itself once that guard passes.
 KEEPS_PIN_ACTIONS = frozenset(
-    {STATUS_ACTION, DOCS_ACTION, WAIT_MAIL_ACTION, TEACH_PORTAL_ACTION, SEND_PDF_ACTION, VALUE_ACTION}
+    {
+        STATUS_ACTION,
+        LATER_ACTION,
+        DOCS_ACTION,
+        WAIT_MAIL_ACTION,
+        TEACH_PORTAL_ACTION,
+        SEND_PDF_ACTION,
+        VALUE_ACTION,
+    }
 )

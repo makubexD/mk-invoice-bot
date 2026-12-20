@@ -42,7 +42,7 @@ from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.intake_config import field_ask_setup
 from invoicebot.pipeline.outgoing import Addressee, queue_message
-from invoicebot.pipeline.questions import CANCEL_ACTION, unreadable_buttons
+from invoicebot.pipeline.questions import CANCEL_ACTION, LATER_ACTION, unreadable_buttons
 from invoicebot.pipeline.summary import review_fields
 from invoicebot.pipeline.summary_post import hold_summary_inputs, post_summary, save_summary_inputs
 from invoicebot.pipeline.unreadable import unreadable_text
@@ -1956,6 +1956,54 @@ async def test_status_press_keeps_a_pending_edit(
 
     async with db_pool.connection() as conn:
         for action in ("edit", "status"):
+            await handle_inbound(
+                conn,
+                _press(invoice_id, action, profile_id),
+                max_queued_per_sender=MAX_QUEUED,
+                media_max_bytes=MEDIA_MAX_BYTES,
+                timezone=TIMEZONE,
+            )
+        flow_data = await load_flow_data(conn, invoice_id)
+
+    assert flow_data["editing"] is True
+
+
+@pytest.mark.parametrize("state", [FETCHING_DOCS, BATCHED, DONE])
+async def test_later_press_answers_br_s11_and_keeps_the_state(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str
+) -> None:
+    """R-K46: a [Después] press in FETCHING_DOCS, BATCHED and DONE queues BR-S11 and changes nothing."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, state)
+
+    async with db_pool.connection() as conn:
+        result = await handle_inbound(
+            conn,
+            _press(invoice_id, LATER_ACTION, profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert result.status == "stored"
+    assert result.invoice_id == invoice_id
+    assert invoice == (state, None)
+    assert jobs == []
+    assert texts == [("BR-S11", MESSAGES["BR-S11"])]
+
+
+async def test_later_press_keeps_a_pending_edit(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K46, D90: a [Después] press only answers, so the invoice stays the sender's edit target."""
+    profile_id = _profile()
+    invoice_id = await _extract_failed_invoice(db_pool, profile_id, _partial_reading())
+
+    async with db_pool.connection() as conn:
+        for action in ("edit", LATER_ACTION):
             await handle_inbound(
                 conn,
                 _press(invoice_id, action, profile_id),

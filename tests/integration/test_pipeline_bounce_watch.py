@@ -31,6 +31,7 @@ from invoicebot.rules.messages_es import (
     BOUNCE_STATUS_UNKNOWN,
     BOUNCED_DRAFT,
     BOUNCED_NO_DRAFT,
+    BUTTON_LATER,
     BUTTON_OPEN_DRAFT,
     BUTTON_SENT,
     MESSAGES,
@@ -258,7 +259,7 @@ async def test_a_report_with_a_draft_bounces_the_batch_and_queues_br_d26(db_pool
         id=invoice_id, serie=SERIE, numero=NUMERO, to=_to(_config()), status="5.7.501"
     )
     assert payload["links"] == [{"title": BUTTON_OPEN_DRAFT, "url": WEB_LINK}]
-    assert [button["title"] for button in payload["buttons"]] == [BUTTON_SENT]
+    assert [button["title"] for button in payload["buttons"]] == [BUTTON_SENT, BUTTON_LATER]
     async with db_pool.connection() as conn:
         flow_data = await load_flow_data(conn, invoice_id)
     assert flow_data["bounce"] == {"status": "5.7.501", "draft": True}
@@ -291,7 +292,7 @@ async def test_a_report_whose_draft_fails_queues_br_d27(db_pool: DbPool, error: 
         id=invoice_id, serie=SERIE, numero=NUMERO, to=_to(_config()), status="5.7.501"
     )
     assert payload["links"] == []
-    assert [button["title"] for button in payload["buttons"]] == [BUTTON_SENT]
+    assert [button["title"] for button in payload["buttons"]] == [BUTTON_SENT, BUTTON_LATER]
     async with db_pool.connection() as conn:
         flow_data = await load_flow_data(conn, invoice_id)
     assert flow_data["bounce"] == {"status": "5.7.501", "draft": False}
