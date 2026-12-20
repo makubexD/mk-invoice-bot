@@ -280,6 +280,54 @@ async def test_an_old_button_from_an_unknown_sender_files_no_request(bot: _Bot) 
     assert await bot.rows("SELECT 1 FROM k_join_requests") == []
 
 
+async def test_later_pages_of_the_people_lists_go_back_to_the_first(bot: _Bot) -> None:
+    """R-K45: AD-003, AD-019 and AD-020 have "Volver" on page 2, back to page 1, in 10 rows or fewer."""
+    await _invite_by_telegram(bot, "Ana", 100000081)
+    for number in range(10):
+        await _invite_by_telegram(bot, f"Persona {number:02d}", 100000100 + number)
+    given = await _tap(bot, await _card(bot, "Ana"), "Dar Catálogo")
+    assert given[0]["rule_id"] == "AD-005"
+
+    home = _one(await _menu(bot, "Permisos"), "AD-018")
+    perms_first = _one(await _tap(bot, home, "Ver permisos"), "AD-003")
+    assert len(perms_first["buttons"]) <= 10
+    assert "Volver" not in _titles(perms_first)
+    perms_second = _one(await _tap(bot, perms_first, "Más"), "AD-003")
+    assert len(perms_second["buttons"]) <= 10
+    assert "Volver" in _titles(perms_second)
+    perms_back = _one(await _tap(bot, perms_second, "Volver"), "AD-003")
+    assert (perms_back["text"], _titles(perms_back)) == (
+        perms_first["text"],
+        _titles(perms_first),
+    )
+
+    covered_first = _one(await _tap(bot, home, "Dejar a cargo"), "AD-019")
+    assert len(covered_first["buttons"]) <= 10
+    assert "Volver" not in _titles(covered_first)
+    covered_second = _one(await _tap(bot, covered_first, "Más"), "AD-019")
+    assert len(covered_second["buttons"]) <= 10
+    assert "Volver" in _titles(covered_second)
+    covered_back = _one(await _tap(bot, covered_second, "Volver"), "AD-019")
+    assert (covered_back["text"], _titles(covered_back)) == (
+        covered_first["text"],
+        _titles(covered_first),
+    )
+
+    holders_first = _one(await _tap(bot, covered_back, "Ana"), "AD-020")
+    assert len(holders_first["buttons"]) <= 10
+    assert "Volver" not in _titles(holders_first)
+    holders_second = _one(await _tap(bot, holders_first, "Más"), "AD-020")
+    assert len(holders_second["buttons"]) <= 10
+    assert "Volver" in _titles(holders_second)
+    holders_back = _one(await _tap(bot, holders_second, "Volver"), "AD-020")
+    assert (holders_back["text"], _titles(holders_back)) == (
+        holders_first["text"],
+        _titles(holders_first),
+    )
+    holder = next(title for title in _titles(holders_back) if title not in {"Más", "Volver"})
+    _one(await _tap(bot, holders_back, holder), "AD-021")
+
+
 async def test_a_person_is_removed(bot: _Bot) -> None:
     """R-K13, R-K34, live-run #19 and #20: AD-171, AD-173, audited; not for the owner."""
     ana = await _invite_by_telegram(bot, "Ana", ANA)

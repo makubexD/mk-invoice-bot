@@ -49,6 +49,26 @@ async def test_each_line_says_how_the_container_stands(
         assert await cur.fetchone() == (0,)
 
 
+async def test_a_later_page_has_volver_to_the_first(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K45: RS-010's second page has "Volver" back to the first, and no page is over 10 rows."""
+    async with db_pool.connection() as conn:
+        for n in range(1, 8):
+            await results_db.sale(conn, f"RK-2026-{n:03d}", "10")
+    chat = chat_for(db_pool, tmp_path, CHANNELS[0])
+
+    first_replies = await chat.press(_button(await chat.send("/resultados"), "Otros embarques"))
+    second_replies = await chat.press(_button(first_replies, "Más"))
+    [first] = first_replies
+    [second] = second_replies
+
+    assert len(first.buttons) <= 10
+    assert len(second.buttons) <= 10
+    assert "Volver" not in [b.title for b in first.buttons]
+    [back] = await chat.press(_button(second_replies, "Volver"))
+    assert back.text == first.text
+    assert back.buttons == first.buttons
+
+
 async def test_the_list_pages_by_six(db_pool: Pool, tmp_path: Path) -> None:
     """R-W16: the seventh container is on the next page."""
     async with db_pool.connection() as conn:
