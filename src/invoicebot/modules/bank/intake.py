@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -54,8 +55,14 @@ from invoicebot.modules.bank.texts_es import (
 logger = logging.getLogger(__name__)
 
 _PDF_MIME = "application/pdf"
+#: The largest saved copy the backfill reads, the same size as the PDF unlocker cap
+#: (``pdfunlock/unlock.py`` ``DEFAULT_MAX_BYTES``); a longer file is refused as unreadable.
+MAX_PDF_BYTES = 20_000_000
 #: The extra time an upload cut by the shutdown gets to be recorded (E-D123).
 _FINISH_S = 10.0
+#: A copy of a month's statement in Drive: its name with `` (n)`` before ``.pdf`` (R-G55).
+_COPY_SUFFIX = re.compile(r" \(\d+\)\.pdf$", re.IGNORECASE)
+_PDF_SUFFIX = ".pdf"
 
 
 @dataclass(frozen=True)
@@ -174,9 +181,10 @@ class _Upload:
 
 @dataclass
 class _Drive:
-    """The Drive of one filing, its admins, the lines read and the row of the file kept there."""
+    """The Drive of one filing, its unlocker, admins, the lines read and the row of the file kept there."""
 
     folders: Folders
+    unlocker: PdfUnlocker
     admins: tuple[str, ...] = ()
     uploading: bool = False
     save_row: Callable[[store.Conn], Awaitable[object]] | None = None
@@ -328,7 +336,7 @@ async def _file(
                 period=period,
             )
         return
-    drive = _Drive(seams.folders, admins=seams.admins)
+    drive = _Drive(seams.folders, seams.unlocker, admins=seams.admins)
     if seams.lines_on:
         drive.read = await asyncio.to_thread(lines.read, unlocked.text, year, month)
     await _to_the_end(_record_or_keep_row(task, source, found, unlocked, settings, drive), drive, found)
@@ -414,7 +422,7 @@ async def _record(
     settings: BankSettings,
     drive: _Drive,
 ) -> None:
-    """Record the statement and put it in Drive unless its file is already there (D10, D11, E-D670).
+    """Record the statement and put it in Drive unless its file is already there (D10, D11, E-D670, R-G55).
 
     Nothing is read from Drive after the upload. A person's lock comes with ``source.context``, after
     the last Drive call, so a slow upload never holds up their next message.
@@ -426,8 +434,9 @@ async def _record(
         await store.lock_month(conn, account.code, year, month)
         row = await store.get_statement(conn, account.code, year, month)
         if row is not None:
+            copy = await _filed_copy(conn, found, unlocked, settings, drive)
             ctx = await source.context(task, conn)
-            await _already_filed(ctx, source, found, row, drive)
+            await _already_filed(ctx, source, found, row, drive, copy)
             return
         read = drive.read
         total_in, total_out, closing = (
@@ -437,12 +446,7 @@ async def _record(
         )
         folder_id, kept = await _find_in_drive(found, settings, folders)
         gaps = await _missing_besides(conn, folders, settings, found, last)
-        if kept is None:
-            name = statement_file_name(account, year, month, settings.file_name)
-            drive.uploading = True
-            file_id = await folders.put_file(folder_id, name, unlocked.data, _PDF_MIME)
-        else:
-            name, file_id = kept.name, kept.id
+        name, file_id, uploaded = await _store_file(folder_id, kept, found, unlocked, settings, drive)
         drive.save_row = partial(
             store.record_statement,
             account_code=account.code,
@@ -466,26 +470,121 @@ async def _record(
             f"statement:{account.code}:{year}-{month:02d}",
             {"file_name": name, "was_locked": unlocked.was_locked},
         )
-        action = (
-            ACTION_IN_DRIVE if kept is not None else ACTION_UNLOCKED if unlocked.was_locked else ACTION_PLAIN
-        )
+        action = ACTION_IN_DRIVE if not uploaded else ACTION_UNLOCKED if unlocked.was_locked else ACTION_PLAIN
         await _confirm(ctx, source.outcomes, found, (name, action), gaps, last)
 
 
+async def _store_file(
+    folder_id: str,
+    kept: DriveItem | None,
+    found: statement.Matched,
+    unlocked: UnlockedPdf,
+    settings: BankSettings,
+    drive: _Drive,
+) -> tuple[str, str, bool]:
+    """The name, id and whether it was uploaded now for a new row's file (R-G33, R-G55)."""
+    if kept is None:
+        name = statement_file_name(found.account, found.year, found.month, settings.file_name)
+        drive.uploading = True
+        file_id = await drive.folders.put_file(folder_id, name, unlocked.data, _PDF_MIME)
+        return name, file_id, True
+    if isinstance(drive.read, lines.Read):
+        copied = await _different_copy(folder_id, found, unlocked, settings, drive)
+        if copied is not None:
+            return copied[0], copied[1], True
+    return kept.name, kept.id, False
+
+
+async def _filed_copy(
+    conn: store.Conn,
+    found: statement.Matched,
+    unlocked: UnlockedPdf,
+    settings: BankSettings,
+    drive: _Drive,
+) -> str | None:
+    """Save a different PDF as a `` (n)`` copy of an unread filed month; return the copy's name (R-G55)."""
+    if not isinstance(drive.read, lines.Read):
+        return None
+    account, year, month = found.account, found.year, found.month
+    if await store.lines_read(conn, account.code, year, month):
+        return None
+    folder_id = await coverage.year_folder(drive.folders, settings, account, year, create=False)
+    if folder_id is None:
+        return None
+    drive.row_kept = True
+    copied = await _different_copy(folder_id, found, unlocked, settings, drive)
+    return None if copied is None else copied[0]
+
+
+async def _different_copy(
+    folder_id: str,
+    found: statement.Matched,
+    unlocked: UnlockedPdf,
+    settings: BankSettings,
+    drive: _Drive,
+) -> tuple[str, str] | None:
+    """Upload ``unlocked`` as the first free `` (n)`` copy when every month file differs (R-G55)."""
+    items = await drive.folders.children(folder_id)
+    candidates = [item for item in items if _is_month_file(item, found, settings)]
+    if not candidates:
+        return None
+    for item in candidates:
+        if await _same_text(item, unlocked.text, drive):
+            return None
+    base = statement_file_name(found.account, found.year, found.month, settings.file_name)
+    name = _free_copy_name(items, base)
+    drive.uploading = True
+    file_id = await drive.folders.put_file(folder_id, name, unlocked.data, _PDF_MIME)
+    return name, file_id
+
+
+def _is_month_file(item: DriveItem, found: statement.Matched, settings: BankSettings) -> bool:
+    """Whether ``item`` is the month's statement file or one of its `` (n)`` copies (R-G55)."""
+    if item.is_folder:
+        return False
+    base = _COPY_SUFFIX.sub(_PDF_SUFFIX, item.name)
+    return parse_file_name(base, [found.account], settings.file_name) == (
+        found.account.code,
+        found.year,
+        found.month,
+    )
+
+
+async def _same_text(item: DriveItem, text: str, drive: _Drive) -> bool:
+    """Whether the file in Drive opens without a password and has the same text (R-G55)."""
+    data = await drive.folders.read_file(item.id, MAX_PDF_BYTES)
+    if len(data) > MAX_PDF_BYTES:
+        return False
+    try:
+        opened = await drive.unlocker.unlock(data, [])
+    except (PdfLocked, PdfUnreadable):
+        return False
+    return opened.text == text
+
+
+def _free_copy_name(items: list[DriveItem], base: str) -> str:
+    """The first ``<base> (n).pdf`` with ``n >= 2`` that no file in the folder has (R-G55)."""
+    names = {item.name for item in items}
+    stem = base.removesuffix(_PDF_SUFFIX)
+    number = 2
+    while f"{stem} ({number}).pdf" in names:
+        number += 1
+    return f"{stem} ({number}).pdf"
+
+
 async def _already_filed(
-    ctx: Answers, source: Source, found: statement.Matched, row: store.StatementRow, drive: _Drive
+    ctx: Answers,
+    source: Source,
+    found: statement.Matched,
+    row: store.StatementRow,
+    drive: _Drive,
+    copy: str | None,
 ) -> None:
-    """Answer a month already filed, reading its lines once when they were never read (R-G42)."""
+    """Answer a month already filed, reading its lines once when they were never read (R-G42, R-G55)."""
     read = drive.read
     account, year, month = found.account, found.year, found.month
     if isinstance(read, lines.Read) and await store.save_lines(ctx.conn, account.code, year, month, read):
-        count = len(read.lines)
-        await ctx.reply("BA-023", record=ids.RECORD, name=row.file_name, count=count)
-        await ctx.audit(
-            "statement_lines_read",
-            f"statement:{account.code}:{year}-{month:02d}",
-            {"count": count},
-        )
+        await _reply_lines_read(ctx, found, row, len(read.lines), copy)
         return
     if isinstance(read, lines.Mismatch | lines.Unreadable) and not await store.lines_read(
         ctx.conn, account.code, year, month
@@ -499,6 +598,24 @@ async def _already_filed(
         month=month_name(month),
         year=year,
     )
+
+
+async def _reply_lines_read(
+    ctx: Answers,
+    found: statement.Matched,
+    row: store.StatementRow,
+    count: int,
+    copy: str | None,
+) -> None:
+    """Say the lines were read, and that a different PDF was kept as a copy (R-G42, R-G55)."""
+    account, year, month = found.account, found.year, found.month
+    subject = f"statement:{account.code}:{year}-{month:02d}"
+    if copy is not None:
+        await ctx.reply("BA-044", record=ids.RECORD, name=row.file_name, copy=copy, count=count)
+        await ctx.audit("statement_copy_saved", subject, {"copy": copy, "count": count})
+        return
+    await ctx.reply("BA-023", record=ids.RECORD, name=row.file_name, count=count)
+    await ctx.audit("statement_lines_read", subject, {"count": count})
 
 
 def notice_values(
