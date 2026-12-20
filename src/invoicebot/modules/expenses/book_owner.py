@@ -210,12 +210,9 @@ def _unheld(free: dict[int, _SheetRow], held: dict[str, int], digest: str) -> bo
     return sum(1 for found in free.values() if found.digest == digest) > held.get(digest, 0)
 
 
-def _choose_equal(free: dict[int, _SheetRow], equal: list[int], held: dict[str, int]) -> int:
-    """Pick the equal row a bot row reserves: one no present owner row accounts for, with an empty K."""
-    return max(
-        equal,
-        key=lambda n: (_unheld(free, held, free[n].digest), _plain(free[n].cells[_TAG_INDEX]) == "", n),
-    )
+def _choose_equal(free: dict[int, _SheetRow], equal: list[int]) -> int:
+    """Pick the equal row a bot row reserves: one with an empty K."""
+    return max(equal, key=lambda n: (_plain(free[n].cells[_TAG_INDEX]) == "", n))
 
 
 async def _adopt_sheet_concept(conn: Conn, row: BookRow, found: _SheetRow) -> None:
@@ -280,13 +277,16 @@ class _Unsure:
 
 
 def _equals(free: dict[int, _SheetRow], row: BookRow, concepts: set[str], held: dict[str, int]) -> list[int]:
-    """Return the free rows equal to ``row``: its unheld stored-concept rows when any, else all equals."""
-    equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
-    own = [
+    """Return the free rows equal to ``row`` that no present owner row accounts for.
+
+    Rows holding the row's stored concept come first when any does; all are otherwise returned.
+    """
+    equal = [
         n
-        for n in equal
-        if same_values(free[n].cells, row, {row.concept}) and _unheld(free, held, free[n].digest)
+        for n, found in free.items()
+        if same_values(found.cells, row, concepts) and _unheld(free, held, found.digest)
     ]
+    own = [n for n in equal if same_values(free[n].cells, row, {row.concept})]
     return own or equal
 
 
@@ -348,26 +348,30 @@ async def _settle_unsure(
 ) -> BookRow | None:
     """Count or claim the free rows of one unsure bot row, or mark its stored row gone.
 
-    A free row equal to the stored row is counted as its own; else its unfinished values are taken
-    when one free row holds them, or one of several is counted; else the stored row is gone.
+    A free row equal to the stored row that no present owner row accounts for is counted as its
+    own; else its unfinished values are taken from the one unheld free row holding them, or one of
+    several is counted; else the stored row is gone.
     """
     equal = _equals(free, candidate.row, candidate.concepts, held)
     if equal:
         # The bot row cannot be told from its equals, so one of them is counted as its own: a free row
         # no present owner row accounts for; the rest are matched to owner rows by count.
         # Its concept is not taken: the chosen row may be the owner's copy.
-        del free[_choose_equal(free, equal, held)]
+        del free[_choose_equal(free, equal)]
         return None
     fallback = candidate.fallback
     if fallback is not None:
         found = [
-            n for n, sheet in free.items() if same_values(sheet.cells, fallback, match_concepts(fallback))
+            n
+            for n, sheet in free.items()
+            if same_values(sheet.cells, fallback, match_concepts(fallback))
+            and _unheld(free, held, sheet.digest)
         ]
         if len(found) == 1:
             await _claim_unfinished(conn, now, candidate.row, fallback, found[0], free)
             return None
         if found:
-            del free[_choose_equal(free, found, held)]
+            del free[_choose_equal(free, found)]
             return None
     await _mark_gone(conn, now, candidate.row)
     return candidate.row

@@ -218,8 +218,8 @@ async def test_sync_leaves_equal_rows_alone_when_the_bot_row_cannot_be_told_apar
     assert result.gone == []
 
 
-async def test_sync_reports_a_deleted_equal_owner_row(db_pool: Pool) -> None:
-    """R-G17: an owner row equal to the bot row is retired when the owner deletes it after a shift."""
+async def test_sync_retires_the_bot_row_when_one_of_three_equal_lines_goes(db_pool: Pool) -> None:
+    """R-G17: the lines left cannot be told apart from the owner's, so the bot's record is the one retired."""
     sheet = FakeSheet()
     await _open_expense(db_pool, sheet)
     bot = (await _rows(db_pool))[0]
@@ -232,9 +232,43 @@ async def test_sync_reports_a_deleted_equal_owner_row(db_pool: Pool) -> None:
     await _sync(db_pool, sheet)
     _remove(sheet, 11)
     result = await _sync(db_pool, sheet)
-    assert [r.origin for r in result.gone] == ["owner"]
+    assert [r.origin for r in result.gone] == ["bot"]
     present_equal = [r for r in await _rows(db_pool) if r.state == "present" and r.concept == bot.concept]
-    assert len(present_equal) == 2
+    assert [r.origin for r in present_equal] == ["owner", "owner"]
+
+
+async def test_sync_retires_a_bot_row_when_two_owner_rows_hold_its_equal_lines(db_pool: Pool) -> None:
+    """R-G17: with the bot's line emptied, two present owner rows account for every equal line."""
+    sheet = FakeSheet()
+    await _open_expense(db_pool, sheet)
+    bot = (await _rows(db_pool))[0]
+    for row in (7, 8):
+        sheet.seed("book-sheet-id", "2026", row, book.row_values(replace(bot, sheet_row=row)))
+    await _sync(db_pool, sheet)
+    await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
+    _remove(sheet, 9)
+    result = await _sync(db_pool, sheet)
+    rows = await _rows(db_pool)
+    owners = [r for r in rows if r.origin == "owner"]
+    assert [r.origin for r in result.gone] == ["bot"]
+    assert [r.state for r in owners] == ["present", "present"]
+    assert next(r for r in rows if r.origin == "bot").state == "gone"
+
+
+async def test_sync_retires_a_bot_row_when_one_owner_row_holds_its_equal_line(db_pool: Pool) -> None:
+    """R-G17: with the bot's line emptied, one present owner row accounts for the equal line."""
+    sheet = FakeSheet()
+    await _open_expense(db_pool, sheet)
+    bot = (await _rows(db_pool))[0]
+    sheet.seed("book-sheet-id", "2026", 7, book.row_values(replace(bot, sheet_row=7)))
+    await _sync(db_pool, sheet)
+    await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
+    _remove(sheet, 8)
+    result = await _sync(db_pool, sheet)
+    rows = await _rows(db_pool)
+    assert [r.origin for r in result.gone] == ["bot"]
+    assert next(r for r in rows if r.origin == "owner").state == "present"
+    assert next(r for r in rows if r.origin == "bot").state == "gone"
 
 
 async def test_sync_records_a_hand_typed_equal_row_after_a_shift(db_pool: Pool) -> None:
