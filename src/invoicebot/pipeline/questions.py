@@ -18,6 +18,7 @@ from invoicebot.channels.base import MENU_MAX, Button, ButtonPress, InboundMessa
 from invoicebot.channels.buttons import button_id, command_button_id
 from invoicebot.config.models import Flow, Store
 from invoicebot.extract.fields import REQUIRED, Reading
+from invoicebot.pipeline.field_ask import EDIT_ACTION as EDIT_ACTION
 from invoicebot.pipeline.field_ask import field_buttons
 from invoicebot.routing.router import RULE_ASK
 from invoicebot.rules.messages_es import (
@@ -48,7 +49,6 @@ CHANGE_ACTION = "change"
 BRAND_ACTION = "brand"
 CONTINUE_ACTION = "continue"
 CANCEL_ACTION = "cancel"
-EDIT_ACTION = "edit"
 #: D206: the [📎 Ver documentos] button's action: it posts the documents the flow kept.
 DOCS_ACTION = "docs"
 #: The [Ver #{id}] button's action: it answers like ``/estado {id}`` (D188).

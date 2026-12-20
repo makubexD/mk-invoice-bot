@@ -9,12 +9,14 @@ from invoicebot.pipeline.field_ask import (
     ASK_MENU,
     ASKABLE_FIELDS,
     BUTTON_TITLE_MAX,
+    EDIT_ACTION,
     VALUE_ACTION,
     field_buttons,
     field_prompt,
     likely_values,
     picker,
 )
+from invoicebot.rules.messages_es import BUTTON_BACK
 
 OWNER_RUC = "10000000001"
 WORK_RUC = "20000000002"
@@ -39,8 +41,8 @@ def test_field_buttons_ids_round_trip() -> None:
 
 def test_field_button_title_is_cut_to_twenty_characters() -> None:
     """D215: a long button title is cut to the title limit."""
-    _, (button,) = field_prompt(1, "total", _reading(), ["1234567890123456789012345"], 0)
-    assert len(button.title) == 20
+    _, buttons = field_prompt(1, "total", _reading(), ["1234567890123456789012345"], 0)
+    assert len(buttons[0].title) == 20
 
 
 def test_picker_puts_review_fields_first() -> None:
@@ -86,10 +88,42 @@ def test_field_prompt_text_and_buttons_show_fecha_as_typed() -> None:
     text, buttons = field_prompt(9, "fecha_emision", reading, ["05/03/2026"], 2)
     assert "#9" in text
     assert "05/03/2026" in text
-    assert [b.title for b in buttons] == ["✅ 05/03/2026"]
+    assert [b.title for b in buttons] == ["✅ 05/03/2026", BUTTON_BACK]
     press = parse_button_id(buttons[0].id)
     assert press is not None
     assert (press.action, press.choice, press.menu) == (VALUE_ACTION, 0, 2)
+
+
+def test_field_prompt_with_three_values_ends_with_edit_button() -> None:
+    """R-K46: a prompt with 3 values has 4 buttons and the last is Volver with the invoice's edit id."""
+    _, buttons = field_prompt(9, "total", _reading(), ["10.00", "20.00", "30.00"], 0)
+    assert len(buttons) == 4
+    last = buttons[-1]
+    assert last.title == BUTTON_BACK
+    press = parse_button_id(last.id)
+    assert press is not None
+    assert (press.invoice_id, press.action) == (9, EDIT_ACTION)
+
+
+def test_field_prompt_without_values_has_only_the_edit_button() -> None:
+    """R-K46: a prompt with no likely values has exactly the one Volver button."""
+    _, buttons = field_prompt(9, "total", _reading(), [], 0)
+    assert len(buttons) == 1
+    assert buttons[0].title == BUTTON_BACK
+    press = parse_button_id(buttons[0].id)
+    assert press is not None
+    assert (press.invoice_id, press.action) == (9, EDIT_ACTION)
+
+
+def test_field_prompt_value_buttons_keep_ids_and_order() -> None:
+    """R-K46: the value buttons before Volver keep their ids and order."""
+    _, buttons = field_prompt(9, "total", _reading(), ["10.00", "20.00", "30.00"], 2)
+    presses = [parse_button_id(button.id) for button in buttons[:-1]]
+    assert [(p.invoice_id, p.action, p.choice, p.menu) for p in presses if p] == [
+        (9, VALUE_ACTION, 0, 2),
+        (9, VALUE_ACTION, 1, 2),
+        (9, VALUE_ACTION, 2, 2),
+    ]
 
 
 def test_field_prompt_missing_value_shows_question_mark() -> None:
