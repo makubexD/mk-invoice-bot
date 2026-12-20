@@ -207,3 +207,18 @@ async def test_older_files_are_reached_with_mas(db_pool: Pool, tmp_path: Path, c
     older = _one(await chat.press(newest.buttons[1].id), "EM-037")
     assert [n for n in names if f"{n}\n" in older.text] == names[:2]
     assert [b.title for b in older.buttons] == ["Subir", "Volver"]
+
+
+async def test_the_file_wait_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-017 ends in "Volver", which opens the card with the focus closed."""
+    chat, _, _, op = await _confirmed(db_pool, tmp_path, "telegram")
+
+    asked = _one(await chat.press(f"emb_kind_{op}_booking"), "EM-017")
+
+    assert asked.buttons[-1].id == f"emb_back_{op}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)
