@@ -880,6 +880,42 @@ async def test_a_shutdown_gives_up_on_an_upload_that_never_returns(
     assert (cut.__dict__["account"], cut.__dict__["period"]) == ("BA-PEN", "2026-11")
 
 
+async def test_a_shutdown_gives_up_on_a_copy_upload_that_never_returns(
+    copy_bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G55, E-D121, E-D123: a copy upload that never returns is named as unused, not as missing a row."""
+    monkeypatch.setattr(intake, "_FINISH_S", 0.1)
+    await _seed_month(copy_bank, _with_lines())
+    upload = _HeldUpload(copy_bank, monkeypatch)
+    await copy_bank.deliver([copy_bank.message(_with_lines("ALTURA OTRA"))])
+    async with asyncio.timeout(10):
+        await upload.stored.wait()
+        await _shut_down(copy_bank)
+
+    assert upload.cancelled
+    assert "statement copy may be in Drive unused; send it again" in caplog.messages
+    assert "statement may be in Drive with no row; send it again" not in caplog.messages
+
+
+async def test_a_copy_upload_finishing_in_the_extra_time_is_saved(
+    copy_bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G55, E-D123: a copy upload that finishes during the shutdown's extra time logs the copy as saved."""
+    caplog.set_level(logging.INFO, logger=intake.__name__)
+    await _seed_month(copy_bank, _with_lines())
+    upload = _HeldUpload(copy_bank, monkeypatch)
+    await copy_bank.deliver([copy_bank.message(_with_lines("ALTURA OTRA"))])
+    async with asyncio.timeout(10):
+        await upload.stored.wait()
+
+    stopping = asyncio.create_task(_shut_down(copy_bank))
+    await asyncio.sleep(0.2)  # the cancel has reached the job
+    upload.release.set()
+    await stopping
+
+    assert "statement copy saved in the shutdown's extra time" in caplog.messages
+
+
 async def test_nothing_is_read_from_drive_after_the_upload(bank: _Bank) -> None:
     """R-G33: what is still missing is read first, so a Drive failure cannot undo a stored file's row."""
     await bank.send(_pen())

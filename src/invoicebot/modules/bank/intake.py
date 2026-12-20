@@ -413,7 +413,8 @@ async def _to_the_end(filing: Coroutine[Any, Any, None], drive: _Drive, found: s
             elif drive.uploading and isinstance(outcome, BaseException) and not drive.row_kept:
                 _log_no_row(found, outcome)
             elif drive.uploading:
-                logger.info("statement saved in the shutdown's extra time", extra=_which(found))
+                saved = "statement copy saved" if drive.has_row else "statement saved"
+                logger.info(f"{saved} in the shutdown's extra time", extra=_which(found))
         raise
 
 
