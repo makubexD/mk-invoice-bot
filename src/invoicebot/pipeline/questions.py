@@ -18,8 +18,7 @@ from invoicebot.channels.base import MENU_MAX, Button, ButtonPress, InboundMessa
 from invoicebot.channels.buttons import button_id, command_button_id
 from invoicebot.config.models import Flow, Store
 from invoicebot.extract.fields import REQUIRED, Reading
-from invoicebot.pipeline.field_ask import EDIT_ACTION as EDIT_ACTION
-from invoicebot.pipeline.field_ask import field_buttons
+from invoicebot.pipeline.field_ask import EDIT_ACTION, field_buttons
 from invoicebot.routing.router import RULE_ASK
 from invoicebot.rules.messages_es import (
     BUTTON_CANCEL,
@@ -29,6 +28,7 @@ from invoicebot.rules.messages_es import (
     BUTTON_DONT_KNOW,
     BUTTON_EDIT,
     BUTTON_FIX,
+    BUTTON_LATER,
     BUTTON_RETRY,
     BUTTON_SEND_PDF,
     BUTTON_TEACH_PORTAL,
@@ -62,6 +62,8 @@ CONFIRM_ACTION = "confirm"
 SEND_PDF_ACTION = "send_pdf"
 TEACH_PORTAL_ACTION = "teach_portal"
 WAIT_MAIL_ACTION = "wait_mail"
+#: R-K46: "Después" leaves any question open and changes nothing.
+LATER_ACTION = "later"
 #: BR-F13: the question asking the sender for the documents no fetcher could get.
 RULE_DOCS_NEEDED = "BR-F13"
 #: /reprocesar's reply, kept on the invoice: a later fetch round sends BR-F13 again (D232).
@@ -220,12 +222,18 @@ def confirm_buttons(invoice_id: int) -> list[Button]:
 
 
 def docs_needed_buttons(invoice_id: int, offer_portal: bool) -> list[Button]:
-    """Return BR-F13's [🔗] first when offered, then [📎] (D190)."""
+    """Return BR-F13's [🔗] first when offered, then [📎], then [Después] (D190, R-K46)."""
     buttons: list[Button] = []
     if offer_portal:
         buttons.append(Button(id=button_id(invoice_id, TEACH_PORTAL_ACTION), title=BUTTON_TEACH_PORTAL))
     buttons.append(Button(id=button_id(invoice_id, SEND_PDF_ACTION), title=BUTTON_SEND_PDF))
+    buttons.append(later_button(invoice_id))
     return buttons
+
+
+def later_button(invoice_id: int) -> Button:
+    """Return [Después], which leaves the question open and changes nothing (R-K46)."""
+    return Button(id=button_id(invoice_id, LATER_ACTION), title=BUTTON_LATER)
 
 
 #: Hex characters of the offered URL's SHA-256 in [Sí]'s id (D191).

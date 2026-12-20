@@ -32,7 +32,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id
-from invoicebot.config.models import Extraction
+from invoicebot.config.models import Extraction, Flow
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.extract.validate import RULE_BAD_DATE, buyer_number_fits
 from invoicebot.pipeline.docs_help import send_pdf, teach_portal, wait_mail
@@ -41,8 +41,10 @@ from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.field_ask import (
     ASK_ACTION,
     ASKABLE_FIELDS,
+    EDIT_ACTION,
     FIELD_CHOICES_KEY,
     FIELD_MENU_KEY,
+    SUMMARY_ACTION,
     VALUE_ACTION,
     field_prompt,
     likely_values,
@@ -65,8 +67,8 @@ from invoicebot.pipeline.questions import (
     CONFIRM_ACTION,
     CONTINUE_ACTION,
     DOCS_ACTION,
-    EDIT_ACTION,
     INVALID_OK_ACTION,
+    LATER_ACTION,
     PICK_ACTION,
     RULE_BRAND,
     RULE_BUYER,
@@ -94,7 +96,7 @@ from invoicebot.pipeline.steps import (
     SEND_DOCUMENTS_STEP,
 )
 from invoicebot.pipeline.summary import review_fields
-from invoicebot.pipeline.summary_post import release_summary_inputs
+from invoicebot.pipeline.summary_post import SUMMARY_KEY, release_summary_inputs, repost_summary
 from invoicebot.pipeline.unreadable import RULE_UNREADABLE, unreadable_text
 from invoicebot.queue.jobs import db_now_plus, enqueue
 from invoicebot.queue.outbox import last_rule
@@ -175,6 +177,8 @@ RULE_SENDING = "BR-D21"
 
 #: BR-E09: the prompt for one field the sender corrects (D215).
 RULE_FIELD_ASK = "BR-E09"
+#: R-K46: "Después" leaves the question open for later; its text's message key.
+RULE_LATER = "BR-S11"
 
 #: The invoice states each action applies to; another state gets BR-S02 (R-3.5, BR-S02).
 VALID_STATES: Mapping[str, frozenset[str]] = {
@@ -188,6 +192,7 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     # A parked invoice resumes to the state it waited in instead of answering here (D94).
     EDIT_ACTION: EDITABLE - frozenset({PENDING_USER}),
     ASK_ACTION: EDITABLE - frozenset({PENDING_USER}),
+    SUMMARY_ACTION: EDITABLE - frozenset({PENDING_USER}),
     # A value press answers the pinned field and unparks through apply_fields,
     # as a typed answer does (D94, D220).
     VALUE_ACTION: EDITABLE,
@@ -206,6 +211,8 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     TEACH_PORTAL_ACTION: frozenset({FETCHING_DOCS}),
     # [Ver #{id}] asks for the invoice's status, so every state answers it (D188).
     STATUS_ACTION: ALL_STATES,
+    # [Después] leaves a live question open; on a finished invoice it is stale (R-K46, BR-S02).
+    LATER_ACTION: ALL_STATES - TERMINAL,
     # [📎 Ver documentos] sits on a final message, so only a finished invoice answers it (D206).
     DOCS_ACTION: TERMINAL,
 }
@@ -240,13 +247,15 @@ class PressResult:
 @dataclass(frozen=True)
 class FieldAskSetup:
     """What D215's field picker needs beyond the invoice: the owner's own RUCs, the supported
-    tipos, the extraction settings (review threshold) and the owner's timezone (D215).
+    tipos, the flows (for the summary), the extraction settings (review threshold) and the
+    owner's timezone (D215).
 
     ``own_rucs_by_profile`` holds, per profile id, the own RUCs that profile's flows route (D220).
     """
 
     own_rucs_by_profile: Mapping[str, frozenset[str]]
     tipos: tuple[str, ...]
+    flows: Mapping[str, Flow]
     extraction: Extraction
     timezone: str
 
@@ -281,6 +290,7 @@ async def handle_press(
         **ACTIONS,
         EDIT_ACTION: partial(_edit, field_ask=field_ask),
         ASK_ACTION: partial(_ask, field_ask=field_ask),
+        SUMMARY_ACTION: partial(_summary, field_ask=field_ask),
         VALUE_ACTION: partial(_value, answer_field=answer_field),
         INVALID_OK_ACTION: partial(_invalid_ok, progress_after_s=progress_after_s),
     }
@@ -547,11 +557,65 @@ async def _edit(
             buttons=unreadable_buttons(invoice_id),
         )
         return ()
+    text, buttons = await _picker_message(conn, invoice_id, field_ask)
+    await _reply(conn, msg, invoice_id, None, text, buttons=buttons)
+    return ()
+
+
+async def _picker_message(
+    conn: AsyncConnection[Any], invoice_id: int, field_ask: FieldAskSetup | None
+) -> tuple[str, list[Button]]:
+    """Return the field picker, the doubtful fields first when ``field_ask`` gives the config (D215).
+
+    [Volver] is offered only when it reaches a live summary, so it never leads to a dead press (R-K46).
+    """
     review: tuple[str, ...] = ()
-    if field_ask is not None and reading is not None:
-        today = await owner_today(conn, field_ask.timezone)
-        review = review_fields(reading, field_ask.extraction, today)
-    text, buttons = picker(invoice_id, review)
+    if field_ask is not None:
+        reading = await load_reading(conn, invoice_id)
+        if reading is not None:
+            today = await owner_today(conn, field_ask.timezone)
+            review = review_fields(reading, field_ask.extraction, today)
+    return picker(invoice_id, review, back=await _has_live_summary(conn, invoice_id))
+
+
+async def _has_live_summary(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether [Volver] can queue the invoice's summary again (R-K46)."""
+    saved = (await load_flow_data(conn, invoice_id)).get(SUMMARY_KEY)
+    if not isinstance(saved, dict) or not saved.get("posted"):
+        return False
+    state, _ = await _invoice_state(conn, invoice_id)
+    return state not in (ROUTING, CONFIRMING)
+
+
+async def _summary(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    _press: ButtonPress,
+    _laptop_flows: frozenset[str],
+    *,
+    field_ask: FieldAskSetup | None,
+) -> tuple[Path, ...]:
+    """Queue the summary again, or the picker when it cannot be built (R-K46).
+
+    Only a posted summary outside ROUTING and CONFIRMING is queued again; otherwise the
+    picker answers and pins the invoice as the sender's edit target, so a typed
+    ``campo=valor`` still reaches it.
+    """
+    if (
+        field_ask is not None
+        and await _has_live_summary(conn, invoice_id)
+        and await repost_summary(
+            conn,
+            invoice_id,
+            flows=field_ask.flows,
+            extraction=field_ask.extraction,
+            timezone=field_ask.timezone,
+        )
+    ):
+        return ()
+    await mark_editing(conn, msg.profile_id, invoice_id, None)
+    text, buttons = await _picker_message(conn, invoice_id, field_ask)
     await _reply(conn, msg, invoice_id, None, text, buttons=buttons)
     return ()
 
@@ -635,6 +699,22 @@ async def _status(
     cannot drift apart. It changes no state and asks no question.
     """
     await _reply(conn, msg, invoice_id, None, await status_text(conn, invoice_id))
+    return ()
+
+
+async def _later(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    _press: ButtonPress,
+    _laptop_flows: frozenset[str],
+) -> tuple[Path, ...]:
+    """Answer a [Después] press with BR-S11's text and change nothing (R-K46).
+
+    The message carries no rule id, like [Ver #id], so it never becomes the sender's
+    newest question or the invoice's newest rule.
+    """
+    await _reply(conn, msg, invoice_id, None, MESSAGES[RULE_LATER])
     return ()
 
 
@@ -948,6 +1028,7 @@ ACTIONS: Mapping[str, Action] = {
     INVALID_OK_ACTION: _invalid_ok,
     CANCEL_ACTION: _cancel,
     STATUS_ACTION: _status,
+    LATER_ACTION: _later,
     DOCS_ACTION: _docs,
     SENT_ACTION: _sent,
     NOT_ARRIVED_ACTION: _not_arrived,
@@ -961,10 +1042,18 @@ ACTIONS: Mapping[str, Action] = {
     TEACH_PORTAL_ACTION: teach_portal,
 }
 #: Actions that run with the pin still set, so a pending [Editar] or BR-E09 pin is not ended by the
-#: press itself (D90, D188, D189, D215): [Ver #id], [📎 Ver documentos], [⏳] and [🔗] leave it be; a value
-#: press reads the pinned field and :func:`apply_fields` clears the pin once the answer is stored or
-#: confirmed; [📎 Enviar PDF] sees it first, since BR-F13 is stale while a field is asked, and clears it
-#: itself once that guard passes.
+#: press itself (D90, D188, D189, D215, R-K46): [Ver #id], [Después], [📎 Ver documentos], [⏳] and [🔗]
+#: leave it be; a value press reads the pinned field and :func:`apply_fields` clears the pin once the
+#: answer is stored or confirmed; [📎 Enviar PDF] sees it first, since BR-F13 is stale while a field is
+#: asked, and clears it itself once that guard passes.
 KEEPS_PIN_ACTIONS = frozenset(
-    {STATUS_ACTION, DOCS_ACTION, WAIT_MAIL_ACTION, TEACH_PORTAL_ACTION, SEND_PDF_ACTION, VALUE_ACTION}
+    {
+        STATUS_ACTION,
+        LATER_ACTION,
+        DOCS_ACTION,
+        WAIT_MAIL_ACTION,
+        TEACH_PORTAL_ACTION,
+        SEND_PDF_ACTION,
+        VALUE_ACTION,
+    }
 )

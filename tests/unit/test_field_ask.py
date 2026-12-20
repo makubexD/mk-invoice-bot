@@ -10,6 +10,7 @@ from invoicebot.pipeline.field_ask import (
     ASKABLE_FIELDS,
     BUTTON_TITLE_MAX,
     EDIT_ACTION,
+    SUMMARY_ACTION,
     VALUE_ACTION,
     field_buttons,
     field_prompt,
@@ -47,12 +48,32 @@ def test_field_button_title_is_cut_to_twenty_characters() -> None:
 
 def test_picker_puts_review_fields_first() -> None:
     """D215: the picker lists the review fields first, then the rest in ASKABLE_FIELDS order."""
-    text, buttons = picker(5, ["total", "fecha_emision"])
+    text, buttons = picker(5, ["total", "fecha_emision"], back=True)
     expected = ["total", "fecha_emision", *(n for n in ASKABLE_FIELDS if n not in ("total", "fecha_emision"))]
-    presses = [parse_button_id(button.id) for button in buttons]
+    presses = [parse_button_id(button.id) for button in buttons[:-1]]
     choices = [press.choice for press in presses if press is not None]
     assert choices == [ASKABLE_FIELDS.index(name) for name in expected]
+    assert len(presses) == len(expected)
     assert "#5" in text
+
+
+def test_picker_ends_with_the_summary_volver_and_at_most_ten_buttons() -> None:
+    """R-K46: the picker's last button is Volver with the summary press id and it has at most 10 buttons."""
+    _, buttons = picker(5, [], back=True)
+    assert len(buttons) <= 10
+    last = buttons[-1]
+    assert last.title == BUTTON_BACK
+    press = parse_button_id(last.id)
+    assert press is not None
+    assert (press.invoice_id, press.action) == (5, SUMMARY_ACTION)
+
+
+def test_picker_without_back_has_no_volver_button() -> None:
+    """R-K46: without a live summary the picker lists only the field buttons, no Volver."""
+    _, buttons = picker(5, [])
+    presses = [parse_button_id(button.id) for button in buttons]
+    assert [press.action for press in presses if press is not None] == [ASK_ACTION] * len(ASKABLE_FIELDS)
+    assert all(button.title != BUTTON_BACK for button in buttons)
 
 
 def test_likely_values_for_work_buyer_gives_work_then_owner() -> None:
@@ -76,10 +97,19 @@ def test_likely_values_missing_gives_only_extras() -> None:
     assert likely_values("num_doc_adq", _reading(), {WORK_RUC, OWNER_RUC}, ()) == [OWNER_RUC, WORK_RUC]
 
 
-def test_likely_values_are_capped_at_three() -> None:
-    """D215: no more than three values are offered."""
+def test_likely_values_for_read_value_and_two_own_rucs_returns_the_read_value_first() -> None:
+    """R-K46: a read value and two own RUCs give the read value then the first own RUC."""
+    own = {OWNER_RUC, WORK_RUC}
+    assert likely_values("num_doc_adq", _reading(num_doc_adq="20000000009"), own, ()) == [
+        "20000000009",
+        OWNER_RUC,
+    ]
+
+
+def test_likely_values_are_capped_at_two() -> None:
+    """R-K46: no more than two values are offered, so the prompt stays at three reply buttons."""
     own = {"10000000001", "10000000002", "10000000003"}
-    assert len(likely_values("num_doc_adq", _reading(num_doc_adq="20000000009"), own, ())) == 3
+    assert len(likely_values("num_doc_adq", _reading(num_doc_adq="20000000009"), own, ())) == 2
 
 
 def test_field_prompt_text_and_buttons_show_fecha_as_typed() -> None:
@@ -94,10 +124,10 @@ def test_field_prompt_text_and_buttons_show_fecha_as_typed() -> None:
     assert (press.action, press.choice, press.menu) == (VALUE_ACTION, 0, 2)
 
 
-def test_field_prompt_with_three_values_ends_with_edit_button() -> None:
-    """R-K46: a prompt with 3 values has 4 buttons and the last is Volver with the invoice's edit id."""
-    _, buttons = field_prompt(9, "total", _reading(), ["10.00", "20.00", "30.00"], 0)
-    assert len(buttons) == 4
+def test_field_prompt_with_two_values_ends_with_edit_button() -> None:
+    """R-K46: a prompt with 2 values has 3 buttons and the last is Volver with the invoice's edit id."""
+    _, buttons = field_prompt(9, "total", _reading(), ["10.00", "20.00"], 0)
+    assert len(buttons) == 3
     last = buttons[-1]
     assert last.title == BUTTON_BACK
     press = parse_button_id(last.id)

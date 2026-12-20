@@ -801,7 +801,10 @@ async def test_dry_run_batches_the_invoice_with_br_d07(
     text, rule_id, buttons = outbox[1]
     assert text == MESSAGES["BR-D07"].format(folder=folder, modes_desc="borrador .eml")
     assert rule_id == "BR-D07"
-    assert buttons == [{"id": button_id(invoice_id, "sent"), "title": "Ya lo envié"}]
+    assert buttons == [
+        {"id": button_id(invoice_id, "sent"), "title": "Ya lo envié"},
+        {"id": button_id(invoice_id, "later"), "title": "Después"},
+    ]
 
 
 async def test_a_chosen_brand_files_the_invoice_under_it(
@@ -2213,7 +2216,10 @@ async def test_resend_eml_on_a_prepared_batch_offers_ya_lo_envie(
         (
             MESSAGES["BR-D07"].format(folder=flow_data["folder"], modes_desc="borrador .eml"),
             "BR-D07",
-            [{"id": button_id(invoice_id, "sent"), "title": "Ya lo envié"}],
+            [
+                {"id": button_id(invoice_id, "sent"), "title": "Ya lo envié"},
+                {"id": button_id(invoice_id, "later"), "title": "Después"},
+            ],
         ),
     ]
 

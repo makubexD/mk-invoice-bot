@@ -40,6 +40,7 @@ from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, FetchOptions, 
 from invoicebot.pipeline.manual_message import portal_for
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import (
+    LATER_ACTION,
     RULE_DOCS_NEEDED,
     RULE_REPROCESS,
     SEND_PDF_ACTION,
@@ -1460,6 +1461,7 @@ async def test_inbox_first_wait_offers_the_docs_needed_buttons(
         [
             f"{invoice_id}:{TEACH_PORTAL_ACTION}",
             f"{invoice_id}:{SEND_PDF_ACTION}",
+            f"{invoice_id}:{LATER_ACTION}",
         ]
     ]
 
@@ -1529,7 +1531,7 @@ async def test_a_round_after_reprocesar_drops_the_portal_button_once_the_portal_
     resent = [
         row for row, (_text, rule_id) in zip(buttons, outbox, strict=True) if rule_id == RULE_DOCS_NEEDED
     ][-1]
-    assert resent == [f"{invoice_id}:{SEND_PDF_ACTION}"]
+    assert resent == [f"{invoice_id}:{SEND_PDF_ACTION}", f"{invoice_id}:{LATER_ACTION}"]
 
 
 async def test_inbox_first_wait_names_the_last_look_after_the_whole_schedule(
@@ -1572,7 +1574,7 @@ async def test_inbox_first_wait_hides_the_portal_button_with_a_taught_link(
 
     async with db_pool.connection() as conn:
         buttons = await _outbox_buttons(conn, profile_id)
-    assert buttons == [[f"{invoice_id}:{SEND_PDF_ACTION}"]]
+    assert buttons == [[f"{invoice_id}:{SEND_PDF_ACTION}", f"{invoice_id}:{LATER_ACTION}"]]
 
 
 async def test_inbox_second_wait_sends_no_new_message(
@@ -1826,7 +1828,7 @@ async def test_inbox_wait_with_an_approved_taught_link_carries_the_link(
     assert [rule_id for _text, rule_id in outbox] == [RULE_DOCS_NEEDED]
     assert FETCH_TAUGHT_PORTAL_LINE in outbox[0][0]
     assert links == [[{"title": LINK_OPEN_PORTAL, "url": TAUGHT_URL}]]
-    assert buttons == [[f"{invoice_id}:{SEND_PDF_ACTION}"]]
+    assert buttons == [[f"{invoice_id}:{SEND_PDF_ACTION}", f"{invoice_id}:{LATER_ACTION}"]]
 
 
 async def test_no_portal_exhaustion_without_a_taught_link_carries_no_link(
