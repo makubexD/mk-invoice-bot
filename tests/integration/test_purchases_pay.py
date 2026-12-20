@@ -21,6 +21,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     clean_purchases,
     mail_tick,
 )
+from integration.test_purchases_pay_ask import _accounts
 from integration.test_purchases_payments import _PAYMENTS, ordered, pay
 from integration.test_purchases_prices import _draft, _rows
 from integration.test_purchases_supplier import _press, _seed, _titles
@@ -94,6 +95,38 @@ async def test_cash_is_asked_too(db_pool: Pool, tmp_path: Path) -> None:
     request = await _asked_by_mail(world, chat)
 
     assert _offer(await pay(chat, request, "5", account="Efectivo"))
+
+
+async def test_otra_cuenta_later_pages_have_volver_to_the_first(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K45: CP-050 "Otra cuenta" pages within ten rows; a later page has "Volver" back to the first."""
+    world = Paying(db_pool, tmp_path)
+    chat = world.chat()
+    chat.erp_modules = {**chat.erp_modules, "bank": _accounts(20)}
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_pay_{request}")
+    offered = await chat.send("10")
+    first = await chat.press(_press(offered, "Otra cuenta"))
+
+    assert first[-1].rule_id == "CP-050"
+    assert len(first[-1].buttons) <= 10
+    assert _titles(first) == [f"Banco {n:02d}" for n in range(1, 10)] + ["Más"]
+    assert "Volver" not in _titles(first)
+
+    second = await chat.press(_press(first, "Más"))
+
+    assert second[-1].rule_id == "CP-050"
+    assert len(second[-1].buttons) <= 10
+    assert _titles(second) == [f"Banco {n:02d}" for n in range(10, 18)] + ["Más", "Volver"]
+
+    back = await chat.press(_press(second, "Volver"))
+
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
+
+    third = await chat.press(_press(second, "Más"))
+
+    assert third[-1].rule_id == "CP-050"
+    assert len(third[-1].buttons) <= 10
+    assert _titles(third) == ["Banco 18", "Banco 19", "Efectivo", "Volver"]
 
 
 async def test_with_no_thread_nothing_is_asked(db_pool: Pool, tmp_path: Path) -> None:
