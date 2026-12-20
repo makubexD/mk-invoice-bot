@@ -236,6 +236,17 @@ async def test_marking_a_payment_shows_it_and_changes_the_month_state(
     assert "Noviembre · pagado S/ 1,240.00 · falta la constancia" in home_reply
 
 
+async def test_a_guide_without_an_amount_shows_no_currency(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX2: the card never says "S/ sin importe"."""
+    await _month(db_pool, 2026, 11, guide="Guia_11-2026.pdf")
+    chat = _chat(db_pool, tmp_path)
+
+    card = await _press(chat, "imp_month_202611")
+
+    [text] = card.texts_with("IM-010")
+    assert "Guía: Guia_11-2026.pdf · sin importe" in text
+
+
 async def test_a_second_press_of_the_same_payment_row_is_refused(db_pool: Pool, tmp_path: Path) -> None:
     """R-TX5: a book row is marked once; pressing it again answers IM-026."""
     await _month(db_pool, 2026, 11, amount="1240.00")

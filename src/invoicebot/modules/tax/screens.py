@@ -177,9 +177,9 @@ async def _month(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
 
 def _guide(ctx: ModuleContext, month: records.Month) -> str:
     if month.guides:
-        return ctx.texts[texts_es.GUIDE_VALUE].format(
-            file=month.guides[-1], amount=typed_amount(ctx, month.amount)
-        )
+        if month.amount is None:
+            return f"{month.guides[-1]} · {ctx.texts[texts_es.AMOUNT_MISSING]}"
+        return ctx.texts[texts_es.GUIDE_VALUE].format(file=month.guides[-1], amount=amount_text(month.amount))
     if month.amount is not None:
         return ctx.texts[texts_es.GUIDE_VALUE].format(
             file=ctx.texts[texts_es.NOTHING], amount=amount_text(month.amount)
