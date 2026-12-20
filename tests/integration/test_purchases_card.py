@@ -96,7 +96,7 @@ async def test_another_persons_request_is_refused(db_pool: Pool, tmp_path: Path)
     listed = await chat.press("com_list")
     opened = await chat.press(f"com_card_{other}")
 
-    assert listed[-1].rule_id == "CP-089"
+    assert listed[-1].rule_id == "CP-230"
     assert _titles(listed) == ["Volver"]
     assert opened[-1].rule_id == "CP-001"
 
