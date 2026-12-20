@@ -153,7 +153,7 @@ async def test_x_asks_between_own_accounts_and_stores_nothing(db_pool: Pool, tmp
     assert _texts(replies) == [("GA-589", "Gastos\n¿Entre tus cuentas?")]
     assert [(button.id, button.title) for button in replies[0].buttons] == [
         ("gas_lin_xo:BA-PEN:2026-11:1", "Sí"),
-        ("gas_lin_xn:BA-PEN:2026-11:1", "No"),
+        ("gas_lin_xn:BA-PEN:2026-11:1", "No, con un tercero"),
     ]
     assert await _line(db_pool) == (None, None, None, False)
     assert await _rows(db_pool) == []

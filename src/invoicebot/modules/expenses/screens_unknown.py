@@ -117,15 +117,12 @@ def _pending_job(env: ExpensesEnv, person: str) -> Job:
 async def _send_pending(task: TaskContext, env: ExpensesEnv, person: str) -> None:
     accounts = {account.code: account for account in env.settings.accounts}
     async with task.transaction() as conn:
-        lines = [line for line in await bank_api.open_lines(conn) if line.code in accounts]
-        for line in lines:
+        lines = await unknown.close_gone_differences(task, conn, accounts)
+        for line in (open_one for open_one in lines if open_one.answer is None):
             question = await reconcile.difference_question(task, conn, accounts[line.code], line)
             if question is not None:
                 record, body, buttons = question
                 await task.notify(conn, person, _BODY, record=record, lines=body, buttons=buttons)
-            elif line.difference_row is not None:
-                await bank_api.answer_difference(conn, line.code, line.year, line.month, line.line.nn, "gone")
-        lines = [line for line in await bank_api.open_lines(conn) if line.code in accounts]
         found = unknown.pending_question(lines, accounts)
         if found is not None:
             open_line, mark = found

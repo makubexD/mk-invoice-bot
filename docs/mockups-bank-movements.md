@@ -154,4 +154,4 @@ The reminder for that account and month stops. The others go on.
 | 7   | IBK and dollar accounts                                    | One formula for every bank and currency: 0.05 per full 1,000 of each movement, in the account's currency |
 | 8   | "Confirmar" with several old months                        | It closes all the missing months of the account picked                                                   |
 
-For point 2, "Cambio de moneda" gets a second question, "¿Entre tus cuentas?" with `[Sí] [No]`.
+For point 2, "Cambio de moneda" gets a second question, "¿Entre tus cuentas?" with `[Sí] [No, con un tercero]`.

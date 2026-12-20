@@ -58,6 +58,8 @@ async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
     yield
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
+        await conn.execute("DELETE FROM k_grants")  # the chat's grants would add question holders
+        await conn.commit()
 
 
 def _settings() -> ExpenseSettings:

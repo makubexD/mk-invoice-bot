@@ -81,9 +81,9 @@ async def _link(
 
 async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
     """Ask the next unknown line of the expenses accounts, if no question is open (R-G45, E-D736, E-D737)."""
-    codes = {account.code for account in env.settings.accounts}
+    accounts = {account.code: account for account in env.settings.accounts}
     async with task.transaction() as conn:
-        lines = [line for line in await bank_api.open_lines(conn) if line.code in codes]
+        lines = await close_gone_differences(task, conn, accounts)
         skipped = [_key(line) for line in lines if _unanswered(line) and _kind_of(line) != "other"]
         if skipped:
             await bank_api.skip_lines(conn, skipped)
@@ -95,6 +95,23 @@ async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
             return
         people = await reconcile.question_holders(task, conn)
         await send_question(env, task, conn, found, people)
+
+
+async def close_gone_differences(
+    task: TaskContext, conn: Conn, accounts: Mapping[str, Account]
+) -> list[bank_api.OpenLine]:
+    """Return the open lines of ``accounts``, after closing differences that can no longer be asked.
+
+    A difference whose book row left the book is stored ``gone``, so its line is asked as an unknown
+    line (R-G45, E-D737).
+    """
+    lines = [line for line in await bank_api.open_lines(conn) if line.code in accounts]
+    for line in lines:
+        if line.difference_row is None or line.answer is not None:
+            continue
+        if await reconcile.difference_question(task, conn, accounts[line.code], line) is None:
+            await bank_api.answer_difference(conn, line.code, line.year, line.month, line.line.nn, "gone")
+    return [line for line in await bank_api.open_lines(conn) if line.code in accounts]
 
 
 async def send_question(

@@ -246,6 +246,7 @@ async def test_itf_and_fee_lines_become_skip_and_the_next_line_is_asked(
 
 async def test_difference_lines_are_left_alone(db_pool: Any, env: ExpensesEnv, task: TaskContext) -> None:
     """R-G45, E-D736: a line with a difference question is neither asked nor marked skip."""
+    first, second = await _book_row(db_pool), await _book_row(db_pool)
     await _matched(
         db_pool,
         "BA-PEN",
@@ -255,15 +256,15 @@ async def test_difference_lines_are_left_alone(db_pool: Any, env: ExpensesEnv, t
             Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),
             Line(DAY, "IMPUESTO ITF", "out", Decimal("0.10")),
         ),
-        asks={1: 501, 2: 502},
+        asks={1: first, 2: second},
     )
     before = await _max_outbox(db_pool)
 
     await unknown.ask_next(env, task)
 
     assert await _sent(db_pool, before) == []
-    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, None, 501)
-    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, 502)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, None, first)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, second)
 
 
 async def test_with_nobody_holding_both_areas_nothing_is_sent_or_marked(
@@ -644,3 +645,22 @@ async def test_a_refused_statement_does_not_stop_the_question(
     [question] = [message for message in await _sent(db_pool, before) if message.buttons]
     assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, True, None, None)
+
+
+async def test_the_pass_asks_a_line_whose_difference_row_left_the_book(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D737: with no press, a difference whose row is gone is stored gone and its line asked."""
+    row_id = await _book_row(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row_id,))
+        await conn.commit()
+    await _matched(
+        db_pool, "BA-PEN", 2026, 11, (Line(DAY, "TAXI EJEMPLO", "out", Decimal("125.00")),), asks={1: row_id}
+    )
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+
+    assert len(await _sent(db_pool, before)) == 1
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("gone", True, None, row_id)

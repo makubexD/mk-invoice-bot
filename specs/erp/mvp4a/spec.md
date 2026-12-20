@@ -294,7 +294,7 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-588 | Otra cosa                                                                                                                                                                          |
 | GA-589 | ¿Entre tus cuentas?                                                                                                                                                                |
 | GA-590 | Sí                                                                                                                                                                                 |
-| GA-591 | No                                                                                                                                                                                 |
+| GA-591 | No, con un tercero                                                                                                                                                                 |
 | GA-592 | ¿De qué socio?                                                                                                                                                                     |
 | GA-593 | Escribe un nombre corto.                                                                                                                                                           |
 | GA-594 | Anotado en el libro: {concept}.                                                                                                                                                    |
