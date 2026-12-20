@@ -286,15 +286,13 @@ async def _ask_category(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
         draft = with_currency(seams, draft)
     await ctx.set_focus(_CATEGORY_STEP, draft)
     last = await queries.last_category(ctx.conn, draft["party_id"])
-    if last is None:
+    # A last category that is no longer listed counts as none.
+    name = next((name for found, name, _ in await categories(ctx) if found == last), None)
+    if last is None or name is None:
         rows = await category_page(ctx, 0, draft["ask"], "cat", "cats")
     else:
         rows = (
-            *(
-                choice("cat", category_id, draft["ask"], cut(name))
-                for category_id, name, _ in await categories(ctx)
-                if category_id == last
-            ),
+            choice("cat", last, draft["ask"], cut(name)),
             choice("cats", 0, draft["ask"], ctx.texts[PIECES["other_category"]]),
         )
     if draft["proof"] is None:

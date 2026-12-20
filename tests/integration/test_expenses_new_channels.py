@@ -290,6 +290,25 @@ async def test_the_category_press_creates_the_expense_once(
     assert await _count(db_pool, "expenses_book_rows") == 1
 
 
+async def test_a_hidden_last_category_opens_the_category_list(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G6, E-D780: a last category no longer listed counts as none."""
+    await _known_payee(db_pool)
+    hide = "UPDATE catalog_categories SET hidden_at = {} WHERE name = 'Combustible'"
+    async with db_pool.connection() as conn:
+        await conn.execute(hide.format("now()"))
+    try:
+        asked = await _send_proof(_chat(db_pool, tmp_path, "telegram"))
+    finally:
+        # The seeded categories outlive a test.
+        async with db_pool.connection() as conn:
+            await conn.execute(hide.format("NULL"))
+
+    titles = [b.title for b in asked[-1].buttons]
+    assert "Combustible" not in titles
+    assert "Otra categoría" not in titles
+    assert len(titles) > 1
+
+
 async def test_a_proof_stays_staged_when_its_job_never_runs(
     db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -291,3 +291,7 @@ async def test_a_closed_or_anothers_purchase_gets_no_row(db_pool: Pool, tmp_path
     assert "otras compras abiertas (1)" in done[1].text
     assert "que puedes anular: 1." in done[-1].text
     assert [b.id for b in done[-1].buttons] == [f"com_cancel_{mine}", f"ven_open_{quote}"]
+
+    # "Volver" opens the first page again without repeating VE-099.
+    back = await chat.press(f"ven_cbuys_{quote}_0")
+    assert [r.rule_id for r in back] == ["VE-085"]

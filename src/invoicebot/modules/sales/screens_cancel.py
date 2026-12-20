@@ -91,7 +91,7 @@ async def _cancel(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         return
     await records.cancel(ctx.conn, By(ctx.person, ctx.now), quote, None)
     await ctx.reply("VE-084", record=quote.number)
-    await _offer_purchases(ctx, quote, 0)
+    await _offer_purchases(ctx, quote, 0, announce=True)
 
 
 @screen("cmoney")
@@ -130,13 +130,16 @@ async def _keep(ctx: ModuleContext, seams: Seams, msg: InboundMessage, quote_arg
     await records.cancel(ctx.conn, By(ctx.person, ctx.now), quote, note)
     await ctx.close_focus()
     await ctx.reply("VE-083", record=quote.number, paid=drafts.money(quote.currency, paid), note=note)
-    await _offer_purchases(ctx, quote, 0)
+    await _offer_purchases(ctx, quote, 0, announce=True)
 
 
-async def _offer_purchases(ctx: ModuleContext, quote: records.Quote, offset: int) -> None:
+async def _offer_purchases(
+    ctx: ModuleContext, quote: records.Quote, offset: int, *, announce: bool = False
+) -> None:
     """VE-085: the sale's open purchases, none cancelled by itself (R-Q47, E-D156).
 
-    VE-097 instead for a person who may cancel none of them, VE-099 before it for the others.
+    VE-097 instead for a person who may cancel none of them; ``announce``, on the cancellation
+    itself, sends VE-099 before it for the others.
     """
     if not ctx.module_on("purchases"):
         return
@@ -146,10 +149,10 @@ async def _offer_purchases(ctx: ModuleContext, quote: records.Quote, offset: int
     if not mine:
         await ctx.reply("VE-097", record=quote.number, number=quote.number, n=count)
         return
-    if offset == 0 and (others := count - len(mine)):
+    if announce and (others := count - len(mine)):
         await ctx.reply("VE-099", record=quote.number, number=quote.number, n=others)
     # shortcut: the offset counts rows of a list read again, so after a cancellation "Más" can skip
-    # one; it takes more than nine open purchases of one sale.
+    # one; it takes more than eight open purchases of one sale.
     shown = mine[offset:]
     # "Volver" leaves one row fewer for the purchases while it shows; "Más" takes one more.
     room = _PURCHASE_ROWS - (1 if offset else 0)
