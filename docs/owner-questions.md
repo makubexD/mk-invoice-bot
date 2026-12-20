@@ -16,7 +16,6 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 4     | Recibos         | Answer to a plain "hola"                               | Decided: once a day, built           |
 | 24    | Embarques       | Font, sizes and positions of the packing list          | Decided: yes, built                  |
 | 38    | All modules     | ERP mail while the send switch is off                  | Decided: B, built                    |
-| 73    | Operation       | A bot that started with nothing running looks healthy  | A                                    |
 | 74    | Bancos          | Who enters movements that are not expenses (E-D041)    | Decided 2026-12-19/20: A-D, E not    |
 | **B** |                 | **A fix or a spec correction waits for you**           |                                      |
 | 5     | Captura         | Reply when a file cannot be downloaded                 | Decided: A, built                    |
@@ -47,31 +46,53 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 35    | Embarques       | Typed invoice total waiting for the admin              | Decided: A, built                    |
 | 36    | Ventas          | "Corregir correo" keeps the old address                | Decided: A, built                    |
 | 37    | Captura         | What BR-F07 says after a captcha timeout               | Decided: A, built                    |
-| 39    | Embarques       | A forged customer mail adds a payment file             | Warn, and ask first                  |
-| 40    | Embarques       | An unverified forwarder in a linked thread             | Read, but cap the offers             |
+| 39    | Embarques       | A forged customer mail adds a payment file             | Decided: B, built                    |
+| 40    | Embarques       | An unverified forwarder in a linked thread             | Decided: B, built                    |
 | 41    | Compras         | A buyer refused the expense still sees Pagar           | Decided: B, built                    |
 | 42    | Compras, Ventas | Reply notices have no rate limit                       | Decided: B, built                    |
-| 43    | Catálogo        | Seed fields accepted but not stored                    | Store them                           |
+| 43    | Catálogo        | Seed fields accepted but not stored                    | Decided: B, built                    |
 | 44    | Compras         | Credit-note arithmetic (E-D295)                        | Decided: A, kept                     |
 | 45    | Compras         | Warehouse mail names no supplier (E-D384)              | Decided: A, kept                     |
-| 46    | Embarques       | A number asked after a passing check does not wait     | Make it wait                         |
-| 47    | Embarques       | "Known address" means verified or sent (#192)          | Sent only                            |
-| 48    | Captura         | Choose what each flow downloads (PDF, XML, both)       | Build as drawn                       |
-| 49    | Ventas          | Company logo on the proforma                           | Keep it in your template             |
-| 52    | All modules     | Cap the replies to one person                          | Waiting                              |
+| 46    | Embarques       | A number asked after a passing check does not wait     | Decided: A, built                    |
+| 47    | Embarques       | "Known address" means verified or sent (#192)          | Decided: B, built                    |
+| 48    | Captura         | Choose what each flow downloads (PDF, XML, both)       | Decided: A, built                    |
+| 49    | Ventas          | Company logo on the proforma                           | Decided: A                           |
+| 50    | Ventas          | A proforma price of 0                                  | A                                    |
+| 50    | Resultados      | How far back gastos without an embarque go             | A                                    |
+| 51    | Gastos          | Two Drive folders with the same month name             | A                                    |
+| 51    | Resultados      | A credit note with no readable number                  | B                                    |
+| 52    | All modules     | Cap the replies to one person                          | A                                    |
+| 53    | Captura         | Who may supply invoice files through the mailbox       | B, else C                            |
+| 54    | Kernel          | A second unknown file while one question waits         | A                                    |
 | 55    | Gastos          | Same invoice number twice for one vendor               | Decided: A, built                    |
+| 56    | Captura         | Invoice and credit note sharing one Drive file name    | A                                    |
+| 57    | Gastos          | One owner row, same folder name in two months          | A                                    |
+| 58    | Bancos          | Reminder names only accounts with older gaps           | Decided 2026-12-19: A, built         |
+| 59    | Embarques       | Does a new version clear the BL approval               | A                                    |
+| 60    | Embarques       | An abandoned invoice attempt SUNAT later accepts       | B                                    |
+| 61    | WhatsApp        | A second id for a profile that has one                 | A                                    |
+| 62    | Guías           | An all-digit plate passes entry, fails the guide       | A                                    |
 | 63    | Host            | The webhook watch alerts only on the desktop           | Decided: A, built                    |
+| 64    | Recibos         | A skipped laptop file warns on every sweep             | B                                    |
 | 65    | Catálogo        | Renaming a product to another product's name           | Decided 2026-12-20: A, built         |
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
+| 67    | Compras         | The same product on two lines of a sale                | A                                    |
+| 68    | Embarques       | Driver DNI and MTC number are not checked              | A                                    |
+| 69    | Embarques       | A second album file goes to invoice capture            | A                                    |
+| 70    | Embarques       | BL stays Conforme after a weight correction            | A                                    |
+| 71    | Embarques       | A ticket with no weight erases the old one             | A                                    |
+| 72    | Embarques       | Stale guide buttons on a port operation                | A                                    |
 | 73    | Gastos          | A book row typed over before the bot confirmed it      | Decided 2026-12-20: A, built         |
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
 | 76    | Recibos         | An approved receipt is never asked its container       | Decided: A, built                    |
 | 77    | Embarques       | "Zarpó" accepts a sailing date in the future           | Decided: A, built                    |
+| 78    | Estados         | The partner name of a loan is typed                    | A                                    |
 | 79    | Estados by mail | Which mailbox the bot takes statements from            | Decided 2026-12-20: A                |
 | 80    | Estados by mail | A mailed statement that was already filed              | Decided 2026-12-20: A                |
 | 81    | Estados by mail | Statements that arrived before it was turned on        | Decided 2026-12-20: A                |
 | 82    | Estados         | A different PDF for a filed month is read, not saved   | Decided 2026-12-20: B, built         |
 | 83    | Estados         | A statement sent with no step open goes to capture     | A: recognise it and ask first        |
+| 84    | Operation       | A bot that started with nothing running looks healthy  | Decided 2026-12-20: A, built         |
 | **C** |                 | **Later or on hold**                                   |                                      |
 | 17    | Impuestos       | Tax trail, five points                                 | Parked                               |
 | 18    | Repo            | Make it private and rename it (O1 to O4)               | Decided: stay public                 |
@@ -1126,7 +1147,9 @@ test pins this. Also, the seal-differs buttons (`sealticket`, `sealnoted`) stay 
 - **Blocks:** a small brief in `exports/screens_guide.py` and `screens_ticket.py`.
 - **Source:** brief 1215-1753 (edge review 13, exports).
 
-### 73. Operation: a bot that is running nothing still looks healthy
+### 84. Operation: a bot that is running nothing still looks healthy
+
+**Decided 2026-12-20 (owner, question 84): A, built** (R-9.14, D241). The text below is the question as asked.
 
 Today four startup paths leave the web server up with no channel and no background task: no config or secrets file, no
 `DATABASE_URL`, a channel problem (D174) and missing SUNAT validation secrets (D124). `/health` answers 200 `ok` in all
