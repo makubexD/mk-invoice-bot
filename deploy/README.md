@@ -271,8 +271,10 @@ with the current tunnel's `/webhook/whatsapp` and re-points it when they differ
 the app. A WhatsApp failure is logged and alerted on both the desktop and
 Telegram, and never changes the Telegram repair. Without the channel the step is
 silent. Deploy an app image
-that has the command before the checkout gets this script, or every run
-notifies. A new WhatsApp Business Account also needs `subscribed_apps` once
+that has both `invoicebot whatsapp webhook` and `invoicebot telegram alert`
+before the checkout gets this script, or every run notifies (with an older
+image every Telegram alert only logs "telegram alert failed"). A new WhatsApp
+Business Account also needs `subscribed_apps` once
 ([manual §23](../docs/manual/channels.md#23-whatsapp-the-webhook-and-a-new-business-account-d237)).
 
 ```sh

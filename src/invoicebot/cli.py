@@ -13,7 +13,9 @@ sink) and either creates its spreadsheet with the header or checks an existing o
 prints the ids for the private config (R-6.2, D129, D145). ``telegram`` lists the private
 senders who pressed Start and registers, inspects or deletes the bot's webhook, reading its
 token and secret from the age store (D186, R-9.9); ``telegram webhook --check`` exits 3
-when Telegram holds updates it cannot deliver (D201). ``whatsapp webhook`` reads or sets the
+when Telegram holds updates it cannot deliver (D201); ``telegram alert`` queues BR-O11 through
+the outbox, reads no secret, and exits 2 without ``DATABASE_URL`` or the owner's
+``telegram_user_id``. ``whatsapp webhook`` reads or sets the
 Meta app's callback (D237); it exits 4 when the config has no WhatsApp channel.
 """
 
@@ -131,7 +133,7 @@ from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
-from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.pipeline.outgoing import queue_rate_limited_owner_alert
 from invoicebot.pipeline.pending_auth import GOOGLE, MICROSOFT
 from invoicebot.pipeline.resume import resume_waiting
 from invoicebot.rules.messages_es import MESSAGES, WEBHOOK_WATCH_REASON_DESC
@@ -141,7 +143,6 @@ from invoicebot.sinks.google_api import GoogleError
 from invoicebot.sinks.google_drive import GoogleDrive
 from invoicebot.sinks.google_sheets import GoogleSheets
 from invoicebot.sinks.onedrive import GraphError, GraphTransient
-from invoicebot.store import ops_state
 from invoicebot.store.db import create_pool
 from invoicebot.store.reset import ResetBusy
 from invoicebot.sunat.factory import build_port
@@ -819,7 +820,9 @@ def _telegram(
 
     The token and the webhook secret come from the age store, so neither is typed
     or printed. A failure names the missing secret or Telegram's status, never a
-    value or the request URL.
+    value or the request URL. ``telegram alert`` queues BR-O11 through the outbox,
+    reads no secret, and exits 2 without ``DATABASE_URL`` or the owner's
+    ``telegram_user_id``.
     """
     if "telegram" not in enabled_chat_channels(cfg.channels):
         parser.error("the telegram channel is not enabled in the config")
@@ -886,10 +889,9 @@ async def _queue_telegram_alert(database_url: str, cfg: Config, reason: str) -> 
     await pool.open(wait=True)
     try:
         async with pool.connection() as conn, conn.transaction():
-            if not await ops_state.claim(conn, f"BR-O11:{reason}", every):
-                return False
-            await queue_message(conn, Addressee("telegram", cfg.owner.profile), text, rule_id="BR-O11")
-        return True
+            return await queue_rate_limited_owner_alert(
+                conn, cfg.owner.profile, f"BR-O11:{reason}", every, "BR-O11", text
+            )
     finally:
         await pool.close()
 
