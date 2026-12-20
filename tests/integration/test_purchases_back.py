@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,10 +24,11 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     purchases_chat,
 )
 from integration.test_catalog_api import NOW
+from integration.test_purchases_new import _more_categories, _past
 from integration.test_purchases_pay_ask import _accounts
 from integration.test_purchases_payments import ordered, pay
 from integration.test_purchases_prices import _answer, _draft, _rows
-from integration.test_purchases_supplier import _press, _seed, _titles
+from integration.test_purchases_supplier import _press, _price, _seed, _titles
 from invoicebot.kernel import store as kernel_store
 from invoicebot.modules.purchases import records
 from invoicebot.modules.purchases.audit import By
@@ -506,3 +507,194 @@ async def test_a_stale_volver_press_asks_the_open_price_question(db_pool: Pool, 
 
     assert [r.rule_id for r in replies] == ["CP-016"]
     assert "Gaseosa A" in replies[-1].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_product_list_opens_the_menu(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: the CP-094 product candidates carry "Volver" that opens CP-001."""
+    await _seed(db_pool, [], ["Gaseosa Cola", "Gaseosa Lima"])
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    await chat.send("/compras")
+    await chat.press("com_byproduct")
+
+    found = await chat.send("Gaseosa")
+    home = await chat.press(_press(found, "Volver"))
+
+    assert found[-1].rule_id == "CP-094"
+    assert "Volver" in _titles(found)
+    assert [r.rule_id for r in home] == ["CP-001"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_supplier_list_asks_the_categories(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on CP-097 shows CP-096 again."""
+    (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    await _price(db_pool, soda, alfa, date(2027, 1, 14))
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    await chat.send("/compras")
+    categories = await chat.press("com_bycategory")
+
+    suppliers = await chat.press(_press(categories, "Bebidas"))
+    back = await chat.press(_press(suppliers, "Volver"))
+
+    assert suppliers[-1].rule_id == "CP-097"
+    assert [r.rule_id for r in back] == ["CP-096"]
+    focus = await _focus(db_pool)
+    assert focus is not None
+    assert focus[2]["field"] == "category"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_lines_asks_the_product_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on CP-095 asks CP-094 again."""
+    await _seed(db_pool, [], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    await chat.send("/compras")
+    await chat.press("com_byproduct")
+
+    lines = await chat.send("Gaseosa A")
+    back = await chat.press(_press(lines, "Volver"))
+
+    assert lines[-1].rule_id == "CP-095"
+    assert [r.rule_id for r in back] == ["CP-094"]
+    focus = await _focus(db_pool)
+    assert focus is not None
+    assert focus[1] == "newproduct"
+
+
+async def test_volver_on_the_second_unclear_line_asks_the_first(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: each unclear line is its own WHICH question; "Volver" re-asks the one before."""
+    await _seed(db_pool, [], ["Gaseosa Cola", "Gaseosa Lima", "Soda A", "Soda B"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    await chat.send("/compras")
+    await chat.press("com_byproduct")
+    found = await chat.send("Gaseosa")
+    lines = await chat.press(_press(found, "Gaseosa Cola"))
+    assert lines[-1].rule_id == "CP-095"
+
+    first_which = await chat.send("4 Soda\n5 Gaseosa")
+    assert first_which[-1].rule_id == "CP-100"
+    assert "Soda" in first_which[-1].text
+    second_which = await chat.press(_press(first_which, "Soda A"))
+    assert second_which[-1].rule_id == "CP-100"
+    assert "Gaseosa" in second_which[-1].text
+
+    back = await chat.press(_press(second_which, "Volver"))
+
+    assert [r.rule_id for r in back] == ["CP-100"]
+    assert "Soda" in back[-1].text
+    focus = await _focus(db_pool)
+    assert focus is not None
+    assert focus[1] == "newwhich"
+    assert focus[2]["field"] == 0
+
+
+async def test_a_full_first_page_of_categories_sends_ten_rows_and_page_two_keeps_its_volver(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46, R-K45: CP-096 page 1 sends ten rows with "Volver"; page 2 goes back to page 1."""
+    await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    await _more_categories(db_pool, [f"Categoria {n:02d}" for n in range(1, 12)])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    await chat.send("/compras")
+
+    first = await chat.press("com_bycategory")
+    later = await chat.press(_press(first, "Más"))
+
+    assert first[-1].rule_id == "CP-096"
+    assert len(first[-1].buttons) == 10
+    assert _titles(first)[-1] == "Volver"
+    assert first[-1].buttons[-1].id.startswith("com_back_")
+    assert later[-1].rule_id == "CP-096"
+    assert _titles(later)[-1] == "Volver"
+    assert later[-1].buttons[-1].id == "com_bycategory_0"
+
+
+async def test_a_full_first_page_of_suppliers_sends_ten_rows_and_page_two_keeps_its_volver(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46, R-K45: CP-097 page 1 sends ten rows with "Volver"; page 2 goes back to page 1."""
+    names = [f"Proveedor {letter}" for letter in "ABCDEFGHIJKL"]
+    suppliers, (soda,) = await _seed(db_pool, names, ["Gaseosa A"])
+    for day, supplier in enumerate(suppliers, 1):
+        await _price(db_pool, soda, supplier, date(2027, 1, day))
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    await chat.send("/compras")
+    categories = await chat.press("com_bycategory")
+
+    first = await chat.press(_press(categories, "Bebidas"))
+    later = await chat.press(_press(first, "Más"))
+
+    assert first[-1].rule_id == "CP-097"
+    assert len(first[-1].buttons) == 10
+    assert _titles(first)[-1] == "Volver"
+    assert first[-1].buttons[-1].id.startswith("com_back_")
+    assert later[-1].rule_id == "CP-097"
+    assert _titles(later)[-1] == "Volver"
+    assert later[-1].buttons[-1].id.startswith("com_newcat_")
+
+
+async def test_a_full_first_page_of_past_requests_sends_ten_rows_and_page_two_keeps_its_volver(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46, R-K45: CP-098 page 1 sends ten rows with "Volver"; page 2 goes back to page 1."""
+    (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    person = await chat.ready()
+    for n in range(1, 13):
+        await _past(db_pool, person, alfa, soda, f"COT-2027-{n:03d}")
+    await chat.send("/compras")
+
+    first = await chat.press("com_previous")
+    later = await chat.press(_press(first, "Más"))
+
+    assert first[-1].rule_id == "CP-098"
+    assert len(first[-1].buttons) == 10
+    assert _titles(first)[-1] == "Volver"
+    assert first[-1].buttons[-1].id.startswith("com_back_")
+    assert later[-1].rule_id == "CP-098"
+    assert _titles(later)[-1] == "Volver"
+    assert later[-1].buttons[-1].id == "com_previous_0"
+
+
+async def test_a_stale_volver_on_the_lines_asks_them_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46, R-C22: "Volver" with another token asks the open CP-095 again."""
+    await _seed(db_pool, [], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    await chat.send("/compras")
+    await chat.press("com_byproduct")
+    lines = await chat.send("Gaseosa A")
+    prefix, _, _token = _press(lines, "Volver").rpartition("_")
+    focus = await _focus(db_pool)
+    assert focus is not None
+    wrong = 1 if focus[2]["ask"] == 999_999_999 else 999_999_999
+
+    replies = await chat.press(f"{prefix}_{wrong}")
+
+    assert [r.rule_id for r in replies] == ["CP-095"]
+    assert "Gaseosa A" in replies[-1].text
+
+
+async def test_a_stale_volver_on_the_suppliers_asks_them_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46, R-C22: "Volver" with another token asks the open CP-097 again."""
+    (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    await _price(db_pool, soda, alfa, date(2027, 1, 14))
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    await chat.send("/compras")
+    categories = await chat.press("com_bycategory")
+    suppliers = await chat.press(_press(categories, "Bebidas"))
+    prefix, _, _token = _press(suppliers, "Volver").rpartition("_")
+    focus = await _focus(db_pool)
+    assert focus is not None
+    wrong = 1 if focus[2]["ask"] == 999_999_999 else 999_999_999
+
+    replies = await chat.press(f"{prefix}_{wrong}")
+
+    assert [r.rule_id for r in replies] == ["CP-097"]
+    assert _titles(replies) == ["Bebidas Alfa", "Volver"]
