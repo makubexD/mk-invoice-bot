@@ -7,7 +7,7 @@ order. Each phase writes its own `docs/plan-erp-back-button-<phase>.md` when it 
 | ----- | ----------------------------------------------------------------- | ------------------------------------------------- |
 | 1     | The shared mechanism and Gastos                                   | `plan-erp-back-button-gastos.md`, done 2026-12-20 |
 | 2     | Sales                                                             | not written                                       |
-| 3     | Purchases                                                         | not written                                       |
+| 3     | Purchases                                                         | `plan-erp-back-button-purchases.md`               |
 | 4     | Catalog                                                           | not written                                       |
 | 5     | Admin                                                             | not written                                       |
 | 6     | Exports                                                           | not written                                       |
