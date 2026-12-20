@@ -12,8 +12,9 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.kernel import store
 from invoicebot.kernel.amounts import money, plain
+from invoicebot.kernel.button_ids import number_in
 from invoicebot.kernel.registry import CONTAINER_AREA, GuestAccess, TaskContext
-from invoicebot.modules.exports import records
+from invoicebot.modules.exports import ids, records
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import button
 from invoicebot.modules.sales import api as sales_api
@@ -96,14 +97,15 @@ async def represents(conn: AsyncConnection[Any], profile_id: str, quote_id: int)
 
 
 async def _may_press(conn: AsyncConnection[Any], profile_id: str, button_id: str) -> bool:
-    quote_id = button_id.rpartition("_")[2]
-    return quote_id.isdecimal() and await represents(conn, profile_id, int(quote_id))
+    # The argument the screen is given: everything after ``emb_<name>_`` (the kernel's own split).
+    quote_id = number_in(button_id.removeprefix(ids.PREFIX).partition("_")[2])
+    return quote_id is not None and await represents(conn, profile_id, quote_id)
 
 
 #: All a representative may do and receive in exports; the kernel refuses everything else (R-E5).
 GUEST = GuestAccess(
     area=CONTAINER_AREA,
-    button_prefixes=("emb_ok_", "emb_later_"),
+    button_prefixes=(f"{ids.PREFIX}ok_", f"{ids.PREFIX}later_"),
     text_ids=frozenset({"EM-003", "EM-004", "EM-005", "EM-007"}),
     may_press=_may_press,
 )

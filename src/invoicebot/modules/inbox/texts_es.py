@@ -34,6 +34,10 @@ INBOX = Catalog(
         "BZ-010": "Correo sin atender ({count}):\n{lines}",
         "BZ-011": "No hay correo sin atender.",
         "BZ-020": 'De: {sender}\n"{subject}" · {when}\n"{text}"\nAdjuntos: {files}{warning}',
+        "BZ-021": (
+            'De: {sender}\n"{subject}" · {when}\n'
+            "El correo es muy grande y no lo pude leer. Ábrelo en Gmail.{warning}"
+        ),
         "BZ-022": (
             "⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar."
         ),

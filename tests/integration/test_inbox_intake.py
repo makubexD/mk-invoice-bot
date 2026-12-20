@@ -82,6 +82,14 @@ async def test_what_is_kept_of_a_mail_is_plain() -> None:
     assert kept.files == "a b․pdf"
 
 
+@pytest.mark.parametrize("oversized", [True, False])
+async def test_entry_of_keeps_oversized(oversized: bool) -> None:
+    """R-I7: a mail too big to read is marked as such, and one that fits is not."""
+    kept = entry_of(ReadMail("m3", "t3", frozenset({"INBOX"}), datetime.now(UTC), oversized=oversized))
+
+    assert kept.oversized is oversized
+
+
 async def test_the_module_needs_the_company_mailbox() -> None:
     """R-I1: without the mail section it does not start."""
     with pytest.raises(ModuleOff) as off:
