@@ -6,8 +6,17 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from invoicebot.channels.base import Attachment, InboundMessage
-from invoicebot.kernel.front_door import Claim, Decision, Pass, PassAndCloseFocus, _open_archive, decide
+from invoicebot.kernel.front_door import (
+    Claim,
+    Decision,
+    Pass,
+    PassAndCloseFocus,
+    ShowSummary,
+    _open_archive,
+    decide,
+)
 from invoicebot.kernel.registry import FileSteps, Focus, MenuEntry, Module, ModuleContext, Registry
+from invoicebot.kernel.summary import BACK_PRESS
 from invoicebot.kernel.texts import Catalog
 
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -67,6 +76,11 @@ def test_module_button_is_claimed() -> None:
 def test_other_button_passes_even_with_focus() -> None:
     """R-K6: a focus never claims a button press; a foreign button passes."""
     assert _decide(_msg(button="12:confirm"), _focus(1)) == Pass()
+
+
+def test_back_press_asks_for_the_summary() -> None:
+    """R-K46: the pending list's "Volver" press asks the kernel to send the summary again."""
+    assert _decide(_msg(button=BACK_PRESS)) == ShowSummary()
 
 
 def test_photo_without_focus_passes() -> None:

@@ -33,10 +33,11 @@ from invoicebot.kernel.registry import (
     TaskDegraded,
 )
 from invoicebot.kernel.setting_store import StoredSetting
-from invoicebot.kernel.summary import PENDING_PRESS, Summary
+from invoicebot.kernel.summary import BACK_PRESS, PENDING_PRESS, Summary
 from invoicebot.kernel.texts import Catalog
 from invoicebot.store.db import Pool
 from invoicebot.store.invoices import window_open
+from invoicebot.store.messages import store_inbound
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -112,6 +113,7 @@ async def _press(
     person: str = OWNER,
     role: SenderRole = "owner",
     channel: ChannelName = "telegram",
+    button_id: str = PENDING_PRESS,
 ) -> dict[str, Any]:
     door = FrontDoor(registry, timedelta(minutes=120), registry.texts, _services(registry))
     message = InboundMessage(
@@ -119,7 +121,7 @@ async def _press(
         external_id=f"sum-{next(_ids)}",
         profile_id=person,
         sender_role=role,
-        button_id=PENDING_PRESS,
+        button_id=button_id,
         received_at=datetime.now(UTC),
     )
     async with pool.connection() as conn:
@@ -246,7 +248,7 @@ async def test_ver_pendientes_lists_what_is_still_open(db_pool: Pool) -> None:
     answer = await _press(db_pool, registry)
 
     assert answer["text"] == "Resumen\nPendientes:"
-    assert [button["id"] for button in answer["buttons"]] == ["ga_open_taller"]
+    assert [button["id"] for button in answer["buttons"]] == ["ga_open_taller", BACK_PRESS]
 
 
 async def test_ver_pendientes_shows_at_most_nine_rows(db_pool: Pool) -> None:
@@ -255,7 +257,8 @@ async def test_ver_pendientes_shows_at_most_nine_rows(db_pool: Pool) -> None:
 
     answer = await _press(db_pool, registry, channel="whatsapp")
 
-    assert len(answer["buttons"]) == 9
+    assert len(answer["buttons"]) == 10
+    assert answer["buttons"][-1]["id"] == BACK_PRESS
     async with db_pool.connection() as conn:
         assert await window_open(conn, "whatsapp", OWNER)
 
@@ -265,7 +268,7 @@ async def test_ver_pendientes_with_nothing_open_says_so(db_pool: Pool) -> None:
     answer = await _press(db_pool, _registry(Expenses()))
 
     assert answer["text"] == "Resumen\nYa no hay nada pendiente."
-    assert answer["buttons"] == []
+    assert answer["buttons"] == [{"id": BACK_PRESS, "title": "Volver"}]
 
 
 async def test_ver_pendientes_of_someone_without_the_area_lists_nothing(db_pool: Pool) -> None:
@@ -277,6 +280,68 @@ async def test_ver_pendientes_of_someone_without_the_area_lists_nothing(db_pool:
     answer = await _press(db_pool, registry, WORKER, "sender")
 
     assert answer["rule_id"] == "K-016"
+
+
+async def test_pending_list_ends_with_volver(db_pool: Pool) -> None:
+    """R-K46: the pending list's last button is "Volver" with ``k_back``."""
+    answer = await _press(db_pool, _registry(Expenses(taller=OWNER)))
+
+    assert (answer["buttons"][-1]["id"], answer["buttons"][-1]["title"]) == (BACK_PRESS, "Volver")
+
+
+async def test_nothing_pending_also_ends_with_volver(db_pool: Pool) -> None:
+    """R-K46: the nothing-pending answer carries "Volver" with ``k_back`` too."""
+    answer = await _press(db_pool, _registry(Expenses()))
+
+    assert [(button["id"], button["title"]) for button in answer["buttons"]] == [(BACK_PRESS, "Volver")]
+
+
+async def test_volver_queues_today_s_summary_again(db_pool: Pool) -> None:
+    """R-K46: pressing ``k_back`` queues K-012 with today's lines and its "Ver pendientes" button."""
+    source = Expenses(taller=OWNER, grifo=OWNER)
+    registry = _registry(source)
+    await _summary(db_pool, registry).tick()
+    del source.open["grifo"]
+
+    answer = await _press(db_pool, registry, button_id=BACK_PRESS)
+
+    assert answer["rule_id"] == "K-012"
+    assert answer["text"].startswith("Resumen · ")
+    assert answer["text"].endswith("\nGastos: 1 gastos sin documento.")
+    assert [(button["id"], button["title"]) for button in answer["buttons"]] == [
+        (f"{PENDING_PRESS}:gastos,admin", "Ver pendientes")
+    ]
+
+
+async def test_volver_with_nothing_open_queues_k016(db_pool: Pool) -> None:
+    """R-K46: pressing ``k_back`` when nothing is open queues K-016."""
+    answer = await _press(db_pool, _registry(Expenses()), button_id=BACK_PRESS)
+
+    assert answer["rule_id"] == "K-016"
+    assert answer["text"] == "Resumen\nYa no hay nada pendiente."
+
+
+async def test_volver_press_held_for_another_person_is_not_answered(db_pool: Pool) -> None:
+    """R-K46: a press message already stored for another person is not answered."""
+    registry = _registry(Expenses(taller=OWNER))
+    external_id = f"sum-{next(_ids)}"
+    other = InboundMessage(
+        channel="telegram",
+        external_id=external_id,
+        profile_id=WORKER,
+        sender_role="sender",
+        button_id=BACK_PRESS,
+        received_at=datetime.now(UTC),
+    )
+    async with db_pool.connection() as conn:
+        assert await store_inbound(conn, other)
+    door = FrontDoor(registry, timedelta(minutes=120), registry.texts, _services(registry))
+    press = other.model_copy(update={"profile_id": OWNER, "sender_role": "owner"})
+
+    async with db_pool.connection() as conn:
+        assert await door(conn, press)
+
+    assert await _sent(db_pool, OWNER) == []
 
 
 async def test_modules_are_brought_up_to_date_before_the_summary(
