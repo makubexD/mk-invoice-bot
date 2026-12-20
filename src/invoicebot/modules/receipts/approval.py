@@ -13,6 +13,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import shown, store
 from invoicebot.kernel.button_ids import number_in
 from invoicebot.kernel.registry import RECEIPTS_FOLDER, ModuleContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
@@ -28,8 +29,8 @@ from invoicebot.modules.receipts.screens import (
 
 #: The focus step at which the next typed line is why the claim is rejected.
 REJECT_STEP = "reject"
-#: Categories of one list page; one more row is "Más categorías" (WhatsApp lists hold 10).
-_PAGE = 9
+#: Categories of one list page; a tenth row is "Más categorías" or "Volver" (WhatsApp lists hold 10).
+_PAGE = 8
 _PURPOSES: tuple[Literal["expenses", "catalog"], ...] = ("expenses", "catalog")
 _ROW_TITLE_MAX = 24
 _INVOICE_KINDS = {"01": "factura", "03": "boleta"}
@@ -95,9 +96,13 @@ async def _ask_category(ctx: ModuleContext, claim_id: int, start: int) -> bool:
         TABLE.button("cat", name[:_ROW_TITLE_MAX], f"{claim_id}_{category_id}", group)
         for category_id, name, group in found[start : start + _PAGE]
     ]
-    if len(found) > start + _PAGE:
-        rows.append(TABLE.button("more", ctx.texts[t.BUTTON_MORE], f"{claim_id}_{start + _PAGE}"))
-    await ctx.reply(t.ASK_CATEGORY, buttons=tuple(rows))
+    turns = page_turns(
+        start,
+        len(found) > start + _PAGE,
+        TABLE.button("more", ctx.texts[t.BUTTON_MORE], f"{claim_id}_{start + _PAGE}"),
+        TABLE.button("more", ctx.texts[t.BUTTON_BACK], f"{claim_id}_0"),
+    )
+    await ctx.reply(t.ASK_CATEGORY, buttons=(*rows, *turns))
     return True
 
 
