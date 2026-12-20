@@ -366,17 +366,17 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   renames anything it did not create.
 - **Config** is `modules.expenses` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape.
 
-  | Key                   | Value                                                                               |
-  | --------------------- | ----------------------------------------------------------------------------------- |
-  | `facturas_folder_id`  | The Drive id of the `Facturas` folder (the end of its URL)                          |
-  | `book`                | `spreadsheet_id` (between `/d/` and `/edit` in its URL), `tab`, `first_row` (7)     |
-  | `accountants_copy`    | `spreadsheet_id` and `tab`; another file than the book. The bot overwrites that tab |
-  | `account`             | The Google account (its name in `config.yaml`) whose Drive and Sheets the bot uses  |
-  | `mailbox_account`     | The Google account whose mail is searched for supplier invoices                     |
-  | `daily_at`            | Time of the daily tasks, owner's time zone (default `08:00`)                        |
-  | `month_check_day`     | 1 to 28, default 3: the day the month before is checked                             |
-  | `invoice_days_before` | 0 to 90, default 15: how far before an expense its invoice is looked for            |
-  | `copy_delay_minutes`  | 1 to 1440, default 5: how often pending work and the copy are written               |
+  | Key                   | Value                                                                                                                                                                                        |
+  | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `facturas_folder_id`  | The Drive id of the `Facturas` folder (the end of its URL)                                                                                                                                   |
+  | `book`                | `spreadsheet_id` (between `/d/` and `/edit` in its URL), `tab`, `first_row` (7)                                                                                                              |
+  | `accountants_copy`    | `spreadsheet_id` and `tab`; another file than the book. The bot overwrites that tab                                                                                                          |
+  | `account`             | The Google account (its name in `config.yaml`) whose Drive and Sheets the bot uses                                                                                                           |
+  | `mailbox_account`     | The Google account whose mail is searched for supplier invoices                                                                                                                              |
+  | `daily_at`            | Time of the daily tasks, owner's time zone (default `08:00`)                                                                                                                                 |
+  | `month_check_day`     | 1 to 28, default 3: the day the month before is checked                                                                                                                                      |
+  | `invoice_days_before` | 0 to 90, default 15: how far before an expense its invoice is looked for                                                                                                                     |
+  | `copy_delay_minutes`  | 1 to 1440, default 5: how often pending work and the copy are written                                                                                                                        |
   | `itf_start`           | empty (default) = off; the 1st of a month, `DD/MM/YYYY`: ITF is calculated from that day. Set it in /admin (which takes no month before the current one), and stop typing ITF rows from then |
 
 - **Bank accounts** come from `modules.bank.accounts` (E-D047). Gastos reads `code`, `name`, `currency`,
@@ -520,8 +520,13 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   one as a PDF, in any order. It is filed in Drive as `YYYY-MM_<CODE>_<CUR>_<last4>.pdf` under
   `EECC/<bank>/<currency>/<YYYY>/`, without its password. A month counts as filed when the database has it, or its
   year folder holds a file that reads as that account and month. When Gastos is on, the bot reads the movements of each
-  BCP and Interbank statement and tells the admin when they do not add up to its totals. A statement filed earlier is
-  read by sending it again.
+  BCP and Interbank statement and tells the admin when they do not add up to its totals. It then matches the lines to
+  the book (same account, direction and amount within 3 days, nearest first; an ITF line takes the calculated ITF row
+  of its day or the day before), confirms matched ITF rows so their concept reads `ITF`, and adds unmatched bank fee
+  lines to the book as rows of concept `Comisión bancaria`; fee rows pay no ITF. The admin gets one summary per
+  statement: lines and matches, ITF days confirmed, fees added, and lines left for the later questions ("Por
+  preguntar"). A matched month is not rewritten by the ITF pass. A statement filed earlier is read by sending it
+  again.
 - **Config** is `modules.bank` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape:
   - `statements_folder_id`: the Drive id of the `EECC` folder.
   - `reminder_day`: 1 to 28, default 1.
@@ -619,15 +624,15 @@ refused. It is off until you turn it on.
 The template is the owner's own Google Sheet, shared with the bot's Google account. It needs these named ranges
 (Data, Named ranges). The bot writes plain values into them; it never writes a cost, a margin or an exchange rate.
 
-| Named range    | Size        | Holds                                                     |
-| -------------- | ----------- | --------------------------------------------------------- |
-| `quote_number` | 1 cell      | the number, such as `COT-2027-007`                        |
-| `quote_date`   | 1 cell      | the day it was written, in the date format of /admin → Ajustes → Empresa → Formato de fecha (default `dd/mm/yyyy`)                      |
-| `customer`     | 1 cell      | the customer's name                                       |
-| `lines`        | 30 rows × 5 | quantity, unit, product, price, amount; unused rows empty |
-| `total`        | 1 cell      | the total                                                 |
-| `terms`        | 1 cell      | the payment terms                                         |
-| `valid_until`  | 1 cell      | the last day it is valid, in that same date format                    |
+| Named range    | Size        | Holds                                                                                                              |
+| -------------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| `quote_number` | 1 cell      | the number, such as `COT-2027-007`                                                                                 |
+| `quote_date`   | 1 cell      | the day it was written, in the date format of /admin → Ajustes → Empresa → Formato de fecha (default `dd/mm/yyyy`) |
+| `customer`     | 1 cell      | the customer's name                                                                                                |
+| `lines`        | 30 rows × 5 | quantity, unit, product, price, amount; unused rows empty                                                          |
+| `total`        | 1 cell      | the total                                                                                                          |
+| `terms`        | 1 cell      | the payment terms                                                                                                  |
+| `valid_until`  | 1 cell      | the last day it is valid, in that same date format                                                                 |
 
 `modules.sales.proforma_tab` names the one tab the PDF is made from. Do not put formulas inside these ranges: the bot
 overwrites them. A person may edit `lines`, `total` and `terms` by hand; the bot then takes what the file says.
