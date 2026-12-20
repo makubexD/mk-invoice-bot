@@ -220,7 +220,8 @@ async def test_a_later_new_product_category_page_has_volver_to_the_first_page(
 
     assert first[-1].rule_id == "VE-011"
     assert len(first[-1].buttons) <= 10
-    assert [b.title for b in first[-1].buttons] == [f"Categoria {n:02d}" for n in range(8)] + ["Más"]
+    titles = [f"Categoria {n:02d}" for n in range(8)] + ["Más", "Volver"]
+    assert [b.title for b in first[-1].buttons] == titles
     later = await chat.press(_button(first, "Más"))
     assert len(later[-1].buttons) <= 10
     assert [b.title for b in later[-1].buttons] == ["Categoria 08", "Categoria 09", "Volver"]

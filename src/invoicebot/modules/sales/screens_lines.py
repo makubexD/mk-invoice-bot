@@ -63,8 +63,10 @@ async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     if typed.over or len(kept) + len(typed.lines) > typed_lines.LINE_ROWS:
         await ctx.reply("VE-091", n=typed_lines.LINE_ROWS)
         return
-    for line in typed.unread:
-        await ctx.reply("VE-008", line=line)
+    for index, line in enumerate(typed.unread):
+        last = not typed.lines and index == len(typed.unread) - 1
+        buttons = (button("lines", ctx.texts["VE-139"], quote.id),) if last else ()
+        await ctx.reply("VE-008", line=line, buttons=buttons)
     if not typed.lines:
         return
     await save(ctx, seams, msg, quote, [*kept, *await matched(ctx, seams, typed.lines)])
@@ -122,14 +124,18 @@ async def _make(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
         return
     quote, kept, index = target
     await ctx.set_focus(NAME, {"quote": quote.id, "line": drafts.token(kept[index])})
-    await ctx.reply("VE-010")
+    await ctx.reply("VE-010", buttons=(button("lines", ctx.texts["VE-139"], quote.id),))
 
 
 @step(NAME)
 async def _named(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
-    name = " ".join(text.split())
-    if ctx.focus is None or not catalog_api.NAME_MIN <= len(name) <= catalog_api.NAME_MAX:
+    if ctx.focus is None:
         await ctx.reply("VE-010")
+        return
+    quote_id = ctx.focus.state["quote"]
+    name = " ".join(text.split())
+    if not catalog_api.NAME_MIN <= len(name) <= catalog_api.NAME_MAX:
+        await ctx.reply("VE-010", buttons=(button("lines", ctx.texts["VE-139"], quote_id),))
         return
     await ctx.set_focus(CATEGORY, {**ctx.focus.state, "name": name})
     await _categories(ctx, 0)
@@ -182,6 +188,8 @@ async def _categories(ctx: ModuleContext, offset: int) -> None:
         button("cats", ctx.texts["VE-177"], offset + _PAGE),
         button("cats", ctx.texts["VE-139"], 0),
     )
+    if offset == 0 and ctx.focus is not None:
+        turns = (*turns, button("lines", ctx.texts["VE-139"], ctx.focus.state["quote"]))
     await ctx.reply("VE-011", buttons=(*rows, *turns))
 
 

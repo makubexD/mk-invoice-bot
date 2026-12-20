@@ -298,3 +298,105 @@ async def test_volver_on_a_quotation_no_longer_a_draft_shows_its_card(db_pool: P
     card = await chat.press(back)
 
     assert card[-1].rule_id == "VE-051"
+
+
+async def _category_list(pool: Pool, tmp_path: Path, channel: Channel, count: int) -> tuple[CatalogChat, Any]:
+    """A draft with an unknown line; return the chat and its VE-011 list of ``count`` categories."""
+    for n in range(count):
+        await add_category(pool, f"Categoria {n:02d}")
+    chat = await _draft(pool, tmp_path, channel, FakeSheet())
+    replies = await chat.send("10 producto raro")
+    replies = await chat.press(_button(replies, "Crear producto"))
+    assert replies[-1].rule_id == "VE-010"
+    return chat, await chat.send("Producto raro 1 kg")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_product_name_asks_ve_006_and_the_next_text_is_lines(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-010 carries "Volver" to VE-006; the next text is read as lines, not a product name."""
+    await add_category(db_pool)
+    chat = await _draft(db_pool, tmp_path, channel, FakeSheet())
+    replies = await chat.send("10 arroz")
+    replies = await chat.press(_button(replies, "Crear producto"))
+    assert replies[-1].rule_id == "VE-010"
+    assert [b.title for b in replies[-1].buttons] == ["Volver"]
+
+    asked = await chat.press(_button(replies, "Volver"))
+
+    assert asked[-1].rule_id == "VE-006"
+    typed = await chat.send("5 quinua")
+    assert typed[-1].rule_id == "VE-009"
+    assert "arroz" in typed[-1].text
+    assert await _lines(db_pool) == [("arroz", "10", False), ("quinua", "5", False)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_product_name_retry_asks_ve_006(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-010 sent again after a bad name carries "Volver" to VE-006."""
+    await add_category(db_pool)
+    chat = await _draft(db_pool, tmp_path, channel, FakeSheet())
+    replies = await chat.press(_button(await chat.send("10 arroz"), "Crear producto"))
+    assert replies[-1].rule_id == "VE-010"
+
+    retried = await chat.send("x")
+
+    assert retried[-1].rule_id == "VE-010"
+    assert [b.title for b in retried[-1].buttons] == ["Volver"]
+    assert (await chat.press(_button(retried, "Volver")))[-1].rule_id == "VE-006"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_first_category_page_asks_ve_006(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-011 page 1 has "Volver" to VE-006 and at most 10 rows."""
+    chat, first = await _category_list(db_pool, tmp_path, channel, 10)
+
+    assert first[-1].rule_id == "VE-011"
+    assert len(first[-1].buttons) <= 10
+    assert [b.title for b in first[-1].buttons] == [f"Categoria {n:02d}" for n in range(8)] + [
+        "Más",
+        "Volver",
+    ]
+    assert (await chat.press(_button(first, "Volver")))[-1].rule_id == "VE-006"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_a_later_category_page_returns_to_page_one(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-011 page 2 has one "Volver" to page 1; page 1 keeps its "Volver" to VE-006."""
+    chat, first = await _category_list(db_pool, tmp_path, channel, 10)
+
+    later = await chat.press(_button(first, "Más"))
+
+    assert later[-1].rule_id == "VE-011"
+    assert [b.title for b in later[-1].buttons] == ["Categoria 08", "Categoria 09", "Volver"]
+    assert _button(later, "Volver") == "ven_cats_0"
+    back = await chat.press(_button(later, "Volver"))
+    assert back[-1].rule_id == "VE-011"
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_only_unreadable_lines_give_a_ve_008_with_volver(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-008 carries "Volver" only when no line was readable."""
+    chat = await _draft(db_pool, tmp_path, channel, FakeSheet())
+
+    replies = await chat.send("zzzz")
+
+    assert [r.rule_id for r in replies] == ["VE-008"]
+    assert [b.title for b in replies[-1].buttons] == ["Volver"]
+    assert (await chat.press(_button(replies, "Volver")))[-1].rule_id == "VE-006"
+
+    mixed = await chat.send("zzzz\n10 arroz")
+
+    assert [r.rule_id for r in mixed] == ["VE-008", "VE-009"]
+    assert mixed[0].buttons == ()
+    assert [b.title for b in mixed[-1].buttons][-1] == "Volver"
