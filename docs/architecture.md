@@ -206,29 +206,6 @@ sequenceDiagram
     O->>W: free text with their buttons
 ```
 
-## Sales quotation states (mvp2b R-Q36 to R-Q47, mvp3 R-E20)
-
-```mermaid
-stateDiagram-v2
-    [*] --> draft : quotation made
-    draft --> sent : mail sent
-    sent --> draft : bounced, or new version
-    sent --> accepted : customer accepts
-    sent --> lapsed : validity passed, nothing paid
-    lapsed --> sent : money received
-    lapsed --> draft : new version
-    accepted --> draft : new version, not held, or released with an unsent one
-    accepted --> sent : released with a sent pending version
-    draft --> cancelled : Anular
-    sent --> cancelled : Anular
-    accepted --> cancelled : Anular
-    lapsed --> cancelled : Anular
-    cancelled --> [*]
-```
-
-While an operation in Embarques holds an accepted quotation, it stays `accepted` as new versions are drafted and sent
-(R-E20). Payment is tracked apart, in `pay_state`: `pending`, `partial`, `paid`, `closed`.
-
 ## ERP purchases (mvp2b R-Q51 to R-Q78)
 
 A request's states today; sending by mail, later versions and cancelling are not built.
@@ -452,6 +429,29 @@ Not drawn, to keep the picture readable:
 - **Terminal:** `DONE`, `CANCELLED` and `FAILED`; only `FAILED` can be
   reprocessed. Payment is not a state: `/pagado` links a payment to a `DONE`
   flow B invoice (R-7.12).
+
+## Sales quotation states (mvp2b R-Q36 to R-Q47, mvp3 R-E20)
+
+```mermaid
+stateDiagram-v2
+    [*] --> draft : quotation made
+    draft --> sent : mail sent
+    sent --> draft : bounced, or new version
+    sent --> accepted : customer accepts
+    sent --> lapsed : validity passed, nothing paid
+    lapsed --> sent : money received
+    lapsed --> draft : new version
+    accepted --> draft : new version, not held, or released with an unsent one
+    accepted --> sent : released with a sent pending version
+    draft --> cancelled : Anular
+    sent --> cancelled : Anular
+    accepted --> cancelled : Anular
+    lapsed --> cancelled : Anular
+    cancelled --> [*]
+```
+
+While an operation in Embarques holds an accepted quotation, it stays `accepted` as new versions are drafted and sent
+(R-E20). Payment is tracked apart, in `pay_state`: `pending`, `partial`, `paid`, `closed`.
 
 ## Fetching documents
 
