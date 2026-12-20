@@ -31,6 +31,12 @@ Closed without a change (owner, 2026-12-15): the ERP Sheets writes stay RAW and 
 capture xlsx escapes its cells, R-6.6), so there is no download boundary to guard. Add the quote-on-non-numbers rule there
 if a CSV export is ever built.
 
+## Dependency audit
+
+The locked set is audited by `pip-audit` on every pull request and push to `main` (`ci.yml`), and weekly
+(`.github/workflows/dependency-audit.yml`, also run by hand from the Actions tab). GitHub turns a scheduled workflow off
+after 60 days without repository activity on a public repository.
+
 ## Dependency updates not yet applied
 
 Checked 2026-12-14. `pip-audit` and OSV report nothing for the locked set, but neither sees the native code

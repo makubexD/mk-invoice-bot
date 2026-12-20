@@ -1,0 +1,32 @@
+# Runs weekly so a vulnerability published while nothing is pushed still fails a run.
+# mk-sunat-api is a git dependency with no PyPI advisories, so it is left out of the export.
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Audit dependencies
+        run: |
+          uv export --frozen --all-groups --no-emit-project --no-emit-package mk-sunat-api -o "$RUNNER_TEMP/requirements.txt"
+          uv run --frozen pip-audit --require-hashes --disable-pip -r "$RUNNER_TEMP/requirements.txt"
