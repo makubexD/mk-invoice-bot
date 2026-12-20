@@ -5,14 +5,15 @@
 # Run by invoicebot-webhook-watch.timer. Each run: make sure the current tunnel
 # answers, make sure Telegram points at it, then ask the bot CLI whether
 # updates are stuck. A stuck webhook restarts the current tunnel, then tries
-# the other one, and notifies the owner when both fail. Logs go to stdout (the
-# journal).
+# the other one, and alerts the owner on the desktop and on Telegram (BR-O11,
+# D240) when both fail. Logs go to stdout (the journal).
 #
 # However the Telegram part ends, WhatsApp's callback is then compared with the
 # current tunnel and re-pointed when it differs. A WhatsApp failure is logged
-# and notified, and never changes the Telegram repair or the exit status.
-# A run that dies on a failed command is notified too, since nothing else
-# watches this script; a missing app container is not.
+# and alerted on both the desktop and Telegram, and never changes the Telegram
+# repair or the exit status. A run that dies on a failed command is alerted
+# too, since nothing else watches this script; a missing app container is not,
+# and a missing app container or database sends no Telegram message.
 #
 # Exit: 0 ok or recovered, 1 stuck after every repair or Telegram unreachable,
 # other = a command failed (for example 125 when the app container is missing).
@@ -45,11 +46,19 @@ whatsapp_cli() {
     "$PODMAN" exec "$APP_CONTAINER" invoicebot whatsapp webhook "$@" 2>&1
 }
 
+# Queue BR-O11 to the owner's Telegram through the app; failures are logged
+# and change nothing else (D240).
+telegram_alert() {
+    "$PODMAN" exec "$APP_CONTAINER" invoicebot telegram alert "$1" ||
+        log "telegram alert failed"
+}
+
 whatsapp_failed() {
     log "whatsapp webhook: $*"
     "$NOTIFY" "invoicebot: WhatsApp webhook not updated" \
         "Check: journalctl --user -u invoicebot-webhook-watch" ||
         log "notify failed"
+    telegram_alert whatsapp
 }
 
 # Keep WhatsApp's callback on the current tunnel (D237). Runs on exit as
@@ -133,6 +142,7 @@ notify_owner() {
     "$NOTIFY" "invoicebot: Telegram webhook stuck" \
         "Check: tailscale status; journalctl --user -u invoicebot-cftunnel" ||
         log "notify failed"
+    telegram_alert stuck
 }
 
 main() {
@@ -203,6 +213,7 @@ on_exit() {
         "$NOTIFY" "invoicebot: webhook watch failed" \
             "Check: journalctl --user -u invoicebot-webhook-watch" ||
             log "notify failed"
+        telegram_alert died
     fi
     sync_whatsapp || true
 }

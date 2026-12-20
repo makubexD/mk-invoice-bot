@@ -60,7 +60,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 49    | Ventas          | Company logo on the proforma                           | Keep it in your template             |
 | 52    | All modules     | Cap the replies to one person                          | Waiting                              |
 | 55    | Gastos          | Same invoice number twice for one vendor               | Decided: A, built                    |
-| 63    | Host            | The webhook watch alerts only on the desktop           | A: also a Telegram message           |
+| 63    | Host            | The webhook watch alerts only on the desktop           | Decided: A, built                    |
 | 65    | Catálogo        | Renaming a product to another product's name           | A: refuse, name the other            |
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
 | 73    | Gastos          | A book row typed over before the bot confirmed it      | Decided 2026-12-20: A, built         |
@@ -978,6 +978,8 @@ refused at the tap. Nothing is changed.
 - **Source:** brief 1215-1316 (spec re-check mvp3, R-E43).
 
 ### 63. The webhook watch tells no one on a host without a desktop
+
+**Decided** 2026-12-20: A (D240, BR-O11). Built; not deployed. The text below is the question as asked.
 
 `deploy/webhook-watch.sh` runs every 5 minutes from a systemd user timer. When it cannot mend the tunnel or the
 Telegram updates it alerts only through `notify-send` (`NOTIFY`), which shows on a logged-in desktop and nowhere
