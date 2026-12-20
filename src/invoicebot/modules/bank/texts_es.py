@@ -211,6 +211,7 @@ BANK = Catalog(
         "also": ("lo que se añade si falta el último mes", " además de noviembre"),
         "n": ("cuántos faltan", "2"),
         "name": ("el nombre del archivo", "2026-11_soles.pdf"),
+        "names": ("los archivos que no se tomaron", "nota.txt, factura.pdf"),
         "BA-509.n": ("cuántas líneas más hay", "2"),
         "period": ("el periodo que dice el PDF", "01/11 al 15/11"),
         "year": ("el año", "2026"),
