@@ -86,6 +86,8 @@ module ships off. Every name, number and address here and in the tests is invent
 - Mail that arrives while the inbox is off is never listed, not even after turning it on.
 - The invoice question names the first file called ".pdf"; the file filed is the first one whose bytes are PDF.
 - The card names five files; "Vincular" files up to twenty.
+- A mail over the mailbox's size cap (`max_message_bytes`, 8 MiB for the whole message) gets BZ-036, though it
+  has files; a single attachment of about 4.5 MiB is enough.
 - A mail the watcher gave up on after five tries is not listed.
 - An invoice the daily search (R-G20) files does not take its mail off this list; "Ya está visto" does.
 - Mails still on file after 30 days are kept in the database; they are only not shown.
