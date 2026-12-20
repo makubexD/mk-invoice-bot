@@ -143,13 +143,30 @@ async def _own(ctx: ModuleContext, claim_id: str) -> claims.Claim | None:
     return claim if claim is not None and claim.sender == ctx.person else None
 
 
+async def _ask_reason(ctx: ModuleContext, claim_id: int) -> None:
+    """Ask "¿Para qué fue?" with its way back to the paid question (R-K46)."""
+    back = TABLE.button("askpaid", ctx.texts[t.BUTTON_BACK], claim_id)
+    await ctx.reply(t.ASK_REASON, buttons=(back,))
+
+
 async def _answer(ctx: ModuleContext, arg: str, *, paid: bool) -> None:
     claim = await _own(ctx, arg)
     if claim is None or not await claims.set_paid(ctx.conn, claim.id, paid):
         await ctx.reply(t.SETTLED)
         return
     await ctx.set_focus(REASON_STEP, {"claim": claim.id})
-    await ctx.reply(t.ASK_REASON)
+    await _ask_reason(ctx, claim.id)
+
+
+@TABLE.screen("askpaid")
+async def _ask_paid(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Ask "¿La pagaste tú?" again after stepping back from the reason (R-K46)."""
+    claim = await _own(ctx, arg)
+    if claim is None or claim.state != claims.ASKING:
+        await ctx.reply(t.SETTLED)
+        return
+    await ctx.close_focus()
+    await ctx.reply(t.ASK_PAID, buttons=paid_buttons(ctx.texts, claim.id), **values_of(claim))
 
 
 @TABLE.screen("paid")
@@ -171,7 +188,7 @@ async def _reason(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: 
     line = " ".join(text.split())
     if claim is not None and claim.state == claims.ASKING and not 0 < len(line) <= REASON_MAX:
         await ctx.set_focus(REASON_STEP, state)
-        await ctx.reply(t.ASK_REASON)
+        await _ask_reason(ctx, claim.id)
         return
     await ctx.close_focus()
     if claim is None or not await claims.submit(ctx.conn, claim.id, line):

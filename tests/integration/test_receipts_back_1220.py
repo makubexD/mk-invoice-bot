@@ -67,3 +67,79 @@ async def test_later_on_the_admin_card_leaves_the_claim_pending(db_pool: Pool, t
 
     assert (await _state(world, claim_id))[0] == "pending"
     assert await _focus(world, OWNER) is None
+
+
+async def test_back_at_the_reason_asks_the_paid_question_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on RC-006 closes the focus and asks "¿La pagaste tú?" again."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    person, claim_id = await _sender_and_claim(world)
+    reason = await world.chat.press(f"rc_paid_{claim_id}")
+    assert _ids(reason) == ["RC-006"]
+    assert [(b.id, b.title) for b in reason[0].buttons] == [(f"rc_askpaid_{claim_id}", "Volver")]
+
+    asked = await world.chat.press(f"rc_askpaid_{claim_id}")
+
+    assert _ids(asked) == ["RC-003"]
+    assert [b.title for b in asked[0].buttons] == ["Sí, la pagué", "No la pagué yo", "Después"]
+    assert await _focus(world, person) is None
+    assert (await _state(world, claim_id))[0] == "asking"
+
+
+async def test_typing_after_volver_at_the_reason_does_not_submit_the_claim(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: after "Volver" at the reason, a typed line no longer answers the old question."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    person, claim_id = await _sender_and_claim(world)
+    await world.chat.press(f"rc_paid_{claim_id}")
+    await world.chat.press(f"rc_askpaid_{claim_id}")
+
+    await world.chat.send("Cinta")
+
+    assert await _state(world, claim_id) == ("asking", True, None)
+    assert await _focus(world, person) is None
+
+
+async def test_answering_no_after_volver_asks_the_reason_again_and_takes_the_line(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: from the paid question again, "No la pagué yo" asks the reason and a line submits."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    _person, claim_id = await _sender_and_claim(world)
+    await world.chat.press(f"rc_paid_{claim_id}")
+    await world.chat.press(f"rc_askpaid_{claim_id}")
+
+    asked = await world.chat.press(f"rc_notpaid_{claim_id}")
+    assert _ids(asked) == ["RC-006"]
+    assert [b.id for b in asked[0].buttons] == [f"rc_askpaid_{claim_id}"]
+    again = await world.chat.send("   ")
+    assert _ids(again) == ["RC-006"]
+    assert [b.id for b in again[0].buttons] == [f"rc_askpaid_{claim_id}"]
+
+    assert _ids(await world.chat.send("Cinta"))[0] == "RC-007"
+    assert await _state(world, claim_id) == ("pending", False, "Cinta")
+
+
+async def test_volver_on_a_submitted_claim_replies_settled(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on an RC-006 button of a claim already sent replies SETTLED."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    _person, claim_id = await _sender_and_claim(world)
+    await world.chat.press(f"rc_paid_{claim_id}")
+    await world.chat.send("Cinta")
+
+    assert _ids(await world.chat.press(f"rc_askpaid_{claim_id}")) == ["RC-008"]
+
+
+async def test_volver_on_another_persons_claim_replies_settled(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on another person's asking claim replies SETTLED and changes nothing."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    _person, _claim_id = await _sender_and_claim(world)
+    theirs = await world.claim(2, numero="2")
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE receipts_claims SET state = 'asking', paid_by_sender = NULL, reason = NULL WHERE id = %s",
+            (theirs,),
+        )
+
+    assert _ids(await world.chat.press(f"rc_askpaid_{theirs}")) == ["RC-008"]
+    assert await _state(world, theirs) == ("asking", None, None)
