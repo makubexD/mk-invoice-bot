@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import time
+from datetime import date, datetime, time
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    StringConstraints,
+    model_validator,
+)
 
 from invoicebot.kernel.config import ErpConfig, FolderId, GoogleId, TimeOfDay
 from invoicebot.kernel.live_settings import DAY_OF_MONTH_MAX
@@ -19,6 +27,49 @@ CASH_CODE = "CASH"
 
 #: A cell above the book's first data row, such as ``D3``.
 HeaderCell = Annotated[str, StringConstraints(pattern=rf"^[A-Z]{{1,2}}[1-{FIRST_BOOK_ROW - 1}]$")]
+
+
+def _itf_date(text: str) -> date:
+    parts = text.split("/")
+    try:
+        if (
+            len(parts) == 3
+            and len(parts[0]) == len(parts[1]) == 2
+            and len(parts[2]) == 4
+            and all(part.isdigit() for part in parts)
+        ):
+            day, month, year = (int(part) for part in parts)
+            return date(year, month, day)
+        return date.fromisoformat(text)
+    except ValueError as err:
+        raise ValueError(f"itf_start is not a date: {text!r}") from err
+
+
+def _parse_itf_start(value: object) -> date | None:
+    """Read ``""`` or None as off, and a date of the 1st of a month as ``DD/MM/YYYY`` or ISO."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        day = _itf_date(value)
+    elif isinstance(value, date) and not isinstance(value, datetime):
+        day = value
+    else:
+        raise ValueError(f"itf_start is not a date: {value!r}")
+    if day.day != 1:
+        raise ValueError("itf_start must be the 1st of a month")
+    return day
+
+
+def _format_itf_start(day: date | None) -> str:
+    return day.strftime("%d/%m/%Y") if day is not None else ""
+
+
+#: The day ITF is calculated from; empty is off, and JSON holds it as ``DD/MM/YYYY`` (R-G41).
+ItfStart = Annotated[
+    date | None,
+    BeforeValidator(_parse_itf_start),
+    PlainSerializer(_format_itf_start, when_used="json"),
+]
 
 
 class BookSettings(BaseModel):
@@ -107,6 +158,8 @@ class ExpenseSettings(BaseModel):
     accounts: tuple[Account, ...] = ()
     #: Category ids that are a container's costs; none, the starting ones (R-W5).
     container_categories: tuple[int, ...] | None = None
+    #: The day ITF is calculated from; None, ITF is off (R-G41).
+    itf_start: ItfStart = None
 
     @model_validator(mode="after")
     def _copy_is_not_the_book(self) -> Self:

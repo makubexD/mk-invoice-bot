@@ -59,6 +59,7 @@ ADMIN_ANSWERS: Final = frozenset(
         "GA-541",
         "GA-544",
         "GA-548",
+        "GA-560",
     }
     | {"VE-534", "VE-535", "VE-536"}
 )

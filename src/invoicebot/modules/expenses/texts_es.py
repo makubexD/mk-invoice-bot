@@ -135,6 +135,8 @@ EXPENSES = Catalog(
         "GA-556": "solo debe tener números",
         "GA-557": "tiene {length} dígitos; debe tener {needed}",
         "GA-558": "el dígito verificador no cuadra",
+        "GA-559": "ITF desde (día 1)",
+        "GA-560": "Escribe una fecha del día 1, como 01/01/2027.",
         "GA-041": "¿De qué embarque es?",
         "GA-042": "Listo: es del embarque {number}.",
         "GA-043": "Listo: queda sin embarque.",
@@ -199,7 +201,9 @@ EXPENSES = Catalog(
         "GA-531": VALUE_WORD,
         "GA-549": VALUE_WORD,
         **dict.fromkeys(("GA-552", "GA-553", "GA-554", "GA-555"), VALUE_WORD),
-        **dict.fromkeys(("GA-536", "GA-537", "GA-538", "GA-539", "GA-545", "GA-546", "GA-547"), LABEL),
+        **dict.fromkeys(
+            ("GA-536", "GA-537", "GA-538", "GA-539", "GA-545", "GA-546", "GA-547", "GA-559"), LABEL
+        ),
         "GA-532": VALUE_WORD,
         "GA-533": VALUE_WORD,
         "GA-534": VALUE_WORD,
