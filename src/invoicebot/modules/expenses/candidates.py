@@ -6,6 +6,7 @@ Only a candidate with a total can be filed without a person: capture's, or a mai
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -21,12 +22,50 @@ _CURRENCIES = frozenset({"PEN", "USD"})
 #: Without an XML, only a number starting with these says what the document is.
 _PDF_MAGIC = b"%PDF-"
 _KIND_BY_LETTER = {"F": "factura", "B": "boleta"}
-#: A credit or debit note's own title: alone on its line, or followed by its series and number. An invoice
-#: that only mentions a note ("sin nota de crédito no hay cambios") matches neither.
-_NOTE_TITLE = re.compile(
-    r"(?im)^\s*nota de (?:cr[eé]dito|d[eé]bito)(?: electr[oó]nica)?\s*$"
-    r"|\bnota de (?:cr[eé]dito|d[eé]bito)(?: electr[oó]nica)?[\s:]*(?:n[°º.ro]*\s*)?[FB][A-Z0-9]{3} ?- ?\d"
+#: A credit or debit note's own title line: it ends after the note's name, says "electrónica" (not as a
+#: label before a colon), or goes on to the RUC.
+_OWN_NOTE_TITLE = re.compile(
+    r"^[ \t]*nota[ \t]+de[ \t]+(?:cr[eé]dito|d[eé]bito)"
+    r"(?:[ \t]*\r?$|[ \t]+electr[oó]nica(?![ \t]*(?::|relacionad|asociad|aplicad|emitid))|[ \t]+r\.?u\.?c\b)",
+    re.IGNORECASE | re.MULTILINE,
 )
+_RELATED_HEADING = re.compile(r"\bdocumentos?\s+relacionados?\b", re.IGNORECASE)
+#: A note's number mention, never taken for the invoice's number.
+_NOTE_NUMBER = re.compile(
+    r"\bnota\s+de\s+(?:cr[eé]dito|d[eé]bito)"
+    r"(?:\s+(?:electr[oó]nica|relacionada))*"
+    r"[\s:]*(?:n(?:[°o]|ro)\.?\s*)?"
+    r"(?:" + reading.DOC.pattern + r")",
+    re.IGNORECASE,
+)
+#: An invoice's own title: its full name anywhere, any spacing, or a line that starts with the word.
+_INVOICE_TITLE = re.compile(
+    r"\bfactura\s+(?:de\s+venta\s+)?electr[oó]nica\b"
+    r"|\bboleta\s+de\s+venta\b"
+    r"|^[ \t]*(?:factura|boleta)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _is_note(text: str) -> bool:
+    """Whether ``text`` is a credit or debit note rather than an invoice that mentions one."""
+    plain = unicodedata.normalize("NFKC", text)
+    own = _OWN_NOTE_TITLE.search(plain)
+    invoice = _INVOICE_TITLE.search(plain)
+    # On an invoice (its title, then "documentos relacionados") a note on its own line is a table row.
+    if own is not None and (
+        invoice is None or _RELATED_HEADING.search(plain, invoice.end(), own.start()) is None
+    ):
+        return True
+    note = _NOTE_NUMBER.search(plain)
+    if note is None:
+        return False
+    return invoice is None or note.start() < invoice.start()
+
+
+def _without_note_numbers(text: str) -> str:
+    """Return ``text`` with every related note's number mention removed (R-G20)."""
+    return _NOTE_NUMBER.sub(" ", unicodedata.normalize("NFKC", text))
 
 
 @dataclass(frozen=True)
@@ -111,12 +150,14 @@ async def _of_message(files: Sequence[MediaFile], reader: FileReader | None, ruc
         return []
     found = []
     for file, read in pdfs:
-        own = reading.doc_from_name(file.name) or reading.doc_from_text(read.text)
+        is_note = _is_note(read.text)
+        text = read.text if is_note else _without_note_numbers(read.text)
+        own = reading.doc_from_name(file.name) or reading.doc_from_text(text)
         number = None if own is None else own[1]
         xml = _xml_of(number, xmls, only_pair=len(pdfs) == 1 and len(xmls) == 1)
-        # A note is no invoice: by its own title, or as the only PDF beside a credit note's XML.
+        # A note keeps its own number and is no invoice: skip it, and the only PDF beside a credit note's XML.
         note_xml = len(pdfs) == 1 and any(x.kind == "nota_credito" for x in xmls)
-        if xml is None and (note_xml or _NOTE_TITLE.search(read.text)):
+        if xml is None and (note_xml or is_note):
             continue
         candidate = _from_pdf(file, number) if xml is None else _from_xml(file, xml, ruc)
         if candidate is not None:
