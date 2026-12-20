@@ -18,14 +18,13 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.invites import redeem_whatsapp
 from invoicebot.kernel.people import WHATSAPP_CODE_PATTERN, hash_code, new_invite_code
 from invoicebot.kernel.registry import AREAS
-from invoicebot.modules.admin.handler import PICK_PREFIX, tag_of
+from invoicebot.modules.admin.handler import PICK_PREFIX, UNLINK_PREFIX, tag_of
 from invoicebot.store.invoices import touch_window
 from invoicebot.store.whatsapp_ids import Binding, bind
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
 _SINCE = datetime(2026, 1, 1, tzinfo=UTC)
-CONFIG_ADMIN = "cfg-admin"
 
 
 async def _forget_codes(pool: Pool) -> None:
@@ -42,6 +41,7 @@ async def owner(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Owner]:
     await _forget_codes(db_pool)
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (OWNER,))
+        await conn.execute("DELETE FROM whatsapp_user_ids WHERE profile_id = %s", (OWNER,))
 
 
 async def _rows(owner: Owner, query: str, *args: object) -> list[tuple[object, ...]]:
@@ -163,16 +163,6 @@ async def test_a_database_admin_holding_all_areas_cannot_link_whatsapp(owner: Ow
     assert await _rows(owner, "SELECT 1 FROM k_link_codes") == []
 
 
-async def test_a_config_admin_may_not_link_a_person_by_whatsapp(owner: Owner) -> None:
-    """R-K26, E-D781: a config admin may not give a person a WhatsApp link code."""
-    target = await _db_person(owner, "Luis Ejemplo", areas=frozenset({"ventas"}))
-    roles = Roles(OWNER, frozenset({CONFIG_ADMIN}))
-
-    assert roles.may_link(CONFIG_ADMIN, target.profile_id) is False
-    assert roles.may_link(OWNER, target.profile_id) is True
-    assert roles.may_link(target.profile_id, target.profile_id) is True
-
-
 async def test_an_admin_sees_vincular_whatsapp_on_their_own_card(owner: Owner) -> None:
     """R-K26, E-D781: the person themself, even an admin, may link their missing WhatsApp."""
     person, admin = await _admin_chat(owner, telegram=900004)
@@ -202,7 +192,7 @@ async def test_an_old_admin_made_whatsapp_code_binds_nothing(owner: Owner) -> No
             now + timedelta(hours=24),
         )
     start = CodeStart(code, "PE.old-admin-code", None, f"wamid.old-{code}", now, f"old-{code}")
-    roles = Roles(OWNER, frozenset({OWNER}))
+    roles = Roles(OWNER, frozenset())
 
     async with owner.chat.pool.connection() as conn, conn.transaction():
         outcome = await redeem_whatsapp(
@@ -238,6 +228,20 @@ async def test_an_admin_can_unlink_a_code_linked_whatsapp(owner: Owner) -> None:
 
     assert gone.rule_id == "AD-139"
     assert await _rows(owner, "SELECT 1 FROM whatsapp_user_ids WHERE user_id = 'PE.unlink-person'") == []
+
+
+async def test_another_admin_cannot_unlink_the_owners_code_linked_whatsapp(owner: Owner) -> None:
+    """R-K29, E-D215: another admin sees no "Desvincular WhatsApp" on the owner card and cannot unlink."""
+    async with owner.chat.pool.connection() as conn, conn.transaction():
+        await bind(conn, Binding("PE.linked-owner", OWNER))
+    _, admin = await _admin_chat(owner, telegram=900007)
+    tag = tag_of(OWNER)
+
+    [card] = await admin.say(button_id=f"{PICK_PREFIX}{tag}")
+    assert "Desvincular WhatsApp" not in titles(card)
+    [again] = await admin.say(button_id=f"{UNLINK_PREFIX}{tag}")
+    assert again.rule_id == "AD-004"
+    assert await _rows(owner, "SELECT 1 FROM whatsapp_user_ids WHERE user_id = 'PE.linked-owner'") != []
 
 
 async def test_with_the_bot_number_both_codes_are_links(db_pool: Pool, tmp_path: Path) -> None:

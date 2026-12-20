@@ -60,7 +60,12 @@ from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ErpWiring, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin import person_channels
-from invoicebot.modules.admin.handler import LINK_PREFIX, PICK_PREFIX, TELEGRAM_LINK_PREFIX
+from invoicebot.modules.admin.handler import (
+    LINK_PREFIX,
+    PICK_PREFIX,
+    TELEGRAM_LINK_PREFIX,
+    TELEGRAM_UNLINK_PREFIX,
+)
 from invoicebot.modules.admin.invite_number import NUMBER_STEP as INVITE_NUMBER_STEP
 from invoicebot.modules.admin.limits import INVITE_TTL, tag_of
 from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
@@ -1026,12 +1031,10 @@ async def test_only_the_owner_and_the_person_may_link_the_target(
     world: _World, actor: str, allowed: bool
 ) -> None:
     """R-K36, E-D781: the owner may link the target, a config admin may not, the person may."""
-    target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
-    await _cover(world, holder=target.profile_id, covered=OWNER, areas=frozenset({"gastos"}))
     roles = Roles(OWNER, frozenset({CONFIG_ADMIN}))
 
-    assert roles.may_link(actor, target.profile_id) is allowed
-    assert roles.may_link(target.profile_id, target.profile_id) is True
+    assert roles.may_link(actor, FIRST_PERSON) is allowed
+    assert roles.may_link(FIRST_PERSON, FIRST_PERSON) is True
 
 
 async def test_the_owner_sees_vincular_and_can_link_both_channels(world: _World) -> None:
@@ -1159,6 +1162,35 @@ async def test_an_admin_still_sees_and_can_use_unlink_telegram_on_a_code_linked_
             "SELECT telegram_user_id FROM k_people WHERE profile_id = %s", (FIRST_PERSON,)
         )
         assert await cur.fetchone() == (None,)
+
+
+async def test_another_admin_cannot_unlink_a_config_admins_code_linked_telegram(
+    world: _World,
+) -> None:
+    """R-K29, R-K37, E-D215: another admin sees no "Desvincular Telegram" on a config admin card."""
+    digest = hash_code(CODE_KEY, telegram_link_text(new_invite_code()))
+    async with world.pool.connection() as conn, conn.transaction():
+        now = await store.db_now(conn)
+        await conn.execute(
+            "UPDATE k_people SET source = 'db', whatsapp = %s WHERE profile_id = %s",
+            (CONFIG_ADMIN_WHATSAPP, CONFIG_ADMIN),
+        )
+        assert await store.bind_telegram(conn, CONFIG_ADMIN, CONFIG_ADMIN_TELEGRAM) is not None
+        await store.create_link_code(
+            conn, digest, store.LinkCode(CONFIG_ADMIN, OWNER, "telegram"), now, now + INVITE_TTL
+        )
+        assert await store.take_link_code(conn, digest, now, "telegram") is not None
+    admin = await _db_admin(world, frozenset(AREAS))
+
+    card = await _person_card(world, profile_id=CONFIG_ADMIN, identity=admin)
+    assert UNLINK_TELEGRAM not in [b.title for b in card.buttons]
+    again = await world.send(button_id=f"{TELEGRAM_UNLINK_PREFIX}{tag_of(CONFIG_ADMIN)}", identity=admin)
+    assert again.rule_id == "AD-004"
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT telegram_user_id FROM k_people WHERE profile_id = %s", (CONFIG_ADMIN,)
+        )
+        assert await cur.fetchone() == (CONFIG_ADMIN_TELEGRAM,)
 
 
 async def test_an_admin_still_sees_and_can_use_unlink_whatsapp_on_a_code_linked_person(
