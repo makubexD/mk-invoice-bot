@@ -1869,7 +1869,8 @@ def _daily_tasks(cfg: Config, runs: DailyRuns) -> list[DailyTask]:
     Retention runs ``RETENTION_DELAY`` after the backup; the sum is taken on a
     ``date.min`` base so a late backup wraps to the next day's early time.
     Housekeeping runs at the retention time. The padrón refresh runs at its
-    configured weekly time, its task checking the weekday when it runs (S12.4).
+    configured weekly time; its task checks whether a refresh is due against
+    the stored load time instead of the weekday (S12.4, BR-O10).
     The GitHub App health check runs at the digest time only when GitHub is
     configured; so do the Google and Microsoft token checks (R-6.7), each only when it has accounts.
     """

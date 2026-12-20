@@ -6,8 +6,15 @@ Shared shell variables (`LIVE_ROOT`, `APP`) and what **reload** means are define
 
 ## 9. Refresh the padrón by hand
 
-The app refreshes it weekly, at `sunat.padron.refresh_cron`. A failed refresh shows up as a `padron refresh failed`
-warning in the logs, with its reason.
+The app refreshes it weekly, at `sunat.padron.refresh_cron`. A missed or failed week is caught up once a day after
+that time of day until it succeeds, including right after a start (D239). A failed refresh shows up as a
+`padron refresh failed` warning in the logs, with its reason. A padrón never loaded waits for the weekday.
+
+To see when it was last loaded, for example before a deploy:
+
+```sh
+podman exec "$PG" psql -U invoicebot invoicebot -Atc "SELECT value FROM kv WHERE key = 'padron.ruc_loaded_at'"
+```
 
 The import keeps the RUC file's address columns and records its load time; `--download` and
 `import_padron.py <zip>` both do. Only the RUC file is downloaded: the anexo file is not needed (E-D059). After the

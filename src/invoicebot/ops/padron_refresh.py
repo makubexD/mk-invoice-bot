@@ -6,7 +6,8 @@ The ZIP is deleted whatever the outcome, so a failed refresh leaves neither a
 partial file nor a stale one. A non-200 answer, an oversized body, a download or
 import that runs past its deadline and a padrón that shrank by half raise
 :class:`PadronRefreshError` whose ``reason`` says which; the daily task logs it
-and fails, so BR-O06 tells the admins, and the owner retries by hand.
+and fails, so BR-O06 tells the admins. A failed or missed refresh is retried
+once a day after the refresh time until it succeeds, on purpose (D239).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import httpx
 from invoicebot.config.models import Padron
 from invoicebot.padron import ImportResult, PadronShrankError, PadronSwapBusy, load_staging, swap_staging
 from invoicebot.store import padron as padron_store
+from invoicebot.store.clock import db_now
 from invoicebot.store.db import Pool
 
 logger = logging.getLogger(__name__)
@@ -48,8 +50,9 @@ class PadronRefreshError(Exception):
 def refresh_due(loaded_at: datetime | None, local_now: datetime, weekday: int, at: time) -> bool:
     """Whether the weekly refresh is due: loaded before the latest weekly slot (BR-O10).
 
-    A padrón never loaded is due only on ``weekday``, as before. Otherwise the
-    slot is the latest ``weekday`` at ``at`` in ``local_now``'s zone that is not
+    A padrón never loaded is due only on ``weekday``, so a fresh or test start
+    does not download ~395 MB; the first load is run by hand. Otherwise the slot
+    is the latest ``weekday`` at ``at`` in ``local_now``'s zone that is not
     after ``local_now`` (today before ``at`` means the slot was seven days ago).
     """
     if loaded_at is None:
@@ -59,8 +62,6 @@ def refresh_due(loaded_at: datetime | None, local_now: datetime, weekday: int, a
     slot = datetime.combine(day, at, tzinfo=local_now.tzinfo)
     if slot > local_now:
         slot = datetime.combine(day - timedelta(days=7), at, tzinfo=local_now.tzinfo)
-    if loaded_at.tzinfo is None:
-        loaded_at = loaded_at.replace(tzinfo=local_now.tzinfo)
     return loaded_at < slot
 
 
@@ -68,10 +69,8 @@ async def refresh_is_due(pool: Pool, padron_cfg: Padron, timezone: str) -> bool:
     """Whether the padrón refresh is due, on the database clock in ``timezone`` (BR-O10)."""
     async with pool.connection() as conn:
         loaded = await padron_store.loaded_at(conn)
-        db_now = (await (await conn.execute("SELECT now()")).fetchone() or (None,))[0]
-    if db_now is None:
-        raise RuntimeError("the database returned no time")
-    local_now = db_now.astimezone(ZoneInfo(timezone))
+        now = await db_now(conn)
+    local_now = now.astimezone(ZoneInfo(timezone))
     return refresh_due(loaded, local_now, padron_cfg.weekday, padron_cfg.at)
 
 

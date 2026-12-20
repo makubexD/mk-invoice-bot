@@ -293,17 +293,29 @@ async def test_refresh_reports_a_padron_that_stayed_locked_and_keeps_the_old_row
     assert found.razon_social == "VIEJA"
 
 
-async def test_refresh_is_due_reads_the_stored_load_time(
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def empty_loaded_at(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
+    """Start and end each test with no stored padrón load time."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM kv WHERE key = %s", (RUC_LOADED_KEY,))
+    yield
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM kv WHERE key = %s", (RUC_LOADED_KEY,))
+
+
+async def test_refresh_is_due_for_a_padron_loaded_15_days_ago(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-O10: loaded 15 days ago is due; loaded now is not."""
+    """BR-O10: loaded 15 days ago is due."""
     async with db_pool.connection() as conn:
         await kv.put(conn, RUC_LOADED_KEY, (datetime.now(UTC) - timedelta(days=15)).isoformat(), ttl=None)
     assert await refresh_is_due(db_pool, _cfg(), "America/Lima") is True
 
+
+async def test_refresh_is_not_due_for_a_padron_loaded_just_now(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O10: loaded now is not due."""
     async with db_pool.connection() as conn:
         await kv.put(conn, RUC_LOADED_KEY, datetime.now(UTC).isoformat(), ttl=None)
     assert await refresh_is_due(db_pool, _cfg(), "America/Lima") is False
-
-    async with db_pool.connection() as conn:
-        await conn.execute("DELETE FROM kv WHERE key = %s", (RUC_LOADED_KEY,))

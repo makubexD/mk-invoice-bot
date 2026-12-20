@@ -29,6 +29,7 @@ def _lima(year: int, month: int, day: int, hour: int, minute: int) -> datetime:
         (_lima(2026, 12, 13, 4, 20), _lima(2026, 12, 19, 23, 0), False),
         (_lima(2026, 12, 13, 4, 20), _lima(2026, 12, 20, 4, 0), True),
         (_lima(2026, 12, 13, 4, 20), _lima(2026, 12, 20, 3, 0), False),
+        (_lima(2026, 12, 5, 12, 0), _lima(2026, 12, 13, 3, 0), True),
         (_lima(2026, 12, 20, 4, 20), _lima(2026, 12, 20, 21, 0), False),
         (None, _lima(2026, 12, 20, 4, 0), True),
         (None, _lima(2026, 12, 14, 9, 51), False),
