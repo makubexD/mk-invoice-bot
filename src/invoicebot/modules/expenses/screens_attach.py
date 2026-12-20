@@ -276,7 +276,8 @@ async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
         await show_card(ctx, expense.id, expense.number)
         return
     if await api.invoice_filed(ctx.conn, expense.party_id, state["doc"]):
-        # The vendor's number is on another expense: ask for the right one (GA-012).
+        # The vendor's number is on another expense: say so and ask for the right one (R-G40).
+        await ctx.reply("GA-055", record=state["number"], doc=state["doc"])
         await _invoice(
             ctx, seams, {key: value for key, value in state.items() if key not in {"doc", "doc_kind"}}
         )
