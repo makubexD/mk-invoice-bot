@@ -879,7 +879,7 @@ also picks whichever matching expense comes first.
 When any account misses an older month, BA-003 lists only those accounts. An account missing only the last closed month
 is not named; the text says "además de noviembre" without saying which account.
 
-**Decided 2026-12-19: A**, with question 74 (the reminder names every missing account). Not built.
+**Decided 2026-12-19: A**, with question 74 (the reminder names every missing account). Built 2026-12-20 (E4d phase B).
 
 | Options                                                                                   | Recommended and why                           |
 | ----------------------------------------------------------------------------------------- | --------------------------------------------- |
