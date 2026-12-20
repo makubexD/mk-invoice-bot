@@ -115,6 +115,8 @@ def test_max_bytes_for_maps_kinds_to_configured_caps() -> None:
     [
         ("application/zip", "estados.zip", True),
         ("application/x-zip-compressed", None, True),
+        ("application/x-zip", None, True),
+        ("multipart/x-zip", None, True),
         ("application/octet-stream", "A.ZIP", True),
         ("application/octet-stream", "a.pdf", False),
         ("application/octet-stream", None, False),
