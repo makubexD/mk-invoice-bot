@@ -92,7 +92,7 @@ def reminder_context(pool: Pool, now: datetime) -> KernelTaskContext:
 
 async def _run(pool: Pool, settings: BankSettings, now: datetime, folders: FakeFolders | None = None) -> None:
     local = now.astimezone(ZoneInfo(CFG.owner.timezone)).time()
-    for task in reminder_tasks(_live(settings), folders or FakeFolders()):
+    for task in reminder_tasks(_live(settings), folders or FakeFolders(), mail_wired=False):
         if task.at() <= local:
             await task.run(reminder_context(pool, now))
 
@@ -138,7 +138,7 @@ async def test_last_month_missing_sends_ba_001_and_opens_the_focus(db_pool: Pool
     (payload,) = await _sent(db_pool)
     assert payload["text"] == (
         "Admin · Estados de cuenta · noviembre\n"
-        "Faltan por enviar (2):\nBanco A · soles\nBanco B · dólares\nEnvíamelos como PDF, en cualquier orden."
+        "Faltan por enviar (2):\nBanco A · soles\nBanco B · dólares\nEnvíamelos como PDF o juntos en un .zip, en cualquier orden."
     )
     assert _titles(payload) == ["Confirmar", "Más tarde", "Ver carpeta"]
     assert await _focus(db_pool) == ("bank", ids.WAITING)
@@ -194,7 +194,7 @@ async def test_everything_filed_queues_nothing(db_pool: Pool) -> None:
 async def test_each_task_sends_at_its_time(db_pool: Pool, key: str, hour: int) -> None:
     """R-G46: the two tasks run at their own times."""
     settings = _settings(BA)
-    tasks = {task.key: task for task in reminder_tasks(_live(settings), FakeFolders())}
+    tasks = {task.key: task for task in reminder_tasks(_live(settings), FakeFolders(), mail_wired=False)}
     assert tasks[ids.TASK].at() == time(9, 0)
     assert tasks[ids.TASK_SECOND].at() == time(18, 0)
 

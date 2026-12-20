@@ -13,6 +13,7 @@ from psycopg_pool import AsyncConnectionPool
 from bank_pdfs import range_lines, statement_pdf
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     OWNER,
+    SENDER,
     CatalogChat,
     Replies,
     clean_catalog_chat,
@@ -107,6 +108,79 @@ async def _press_title(chat: CatalogChat, replies: Replies, title: str) -> Repli
     """Press the one button titled ``title`` among ``replies``."""
     [button] = [button for sent in replies for button in sent.buttons if button.title == title]
     return await chat.press(button.id)
+
+
+def _mail_deps() -> ModuleDeps:
+    """The bank module's seams with a fake Drive and unlocker."""
+    return ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders("root"),
+        media=FakeMedia(),
+        pdf_unlocker=HelperUnlocker(read_password=lambda _name: None, slot=HEAVY),
+    )
+
+
+async def _change_mail_sender(chat: CatalogChat) -> None:
+    """Open /admin, Ajustes → Archivos → Correo de estados and press "Cambiar"."""
+    menu = await chat.send("/admin")
+    ajustes = await _press_title(chat, menu, "Ajustes")
+    archivos = await _press_title(chat, ajustes, "Archivos")
+    card = await _press_title(chat, archivos, "Correo de estados")
+    await _press_title(chat, card, "Cambiar")
+
+
+async def _stored_keys(pool: Pool) -> dict[str, object]:
+    """The stored settings as key to value."""
+    async with pool.connection() as conn:
+        return {row.key: row.value for row in await stored_settings(conn)}
+
+
+async def test_another_admin_cannot_set_the_mail_sender(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G49: only the owner sets bank.mail_sender; another admin gets AD-156 and nothing is stored."""
+    chat = CatalogChat(
+        db_pool,
+        tmp_path,
+        "telegram",
+        factories={"admin": AVAILABLE["admin"], "bank": api.build},
+        deps=_mail_deps(),
+        sender=SENDER,
+    )
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES (%s, 'admin', %s)",
+            (SENDER, OWNER),
+        )
+    chat.erp_modules = {"bank": {"statements_folder_id": "root", "accounts": [ACCOUNT]}}
+    chat.at(NOW)
+    await _change_mail_sender(chat)
+
+    [refused] = await chat.send("estados@banco.example")
+
+    assert refused.rule_id == "AD-156"
+    assert "bank.mail_sender" not in await _stored_keys(db_pool)
+
+
+async def test_the_owner_setting_a_malformed_mail_sender_is_refused_with_ba_042(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G49: a malformed bank.mail_sender is refused with BA-042 and nothing is stored."""
+    chat = CatalogChat(
+        db_pool,
+        tmp_path,
+        "telegram",
+        factories={"admin": AVAILABLE["admin"], "bank": api.build},
+        deps=_mail_deps(),
+        sender=OWNER,
+    )
+    chat.erp_modules = {"bank": {"statements_folder_id": "root", "accounts": [ACCOUNT]}}
+    chat.at(NOW)
+    await _change_mail_sender(chat)
+
+    [refused] = await chat.send("sin arroba")
+
+    assert refused.rule_id == "BA-042"
+    assert "bank.mail_sender" not in await _stored_keys(db_pool)
 
 
 async def test_a_bad_file_name_is_refused_and_a_good_one_names_the_next_filing(

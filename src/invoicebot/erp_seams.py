@@ -197,7 +197,12 @@ def with_company_mail(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
         timeout_s=google.timeout_s,
         max_message_bytes=google.max_message_bytes,
     )
-    return replace(deps, company_mail=mailbox, company_address=google.accounts.get(account, "").lower())
+    return replace(
+        deps,
+        company_mail=mailbox,
+        company_address=google.accounts.get(account, "").lower(),
+        mail_pdf_bytes=inputs.cfg.limits.media.max_bytes.pdf,
+    )
 
 
 def with_bank(

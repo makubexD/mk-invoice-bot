@@ -378,8 +378,18 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-029 | {account} · {period}. No pude leer la copia de {name} en Drive y no escribí nada en el libro. Envíame el PDF otra vez.                                                             |
 | BA-030 | {account} · {period}. Leí la copia guardada y no escribí nada en el libro: las líneas no suman los totales del estado.\n{figure}: líneas {lines}, estado {total}.                  |
 | BA-031 | {account} · {period}. Leí la copia guardada y no escribí nada en el libro: no pude leer los totales del estado.                                                                    |
+| BA-032 | Llegó por correo: {account} · {month} {year}. {action} {name}.\nPor enviar: {n}.                                                                                                   |
+| BA-033 | Llegó por correo: {account} · {month} {year}. {action} {name}.\nYa están todos los estados de cuenta hasta {last}.                                                                 |
+| BA-034 | Llegó por correo {account} · {month} {year}, que ya tenía ({name}). No cambié nada.                                                                                                |
+| BA-035 | Llegó por correo un estado de cuenta y no pude abrirlo con las claves guardadas. Envíamelo sin clave.                                                                              |
+| BA-036 | Llegó del banco un PDF por correo que no es un estado de cuenta de tus cuentas. Revísalo en el correo.                                                                             |
+| BA-037 | Llegó por correo el estado de {account}, pero su periodo ({period}) no es un mes completo. Pídelo cuando cierre el mes.                                                            |
+| BA-038 | No pude archivar el estado de cuenta que llegó por correo. Descárgalo y envíamelo como PDF.                                                                                        |
+| BA-039 | Correo de estados                                                                                                                                                                  |
 | BA-040 | Nombre de estados                                                                                                                                                                  |
 | BA-041 | Ese nombre no sirve. Usa entre llaves año, mes, moneda y cuenta (banco es opcional), una vez cada uno, en 60 caracteres como máximo. Solo letras, números, espacios y _ - . ( ). |
+| BA-042 | Escribe una sola dirección de correo, como estados@banco.example.                                                                                                                  |
+| BA-043 | Faltan por enviar ({n}):\n{lines}                                                                                                                                                  |
 | BA-050 | Sin cambios, no parecen estados de cuenta: {names}.                                                                                                                                |
 | BA-051 | No pude abrir con las claves guardadas: {names}. Envía sin clave lo que falte.                                                                                                     |
 | BA-052 | No pude abrir el .zip. Si pesa mucho, envíalo en partes o manda los PDF sueltos.                                                                                                   |
@@ -407,6 +417,9 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-514 | Salidas                                                                                                                                                                            |
 | BA-515 | Saldo final                                                                                                                                                                        |
 | BA-516 | Movimientos                                                                                                                                                                        |
+| BA-517 | pídelo en la app del banco                                                                                                                                                         |
+| BA-518 | descárgalo y envíamelo                                                                                                                                                             |
+| BA-519 | Los que pides en la app los tomo del correo. También puedes enviarme el PDF.                                                                                                       |
 
 GA-536 to GA-541: admin A3. The names of the expenses settings and what their checks expect (admin spec R-A16, R-A17).
 K-524 refuses an accountants' copy tab that is in use (admin spec R-A20, E-D211). It was GA-542 until Datos was

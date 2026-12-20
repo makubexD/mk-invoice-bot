@@ -42,13 +42,13 @@ async def _ask_field(ctx: ModuleContext, key: str, verb: str) -> None:
     await _ask(ctx, state, _FIELD_STEP, "AD-081", step.TEXT_MAX_CHARS)
 
 
-async def _switch(ctx: ModuleContext, key: str, active: bool) -> None:
-    """Preview the account turned on or off."""
+async def _switch(ctx: ModuleContext, key: str, field: str, value: bool) -> None:
+    """Preview one of the account's switches turned on or off."""
     if _kind(ctx, key, AccountKind) is None:
         await screens.card(ctx, key)
         return
     account = (await step.current(ctx, key))[1]
-    await step.confirm(ctx, key, {**account, "active": active}, "AD-081")
+    await step.confirm(ctx, key, {**account, field: value}, "AD-081")
 
 
 async def _new_anexo(ctx: ModuleContext, key: str) -> None:
@@ -143,8 +143,10 @@ async def press(ctx: ModuleContext, verb: str, index: str) -> bool:
 ACTIONS: dict[str, Callable[[ModuleContext, str], Awaitable[None]]] = {
     "name": lambda ctx, key: _ask_field(ctx, key, "name"),
     "code": lambda ctx, key: _ask_field(ctx, key, "code"),
-    "on": lambda ctx, key: _switch(ctx, key, True),
-    "off": lambda ctx, key: _switch(ctx, key, False),
+    "on": lambda ctx, key: _switch(ctx, key, "active", True),
+    "off": lambda ctx, key: _switch(ctx, key, "active", False),
+    "bymailon": lambda ctx, key: _switch(ctx, key, "by_mail", True),
+    "bymailoff": lambda ctx, key: _switch(ctx, key, "by_mail", False),
     "anew": _new_anexo,
     "adel": _which_anexo,
 }

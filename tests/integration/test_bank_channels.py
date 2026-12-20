@@ -128,7 +128,9 @@ class _Owner:
         )
         before = await self._outbox()
         local = now.astimezone(ZoneInfo("America/Lima")).time()
-        for task in reminder_tasks(LiveSection(SETTINGS, BankSettings.model_validate, ()), self.folders):
+        for task in reminder_tasks(
+            LiveSection(SETTINGS, BankSettings.model_validate, ()), self.folders, mail_wired=False
+        ):
             if task.at() <= local:
                 await task.run(context)
         queued = (await self._outbox())[len(before) :]

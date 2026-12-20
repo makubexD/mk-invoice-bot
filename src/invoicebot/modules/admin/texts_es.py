@@ -46,6 +46,10 @@ ACCOUNT_NAME = "AD-164"
 ACCOUNT_CODE = "AD-165"
 TURN_ON = "AD-166"
 TURN_OFF = "AD-167"
+BY_MAIL_YES = "AD-840"
+BY_MAIL_NO = "AD-841"
+BY_MAIL_ON = "AD-842"
+BY_MAIL_OFF = "AD-843"
 #: The "Avisos" row (R-Q6).
 NOTICES = "AD-101"
 ADD = "AD-133"
@@ -384,6 +388,10 @@ ADMIN_CATALOG = Catalog(
         ACCOUNT_CODE: "Código del libro",
         TURN_ON: "Activar",
         TURN_OFF: "Desactivar",
+        BY_MAIL_YES: "¿Llega por correo? Sí",
+        BY_MAIL_NO: "¿Llega por correo? No",
+        BY_MAIL_ON: "Llega por correo",
+        BY_MAIL_OFF: "No llega por correo",
         "AD-510": "activa",
         "AD-511": "inactiva",
         "AD-512": "las de inicio",
@@ -638,6 +646,8 @@ ADMIN_CATALOG = Catalog(
                 ACCOUNT_CODE,
                 TURN_ON,
                 TURN_OFF,
+                BY_MAIL_ON,
+                BY_MAIL_OFF,
                 "AD-168",
                 REMOVE_PERSON,
                 YES_REMOVE_PERSON,
@@ -672,6 +682,8 @@ ADMIN_CATALOG = Catalog(
         "AD-510": VALUE_WORD,
         "AD-511": VALUE_WORD,
         "AD-512": VALUE_WORD,
+        BY_MAIL_YES: VALUE_WORD,
+        BY_MAIL_NO: VALUE_WORD,
         **dict.fromkeys(("AD-808", "AD-809", "AD-813", CAPTURE, DOCS_PDF, DOCS_XML, DOCS_BOTH), LABEL),
         DOCS_UNSET: VALUE_WORD,
         MENU_TITLE: MENU_DESCRIPTION,
