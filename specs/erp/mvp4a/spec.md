@@ -269,6 +269,19 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-563 | ITF confirmado: {days} días.                                                                                                                                                       |
 | GA-564 | Comisiones agregadas: {count} ({total}).                                                                                                                                           |
 | GA-565 | Por preguntar: {left}.                                                                                                                                                             |
+| GA-566 | {account} · {currency} · {date}                                                                                                                                                    |
+| GA-567 | ITF: el libro dice {book}, el banco {bank}.                                                                                                                                        |
+| GA-568 | Libro: {concept}, {book}. Banco: {description}, {bank}.                                                                                                                            |
+| GA-569 | Corregido: el libro tiene {amount}.                                                                                                                                                |
+| GA-570 | Listo: el libro queda con {amount}.                                                                                                                                                |
+| GA-571 | Esa pregunta ya no está abierta.                                                                                                                                                   |
+| GA-572 | No pude cambiar la fila. Toca el botón en un momento, o corrígela en la hoja.                                                                                                      |
+| GA-573 | En el libro y no en el estado:                                                                                                                                                     |
+| GA-574 | · {date} · {direction} {amount} · {concept}                                                                                                                                        |
+| GA-575 | … y {n} más.                                                                                                                                                                       |
+| GA-576 | Esa fila ya no está en el libro: no cambié nada.                                                                                                                                   |
+| GA-577 | entrada                                                                                                                                                                            |
+| GA-578 | salida                                                                                                                                                                             |
 | GA-041 | ¿De qué embarque es?                                                                                                                                                               |
 | GA-042 | Listo: es del embarque {number}.                                                                                                                                                   |
 | GA-043 | Listo: queda sin embarque.                                                                                                                                                         |
@@ -288,6 +301,8 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-125 | No                                                                                                                                                                                 |
 | GA-126 | Falta un documento                                                                                                                                                                 |
 | GA-127 | Ya no falta                                                                                                                                                                        |
+| GA-128 | Está bien                                                                                                                                                                          |
+| GA-129 | Corregir                                                                                                                                                                           |
 | BA-001 | Faltan por enviar ({n}):\n{lines}\nEnvíamelos como PDF, en cualquier orden.                                                                                                        |
 | BA-002 | {account} · {month} {year}. {action} {name}.\nPor enviar: {n}.                                                                                                                     |
 | BA-003 | Faltan estados de cuenta de meses anteriores ({n}){also}:\n{lines}                                                                                                                 |
