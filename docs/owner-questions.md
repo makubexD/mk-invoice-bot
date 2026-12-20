@@ -93,6 +93,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 82    | Estados         | A different PDF for a filed month is read, not saved   | Decided 2026-12-20: B, built         |
 | 83    | Estados         | A statement sent with no step open goes to capture     | Decided: A, built                    |
 | 84    | Operation       | A bot that started with nothing running looks healthy  | Decided 2026-12-20: A, built         |
+| 85    | People          | An admin can link a phone and act as another person    | B                                    |
 | **C** |                 | **Later or on hold**                                   |                                      |
 | 17    | Impuestos       | Tax trail, five points                                 | Parked                               |
 | 18    | Repo            | Make it private and rename it (O1 to O4)               | Decided: stay public                 |
@@ -1294,3 +1295,39 @@ statement is captured as an invoice. Mock-ups: [mockups-bank-any-time.md](mockup
   minutes, a failed check or a restart sends it to capture. Not deployed.
 - **Blocks:** nothing.
 - **Source:** owner, live turn-on 2026-12-20.
+
+### 85. People: an admin can link their own phone and act as another person
+
+Whoever links a phone to a person can then use the bot as that person. Question 1b limited "Vincular Telegram" to
+you, the person, or an admin who holds every area the person has. There are two ways around it, both written in the
+history but not refused:
+
+- **Telegram:** an admin gives themself the missing areas on "Permisos", or takes the person's areas away, links, and
+  gives them back. A person who uses WhatsApp is told afterwards.
+- **WhatsApp:** "Vincular WhatsApp" never had the areas rule, so nothing has to be changed first. It works on a person
+  who uses Telegram, and that person is **not told**.
+
+Neither way reaches you or the other admins of the host file. It needs someone who already holds "Permisos".
+
+```text
+Today (and A): the admin opens Luis's card
+Admin: [Vincular WhatsApp]
+Bot:   Pide a Luis que envíe este texto al bot desde su WhatsApp. Sirve una vez y vence en 24 h: inv-…
+       (the admin sends it from their own second phone)
+Bot:   Luis ya puede escribir al bot desde su WhatsApp.
+Luis:  (hears nothing)
+
+B: the admin opens Luis's card
+       (no "Vincular WhatsApp" or "Vincular Telegram" button; only you, or Luis themself, have it)
+
+C: same buttons as today, and after the link
+Luis:  Vincularon un WhatsApp a tu usuario. Si no fuiste tú, avisa al dueño.
+You:   Ana vinculó un WhatsApp a Luis.
+```
+
+| Options                                                                                                                                                                                           | Recommended and why                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| A. As today: the history is the only record / B. Only you, or the person themself, can link a second Telegram or WhatsApp / C. Who links stays; the person and you are told every time, both ways | B: it closes both ways with one rule, whatever areas are moved. The cost is that admins ask you to link; inviting new people is the same |
+
+- **Blocks:** nothing.
+- **Source:** brief 1220-1204 (security audit of PR #611).
