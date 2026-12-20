@@ -65,6 +65,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
 | 76    | Recibos         | An approved receipt is never asked its container       | A: ask after "Aprobado"              |
+| 77    | Embarques       | "Zarpó" accepts a sailing date in the future           | A: refuse a date after today         |
 | **C** |                 | **Later or on hold**                                   |                                      |
 | 17    | Impuestos       | Tax trail, five points                                 | Parked                               |
 | 18    | Repo            | Make it private and rename it (O1 to O4)               | Decided: stay public                 |
@@ -1158,7 +1159,7 @@ past days next to any typed by hand.
 - **Source:** R-G41, E-D728; review of the calculated ITF (12-20).
 - **Decided (2026-12-20):** B. /admin refuses a start before the first of the current month (Lima).
 
-### 76. Embarques: "Zarpó" accepts a sailing date in the future
+### 77. Embarques: "Zarpó" accepts a sailing date in the future
 
 The person types the sailing date, the vessel and the arrival date (EM-060). A sailing date after today is saved, and the
 operation reads as sailed. Nothing is changed.
