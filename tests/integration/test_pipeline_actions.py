@@ -38,6 +38,7 @@ from invoicebot.pipeline.unreadable import unreadable_text
 from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import (
     BUTTON_ARRIVED,
+    BUTTON_BACK,
     BUTTON_CANCEL,
     BUTTON_EDIT,
     BUTTON_SELF_SEND,
@@ -1226,9 +1227,9 @@ async def test_ask_press_sends_br_e09_pins_the_field_and_stores_the_choices(
     assert len(messages) == 1
     rule_id, sent_text, sent_buttons = messages[0]
     assert (rule_id, sent_text) == ("BR-E09", text)
-    assert [button.title for button in buttons] == ["✅ 10.00"]
+    assert [button.title for button in buttons] == ["✅ 10.00", BUTTON_BACK]
     assert [button["id"] for button in sent_buttons] == [button.id for button in buttons]
-    assert [button["title"] for button in sent_buttons] == ["✅ 10.00"]
+    assert [button["title"] for button in sent_buttons] == ["✅ 10.00", BUTTON_BACK]
 
 
 async def test_field_press_for_the_buyer_offers_only_the_senders_own_rucs(
