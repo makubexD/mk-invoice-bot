@@ -250,9 +250,8 @@ async def _match_bot_rows(
         if equal:
             # The bot row cannot be told from its equals, so one of them is counted as its own: a free row
             # no present owner row accounts for; the rest are matched to owner rows by count.
-            chosen = _choose_equal(free, equal, owner_held)
-            await _adopt_sheet_concept(conn, row, free[chosen])
-            del free[chosen]
+            # Its concept is not taken: the chosen row may be the owner's copy.
+            del free[_choose_equal(free, equal, owner_held)]
         else:
             await _mark_gone(conn, now, row)
             gone.append(row)
