@@ -92,7 +92,7 @@ async def test_every_ajustes_screen_fits_the_channel(db_pool: Pool, tmp_path: Pa
     [home] = await chat.press(menu, "Ajustes")
     [group] = await chat.press(home, "Archivos")
     names = [button.title for button in group.buttons if button.title != "Volver"]
-    assert len(names) == 6  # the expenses module's four and the bank's two
+    assert len(names) == 7  # the expenses module's four and the bank's three
     for reply in (menu, home, group):
         _fits(reply)
 

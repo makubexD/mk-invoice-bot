@@ -161,8 +161,9 @@ async def _picks_page(
 
 def _account(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
     state = ctx.texts["AD-510" if value["active"] else "AD-511"]
+    mail = ctx.texts[texts.BY_MAIL_YES if value["by_mail"] else texts.BY_MAIL_NO]
     full = ctx.texts["AD-605"].format(name=value["name"], sheet_code=value["sheet_code"], state=state)
-    return f"{value['name']} · {state}", full
+    return f"{value['name']} · {state}", f"{full}\n{mail}"
 
 
 def _anexos(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:
@@ -232,7 +233,13 @@ def _change_buttons(ctx: ModuleContext, setting: Setting, value: Any) -> list[Bu
 
     if isinstance(setting.kind, AccountKind):
         switch = ("off", texts.TURN_OFF) if value["active"] else ("on", texts.TURN_ON)
-        return [button("name", texts.ACCOUNT_NAME), button("code", texts.ACCOUNT_CODE), button(*switch)]
+        mail = ("bymailoff", texts.BY_MAIL_OFF) if value["by_mail"] else ("bymailon", texts.BY_MAIL_ON)
+        return [
+            button("name", texts.ACCOUNT_NAME),
+            button("code", texts.ACCOUNT_CODE),
+            button(*switch),
+            button(*mail),
+        ]
     if isinstance(setting.kind, StatusKind):
         return []  # read only (E-D610)
     if isinstance(setting.kind, ActionKind):

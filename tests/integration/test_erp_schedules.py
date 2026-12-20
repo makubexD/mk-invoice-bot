@@ -126,7 +126,7 @@ def test_gastos_follows_the_accounts_and_both_check_a_change(tmp_path: Path) -> 
     assert expense_section is not None
     settings = LiveSettings((bank_section, expense_section))
     key = "bank.accounts.BA-PEN"
-    change = {"name": "Banco Z", "sheet_code": "NEW", "active": False}
+    change = {"name": "Banco Z", "sheet_code": "NEW", "active": False, "by_mail": False}
 
     settings.put(key, StoredSetting(key, change, "ana", datetime.now(UTC)))
 

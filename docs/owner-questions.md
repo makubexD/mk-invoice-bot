@@ -67,9 +67,9 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
 | 76    | Recibos         | An approved receipt is never asked its container       | Decided: A, built                    |
 | 77    | Embarques       | "Zarpó" accepts a sailing date in the future           | Decided: A, built                    |
-| 79    | Estados by mail | Which mailbox the bot takes statements from            | A: the company mailbox               |
-| 80    | Estados by mail | A mailed statement that was already filed              | A: say it                            |
-| 81    | Estados by mail | Statements that arrived before it was turned on        | A: only new mail                     |
+| 79    | Estados by mail | Which mailbox the bot takes statements from            | Decided 2026-12-20: A                |
+| 80    | Estados by mail | A mailed statement that was already filed              | Decided 2026-12-20: A                |
+| 81    | Estados by mail | Statements that arrived before it was turned on        | Decided 2026-12-20: A                |
 | 82    | Estados         | A different PDF for a filed month is read, not saved   | B: save it next to the first         |
 | 83    | Estados         | A statement sent with no step open goes to capture     | A: recognise it and ask first        |
 | **C** |                 | **Later or on hold**                                   |                                      |
@@ -1205,6 +1205,7 @@ The BCP mail reaches the company Gmail, which the bot already watches for replie
 | -------------------------------------------------- | ---------------------------------------------------- |
 | A. That mailbox / B. Another one, picked in /admin | A: nothing to connect; B needs a second mail watcher |
 
+- **Decided 2026-12-20: A.** Statements come from the company mailbox of `erp.yaml` `mail`, already watched (R-G49).
 - **Blocks:** E4e (`plan-erp-bank-mail.md`).
 - **Source:** R-G49.
 
@@ -1216,6 +1217,8 @@ You asked for it in the app, but the bot already has that month.
 | ---------------------------------------- | ----------------------------------- |
 | A. One line: "ya tenía" / B. Say nothing | A: you asked and are waiting for it |
 
+- **Decided 2026-12-20: A.** The owner gets one line saying the month was already filed, and no second copy is
+  made (R-G51, R-G52).
 - **Blocks:** E4e.
 - **Source:** R-G52.
 
@@ -1225,6 +1228,8 @@ You asked for it in the app, but the bot already has that month.
 | -------------------------------------------------------------- | ----------------------------------------------------- |
 | A. Only mail that arrives from now / B. Also search older ones | A: ask the app again for a missing month, two minutes |
 
+- **Decided 2026-12-20: A.** Only mail that arrives after the sender is set is taken; older mail is not searched
+  (R-G50, R-G51).
 - **Blocks:** E4e.
 - **Source:** R-G51.
 
