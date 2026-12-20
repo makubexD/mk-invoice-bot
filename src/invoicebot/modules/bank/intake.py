@@ -327,7 +327,7 @@ async def _record(
             await store.save_lines(conn, account.code, year, month, read)
         ctx = await task.message_context(conn, msg)
         if isinstance(read, lines.Mismatch | lines.Unreadable):
-            await _tell_admins(ctx, found, read, drive.admins)
+            await _tell_admins(ctx, found, read, drive.admins, resent=False)
         await ctx.audit(
             "statement_filed",
             f"statement:{account.code}:{year}-{month:02d}",
@@ -357,7 +357,7 @@ async def _already_filed(
     if isinstance(read, lines.Mismatch | lines.Unreadable) and not await store.lines_read(
         ctx.conn, account.code, year, month
     ):
-        await _tell_admins(ctx, found, read, drive.admins)
+        await _tell_admins(ctx, found, read, drive.admins, resent=True)
     await ctx.reply("BA-008", record=ids.RECORD, name=row.file_name)
 
 
@@ -366,21 +366,26 @@ async def _tell_admins(
     found: statement.Matched,
     result: lines.Mismatch | lines.Unreadable,
     admins: tuple[str, ...],
+    *,
+    resent: bool,
 ) -> None:
-    """Tell every admin the statement's lines did not add up or its totals could not be read (R-G42)."""
+    """Tell every admin the statement's lines did not add up or its totals could not be read (R-G42).
+
+    ``resent`` says the statement was already filed, so the notice says nothing new was written, not saved.
+    """
     values: dict[str, object] = {
         "account": account_label(ctx.texts, found.account),
         "period": f"{month_name(found.month)} {found.year}",
     }
     if isinstance(result, lines.Mismatch):
-        text_id = "BA-024"
+        text_id = "BA-027" if resent else "BA-024"
         values |= {
             "figure": ctx.texts[FIGURE_NAMES[result.figure]],
             "lines": money(result.lines_sum, found.account.currency),
             "total": money(result.statement_sum, found.account.currency),
         }
     else:
-        text_id = "BA-025"
+        text_id = "BA-028" if resent else "BA-025"
     for admin in admins:
         await ctx.notify(admin, text_id, buttons=(), record=ids.RECORD, **values)
 
