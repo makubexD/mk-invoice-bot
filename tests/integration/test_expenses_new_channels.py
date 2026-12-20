@@ -125,6 +125,63 @@ async def test_new_expense_asks_for_the_proof(db_pool: Pool, tmp_path: Path, cha
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_expense_offers_volver_to_the_menu(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: GA-002 carries "Volver", which opens GA-001 when it is the first question."""
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+
+    asked = await chat.press("gas_new")
+    home = await chat.press(_button(asked, "Volver"))
+
+    assert [b.title for b in asked[-1].buttons] == ["Volver"]
+    assert [r.rule_id for r in home] == ["GA-001"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_from_the_date_asks_the_amount_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on GA-004 reopens the question before and drops the answer."""
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=None))
+
+    amount = await _send_proof(chat)
+    day = await chat.send("S/ 1,200.00")
+    back = await chat.press(_button(day, "Volver"))
+
+    assert [r.rule_id for r in amount] == ["GA-004"]
+    assert "el monto" in amount[-1].text
+    assert "la fecha" in day[-1].text
+    assert [r.rule_id for r in back] == ["GA-004"]
+    assert "el monto" in back[-1].text
+    step, draft = await _focus(db_pool, chat)
+    assert (step, draft["field"]) == ("nuevo_dato", "amount")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_pressing_the_same_volver_twice_goes_back_once(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46, R-C22: a second press of the same "Volver" keeps the reopened question."""
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=None))
+
+    await _send_proof(chat)
+    await chat.send("S/ 1,200.00")
+    payee = await chat.send("14/11")
+    back_id = _button(payee, "Volver")
+    once = await chat.press(back_id)
+    twice = await chat.press(back_id)
+
+    assert [r.rule_id for r in once] == ["GA-004"]
+    assert "la fecha" in once[-1].text
+    assert [r.rule_id for r in twice] == ["GA-004"]
+    assert "la fecha" in twice[-1].text
+    step, draft = await _focus(db_pool, chat)
+    assert (step, draft["field"]) == ("nuevo_dato", "paid_on")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_fully_read_proof_goes_to_the_payee_unsaved(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
@@ -494,7 +551,7 @@ async def test_two_accounts_are_asked(db_pool: Pool, tmp_path: Path, channel: Ch
     asked = await _send_proof(chat)
     picked = await chat.press(_button(asked, "Banco B · PEN"))
 
-    assert [b.title for b in asked[-1].buttons] == ["Banco A · PEN", "Banco B · PEN"]
+    assert [b.title for b in asked[-1].buttons] == ["Banco A · PEN", "Banco B · PEN", "Volver"]
     assert [r.rule_id for r in picked] == ["GA-003"]
 
 
@@ -534,7 +591,7 @@ async def test_an_account_turned_off_mid_draft_is_asked_again(
 
     asked = await again.press(fuel)
 
-    assert [b.title for b in asked[-1].buttons] == ["Banco A · PEN", "Banco C · PEN"]
+    assert [b.title for b in asked[-1].buttons] == ["Banco A · PEN", "Banco C · PEN", "Volver"]
     assert await _count(db_pool, "expenses_book_rows") == 0
 
 

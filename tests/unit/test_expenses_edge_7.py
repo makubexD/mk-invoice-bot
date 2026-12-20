@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
@@ -23,12 +24,15 @@ class _Ctx:
         self.focus_set: list[tuple[str, dict[str, Any]]] = []
         self.after: list[Any] = []
         self.timezone = "UTC"
+        self.focus: Any = None
+        self.texts: defaultdict[str, str] = defaultdict(str)
 
     async def reply(self, key: str, **kw: Any) -> None:
         self.replies.append((key, kw))
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         self.focus_set.append((step, state))
+        self.focus = SimpleNamespace(step=step, state=state)
 
     def after_commit(self, job: Any) -> None:
         self.after.append(job)
@@ -73,7 +77,7 @@ async def test_create_expired_proof_asks_for_the_proof_again() -> None:
     """GA-002: a new expense whose proof expired asks for it again and creates nothing."""
     ctx = _Ctx()
     await screens_new._create(ctx, _seams(), _draft("new"), 1)  # type: ignore[arg-type]
-    assert ctx.replies == [("GA-002", {})]
+    assert [key for key, _ in ctx.replies] == ["GA-002"]
     assert ctx.focus_set[0][0] == screens_new.PROOF_STEP
     assert ctx.after == []
 

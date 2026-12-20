@@ -17,11 +17,20 @@ from typing import Any, Final
 from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.kernel.screens import today
+from invoicebot.kernel.screens import step_back, today
 from invoicebot.modules.expenses import drive, reading
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import NewPayment
-from invoicebot.modules.expenses.screens import SCREENS, Seams, choice, chosen, screen, step
+from invoicebot.modules.expenses.screens import (
+    SCREENS,
+    Seams,
+    ask_at,
+    back_row,
+    choice,
+    chosen,
+    screen,
+    step,
+)
 from invoicebot.modules.expenses.settings import Account, account_for
 from invoicebot.modules.expenses.texts_es import PIECES
 
@@ -30,7 +39,7 @@ ACCOUNT_STEP: Final = "nuevo_cuenta"
 PAYEE_MAX: Final = 60
 #: The files a proof may be: those an expense saves, but its XML.
 _PROOF_EXTENSIONS: Final = {mime: ext for ext, mime in drive.EXTENSIONS.items() if ext != "xml"}
-_ACCOUNT_ROWS: Final = 10
+_ACCOUNT_ROWS: Final = 9
 _TOKEN_MAX: Final = 10**9
 #: The fields a proof must give, in the order they are asked, with the word GA-004 uses.
 _FIELDS: Final = (("amount", "field_amount"), ("paid_on", "field_date"), ("payee", "field_payee"))
@@ -125,8 +134,8 @@ async def advance(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     """Ask for the first field the proof did not give (GA-004), else go on with the draft's flow."""
     for field, word in _FIELDS:
         if draft[field] is None:
-            await ctx.set_focus(FIELD_STEP, {**draft, "field": field})
-            await ctx.reply("GA-004", field=ctx.texts[PIECES[word]])
+            await ask_at(ctx, FIELD_STEP, {**draft, "field": field})
+            await ctx.reply("GA-004", buttons=(back_row(ctx),), field=ctx.texts[PIECES[word]])
             return
     await FLOWS[draft["flow"]].fields_done(ctx, seams, draft)
 
@@ -177,10 +186,36 @@ def _accounts(seams: Seams, currency: str | None) -> list[Account]:
 
 
 async def _ask_account(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
-    await ctx.set_focus(ACCOUNT_STEP, draft)
+    await ask_at(ctx, ACCOUNT_STEP, draft)
     accounts = _accounts(seams, draft["currency"])[:_ACCOUNT_ROWS]
     rows = tuple(choice("acct", a.code, draft["ask"], account_title(a)) for a in accounts)
-    await ctx.reply("GA-005", buttons=rows)
+    await ctx.reply("GA-005", buttons=(*rows, back_row(ctx)))
+
+
+@screen("back")
+async def _back(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Volver": reopen the question before, else the expense's card or the menu (R-K46)."""
+    if ctx.focus is None:
+        await stale(ctx, seams, msg)
+        return
+    trail = ctx.focus.state.get("trail", [])
+    if chosen(arg, ctx.focus.state.get("ask")) != f"{len(trail)}.{ctx.focus.step}":
+        await stale(ctx, seams, msg)
+        return
+    previous = step_back(ctx.focus.state)
+    if previous is not None:
+        ask_again = REASK.get(previous[0])
+        if ask_again is None:
+            await stale(ctx, seams, msg)
+            return
+        await ctx.set_focus(*previous)
+        await ask_again(ctx, seams, draft_of(ctx))
+        return
+    expense_id = ctx.focus.state.get("expense_id")
+    if expense_id is not None:
+        await SCREENS["card"](ctx, seams, msg, str(expense_id))
+        return
+    await SCREENS["home"](ctx, seams, msg, "")
 
 
 REASK[ACCOUNT_STEP] = _ask_account

@@ -27,7 +27,15 @@ from invoicebot.modules.expenses import (
 )
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import Expense
-from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
+from invoicebot.modules.expenses.screens import (
+    Seams,
+    ask_at,
+    back_row,
+    button,
+    choice,
+    screen,
+    step,
+)
 from invoicebot.modules.expenses.screens_proof import (
     FLOWS,
     PAYEE_MAX,
@@ -62,12 +70,13 @@ _PURPOSES: Final = ("catalog", "expenses")
 @screen("new")
 async def _start(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
     """GA-002: ask for the proof, or the payee's name when nothing is paid yet."""
-    await ctx.set_focus(PROOF_STEP, new_draft("new"))
-    await ctx.reply("GA-002")
+    await ask_at(ctx, PROOF_STEP, new_draft("new"))
+    await ctx.reply("GA-002", buttons=(back_row(ctx),))
 
 
-async def _reask_proof(ctx: ModuleContext, _seams: Seams, _draft: Draft) -> None:
-    await ctx.reply("GA-002")
+async def _reask_proof(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    await ask_at(ctx, PROOF_STEP, draft)
+    await ctx.reply("GA-002", buttons=(back_row(ctx),))
 
 
 REASK[PROOF_STEP] = _reask_proof
@@ -80,13 +89,15 @@ async def _proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     if not msg.attachments:
         name = text[:PAYEE_MAX].strip()
         if not name:
-            await ctx.reply("GA-002")
+            await ask_at(ctx, PROOF_STEP, draft)
+            await ctx.reply("GA-002", buttons=(back_row(ctx),))
             return
         await _find_payee(ctx, seams, {**draft, "payee": name})
         return
     taken = await take_proof(ctx, seams, msg, draft)
     if taken is None:
-        await ctx.reply("GA-002")
+        await ask_at(ctx, PROOF_STEP, draft)
+        await ctx.reply("GA-002", buttons=(back_row(ctx),))
         return
     await advance(ctx, seams, taken)
 
@@ -343,8 +354,8 @@ async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: i
     env = seams.env(ctx.timezone)
     kept = None if draft["proof"] is None else await payment_of(seams, draft)
     if draft["proof"] is not None and kept is None:  # the proof expired: ask for it again
-        await ctx.set_focus(PROOF_STEP, new_draft("new"))
-        await ctx.reply("GA-002")
+        await ask_at(ctx, PROOF_STEP, new_draft("new"))
+        await ctx.reply("GA-002", buttons=(back_row(ctx),))
         return
     payment, proof = kept if kept is not None else (None, None)
     try:

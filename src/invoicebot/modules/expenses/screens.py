@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,10 +16,12 @@ from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import MailSearch
+from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.wiring import InvoiceRegistrar
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.modules.expenses.texts_es import PIECES
 from invoicebot.sunat.port import SunatPort
 
 PREFIX = "gas_"
@@ -84,3 +86,18 @@ def chosen(arg: str, token: object) -> str | None:
     """Return the value of a pressed choice, or None when it belongs to another question."""
     value, _, pressed = arg.rpartition("_")
     return value if value and pressed == str(token) else None
+
+
+async def ask_at(ctx: ModuleContext, step_name: str, state: Mapping[str, Any]) -> None:
+    """Open ``step_name`` with ``state``, keeping the flow's trail (R-K46)."""
+    current = None if ctx.focus is None else (ctx.focus.step, ctx.focus.state)
+    await ctx.set_focus(step_name, kernel_screens.with_trail(current, step_name, state))
+
+
+def back_row(ctx: ModuleContext) -> Button:
+    """The "Volver" row of the question just opened at ``ctx.focus`` (R-K46)."""
+    focus = ctx.focus
+    if focus is None:
+        raise RuntimeError("back_row needs the focus ask_at just opened")
+    trail = focus.state.get("trail", [])
+    return choice("back", f"{len(trail)}.{focus.step}", focus.state["ask"], ctx.texts[PIECES["back"]])

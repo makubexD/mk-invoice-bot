@@ -79,7 +79,7 @@ async def test_a_stale_button_at_nuevo_gasto_asks_the_proof_again() -> None:
     """R-C22: an old button while GA-002 waits for the proof shows GA-002, not the home."""
     ctx = _Ctx(screens_new.PROOF_STEP, screens_proof.new_draft("new"))
     await screens_new._without_ruc(ctx, _SEAMS, _MSG, f"si_{_OLD_TOKEN}")  # type: ignore[arg-type]
-    assert ctx.replies == [("GA-002", {})]
+    assert [key for key, _ in ctx.replies] == ["GA-002"]
 
 
 @pytest.mark.asyncio
