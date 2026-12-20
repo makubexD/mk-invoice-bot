@@ -87,7 +87,11 @@ async def _ask_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
     if customer is None:
         return
     await ctx.set_focus(_ADDRESS, {"quote": quote.id})
-    await ctx.reply("VE-087", customer=customer.short_name)
+    await ctx.reply(
+        "VE-087",
+        customer=customer.short_name,
+        buttons=(button("open", ctx.texts["VE-139"], quote.id),),
+    )
 
 
 @step(_ADDRESS)
@@ -97,7 +101,11 @@ async def _typed_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
         return
     if not is_mail_address(text):
         customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
-        await ctx.reply("VE-087", customer="" if customer is None else customer.short_name)
+        await ctx.reply(
+            "VE-087",
+            customer="" if customer is None else customer.short_name,
+            buttons=(button("open", ctx.texts["VE-139"], quote.id),),
+        )
         return
     bounced = await mail_records.last_bounced_to(ctx.conn, quote.id)
     await catalog_api.correct_customer_email(

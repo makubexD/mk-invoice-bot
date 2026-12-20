@@ -74,7 +74,10 @@ async def _ask_money(ctx: ModuleContext, quote: records.Quote, paid: Decimal) ->
     await ctx.reply(
         "VE-082",
         record=quote.number,
-        buttons=tuple(button("cmoney", title, f"{quote.id}_{word}") for word, title in choices),
+        buttons=(
+            *(button("cmoney", title, f"{quote.id}_{word}") for word, title in choices),
+            button("open", ctx.texts["VE-139"], quote.id),
+        ),
         customer=await customer_name(ctx, quote),
         paid=drafts.money(quote.currency, paid),
     )
@@ -107,7 +110,11 @@ async def _money(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
 
 async def _ask_note(ctx: ModuleContext, quote: records.Quote) -> None:
     await ctx.set_focus(NOTE, {"quote": quote.id})
-    await ctx.reply("VE-069", record=quote.number)
+    await ctx.reply(
+        "VE-069",
+        record=quote.number,
+        buttons=(button("open", ctx.texts["VE-139"], quote.id),),
+    )
 
 
 @step(NOTE)

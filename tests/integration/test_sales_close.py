@@ -60,6 +60,26 @@ async def test_still_owes_changes_nothing(db_pool: Pool, tmp_path: Path, channel
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_close_note_shows_the_card_and_keeps_it_open(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-069 carries "Volver"; the card opens, the balance stays open, a later note closes nothing."""
+    quote_id = await add_quote(db_pool, "COT-2027-001")
+    chat = _chat(db_pool, tmp_path, channel)
+    answered = await _part_paid(chat, quote_id)
+    asked = await chat.press(_button(answered, "Cerrar con nota"))
+    assert asked[-1].rule_id == "VE-069"
+    assert [b.title for b in asked[-1].buttons] == ["Volver"]
+
+    card = await chat.press(_button(asked, "Volver"))
+
+    assert card[-1].rule_id == "VE-051"
+    assert await rows(db_pool, _STATE, (quote_id,)) == [("partial", None)]
+    await chat.send("nota tardía")
+    assert await rows(db_pool, _STATE, (quote_id,)) == [("partial", None)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_close_with_note(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
     """R-Q43: the gap and the note are kept, and the book gets no row."""
     quote_id = await add_quote(db_pool, "COT-2027-001")

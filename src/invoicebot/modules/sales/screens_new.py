@@ -35,9 +35,9 @@ async def _new(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str
 
 
 async def ask_customer(ctx: ModuleContext, source: int | None) -> None:
-    """VE-002; ``source`` is the quotation to copy for that customer (R-Q36)."""
+    """VE-002; ``source`` is the quotation to copy for that customer (R-Q36, R-K46)."""
     await ctx.set_focus(ASK, {} if source is None else {"from": source})
-    await ctx.reply("VE-002")
+    await ctx.reply("VE-002", buttons=(button("home", ctx.texts["VE-139"]),))
 
 
 def _source(ctx: ModuleContext) -> int | None:
@@ -67,11 +67,12 @@ async def _show_hits(ctx: ModuleContext, text: str, offset: int) -> None:
     hits = await catalog_api.search_customers(ctx.conn, ctx.areas, text, offset=offset, limit=_PAGE + 1)
     if not hits:
         await ctx.set_focus(ASK, _copying(ctx))
-        await ctx.reply("VE-005", text=text)
+        await ctx.reply("VE-005", text=text, buttons=(button("home", ctx.texts["VE-139"]),))
         return
     if len(hits) == 1 and offset == 0:
         await _confirm(ctx, hits[0].id)
         return
+    source = _source(ctx)
     rows = [
         button("cust", hit.title[:BUTTONS_LABEL_MAX_CHARS], hit.id, hit.detail or None)
         for hit in hits[:_PAGE]
@@ -82,8 +83,9 @@ async def _show_hits(ctx: ModuleContext, text: str, offset: int) -> None:
         button("more", ctx.texts["VE-177"], offset + _PAGE),
         button("more", ctx.texts["VE-139"], 0),
     )
+    back = () if offset else (button("new", ctx.texts["VE-139"], "" if source is None else source),)
     await ctx.set_focus(ASK, {"text": text, **_copying(ctx)})
-    await ctx.reply("VE-004", buttons=(*rows, *turns), text=text)
+    await ctx.reply("VE-004", buttons=(*rows, *turns, *back), text=text)
 
 
 @screen("cust")
@@ -157,7 +159,7 @@ async def create_draft(task: TaskContext, seams: Seams, msg: InboundMessage, cus
         ctx = await task.message_context(conn, msg)
         if ctx.focus is not None and ctx.focus.step == CREATING:
             await ctx.set_focus(LINES, {"quote": quote.id})
-        await ctx.reply("VE-006", record=quote.number)
+        await ctx.reply("VE-006", record=quote.number, buttons=(button("home", ctx.texts["VE-139"]),))
 
 
 class Origin(Protocol):
