@@ -15,7 +15,16 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import checks, documents, invoice, issue_data, records, rights
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, GATHER, Seams, Upload, button, screen, step
+from invoicebot.modules.exports.screens import (
+    FILED,
+    GATHER,
+    Seams,
+    Upload,
+    back_button,
+    button,
+    screen,
+    step,
+)
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import FILE_STEP, ask_file
 from invoicebot.modules.exports.screens_issue import issue_button, waits
@@ -129,6 +138,7 @@ async def _data(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     upload = (
         button("kind", ctx.texts["EM-133"], f"{operation.id}_invoice"),
         *await issue_button(ctx, seams, operation, "invoice"),
+        back_button(ctx.texts, operation.id),
     )
     await ctx.reply("EM-047", record=operation.number, buttons=upload, invoice="\n".join(text))
     for start in range(_SHOWN_LINES, len(lines), _LINES_PER_MESSAGE):
@@ -169,7 +179,11 @@ async def _accept(ctx: ModuleContext, operation: records.Operation, file_id: int
     await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
     if doc is None:
         await ctx.set_focus("invoice_doc", {"operation": operation.id, "file": file_id})
-        await ctx.reply("EM-065", record=operation.number)
+        await ctx.reply(
+            "EM-065",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )
         return
     await _accepted(ctx, operation, doc)
 
@@ -204,6 +218,7 @@ async def _filed(ctx: ModuleContext, _seams: Seams, operation: records.Operation
     if rights.allowed(ctx.areas, "accept"):
         stands = button("invoiceok", ctx.texts["EM-136"], f"{operation.id}_{upload.file.id}")
         buttons = (*buttons, stands)
+    buttons = (*buttons, back_button(ctx.texts, operation.id))
     values = {"doc": doc or ctx.texts["EM-164"], "checks": _report(ctx, proforma, result)}
     await ctx.reply("EM-049", record=operation.number, buttons=buttons, **values)
 
@@ -251,13 +266,18 @@ async def _settle(ctx: ModuleContext, operation: records.Operation, *, answered:
             await ctx.set_focus("correction", {"operation": operation.id, "file": file.id, "field": field})
             asked = "EM-065" if field == "doc" else "EM-067"
             kind = ctx.texts["EM-164" if file.kind == "invoice" else "EM-165"]
-            await ctx.reply(asked, record=f"{operation.number} · {kind} {file.doc or ''}".rstrip())
+            await ctx.reply(
+                asked,
+                record=f"{operation.number} · {kind} {file.doc or ''}".rstrip(),
+                buttons=(back_button(ctx.texts, operation.id),),
+            )
             return
     await ctx.close_focus()
     if filed and filed[-1].kind == _NOTE and not answered:
         answers = (
             button("newinvoice", ctx.texts["EM-182"], operation.id),
             button("nonew", ctx.texts["EM-183"], operation.id),
+            back_button(ctx.texts, operation.id),
         )
         await ctx.reply("EM-051", record=operation.number, buttons=answers)
         return
@@ -364,7 +384,10 @@ async def _correct(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
     if (operation := await workable(ctx, arg)) is None or await waits(ctx, operation, INVOICING):
         return
     await ctx.set_focus(FILE_STEP, {"operation": operation.id, "kind": _NOTE})
-    buttons = await issue_button(ctx, seams, operation, "credit_note")
+    buttons = (
+        *await issue_button(ctx, seams, operation, "credit_note"),
+        back_button(ctx.texts, operation.id),
+    )
     await ctx.reply("EM-050", record=operation.number, buttons=buttons)
 
 
@@ -413,7 +436,12 @@ async def _typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
         total = invoice.typed_total(text)
     if doc is None and total is None:
         hint = ctx.texts["EM-065" if state.get("field") == "doc" else "EM-067"]
-        await ctx.reply("EM-066", record=operation.number, hint=hint)
+        await ctx.reply(
+            "EM-066",
+            record=operation.number,
+            hint=hint,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )
         return
     unconfirmed = not rights.allowed(ctx.areas, "accept")  # a typed number changes the sum too
     await records.set_read(
@@ -435,7 +463,12 @@ async def _typed_doc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, tex
         await card(ctx, seams, operation.id)
         return
     if (doc := checks.doc_number(text)) is None:
-        await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-065"])
+        await ctx.reply(
+            "EM-066",
+            record=operation.number,
+            hint=ctx.texts["EM-065"],
+            buttons=(back_button(ctx.texts, operation.id),),
+        )
         return
     unconfirmed = not rights.allowed(ctx.areas, "accept")  # like a typed total (question 46)
     await records.set_read(
