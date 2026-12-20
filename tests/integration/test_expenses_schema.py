@@ -264,6 +264,10 @@ async def test_clear_expenses_empties_every_expenses_table(db_pool: Pool) -> Non
         await conn.execute(INSERT_BOOK_ROW, ("bot", "k1", payment, 7))
         await conn.execute(INSERT_STATEMENT)
         await conn.execute(
+            "INSERT INTO bank_lines (account_code, year, month, nn, day, description, direction, amount) "
+            "VALUES ('BCP', 2026, 11, 1, '2026-11-03', 'invented movement', 'in', 10.00)"
+        )
+        await conn.execute(
             "INSERT INTO expenses_documents (expense_id, kind, expected, created_by, created_at) "
             "VALUES (%s, 'invoice', true, 'owner', now())",
             (expense,),
@@ -282,7 +286,8 @@ async def test_clear_expenses_empties_every_expenses_table(db_pool: Pool) -> Non
                 "expenses_checks",
                 "expenses_expenses",
                 "expenses_months",
+                "bank_lines",
                 "bank_statements",
             )
         ]
-    assert counts == [0] * 7
+    assert counts == [0] * 8

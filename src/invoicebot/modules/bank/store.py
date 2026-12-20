@@ -14,6 +14,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.kernel.store import LOCK_SQL
+from invoicebot.modules.bank import lines
 
 Conn = AsyncConnection[Any]
 
@@ -140,3 +141,44 @@ async def record_statement(  # noqa: PLR0913 - one argument per column of the ro
     if existing is None:
         raise RuntimeError("the conflicting statement row vanished inside the transaction")
     return existing
+
+
+async def lines_read(conn: Conn, account_code: str, year: int, month: int) -> bool:
+    """Whether the statement for that month has had its movement lines read (R-G42); no row is false."""
+    cur = await conn.execute(
+        "SELECT lines_read_at IS NOT NULL FROM bank_statements "
+        "WHERE account_code = %s AND year = %s AND month = %s",
+        (account_code, year, month),
+    )
+    row = await cur.fetchone()
+    return False if row is None else bool(row[0])
+
+
+async def save_lines(conn: Conn, account_code: str, year: int, month: int, read: lines.Read) -> bool:
+    """Store ``read``'s lines and totals on a statement whose lines were never read (R-G42).
+
+    Returns False and inserts nothing when the statement is missing or already read. Never commits.
+    """
+    cur = await conn.execute(
+        """
+        UPDATE bank_statements
+        SET lines_read_at = now(), total_in = %s, total_out = %s, closing_balance = %s
+        WHERE account_code = %s AND year = %s AND month = %s AND lines_read_at IS NULL
+        """,
+        (read.total_in, read.total_out, read.closing, account_code, year, month),
+    )
+    if cur.rowcount == 0:
+        return False
+    async with conn.cursor() as line_cur:
+        await line_cur.executemany(
+            """
+            INSERT INTO bank_lines
+                (account_code, year, month, nn, day, description, direction, amount)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            [
+                (account_code, year, month, nn, line.day, line.description, line.direction, line.amount)
+                for nn, line in enumerate(read.lines, start=1)
+            ],
+        )
+    return True
