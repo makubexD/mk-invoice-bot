@@ -177,3 +177,8 @@ Also list any Catalog question found without a mock-up row (the audit left CA-00
 unchecked): add its row to the mock-ups first and say so in the PR body.
 
 Test: `npx prettier --check docs/plan-erp-back-button.md docs/mockups-back-button.md`
+
+## Built
+
+The audit marked CA-183..187 and CA-234 as having Volver, but they had none; Step 10b built them. No mock-up row was
+missing (Catalog rows CA-008, 010, 011, 113/114, 156, 161 all have a row).
