@@ -22,7 +22,7 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.storage import Cell, StorageRefused
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import store as bank_store
@@ -272,6 +272,48 @@ async def test_a_refusal_on_an_older_statement_still_matches_the_newer_and_raise
         assert await bank_store.unmatched_statements(conn) == [("BA-PEN", 2026, 11)]
     itf_row = next(row for row in await _rows(db_pool) if row.kind == "itf")
     assert itf_row.concept == book.ITF_CONCEPT
+
+
+async def test_a_refused_statement_still_appends_the_other_statements_fee_row(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: a refused statement does not keep the other statement's fee row off the sheet."""
+    await _prepared(env, task)
+    await _file_statement(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (Line(datetime(2026, 11, 14, tzinfo=UTC).date(), "IMPUESTO ITF", "out", Decimal("0.10")),),
+    )
+    await _file_statement(
+        db_pool,
+        "BA-PEN",
+        2026,
+        12,
+        (Line(datetime(2026, 12, 1, tzinfo=UTC).date(), "COMISION MANTENIMIENTO", "out", Decimal("12.50")),),
+    )
+
+    def _refuse_once() -> None:
+        env.sheets.after_write = None
+        raise StorageRefused("sheet refused")
+
+    env.sheets.after_write = _refuse_once
+    with pytest.raises(TaskDegraded):
+        await sync.run(env, task, itf_on=True)
+
+    assert await _cells(env, 9) == [
+        "BA",
+        "01/12/2026",
+        "Comisión bancaria",
+        None,
+        Decimal("12.50"),
+        None,
+        None,
+    ]
+    async with db_pool.connection() as conn:
+        assert await bank_store.matched_months(conn) == {("BA-PEN", 2026, 12)}
+        assert await bank_store.unmatched_statements(conn) == [("BA-PEN", 2026, 11)]
 
 
 async def test_a_second_run_sends_nothing_and_adds_nothing(
