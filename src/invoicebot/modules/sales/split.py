@@ -41,12 +41,19 @@ async def _owing(ctx: ModuleContext, quote: records.Quote, draft: screens_pay.Dr
 
 
 async def _open(
-    ctx: ModuleContext, seams: Seams, msg: InboundMessage, step_: str, token: str
+    ctx: ModuleContext,
+    seams: Seams,
+    msg: InboundMessage,
+    step_: str,
+    token: str,
+    *,
+    shown: bool = False,
 ) -> tuple[screens_pay.Draft, records.Quote] | None:
     """The payment a button of ``step_`` is about; any other button shows the open question."""
     if (open_ := await screens_pay.open_draft(ctx, seams, msg)) is None:
         return None
-    if ctx.focus is None or ctx.focus.step != step_ or token != str(open_[0]["ask"]):
+    key = "shown" if shown else "ask"
+    if ctx.focus is None or ctx.focus.step != step_ or token != str(open_[0].get(key)):
         await screens_pay.ask_again(ctx, seams, msg)
         return None
     return open_
@@ -68,11 +75,15 @@ async def _over(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _arg: str
     if amount <= owed:
         await screens_pay.show(ctx, seams, quote, draft)
         return
-    await ctx.set_focus(OVER, draft)
-    ask = draft["ask"]
-    rows = [button("pfavor", ctx.texts["VE-163"], ask), button("pamount", ctx.texts["VE-164"], ask)]
+    draft["shown"] = screens_pay.new_ask()
+    await screens_pay.ask_at(ctx, OVER, draft)
+    rows = [
+        button("pfavor", ctx.texts["VE-163"], draft["shown"]),
+        button("pamount", ctx.texts["VE-164"], draft["ask"]),
+    ]
     if len(owing) > 1 and sum((each for _, each in owing), Decimal(0)) >= amount:
-        rows.insert(0, button("pshare", ctx.texts["VE-162"], ask))
+        rows.insert(0, button("pshare", ctx.texts["VE-162"], draft["shown"]))
+    rows.append(button("open", ctx.texts["VE-143"], quote.id))
     await ctx.reply(
         "VE-063",
         record=quote.number,
@@ -89,7 +100,7 @@ async def _typed_at_over(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
 
 @screen("pfavor")
 async def _favor(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (open_ := await _open(ctx, seams, msg, OVER, arg)) is not None:
+    if (open_ := await _open(ctx, seams, msg, OVER, arg, shown=True)) is not None:
         draft, quote = open_
         await screens_pay.register(ctx, seams, msg, {**draft, "favor": True}, quote)
 
@@ -107,7 +118,7 @@ async def _share(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
     if (open_ := await screens_pay.open_draft(ctx, seams, msg)) is None:
         return
     draft, quote = open_
-    if ctx.focus is None or ctx.focus.step not in (OVER, CHECK) or arg != str(draft["ask"]):
+    if ctx.focus is None or ctx.focus.step not in (OVER, CHECK) or arg != str(draft.get("shown")):
         await screens_pay.ask_again(ctx, seams, msg)
         return
     owing = await _owing(ctx, quote, draft)
@@ -124,7 +135,7 @@ def _can_share(owing: _Owed, draft: screens_pay.Draft) -> bool:
 
 async def _start(ctx: ModuleContext, quote: records.Quote, draft: screens_pay.Draft, owing: _Owed) -> None:
     draft = {**draft, "split": [each.id for each, _ in owing], "parts": [], "ask": screens_pay.new_ask()}
-    await _ask_part(ctx, quote, draft, owing)
+    await _ask_part(ctx, quote, draft, owing, same_flow=True)
 
 
 @screen("resplit")
@@ -140,12 +151,19 @@ async def _split_again(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
     await screens_pay.register(ctx, seams, msg, draft, quote)
 
 
-async def _ask_part(ctx: ModuleContext, quote: records.Quote, draft: screens_pay.Draft, owing: _Owed) -> None:
+async def _ask_part(
+    ctx: ModuleContext,
+    quote: records.Quote,
+    draft: screens_pay.Draft,
+    owing: _Owed,
+    *,
+    same_flow: bool = False,
+) -> None:
     """VE-064: how much is for the next quotation, naming the one after it."""
     position = len(draft["parts"])
     asked, other, other_owed = owing[position][0], *owing[position + 1]
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
-    await ctx.set_focus(PART, draft)
+    await screens_pay.ask_at(ctx, PART, {**draft, "field": str(position)}, same_flow=same_flow)
     await ctx.reply(
         "VE-064",
         record=quote.number,
@@ -153,6 +171,7 @@ async def _ask_part(ctx: ModuleContext, quote: records.Quote, draft: screens_pay
         other=other.number,
         other_owed=drafts.money(other.currency, other_owed),
         number=asked.number,
+        buttons=(screens_pay.back_row(ctx, quote.id),),
     )
 
 
@@ -177,13 +196,14 @@ async def _typed_part(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
     last = len(parts) == len(owing) - 1
     if rest < 0 or (last and rest > owing[-1][1]):
         reached = amount - rest + (owing[-1][1] if rest >= 0 else Decimal(0))
-        await ctx.set_focus(PART, {**draft, "parts": []})
+        await screens_pay.ask_at(ctx, PART, {**draft, "parts": [], "field": "0"})
         await ctx.reply(
             "VE-066",
             record=quote.number,
             sum=drafts.money(quote.currency, reached),
             amount=drafts.money(quote.currency, amount),
             number=quote.number,
+            buttons=(screens_pay.back_row(ctx, quote.id),),
         )
         return
     if last or rest == 0:
@@ -201,12 +221,16 @@ async def _check(ctx: ModuleContext, quote: records.Quote, draft: screens_pay.Dr
         if part > 0
     ]
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
-    await ctx.set_focus(CHECK, draft)
-    ask = draft["ask"]
+    draft["shown"] = screens_pay.new_ask()
+    await screens_pay.ask_at(ctx, CHECK, draft)
     await ctx.reply(
         "VE-065",
         record=quote.number,
-        buttons=(button("psok", ctx.texts["VE-159"], ask), button("pshare", ctx.texts["VE-161"], ask)),
+        buttons=(
+            button("psok", ctx.texts["VE-159"], draft["shown"]),
+            button("pshare", ctx.texts["VE-161"], draft["shown"]),
+            button("open", ctx.texts["VE-143"], quote.id),
+        ),
         customer="" if customer is None else customer.short_name,
         split=", ".join(shared),
         sum=drafts.money(quote.currency, Decimal(draft["amount"])),
@@ -223,5 +247,5 @@ async def _typed_at_check(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
 
 @screen("psok")
 async def _confirm_split(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (open_ := await _open(ctx, seams, msg, CHECK, arg)) is not None:
+    if (open_ := await _open(ctx, seams, msg, CHECK, arg, shown=True)) is not None:
         await screens_pay.register(ctx, seams, msg, open_[0], open_[1])

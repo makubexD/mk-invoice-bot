@@ -345,7 +345,7 @@ async def _payment_steps(walk: Walk, quote: int) -> None:
     await _pay(walk, quote, "100", "voucher2.jpg")  # 17
     await walk.tap("Confirmar")
     assert walk.rules() == ["VE-063"]
-    assert walk.titles() == ["Queda a favor", "Corregir monto"]  # no other debt: no "Repartir"
+    assert walk.titles() == ["Queda a favor", "Corregir monto", "Cancelar"]  # no other debt: no "Repartir"
     await walk.tap("Queda a favor")
     assert walk.rules() == ["VE-067"]
     assert "40.00" in walk.text(), walk.text()  # 90 + 100 against 150
