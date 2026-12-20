@@ -83,12 +83,16 @@ def test_unpack_over_entry_cap_is_too_big() -> None:
     assert unpack(data, _limits(entries=2)) is Unopened.TOO_BIG
 
 
-def test_unpack_pdf_over_cap_has_no_data_while_others_keep_theirs() -> None:
-    """R-G55: a PDF over the pdf cap has no data; the other entries keep theirs."""
+def test_unpack_pdf_over_cap_has_no_data_and_is_too_big_while_others_keep_theirs() -> None:
+    """R-G55: a PDF over the cap has no data and too_big True; a .txt and a PDF within it have it False."""
     big = b"%PDF-1.7 " + b"x" * 30
     small = b"%PDF-1.7"
-    data = _zip([("big.pdf", big), ("small.pdf", small)])
-    assert unpack(data, _limits(pdf=20)) == [Entry("big.pdf", None), Entry("small.pdf", small)]
+    data = _zip([("big.pdf", big), ("notes.txt", b"hola"), ("small.pdf", small)])
+    assert unpack(data, _limits(pdf=20)) == [
+        Entry("big.pdf", None, True),
+        Entry("notes.txt", None, False),
+        Entry("small.pdf", small, False),
+    ]
 
 
 def test_unpack_empty_zip_gives_empty_list() -> None:

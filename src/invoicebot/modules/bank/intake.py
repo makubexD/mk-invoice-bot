@@ -34,7 +34,7 @@ from invoicebot.kernel.registry import (
     ModuleContext,
     TaskContext,
 )
-from invoicebot.kernel.storage import DriveItem, Folders, StorageRefused
+from invoicebot.kernel.storage import DriveItem, Folders, StorageRefused, StorageUnavailable
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.zip_files import Entry, Unopened
 from invoicebot.modules.bank import coverage, ids, lines, statement, store
@@ -84,6 +84,8 @@ class _Left(Enum):
 
     NOT_STATEMENT = "not_statement"
     LOCKED = "locked"
+    TOO_BIG = "too_big"
+    FAILED = "failed"
 
 
 class Answers(Protocol):
@@ -230,15 +232,18 @@ async def _read_and_file(
     """
     source = _Upload(msg)
     async with reading:
+        failed: Exception | None = None
         try:
             if msg.attachments[0].kind == "zip":
-                await _answer_zip(task, source, settings, seams)
+                failed = await _answer_zip(task, source, settings, seams)
             else:
                 await _answer_pdf(task, source, settings, seams)
         except Exception:  # R-K14: whatever failed, the person hears it; the caller logs the type
             async with _answering(task, source) as ctx:
                 await ctx.reply(K_MODULE_FAILED)
             raise
+        if failed is not None:
+            raise failed
 
 
 @asynccontextmanager
@@ -324,29 +329,50 @@ async def _refuse(
             )
 
 
-async def _answer_zip(task: TaskContext, source: _Upload, settings: BankSettings, seams: Seams) -> None:
+async def _answer_zip(
+    task: TaskContext, source: _Upload, settings: BankSettings, seams: Seams
+) -> Exception | None:
     """Take each PDF of the zip in turn, then name the files that were left out (R-G55).
 
-    No answer offers "Es una factura": its button would hand capture the whole zip.
+    No answer offers "Es una factura": its button would hand capture the whole zip. Returns the first
+    error that left a PDF unfiled, so the caller raises it after the summary.
     """
     entries = await _open_zip(task, source, seams)
     left: dict[_Left, list[str]] = {}
-    # shortcut: a Drive or unlock helper failure ends the whole zip, with no summary of the names left out.
-    # Sending it again works: months already filed only say so.
+    first: Exception | None = None
     for entry in entries:
-        outcome = (
-            _Left.NOT_STATEMENT
-            if entry.data is None
-            else await _take_pdf(task, source, entry.data, settings, seams)
-        )
+        outcome, error = await _take_entry(task, source, entry, settings, seams)
         if outcome is not None:
             left.setdefault(outcome, []).append(entry.name)
+        if first is None:
+            first = error
     if not left:
-        return
+        return first
     async with _answering(task, source) as ctx:
-        for outcome, text_id in ((_Left.NOT_STATEMENT, "BA-050"), (_Left.LOCKED, "BA-051")):
+        for outcome, text_id in (
+            (_Left.NOT_STATEMENT, "BA-050"),
+            (_Left.LOCKED, "BA-051"),
+            (_Left.TOO_BIG, "BA-056"),
+            (_Left.FAILED, "BA-055"),
+        ):
             if outcome in left:
                 await ctx.reply(text_id, record=ids.RECORD, names=", ".join(left[outcome]))
+    return first
+
+
+async def _take_entry(
+    task: TaskContext, source: _Upload, entry: Entry, settings: BankSettings, seams: Seams
+) -> tuple[_Left | None, Exception | None]:
+    """File one zip entry; return what is left to say and, if filing failed, the error to raise later."""
+    if entry.too_big:
+        return _Left.TOO_BIG, None
+    if entry.data is None:
+        return _Left.NOT_STATEMENT, None
+    try:
+        return await _take_pdf(task, source, entry.data, settings, seams), None
+    except (StorageUnavailable, TimeoutError, RuntimeError) as exc:
+        logger.debug("statement in zip failed", extra={"error_type": type(exc).__name__})
+        return _Left.FAILED, exc
 
 
 async def _open_zip(task: TaskContext, source: _Upload, seams: Seams) -> list[Entry]:
