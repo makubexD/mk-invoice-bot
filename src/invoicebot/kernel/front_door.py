@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.config.models import DB_PERSON_ID_PATTERN, HeldNotices
-from invoicebot.kernel import file_question, store, texts_es
+from invoicebot.kernel import file_question, held_files, store, texts_es
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.context import KernelContext, KernelServices, ReceiptTake, context_for, fit
@@ -34,6 +34,7 @@ from invoicebot.kernel.registry import (
     RECEIPTS_AREA,
     FileSteps,
     Focus,
+    Handler,
     Module,
     Registry,
     area_list,
@@ -91,7 +92,7 @@ class ShowPending:
     """Answer the daily summary's "Ver pendientes" (R-Q5)."""
 
 
-type Decision = Pass | PassAndCloseFocus | Claim | Swallow | ShowPending
+type Decision = Pass | PassAndCloseFocus | Claim | Swallow | ShowPending | held_files.OfferPress
 
 
 def _file_decision(
@@ -111,12 +112,11 @@ def _file_decision(
 def _button_decision(
     msg: InboundMessage, registry: Registry, focus: Focus | None, timeout: timedelta
 ) -> Decision:
-    """Decide a button press: a module's by prefix, a file question's by the kernel's ids (D3)."""
+    """Decide a button press: a module's by prefix, a file question's by the kernel's ids (D3, R-G54)."""
     button = msg.button_id or ""
-    if is_pending_press(button):
-        return ShowPending()
-    if button == NOTICES_PRESS:
-        return Swallow()  # R-Q8: the release before this decision was all it asked for
+    kernel = _kernel_press(button)
+    if kernel is not None:
+        return kernel
     if not button.startswith(PRESS_PREFIX):
         module = registry.by_button(button)
         return Pass() if module is None else Claim(module, "button")
@@ -127,6 +127,18 @@ def _button_decision(
     if not live or module is None or module.files is None:
         return Swallow()
     return Claim(module, "file_press")
+
+
+def _kernel_press(button: str) -> Decision | None:
+    """A button only the kernel owns: the pending list, the notices' release or a held file's answer."""
+    if is_pending_press(button):
+        return ShowPending()
+    if button == NOTICES_PRESS:
+        return Swallow()  # R-Q8: the release before this decision was all it asked for
+    if button.startswith(held_files.OFFER_PREFIX):
+        press = held_files.parse_press(button)
+        return press if press is not None else Swallow()  # R-G54: a stale or forged id is swallowed
+    return None
 
 
 def _focus_decision(msg: InboundMessage, registry: Registry, focus: Focus, timeout: timedelta) -> Decision:
@@ -203,6 +215,10 @@ class FrontDoor:
     services: KernelServices
     after: AfterCommit | None = None
     held_limits: HeldNotices = field(default_factory=HeldNotices)
+    #: How long a held file waits for an answer before capture takes it (R-G54).
+    held_file_minutes: int = 15
+    #: How long after holding a file the module is asked what it is (R-G54).
+    held_file_check_minutes: int = 5
 
     async def settle(self) -> None:
         """Wait for the after-commit jobs a message started (D5); a no-op without ``after``."""
@@ -216,9 +232,9 @@ class FrontDoor:
             focus = await store.get_focus(conn, msg.profile_id)
         decision = decide(msg, self.registry, focus, self.focus_timeout, self.registry.bot_commands)
         if isinstance(decision, Pass | PassAndCloseFocus):
-            return await self._capture_or_db_person(
-                conn, msg, close_focus=isinstance(decision, PassAndCloseFocus)
-            )
+            return await self._capture_or_hold(conn, msg, close_focus=isinstance(decision, PassAndCloseFocus))
+        if isinstance(decision, held_files.OfferPress):
+            return await self._held_press(conn, msg, decision)
         if isinstance(decision, Swallow | ShowPending):
             return await self._own_press(conn, msg, show_pending=isinstance(decision, ShowPending))
         ctx: KernelContext | None = None
@@ -304,15 +320,10 @@ class FrontDoor:
         self, conn: AsyncConnection[Any], msg: InboundMessage, *, close_focus: bool
     ) -> bool:
         """Answer a database person here (True); for anyone else end a stale focus and return False."""
-        # By id shape too: an undone add can drop a person from memory with a message in flight.
-        is_db_person = (
-            self.services.db_senders.is_db(msg.profile_id)
-            or DB_PERSON_ID_PATTERN.fullmatch(msg.profile_id) is not None
-        )
         if close_focus:
             async with conn.transaction():
                 await store.close_focus(conn, msg.profile_id)
-        if not is_db_person:
+        if not self._is_db_person(msg.profile_id):
             return False
         async with conn.transaction():
             taken = await self._take_receipt(conn, msg)
@@ -321,6 +332,130 @@ class FrontDoor:
             elif taken is ReceiptTake.UNREAD:
                 await self._help_once_a_day(conn, msg)
         return True
+
+    def _is_db_person(self, profile_id: str) -> bool:
+        """Whether ``profile_id`` is a database person, by the sender check or the id shape (R-K21).
+
+        The id shape guards an undone add that drops a person from memory with a message in flight.
+        """
+        return (
+            self.services.db_senders.is_db(profile_id)
+            or DB_PERSON_ID_PATTERN.fullmatch(profile_id) is not None
+        )
+
+    async def _capture_or_hold(
+        self, conn: AsyncConnection[Any], msg: InboundMessage, *, close_focus: bool
+    ) -> bool:
+        """Hold a PDF no module claimed for the module that asks about it, else capture's path (R-G54)."""
+        after = self.after
+        if after is None or not self._may_hold(msg):
+            return await self._capture_or_db_person(conn, msg, close_focus=close_focus)
+        module = await self._offering_module(conn, msg)
+        if module is None or module.offer is None:
+            return await self._capture_or_db_person(conn, msg, close_focus=close_focus)
+        return await self._hold(conn, msg, module, close_focus=close_focus, after=after)
+
+    def _may_hold(self, msg: InboundMessage) -> bool:
+        """Whether ``msg`` may be held for a module's question: a PDF press-free from a person (R-G54)."""
+        if msg.button_id is not None:
+            return False
+        if not msg.attachments or msg.attachments[0].kind != "pdf":
+            return False
+        return not self._is_db_person(msg.profile_id)
+
+    async def _offering_module(self, conn: AsyncConnection[Any], msg: InboundMessage) -> Module | None:
+        """The enabled module that offers about files and whose area the sender holds, or None (R-G54)."""
+        granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
+        areas = areas_for(msg.sender_role, granted)
+        return next((m for m in self.registry.modules if m.offer is not None and m.area in areas), None)
+
+    async def _hold(
+        self,
+        conn: AsyncConnection[Any],
+        msg: InboundMessage,
+        module: Module,
+        *,
+        close_focus: bool,
+        after: AfterCommit,
+    ) -> bool:
+        """Store the message and a held row, then start the module's check after the commit (R-G54)."""
+        offer = module.offer
+        if offer is None:
+            return await self._capture_or_db_person(conn, msg, close_focus=close_focus)
+        async with conn.transaction():
+            await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
+            if not await store_inbound(conn, msg):
+                return True  # a redelivered file already holds a row
+            await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
+            if close_focus:
+                await store.close_focus(conn, msg.profile_id)
+            row_id = await held_files.insert(conn, msg, module.name, self.held_file_check_minutes)
+            marker = await after.mark(conn, module)
+        after.start(
+            module,
+            [held_files.check_job(module, msg, row_id, self.held_file_minutes, self.services, self.texts)],
+            marker,
+        )
+        return True
+
+    async def _held_press(
+        self, conn: AsyncConnection[Any], msg: InboundMessage, press: held_files.OfferPress
+    ) -> bool:
+        """Answer a held file's question: delete the row and hand the file once (R-G54)."""
+        ctx: KernelContext | None = None
+        markers: dict[str, str] = {}
+        try:
+            async with conn.transaction():
+                await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
+                if not await store_inbound(conn, msg):
+                    return True
+                await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
+                row = await held_files.take(conn, press.row_id, msg.profile_id)
+                if row is None:
+                    return True  # already released, or another person's row
+                held_msg = await held_files.load_stored(conn, row.channel, row.external_id)
+                if held_msg is None:
+                    return True
+                if press.answer == "cap":
+                    await self._capture_copy(conn, held_msg)
+                    return True
+                module = await self._take_module(conn, row.module, msg)
+                if module is None or module.offer is None:
+                    await self._capture_copy(conn, held_msg)
+                    return True
+                ctx = await context_for(conn, msg, module, None, self.texts, self.services)
+                await _handle_safely(ctx, held_msg, handler=module.offer.take)
+                markers = await self._mark_after_commit(conn, ctx)
+        except BaseException:
+            if ctx is not None:
+                _undo_after_commit_work(ctx)
+            raise
+        if ctx is not None:
+            _use_changes(ctx)
+            await self._refresh_menus(ctx)
+            _forget_removed(ctx)
+            self._start_after_commit(ctx, markers)
+        return True
+
+    async def _capture_copy(self, conn: AsyncConnection[Any], held_msg: InboundMessage) -> None:
+        """Hand the held file to capture as a copy with ``#k``, the D4 way (R-G54)."""
+        if self.services.capture is not None:
+            await self.services.capture(
+                conn, held_msg.model_copy(update={"external_id": f"{held_msg.external_id}#k"})
+            )
+
+    async def _take_module(
+        self, conn: AsyncConnection[Any], module_name: str, msg: InboundMessage
+    ) -> Module | None:
+        """The module to file the held file, when on and still holding the area; None to capture (R-G54)."""
+        if not self.registry.has(module_name):
+            return None
+        module = self.registry.by_name(module_name)
+        if module.offer is None:
+            return None
+        granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
+        areas = areas_for(msg.sender_role, granted)
+        return module if module.area in areas else None
 
     async def _take_receipt(self, conn: AsyncConnection[Any], msg: InboundMessage) -> ReceiptTake:
         """Give capture the message of a database person who holds ``recibos`` (R-U3, R-U7)."""
@@ -486,12 +621,16 @@ async def _guest_may_press(ctx: KernelContext, msg: InboundMessage, claim: Claim
         return False
 
 
-async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
-    """Run the handler in a savepoint; on an error roll it back and send ``K-001`` (R-K14)."""
+async def _handle_safely(ctx: KernelContext, msg: InboundMessage, *, handler: Handler | None = None) -> bool:
+    """Run a handler in a savepoint; on an error roll it back and send ``K-001`` (R-K14).
+
+    ``handler`` is the module's ``handle`` unless one is given, so ``FileOffer.take`` runs the same way.
+    """
+    run = ctx.module.handle if handler is None else handler
     step = ctx.focus.step if ctx.focus is not None else None
     try:
         async with ctx.conn.transaction():
-            await ctx.module.handle(ctx, msg)
+            await run(ctx, msg)
     except Exception as exc:  # R-K14: any module failure is contained here, logged and answered
         # The error type only: a database or format error can echo row values (people, RUCs).
         logger.error(
