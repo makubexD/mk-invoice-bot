@@ -297,6 +297,7 @@ EXPENSES = Catalog(
         "date": ("la fecha", "05/12"),
         "row": ("el número de fila en la hoja", "24"),
         "column": ("la columna del monto", "E"),
+        "code": ("el código de la cuenta en la hoja", "BCP S/"),
         "doc": ("el número de la factura", "F001-45"),
         "field": ("el dato que falta", "el monto"),
         "invoice": ("la factura, o que falta", "F001-45"),
