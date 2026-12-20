@@ -33,6 +33,10 @@ if a CSV export is ever built.
 
 ## Dependency updates not yet applied
 
+The locked set is audited by `pip-audit` on every push and pull request (`ci.yml`) and weekly
+(`.github/workflows/dependency-audit.yml`, also run by hand from the Actions tab). GitHub turns a scheduled workflow off
+after 60 days without repository activity on a public repository.
+
 Checked 2026-12-14. `pip-audit` and OSV report nothing for the locked set, but neither sees the native code
 inside a wheel, so a bundled library can be old while the audit is clean. These are bigger than a patch and no
 PyPI advisory requires them; each needs its own change.
