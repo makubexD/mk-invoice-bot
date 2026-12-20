@@ -131,6 +131,7 @@ BANK = Catalog(
         ),
         "BA-042": "Escribe una sola dirección de correo, como estados@banco.example.",
         "BA-043": "Faltan por enviar ({n}):\n{lines}",
+        "BA-044": "Ya tenía {name} y este es distinto. Guardé este como {copy} y leí sus movimientos: {count}.",
         "BA-101": "Enviar estados",
         "BA-102": "Más tarde",
         "BA-103": "Ver carpeta",
