@@ -11,7 +11,7 @@ from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import documents, records
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import Seams, button, screen
+from invoicebot.modules.exports.screens import Seams, back_button, button, screen
 from invoicebot.modules.exports.screens_card import (
     card,
     may_change_versions,
@@ -46,7 +46,11 @@ async def _changeable(
         await card(ctx, seams, operation.id)
         return None
     if not await may_change_versions(ctx, sale):
-        await ctx.reply("EM-034", record=operation.number)
+        await ctx.reply(
+            "EM-034",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )
         return None
     return operation, sale
 
@@ -77,6 +81,7 @@ async def _change(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
     buttons = (
         sales_api.new_version_button(sale.id, create),
         button("open", ctx.texts["EM-174"], operation.id),
+        back_button(ctx.texts, operation.id),
     )
     values = {"version": sale.agreed_version, "next": following}
     await ctx.reply("EM-030", record=operation.number, buttons=buttons, **values)

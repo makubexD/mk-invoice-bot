@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from integration import test_exports_mail_send as sending
 from integration.catalog_chat import (
     OWNER,
     CatalogChat,
@@ -25,6 +26,7 @@ from integration.exports_chat import (
 )
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.test_exports_guide import _one
+from integration.test_exports_mail_send import Reply
 from integration.test_exports_packing_file import _List, seller  # noqa: F401  autouse once imported
 from integration.test_exports_version import _draft, _line, _operation, _sale
 from integration.test_exports_weights import _product
@@ -33,6 +35,8 @@ from invoicebot.modules.sales import api as sales_api
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+reply = sending.reply  # its fixture: an operation with its booking thread and its list done
 
 
 @pytest_asyncio.fixture(loop_scope="session", autouse=True)
@@ -241,3 +245,33 @@ async def test_a_new_version_asks_an_unknown_weight_first(db_pool: Pool, tmp_pat
     assert not _in_sheet(packing, 500)
     _one(await packing.chat.send("7.5"), "EM-045")
     assert _in_sheet(packing, 500)
+
+
+async def test_the_send_screen_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-053 ends in "Volver", which opens the card with the focus closed."""
+    chat, operation_id, _ = await _ready(db_pool, tmp_path)
+
+    shown = _one(await chat.press(f"emb_send_{operation_id}"), "EM-053")
+
+    assert shown.buttons[-1].id == f"emb_open_{operation_id}"
+    assert shown.buttons[-1].title == "Volver"
+    card = _one(await chat.press(shown.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_the_edit_text_ask_ends_in_volver_to_the_card(reply: Reply) -> None:
+    """R-K46: EM-080 ends in "Volver", which opens the card with the focus closed."""
+    await reply.rig.chat.press(reply.open_button)
+    _, buttons = await reply.screen()
+    asked = _one(await reply.rig.chat.press(buttons[1]), "EM-080")
+
+    assert asked.buttons[-1].id == f"emb_back_{reply.operation.id}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await reply.rig.chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with reply.rig.pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)
