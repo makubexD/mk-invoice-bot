@@ -537,7 +537,8 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   leaves them as they are.
 - **Several statements in one `.zip` (R-G55).** Only while the bot waits for statements; at any other time a `.zip` is
   refused as before. The bot opens it in memory and files each PDF as if you had sent it alone. Folders inside are
-  fine; dotfiles and `__MACOSX/` are ignored. What it leaves out it names by file name: not a PDF or not a statement
+  fine; dotfiles and `__MACOSX/` are ignored,
+  though they and the folders still count as entries (a `.zip` made on a Mac holds about two entries per PDF). What it leaves out it names by file name: not a PDF or not a statement
   (BA-050), no stored password opens it (BA-051), a PDF over the size limit (BA-056), or filing failed, so send that
   one again (BA-055; the other files still go on). The whole `.zip` is refused when it cannot be opened, has its own
   password or is over the size limit (BA-052), has no files (BA-053), or has too many entries or is compressed too
