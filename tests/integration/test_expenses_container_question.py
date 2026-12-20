@@ -130,6 +130,13 @@ def _press_of(replies: Replies, title: str) -> str:
     return next(b.id for b in question.buttons if b.title == title)
 
 
+async def _focus(pool: Pool, profile: str) -> tuple[str, dict[str, Any]] | None:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT step, state FROM k_focus WHERE profile_id = %s", (profile,))
+        rows = await cur.fetchall()
+    return None if not rows else (rows[0][0], rows[0][1])
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_container_category_asks_and_the_pick_links(
     db_pool: Pool, tmp_path: Path, channel: Channel
@@ -139,7 +146,12 @@ async def test_a_container_category_asks_and_the_pick_links(
     done = await _register(db_pool, chat, "Transporte")
 
     [question] = [r for r in done if r.rule_id == "GA-041"]
-    assert [b.title for b in question.buttons] == ["COT-2026-014", "COT-2026-013", "De ninguno"]
+    assert [b.title for b in question.buttons] == [
+        "COT-2026-014",
+        "COT-2026-013",
+        "De ninguno",
+        "Después",
+    ]
     assert "1,200" not in question.text
 
     pick = _press_of(done, "COT-2026-013")
@@ -238,7 +250,12 @@ async def test_a_person_with_only_gastos_answers_the_question(db_pool: Pool, tmp
     done = await _register(db_pool, chat, "Transporte")
 
     [question] = [r for r in done if r.rule_id == "GA-041"]
-    assert [b.title for b in question.buttons] == ["COT-2026-014", "COT-2026-013", "De ninguno"]
+    assert [b.title for b in question.buttons] == [
+        "COT-2026-014",
+        "COT-2026-013",
+        "De ninguno",
+        "Después",
+    ]
     answered = await chat.press(_press_of(done, "COT-2026-013"))
 
     assert "COT-2026-013" in answered.texts_with("GA-042")[0]
@@ -254,7 +271,8 @@ async def test_the_question_offers_the_eight_newest_containers(db_pool: Pool, tm
 
     [question] = [r for r in done if r.rule_id == "GA-041"]
     assert [b.title for b in question.buttons] == [f"COT-2026-{n:03d}" for n in range(20, 12, -1)] + [
-        "De ninguno"
+        "De ninguno",
+        "Después",
     ]
 
 
@@ -303,3 +321,46 @@ async def test_a_press_for_a_container_far_older_than_the_question_is_stale(
     await chat.press(pick)
 
     assert await _linked(db_pool) == []
+
+
+async def test_despues_answers_ga_601_sets_no_container_and_keeps_the_focus(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Después" on GA-041 answers GA-601, links nothing and leaves the open focus alone."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    done = await _register(db_pool, chat, "Transporte")
+    await chat.press("gas_new")
+    focus = await _focus(db_pool, OWNER)
+    assert focus is not None
+
+    answered = await chat.press(_press_of(done, "Después"))
+
+    assert answered.texts_with("GA-601") == [
+        "Gastos\nQueda para después. Los botones de arriba siguen sirviendo."
+    ]
+    assert await _linked(db_pool) == []
+    assert await _focus(db_pool, OWNER) == focus
+
+
+async def test_a_container_button_still_works_after_despues(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Después" does not spend the question; a container button of the same message links."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    done = await _register(db_pool, chat, "Transporte")
+
+    await chat.press(_press_of(done, "Después"))
+    answered = await chat.press(_press_of(done, "COT-2026-014"))
+
+    assert "COT-2026-014" in answered.texts_with("GA-042")[0]
+    assert await _linked(db_pool) == ["COT-2026-014"]
+
+
+async def test_a_full_container_list_has_ten_rows(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: GA-041 with eight containers ends with "De ninguno" and "Después", 10 rows in all."""
+    many = [(n, f"COT-2026-{n:03d}") for n in range(20, 0, -1)]
+    chat = _chat(db_pool, tmp_path, "telegram", boxes=many)
+
+    done = await _register(db_pool, chat, "Transporte")
+
+    [question] = [r for r in done if r.rule_id == "GA-041"]
+    assert len(question.buttons) == 10
+    assert [b.title for b in question.buttons][-2:] == ["De ninguno", "Después"]

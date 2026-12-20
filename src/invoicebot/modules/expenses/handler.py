@@ -78,6 +78,12 @@ async def _exit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: s
     await ctx.reply("K-004", area=AREA_TITLES[rights.AREA])
 
 
+@screen("later")
+async def _later(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
+    """GA-601: "Después" leaves the question open without touching the focus or any record (R-K46)."""
+    await ctx.reply("GA-601")
+
+
 @screen("row")
 async def _row(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """GA-022's answer, from the person asked or the admin; it needs no focus (D12, R-G20)."""

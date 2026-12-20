@@ -177,6 +177,7 @@ EXPENSES = Catalog(
         "GA-598": "Movimientos pendientes ({n}):",
         "GA-599": '· {account} · {date} · {direction} {amount} · "{description}"',
         "GA-600": "cambio de moneda entre tus cuentas",
+        "GA-601": "Queda para después. Los botones de arriba siguen sirviendo.",
         "GA-128": "Está bien",
         "GA-129": "Corregir",
         "GA-041": "¿De qué embarque es?",
