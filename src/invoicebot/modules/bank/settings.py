@@ -69,6 +69,7 @@ class BankSettings(BaseModel):
     statements_folder_id: FolderId
     reminder_day: int = Field(1, ge=1, le=DAY_OF_MONTH_MAX)
     reminder_at: TimeOfDay = time(9, 0)
+    reminder_at_2: TimeOfDay = time(18, 0)
     accounts: tuple[BankAccount, ...] = Field(min_length=1)
 
     @model_validator(mode="after")

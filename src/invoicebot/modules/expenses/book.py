@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
@@ -36,6 +36,10 @@ _BOT_COLUMNS = 7
 _ACTOR = "bot"
 _INCOME = "income"
 _ITF = "itf"
+#: The bot's concepts for an ITF row: calculated, or unverified in a month closed with no statement (R-G46).
+ITF_CONCEPT: Final = "ITF -- calculado"
+ITF_UNVERIFIED: Final = "ITF -- sin verificar"
+ITF_CONCEPTS: Final = frozenset({ITF_CONCEPT, ITF_UNVERIFIED})
 #: Bot row kinds that have no expense and keep their own concept.
 _NO_EXPENSE = (_INCOME, _ITF)
 #: Audit markers of one append, in order: chosen before the write, written right after it, confirmed by the
@@ -78,6 +82,13 @@ async def target_concept(conn: Conn, row: BookRow) -> str:
 def concept_of(expense: Expense) -> str:
     """Return the concept an expense wants in the book."""
     return names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc)
+
+
+def match_concepts(row: BookRow) -> set[str]:
+    """Return the sheet concepts that match ``row``: its own and both bot ones for an ITF row (R-G46)."""
+    if row.kind == _ITF:
+        return {row.concept} | set(ITF_CONCEPTS)
+    return {row.concept}
 
 
 def _same_amount(cell: Cell, expected: Cell) -> bool:
@@ -570,10 +581,11 @@ async def _rewrite_change(
     """Make the sheet row of a present no-expense row hold ``new``, found as R-G16 finds one."""
     book = book_of(row, book)
     cells = await _read_row(sheets, book, row.sheet_row) if row.sheet_row is not None else []
+    concepts = match_concepts(row)
     if row.sheet_row is not None and same_values(cells, new, {new.concept}):
         return "corrected"  # an earlier attempt wrote it
-    if row.sheet_row is None or not same_values(cells, row, {row.concept}):
-        found = await _candidates(sheets, book, row, {row.concept})
+    if row.sheet_row is None or not same_values(cells, row, concepts):
+        found = await _candidates(sheets, book, row, concepts)
         if not found:
             async with tx() as conn:
                 await conn.execute("UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row.id,))
@@ -646,27 +658,33 @@ def _itf_amount(row: BookRow) -> Decimal | None:
     return row.out_pen if row.out_pen is not None else row.out_usd
 
 
-def _itf_row(row: BookRow, amount: Decimal) -> BookRow:
-    """Return ``row`` with its ITF amount in the out column it already uses."""
+def _itf_row(row: BookRow, amount: Decimal, concept: str) -> BookRow:
+    """Return ``row`` with its ITF amount in the out column it already uses and ``concept``."""
     if row.out_pen is None and row.out_usd is not None:
-        return replace(row, out_usd=amount)
-    return replace(row, out_pen=amount)
+        return replace(row, concept=concept, out_usd=amount)
+    return replace(row, concept=concept, out_pen=amount)
 
 
 def _itf_detail(old: BookRow, new: BookRow) -> dict[str, Any]:
-    return {"old": str(_itf_amount(old)), "new": str(_itf_amount(new))}
+    return {
+        "old": str(_itf_amount(old)),
+        "new": str(_itf_amount(new)),
+        "old_concept": old.concept,
+        "new_concept": new.concept,
+    }
 
 
-async def correct_itf(
+async def correct_itf(  # noqa: PLR0913  # the sheet, its settings, the row, amount and concept
     tx: Tx,
     sheets: SheetValues,
     book: BookSettings,
     row_id: int,
     amount: Decimal,
     *,
+    concept: str,
     now: datetime,
 ) -> Correction:
-    """Change an ITF row's amount, on the sheet when it is there, and audit it (R-G41).
+    """Change an ITF row's amount and concept, on the sheet when it is there, and audit it (R-G41, R-G47).
 
     A row that is not found, or is found more than once, is left as it is and reported.
     ``StorageUnavailable`` stops it; calling again finishes it.
@@ -674,7 +692,7 @@ async def correct_itf(
     change = _Change(
         kind=_ITF,
         actor=_ACTOR,
-        new_row=lambda row: _itf_row(row, amount),
+        new_row=lambda row: _itf_row(row, amount, concept),
         action="itf_corrected",
         detail=_itf_detail,
     )

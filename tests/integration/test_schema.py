@@ -32,6 +32,7 @@ EXPECTED_TABLES = {
     "catalog_products",
     "catalog_versions",
     "bank_statements",
+    "bank_closed_months",
     "expenses_containers",
     "exports_asked",
     "exports_documents",

@@ -186,6 +186,39 @@ async def test_year_folder_with_create_makes_the_missing_levels_once() -> None:
     assert await coverage.year_folder(folders, settings, account, 2026, create=False) == first
 
 
+async def test_missing_skips_closed_months_but_keeps_other_months_and_accounts(conn: Conn) -> None:
+    """R-G46: a closed month counts as filed for its account only; other months and accounts stay."""
+    folders, root = _drive()
+    settings = _settings(BA, BB, folder_id=root)
+    await store.close_months(conn, "BA-PEN", [(2026, 10)], "yo")
+    assert await coverage.missing(conn, folders, settings, LAST) == {
+        "BA-PEN": [(2026, 9), (2026, 11)],
+        "BB-USD": [(2026, 9), (2026, 10), (2026, 11)],
+    }
+
+
+async def test_unrecorded_skips_closed_last_month_but_keeps_other_accounts(conn: Conn) -> None:
+    """R-G46: a closed last month is not unrecorded for that account; another account stays."""
+    settings = _settings(BA, BB, folder_id="root")
+    await store.close_months(conn, "BA-PEN", [(2026, 11)], "yo")
+    assert await coverage.unrecorded(conn, settings, LAST) == {"BB-USD": [(2026, 11)]}
+
+
+async def test_close_months_twice_keeps_one_row(conn: Conn) -> None:
+    """R-G47: closing a month twice keeps one row and the first closer."""
+    await store.close_months(conn, "BA-PEN", [(2026, 10), (2026, 11)], "yo")
+    await store.close_months(conn, "BA-PEN", [(2026, 10)], "otro")
+    cur = await conn.execute("SELECT closed_by FROM bank_closed_months ORDER BY month")
+    assert await cur.fetchall() == [("yo",), ("yo",)]
+
+
+async def test_closed_months_ignores_months_with_a_statement(conn: Conn) -> None:
+    """R-G47: a statement filed later wins over the closed row, so closed_months leaves it out."""
+    await store.close_months(conn, "BA-PEN", [(2026, 10), (2026, 11)], "yo")
+    await _record(conn, "BA-PEN", 2026, 11)
+    assert await store.closed_months(conn) == {("BA-PEN", 2026, 10)}
+
+
 async def test_record_statement_twice_keeps_one_row(conn: Conn) -> None:
     """R-G33: the second record for a month returns the first row and changes nothing."""
     first = await _record(conn, "BA-PEN", 2026, 11, "f1")

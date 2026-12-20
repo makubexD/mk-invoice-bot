@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
@@ -22,7 +23,7 @@ from invoicebot.kernel.registry import Module, ModuleContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.bank import ids
 from invoicebot.modules.bank import store as bank_store
-from invoicebot.modules.bank.reminder import reminder_task
+from invoicebot.modules.bank.reminder import reminder_tasks
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.bank.texts_es import BANK
 
@@ -59,9 +60,20 @@ async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
     """A handler these tests never call."""
 
 
-def _settings(*accounts: dict[str, Any], day: int = 1) -> BankSettings:
+def _settings(
+    *accounts: dict[str, Any],
+    day: int = 1,
+    reminder_at: str = "09:00",
+    reminder_at_2: str = "18:00",
+) -> BankSettings:
     return BankSettings.model_validate(
-        {"statements_folder_id": "root", "reminder_day": day, "accounts": list(accounts)}
+        {
+            "statements_folder_id": "root",
+            "reminder_day": day,
+            "reminder_at": reminder_at,
+            "reminder_at_2": reminder_at_2,
+            "accounts": list(accounts),
+        }
     )
 
 
@@ -69,8 +81,8 @@ def _live(settings: BankSettings) -> LiveSection[BankSettings]:
     return LiveSection(settings.model_dump(mode="json"), BankSettings.model_validate, ())
 
 
-def _lima(day: int, hour: int = 9, month: int = 12) -> datetime:
-    return datetime(2026, month, day, hour, tzinfo=UTC) + timedelta(hours=5)
+def _lima(day: int, hour: int = 9, month: int = 12, minute: int = 0) -> datetime:
+    return datetime(2026, month, day, hour, minute, tzinfo=UTC) + timedelta(hours=5)
 
 
 def reminder_context(pool: Pool, now: datetime) -> KernelTaskContext:
@@ -79,7 +91,10 @@ def reminder_context(pool: Pool, now: datetime) -> KernelTaskContext:
 
 
 async def _run(pool: Pool, settings: BankSettings, now: datetime, folders: FakeFolders | None = None) -> None:
-    await reminder_task(_live(settings), folders or FakeFolders()).run(reminder_context(pool, now))
+    local = now.astimezone(ZoneInfo(CFG.owner.timezone)).time()
+    for task in reminder_tasks(_live(settings), folders or FakeFolders()):
+        if task.at() <= local:
+            await task.run(reminder_context(pool, now))
 
 
 async def _sent(pool: Pool) -> list[dict[str, Any]]:
@@ -125,7 +140,7 @@ async def test_last_month_missing_sends_ba_001_and_opens_the_focus(db_pool: Pool
         "Admin · Estados de cuenta · noviembre\n"
         "Faltan por enviar (2):\nBanco A · soles\nBanco B · dólares\nEnvíamelos como PDF, en cualquier orden."
     )
-    assert _titles(payload) == ["Recordarme mañana", "Ver carpeta"]
+    assert _titles(payload) == ["Confirmar", "Más tarde", "Ver carpeta"]
     assert await _focus(db_pool) == ("bank", ids.WAITING)
 
 
@@ -175,6 +190,60 @@ async def test_everything_filed_queues_nothing(db_pool: Pool) -> None:
     assert await _focus(db_pool) is None
 
 
+@pytest.mark.parametrize(("key", "hour"), [(ids.TASK, 9), (ids.TASK_SECOND, 18)])
+async def test_each_task_sends_at_its_time(db_pool: Pool, key: str, hour: int) -> None:
+    """R-G46: the two tasks run at their own times."""
+    settings = _settings(BA)
+    tasks = {task.key: task for task in reminder_tasks(_live(settings), FakeFolders())}
+    assert tasks[ids.TASK].at() == time(9, 0)
+    assert tasks[ids.TASK_SECOND].at() == time(18, 0)
+
+    await tasks[key].run(reminder_context(db_pool, _lima(1, hour)))
+
+    assert len(await _sent(db_pool)) == 1
+
+
+@pytest.mark.parametrize(
+    ("reminder_at", "reminder_at_2", "hour", "minute"),
+    [
+        ("09:00", "18:00", 18, 30),
+        ("09:00", "08:00", 10, 0),
+    ],
+    ids=["second-after", "second-before"],
+)
+async def test_a_late_start_sends_once(
+    db_pool: Pool, reminder_at: str, reminder_at_2: str, hour: int, minute: int
+) -> None:
+    """R-G46: when both times have passed, only the later task sends."""
+    settings = _settings(BA, reminder_at=reminder_at, reminder_at_2=reminder_at_2)
+
+    await _run(db_pool, settings, _lima(1, hour, minute=minute))
+
+    assert len(await _sent(db_pool)) == 1
+
+
+async def test_equal_times_send_once(db_pool: Pool) -> None:
+    """R-G46: with both times equal only the first task sends."""
+    settings = _settings(BA, reminder_at="09:00", reminder_at_2="09:00")
+
+    await _run(db_pool, settings, _lima(1))
+
+    assert len(await _sent(db_pool)) == 1
+
+
+async def test_ba_003_names_an_account_missing_only_the_last_month(db_pool: Pool) -> None:
+    """R-G46, Q58: an account missing only November has its own line and does not change n."""
+    settings = _settings({**BA, "first_month": "2026-08"}, BB)
+
+    await _run(db_pool, settings, _lima(1))
+
+    (payload,) = await _sent(db_pool)
+    assert payload["text"].endswith(
+        "Faltan estados de cuenta de meses anteriores (3) además de noviembre:\n"
+        "Banco A · soles: ago, set, oct\nBanco B · dólares: noviembre"
+    )
+
+
 @pytest.mark.parametrize(("day", "sent"), [(3, 0), (5, 1), (6, 1)])
 async def test_reminder_day_gates_the_message(db_pool: Pool, day: int, sent: int) -> None:
     """D5: nothing before ``reminder_day``, one message each day from it on."""
@@ -192,7 +261,7 @@ async def test_a_fresh_other_focus_stays_and_the_buttons_start_with_send(db_pool
     await _run(db_pool, _settings(BA), now)
 
     (payload,) = await _sent(db_pool)
-    assert _titles(payload) == ["Enviar estados", "Recordarme mañana", "Ver carpeta"]
+    assert _titles(payload) == ["Enviar estados", "Confirmar", "Más tarde", "Ver carpeta"]
     assert await _focus(db_pool) == ("catalog", "pick")
 
 

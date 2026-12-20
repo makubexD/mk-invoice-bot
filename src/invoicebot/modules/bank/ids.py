@@ -11,7 +11,12 @@ OPEN = "ban_open"
 SEND = "ban_send"
 LATER = "ban_later"
 FOLDER = "ban_folder"
+CONFIRM = "ban_confirm"
+BACK = "ban_back"
+PICK = "ban_close_"
+YES = "ban_yes_"
 
 WAITING = "esperando_estados"
 
 TASK = "statements"
+TASK_SECOND = "statements_second"

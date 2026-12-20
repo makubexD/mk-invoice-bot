@@ -1,6 +1,6 @@
 """R-G29, R-G32, R-G33: walks of the bank's chat flow with wrong turns.
 
-Another person, a button pressed twice, text and "Recordarme mañana" while a PDF is read, a message
+Another person, a button pressed twice, text and "Más tarde" while a PDF is read, a message
 delivered again, Drive failing at each of its calls, and two files in a row that are not statements.
 """
 

@@ -55,9 +55,19 @@ BANK = Catalog(
             "Están todos los estados hasta {month}, pero falta registrar sus totales:\n{lines}\n"
             "Envía el PDF para registrarlos."
         ),
+        "BA-019": "Segundo aviso: hora",
+        "BA-020": "¿Cerrar sin estado de cuenta?",
+        "BA-021": (
+            "{account} · {months} queda sin estado.\n"
+            'Sus ITF calculados quedan "sin verificar". Si envías el PDF después, los reviso.'
+        ),
+        "BA-022": "Listo: cerré sin estado de cuenta {account} · {months}.",
         "BA-101": "Enviar estados",
-        "BA-102": "Recordarme mañana",
+        "BA-102": "Más tarde",
         "BA-103": "Ver carpeta",
+        "BA-104": "Confirmar",
+        "BA-105": "Sí, cerrar",
+        "BA-106": "Volver",
         "BA-501": "Quité la clave y lo guardé como",
         "BA-502": "Lo guardé como",
         "BA-512": "Ya estaba en Drive como",
@@ -76,9 +86,13 @@ BANK = Catalog(
         "BA-013": LABEL,
         "BA-014": LABEL,
         "BA-015": LABEL,
+        "BA-019": LABEL,
         "BA-101": LABEL,
         "BA-102": LABEL,
         "BA-103": LABEL,
+        "BA-104": LABEL,
+        "BA-105": LABEL,
+        "BA-106": LABEL,
         "BA-503": SUMMARY_LINE,
         "BA-504": SUMMARY_LINE,
         "BA-505": SUMMARY_LINE,
@@ -101,6 +115,7 @@ BANK = Catalog(
         "lines": ("los estados que faltan", "· Cuenta soles: octubre"),
         "link": ("el enlace a la carpeta", "https://drive.google.com/ejemplo"),
         "month": ("el mes del estado", "noviembre"),
+        "months": ("los meses sin estado", "octubre y noviembre"),
         "also": ("lo que se añade si falta el último mes", " además de noviembre"),
         "n": ("cuántos faltan", "2"),
         "name": ("el nombre del archivo", "2026-11_soles.pdf"),

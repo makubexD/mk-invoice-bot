@@ -1,10 +1,11 @@
-"""SQL for ``bank_statements``: one row per filed statement, unique per account and month (R-G33).
+"""SQL for ``bank_statements`` (R-G33) and ``bank_closed_months``, months closed without a statement (R-G46).
 
 Every function takes the caller's connection and never commits; the caller owns the transaction.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, fields
 from datetime import datetime
 from decimal import Decimal
@@ -50,6 +51,34 @@ async def filed_months(conn: Conn, codes: list[str]) -> dict[str, set[tuple[int,
     for code, year, month in await cur.fetchall():
         filed[code].add((year, month))
     return filed
+
+
+async def close_months(conn: Conn, code: str, months: Iterable[tuple[int, int]], person: str) -> None:
+    """Close each ``(year, month)`` for ``code`` without a statement; an already closed month stays as is."""
+    for year, month in months:
+        await conn.execute(
+            """
+            INSERT INTO bank_closed_months (account_code, year, month, closed_by)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (account_code, year, month) DO NOTHING
+            """,
+            (code, year, month, person),
+        )
+
+
+async def closed_months(conn: Conn) -> set[tuple[str, int, int]]:
+    """The closed months with no ``bank_statements`` row, as ``(code, year, month)``."""
+    cur = await conn.execute(
+        """
+        SELECT c.account_code, c.year, c.month
+        FROM bank_closed_months c
+        WHERE NOT EXISTS (
+            SELECT 1 FROM bank_statements s
+            WHERE s.account_code = c.account_code AND s.year = c.year AND s.month = c.month
+        )
+        """
+    )
+    return {(code, year, month) for code, year, month in await cur.fetchall()}
 
 
 async def lock_month(conn: Conn, code: str, year: int, month: int) -> None:

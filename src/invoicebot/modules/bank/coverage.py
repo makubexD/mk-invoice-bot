@@ -1,7 +1,8 @@
 """Which monthly statements are still missing: the closed months against the filed ones (R-G31).
 
-A month counts as filed when ``bank_statements`` holds it or the account's year folder in Drive holds a
-file whose name reads as that account and month, by the standard name or the legacy pattern.
+A month counts as filed when ``bank_statements`` holds it, ``bank_closed_months`` closes it without a
+statement, or the account's year folder in Drive holds a file whose name reads as that account and month,
+by the standard name or the legacy pattern.
 """
 
 from __future__ import annotations
@@ -63,6 +64,15 @@ def _files_reading_as(account: BankAccount, items: list[DriveItem]) -> set[tuple
     return months
 
 
+async def _filed(conn: store.Conn, codes: list[str]) -> dict[str, set[tuple[int, int]]]:
+    """The ``(year, month)`` pairs filed or closed without a statement, per code."""
+    filed = await store.filed_months(conn, codes)
+    for code, year, month in await store.closed_months(conn):
+        if code in filed:
+            filed[code].add((year, month))
+    return filed
+
+
 async def missing(
     conn: store.Conn,
     folders: Folders,
@@ -79,7 +89,7 @@ async def missing(
         StorageUnavailable: Drive failed in a way a retry may fix.
     """
     accounts = settings.active_accounts
-    filed = await store.filed_months(conn, [account.code for account in accounts])
+    filed = await _filed(conn, [account.code for account in accounts])
     listings: dict[str, list[DriveItem]] = {}
     gaps: dict[str, list[tuple[int, int]]] = {}
     for account in accounts:
@@ -105,11 +115,11 @@ async def missing(
 async def unrecorded(
     conn: store.Conn, settings: BankSettings, last: tuple[int, int]
 ) -> dict[str, list[tuple[int, int]]]:
-    """Per active account, ``last`` when it has no ``bank_statements`` row, whatever Drive holds (E-D670).
+    """Per active account, ``last`` when no statement row or closed month covers it (E-D670).
 
     Only the last closed month: it is the one the month check reads (R-G34), and older files in Drive from
     before the bot would otherwise keep the statements step open for ever. Drive is not read.
     """
     accounts = [account for account in settings.active_accounts if account.first <= last]
-    filed = await store.filed_months(conn, [account.code for account in accounts])
+    filed = await _filed(conn, [account.code for account in accounts])
     return {account.code: [last] for account in accounts if last not in filed[account.code]}

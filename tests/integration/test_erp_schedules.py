@@ -55,20 +55,21 @@ def _build(tmp_path: Path) -> dict[str, Module]:
 
 
 @pytest.mark.parametrize(
-    ("name", "key", "default"),
+    ("name", "key", "task_key", "default"),
     [
-        ("catalog", "catalog.recheck_at", time(7, 0)),
-        ("bank", "bank.reminder_at", time(9, 0)),
-        ("expenses", "expenses.daily_at", time(8, 0)),
+        ("catalog", "catalog.recheck_at", "recheck", time(7, 0)),
+        ("bank", "bank.reminder_at", "statements", time(9, 0)),
+        ("bank", "bank.reminder_at_2", "statements_second", time(18, 0)),
+        ("expenses", "expenses.daily_at", "daily", time(8, 0)),
     ],
 )
 def test_daily_task_changed_time_is_the_one_it_reads(
-    tmp_path: Path, name: str, key: str, default: time
+    tmp_path: Path, name: str, key: str, task_key: str, default: time
 ) -> None:
     """R-A25, R-A18: the task reads the setting in use, and "Original" goes back."""
     module = _build(tmp_path)[name]
     assert module.settings is not None
-    [task] = module.daily
+    [task] = [task for task in module.daily if task.key == task_key]
     assert callable(task.at)
     assert task.at() == default
 
@@ -92,6 +93,7 @@ def test_horarios_holds_every_schedule_of_the_modules(tmp_path: Path) -> None:
     assert found == {
         "catalog.recheck_at",
         "bank.reminder_at",
+        "bank.reminder_at_2",
         "bank.reminder_day",
         "expenses.daily_at",
         "expenses.month_check_day",
@@ -103,6 +105,7 @@ def test_horarios_holds_every_schedule_of_the_modules(tmp_path: Path) -> None:
     [
         ("catalog", "catalog.recheck_at"),
         ("bank", "bank.reminder_at"),
+        ("bank", "bank.reminder_at_2"),
         ("expenses", "expenses.daily_at"),
     ],
 )

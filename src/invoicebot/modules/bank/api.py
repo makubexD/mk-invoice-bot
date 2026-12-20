@@ -33,7 +33,7 @@ from invoicebot.modules.bank import ids, intake, store
 from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
 from invoicebot.modules.bank.handler import BankHandler
 from invoicebot.modules.bank.names import month_name
-from invoicebot.modules.bank.reminder import reminder_task
+from invoicebot.modules.bank.reminder import reminder_tasks
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
 from invoicebot.modules.bank.texts_es import BANK, STATEMENTS
 
@@ -47,6 +47,7 @@ __all__ = [
     "account_value_fits",
     "accounts_fit",
     "build",
+    "closed_months",
     "host_accounts",
     "month_lines",
     "month_name",
@@ -127,6 +128,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look)),
         Setting("bank.reminder_day", SCHEDULES, "BA-013", DayKind()),
         Setting("bank.reminder_at", SCHEDULES, "BA-014", TimeKind()),
+        Setting("bank.reminder_at_2", SCHEDULES, "BA-019", TimeKind()),
         *_account_settings(BankSettings.from_erp(erp)),
     )
     settings = LiveSection(erp.modules["bank"], BankSettings.model_validate, items)
@@ -138,10 +140,15 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         button_prefix=ids.PREFIX,
         handle=BankHandler(settings, intake.Seams(deps.folders, deps.pdf_unlocker, deps.media)),
         catalog=BANK,
-        daily=(reminder_task(settings, deps.folders),),
+        daily=reminder_tasks(settings, deps.folders),
         files=FileSteps(frozenset({ids.WAITING}), _no_record, ids.WAITING),
         settings=settings,
     )
+
+
+async def closed_months(conn: store.Conn) -> set[tuple[str, int, int]]:
+    """Return the months closed without a statement, as ``(account_code, year, month)`` (R-G46, R-G47)."""
+    return await store.closed_months(conn)
 
 
 async def month_lines(

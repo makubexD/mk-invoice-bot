@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, Final
@@ -13,13 +14,13 @@ from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
 from invoicebot.kernel.registry import TaskContext
+from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import book
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.settings import Account
 
 logger = logging.getLogger(__name__)
 
-ITF_CONCEPT: Final = "ITF -- calculado"
 _STEP: Final = Decimal("1000")
 _RATE: Final = Decimal("0.05")
 _CENTS: Final = Decimal("0.01")
@@ -37,8 +38,19 @@ def day_total(amounts: Iterable[Decimal]) -> Decimal:
     return sum((charge(amount) for amount in amounts), Decimal("0.00")).quantize(_CENTS)
 
 
+@dataclass(frozen=True)
+class _Day:
+    """One day of one account and the values the pass found for it."""
+
+    account: Account
+    day: date
+    concept: str
+    amounts: list[Decimal]
+    row: BookRow | None
+
+
 async def refresh(env: ExpensesEnv, task: TaskContext) -> bool:
-    """Write or correct each account's ITF rows from the start date to today (R-G41).
+    """Write or correct each account's ITF rows from the start date to today (R-G41, R-G47).
 
     Returns:
         Whether a row was added.
@@ -50,15 +62,33 @@ async def refresh(env: ExpensesEnv, task: TaskContext) -> bool:
     today = now.astimezone(env.tz).date()
     if today < start:
         return False
+    async with task.transaction() as conn:
+        closed = _closed_months(env.settings.accounts, await bank_api.closed_months(conn))
     added = False
     for account in _distinct_accounts(env.settings.accounts):
         async with task.transaction() as conn:
             movements = await _movements(conn, account, start, today)
             existing = await _itf_rows(conn, account, start, today)
+        pair = (account.sheet_code.casefold(), account.currency)
         for day in _days(start, today):
-            if await _refresh_day(env, task, account, day, movements.get(day, []), existing.get(day)):
+            concept = book.ITF_UNVERIFIED if (*pair, day.year, day.month) in closed else book.ITF_CONCEPT
+            found = _Day(account, day, concept, movements.get(day, []), existing.get(day))
+            if await _refresh_day(env, task, found):
                 added = True
     return added
+
+
+def _closed_months(
+    accounts: Iterable[Account], closed: set[tuple[str, int, int]]
+) -> set[tuple[str, str, int, int]]:
+    """Map each closed account's months to its sheet code and currency, inactive accounts included."""
+    pairs = {account.code: (account.sheet_code.casefold(), account.currency) for account in accounts}
+    found: set[tuple[str, str, int, int]] = set()
+    for code, year, month in closed:
+        pair = pairs.get(code)
+        if pair is not None:
+            found.add((*pair, year, month))
+    return found
 
 
 def _distinct_accounts(accounts: Iterable[Account]) -> Iterator[Account]:
@@ -102,21 +132,21 @@ async def _itf_rows(conn: Conn, account: Account, start: date, today: date) -> d
         return {row.row_date: row for row in await cur.fetchall() if row.row_date is not None}
 
 
-async def _refresh_day(
-    env: ExpensesEnv,
-    task: TaskContext,
-    account: Account,
-    day: date,
-    amounts: list[Decimal],
-    row: BookRow | None,
-) -> bool:
-    total = day_total(amounts)
+async def _refresh_day(env: ExpensesEnv, task: TaskContext, found: _Day) -> bool:
+    total = day_total(found.amounts)
+    row = found.row
     if row is not None:
         if row.state == "gone":
             return False
-        if _amount_of(row) != total:
+        if _amount_of(row) != total or row.concept != found.concept:
             outcome = await book.correct_itf(
-                task.transaction, env.sheets, env.settings.book, row.id, total, now=task.now()
+                task.transaction,
+                env.sheets,
+                env.settings.book,
+                row.id,
+                total,
+                concept=found.concept,
+                now=task.now(),
             )
             if outcome != "corrected":
                 logger.warning("book row %s: ITF correction %s", row.id, outcome)
@@ -125,7 +155,7 @@ async def _refresh_day(
         return False
     now: datetime = task.now()
     async with task.transaction() as conn:
-        await book.record_itf(conn, account, day, total, now, concept=ITF_CONCEPT)
+        await book.record_itf(conn, found.account, found.day, total, now, concept=found.concept)
     return True
 
 

@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
@@ -39,7 +40,7 @@ from invoicebot.kernel.texts import merge
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import api, ids
-from invoicebot.modules.bank.reminder import reminder_task
+from invoicebot.modules.bank.reminder import reminder_tasks
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.bank.texts_es import BANK
 from invoicebot.pdfunlock.unlock import HelperUnlocker
@@ -126,7 +127,10 @@ class _Owner:
             self.pool, module, services, merge([BANK]), OWNER, lambda: now, timedelta(minutes=120)
         )
         before = await self._outbox()
-        await reminder_task(LiveSection(SETTINGS, BankSettings.model_validate, ()), self.folders).run(context)
+        local = now.astimezone(ZoneInfo("America/Lima")).time()
+        for task in reminder_tasks(LiveSection(SETTINGS, BankSettings.model_validate, ()), self.folders):
+            if task.at() <= local:
+                await task.run(context)
         queued = (await self._outbox())[len(before) :]
         _check_limits(queued)
         return queued
@@ -206,7 +210,7 @@ async def test_reminder_during_another_flow_offers_to_send(owner: _Owner) -> Non
 
     asked = await owner.remind(NOW)
 
-    assert [b.id for b in asked[0].buttons] == [ids.SEND, ids.LATER, ids.FOLDER]
+    assert [b.id for b in asked[0].buttons] == [ids.SEND, ids.CONFIRM, ids.LATER, ids.FOLDER]
     assert await owner.focus() == ("catalog", "buscar")
     await owner.press(ids.SEND)
     assert await owner.focus() == ("bank", ids.WAITING)
@@ -214,7 +218,7 @@ async def test_reminder_during_another_flow_offers_to_send(owner: _Owner) -> Non
 
 
 async def test_later_sends_the_next_pdf_to_capture(owner: _Owner) -> None:
-    """R-G32, R-K8: after "Recordarme mañana" the bank no longer waits."""
+    """R-G32, R-K8: after "Más tarde" the bank no longer waits."""
     await owner.remind(NOW)
     await owner.press(ids.LATER)
     before = await owner.invoices()

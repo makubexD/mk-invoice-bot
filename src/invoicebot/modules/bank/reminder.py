@@ -19,6 +19,7 @@ _ALL_FILED = "BA-004"
 _LAST_MONTH_MISSING = "BA-001"
 _OLDER_MISSING = "BA-003"
 _NO_TOTALS = "BA-018"
+_CONFIRM = "BA-104"
 
 
 @dataclass(frozen=True)
@@ -55,27 +56,34 @@ def status_message(
     accounts = [account for account in settings.active_accounts if account.code in missing]
     older = {account.code: [m for m in missing[account.code] if m < last] for account in accounts}
     if any(older.values()):
-        lines = [
-            f"{account_list_label(texts, account)}: {month_runs(older[account.code], last[0])}"
-            for account in accounts
-            if older[account.code]
-        ]
+        gap_lines: list[str] = []
+        for account in accounts:
+            if older[account.code]:
+                gap_lines.append(
+                    f"{account_list_label(texts, account)}: {month_runs(older[account.code], last[0])}"
+                )
+            elif last in missing[account.code]:
+                gap_lines.append(f"{account_list_label(texts, account)}: {month}")
         count = sum(len(months) for months in older.values())
         also = f" {texts[ALSO_LAST].format(month=month)}" if any(last in m for m in missing.values()) else ""
-        values: dict[str, object] = {"n": count, "also": also, "lines": "\n".join(capped(texts, lines))}
+        values: dict[str, object] = {"n": count, "also": also, "lines": "\n".join(capped(texts, gap_lines))}
         return Status(_OLDER_MISSING, values, ids.RECORD)
     lines = [account_list_label(texts, account) for account in accounts]
     values = {"n": len(lines), "lines": "\n".join(capped(texts, lines))}
     return Status(_LAST_MONTH_MISSING, values, f"{ids.RECORD} · {month}")
 
 
-def reminder_task(live: LiveSection[BankSettings], folders: Folders) -> ModuleTask:
-    """The daily task that reminds the owner of missing statements from ``reminder_day`` on (D5)."""
+def reminder_tasks(live: LiveSection[BankSettings], folders: Folders) -> tuple[ModuleTask, ModuleTask]:
+    """The two daily tasks that remind the owner from ``reminder_day`` on, twice a day (R-G46, D5)."""
 
-    async def run(ctx: TaskContext) -> None:
+    async def run(ctx: TaskContext, *, second: bool) -> None:
         settings = live.current  # E-D204: one run, one set of values
         now = ctx.now()
         local = now.astimezone(ZoneInfo(ctx.timezone))
+        own = settings.reminder_at_2 if second else settings.reminder_at
+        other = settings.reminder_at if second else settings.reminder_at_2
+        if (other > own and local.time() >= other) or (second and other == own):
+            return
         if local.day < settings.reminder_day:
             return
         last = coverage.last_closed(now, ctx.timezone)
@@ -84,14 +92,18 @@ def reminder_task(live: LiveSection[BankSettings], folders: Folders) -> ModuleTa
         if not gaps:
             return
         status = status_message(ctx.texts, gaps, last, settings)
+        confirm = Button(id=ids.CONFIRM, title=ctx.texts[_CONFIRM])
         later = Button(id=ids.LATER, title=ctx.texts[LATER])
         folder = Button(id=ids.FOLDER, title=ctx.texts[FOLDER])
         async with ctx.transaction() as conn:
             opened = await ctx.open_focus(conn, ctx.owner, ids.WAITING, {})
             send = Button(id=ids.SEND, title=ctx.texts[SEND])
-            buttons = (later, folder) if opened else (send, later, folder)
+            buttons = (confirm, later, folder) if opened else (send, confirm, later, folder)
             await ctx.notify(
                 conn, ctx.owner, status.text_id, record=status.record, buttons=buttons, **status.values
             )
 
-    return ModuleTask(ids.TASK, lambda: live.current.reminder_at, run)
+    return (
+        ModuleTask(ids.TASK, lambda: live.current.reminder_at, lambda ctx: run(ctx, second=False)),
+        ModuleTask(ids.TASK_SECOND, lambda: live.current.reminder_at_2, lambda ctx: run(ctx, second=True)),
+    )
