@@ -19,10 +19,13 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders, SheetValues, StorageUnavailable
+from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.expenses import (
     book,
     changes,
+    container_question,
     containers,
     drive,
     expenses,
@@ -96,6 +99,7 @@ __all__ = [
     "add_note",
     "add_payment",
     "add_refund",
+    "ask_container",
     "containers",
     "correct_income",
     "create_expense",
@@ -268,6 +272,18 @@ async def add_refund(  # noqa: PLR0913  # the same signature as add_payment (R-Q
 def open_expense(expense_id: int, title: str) -> Button:
     """Return the button, titled by the caller, that opens the expense's card (R-Q16)."""
     return Button(id=f"{screens.PREFIX}card_{expense_id}", title=title)
+
+
+async def ask_container(ctx: ModuleContext, slot: SeamSlot, expense: Expense) -> None:
+    """Ask which container a gasto belongs to, with the expenses module's seams (R-W6).
+
+    Raises:
+        RuntimeError: ``expenses`` is not built; ask ``ctx.module_on`` first.
+    """
+    seams = slot.held
+    if not isinstance(seams, screens.Seams):
+        raise RuntimeError("expenses is not built")
+    await container_question.ask(ctx, seams, expense)
 
 
 async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: str | None) -> str:
