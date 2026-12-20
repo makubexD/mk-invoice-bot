@@ -28,7 +28,7 @@ from invoicebot.channels.base import (
     shared_card,
     split_lines,
 )
-from invoicebot.channels.media_limits import document_kind
+from invoicebot.channels.media_limits import document_kind, is_zip_document
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.whatsapp.client import MEDIA_ID_PATTERN
@@ -85,6 +85,7 @@ class _Content:
     attachments: list[Attachment] = field(default_factory=list)
     button_id: str | None = None
     refused_file: bool = False
+    archive: Attachment | None = None
     shared_card: SharedCard | None = None
 
 
@@ -210,6 +211,7 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
             text_lines=split_lines(content.text),
             attachments=content.attachments,
             refused_file=content.refused_file,
+            archive=content.archive,
             shared_card=content.shared_card,
             reply_to_external_id=_reply_to(raw),
             button_id=content.button_id,
@@ -335,11 +337,20 @@ def _document_content(message: dict[str, Any]) -> _Content | None:
         return None
     media_ref, mime = fields
     kind = document_kind(mime)
+    file_name = _str_field(message.get("document"), "filename")
+    name = clean_file_name(file_name)
     if kind is None:
-        return _Content(refused_file=True)
-    name = clean_file_name(_str_field(message.get("document"), "filename"))
+        archive = _zip_archive(mime, file_name, media_ref, name)
+        return _Content(refused_file=True, archive=archive)
     attachment = Attachment(kind=kind, media_ref=media_ref, mime=mime, size=0, name=name)
     return _Content(attachments=[attachment])
+
+
+def _zip_archive(mime: str, file_name: str | None, media_ref: str, name: str | None) -> Attachment | None:
+    """Return the refused .zip kept for a step that takes one (R-G55), or ``None``."""
+    if not is_zip_document(mime, file_name):
+        return None
+    return Attachment(kind="zip", media_ref=media_ref, mime="application/zip", size=0, name=name)
 
 
 def _interactive_content(message: dict[str, Any]) -> _Content | None:
