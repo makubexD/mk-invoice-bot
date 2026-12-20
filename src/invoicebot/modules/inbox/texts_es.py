@@ -63,7 +63,7 @@ INBOX = Catalog(
         "BZ-045": "Guardando los archivos…",
         "BZ-046": "Ese gasto ya no admite archivos.",
         "BZ-047": "¿Qué son estos archivos?",
-        "BZ-048": "Todavía no hay ningún mes de impuestos cerrado. Vuelve cuando termine el mes.",
+        "BZ-048": "Todavía no hay ningún mes de impuestos cerrado. El correo sigue en la lista.",
         "BZ-101": "Correo sin atender",
         "BZ-102": "Ver correo",
         "BZ-103": "Más",
