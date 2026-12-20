@@ -113,7 +113,7 @@ already holding the new values: no write, database updated, `corrected`.
 
 An `owner` or `backfill` row is known to the owner sync by the digest of its cells A to G and K, held in `idem_key`
 (`book_owner._digest`, `_match_owner_rows`). Find it by that digest, and in the same database update as the amount set
-`idem_key = "owner:<digest of the new cells, read back A to K>#<n>"` and `occurrence = n`, where n is one more than
+`idem_key = "own:<digest of the new cells, read back A to K>#<n>"` and `occurrence = n`, where n is one more than
 the highest occurrence of that digest over every book (else 1). Without this the next sync marks the row gone and
 adds it again. Put that re-key helper in `book_owner.py` and import it without a cycle (`book_owner` imports `book`:
 if a cycle would appear, keep `correct_amount` in `book_owner.py`). Comment the crash window as `shortcut:`.
