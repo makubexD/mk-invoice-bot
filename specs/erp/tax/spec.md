@@ -32,6 +32,8 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   month's guide or proof. A mail whose files were not saved goes back on the list, and filing it
   again reuses the files already in Drive.
 - **R-TX11** The folder and the first month are set in /admin, and every text is editable there.
+- **R-TX12** The expense categories "Impuestos" and "Bancos" replace "Impuestos y bancos" (mock-ups section 5). The
+  old category is no longer offered. Expenses already in it keep it and show its name, and no book row is changed.
 
 ## Decisions
 
@@ -39,10 +41,13 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   statement lines: a statement arrives after its month ends, and a book row marked here raises no bank question.
 - **E-D771** The book is read through the `expenses` door; `tax` stores only the row ids it marked. A row that later
   leaves the book (`gone`) no longer counts as a payment or credit.
-- **E-D772** Detracciones (section 4), the category split and exchanges are not built (owner, 2026-12-20).
+- **E-D772** Detracciones (section 4) and exchanges are not built (owner, 2026-12-20). The category split is R-TX12.
 - **E-D773** The first month defaults to 2026-01. Older months are not offered.
 - **E-D774** One summary line for each unpaid month; there is normally one.
 - **E-D775** The guide's amount is typed with "Escribir importe", also offered right after a guide is attached
   in the chat. A guide from the mail waits for that button.
 - **E-D776** A mail filed into a tax month is marked seen: the inbox's "linked" state is for expenses.
 - **E-D777** Refund files are not offered from `/correo`.
+- **E-D782** The split hides "Impuestos y bancos" instead of renaming it: old expenses belong to either side, and
+  only a person can tell which. An expense is moved with "Cambiar categoría". The change is made by a migration,
+  because the chat does not manage expense categories.

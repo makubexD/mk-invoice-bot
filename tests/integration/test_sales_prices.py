@@ -94,6 +94,12 @@ async def _version(pool: Pool) -> tuple[Any, ...]:
     return row
 
 
+async def _prices(pool: Pool) -> list[tuple[str, Decimal | None]]:
+    async with pool.connection() as conn:
+        cursor = await conn.execute("SELECT text, price FROM sales_lines ORDER BY position")
+        return list(await cursor.fetchall())
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_soles_are_suggested_from_cost_and_margin(
     db_pool: Pool, tmp_path: Path, channel: Channel
@@ -194,7 +200,7 @@ async def test_another_currency_asks_for_the_rate(db_pool: Pool, tmp_path: Path)
     )
 
     assert replies[-1].rule_id == "VE-020"
-    assert [b.title for b in replies[-1].buttons] == ["Escribir T.C.", "Escribir precios"]
+    assert [b.title for b in replies[-1].buttons] == ["Escribir T.C.", "Escribir precios", "Volver"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -330,3 +336,89 @@ async def test_each_day_is_asked_of_sunat_once(
 
     assert asked
     assert len(asked) == len(set(asked))
+
+
+@pytest.mark.parametrize(("currency", "rule_id"), [("PEN", "VE-019"), ("USD", "VE-018")])
+async def test_volver_on_the_price_summary_asks_ve_007(
+    db_pool: Pool, tmp_path: Path, currency: str, rule_id: str
+) -> None:
+    """R-K46: VE-018 and VE-019 carry "Volver", which asks VE-007 with the kept lines."""
+    chat, replies = await _quoted(
+        db_pool, tmp_path, CHANNELS[0], currency, "10 gaseosa ejemplo 500 ml", FakeSheet()
+    )
+    assert replies[-1].rule_id == rule_id
+    assert [b.title for b in replies[-1].buttons][-1] == "Volver"
+
+    asked = await chat.press(_button(replies, "Volver"))
+
+    assert asked[-1].rule_id == "VE-007"
+
+
+@pytest.mark.parametrize(
+    ("currency", "typed", "question", "summary"),
+    [("PEN", "20", "VE-022", "VE-019"), ("USD", "20 4", "VE-021", "VE-018")],
+)
+async def test_volver_on_the_margin_question_shows_the_summary_it_had(
+    db_pool: Pool, tmp_path: Path, currency: str, typed: str, question: str, summary: str
+) -> None:
+    """R-K46: "Volver" on VE-021/022 shows the summary it had; a later number is not taken as a margin."""
+    chat, replies = await _quoted(
+        db_pool, tmp_path, CHANNELS[0], currency, "10 gaseosa ejemplo 500 ml", FakeSheet()
+    )
+    replies = await chat.press(chat.button_for("ven_adjust"))
+    assert replies[-1].rule_id == question
+    replies = await chat.send(typed)
+    assert replies[-1].rule_id == summary
+
+    replies = await chat.press(chat.button_for("ven_adjust"))
+    assert replies[-1].rule_id == question
+    assert [b.title for b in replies[-1].buttons] == ["Volver"]
+    replies = await chat.press(_button(replies, "Volver"))
+
+    assert replies[-1].rule_id == summary
+    assert "margen 20 %" in replies[-1].text
+    saved = (await _version(db_pool))[:2]
+    assert saved == ((Decimal(20), None) if currency == "PEN" else (Decimal(20), Decimal(4)))
+    later = await chat.send("50")
+    assert summary not in [r.rule_id for r in later]
+    assert (await _version(db_pool))[:2] == saved
+
+
+async def test_volver_on_ve_023_keeps_prices_already_saved(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on VE-023 shows the summary and leaves the prices already saved."""
+    chat, replies = await _quoted(
+        db_pool,
+        tmp_path,
+        CHANNELS[0],
+        "PEN",
+        "10 gaseosa ejemplo 500 ml\n5 agua ejemplo 1 l",
+        FakeSheet(),
+    )
+    replies = await chat.press(_button(replies, "Escribir precios"))
+    assert replies[-1].rule_id == "VE-023"
+    replies = await chat.send("gaseosa a 12")
+    assert replies[-1].rule_id == "VE-028"
+    replies = await chat.press(_button(replies, "Volver"))
+    assert replies[-1].rule_id == "VE-019"
+    replies = await chat.press(_button(replies, "Escribir precios"))
+    assert replies[-1].rule_id == "VE-023"
+    assert [b.title for b in replies[-1].buttons] == ["Volver"]
+
+    replies = await chat.press(_button(replies, "Volver"))
+
+    assert replies[-1].rule_id == "VE-019"
+    assert await _prices(db_pool) == [
+        ("Gaseosa Ejemplo 500 ml", Decimal("12")),
+        ("Agua Ejemplo 1 L", None),
+    ]
+
+
+async def test_volver_on_ve_028_with_no_cost_at_all_asks_ve_007(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: with no cost at all, "Volver" on VE-028 asks VE-007, not VE-028 again."""
+    chat, replies = await _quoted(db_pool, tmp_path, CHANNELS[0], "PEN", "5 agua ejemplo 1 l", FakeSheet())
+    assert replies[-1].rule_id == "VE-028"
+    assert [b.title for b in replies[-1].buttons] == ["Volver"]
+
+    asked = await chat.press(_button(replies, "Volver"))
+
+    assert [r.rule_id for r in asked] == ["VE-007"]
