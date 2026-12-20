@@ -136,7 +136,7 @@ EXPENSES = Catalog(
         "GA-557": "tiene {length} dígitos; debe tener {needed}",
         "GA-558": "el dígito verificador no cuadra",
         "GA-559": "ITF desde (día 1)",
-        "GA-560": "Escribe una fecha del día 1, como 01/01/2027.",
+        "GA-560": "Escribe una fecha del día 1, de este mes o de uno posterior, como 01/01/2027.",
         "GA-041": "¿De qué embarque es?",
         "GA-042": "Listo: es del embarque {number}.",
         "GA-043": "Listo: queda sin embarque.",

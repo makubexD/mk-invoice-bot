@@ -8,7 +8,7 @@ path of that section (E-D203); a part of the path may name the item of a list by
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -256,7 +256,8 @@ class Setting:
     that says what the module's model expects (R-A17). ``code`` fills ``{code}`` of the label when
     a module declares one setting per item. ``owner_value`` is the value only the owner may switch
     to (E-D226). Only the owner changes an ``owner_only`` setting at all. ``sample`` gives the
-    card a "Ver PDF" button.
+    card a "Ver PDF" button. ``admin_refuses`` says True for a value the models take but /admin
+    must not save today; a stored or host value is never checked with it.
     """
 
     key: str
@@ -268,6 +269,7 @@ class Setting:
     owner_value: str | None = None
     owner_only: bool = False
     sample: Sample | None = None
+    admin_refuses: Callable[[Any, date], bool] | None = None
 
 
 def _at(data: Any, part: str) -> Any:  # JSON

@@ -106,6 +106,20 @@ async def test_every_ajustes_screen_fits_the_channel(db_pool: Pool, tmp_path: Pa
         [group] = await chat.press(home, "Archivos")
 
 
+async def test_a_past_itf_start_is_refused_on_the_real_settings(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G41: the expenses module's "ITF desde" takes no start before this month."""
+    chat = await _chat(db_pool, tmp_path, "telegram")
+    [menu] = await chat.send("/admin")
+    [home] = await chat.press(menu, "Ajustes")
+    [group] = await chat.press(home, "Gastos")
+    [card] = await chat.press(group, "ITF desde (día 1)")
+    await chat.press(card, "Cambiar")
+
+    [reply] = await chat.send("01/01/2020")
+
+    assert "Guardar" not in titles(reply)
+
+
 _LONG = "con un nombre muy largo " * 8
 _LONG_SERVICES = {f"S{n}": f"Armado {n} {_LONG}" for n in range(1, 11)}
 _LONG_PRODUCTS = {f"P{n}": f"Caja {n} {_LONG}" for n in range(1, 11)}
