@@ -22,7 +22,7 @@ from integration.task_context import task_context
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.kernel.storage import Cell
+from invoicebot.kernel.storage import Cell, StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.expenses import book, book_owner, itf, module, sync
@@ -540,3 +540,89 @@ async def test_a_moved_itf_row_with_the_other_bot_concept_is_rewritten_in_place(
         Decimal("0.15"),
     ]
     assert not any(await _cells(env, 8))
+
+
+async def _set_movement(db_pool: Any, amount: Decimal) -> None:
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET out_pen = %s WHERE kind <> 'itf' AND state <> 'gone'",
+            (amount,),
+        )
+        await conn.commit()
+
+
+async def test_a_correction_landing_unseen_is_stored_before_a_later_total_change(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: a write that landed unseen is stored; a later total change rewrites the row, never gone."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    await _set_movement(db_pool, Decimal("3500.00"))
+    env.sheets.after_write = lambda: env.sheets.fail("read")
+    with pytest.raises(StorageUnavailable):
+        await itf.refresh(env, task)
+    env.sheets.after_write = None
+    await _set_movement(db_pool, Decimal("4500.00"))
+
+    await itf.refresh(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.out_pen, row.state) for row in itf_rows] == [(Decimal("0.20"), "present")]
+    assert (await _cells(env, 8))[4] == Decimal("0.20")
+    assert [row for row in await _rows(db_pool) if row.state == "gone"] == []
+
+
+async def test_a_correction_whose_write_failed_is_rewritten_by_the_next_pass(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: a write that never landed is retried by the next pass and corrected."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    await _set_movement(db_pool, Decimal("3500.00"))
+    env.sheets.fail("write")
+    with pytest.raises(StorageUnavailable):
+        await itf.refresh(env, task)
+    async with db_pool.connection() as conn:
+        unfinished = await book.unfinished_corrections(conn, [row])
+    assert unfinished[row.id].out_pen == Decimal("0.15")
+
+    await itf.refresh(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.out_pen, row.state) for row in itf_rows] == [(Decimal("0.15"), "present")]
+    assert (await _cells(env, 8))[4] == Decimal("0.15")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT detail->>'new' FROM k_audit WHERE module = 'expenses' "
+            "AND action = 'itf_corrected' ORDER BY id"
+        )
+        assert await cur.fetchall() == [("0.15",)]
+        assert await book.unfinished_corrections(conn, [row]) == {}
+
+
+async def test_a_correction_landing_unseen_with_the_same_total_is_stored_without_a_write(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G41: the unfinished values stand in the sheet; the next pass stores them without writing."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    row = next(row for row in await _rows(db_pool) if row.kind == "itf")
+    await _set_movement(db_pool, Decimal("3500.00"))
+    env.sheets.after_write = lambda: env.sheets.fail("read")
+    with pytest.raises(StorageUnavailable):
+        await itf.refresh(env, task)
+    env.sheets.after_write = None
+    async with db_pool.connection() as conn:
+        unfinished = await book.unfinished_corrections(conn, [row])
+    assert (unfinished[row.id].out_pen, unfinished[row.id].sheet_row) == (Decimal("0.15"), 8)
+    writes = len(env.sheets.writes)
+
+    await itf.refresh(env, task)
+
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.out_pen, row.state) for row in itf_rows] == [(Decimal("0.15"), "present")]
+    assert (await _cells(env, 8))[4] == Decimal("0.15")
+    assert len(env.sheets.writes) == writes
+    async with db_pool.connection() as conn:
+        assert await book.unfinished_corrections(conn, [row]) == {}
