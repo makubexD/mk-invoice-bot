@@ -189,7 +189,10 @@ async def redeem_whatsapp(
 
 
 async def may_link_telegram(conn: AsyncConnection[Any], roles: Roles, actor: str, target: str) -> bool:
-    """Whether ``actor`` may link a Telegram to ``target`` (E-D747)."""
+    """Whether ``actor`` may link a Telegram to ``target`` (E-D747).
+
+    A cover counts for the target and not for the actor. Does not commit.
+    """
     if not roles.may_link(actor, target):
         return False
     if actor in (roles.owner_profile, target):
@@ -260,8 +263,8 @@ async def _link_telegram(
 ) -> Redeemed | None:
     """Give the code's person the sender's Telegram, audit it and tell both (R-K36)."""
     if not (
-        await may_link_telegram(conn, roles, link.created_by, link.profile_id)
-        and await _maker_may(conn, roles, link.created_by)
+        await _maker_may(conn, roles, link.created_by)
+        and await may_link_telegram(conn, roles, link.created_by, link.profile_id)
     ):
         return None
     person = await store.bind_telegram(conn, link.profile_id, start.telegram_user_id)

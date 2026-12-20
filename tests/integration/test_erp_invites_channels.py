@@ -67,6 +67,7 @@ from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
 from invoicebot.queue.outbox import OutboxSender
 from invoicebot.secrets import SecretStore
+from invoicebot.store.whatsapp_ids import Binding, bind
 from invoicebot.wiring import telegram as telegram_wiring
 from invoicebot.wiring.channels import CHANNEL_SECRETS
 from invoicebot.wiring.telegram import TelegramBuilder
@@ -269,7 +270,15 @@ def bot_username(request: pytest.FixtureRequest) -> str | None:
 async def _clean(pool: Pool) -> None:
     """Remove the kernel rows, outbox and windows these tests leave, and restart the person numbers."""
     async with pool.connection() as conn:
-        for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_invites", "k_people"):
+        for table in (
+            "outbox",
+            "k_grants",
+            "k_audit",
+            "k_focus",
+            "k_invites",
+            "k_people",
+            "whatsapp_user_ids",
+        ):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
         await conn.execute("DELETE FROM messages WHERE profile_id ~ '^p-[0-9]+$'")
         await conn.execute(
@@ -976,6 +985,8 @@ async def test_a_code_made_while_allowed_links_nothing_after_the_target_gains_an
 
     assert response.status_code == 200
     assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) is None
+    assert await world.outbox("AD-753") == []
+    assert await world.outbox("AD-756") == []
     async with world.pool.connection() as conn:
         cur = await conn.execute(
             "SELECT telegram_user_id FROM k_people WHERE profile_id = %s", (FIRST_PERSON,)
@@ -1017,6 +1028,67 @@ async def test_a_successful_link_queues_ad756_once_on_whatsapp_and_ad753_to_the_
             "SELECT channel, payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = 'AD-756'"
         )
         assert await cur.fetchall() == [("whatsapp", ADMIN_CATALOG.entries["AD-756"])]
+
+
+async def test_a_person_without_whatsapp_gets_no_ad756(world: _World) -> None:
+    """R-K36, E-D747: linking a Telegram of a person with no WhatsApp queues no AD-756."""
+    target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
+    card = await _person_card(world, profile_id=target.profile_id)
+    link = await world.press(card, LINK_TELEGRAM)
+    assert link.rule_id == "AD-752"
+    found = LINK_PATTERN.search(link.text)
+    assert found is not None
+
+    response = await world.start_as(NEW_USER, found.group(1))
+
+    assert response.status_code == 200
+    assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) == target.profile_id
+    assert await world.outbox("AD-756") == []
+    assert await world.outbox("AD-753") == [OWNER]
+
+
+async def test_a_person_with_a_code_linked_whatsapp_and_no_number_gets_ad756_once(
+    world: _World,
+) -> None:
+    """R-K36, E-D747: a WhatsApp linked by code makes a Telegram link tell the person once (AD-756)."""
+    target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
+    async with world.pool.connection() as conn, conn.transaction():
+        await bind(conn, Binding("PE.linked-person", target.profile_id))
+    card = await _person_card(world, profile_id=target.profile_id)
+    link = await world.press(card, LINK_TELEGRAM)
+    assert link.rule_id == "AD-752"
+    found = LINK_PATTERN.search(link.text)
+    assert found is not None
+
+    response = await world.start_as(NEW_USER, found.group(1))
+
+    assert response.status_code == 200
+    assert await world.outbox("AD-756") == [target.profile_id]
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT channel, payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = 'AD-756'"
+        )
+        assert await cur.fetchall() == [("whatsapp", ADMIN_CATALOG.entries["AD-756"])]
+
+
+async def test_an_admin_missing_an_area_of_the_new_person_gets_ad016_without_telegram_link(
+    world: _World,
+) -> None:
+    """R-K36, E-D747: an admin lacking one of the new person's areas gets AD-016 with no Telegram link."""
+    admin = await _db_admin(world, frozenset({"ventas"}))
+    menu = await world.send(text="/admin", identity=admin)
+    people = await world.press(menu, "Personas", identity=admin)
+    await world.press(people, "Invitar", identity=admin)
+    areas = await world.press(await world.send(text=TARGET_NAME, identity=admin), "Ventas", identity=admin)
+    areas = await world.press(areas, "Gastos", identity=admin)
+    channels = await world.press(areas, "Listo", identity=admin)
+    asked = await world.press(channels, "WhatsApp", identity=admin)
+    assert asked.rule_id == "AD-013"
+
+    added = await world.send(text=NORMAL_NUMBER, identity=admin)
+
+    assert added.rule_id == "AD-016"
+    assert LINK_TELEGRAM not in [b.title for b in added.buttons]
 
 
 async def test_a_refused_admin_still_sees_link_whatsapp_on_a_person_with_whatsapp(
