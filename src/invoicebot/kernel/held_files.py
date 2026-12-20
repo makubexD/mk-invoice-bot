@@ -38,7 +38,7 @@ OFFER_PREFIX = "k_of_"
 OfferAnswer = Literal["yes", "cap"]
 
 #: The strict shape of an answer button id, ``k_of_(yes|cap):<id>``; the id has at most 18 digits.
-_OFFER_PRESS = re.compile(r"k_of_(yes|cap):[0-9]{1,18}")
+_OFFER_PRESS = re.compile(r"k_of_(yes|cap):([0-9]{1,18})")
 
 #: The longest ``recognise`` may run before the file goes to capture (R-G54).
 CHECK_TIMEOUT_S = 60
