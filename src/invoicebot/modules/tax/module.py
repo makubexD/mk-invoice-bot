@@ -19,6 +19,7 @@ from invoicebot.modules.tax import (  # noqa: F401  imports register their scree
     texts_es,
 )
 from invoicebot.modules.tax.settings import TaxSettings
+from invoicebot.modules.tax.summary import TaxSummary
 
 NAME = ids.NAME
 
@@ -70,6 +71,7 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         handle=Handler(screens.Seams(settings, folders, media)),
         catalog=texts_es.TAX,
         settings=settings,
+        summary=TaxSummary(),
         files=FileSteps(frozenset({screens_files.FILE_STEP}), _no_record, screens_files.FILE_STEP),
         text_steps=frozenset({screens_files.AMOUNT_STEP, screens_refunds.REFUND_STEP}),
     )
