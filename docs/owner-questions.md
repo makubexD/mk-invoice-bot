@@ -60,8 +60,8 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 49    | Ventas          | Company logo on the proforma                           | Keep it in your template             |
 | 52    | All modules     | Cap the replies to one person                          | Waiting                              |
 | 55    | Gastos          | Same invoice number twice for one vendor               | Decided: A, built                    |
-| 63    | Host            | The webhook watch alerts only on the desktop           | A: also a Telegram message           |
-| 65    | Catálogo        | Renaming a product to another product's name           | A: refuse, name the other            |
+| 63    | Host            | The webhook watch alerts only on the desktop           | Decided: A, built                    |
+| 65    | Catálogo        | Renaming a product to another product's name           | Decided 2026-12-20: A, built         |
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
 | 73    | Gastos          | A book row typed over before the bot confirmed it      | Decided 2026-12-20: A, built         |
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
@@ -979,6 +979,8 @@ refused at the tap. Nothing is changed.
 
 ### 63. The webhook watch tells no one on a host without a desktop
 
+**Decided** 2026-12-20: A (D240, BR-O11). Built; not deployed. The text below is the question as asked.
+
 `deploy/webhook-watch.sh` runs every 5 minutes from a systemd user timer. When it cannot mend the tunnel or the
 Telegram updates it alerts only through `notify-send` (`NOTIFY`), which shows on a logged-in desktop and nowhere
 on a headless host. The timer itself is unwatched: if it stops, or the app container is missing (exit 125), nothing
@@ -1006,6 +1008,9 @@ signature and its caller, for a log line. Nothing is changed.
 - **Source:** brief 1215-1603, item 2; left over from #526.
 
 ### 65. Catálogo: renaming a product to another product's name
+
+**Decided 2026-12-20 (owner, question 65): A, built.** "Cambiar nombre" refuses a name whose merge key another
+unmerged product (hidden ones too) already answers to, naming it with CA-175 and offering "Unir" (R-C16).
 
 On a product card, "Cambiar nombre" accepts any name of 2 to 80 characters. If another product already has that name
 (same merge key), both products then hold an alias with one key, so two products answer to the same text; the matcher

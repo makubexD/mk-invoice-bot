@@ -401,6 +401,7 @@ CATALOG = Catalog(
         "CA-172": 'Ahora se llama "{name}". El nombre anterior queda como alias.',
         "CA-173": "¿Con cuál? Escribe parte del nombre.",
         "CA-174": "Productos:\n{lines}",
+        "CA-175": 'Ese nombre ya es de "{other}". Escribe otro nombre.',
         "CA-180": "{lines}",
         "CA-181": "Sin precios aún.",
         "CA-182": "¿Proveedor?{lines}",
@@ -835,5 +836,6 @@ CATALOG = Catalog(
         "CA-157.address": ("la dirección del cliente", "Calle Ejemplo 45, Santiago"),
         "CA-192.name": ("la categoría", "Bebidas"),
         "CA-193.name": ("la categoría", "Bebidas"),
+        "CA-175.other": ("el producto que ya tiene ese nombre", "Gaseosa Ej. 2L"),
     },
 )

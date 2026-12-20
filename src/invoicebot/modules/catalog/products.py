@@ -17,7 +17,7 @@ from psycopg.rows import class_row
 
 from invoicebot.modules.catalog.audit import audit_change, subject_of
 from invoicebot.modules.catalog.match import Candidate
-from invoicebot.modules.catalog.normalize import Dictionary, normalize
+from invoicebot.modules.catalog.normalize import Dictionary, MergeKey, normalize
 from invoicebot.modules.catalog.pairs import record_distinct
 
 # The only columns ``update_product`` may write (R-C12); the name goes through ``rename_product``.
@@ -178,26 +178,53 @@ async def family_ids(conn: AsyncConnection[Any], product_id: int) -> list[int]:
     return [row[0] for row in await cur.fetchall()]
 
 
+async def _alias_keys(conn: AsyncConnection[Any], dictionary: Dictionary) -> list[tuple[int, bool, MergeKey]]:
+    """Return each unmerged product alias as its product id, hidden flag and rebuilt merge key."""
+    cur = await conn.execute(
+        "SELECT a.product_id, p.hidden_at IS NOT NULL, a.raw FROM catalog_aliases a "
+        "JOIN catalog_products p ON p.id = a.product_id "
+        "WHERE p.merged_into IS NULL ORDER BY a.product_id, a.id"
+    )
+    return [(row[0], row[1], normalize(row[2], dictionary)) for row in await cur.fetchall()]
+
+
 async def candidates(conn: AsyncConnection[Any], dictionary: Dictionary) -> list[Candidate]:
     """Return what the matcher compares with: every alias of a visible, unmerged product (R-C14).
 
     Each key is rebuilt from the alias text, so a dictionary change applies to old aliases.
     """
-    cur = await conn.execute(
-        "SELECT a.product_id, a.raw FROM catalog_aliases a "
-        "JOIN catalog_products p ON p.id = a.product_id "
-        "WHERE p.hidden_at IS NULL AND p.merged_into IS NULL ORDER BY a.product_id, a.id"
-    )
-    return [Candidate(row[0], normalize(row[1], dictionary)) for row in await cur.fetchall()]
+    return [
+        Candidate(product_id, key)
+        for product_id, hidden, key in await _alias_keys(conn, dictionary)
+        if not hidden
+    ]
+
+
+async def name_holder(
+    conn: AsyncConnection[Any], dictionary: Dictionary, key: MergeKey, *, besides: int
+) -> Product | None:
+    """Return the lowest-id unmerged product that answers to ``key``, hidden ones too (R-C16).
+
+    Each key is rebuilt from the alias text, as ``candidates`` does. None when ``key`` has no
+    brand or item word (``match`` never joins those), when no product answers to it, or when
+    ``besides`` is one of the holders.
+    """
+    if not key.tokens:
+        return None
+    # shortcut: two concurrent renames to one key can both pass; accepted for a small team, a merge fixes it.
+    holders = {
+        product_id
+        for product_id, _, alias_key in await _alias_keys(conn, dictionary)
+        if alias_key.key == key.key
+    }
+    if not holders or besides in holders:
+        return None
+    return await get_product(conn, min(holders))
 
 
 async def hidden_keys(conn: AsyncConnection[Any], dictionary: Dictionary) -> frozenset[str]:
     """Return the merge key of every alias of a hidden, unmerged product, rebuilt as ``candidates`` does."""
-    cur = await conn.execute(
-        "SELECT a.raw FROM catalog_aliases a JOIN catalog_products p ON p.id = a.product_id "
-        "WHERE p.hidden_at IS NOT NULL AND p.merged_into IS NULL"
-    )
-    return frozenset(normalize(row[0], dictionary).key for row in await cur.fetchall())
+    return frozenset(key.key for _, hidden, key in await _alias_keys(conn, dictionary) if hidden)
 
 
 async def aliases(conn: AsyncConnection[Any], product_id: int) -> list[Alias]:

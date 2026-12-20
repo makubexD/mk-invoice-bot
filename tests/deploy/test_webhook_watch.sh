@@ -22,7 +22,8 @@ INFO_RC="$TMP_ROOT/info-rc"
 WA_INFO="$TMP_ROOT/wa-info"
 WA_INFO_RC="$TMP_ROOT/wa-info-rc"
 WA_URL_RC="$TMP_ROOT/wa-url-rc"
-export LOG INFO INFO_RC CHECKS CURRENT URL_RC UP_FAIL NOTIFY_RC WA_INFO WA_INFO_RC WA_URL_RC
+ALERT_RC="$TMP_ROOT/alert-rc"
+export LOG INFO INFO_RC CHECKS CURRENT URL_RC UP_FAIL NOTIFY_RC WA_INFO WA_INFO_RC WA_URL_RC ALERT_RC
 mkdir -p "$STUB_DIR"
 
 FAILURES=0
@@ -52,6 +53,10 @@ if [[ "${*:1:5}" == "exec invoicebot-live-app-1 invoicebot whatsapp webhook" ]];
         exit "$(cat "$WA_URL_RC")"
         ;;
     esac
+fi
+if [[ "${*:1:5}" == "exec invoicebot-live-app-1 invoicebot telegram alert" ]]; then
+    echo "alert $6" >>"$LOG"
+    exit "$(cat "$ALERT_RC" 2>/dev/null || echo 0)"
 fi
 if [[ "${*:1:5}" != "exec invoicebot-live-app-1 invoicebot telegram webhook" ]]; then
     echo "podman: unexpected args: $*" >&2
@@ -103,7 +108,7 @@ chmod +x "$STUB_DIR"/*
 # setup <current> <registered url> <url rc> <check exit codes...>
 setup() {
     : >"$LOG"
-    rm -f "$UP_FAIL" "$NOTIFY_RC" "$INFO_RC"
+    rm -f "$UP_FAIL" "$NOTIFY_RC" "$INFO_RC" "$ALERT_RC"
     echo "$1" >"$CURRENT"
     printf 'url: %s\npending: 0\n' "$2" >"$INFO"
     echo "$3" >"$URL_RC"
@@ -131,16 +136,17 @@ calls() {
 }
 
 expect() {
-    local label="$1" want_rc="$2" want_up="$3" want_url="$4" want_notify="$5" ok=1
+    local label="$1" want_rc="$2" want_up="$3" want_url="$4" want_notify="$5" want_alert="${6:-}" ok=1
     [[ "$rc" == "$want_rc" ]] || ok=0
     [[ "$(calls 'tunnel up')" == "$want_up" ]] || ok=0
     [[ "$(calls 'url ')" == "$want_url" ]] || ok=0
     [[ "$(calls notify | grep -c .)" == "$want_notify" ]] || ok=0
+    [[ "$(calls 'alert ')" == "$want_alert" ]] || ok=0
     ! grep -q BAD-PODMAN-ARGS "$LOG" || ok=0
     if ((ok)); then
         pass "$label"
     else
-        fail "$label: rc=$rc up='$(calls 'tunnel up')' url='$(calls 'url ')' notify='$(calls notify)'"
+        fail "$label: rc=$rc up='$(calls 'tunnel up')' url='$(calls 'url ')' notify='$(calls notify)' alert='$(calls 'alert ')'"
     fi
 }
 
@@ -186,9 +192,9 @@ expect "case 5: up funnel, up cloudflare, last --url on cloudflare" 0 \
 echo "case 6: stuck three times"
 setup funnel "$FUNNEL_REG" 0 3 3 3
 run_watch
-expect "case 6: restore funnel, one notify, exit 1" 1 \
+expect "case 6: restore funnel, one notify, one alert, exit 1" 1 \
     "tunnel up funnel|tunnel up cloudflare|tunnel up funnel" \
-    "url $FUNNEL_REG|url $CF_REG|url $FUNNEL_REG" 1
+    "url $FUNNEL_REG|url $CF_REG|url $FUNNEL_REG" 1 "alert stuck"
 has_line "case 6: logs the notify" "webhook still stuck on funnel and cloudflare, notifying"
 
 echo "case 7: check exits 125"
@@ -220,10 +226,19 @@ echo "case 12: notify fails"
 setup funnel "$FUNNEL_REG" 0 3 3 3
 echo 1 >"$NOTIFY_RC"
 run_watch
-expect "case 12: still exit 1, one notify" 1 \
+expect "case 12: still exit 1, one notify, one alert" 1 \
     "tunnel up funnel|tunnel up cloudflare|tunnel up funnel" \
-    "url $FUNNEL_REG|url $CF_REG|url $FUNNEL_REG" 1
+    "url $FUNNEL_REG|url $CF_REG|url $FUNNEL_REG" 1 "alert stuck"
 has_line "case 12: logs the notify failure" "notify failed"
+
+echo "case 27: telegram alert fails on stuck"
+setup funnel "$FUNNEL_REG" 0 3 3 3
+echo 1 >"$ALERT_RC"
+run_watch
+expect "case 27: still exit 1, one alert" 1 \
+    "tunnel up funnel|tunnel up cloudflare|tunnel up funnel" \
+    "url $FUNNEL_REG|url $CF_REG|url $FUNNEL_REG" 1 "alert stuck"
+has_line "case 27: logs the alert failure" "telegram alert failed"
 
 # --- WhatsApp (D237) ----------------------------------------------------------
 FUNNEL_WA="https://funnel.example/webhook/whatsapp"
@@ -232,15 +247,16 @@ OLD_WA="https://old.example/webhook/whatsapp"
 
 # expect_wa <label> <rc> <whatsapp --url calls> <notify count>
 expect_wa() {
-    local label="$1" ok=1
+    local label="$1" want_alert="${5:-}" ok=1
     [[ "$rc" == "$2" ]] || ok=0
     [[ "$(calls 'wa-url ')" == "$3" ]] || ok=0
     [[ "$(calls notify | grep -c .)" == "$4" ]] || ok=0
+    [[ "$(calls 'alert ')" == "$want_alert" ]] || ok=0
     ! grep -q BAD-PODMAN-ARGS "$LOG" || ok=0
     if ((ok)); then
         pass "$label"
     else
-        fail "$label: rc=$rc wa='$(calls 'wa-url ')' notify='$(calls notify)' out=$(cat "$TMP_ROOT/out")"
+        fail "$label: rc=$rc wa='$(calls 'wa-url ')' notify='$(calls notify)' alert='$(calls 'alert ')' out=$(cat "$TMP_ROOT/out")"
     fi
 }
 
@@ -278,28 +294,28 @@ echo "case 18: after a restore"
 setup funnel "$FUNNEL_REG" 0 3 3 3
 whatsapp "$OLD_WA" 0 0
 run_watch
-expect_wa "case 18: on the restored tunnel, exit 1" 1 "wa-url $FUNNEL_WA" 1
+expect_wa "case 18: on the restored tunnel, exit 1" 1 "wa-url $FUNNEL_WA" 1 "alert stuck"
 
 echo "case 19: whatsapp --url fails"
 setup funnel "https://old.example/webhook/telegram" 0 0
 whatsapp "$OLD_WA" 0 1
 run_watch
-expect_wa "case 19: one notify, exit 0" 0 "wa-url $FUNNEL_WA" 1
-expect "case 19: Telegram repair unchanged" 0 "" "url $FUNNEL_REG" 1
+expect_wa "case 19: one notify, alert whatsapp, exit 0" 0 "wa-url $FUNNEL_WA" 1 "alert whatsapp"
+expect "case 19: Telegram repair unchanged" 0 "" "url $FUNNEL_REG" 1 "alert whatsapp"
 has_line "case 19: logs the failure" "whatsapp webhook: --url failed with exit 1"
 
 echo "case 20: whatsapp --info fails"
 setup funnel "$FUNNEL_REG" 0 0
 whatsapp "$OLD_WA" 2 0
 run_watch
-expect_wa "case 20: no --url, one notify" 0 "" 1
+expect_wa "case 20: no --url, one notify, alert whatsapp" 0 "" 1 "alert whatsapp"
 
 echo "case 21: no tunnel URL"
 setup funnel "$FUNNEL_REG" 1 0
 echo funnel >"$UP_FAIL"
 whatsapp "$OLD_WA" 0 0
 run_watch
-expect_wa "case 21: no --url, one notify for the dead run" 1 "" 1
+expect_wa "case 21: no --url, one notify and alert died for the dead run" 1 "" 1 "alert died"
 has_line "case 21: logs it" "whatsapp webhook: no tunnel URL, left as it is"
 
 echo "case 22: Telegram unreachable"
@@ -318,7 +334,7 @@ echo "case 24: tunnel current fails"
 setup funnel "$FUNNEL_REG" 0 0
 rm "$CURRENT"
 run_watch
-expect "case 24: the dead run notifies" 1 "" "" 1
+expect "case 24: the dead run notifies and alerts died" 1 "" "" 1 "alert died"
 has_line "case 24: logs the death" "died with exit 1, notifying"
 
 echo "case 25: --info finds Telegram unreachable"
@@ -331,7 +347,15 @@ echo "case 26: --info dies"
 setup funnel "$FUNNEL_REG" 0 0
 echo 2 >"$INFO_RC"
 run_watch
-expect "case 26: the dead run notifies" 2 "" "" 1
+expect "case 26: the dead run notifies and alerts died" 2 "" "" 1 "alert died"
+
+echo "case 28: telegram alert fails on whatsapp failure"
+setup funnel "https://old.example/webhook/telegram" 0 0
+whatsapp "$OLD_WA" 0 1
+echo 1 >"$ALERT_RC"
+run_watch
+expect_wa "case 28: still exit 0, one alert" 0 "wa-url $FUNNEL_WA" 1 "alert whatsapp"
+has_line "case 28: logs the alert failure" "telegram alert failed"
 
 echo "case 8: systemd-analyze verify"
 if ! command -v systemd-analyze >/dev/null 2>&1; then

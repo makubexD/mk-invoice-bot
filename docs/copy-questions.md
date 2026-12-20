@@ -163,6 +163,10 @@ and the ¿? pairs.
     - Proposed: keep the name and the code, since whoever runs the server needs them, and end all five with "Pásale
       este mensaje a quien administra el servidor.", as in question 5.
 
+BR-O11 (new, question 63) reads "🔗 Vigilante del webhook: {reason_desc}. Mira el registro del equipo.", with the
+reasons "Telegram sigue sin entregar los mensajes y no pude repararlo", "falló antes de terminar" and "no pude
+actualizar la dirección de WhatsApp". Nothing to decide unless you want other words.
+
 ## Más textos (revisión 2026-12-14)
 
 21. **"a nombre de ningún cliente" (BR-R03, BR-R07).** A boleta with no customer data builds a sentence that is not

@@ -206,6 +206,25 @@ async def queue_rate_limited_alert(
     return True
 
 
+async def queue_rate_limited_owner_alert(
+    conn: AsyncConnection[Any],
+    owner_profile: str,
+    key: str,
+    every: timedelta,
+    rule_id: str,
+    text: str,
+) -> bool:
+    """Queue a rule's text to the owner on Telegram when its window elapsed (D240).
+
+    Claims ``key`` in ``ops_state`` using the database clock, so every process
+    sharing the database sees the same window (BR-O11).
+    """
+    if not await claim(conn, key, every):
+        return False
+    await queue_message(conn, Addressee("telegram", owner_profile), text, rule_id=rule_id)
+    return True
+
+
 async def queue_token_error_alert(
     conn: AsyncConnection[Any],
     profiles: Mapping[str, Profile],

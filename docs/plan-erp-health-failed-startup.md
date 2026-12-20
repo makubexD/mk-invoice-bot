@@ -1,7 +1,7 @@
 # Plan: a bot running nothing does not look healthy (owner question 84, was 73)
 
 Owner approved option A (2026-12-20): `/health` answers 503 for a fail-closed startup (first install stays 200), and
-`/salud` lists failing periodic tasks. Decision ID: D240. A missing `DATABASE_URL` with config and secrets already
+`/salud` lists failing periodic tasks. Decision ID: D241 (D240 was taken on `main`). A missing `DATABASE_URL` with config and secrets already
 answers 503 (`_no_db_ping`), so only D174 (`channel_problem`) and D124 (missing SUNAT secrets) need a change.
 
 ## Step 1: `/health` is 503 after a fail-closed startup `[worker]`
@@ -58,7 +58,7 @@ Test: `uv run pytest -q tests/integration/test_commands.py -k salud` and
 
 ## Step 4: specs `[inline: spec wording]`
 
-`specs/02-requirements.md` R-9.14 and the `/salud` row, `specs/03-design.md` Health bullet, `specs/05` D240.
+`specs/02-requirements.md` R-9.14 and the `/salud` row, `specs/03-design.md` Health bullet, `specs/05` D241.
 
 ## Step 5: owner questions `[worker]`
 
