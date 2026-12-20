@@ -512,6 +512,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     sunat_port,
                     cfg.owner.ruc,
                     media=late.media,
+                    media_limits=cfg.limits.media,
                     data_dir=settings.data_dir,
                     receipt_release=release_receipt,
                     invoices=CaptureRegistrar(cfg, settings.data_dir),

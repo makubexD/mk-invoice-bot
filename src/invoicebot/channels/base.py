@@ -31,7 +31,7 @@ from invoicebot.text import replace_unsafe_chars
 
 type ChannelName = Literal["whatsapp", "telegram", "console"]
 type SenderRole = Literal["owner", "admin", "sender"]
-type AttachmentKind = Literal["photo", "pdf", "xml", "xlsx", "captcha"]
+type AttachmentKind = Literal["photo", "pdf", "xml", "xlsx", "captcha", "zip"]
 
 MENU_MAX = 9999
 #: D220: the most text one channel message carries; WhatsApp and Telegram allow 4096.
@@ -159,6 +159,8 @@ class InboundMessage(BaseModel):
     #: A file of a type the bot does not keep came with the message (BR-E07).
     #: Never stored, like ``text_lines``.
     refused_file: bool = Field(default=False, exclude=True)
+    #: a refused .zip, kept for a step that takes one (R-G55). Never stored, like ``refused_file``.
+    archive: Attachment | None = Field(default=None, exclude=True)
     #: A shared contact card. Never stored: a phone number is someone else's personal data.
     shared_card: SharedCard | None = Field(default=None, exclude=True, repr=False)
     reply_to_external_id: str | None = None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import struct
 import zipfile
 from collections.abc import AsyncIterator
@@ -19,6 +20,7 @@ from invoicebot.channels.media_limits import (
     check_zip,
     document_kind,
     image_megapixels,
+    is_zip_document,
     max_bytes_for,
     write_capped_stream,
 )
@@ -97,14 +99,33 @@ def test_byte_cap_rejects_once_total_exceeds_limit() -> None:
 
 
 def test_max_bytes_for_maps_kinds_to_configured_caps() -> None:
-    """R-1.11: photo, pdf and xml use their configured cap; captcha has none."""
+    """R-1.11: photo, pdf, xml and zip use their configured cap; captcha has none."""
     limits = _limits()
     assert max_bytes_for("photo", limits) == 5_000_000
     assert max_bytes_for("pdf", limits) == 10_000_000
     assert max_bytes_for("xml", limits) == 1_000_000
+    assert max_bytes_for("zip", limits) == 2_000_000
     with pytest.raises(MediaRejected) as exc:
         max_bytes_for("captcha", limits)
     assert exc.value.reason == "unsupported_type"
+
+
+@pytest.mark.parametrize(
+    ("mime", "name", "expected"),
+    [
+        ("application/zip", "estados.zip", True),
+        ("application/x-zip-compressed", None, True),
+        ("application/octet-stream", "A.ZIP", True),
+        ("application/octet-stream", "a.pdf", False),
+        ("application/octet-stream", None, False),
+        ("application/pdf", "a.pdf", False),
+    ],
+)
+def test_is_zip_document_tells_a_zip_from_other_documents(
+    mime: str, name: str | None, expected: bool
+) -> None:
+    """R-G55: a document is a zip from its zip mime or an octet-stream with a .zip name."""
+    assert is_zip_document(mime, name) is expected
 
 
 @pytest.mark.parametrize(
@@ -132,6 +153,18 @@ def test_zip_with_too_many_entries_is_rejected(tmp_path: Path) -> None:
             archive.writestr(f"entry{index}.txt", "x")
     with pytest.raises(MediaRejected) as exc:
         check_zip(path, max_entries=20, max_ratio=50)
+    assert exc.value.reason == "zip_entries"
+
+
+def test_zip_with_too_many_entries_in_memory_is_rejected() -> None:
+    """R-G55: a zip held in memory is checked for its entry cap like one on disk."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for index in range(21):
+            archive.writestr(f"entry{index}.txt", "x")
+    buffer.seek(0)
+    with pytest.raises(MediaRejected) as exc:
+        check_zip(buffer, max_entries=20, max_ratio=50)
     assert exc.value.reason == "zip_entries"
 
 
