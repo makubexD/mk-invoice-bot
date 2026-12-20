@@ -1,0 +1,114 @@
+# Plan: the statement reminder and closing a month (E4d phase B, R-G46, R-G47)
+
+Roadmap: [plan-erp-bank-movements.md](plan-erp-bank-movements.md); screen 7 of
+[mockups-bank-movements.md](mockups-bank-movements.md). Behind the `bank` and `expenses` switches. Synthetic data only.
+
+Decisions:
+
+- A closed month is one row of `bank_closed_months`. It counts as filed for what is missing or unrecorded. The month
+  check (R-G34) does not read it, so a closed month still does not match. A statement filed later wins over the row.
+- The two times are two daily tasks over one function. The first one stays quiet when the second one's time has passed,
+  so a late start sends one message.
+- Question 58: an account that misses only the last month gets its own line in BA-003.
+- The ITF rows of a closed month read `ITF -- sin verificar`; the next book sync writes it (phase A's pass).
+
+Open before step 1 (advisor, 2026-12-20; fold into the steps, then run the Opus high plan review):
+
+- BA-021 follows screen 7's wording ("{account} · {months} queda sin estado. …"), which the owner reviewed.
+- Screen 7 has three buttons; `SEND` makes four when the focus did not open. Check how WhatsApp renders it, record why.
+- Callers outside the steps' files: `reminder_task` in `test_bank_channels.py` (step 3); the title "Recordarme mañana"
+  in `test_bank_reminder.py` and `test_live_run_bank.py` (steps 2 and 3); `bank.reminder_at` in
+  `test_erp_schedules.py` (step 3). `kernel/readers.py`: a test reads one-line `Setting(...)` refusal ids.
+- Step 5: check `book._rewrite_change` writes the concept cell. "Confirmar" can close many months, so many rows are
+  rewritten in one pass: fix phase A's deferred Medium (a write not read back gives a false "gone") first, or record
+  why not.
+- One closed account marks the rows of its shared sheet code and currency pair: a decision row in step 6.
+- Check no other lane took migration 0068 (none on main or an open PR on 2026-12-20).
+
+## Step 1: closed months are stored and count as filed `[worker]`
+
+Files: `migrations/versions/0068_bank_closed_months.py` (new), `src/invoicebot/modules/bank/store.py`,
+`src/invoicebot/modules/bank/coverage.py`, `tests/integration/test_bank_coverage.py`.
+
+Migration (down revision `0067`, plain SQL via `op.execute`, downgrade drops the table): `bank_closed_months(account_code
+text, year integer, month integer CHECK 1..12, closed_by text NOT NULL, closed_at timestamptz NOT NULL DEFAULT now(),
+PRIMARY KEY (account_code, year, month))`. Store: `close_months(conn, code, months, person)` (insert, `ON CONFLICT DO
+NOTHING`) and `closed_months(conn) -> set[tuple[str, int, int]]` of closed months that have no `bank_statements` row.
+No commit in either. `coverage.missing` and `coverage.unrecorded` treat those months as filed.
+
+Test cases: a closed month is not in `missing`; a closed last month is not in `unrecorded`; other months and other
+accounts stay; closing twice keeps one row; a closed month with a statement row is not in `closed_months`.
+
+Test: `uv run pytest -q tests/integration/test_bank_coverage.py`
+
+## Step 2: the reminder texts `[inline: user-facing copy]`
+
+Files: `src/invoicebot/modules/bank/texts_es.py`, `src/invoicebot/modules/bank/ids.py`.
+
+`BA-019` "Aviso estados: segunda hora" (label), `BA-020` "¿Cerrar sin estado de cuenta?", `BA-021` "Cierro sin estado
+de cuenta: {account} · {months}.\nSus ITF calculados quedan \"sin verificar\". Si envías el PDF después, los reviso.",
+`BA-022` "Listo: cerré sin estado de cuenta {account} · {months}.", `BA-104` "Confirmar", `BA-105` "Sí, cerrar",
+`BA-106` "Volver"; `BA-102` becomes "Más tarde". Sample for `months`. Ids: `CONFIRM = "ban_confirm"`, `BACK =
+"ban_back"`, `PICK = "ban_close_"`, `YES = "ban_yes_"`, `TASK_SECOND = "statements_2"`.
+
+Test: `uv run pytest -q tests/unit/test_text_check.py`
+
+## Step 3: twice a day, every account named, "Confirmar" `[worker]`
+
+Files: `src/invoicebot/modules/bank/settings.py`, `reminder.py`, `api.py`, `tests/integration/test_bank_reminder.py`.
+
+- `reminder_at_2: TimeOfDay = time(18, 0)`; setting `bank.reminder_at_2` next to `bank.reminder_at` with `BA-019`.
+- `reminder_task` becomes `reminder_tasks`, returning two `ModuleTask`s (`ids.TASK` at `reminder_at`, `ids.TASK_SECOND`
+  at `reminder_at_2`). The first returns early when `reminder_at_2 > reminder_at` and local time is at or past
+  `reminder_at_2`; the second returns early when the two times are equal.
+- The reminder's buttons: `CONFIRM` ("Confirmar"), `LATER`, `FOLDER`, with `SEND` first when the focus did not open.
+- `status_message`, BA-003 branch: an account that misses only `last` adds `"{label}: {month_name}"`; `n` is unchanged.
+
+Test cases: each task sends at its time; late start at 18:30 sends once; equal times send once; BA-003 names an account
+that misses only the last month; the buttons are in that order.
+
+Test: `uv run pytest -q tests/integration/test_bank_reminder.py`
+
+## Step 4: the closing screens `[worker]`
+
+Files: `src/invoicebot/modules/bank/closing.py` (new), `handler.py`, `tests/integration/test_bank_closing.py` (new).
+
+- `ban_confirm`: `BA-020` with one button per active account that is missing months (`PICK + code`, title
+  `account_title`, at most 9) and `BACK`. Nothing missing: the status (`_status`).
+- `PICK + code`: `BA-021` (`account` = `account_list_label`, `months` = `month_runs(missing, last[0])`), buttons
+  `YES + f"{code}_{year}{month:02d}"` (the newest missing month) and `BACK`. Unknown code or nothing missing: status.
+- `YES…`: recompute what is missing, close the months up to the stamp (`store.close_months`, the sender as
+  `closed_by`, in `ctx.conn`), reply `BA-022`; when nothing is missing or unrecorded afterwards, close the module's own
+  focus. Stale, bad or unknown: status, nothing written.
+- `BACK`: status.
+
+Test cases: confirm lists only missing accounts; pick shows the months; yes closes exactly them and the next status
+omits the account; a month that became missing after the question (stamp older) stays open; a second yes writes
+nothing and shows the status; a bad code writes nothing.
+
+Test: `uv run pytest -q tests/integration/test_bank_closing.py`
+
+## Step 5: the ITF rows of a closed month `[worker]`
+
+Files: `src/invoicebot/modules/bank/api.py`, `src/invoicebot/modules/expenses/itf.py`,
+`src/invoicebot/modules/expenses/book.py`, `tests/integration/test_expenses_itf_pass.py`.
+
+- `bank_api.closed_months(conn)` returns `store.closed_months`.
+- `ITF_UNVERIFIED = "ITF -- sin verificar"`. A day of a closed month uses it, for the sheet code and currency pair of
+  any closed account; a new row is recorded with it.
+- `book.correct_itf` gains `concept: str` and writes it with the amount. The pass corrects a row when its amount differs,
+  or when its concept is the other one of the two bot concepts. A concept the owner typed is kept.
+
+Test cases: rows of a closed month get the new concept on the next pass; other months and another account's pair keep
+`ITF -- calculado`; a new row in a closed month is born `sin verificar`; an owner-typed concept is not replaced; once a
+statement row exists the concept returns to `calculado`.
+
+Test: `uv run pytest -q tests/integration/test_expenses_itf_pass.py`
+
+## Step 6: specs and manual `[inline: user-facing copy]`
+
+Files: `specs/erp/mvp4a/spec.md` (R-G30, R-G46, R-G47, the BA table, a decision row), `specs/erp/admin/spec.md`
+(R-A25), `docs/plan-erp-bank-movements.md` (phase B done), `docs/owner-questions.md` (58 built), the user manual's
+statement reminder part.
+
+Test: `uv run pytest -q tests/unit/test_text_check.py`
