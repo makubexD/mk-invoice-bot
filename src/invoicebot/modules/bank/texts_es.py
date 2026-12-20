@@ -82,10 +82,18 @@ BANK = Catalog(
             "no pude leer los totales del estado."
         ),
         "BA-026": "Pendientes ({n})",
-        "BA-027": "Nombre de estados",
+        "BA-027": (
+            "{account} · {period}. Volvieron a enviar el estado y sigo sin escribir nada en el libro: "
+            "las líneas no suman los totales del estado.\n{figure}: líneas {lines}, estado {total}."
+        ),
         "BA-028": (
+            "{account} · {period}. Volvieron a enviar el estado y sigo sin escribir nada en el libro: "
+            "no pude leer los totales del estado."
+        ),
+        "BA-032": "Nombre de estados",
+        "BA-033": (
             "Ese nombre no sirve. Usa {{año}}, {{mes}}, {{moneda}} y {{banco}} o {{cuenta}}, "
-            "una vez cada uno. Aparte de eso, solo letras, números, espacios y _ - . ( )"
+            "una vez cada uno, en 60 caracteres como máximo. Solo letras, números, espacios y _ - . ( )"
         ),
         "BA-101": "Enviar estados",
         "BA-102": "Más tarde",
@@ -117,7 +125,7 @@ BANK = Catalog(
         "BA-015": LABEL,
         "BA-019": LABEL,
         "BA-026": LABEL,
-        "BA-027": LABEL,
+        "BA-032": LABEL,
         "BA-101": LABEL,
         "BA-102": LABEL,
         "BA-103": LABEL,
@@ -161,5 +169,6 @@ BANK = Catalog(
         "figure": ("el total que no coincide", "Entradas"),
         "total": ("lo que dice el estado de cuenta", "S/ 1,200.00"),
         "BA-024.lines": ("lo que suman las líneas", "S/ 1,100.00"),
+        "BA-027.lines": ("lo que suman las líneas", "S/ 1,100.00"),
     },
 )

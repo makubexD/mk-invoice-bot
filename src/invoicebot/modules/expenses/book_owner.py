@@ -205,18 +205,16 @@ async def _held_digests(conn: Conn, book: BookSettings) -> dict[str, int]:
     return held
 
 
+def _unheld(free: dict[int, _SheetRow], held: dict[str, int], digest: str) -> bool:
+    """Tell whether the free lines of ``digest`` outnumber the present owner rows holding it."""
+    return sum(1 for found in free.values() if found.digest == digest) > held.get(digest, 0)
+
+
 def _choose_equal(free: dict[int, _SheetRow], equal: list[int], held: dict[str, int]) -> int:
     """Pick the equal row a bot row reserves: one no present owner row accounts for, with an empty K."""
-    counts: dict[str, int] = defaultdict(int)
-    for found in free.values():
-        counts[found.digest] += 1
     return max(
         equal,
-        key=lambda n: (
-            counts[free[n].digest] > held.get(free[n].digest, 0),
-            _plain(free[n].cells[_TAG_INDEX]) == "",
-            n,
-        ),
+        key=lambda n: (_unheld(free, held, free[n].digest), _plain(free[n].cells[_TAG_INDEX]) == "", n),
     )
 
 
@@ -281,29 +279,57 @@ class _Unsure:
     fallback: BookRow | None = None
 
 
+def _equals(free: dict[int, _SheetRow], row: BookRow, concepts: set[str], held: dict[str, int]) -> list[int]:
+    """Return the free rows equal to ``row``: its unheld stored-concept rows when any, else all equals."""
+    equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
+    own = [
+        n
+        for n in equal
+        if same_values(free[n].cells, row, {row.concept}) and _unheld(free, held, free[n].digest)
+    ]
+    return own or equal
+
+
+def _keeps_place(
+    free: dict[int, _SheetRow], place: int, row: BookRow, concepts: set[str], held: dict[str, int]
+) -> bool:
+    """Tell whether ``row`` keeps its place: it holds the stored concept, or no other free line does."""
+    if not same_values(free[place].cells, row, concepts):
+        return False
+    if same_values(free[place].cells, row, {row.concept}):
+        return True
+    return not any(
+        number != place
+        and same_values(free[number].cells, row, {row.concept})
+        and _unheld(free, held, free[number].digest)
+        for number in free
+    )
+
+
 async def _match_present(
     conn: Conn,
     now: datetime,
     row: BookRow,
-    concepts: set[str],
     free: dict[int, _SheetRow],
-    unfinished: dict[int, BookRow],
+    held: dict[str, int],
+    correction: BookRow | None,
 ) -> Literal["matched", "gone"] | _Unsure:
     """Match one present bot row to its sheet row, at its place, its unfinished values, or one equal."""
+    concepts = match_concepts(row) | {await target_concept(conn, row)}
     place = row.sheet_row if row.sheet_row in free else None
-    if place is not None and same_values(free[place].cells, row, concepts):
-        if row.id in unfinished:
+    if place is not None and _keeps_place(free, place, row, concepts, held):
+        if correction is not None:
             await _drop_correction(conn, now, row)
         await _claim_plain(conn, row, place, free)
         return "matched"
-    taken = _unfinished_in_sheet(row, unfinished.get(row.id), free, concepts)
+    taken = _unfinished_in_sheet(row, correction, free, concepts)
     if taken is not None:
         values, at = taken
         if at is None:
             return _Unsure(row, concepts, fallback=values)
         await _claim_unfinished(conn, now, row, values, at, free)
         return "matched"
-    equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
+    equal = _equals(free, row, concepts, held)
     if len(equal) > 1:
         return _Unsure(row, concepts)
     if not equal:
@@ -325,7 +351,7 @@ async def _settle_unsure(
     A free row equal to the stored row is counted as its own; else its unfinished values are taken
     when one free row holds them, or one of several is counted; else the stored row is gone.
     """
-    equal = [n for n, found in free.items() if same_values(found.cells, candidate.row, candidate.concepts)]
+    equal = _equals(free, candidate.row, candidate.concepts, held)
     if equal:
         # The bot row cannot be told from its equals, so one of them is counted as its own: a free row
         # no present owner row accounts for; the rest are matched to owner rows by count.
@@ -369,14 +395,13 @@ async def _match_bot_rows(
         if same_values(free[row.sheet_row].cells, row, concepts):
             del free[row.sheet_row]
     unfinished = await unfinished_corrections(conn, held)
+    owner_held = await _held_digests(conn, book)
     for row in (r for r in held if r.state == "present"):
-        concepts = match_concepts(row) | {await target_concept(conn, row)}
-        outcome = await _match_present(conn, now, row, concepts, free, unfinished)
+        outcome = await _match_present(conn, now, row, free, owner_held, unfinished.get(row.id))
         if isinstance(outcome, _Unsure):
             unsure.append(outcome)
         elif outcome == "gone":
             gone.append(row)
-    owner_held = await _held_digests(conn, book)
     for candidate in unsure:
         lost = await _settle_unsure(conn, now, candidate, free, owner_held)
         if lost is not None:

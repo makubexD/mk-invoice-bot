@@ -8,6 +8,7 @@ E4a part 3's monthly check (R-G19) calls ``month_lines`` and appends each line's
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -61,6 +62,7 @@ __all__ = [
     "closed_months",
     "host_accounts",
     "link_line",
+    "linked_lines",
     "linked_rows",
     "mark_asked",
     "matched_months",
@@ -81,6 +83,8 @@ AREA = ids.AREA
 OPEN_BUTTON_ID = ids.OPEN
 #: The prefix of the accounts' settings; a module that reads the accounts follows it (E-D253).
 ACCOUNT_KEYS = "bank.accounts."
+#: Room for words around the placeholders; the default pattern alone is 37 characters.
+_FILE_NAME_MAX_CHARS = 60
 
 
 class AccountFacts(BaseModel):
@@ -149,7 +153,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("bank needs Drive folders, the PDF unlocker and the media seam")
     items = (
         Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look)),
-        Setting("bank.file_name", FILES, "BA-027", TextKind(), "BA-028"),
+        Setting("bank.file_name", FILES, "BA-032", TextKind(max_chars=_FILE_NAME_MAX_CHARS), "BA-033"),
         Setting("bank.reminder_day", SCHEDULES, "BA-013", DayKind()),
         Setting("bank.reminder_at", SCHEDULES, "BA-014", TimeKind()),
         Setting("bank.reminder_at_2", SCHEDULES, "BA-019", TimeKind()),
@@ -204,6 +208,11 @@ async def statement_lines(conn: store.Conn, code: str, year: int, month: int) ->
 async def linked_rows(conn: store.Conn) -> set[int]:
     """Return the book row ids that any bank line holds, linked or asked (R-G43, R-G44)."""
     return await store.linked_rows(conn)
+
+
+async def linked_lines(conn: store.Conn) -> list[tuple[str, int, Decimal]]:
+    """Return the matched, unanswered bank lines as ``(account_code, book_row_id, amount)``."""
+    return await store.linked_lines(conn)
 
 
 async def open_difference(
