@@ -198,6 +198,36 @@ async def test_a_mailed_credit_note_is_not_offered_as_an_invoice() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_mailed_credit_note_beside_an_invoice_leaves_the_invoice() -> None:
+    """R-G20: the two PDFs beside a credit note XML do not hide the factura."""
+    factura = _file("F001-12.pdf", PDF, "application/pdf")
+    nota = _file("FC01-5.pdf", PDF, "application/pdf")
+    xml = _file("nota.xml", b"<CreditNote/>", "text/xml")
+    reader = _Reader(
+        {
+            "F001-12.pdf": FileText(f"FACTURA F001-12 RUC {RUC}. Sin nota de crédito no hay cambios"),
+            "FC01-5.pdf": FileText(f"NOTA DE CREDITO ELECTRONICA\nFC01-5\nRUC {RUC}"),
+            "nota.xml": FileText("", kind="nota_credito"),
+        }
+    )
+
+    found = await candidates._of_message([factura, nota, xml], reader, RUC)  # type: ignore[arg-type]
+
+    assert [candidate.doc for candidate in found] == ["F001-12"]
+
+
+@pytest.mark.asyncio
+async def test_a_mailed_nota_pdf_naming_an_invoice_is_not_offered_as_it() -> None:
+    """R-G20: a credit note PDF that names the factura it modifies is still no invoice."""
+    nota = _file("nota.pdf", PDF, "application/pdf")
+    reader = _Reader(
+        {"nota.pdf": FileText(f"RUC {RUC} Documento que modifica F001-00000012 NOTA DE CREDITO FC01-5")}
+    )
+
+    assert await candidates._of_message([nota], reader, RUC) == []  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
 async def test_mailed_pdf_of_another_ruc_is_ignored() -> None:
     """R-G20: a mail's PDF that does not hold the vendor's RUC is nobody's candidate."""
     pdf = _file("F001-12.pdf", PDF, "application/pdf")
