@@ -82,6 +82,11 @@ BANK = Catalog(
             "no pude leer los totales del estado."
         ),
         "BA-026": "Pendientes ({n})",
+        "BA-027": "Nombre de estados",
+        "BA-028": (
+            "Ese nombre no sirve. Usa {{año}}, {{mes}}, {{moneda}} y {{banco}} o {{cuenta}}, "
+            "una vez cada uno. Aparte de eso, solo letras, números, espacios y _ - . ( )"
+        ),
         "BA-101": "Enviar estados",
         "BA-102": "Más tarde",
         "BA-103": "Ver carpeta",
@@ -112,6 +117,7 @@ BANK = Catalog(
         "BA-015": LABEL,
         "BA-019": LABEL,
         "BA-026": LABEL,
+        "BA-027": LABEL,
         "BA-101": LABEL,
         "BA-102": LABEL,
         "BA-103": LABEL,

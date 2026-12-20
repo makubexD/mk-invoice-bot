@@ -14,6 +14,7 @@ from bank_pdfs import range_lines, statement_pdf
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     OWNER,
     CatalogChat,
+    Replies,
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
@@ -23,13 +24,15 @@ from integration.test_bank_reminder import reminder_context
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import Module
-from invoicebot.kernel.setting_store import StoredSetting
+from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import api, ids
+from invoicebot.modules.bank import store as bank_store
 from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.queue.worker import HEAVY
 
-pytestmark = pytest.mark.asyncio(loop_scope="session")
+pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
@@ -98,3 +101,67 @@ async def test_changed_folder_is_used_by_the_filing_and_the_reminder(db_pool: Po
     await built[0].daily[0].run(reminder_context(db_pool, NOW))
 
     assert ("child", (new, "Banco A")) in folders.calls
+
+
+async def _press_title(chat: CatalogChat, replies: Replies, title: str) -> Replies:
+    """Press the one button titled ``title`` among ``replies``."""
+    [button] = [button for sent in replies for button in sent.buttons if button.title == title]
+    return await chat.press(button.id)
+
+
+async def test_a_bad_file_name_is_refused_and_a_good_one_names_the_next_filing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G33: /admin refuses a bad bank.file_name with BA-028 and a good one names the next filing."""
+    folders = FakeFolders("root")
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=folders,
+        media=FakeMedia(),
+        pdf_unlocker=HelperUnlocker(read_password=lambda _name: None, slot=HEAVY),
+    )
+    chat = CatalogChat(
+        db_pool,
+        tmp_path,
+        "telegram",
+        factories={"admin": AVAILABLE["admin"], "bank": api.build},
+        deps=deps,
+        sender=OWNER,
+    )
+    chat.erp_modules = {"bank": {"statements_folder_id": "root", "accounts": [ACCOUNT]}}
+    chat.at(NOW)
+    menu = await chat.send("/admin")
+    ajustes = await _press_title(chat, menu, "Ajustes")
+    archivos = await _press_title(chat, ajustes, "Archivos")
+    card = await _press_title(chat, archivos, "Nombre de estados")
+    await _press_title(chat, card, "Cambiar")
+
+    [refused] = await chat.send("sin llaves")
+
+    assert refused.rule_id == "BA-028"
+    async with db_pool.connection() as conn:
+        stored = {row.key: row.value for row in await stored_settings(conn)}
+    assert "bank.file_name" not in stored
+
+    pattern = "{cuenta} {moneda} {mes}-{año}"
+    preview = await chat.send(pattern)
+    assert [sent.rule_id for sent in preview] == ["AD-076"]
+    saved = await _press_title(chat, preview, "Guardar")
+    assert [sent.rule_id for sent in saved] == ["AD-077"]
+    async with db_pool.connection() as conn:
+        stored = {row.key: row.value for row in await stored_settings(conn) if row.key.startswith("bank.")}
+    assert stored == {"bank.file_name": pattern}
+
+    chat.at(NOW)
+    await chat.press(ids.OPEN)
+    lines = range_lines("1234", "SOLES", NOW.date().replace(month=11), NOW.date().replace(month=11, day=30))
+    chat.at(NOW)
+    await chat.send_file("estado.pdf", "application/pdf", statement_pdf(lines))
+
+    folder_id = folders.mkdir("root/Banco A/Soles/2026")
+    assert list(folders.files_in(folder_id)) == ["1234 SOL 11-2026.pdf"]
+    async with db_pool.connection() as conn:
+        row = await bank_store.get_statement(conn, "BA-PEN", 2026, 11)
+    assert row is not None
+    assert row.file_name == "1234 SOL 11-2026.pdf"

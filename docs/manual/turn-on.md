@@ -227,6 +227,7 @@ account written there: an account added in the chat cannot have them.
 
 **[/admin]** "Módulos" → "Estados de cuenta" → "Datos": the Google account, the statements folder and "Nueva cuenta" for
 each account (the password is picked by its secret name). Later: "Ajustes" → "Archivos" → "Carpeta de estados";
+the statement file name is "Ajustes" → "Archivos" → "Nombre de estados", default `2026-08_BCP_SOL_1234.pdf` style;
 "Horarios" → "Aviso estados"; "Cuentas" (name, book code, on or off). Changing a book code makes the check of past
 months compare the new code with old rows (E-D254, still open). Give "Admin" only to people allowed to know the
 statement passwords.

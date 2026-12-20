@@ -519,7 +519,7 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
 
 - **What it does.** The screen says which months are missing. Every day at `reminder_at` (default 09:00, the owner's time zone), from
   `reminder_day` on, the owner is reminded while something is missing. While the bot waits for statements, send each
-  one as a PDF, in any order. It is filed in Drive as `YYYY-MM_<CODE>_<CUR>_<last4>.pdf` under
+  one as a PDF, in any order. It is filed in Drive as `YYYY-MM_<BANCO>_<SOL|DOL>_<last4>.pdf` (the default of "Nombre de estados") under
   `EECC/<bank>/<currency>/<YYYY>/`, without its password. A month counts as filed when the database has it, or its
   year folder holds a file that reads as that account and month. When Gastos is on, the bot reads the movements of each
   BCP and Interbank statement and tells the admin when they do not add up to its totals. It then matches the lines to

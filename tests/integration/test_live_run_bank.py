@@ -55,8 +55,10 @@ from invoicebot.pdfunlock.unlock import HelperUnlocker
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
-_PEN_NAME = "2026-11_BA-PEN_PEN_1234.pdf"
-_USD_NAME = "2026-11_BB-USD_USD_5678.pdf"
+_PEN_NAME = "2026-11_BA_SOL_1234.pdf"
+_USD_NAME = "2026-11_BB_DOL_5678.pdf"
+_OLD_PEN_NAME = "2026-11_BA-PEN_PEN_1234.pdf"
+_OLD_USD_NAME = "2026-11_BB-USD_USD_5678.pdf"
 #: "Nueva cuenta": each question's id, then the answer; True is a button.
 _NEW_ACCOUNT = (
     ("AD-631", "bcp-s", False),
@@ -232,7 +234,7 @@ async def test_screen_counts_an_account_whose_last_month_is_only_in_drive_with_o
     await walk.statements()
     await walk.send(PEN_PDF)
     folder = walk.folders.mkdir("root/Banco B/Dolares/2026")
-    await walk.folders.put_file(folder, _USD_NAME, b"kept by hand", PDF)
+    await walk.folders.put_file(folder, _OLD_USD_NAME, b"kept by hand", PDF)
 
     opened = await walk.statements()
 
@@ -257,7 +259,7 @@ async def test_screen_lists_an_account_whose_last_month_is_only_in_drive_with_th
 
 async def test_files_only_in_drive(walk: _Walk) -> None:
     """R-G31, R-G33: live-run #5, BA-018 lists them; sending one records it with BA-512."""
-    for bank, currency, name in (("Banco A", "Soles", _PEN_NAME), ("Banco B", "Dolares", _USD_NAME)):
+    for bank, currency, name in (("Banco A", "Soles", _OLD_PEN_NAME), ("Banco B", "Dolares", _OLD_USD_NAME)):
         folder = walk.folders.mkdir(f"root/{bank}/{currency}/2026")
         await walk.folders.put_file(folder, name, b"kept by hand", PDF)
 
@@ -269,7 +271,7 @@ async def test_files_only_in_drive(walk: _Walk) -> None:
 
     assert _ids(filed) == ["BA-002"]
     assert "Ya estaba en Drive como" in filed[0].text
-    assert walk.stored("Banco A", "Soles") == {_PEN_NAME: b"kept by hand"}
+    assert walk.stored("Banco A", "Soles") == {_OLD_PEN_NAME: b"kept by hand"}
     left = await walk.statements()
     assert _ids(left) == ["BA-018"]
     assert "Banco B" in left[0].text
