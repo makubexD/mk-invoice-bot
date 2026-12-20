@@ -533,7 +533,7 @@ async def test_a_name_offers_to_become_a_product_to_go_or_to_stay(
 
     assert f"{ALIASES[0]} (escrito)" in listed.text
     assert offered.rule_id == "CA-234"
-    assert [b.title for b in offered.buttons] == ["Hacer producto", "Quitar", "Cancelar"]
+    assert [b.title for b in offered.buttons] == ["Hacer producto", "Quitar", "Cancelar", "Volver"]
     assert "se quedan en este producto" in offered.text
     assert card.rule_id == "CA-170"
     assert await _names_of(db_pool, seeded.kept) == {KEPT, *ALIASES}

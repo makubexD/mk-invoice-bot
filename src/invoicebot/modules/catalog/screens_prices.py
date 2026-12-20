@@ -7,7 +7,7 @@ struck through. The focus keeps the product's id in ``record``.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any, Final
 from zoneinfo import ZoneInfo
@@ -18,6 +18,7 @@ from invoicebot.kernel.shown import file_name
 from invoicebot.kernel.store import person_names
 from invoicebot.modules.catalog import ids, parties, prices, products, texts_es
 from invoicebot.modules.catalog import search as catalog_search
+from invoicebot.modules.catalog.back import REASK, ask_at, back_row
 from invoicebot.modules.catalog.format import currency_word, day, money, month, numbered, row_title, strike
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.rights import require
@@ -175,9 +176,21 @@ async def _other_supplier(ctx: CatalogContext, msg: InboundMessage, _arg: str) -
     await _ask_which_supplier(ctx, product)
 
 
+def _question_state(
+    product: products.Product, focus_step: str, draft: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Return the state of one price question, with "Volver" to the price history (R-K46)."""
+    return {
+        **focus_state(_SCREEN, record=product.id, draft=None if draft is None else dict(draft)),
+        "field": focus_step,
+        "target": [_SCREEN, product.id],
+    }
+
+
 async def _ask_which_supplier(ctx: CatalogContext, product: products.Product) -> None:
-    await ctx.set_focus("price_supplier_search", focus_state(_SCREEN, record=product.id))
-    await show(ctx, "CA-183", record=_heading(ctx, product))
+    """Ask for part of the supplier's name (CA-183), with "Volver" (R-K46)."""
+    await ask_at(ctx, "price_supplier_search", _question_state(product, "price_supplier_search"))
+    await show(ctx, "CA-183", [back_row(ctx)], record=_heading(ctx, product))
 
 
 @step("price_supplier", "add_price")
@@ -191,7 +204,7 @@ async def _typed_supplier(ctx: CatalogContext, msg: InboundMessage, text: str) -
         await _ask_which_supplier(ctx, product)
         return
     hits = await catalog_search.search(ctx.conn, text, kinds=_SUPPLIER_HITS, limit=_FOUND_ROWS)
-    await ctx.set_focus("price_supplier_search", focus_state(_SCREEN, record=product.id))
+    await ask_at(ctx, "price_supplier_search", _question_state(product, "price_supplier_search"))
     if not hits:
         to_prices = back(ctx, ids.button_id(_SCREEN, record=product.id))
         await show(ctx, "CA-103", [to_prices], record=_heading(ctx, product))
@@ -213,11 +226,13 @@ async def _picked_supplier(ctx: CatalogContext, msg: InboundMessage, arg: str) -
 
 
 async def _ask_amount(ctx: CatalogContext, product: products.Product, supplier: parties.Party) -> None:
-    state = focus_state(_SCREEN, record=product.id, draft={"supplier": supplier.id})
-    await ctx.set_focus("price_amount", state)
+    """Ask for the new price (CA-184), with "Volver" (R-K46)."""
+    state = _question_state(product, "price_amount", {"supplier": supplier.id})
+    await ask_at(ctx, "price_amount", state)
     await show(
         ctx,
         "CA-184",
+        [back_row(ctx)],
         record=_heading(ctx, product),
         unit=product.purchase_unit or ctx.texts[texts_es.UNKNOWN_UNIT],
         currency_word=currency_word(ctx.texts, supplier.currency),
@@ -233,7 +248,7 @@ async def _typed_amount(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
         return
     amount = parse_amount(text)
     if amount is None:
-        await show(ctx, "CA-185", record=_heading(ctx, product))
+        await show(ctx, "CA-185", [back_row(ctx)], record=_heading(ctx, product))
         return
     today = ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
     new = prices.NewPrice(
@@ -323,11 +338,13 @@ async def _picked_price(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
 
 
 async def _ask_correct_amount(ctx: CatalogContext, product: products.Product, price: prices.Price) -> None:
-    state = focus_state(_SCREEN, record=product.id, draft={"price": price.id})
-    await ctx.set_focus("price_fix_amount", state)
+    """Ask for the corrected price (CA-187), with "Volver" (R-K46)."""
+    state = _question_state(product, "price_fix_amount", {"price": price.id})
+    await ask_at(ctx, "price_fix_amount", state)
     await show(
         ctx,
         "CA-187",
+        [back_row(ctx)],
         record=_heading(ctx, product),
         unit=product.purchase_unit or ctx.texts[texts_es.UNKNOWN_UNIT],
         currency_word=currency_word(ctx.texts, price.currency),
@@ -347,7 +364,7 @@ async def _typed_correction(ctx: CatalogContext, msg: InboundMessage, text: str)
         return
     amount = parse_amount(text)
     if amount is None:
-        await show(ctx, "CA-185", record=_heading(ctx, product))
+        await show(ctx, "CA-185", [back_row(ctx)], record=_heading(ctx, product))
         return
     # The correction is of the same quote: its supplier, currency and date stay.
     new = prices.NewPrice(
@@ -372,6 +389,54 @@ async def _typed_correction(ctx: CatalogContext, msg: InboundMessage, text: str)
         month=month(old.priced_on),
     )
     await _show_history(ctx, product)
+
+
+async def _reask_supplier_search(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for part of the supplier's name again for "Volver" (R-K46)."""
+    require(ctx.areas, "add_price")
+    record = state.get("record")
+    product = await _product(ctx, record if isinstance(record, int) else None)
+    if state.get("screen") != _SCREEN or product is None:
+        await ctx.open("products", msg)
+        return
+    await _ask_which_supplier(ctx, product)
+
+
+async def _reask_amount(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the new price again for "Volver" (R-K46)."""
+    require(ctx.areas, "add_price")
+    record = state.get("record")
+    product = await _product(ctx, record if isinstance(record, int) else None)
+    draft = state.get("draft")
+    supplier_id = draft.get("supplier") if isinstance(draft, Mapping) else None
+    supplier = await supplier_of(ctx, supplier_id if isinstance(supplier_id, int) else None)
+    if state.get("screen") != _SCREEN or product is None or supplier is None:
+        await ctx.open("products", msg)
+        return
+    await _ask_amount(ctx, product, supplier)
+
+
+async def _reask_fix_amount(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the corrected price again for "Volver" (R-K46)."""
+    require(ctx.areas, "add_price")
+    record = state.get("record")
+    product = await _product(ctx, record if isinstance(record, int) else None)
+    draft = state.get("draft")
+    price_id = draft.get("price") if isinstance(draft, Mapping) else None
+    if state.get("screen") != _SCREEN or product is None or not isinstance(price_id, int):
+        await ctx.open("products", msg)
+        return
+    old = await _correctable(ctx, product, str(price_id))
+    if old is None:
+        # Corrected from another chat meanwhile.
+        await _show_history(ctx, product)
+        return
+    await _ask_correct_amount(ctx, product, old)
+
+
+REASK["price_supplier_search"] = _reask_supplier_search
+REASK["price_amount"] = _reask_amount
+REASK["price_fix_amount"] = _reask_fix_amount
 
 
 async def _store(ctx: CatalogContext, price: prices.NewPrice) -> None:

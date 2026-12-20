@@ -5,13 +5,16 @@ A merged product can be separated again; a name can be removed or made into its 
 
 from __future__ import annotations
 
-from typing import Final
+from collections.abc import Mapping
+from typing import Any, Final
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.modules.catalog import ids, products, texts_es
+from invoicebot.modules.catalog.back import REASK, ask_at, back_row
 from invoicebot.modules.catalog.format import numbered
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.normalize import normalize
+from invoicebot.modules.catalog.rights import require
 from invoicebot.modules.catalog.view import back, button, clip, show
 
 #: With "Más" and "Volver" a page fills the list's 10 rows (R-C22).
@@ -176,16 +179,45 @@ async def _pressed_name(
 
 
 async def _offer(ctx: CatalogContext, product: products.Product, alias: products.Alias) -> None:
-    state = focus_state("product", record=product.id, draft={"alias": alias.id})
-    await ctx.set_focus(_CHOOSING, state)
+    """Offer what to do with a name (CA-234), with "Volver" to the names list (R-C16, R-K46)."""
+    state = {
+        **focus_state("product", record=product.id, draft={"alias": alias.id}),
+        "field": _CHOOSING,
+        "target": ["prodnames", product.id],
+    }
+    await ask_at(ctx, _CHOOSING, state)
     pair = str(product.id)
     rows = [
         button(ids.button_id("aliassplit", pair, alias.id), ctx.texts[texts_es.MAKE_PRODUCT]),
         button(ids.button_id("aliasdel", pair, alias.id), ctx.texts[texts_es.REMOVE]),
         button(ids.button_id("product", record=product.id), ctx.texts[texts_es.CANCEL]),
+        back_row(ctx),
     ]
     source = ctx.texts[texts_es.ALIAS_SOURCES[alias.source]]
     await show(ctx, "CA-234", rows, record=product.name, name=clip(alias.raw), source=source)
+
+
+async def _reask_choice(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Offer what to do with a name again for "Volver" (R-K46)."""
+    require(ctx.areas, "merge")
+    draft = state.get("draft")
+    if state.get("screen") != "product" or not isinstance(draft, Mapping) or "alias" not in draft:
+        await ctx.open("products", msg)
+        return
+    record = state.get("record")
+    product = await _unmerged(ctx, record if isinstance(record, int) else None)
+    if product is None:
+        await ctx.open("products", msg)
+        return
+    removable = await products.removable_aliases(ctx.conn, product.id, _name_key(ctx, product))
+    alias = next((alias for alias in removable if alias.id == draft["alias"]), None)
+    if alias is None:
+        await _show_names(ctx, product)
+        return
+    await _offer(ctx, product, alias)
+
+
+REASK[_CHOOSING] = _reask_choice
 
 
 @screen("prodalias", "merge")
