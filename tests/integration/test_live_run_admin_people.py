@@ -122,7 +122,7 @@ async def test_the_owner_invites_a_person_who_joins_by_link(bot: _Bot) -> None:
     menu = _one(await _say(bot, "/admin"), "AD-001")
     assert {"Personas", "Permisos", "Mensajes", "Módulos", "Salir"} <= set(_titles(menu))
     people = _one(await _tap(bot, menu, "Personas"), "AD-002")
-    assert _titles(people) == ["Invitar", "Salir"]
+    assert _titles(people) == ["Invitar", "Volver", "Salir"]
     _one(await _tap(bot, people, "Invitar"), "AD-008")
     areas = _one(await _say(bot, "Ana"), "AD-009")
     chosen = (await _tap(bot, areas, "Recibos"))[-1]
@@ -172,7 +172,7 @@ async def test_permissions_are_given_and_taken(bot: _Bot) -> None:
     """R-K24, live-run #8 and #9: AD-018, AD-003, AD-004, AD-005, AD-006."""
     ana = await _invite_by_telegram(bot, "Ana", ANA)
     home = _one(await _menu(bot, "Permisos"), "AD-018")
-    assert _titles(home) == ["Ver permisos", "Dejar a cargo", "Salir"]
+    assert _titles(home) == ["Ver permisos", "Dejar a cargo", "Volver", "Salir"]
     card = await _card(bot, "Ana")
     assert "Recibos" in card["text"]
 
@@ -244,7 +244,7 @@ async def test_a_guest_asks_to_join_and_is_approved(bot: _Bot) -> None:
     await bot.telegram(GUEST)
     assert len(bot.answers()) == answered
     notice = _one(await bot.queued(), "AD-140")
-    assert _titles(notice) == ["Aprobar", "Rechazar"]
+    assert _titles(notice) == ["Aprobar", "Rechazar", "Después"]
     people = _one(await _menu(bot, "Personas"), "AD-002")
     assert "Solicitudes (1)" in _titles(people)
     _one(await _tap(bot, people, "Solicitudes (1)"), "AD-169")
@@ -291,7 +291,7 @@ async def test_later_pages_of_the_people_lists_go_back_to_the_first(bot: _Bot) -
     home = _one(await _menu(bot, "Permisos"), "AD-018")
     perms_first = _one(await _tap(bot, home, "Ver permisos"), "AD-003")
     assert len(perms_first["buttons"]) <= 10
-    assert "Volver" not in _titles(perms_first)
+    assert _titles(perms_first)[-1] == "Volver"
     perms_second = _one(await _tap(bot, perms_first, "Más"), "AD-003")
     assert len(perms_second["buttons"]) <= 10
     assert "Volver" in _titles(perms_second)
@@ -303,7 +303,7 @@ async def test_later_pages_of_the_people_lists_go_back_to_the_first(bot: _Bot) -
 
     covered_first = _one(await _tap(bot, home, "Dejar a cargo"), "AD-019")
     assert len(covered_first["buttons"]) <= 10
-    assert "Volver" not in _titles(covered_first)
+    assert _titles(covered_first)[-1] == "Volver"
     covered_second = _one(await _tap(bot, covered_first, "Más"), "AD-019")
     assert len(covered_second["buttons"]) <= 10
     assert "Volver" in _titles(covered_second)
@@ -315,7 +315,7 @@ async def test_later_pages_of_the_people_lists_go_back_to_the_first(bot: _Bot) -
 
     holders_first = _one(await _tap(bot, covered_back, "Ana"), "AD-020")
     assert len(holders_first["buttons"]) <= 10
-    assert "Volver" not in _titles(holders_first)
+    assert _titles(holders_first)[-1] == "Volver"
     holders_second = _one(await _tap(bot, holders_first, "Más"), "AD-020")
     assert len(holders_second["buttons"]) <= 10
     assert "Volver" in _titles(holders_second)

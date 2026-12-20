@@ -422,6 +422,7 @@ async def test_an_invite_neither_offers_catalogo_nor_takes_a_forged_choice(chats
         "Recibos",
         "Contenedor",
         "Listo",
+        "Volver",
     ]
 
     forged = await chats.send(OWNER, button_id="ad_choose_catalogo")

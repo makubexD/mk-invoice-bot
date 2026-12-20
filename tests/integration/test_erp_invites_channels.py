@@ -534,10 +534,10 @@ async def test_a_person_id_clash_is_not_reported_as_a_taken_number(
 
 @pytest.mark.parametrize("bot_username", [None], indirect=True)
 async def test_without_a_bot_username_only_whatsapp_is_offered(world: _World) -> None:
-    """E-D012: with no telegram_bot_username, AD-011 offers only the WhatsApp button."""
+    """E-D012, R-K46: with no telegram_bot_username, AD-011 offers only WhatsApp, then "Volver"."""
     question = await world.to_channel_question()
 
-    assert [button.title for button in question.buttons] == ["WhatsApp"]
+    assert [button.title for button in question.buttons] == ["WhatsApp", "Volver"]
 
 
 async def test_the_invite_area_choice_lists_gastos_after_embarques(world: _World) -> None:
@@ -634,7 +634,7 @@ async def test_a_card_with_its_country_code_adds_the_person_and_offers_telegram(
     added = await _share(world, [f"+{ABROAD}"])
 
     assert added.rule_id == "AD-016"
-    assert [b.title for b in added.buttons] == ["Vincular Telegram"]
+    assert [b.title for b in added.buttons] == ["Vincular Telegram", "Volver"]
     assert await _numbers(world) == [ABROAD]
 
 
@@ -674,7 +674,7 @@ async def test_a_card_with_two_numbers_asks_which(world: _World) -> None:
     asked = await _share(world, [f"+{ABROAD}", f"+{ASSUMED}"])
 
     assert asked.rule_id == "AD-758"
-    assert [b.title for b in asked.buttons] == [f"+{ABROAD}", f"+{ASSUMED}"]
+    assert [b.title for b in asked.buttons] == [f"+{ABROAD}", f"+{ASSUMED}", "Volver"]
     assert (await world.press(asked, f"+{ASSUMED}")).rule_id == "AD-016"
     assert await _numbers(world) == [ASSUMED]
 

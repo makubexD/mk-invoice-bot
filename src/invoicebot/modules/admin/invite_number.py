@@ -44,13 +44,17 @@ class _Candidate:
 
 @dataclass(frozen=True)
 class NumberStep:
-    """What the number question needs: who may link, the bot's username and the way back to the menu."""
+    """What the number question needs: who may link, the bot's username and the way back (R-K46)."""
 
     roles: Roles
     bot_username: str | None
     menu: Callable[[ModuleContext], Awaitable[None]]
     #: The button id that asks a person for their Telegram link (R-K40).
     link_prefix: str
+    #: The "Volver" button of the question open at a number step (R-K46).
+    back: Callable[[str], Button]
+    #: The saved screen's "Volver" to the people list (R-K46).
+    people: Button
 
 
 def _typed_number(text: str) -> _Candidate | None:
@@ -74,13 +78,13 @@ async def answer(ctx: ModuleContext, msg: InboundMessage, step: NumberStep) -> N
     if state is None:
         await step.menu(ctx)
         return
-    state = _asked(state)
+    state = asked(state)
     # Back to the question first, so no older confirm or choice button can still be pressed.
     await ctx.set_focus(NUMBER_STEP, state)
     if msg.shared_card is None:
         found = _typed_number(msg.text)
         if found is None:
-            await ctx.reply("AD-014")
+            await ctx.reply("AD-014", buttons=(step.back(NUMBER_STEP),))
             return
         await _use(ctx, state, found, step)
         return
@@ -97,9 +101,7 @@ async def _take_card(ctx: ModuleContext, state: dict[str, Any], card: SharedCard
     elif len(found) == 1:
         await _use(ctx, state, found[0], step)
     else:
-        await ctx.set_focus(_CHOICE_STEP, {**state, "numbers": [[c.number, c.sure] for c in found]})
-        buttons = tuple(Button(id=f"{_PICK_PREFIX}{tag_of(c.number)}", title=f"+{c.number}") for c in found)
-        await ctx.reply("AD-758", buttons=buttons, name=state["name"])
+        await _ask_choice(ctx, state, found, step)
 
 
 def _distinct(found: list[_Candidate]) -> list[_Candidate]:
@@ -111,31 +113,58 @@ def _distinct(found: list[_Candidate]) -> list[_Candidate]:
     return list(kept.values())
 
 
+async def _ask_choice(
+    ctx: ModuleContext, state: dict[str, Any], found: list[_Candidate], step: NumberStep
+) -> None:
+    """Ask which of a card's numbers is the person's (AD-758)."""
+    await ctx.set_focus(_CHOICE_STEP, {**state, "numbers": [[c.number, c.sure] for c in found]})
+    buttons = [Button(id=f"{_PICK_PREFIX}{tag_of(c.number)}", title=f"+{c.number}") for c in found]
+    await ctx.reply("AD-758", buttons=(*buttons, step.back(_CHOICE_STEP)), name=state["name"])
+
+
+async def _ask_confirm(
+    ctx: ModuleContext, state: dict[str, Any], found: _Candidate, step: NumberStep
+) -> None:
+    """Ask to confirm a number whose country code was assumed (AD-764)."""
+    await ctx.set_focus(_CONFIRM_STEP, {**state, "numbers": [[found.number, False]]})
+    buttons = (
+        Button(id=f"{_CONFIRM_PREFIX}{tag_of(found.number)}", title=ctx.texts[texts.NUMBER_YES]),
+        Button(id=_OTHER_BUTTON, title=ctx.texts[texts.NUMBER_OTHER]),
+        step.back(_CONFIRM_STEP),
+    )
+    await ctx.reply("AD-764", buttons=buttons, name=state["name"], number=f"+{found.number}")
+
+
 async def _use(ctx: ModuleContext, state: dict[str, Any], found: _Candidate, step: NumberStep) -> None:
     """Add a sure number; ask to confirm one whose country code was assumed (AD-764)."""
     if found.sure:
         await _add(ctx, state, found.number, step)
         return
-    await ctx.set_focus(_CONFIRM_STEP, {**state, "numbers": [[found.number, False]]})
-    buttons = (
-        Button(id=f"{_CONFIRM_PREFIX}{tag_of(found.number)}", title=ctx.texts[texts.NUMBER_YES]),
-        Button(id=_OTHER_BUTTON, title=ctx.texts[texts.NUMBER_OTHER]),
-    )
-    await ctx.reply("AD-764", buttons=buttons, name=state["name"], number=f"+{found.number}")
+    await _ask_confirm(ctx, state, found, step)
+
+
+async def ask_again(ctx: ModuleContext, step: str, state: dict[str, Any], question: NumberStep) -> None:
+    """Ask the open choice or confirm question of ``step`` again for a stale press (R-K46)."""
+    if step == _CONFIRM_STEP:
+        number, sure = state["numbers"][0]
+        await _ask_confirm(ctx, asked(state), _Candidate(number, sure), question)
+        return
+    found = [_Candidate(number, sure) for number, sure in state["numbers"]]
+    await _ask_choice(ctx, asked(state), found, question)
 
 
 async def press(ctx: ModuleContext, button: str, step: NumberStep) -> None:
     """Answer a choice or a confirm press; an old one only shows the menu."""
     confirm, choice = _state(ctx, _CONFIRM_STEP), _state(ctx, _CHOICE_STEP)
     if confirm is not None and button == _OTHER_BUTTON:
-        await ctx.set_focus(NUMBER_STEP, _asked(confirm))
-        await ctx.reply("AD-767", name=confirm["name"])
+        await ctx.set_focus(NUMBER_STEP, asked(confirm))
+        await ctx.reply("AD-767", buttons=(step.back(NUMBER_STEP),), name=confirm["name"])
         return
     if confirm is not None and (found := _pressed(confirm, button, _CONFIRM_PREFIX)) is not None:
         await _add(ctx, confirm, found.number, step)
         return
     if choice is not None and (found := _pressed(choice, button, _PICK_PREFIX)) is not None:
-        await _use(ctx, _asked(choice), found, step)
+        await _use(ctx, asked(choice), found, step)
         return
     await step.menu(ctx)
 
@@ -148,7 +177,7 @@ def _pressed(state: dict[str, Any], button: str, prefix: str) -> _Candidate | No
     return None
 
 
-def _asked(state: dict[str, Any]) -> dict[str, Any]:
+def asked(state: dict[str, Any]) -> dict[str, Any]:
     """The state of the number question itself, without the numbers being chosen or confirmed."""
     return {key: value for key, value in state.items() if key != "numbers"}
 
@@ -162,8 +191,7 @@ def _state(ctx: ModuleContext, *steps: str) -> dict[str, Any] | None:
 async def _add(ctx: ModuleContext, state: dict[str, Any], number: str, step: NumberStep) -> None:
     """Add the person with a free number (AD-016, E-D010); else say it is taken (AD-015)."""
     if ctx.address_taken("whatsapp", number) or await store.whatsapp_taken(ctx.conn, number):
-        await ctx.set_focus(NUMBER_STEP, _asked(state))
-        await ctx.reply("AD-015")
+        await _taken(ctx, state, step)
         return
     try:
         # A savepoint: another admin can add the number after the check above (AD-015).
@@ -174,16 +202,22 @@ async def _add(ctx: ModuleContext, state: dict[str, Any], number: str, step: Num
     except UniqueViolation as err:
         if err.diag.constraint_name != store.WHATSAPP_UNIQUE:
             raise
-        await ctx.set_focus(NUMBER_STEP, _asked(state))
-        await ctx.reply("AD-015")
+        await _taken(ctx, state, step)
         return
     ctx.person_added(person)
     await history.record(
         ctx, "person_added", person.profile_id, {"areas": state["areas"], "channel": "whatsapp"}
     )
     await ctx.close_focus()
-    buttons: tuple[Button, ...] = ()
+    buttons: list[Button] = []
     if step.bot_username is not None and step.roles.may_link(ctx.person, person.profile_id):
         link_id = f"{step.link_prefix}{tag_of(person.profile_id)}"
-        buttons = (Button(id=link_id, title=ctx.texts[texts.LINK_TELEGRAM]),)
-    await ctx.reply("AD-016", buttons=buttons, name=person.display_name, number=number)
+        buttons.append(Button(id=link_id, title=ctx.texts[texts.LINK_TELEGRAM]))
+    buttons.append(step.people)
+    await ctx.reply("AD-016", buttons=tuple(buttons), name=person.display_name, number=number)
+
+
+async def _taken(ctx: ModuleContext, state: dict[str, Any], step: NumberStep) -> None:
+    """Say the number is taken and keep the number question open with its "Volver" (AD-015, R-K46)."""
+    await ctx.set_focus(NUMBER_STEP, asked(state))
+    await ctx.reply("AD-015", buttons=(step.back(NUMBER_STEP),))

@@ -159,6 +159,8 @@ Built (2026-12-20): "Volver" (`res_home_0`) on the first list page and the month
 | Asks and confirms with "Cancelar" (AD-048..063, 07x, 08x, 62x, 64x, 66x) | C    | no change                                 |
 | AD-801 Google link                                                       | N    | the Google screen                         |
 
+Built (2026-12-20): "Volver" is chosen by the step in the button id (`ad_prev_<step>`, no trail) and `ad_home` on AD-002 and AD-018; the join card (AD-140, pushed and from the list) has "Después" (`ad_jlater`), and AD-169 has "Volver" to AD-002. AD-801 and the confirms stay as they are.
+
 ## Capture (invoices) and the kernel
 
 | Screen                                                | Kind | Volver goes to                          |
