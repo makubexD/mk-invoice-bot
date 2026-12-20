@@ -178,12 +178,12 @@ Reference: `ask_at`, `back_row` and `@screen("back")` in `modules/expenses/scree
 - Add `def back_row(ctx: ModuleContext, quote_id: int) -> Button`: raise `RuntimeError` without a focus; `trail = focus.state.get("trail") or []`. Empty: `button("open", ctx.texts["VE-139"], quote_id)`. Else `button("pback", ctx.texts["VE-139"], f"{quote_id}_{len(trail)}.{focus.step}_{focus.state['ask']}")`. Call it after `ask_at`.
 - Add `@screen("pback")`, `arg` = `<quote>_<len>.<step>_<ask>`:
   - `quote_arg, _, rest = arg.partition("_")`.
-  - If there is no focus, it is another module's, or its step does not start with `pay_` or its `quote` differs: `await SCREENS["open"](ctx, seams, msg, quote_arg)`. Never go to home, which would take another module's focus.
+  - If there is no focus, it is another module's, or its step does not start with `pay_` or `"ask"` is not in its state (the close note has none; read it with `.get`), or `str(focus.state.get("quote")) != quote_arg`: `await SCREENS["open"](ctx, seams, msg, quote_arg)`. Never go to home, which would take another module's focus.
   - If `rest != f"{len(trail)}.{step}_{ask}"`: `await ask_again(ctx, seams, msg)` (an old or second press goes back at most once).
   - `previous = step_back(state)`. None: open the card. Else `await ctx.set_focus(*previous)` and `await ask_again(ctx, seams, msg)`.
 - `ask_again`: add an `ACCOUNT_AMOUNT` branch. Today it falls into `_ask_account`, which would turn "Volver" to VE-056 into VE-055. The branch calls `_ask_account_amount` with `account_of(...)`, or `_ask_account` when that is None.
 - VE-054, VE-075 and VE-056 get `buttons=(back_row(ctx, quote.id),)`. VE-055 appends it to its rows.
-- `_ACCOUNT_ROWS` becomes 9.
+- `accounts()` and `_ACCOUNT_ROWS` stay as they are (`account_of` uses them to validate). Only the rows `_ask_account` lists are cut to 9, to leave room for "Volver", with a `shortcut:` comment.
 
 Tests: VE-054 and VE-075 "Volver" show the card, nothing saved; type the amount, "Volver" on VE-055 asks VE-054 again; an account of another currency, then VE-056 "Volver" asks VE-055; pressing the same "Volver" twice goes back once; "Volver" pressed while another module holds the focus shows the card and leaves that focus; 10 configured accounts give at most 10 rows; "Cambiar" on VE-059 gives a VE-054 whose "Volver" goes to the card.
 
@@ -198,6 +198,7 @@ Files: `sales/screens_pay.py`, `test_sales_pay_ask.py`.
 - VE-078 (`_sent_proof`): `back_row`.
 - VE-059 (`show`): `(*_confirm_buttons(ctx, draft), back_row(ctx, quote.id))`, four buttons, so a list.
 - VE-060 (`_ask_date`): `back_row`.
+- Stale summary guard: with one `ask` for the whole flow, an old "Confirmar" could save values the person has since changed. `show` sets `draft["shown"] = new_ask()` before `ask_at`; `_confirm_buttons` puts `draft["shown"]` (not `ask`) in the three ids; `confirming` compares `arg` with `str(draft.get("shown"))`. Test: at VE-059, go back, change the amount, reach VE-059 again, press the first "Confirmar": nothing is written and the current summary is shown.
 
 Tests: VE-057 and VE-078 "Volver" ask VE-055 (or VE-056 when that was asked); VE-059 "Volver" asks the evidence again, and after a single reply file it asks VE-055 without taking the file again; VE-060 "Volver" shows VE-059; with several reply files "Volver" from VE-059 shows VE-068; 12 reply files give 10 rows; nothing is written before "Confirmar". Update the title list near line 55.
 
@@ -212,6 +213,7 @@ Files: `sales/split.py`, `test_sales_split.py`.
 - `_start` gives the draft a new `ask`, which would empty the trail: its first `_ask_part` calls `ask_at(..., same_flow=True)` (pass a `same_flow: bool = False` argument through `_ask_part`).
 - VE-064 and VE-066 get `screens_pay.back_row(ctx, quote.id)`.
 - VE-063 and VE-065 get a last button `button("open", ctx.texts["VE-143"], quote.id)` ("Cancelar": shows the card and drops the draft).
+- Same stale guard as step 10: `_over` and `_check` set `draft["shown"] = new_ask()` before `ask_at`; `pfavor`, `pshare` and `psok` carry and check `shown` instead of `ask`. Test: after "Volver" and a changed amount, the old "Queda a favor" and "Confirmar" write nothing.
 
 Tests: with three quotations, VE-064 for the second part, "Volver" asks the first part again and the second is dropped; "Volver" on the first part shows VE-063; "Cambiar" on VE-065 then "Volver" shows VE-063, not VE-065; VE-066 "Volver" goes before the first part; "Cancelar" on VE-063 and VE-065 shows the card and writes nothing; an old "Confirmar" afterwards writes nothing. Update the title list near line 138.
 
@@ -232,7 +234,8 @@ Test: `uv run pytest -q tests/integration/test_sales_payments.py tests/integrati
 
 Files: `docs/plan-erp-back-button.md`, plus any test file that still expects an old button list.
 
-- Run the Sales test files only (the full suite runs in CI) and fix what still compares old button lists (likely `test_live_run_sales.py`, `test_sales_card.py`, `test_sales_channels.py`).
+- In `screens_lines.py`: `ask_next`'s no-lines branch calls `ask_lines` only when the focus is None or this module's, and `_OFFER_ROWS` gets a `shortcut:` comment (the 8th candidate is not listed; typing its exact name still matches it).
+- Run the Sales test files only (the full suite runs in CI) and fix what still compares old button lists (likely `test_live_run_sales.py`, `test_sales_stale_draft.py`, `test_sales_mail_events.py`, `test_sales_walk_2.py`, `test_sales_card.py`, `test_sales_channels.py`).
 - Roadmap: phase 2 gets this plan's name and "done" with the date.
 
 Test: `uv run pytest -q tests/integration/test_sales_*.py tests/integration/test_live_run_sales.py`
