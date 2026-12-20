@@ -19,6 +19,7 @@ import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
+from pydantic import ValidationError
 
 from bank_pdfs import month_lines_of, statement_pdf
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
@@ -44,9 +45,11 @@ from integration.test_bank_intake import (
 )
 from invoicebot.channels.base import Attachment, InboundMessage, OutboundMessage
 from invoicebot.kernel import held_files
+from invoicebot.kernel import store as kernel_store
+from invoicebot.kernel.registry import K_FILE, PARKED_STEP
 from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.bank import api
+from invoicebot.modules.bank import api, intake
 from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.queue.worker import HEAVY
 from invoicebot.store.messages import store_inbound
@@ -549,3 +552,92 @@ async def test_estado_de_cuenta_for_a_month_already_filed_answers_already_filed(
     assert len(bank.uploads()) == 1
     assert list(await bank.rows()) == ["BA-PEN"]
     assert await _held_rows(bank.pool) == []
+
+
+async def test_estado_de_cuenta_when_the_second_read_is_not_a_statement_captures_once(
+    bank: _Bank,
+) -> None:
+    """R-G54: a held file no longer read as a statement on "Estado de cuenta" goes to capture, not BA-006."""
+    before = await _captured(bank.pool)
+    pending = {"channel": "telegram", "external_id": "another#k"}
+    async with bank.pool.connection() as conn, conn.transaction():
+        await kernel_store.set_focus(conn, OWNER, "bank", PARKED_STEP, {K_FILE: pending}, NOW)
+    question = await bank.send(_pen())
+    message_id = _external_id(bank.chat)
+    assert bank.chat._message is not None
+    media_ref = bank.chat._message.attachments[0].media_ref
+    bank.media.put(media_ref, statement_pdf(["FACTURA ELECTRONICA", "Total 100.00"]), PDF, "estado.pdf")
+
+    replies = await _press(bank, _button(question, "k_of_yes:"))
+
+    assert [r.rule_id for r in replies] == ["BR-S09"]
+    assert [b.title for r in replies for b in r.buttons] == []
+    assert await _captured(bank.pool) == before | {f"{message_id}#k"}
+    assert await _held_rows(bank.pool) == []
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+    async with bank.pool.connection() as conn:
+        focus = await kernel_store.get_focus(conn, OWNER)
+    assert focus is not None
+    assert (focus.step, focus.state) == (PARKED_STEP, {K_FILE: pending})
+
+
+async def test_yes_press_when_the_offer_take_fails_still_captures_the_file_once(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G54: an offer take that raises on "Estado de cuenta" still hands the held file to capture once."""
+
+    async def failing(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("synthetic take failure")
+
+    monkeypatch.setattr(intake, "take_statement", failing)
+    before = await _captured(bank.pool)
+    question = await bank.send(_pen())
+    message_id = _external_id(bank.chat)
+
+    replies = await _press(bank, _button(question, "k_of_yes:"))
+
+    assert [r.rule_id for r in replies] == ["K-001", "BR-S09"]
+    assert await _captured(bank.pool) == before | {f"{message_id}#k"}
+    assert await _held_rows(bank.pool) == []
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
+async def test_release_due_raises_when_one_row_fails_and_releases_the_others(bank: _Bank) -> None:
+    """R-G54: one failing held row does not stop the release loop, and its error is raised after."""
+    before = await _captured(bank.pool)
+    await bank.send(_pen())
+    failing_id = _external_id(bank.chat)
+    await bank.send(_pen())
+    released_id = _external_id(bank.chat)
+    rows = await _held_rows(bank.pool)
+    assert len(rows) == 2
+    for row in rows:
+        await _expire(bank.pool, row.id)
+    async with bank.pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "UPDATE messages SET payload_json = %s::jsonb WHERE channel = 'telegram' AND external_id = %s",
+            ('{"not": "a message"}', failing_id),
+        )
+
+    with pytest.raises(ValidationError):
+        await _run_release_loop(bank.chat)
+
+    assert await _captured(bank.pool) == before | {f"{released_id}#k"}
+    assert [row.external_id for row in await _held_rows(bank.pool)] == [failing_id]
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
+async def test_a_sixth_pdf_with_five_held_goes_straight_to_capture(bank: _Bank) -> None:
+    """R-G54: with MAX_HELD_PER_SENDER files held, the next PDF goes to capture with no question."""
+    for _ in range(held_files.MAX_HELD_PER_SENDER):
+        assert [r.rule_id for r in await bank.send(_pen())] == [QUESTION_BA]
+    assert len(await _held_rows(bank.pool)) == held_files.MAX_HELD_PER_SENDER
+    before = await _captured(bank.pool)
+
+    replies = await bank.send(_pen())
+
+    sixth_id = _external_id(bank.chat)
+    assert [r.rule_id for r in replies] == ["BR-S09"]
+    assert await _captured(bank.pool) == before | {sixth_id}
+    assert len(await _held_rows(bank.pool)) == held_files.MAX_HELD_PER_SENDER
+    assert (bank.uploads(), await bank.rows()) == ([], {})

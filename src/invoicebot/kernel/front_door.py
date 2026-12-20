@@ -18,7 +18,14 @@ from invoicebot.config.models import DB_PERSON_ID_PATTERN, HeldNotices
 from invoicebot.kernel import file_question, held_files, store, texts_es
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
-from invoicebot.kernel.context import KernelContext, KernelServices, ReceiptTake, context_for, fit
+from invoicebot.kernel.context import (
+    KernelContext,
+    KernelServices,
+    ReceiptTake,
+    capture_copy,
+    context_for,
+    fit,
+)
 from invoicebot.kernel.file_question import KERNEL_PRESSES
 from invoicebot.kernel.held import NOTICES_PRESS, release
 from invoicebot.kernel.menu import module_entries
@@ -401,15 +408,20 @@ class FrontDoor:
         offer = module.offer
         if offer is None:
             return await self._capture_or_db_person(conn, msg, close_focus=close_focus)
+        held_row: tuple[int, str] | None = None
         async with conn.transaction():
             await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
-            if not await store_inbound(conn, msg):
-                return True  # a redelivered file already holds a row
-            await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
-            if close_focus:
-                await store.close_focus(conn, msg.profile_id)
-            row_id = await held_files.insert(conn, msg, module.name, self.held_file_check_minutes)
-            marker = await after.mark(conn, module)
+            if await held_files.count_for(conn, msg.profile_id) < held_files.MAX_HELD_PER_SENDER:
+                if not await store_inbound(conn, msg):
+                    return True  # a redelivered file already holds a row
+                await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
+                if close_focus:
+                    await store.close_focus(conn, msg.profile_id)
+                row_id = await held_files.insert(conn, msg, module.name, self.held_file_check_minutes)
+                held_row = (row_id, await after.mark(conn, module))
+        if held_row is None:
+            return await self._capture_or_db_person(conn, msg, close_focus=close_focus)
+        row_id, marker = held_row
         after.start(
             module,
             [held_files.check_job(module, msg, row_id, self.held_file_minutes, self.services, self.texts)],
@@ -443,7 +455,8 @@ class FrontDoor:
                     await self._capture_copy(conn, held_msg)
                     return True
                 ctx = await context_for(conn, msg, module, None, self.texts, self.services)
-                await _handle_safely(ctx, held_msg, handler=module.offer.take)
+                if not await _handle_safely(ctx, held_msg, handler=module.offer.take):
+                    await self._capture_copy(conn, held_msg)
                 markers = await self._mark_after_commit(conn, ctx)
         except BaseException:
             if ctx is not None:
@@ -459,9 +472,7 @@ class FrontDoor:
     async def _capture_copy(self, conn: AsyncConnection[Any], held_msg: InboundMessage) -> None:
         """Hand the held file to capture as a copy with ``#k``, the D4 way (R-G54)."""
         if self.services.capture is not None:
-            await self.services.capture(
-                conn, held_msg.model_copy(update={"external_id": f"{held_msg.external_id}#k"})
-            )
+            await self.services.capture(conn, capture_copy(held_msg))
 
     async def _take_module(
         self, conn: AsyncConnection[Any], module_name: str, msg: InboundMessage
@@ -595,9 +606,7 @@ class FrontDoor:
                 await ctx.set_focus(ctx.focus.step, ctx.focus.state)
         elif press == PRESS_CAPTURE and ctx.services.capture is not None:
             # D4: the copy is a new message for capture, so a redelivery of the press adds nothing.
-            await ctx.services.capture(
-                ctx.conn, pending.model_copy(update={"external_id": f"{pending.external_id}#k"})
-            )
+            await ctx.services.capture(ctx.conn, capture_copy(pending))
 
     async def _context(
         self, conn: AsyncConnection[Any], msg: InboundMessage, module: Module

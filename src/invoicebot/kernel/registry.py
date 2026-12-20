@@ -164,6 +164,9 @@ class ModuleContext(Protocol):
     async def capture_button(self, msg: InboundMessage) -> Button | None:
         """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""
 
+    async def capture_file(self, msg: InboundMessage) -> None:
+        """Hand ``msg``'s file to capture as the ``#k`` copy (R-G54)."""
+
     def refresh_all_menus(self) -> None:
         """Republish every person's Menú after the commit (R-A3)."""
 

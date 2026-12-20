@@ -229,7 +229,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         return await intake.recognise(task, msg, settings.current, seams, reading)
 
     async def take(ctx: ModuleContext, msg: InboundMessage) -> None:
-        await intake.take_statement(ctx, msg, settings.current, seams, reading)
+        await intake.take_statement(ctx, msg, settings.current, seams, reading, held=True)
 
     offer = FileOffer(
         recognise=recognise,

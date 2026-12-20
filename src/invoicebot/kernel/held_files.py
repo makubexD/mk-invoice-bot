@@ -21,7 +21,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, ChannelName, InboundMessage
 from invoicebot.kernel import store
-from invoicebot.kernel.context import KernelServices, fit, heading
+from invoicebot.kernel.context import KernelServices, capture_copy, fit, heading
 from invoicebot.kernel.registry import Module, TaskContext
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE
@@ -42,6 +42,9 @@ _OFFER_PRESS = re.compile(r"k_of_(yes|cap):([0-9]{1,18})")
 
 #: The longest ``recognise`` may run before the file goes to capture (R-G54).
 CHECK_TIMEOUT_S = 60
+
+#: Most held files one person may have waiting; further PDFs go to capture without a question (R-G54).
+MAX_HELD_PER_SENDER = 5
 
 INSERT_SQL = """
     INSERT INTO held_files (channel, external_id, profile_id, module, release_at)
@@ -78,6 +81,8 @@ RELEASE_DUE_SQL = """
 """
 
 DUE_SQL = "SELECT id, profile_id FROM held_files WHERE release_at <= now() ORDER BY id"
+
+COUNT_SQL = "SELECT count(*) FROM held_files WHERE profile_id = %s"
 
 
 @dataclass(frozen=True)
@@ -122,6 +127,13 @@ async def insert(conn: AsyncConnection[Any], msg: InboundMessage, module: str, c
     if row is None:
         raise RuntimeError("INSERT INTO held_files RETURNING id yielded no row")
     return int(row[0])
+
+
+async def count_for(conn: AsyncConnection[Any], profile_id: str) -> int:
+    """Return how many files ``profile_id`` has held now (R-G54)."""
+    cur = await conn.execute(COUNT_SQL, (profile_id,))
+    row = await cur.fetchone()
+    return 0 if row is None else int(row[0])
 
 
 async def take(conn: AsyncConnection[Any], row_id: int, profile_id: str) -> HeldRow | None:
@@ -231,17 +243,22 @@ async def release_row(
         await queue_message(conn, Addressee(channel, row_profile_id), note, rule_id=note_id)
     stored = await load_stored(conn, channel, external_id)
     if stored is not None and services.capture is not None:
-        await services.capture(conn, stored.model_copy(update={"external_id": f"{external_id}#k"}))
+        await services.capture(conn, capture_copy(stored))
 
 
 async def release_due(pool: Pool, services: KernelServices) -> None:
     """Release every row past its ``release_at``, one transaction each (R-G54).
 
-    One row's failure never stops the others.
+    One row's failure never stops the others; the first failure is raised after the loop so the
+    periodic runner logs it and alerts when it keeps happening.
+
+    Raises:
+        Exception: the first failure of a row, after every other row was tried.
     """
     async with pool.connection() as conn:
         cur = await conn.execute(DUE_SQL)
         due = [(int(row[0]), str(row[1])) for row in await cur.fetchall()]
+    first: Exception | None = None
     for row_id, profile_id in due:
         try:
             async with pool.connection() as conn, conn.transaction():
@@ -251,3 +268,7 @@ async def release_due(pool: Pool, services: KernelServices) -> None:
                 "held file release failed",
                 extra={"error_type": type(exc).__name__, "where": error_where(exc)},
             )
+            if first is None:
+                first = exc
+    if first is not None:
+        raise first
