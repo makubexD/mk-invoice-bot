@@ -81,6 +81,9 @@ Este mes pagadas a proveedores: 2 · S/ 96.00
 
 ## 5. Bancos: ITF, fees and currency exchange
 
+**Superseded in part (owner, 2026-12-19, E-D041):** ITF, fees and exchanges now come from the bank side, line by line:
+[mockups-bank-movements.md](mockups-bank-movements.md). E10 keeps only the category split.
+
 No screen of their own. "Impuestos y bancos" becomes two categories, **Impuestos** and **Bancos**. ITF and fees would
 come from the monthly statement, one total per account and month. One question for each exchange:
 
@@ -117,7 +120,7 @@ entries, loans from partners.
 | #   | Question                                    | Recommended answer                                                                                             |
 | --- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | 1   | From which month does the trail start?      | January of the year it is built. Older years stay as plain rows in the book.                                   |
-| 2   | ITF and fees: line by line from statements? | No. The rows you already enter move to "Bancos". Reading statements is not worth it for amounts this small.    |
+| 2   | ITF and fees: line by line from statements? | Superseded 2026-12-19 (E-D041): yes, line by line.                                                             |
 | 3   | Track the detracciones balance?             | Not at first. Leave section 4 out until the accountants say what balance they can send each month.             |
 | 4   | Who enters refund requests?                 | You, in three taps, when the accountants tell you. No mail reading.                                            |
 | 5   | Build it in one piece?                      | No: months and refunds first (sections 1 to 3), then the category split and exchanges. The rest only if asked. |
