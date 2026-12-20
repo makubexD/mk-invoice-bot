@@ -1137,9 +1137,9 @@ past days next to any typed by hand.
 The person types the sailing date, the vessel and the arrival date (EM-060). A sailing date after today is saved, and the
 operation reads as sailed. Nothing is changed.
 
-| Options                                                                                                              | Recommended and why                                                        |
-| -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| A. Refuse a sailing date after today (Lima) and say "La fecha de zarpe no puede ser posterior a hoy." / B. As today  | A: "Zarpó" states a fact; a typed future date is most likely a wrong month |
+| Options                                                                                                             | Recommended and why                                                        |
+| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| A. Refuse a sailing date after today (Lima) and say "La fecha de zarpe no puede ser posterior a hoy." / B. As today | A: "Zarpó" states a fact; a typed future date is most likely a wrong month |
 
 - **Blocks:** a small brief in `exports/screens_close.py` with a test.
 - **Source:** brief 1220-0101 (from PR #582).
