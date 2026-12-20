@@ -93,7 +93,7 @@ async def test_focus_state_keeps_the_trail_when_given() -> None:
 
 
 async def test_two_asks_keep_the_token_and_build_a_trail() -> None:
-    """R-K46: ask_at with no draft takes the open question's token and keeps its trail."""
+    """R-K46: ask_at with no draft takes the open question's token and keeps its trail and target."""
     saved: list[tuple[str, dict[str, Any]]] = []
 
     class _Ctx:
@@ -105,20 +105,23 @@ async def test_two_asks_keep_the_token_and_build_a_trail() -> None:
             self.focus = SimpleNamespace(module="catalog", step=step, state=state)
 
     ctx: Any = _Ctx()
-    await ask_at(ctx, "sup_ruc", focus_state("suppliers"))
+    await ask_at(ctx, "sup_ruc", {**focus_state("suppliers"), "target": ["suppliers", ""]})
     first = saved[0][1]
     token = first["ask"]
     assert first["draft"]["ask"] == token
+    assert first["target"] == ["suppliers", ""]
 
     await ask_at(ctx, "sup_name", focus_state("suppliers"))
 
     second = saved[1][1]
     assert second["ask"] == token
     assert second["draft"]["ask"] == token
+    assert second["target"] == ["suppliers", ""]
     assert len(second["trail"]) == 1
     assert second["trail"][0][0] == "sup_ruc"
     assert second["trail"][0][1]["ask"] == token
     assert second["trail"][0][1]["draft"]["ask"] == token
+    assert second["trail"][0][1]["target"] == ["suppliers", ""]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -168,20 +171,33 @@ async def test_back_with_another_token_asks_the_open_question_again(chat: Catalo
 async def test_back_with_an_empty_trail_opens_its_target_and_closes_the_focus(
     chat: CatalogChat, db_pool: Pool
 ) -> None:
-    """R-K46: "Volver" with an empty trail opens its target; a typed text then opens the home."""
+    """R-K46: "Volver" with an empty trail opens its target; a typed text then does not continue the flow."""
     await chat.ready()
-    state = {**focus_state("suppliers", trail=[]), "ask": 5}
+    state = {**focus_state("newsupplier", trail=[]), "ask": 5, "target": ["suppliers", ""]}
     await _set_focus(db_pool, "sup_ruc", state)
 
     replies = await chat.press("cat_back_0.sup_ruc_5")
-    closed = await _focus(db_pool)
+    focus = await _focus(db_pool)
     typed = await chat.send("hola")
-    home = await chat.send("catalogo")
 
     assert [r.rule_id for r in replies] == ["CA-105"]
-    assert closed is None
-    assert typed == []
-    assert [r.rule_id for r in home] == ["CA-001"]
+    assert focus is not None
+    assert focus[1] == "suppliers"
+    assert [r.rule_id for r in typed] == ["CA-103"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_back_with_an_empty_trail_and_no_target_opens_the_home(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: "Volver" with an empty trail and no target opens the catalog home."""
+    await chat.ready()
+    state = {**focus_state("newsupplier", trail=[]), "ask": 5}
+    await _set_focus(db_pool, "sup_ruc", state)
+
+    replies = await chat.press("cat_back_0.sup_ruc_5")
+
+    assert [r.rule_id for r in replies] == ["CA-001"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

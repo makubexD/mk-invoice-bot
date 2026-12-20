@@ -37,7 +37,7 @@ def _current(ctx: CatalogContext) -> tuple[str, Mapping[str, Any]] | None:
 
 
 async def ask_at(ctx: CatalogContext, step: str, state: Mapping[str, Any]) -> None:
-    """Open ``step`` with ``state``, keeping the flow's token and trail (R-K46)."""
+    """Open ``step`` with ``state``, keeping the flow's token, trail and target (R-K46)."""
     current = _current(ctx)
     draft = dict(state.get("draft") or {})
     if "ask" not in draft:
@@ -49,6 +49,11 @@ async def ask_at(ctx: CatalogContext, step: str, state: Mapping[str, Any]) -> No
         else:
             draft["ask"] = known
     asked = {**state, "draft": draft, "ask": draft["ask"], "field": state.get("field", step)}
+    target = state.get("target")
+    if target is None and current is not None and current[1].get("ask") == draft["ask"]:
+        target = current[1].get("target")
+    if target is not None:
+        asked["target"] = target
     await ctx.set_focus(step, with_trail(current, step, asked))
 
 
@@ -76,10 +81,14 @@ async def _stale(ctx: CatalogContext, msg: InboundMessage) -> None:
 
 
 async def _target(ctx: CatalogContext, msg: InboundMessage, state: Mapping[str, Any]) -> None:
-    """Open the first question's own target and close the focus (R-K46)."""
-    record = state.get("record")
-    await ctx.open(str(state.get("screen") or ids.HOME), msg, "" if record is None else str(record))
+    """Close the focus, then open the first question's own target, or the home (R-K46)."""
+    target = state.get("target")
     await ctx.close_focus()
+    if target is None:
+        await ctx.open(ids.HOME, msg)
+        return
+    name, arg = target
+    await ctx.open(str(name), msg, "" if arg is None else str(arg))
 
 
 @screen("back", INSIDE)
