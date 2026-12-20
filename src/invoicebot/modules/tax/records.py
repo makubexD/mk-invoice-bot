@@ -137,6 +137,12 @@ async def linked_rows(conn: Conn) -> set[int]:
     return {int(row[0]) for row in await cur.fetchall()}
 
 
+async def recorded_drive_ids(conn: Conn) -> set[str]:
+    """Return the Drive ids of every file already stored (R-TX6)."""
+    cur = await conn.execute("SELECT drive_file_id FROM tax_files")
+    return {str(row[0]) for row in await cur.fetchall()}
+
+
 async def add_file(  # noqa: PLR0913 - one argument per column of the file
     conn: Conn,
     kind: str,

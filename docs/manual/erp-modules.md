@@ -535,6 +535,16 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   that cell only. The expense or payment keeps its own amount, so a later change of the receipt in Ventas writes the
   receipt's amount again. The summary also lists up to 10 rows of the month that the statement does not have; the bot
   leaves them as they are.
+- **Several statements in one `.zip` (R-G55).** Only while the bot waits for statements; at any other time a `.zip` is
+  refused as before. The bot opens it in memory and files each PDF as if you had sent it alone. Folders inside are
+  fine; dotfiles and `__MACOSX/` are ignored,
+  though they and the folders still count as entries (a `.zip` made on a Mac holds about two entries per PDF). What it leaves out it names by file name: not a PDF or not a statement
+  (BA-050), no stored password opens it (BA-051), a PDF over the size limit (BA-056), or filing failed, so send that
+  one again (BA-055; the other files still go on). The whole `.zip` is refused when it cannot be opened, has its own
+  password or is over the size limit (BA-052), has no files (BA-053), or has too many entries or is compressed too
+  much (BA-054). The limits are `limits.media` in the config: `max_bytes.zip` and `max_bytes.pdf`, `zip_max_entries`
+  and `zip_max_ratio` (20 MiB, 10 MiB, 20 and 50 in `config/example.yaml`). The chat app's own file limit also
+  applies.
 - **Statements by mail (R-G49–R-G53).** With a sender address set, a mail to the company mailbox is taken only when
   its sender is exactly that address, the mailbox verified it, the bot did not send it, it is not in spam or trash,
   and an attachment name ends in `.pdf` (any case). Its subject and body are neither read nor stored, and no mail
