@@ -13,6 +13,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
+from invoicebot.modules.bank.lines import AMOUNT_LIMIT
 from invoicebot.modules.bank.names import MONTHS, fold, month_name
 from invoicebot.modules.bank.settings import BankAccount
 
@@ -44,7 +45,6 @@ _LONG_RUN = re.compile(r"(?<![\d.,])(?=[\d.,]*[.,])[\d.,]{21}")
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}")
 #: ``12 345.00``: three digits after one to three more across a space end one amount, not start one.
 _SPLIT_THOUSANDS = re.compile(r"(?<![\d/.,:-])\d{1,3}[ \u00a0\u2007\u2009\u202f']$")
-_AMOUNT_LIMIT = Decimal(10**12)  # what bank_statements' numeric(14,2) columns hold
 #: "S/N" is an address without number, not soles.
 _PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/(?!N\b)|\bPEN\b")
 _USD_WORDS = re.compile(r"\bDOL(?:A|LA)R(?:ES)?S?\b|\bUS ?\$|\bUSD\b")
@@ -308,7 +308,7 @@ def _read_amount(line: str, *, signed: bool) -> Decimal | None:
     if not _AMOUNT.fullmatch(digits):
         return None
     amount = Decimal(digits.replace(",", ""))
-    if amount >= _AMOUNT_LIMIT:
+    if amount >= AMOUNT_LIMIT:
         return None
     negative = (before, after) == ("(", ")") or before in _MINUS or after in _MINUS
     return -amount if signed and negative else amount

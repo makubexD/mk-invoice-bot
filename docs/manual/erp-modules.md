@@ -519,7 +519,9 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   `reminder_day` on, the owner is reminded while something is missing. While the bot waits for statements, send each
   one as a PDF, in any order. It is filed in Drive as `YYYY-MM_<CODE>_<CUR>_<last4>.pdf` under
   `EECC/<bank>/<currency>/<YYYY>/`, without its password. A month counts as filed when the database has it, or its
-  year folder holds a file that reads as that account and month.
+  year folder holds a file that reads as that account and month. When Gastos is on, the bot reads the movements of each
+  BCP and Interbank statement and tells the admin when they do not add up to its totals. A statement filed earlier is
+  read by sending it again.
 - **Config** is `modules.bank` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape:
   - `statements_folder_id`: the Drive id of the `EECC` folder.
   - `reminder_day`: 1 to 28, default 1.

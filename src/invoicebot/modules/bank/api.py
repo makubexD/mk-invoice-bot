@@ -26,6 +26,7 @@ from invoicebot.kernel.live_settings import (
     Setting,
     TimeKind,
 )
+from invoicebot.kernel.notices import admins
 from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module, ModuleOff
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.wiring import ModuleDeps
@@ -115,7 +116,7 @@ def _account_settings(settings: BankSettings) -> tuple[Setting, ...]:
     )
 
 
-def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the bank module: no command, one file step and the daily reminder (R-G29, R-G32).
 
     Raises:
@@ -138,7 +139,16 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         title=AREA_TITLES[ids.AREA],
         commands=(),
         button_prefix=ids.PREFIX,
-        handle=BankHandler(settings, intake.Seams(deps.folders, deps.pdf_unlocker, deps.media)),
+        handle=BankHandler(
+            settings,
+            intake.Seams(
+                deps.folders,
+                deps.pdf_unlocker,
+                deps.media,
+                lines_on="expenses" in erp.enabled,
+                admins=admins(roles.owner_profile, roles.admin_profiles),
+            ),
+        ),
         catalog=BANK,
         daily=reminder_tasks(settings, deps.folders),
         files=FileSteps(frozenset({ids.WAITING}), _no_record, ids.WAITING),

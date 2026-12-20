@@ -2,6 +2,7 @@
 
 from invoicebot.kernel.text_check import LABEL, SUMMARY_LINE, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
+from invoicebot.modules.bank.lines import Figure
 
 #: The area's name, on the button /admin opens it with (E-D201: not a text).
 STATEMENTS = "Estados de cuenta"
@@ -28,6 +29,13 @@ DIFF_OUT = "BA-508"
 #: Closes a list that was cut (spec §4).
 MORE_LINES = "BA-509"
 CURRENCY_WORDS = {"PEN": "BA-510", "USD": "BA-511"}
+#: ``{figure}`` of BA-024: which of the statement's totals the lines miss (R-G42).
+FIGURE_NAMES: dict[Figure, str] = {
+    "in": "BA-513",
+    "out": "BA-514",
+    "closing": "BA-515",
+    "movements": "BA-516",
+}
 
 BANK = Catalog(
     "BA-",
@@ -62,6 +70,15 @@ BANK = Catalog(
             'Sus ITF calculados quedan "sin verificar". Si envías el PDF después, los reviso.'
         ),
         "BA-022": "Listo: cerré sin estado de cuenta {account} · {months}.",
+        "BA-023": "Ya tenía {name}. Ahora leí sus movimientos: {count}.",
+        "BA-024": (
+            "{account} · {period}. Guardé el PDF, pero no escribí nada en el libro: "
+            "las líneas no suman los totales del estado.\n{figure}: líneas {lines}, estado {total}."
+        ),
+        "BA-025": (
+            "{account} · {period}. Guardé el PDF, pero no escribí nada en el libro: "
+            "no pude leer los totales del estado."
+        ),
         "BA-101": "Enviar estados",
         "BA-102": "Más tarde",
         "BA-103": "Ver carpeta",
@@ -71,6 +88,10 @@ BANK = Catalog(
         "BA-501": "Quité la clave y lo guardé como",
         "BA-502": "Lo guardé como",
         "BA-512": "Ya estaba en Drive como",
+        "BA-513": "Entradas",
+        "BA-514": "Salidas",
+        "BA-515": "Saldo final",
+        "BA-516": "Movimientos",
         "BA-503": ("{title}: entradas {amount_in} y salidas {amount_out}, igual que el estado de cuenta."),
         "BA-504": "✗ {title}: el libro difiere del estado de cuenta en {diffs}.",
         "BA-505": "✗ {title}: falta el estado de cuenta.",
@@ -99,6 +120,10 @@ BANK = Catalog(
         "BA-506": SUMMARY_LINE,
         "BA-510": VALUE_WORD,
         "BA-511": VALUE_WORD,
+        "BA-513": VALUE_WORD,
+        "BA-514": VALUE_WORD,
+        "BA-515": VALUE_WORD,
+        "BA-516": VALUE_WORD,
     },
     title=STATEMENTS,
     samples={
@@ -122,5 +147,9 @@ BANK = Catalog(
         "BA-509.n": ("cuántas líneas más hay", "2"),
         "period": ("el periodo que dice el PDF", "01/11 al 15/11"),
         "year": ("el año", "2026"),
+        "count": ("cuántos movimientos leí", "12"),
+        "figure": ("el total que no coincide", "Entradas"),
+        "total": ("lo que dice el estado de cuenta", "S/ 1,200.00"),
+        "BA-024.lines": ("lo que suman las líneas", "S/ 1,100.00"),
     },
 )
