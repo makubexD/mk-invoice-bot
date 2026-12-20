@@ -408,3 +408,43 @@ def test_a_dr_or_cr_suffix_on_a_closing_balance_is_not_a_sign(suffix: str) -> No
     result = match(_text([*lines, f"Saldo final 1,234.50 {suffix}"]), ACCOUNTS)
     assert isinstance(result, Matched)
     assert result.closing == Decimal("1234.50")
+
+
+UNFORMATTED = BA_PEN.model_copy(update={"format": None})
+
+
+def test_match_without_format_reads_a_two_date_header() -> None:
+    """E-D748: an account with no format matches a two-date header."""
+    result = match(_range(), [UNFORMATTED])
+    assert result == Matched(UNFORMATTED, 2026, 11, Decimal("1200.00"), Decimal("800.00"), Decimal("5000.00"))
+
+
+def test_match_without_format_reads_a_month_name_header() -> None:
+    """E-D748: an account with no format matches a month-name header."""
+    text = _text(month_lines_of("1234", "SOLES", "NOVIEMBRE", 2026))
+    result = match(text, [UNFORMATTED])
+    assert result == Matched(UNFORMATTED, 2026, 11, Decimal("1200.00"), Decimal("800.00"), Decimal("5000.00"))
+
+
+def test_match_without_format_keeps_a_non_month_range_as_not_one_month() -> None:
+    """E-D748: a range that is not one month is not rescued by a month line in the header."""
+    lines = range_lines("1234", "SOLES", date(2026, 11, 1), date(2026, 11, 15))
+    result = match(_text([*lines, "Mes: NOVIEMBRE 2026"]), [UNFORMATTED])
+    assert result == NotOneMonth(UNFORMATTED, "01/11/2026 al 15/11/2026")
+
+
+def test_match_without_format_with_a_range_and_a_month_that_differ_is_not_a_statement() -> None:
+    """E-D748: with no format, a month header and a different range line are not a statement."""
+    lines = month_lines_of("1234", "SOLES", "NOVIEMBRE", 2026)
+    text = _text([*lines, "Promocion valida del 01/12/2026 al 31/12/2026"])
+    assert match(text, [UNFORMATTED]) == NotStatement()
+    # The range reader does read that promo line as December.
+    assert match(text, [BA_PEN.model_copy(update={"format": "range"})]) == Matched(
+        BA_PEN, 2026, 12, Decimal("1200.00"), Decimal("800.00"), Decimal("5000.00")
+    )
+
+
+def test_match_month_account_ignores_a_two_date_header() -> None:
+    """E-D748: an account with format ``month`` still reads only a month name."""
+    account = BA_PEN.model_copy(update={"format": "month"})
+    assert match(_range(), [account]) == NotStatement()

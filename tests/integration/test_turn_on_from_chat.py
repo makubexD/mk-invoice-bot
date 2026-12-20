@@ -36,7 +36,7 @@ async def test_bank_switched_on_from_the_chat_files_a_statement(bot: Bot) -> Non
     [answer] = await bot.send_file("application/pdf", pdf)
 
     assert answer.rule_id == "BA-011"
-    assert f"{year}-{month:02d}_BA_SOL_1234.pdf" in answer.text
+    assert f"{year}-{month:02d}_BANCO-A_SOL_1234.pdf" in answer.text
 
 
 async def test_expenses_switched_on_after_bank_writes_the_book_row(bot: Bot) -> None:
@@ -58,4 +58,4 @@ async def test_expenses_switched_on_after_bank_writes_the_book_row(bot: Bot) -> 
     await bot.press("Combustible")
 
     [row] = await bot.sheet.read(_BOOK, "2026", 7, 7, "A", "E")
-    assert row[:3] == ["BA", "07/12/2026", "(01_GRIFO SUR) -- FACTURA PENDIENTE"]
+    assert row[:3] == ["BANCO A", "07/12/2026", "(01_GRIFO SUR) -- FACTURA PENDIENTE"]

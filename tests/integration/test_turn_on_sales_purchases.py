@@ -223,7 +223,7 @@ async def test_sales_turned_on_from_the_chat_sells_gets_paid_and_lists_what_is_o
     assert _NUMBER in rig.titles()
     await _run(rig, "expenses", "sync")
     assert rig.sheet.writes[-1][4][:4] == (
-        "BA",
+        "BANCO A",
         f"{datetime.now(ZoneInfo('America/Lima')):%d/%m/%Y}",
         f"Transferencia de Cliente Uno SL · {_NUMBER}",
         5,

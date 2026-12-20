@@ -338,6 +338,25 @@ def _read_total(lines: Sequence[str], labels: tuple[str, ...], *, signed: bool =
     return None
 
 
+def _unformatted_period(
+    lines: Sequence[str],
+) -> tuple[int, int, str] | tuple[None, None, str] | None:
+    """The period when the format is unknown: a range, else a month, but not both disagreeing."""
+    by_range = _range_period(lines)
+    by_month = _month_period(lines)
+    if (
+        by_range is not None
+        and by_month is not None
+        and by_range[0] is not None
+        and by_range[1] is not None
+        and by_month[0] is not None
+        and by_month[1] is not None
+        and (by_range[0], by_range[1]) != (by_month[0], by_month[1])
+    ):
+        return None
+    return by_range if by_range is not None else by_month
+
+
 def match(text: str, accounts: Sequence[BankAccount]) -> Result:
     """Decide which account and month a statement's text belongs to (D14)."""
     lines = _lines(text)
@@ -352,7 +371,12 @@ def match(text: str, accounts: Sequence[BankAccount]) -> Result:
         return NotStatement()  # two accounts named in the header: filing under either could be wrong
     account = same_currency[0]
     header = _header(lines)
-    period = _range_period(header) if account.format == "range" else _month_period(header)
+    if account.format == "month":
+        period = _month_period(header)
+    elif account.format == "range":
+        period = _range_period(header)
+    else:
+        period = _unformatted_period(header)
     if period is None:
         return NotStatement()
     year, month, period_text = period
