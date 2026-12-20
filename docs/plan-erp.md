@@ -96,7 +96,8 @@ modules are built, tested and off.
 | E0 to E8, A1 to A6                 | built and merged, deployed; modules except catalog off                                             |
 | E3b catalog load                   | done; catalog on                                                                                   |
 | E4c bank sheet switch              | is phase E of E4d: not released, and needs live data                                               |
-| E4d bank movements                 | phases A to C built, D next, E not released (`plan-erp-bank-movements.md`)                         |
+| E4d bank movements                 | phases A to D built, E not released (`plan-erp-bank-movements.md`)                                 |
+| E4e statements by mail             | spec, mock-ups and plan written; not built, waits for questions 79 to 81 (`plan-erp-bank-mail.md`) |
 | E6d issuing through `mk-sunat-api` | open; SUNAT never blocks (above); tag `v0.3.0` (exchange rate) exists, no issuing release          |
 | E9 closing                         | open: turn-on of the eight modules, WhatsApp live run of every interface, repo private and renamed |
 | E10 tax trail                      | open, lowest priority                                                                              |
