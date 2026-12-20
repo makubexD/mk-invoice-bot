@@ -77,7 +77,8 @@ async def _named(ctx: ModuleContext, expense_id: int) -> list[Document]:
 
 async def _ask_file(ctx: ModuleContext, state: State) -> None:
     await ctx.set_focus(ATTACH_STEP, state)
-    await ctx.reply("GA-011", record=state["number"])
+    back = button(f"card_{state['expense_id']}", ctx.texts[PIECES["back"]])
+    await ctx.reply("GA-011", buttons=(back,), record=state["number"])
 
 
 @screen("kind")
@@ -190,13 +191,14 @@ async def _document_fields(seams: Seams, state: State, file: MediaFile) -> State
 
 
 async def _invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
-    """Ask for the number (GA-012) or total (GA-013) still unknown, else file the invoice."""
+    """Ask for the number (GA-012) or total (GA-013) still unknown with "Volver" to the card (R-K46)."""
+    back = button(f"card_{state['expense_id']}", ctx.texts[PIECES["back"]])
     if "doc" not in state:
         await ctx.set_focus(_NUMBER_STEP, state)
-        await ctx.reply("GA-012", record=state["number"])
+        await ctx.reply("GA-012", buttons=(back,), record=state["number"])
     elif "total" not in state:
         await ctx.set_focus(_TOTAL_STEP, state)
-        await ctx.reply("GA-013", record=state["number"])
+        await ctx.reply("GA-013", buttons=(back,), record=state["number"])
     else:
         await _file_invoice(ctx, seams, state)
 

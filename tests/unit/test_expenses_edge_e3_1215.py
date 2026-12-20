@@ -61,7 +61,7 @@ async def test_a_stale_kind_with_a_kind_chosen_asks_the_file_again() -> None:
     state = {"expense_id": 7, "number": "G-2026-12-07", "ask": _OPEN_TOKEN, "kind": "guia"}
     ctx = _Ctx(screens_attach.ATTACH_STEP, state)
     await screens_attach._picked_kind(ctx, _SEAMS, _MSG, f"quote_{_OLD_TOKEN}")  # type: ignore[arg-type]
-    assert ctx.replies == [("GA-011", {"record": "G-2026-12-07"})]
+    assert [(key, kw["record"]) for key, kw in ctx.replies] == [("GA-011", "G-2026-12-07")]
     assert ctx.focus_set[0][1]["kind"] == "guia"
 
 

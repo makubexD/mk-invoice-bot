@@ -124,6 +124,16 @@ def _titles(replies: Replies) -> list[str]:
     return [b.title for b in replies[-1].buttons]
 
 
+async def _assert_files_nothing(pool: Pool, fakes: _Fakes, expense: Expense) -> None:
+    async with pool.connection() as conn:
+        stored = await expenses.get(conn, expense.id)
+        documents = await expenses.documents(conn, expense.id)
+    assert stored is not None
+    assert stored.invoice_state == "missing"
+    assert not [d for d in documents if d.file_name or d.file_id]
+    assert not [call for call, _ in fakes.folders.calls if call == "put_file"]
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_an_invoice_named_by_its_file_asks_only_the_total(
     db_pool: Pool, tmp_path: Path, channel: Channel
@@ -555,3 +565,93 @@ async def test_a_file_announced_as_a_pdf_that_is_not_one_is_refused(db_pool: Poo
     assert [r.rule_id for r in refused] == ["GA-011"]
     async with db_pool.connection() as conn:
         assert not [d for d in await expenses.documents(conn, expense.id) if d.file_name]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_ga011_of_attach_shows_the_card_and_files_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: GA-011 of "Adjuntar" has "Volver" that shows the card and files nothing."""
+    expense = await _expense(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, channel, fakes=fakes)
+    await _choose_kind(chat, expense, "invoice")
+
+    asked = await chat.send_file("factura.jpg", "image/jpeg", b"photo")
+    back = next(b for b in asked[-1].buttons if b.title == "Volver")
+    card = await chat.press(back.id)
+
+    assert [r.rule_id for r in asked] == ["GA-011"]
+    assert back.id == f"gas_card_{expense.id}"
+    assert [r.rule_id for r in card] == ["GA-009"]
+    assert expense.number in card[0].text
+    await _assert_files_nothing(db_pool, fakes, expense)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_ga012_shows_the_card_and_files_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: GA-012 has "Volver" that shows the card and files nothing."""
+    expense = await _expense(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, channel, fakes=fakes)
+    await _choose_kind(chat, expense, "invoice")
+
+    asked = await _pdf(chat, "scan.pdf")
+    back = next(b for b in asked[-1].buttons if b.title == "Volver")
+    card = await chat.press(back.id)
+
+    assert [r.rule_id for r in asked] == ["GA-012"]
+    assert back.id == f"gas_card_{expense.id}"
+    assert [r.rule_id for r in card] == ["GA-009"]
+    assert expense.number in card[0].text
+    await _assert_files_nothing(db_pool, fakes, expense)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_ga013_of_attach_shows_the_card_and_files_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: GA-013 of "Adjuntar" has "Volver" that shows the card and files nothing."""
+    expense = await _expense(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, channel, fakes=fakes)
+    await _choose_kind(chat, expense, "invoice")
+
+    asked = await _pdf(chat, "F001-123.pdf")
+    back = next(b for b in asked[-1].buttons if b.title == "Volver")
+    card = await chat.press(back.id)
+
+    assert [r.rule_id for r in asked] == ["GA-013"]
+    assert back.id == f"gas_card_{expense.id}"
+    assert [r.rule_id for r in card] == ["GA-009"]
+    assert expense.number in card[0].text
+    await _assert_files_nothing(db_pool, fakes, expense)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_both_ga013_of_an_invoice_pick_shows_the_card(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: both GA-013 of a GA-020 pick have "Volver" that shows the card and files nothing."""
+    expense = await _expense(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, channel, fakes=fakes)
+
+    first = await chat.press(f"gas_invt_{expense.id}_F001-5")
+    first_back = next(b for b in first[-1].buttons if b.title == "Volver")
+    first_card = await chat.press(first_back.id)
+    await chat.press(f"gas_invt_{expense.id}_F001-5")
+    retry = await chat.send("no sé")
+    retry_back = next(b for b in retry[-1].buttons if b.title == "Volver")
+    retry_card = await chat.press(retry_back.id)
+
+    assert [r.rule_id for r in first] == ["GA-013"]
+    assert [r.rule_id for r in first_card] == ["GA-009"]
+    assert [r.rule_id for r in retry] == ["GA-013"]
+    assert [r.rule_id for r in retry_card] == ["GA-009"]
+    assert first_back.id == retry_back.id == f"gas_card_{expense.id}"
+    assert expense.number in first_card[0].text
+    assert expense.number in retry_card[0].text
+    await _assert_files_nothing(db_pool, fakes, expense)

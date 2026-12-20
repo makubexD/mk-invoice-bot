@@ -173,7 +173,8 @@ async def _picked_without_total(ctx: ModuleContext, _seams: Seams, _msg: Inbound
     expense = await _waiting_expense(ctx, found)
     if expense is not None and found is not None:
         await ctx.set_focus(_TOTAL_STEP, {"expense_id": expense.id, "doc": found[2]})
-        await ctx.reply("GA-013", record=expense.number)
+        back = button(f"card_{expense.id}", ctx.texts[PIECES["back"]])
+        await ctx.reply("GA-013", buttons=(back,), record=expense.number)
 
 
 @step(_TOTAL_STEP)
@@ -187,7 +188,8 @@ async def _picked_total(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, 
         return
     money = reading.typed_amount(text)
     if money is None:
-        await ctx.reply("GA-013", record=expense.number)
+        back = button(f"card_{expense.id}", ctx.texts[PIECES["back"]])
+        await ctx.reply("GA-013", buttons=(back,), record=expense.number)
         return
     typed = (money[0], money[1] or await typed_currency(ctx, expense.id))
     await ctx.set_focus(HOME, {})

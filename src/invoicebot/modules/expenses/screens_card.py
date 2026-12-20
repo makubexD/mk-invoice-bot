@@ -39,7 +39,10 @@ def _back(texts: Mapping[str, str]) -> Button:
 
 
 async def _list(ctx: ModuleContext, found: Sequence[queries.PendingRow], start: int, name: str) -> None:
-    """GA-034 with a row per expense; ``name`` carries "Más" and "Volver" back to offset 0 (R-K45)."""
+    """GA-034 with a row per expense; ``name`` carries "Más" and "Volver" back to offset 0 (R-K45).
+
+    Page 1's "Volver" opens the menu instead (R-K46).
+    """
     rows = [
         Button(
             id=f"{PREFIX}card_{row.expense_id}",
@@ -54,7 +57,8 @@ async def _list(ctx: ModuleContext, found: Sequence[queries.PendingRow], start: 
         button(f"{name}_{start + _PAGE}", ctx.texts[PIECES["more"]]),
         button(f"{name}_0", ctx.texts[PIECES["back"]]),
     )
-    await ctx.reply("GA-034", buttons=(*rows, *turns))
+    menu = (_back(ctx.texts),) if start == 0 else ()
+    await ctx.reply("GA-034", buttons=(*rows, *turns, *menu))
 
 
 @screen("pending")
