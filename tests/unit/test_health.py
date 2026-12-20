@@ -94,6 +94,20 @@ def test_lifespan_without_config_serves_health_only(
     assert "serving /health only" in caplog.text
 
 
+def test_lifespan_without_config_stays_healthy(runtime_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-9.14: with no config or secrets file startup is not fail-closed, so /health answers 200."""
+
+    async def ping() -> bool:
+        return True
+
+    monkeypatch.delenv("DATABASE_URL")
+    with TestClient(create_app(ping, lifespan=lifespan)) as client:
+        response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "db": "ok"}
+
+
 def test_lifespan_with_config_and_secrets_answers_the_handshake(runtime_env: Path) -> None:
     """R-1.3: with the example config and a secrets file the webhook answers Meta's handshake."""
     _write_runtime_files(runtime_env)

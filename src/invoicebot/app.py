@@ -405,6 +405,12 @@ async def _no_db_ping() -> bool:
     return False
 
 
+def _fail_closed(app: FastAPI, reason: str) -> None:
+    """Log why startup failed closed and make ``/health`` answer 503 (D174, D124)."""
+    logger.error(reason)
+    app.state.fail_closed = True
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Open the pool, install SIGHUP and run the runtime until shutdown."""
@@ -548,15 +554,15 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             lambda b: b(cfg, store, http, intake_deps),
         )
         if channel_problem is not None:
-            # Fail closed (D174): no router is mounted and nothing is started.
-            logger.error(channel_problem)
+            # Fail closed (D174): no router is mounted and nothing is started; /health answers 503.
+            _fail_closed(app, channel_problem)
             yield
             return
         sunat_secrets = _validation_secrets(cfg, store)
         if sunat_secrets is not None and not sunat_secrets.enabled:
             # Fail closed (D124): an enabled API without its secrets must not start, rather
-            # than answer every invoice BR-V04 for a configuration mistake.
-            logger.error("sunat validation disabled: missing %s", sorted(sunat_secrets.missing))
+            # than answer every invoice BR-V04 for a configuration mistake; /health answers 503.
+            _fail_closed(app, f"sunat validation disabled: missing {sorted(sunat_secrets.missing)}")
             yield
             return
         # Fail fast: a host without the namespaces rolls back instead of running bare helpers (D147).
@@ -2309,13 +2315,15 @@ def create_app(
     # The Cloudflare tunnel forwards every path, so only the routes the bot needs are served (D201).
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db_ping = db_ping
+    app.state.fail_closed = False
 
     ping_lock = asyncio.Lock()
     last_ping: tuple[float, bool] | None = None
 
     @app.get("/health")
     async def health() -> JSONResponse:
-        """Report service health, degrading when the database ping fails."""
+        """Report service health, degrading when the database ping fails, a critical task is looping
+        or startup failed closed."""
         nonlocal last_ping
         async with ping_lock:
             if last_ping is None or clock() - last_ping[0] >= HEALTH_CACHE_S:
@@ -2327,9 +2335,10 @@ def create_app(
             db_ok = last_ping[1]
         supervision: Supervision | None = getattr(app.state, "supervision", None)
         looping = [] if supervision is None else supervision.looping()
-        if db_ok and not looping:
+        if db_ok and not looping and not app.state.fail_closed:
             return JSONResponse({"status": "ok", "db": "ok"}, status_code=200)
-        # The public route does not name the looping tasks; the owner reads them with ``/salud``.
+        # The public route does not name the looping tasks nor why startup failed closed;
+        # the owner reads them with ``/salud``.
         return JSONResponse({"status": "degraded", "db": "ok" if db_ok else "down"}, status_code=503)
 
     return app
