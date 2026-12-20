@@ -7,66 +7,67 @@ Answer with the number and the letter, for example "1C, 2 yes".
 
 ## Summary
 
-| #     | Area            | Decide                                             | Recommended                          |
-| ----- | --------------- | -------------------------------------------------- | ------------------------------------ |
-| **A** |                 | **Blocking: a build waits for you**                |                                      |
-| 1     | People          | Add Telegram to a WhatsApp person, contact cards   | Approve the mock-ups                 |
-| 2     | Gastos          | "A document is missing" screens                    | Decided: built                       |
-| 3     | Embarques       | "Resultado" button on the card                     | Decided: A                           |
-| 4     | Recibos         | Answer to a plain "hola"                           | Decided: once a day, built           |
-| 24    | Embarques       | Font, sizes and positions of the packing list      | Decided: yes, built                  |
-| 38    | All modules     | ERP mail while the send switch is off              | Decided: B, built                    |
-| 73    | Operation       | A bot that started with nothing running looks healthy | A |
-| **B** |                 | **A fix or a spec correction waits for you**       |                                      |
-| 5     | Captura         | Reply when a file cannot be downloaded             | Decided: A, built                    |
-| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open         | Decided: A                           |
-| 7     | Captura         | Old-date warning with the official PDF             | Decided: A                           |
-| 8     | Captura         | Who approves a portal link                         | Decided: A                           |
-| 9     | Captura         | Promised in the spec, not in the bot               | Decided: a built, drop three         |
-| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub       | Decided: keep, fix the spec          |
-| 11    | Ventas          | Prices in a new version of a lapsed quotation      | Decided: A, built                    |
-| 12    | Ventas, Compras | Names and sentences in mails and notices           | Decided: yes                         |
-| 13    | Embarques       | Who gets the reminders; DNI in the history         | Decided: all, remove                 |
-| 14    | Gastos          | Say why a RUC was refused                          | Decided: yes                         |
-| 15    | Catálogo        | Five small card and category fixes                 | Decided: yes                         |
-| 16    | Catálogo        | Allowed senders for the mail load                  | Decided: unbuilt                     |
-| 19    | All modules     | Alert when a job fails after the reply was sent    | Decided: A, built                    |
-| 22    | Captura         | Razón social beside the buyer's RUC                | Decided: A, built                    |
-| 23    | Captura         | An approved portal link that stops working         | Decided: B, keep                     |
-| 25    | Captura         | Shop name for a portal you taught                  | Decided: A, built                    |
-| 26    | Captura         | SUNAT line on your own company's invoice           | Decided: A, built                    |
-| 27    | Captura         | A filing failure before the mail                   | Keep it                              |
-| 28    | Captura         | "I will add the PDF later"                         | Decided: A, built                    |
-| 29    | Captura         | What the queue limit counts                        | Decided: A, built                    |
-| 30    | Captura         | Pause between requests to one portal               | Decided: A, done                     |
-| 31    | Captura         | Second Microsoft sign-in method                    | Decided: A, done                     |
-| 32    | Catálogo        | Two names that differ only by an accent            | Decided: A                           |
-| 33    | Ventas          | Money in favour when the mail bounces              | Decided: A, kept                     |
-| 34    | Ventas          | Only some addresses bounce                         | Decided: A, kept                     |
-| 35    | Embarques       | Typed invoice total waiting for the admin          | Decided: A, built                    |
-| 36    | Ventas          | "Corregir correo" keeps the old address            | Decided: A, built                    |
-| 37    | Captura         | What BR-F07 says after a captcha timeout           | Decided: A, built                    |
-| 39    | Embarques       | A forged customer mail adds a payment file         | Warn, and ask first                  |
-| 40    | Embarques       | An unverified forwarder in a linked thread         | Read, but cap the offers             |
-| 41    | Compras         | A buyer refused the expense still sees Pagar       | Decided: B, built                    |
-| 42    | Compras, Ventas | Reply notices have no rate limit                   | Decided: B, built                    |
-| 43    | Catálogo        | Seed fields accepted but not stored                | Store them                           |
-| 44    | Compras         | Credit-note arithmetic (E-D295)                    | Decided: A, kept                     |
-| 45    | Compras         | Warehouse mail names no supplier (E-D384)          | Decided: A, kept                     |
-| 46    | Embarques       | A number asked after a passing check does not wait | Make it wait                         |
-| 47    | Embarques       | "Known address" means verified or sent (#192)      | Sent only                            |
-| 48    | Captura         | Choose what each flow downloads (PDF, XML, both)   | Build as drawn                       |
-| 49    | Ventas          | Company logo on the proforma                       | Keep it in your template             |
-| 52    | All modules     | Cap the replies to one person                      | Waiting                              |
-| 55    | Gastos          | Same invoice number twice for one vendor           | A: refuse, as Recibos does           |
-| 63    | Host            | The webhook watch alerts only on the desktop       | A: also a Telegram message           |
-| 65    | Catálogo        | Renaming a product to another product's name       | A: refuse, name the other            |
-| 66    | Catálogo        | A size-only name (`1 kg`) is added again each time | B: leave it, a wrong join costs more |
-| **C** |                 | **Later or on hold**                               |                                      |
-| 17    | Impuestos       | Tax trail, five points                             | Parked                               |
-| 18    | Repo            | Make it private and rename it (O1 to O4)           | Decided: stay public                 |
-| 20    | Captura         | Sender text when a resend meets a broken template  | Decided: A, built                    |
-| 21    | Captura         | A retaken photo that does not quote the old one    | Decided: A, keep open                |
+| #     | Area            | Decide                                                | Recommended                          |
+| ----- | --------------- | ----------------------------------------------------- | ------------------------------------ |
+| **A** |                 | **Blocking: a build waits for you**                   |                                      |
+| 1     | People          | Add Telegram to a WhatsApp person, contact cards      | Approve the mock-ups                 |
+| 2     | Gastos          | "A document is missing" screens                       | Decided: built                       |
+| 3     | Embarques       | "Resultado" button on the card                        | Decided: A                           |
+| 4     | Recibos         | Answer to a plain "hola"                              | Decided: once a day, built           |
+| 24    | Embarques       | Font, sizes and positions of the packing list         | Decided: yes, built                  |
+| 38    | All modules     | ERP mail while the send switch is off                 | Decided: B, built                    |
+| 73    | Operation       | A bot that started with nothing running looks healthy | A                                    |
+| 74    | Bancos          | Who enters movements that are not expenses (E-D041)   | Decided: the bank side               |
+| **B** |                 | **A fix or a spec correction waits for you**          |                                      |
+| 5     | Captura         | Reply when a file cannot be downloaded                | Decided: A, built                    |
+| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open            | Decided: A                           |
+| 7     | Captura         | Old-date warning with the official PDF                | Decided: A                           |
+| 8     | Captura         | Who approves a portal link                            | Decided: A                           |
+| 9     | Captura         | Promised in the spec, not in the bot                  | Decided: a built, drop three         |
+| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub          | Decided: keep, fix the spec          |
+| 11    | Ventas          | Prices in a new version of a lapsed quotation         | Decided: A, built                    |
+| 12    | Ventas, Compras | Names and sentences in mails and notices              | Decided: yes                         |
+| 13    | Embarques       | Who gets the reminders; DNI in the history            | Decided: all, remove                 |
+| 14    | Gastos          | Say why a RUC was refused                             | Decided: yes                         |
+| 15    | Catálogo        | Five small card and category fixes                    | Decided: yes                         |
+| 16    | Catálogo        | Allowed senders for the mail load                     | Decided: unbuilt                     |
+| 19    | All modules     | Alert when a job fails after the reply was sent       | Decided: A, built                    |
+| 22    | Captura         | Razón social beside the buyer's RUC                   | Decided: A, built                    |
+| 23    | Captura         | An approved portal link that stops working            | Decided: B, keep                     |
+| 25    | Captura         | Shop name for a portal you taught                     | Decided: A, built                    |
+| 26    | Captura         | SUNAT line on your own company's invoice              | Decided: A, built                    |
+| 27    | Captura         | A filing failure before the mail                      | Keep it                              |
+| 28    | Captura         | "I will add the PDF later"                            | Decided: A, built                    |
+| 29    | Captura         | What the queue limit counts                           | Decided: A, built                    |
+| 30    | Captura         | Pause between requests to one portal                  | Decided: A, done                     |
+| 31    | Captura         | Second Microsoft sign-in method                       | Decided: A, done                     |
+| 32    | Catálogo        | Two names that differ only by an accent               | Decided: A                           |
+| 33    | Ventas          | Money in favour when the mail bounces                 | Decided: A, kept                     |
+| 34    | Ventas          | Only some addresses bounce                            | Decided: A, kept                     |
+| 35    | Embarques       | Typed invoice total waiting for the admin             | Decided: A, built                    |
+| 36    | Ventas          | "Corregir correo" keeps the old address               | Decided: A, built                    |
+| 37    | Captura         | What BR-F07 says after a captcha timeout              | Decided: A, built                    |
+| 39    | Embarques       | A forged customer mail adds a payment file            | Warn, and ask first                  |
+| 40    | Embarques       | An unverified forwarder in a linked thread            | Read, but cap the offers             |
+| 41    | Compras         | A buyer refused the expense still sees Pagar          | Decided: B, built                    |
+| 42    | Compras, Ventas | Reply notices have no rate limit                      | Decided: B, built                    |
+| 43    | Catálogo        | Seed fields accepted but not stored                   | Store them                           |
+| 44    | Compras         | Credit-note arithmetic (E-D295)                       | Decided: A, kept                     |
+| 45    | Compras         | Warehouse mail names no supplier (E-D384)             | Decided: A, kept                     |
+| 46    | Embarques       | A number asked after a passing check does not wait    | Make it wait                         |
+| 47    | Embarques       | "Known address" means verified or sent (#192)         | Sent only                            |
+| 48    | Captura         | Choose what each flow downloads (PDF, XML, both)      | Build as drawn                       |
+| 49    | Ventas          | Company logo on the proforma                          | Keep it in your template             |
+| 52    | All modules     | Cap the replies to one person                         | Waiting                              |
+| 55    | Gastos          | Same invoice number twice for one vendor              | A: refuse, as Recibos does           |
+| 63    | Host            | The webhook watch alerts only on the desktop          | A: also a Telegram message           |
+| 65    | Catálogo        | Renaming a product to another product's name          | A: refuse, name the other            |
+| 66    | Catálogo        | A size-only name (`1 kg`) is added again each time    | B: leave it, a wrong join costs more |
+| **C** |                 | **Later or on hold**                                  |                                      |
+| 17    | Impuestos       | Tax trail, five points                                | Parked                               |
+| 18    | Repo            | Make it private and rename it (O1 to O4)              | Decided: stay public                 |
+| 20    | Captura         | Sender text when a resend meets a broken template     | Decided: A, built                    |
+| 21    | Captura         | A retaken photo that does not quote the old one       | Decided: A, keep open                |
 
 ## A. Blocking: a build waits for you
 
@@ -703,6 +704,15 @@ every sync reads it again, the payment has no confirmed bot row, and the month c
 - **Blocks:** a small brief in `expenses/book.py` (`AppendResult.held` has no reader).
 - **Source:** edge review of bank and expenses (12-19).
 
+### 74. Bancos: who enters the movements that are not expenses (E-D041)
+
+**Decided 2026-12-19 (owner).** They come from the bank side: ITF is calculated the same day and marked "calculado";
+the monthly statement is read line by line, confirms it, adds fees and asks what it does not know; the reminder runs
+twice a day until the statement is filed or confirmed as missing.
+
+- **Not built.** Waits for your review of [mockups-bank-movements.md](mockups-bank-movements.md), including its eight
+  points to confirm.
+
 ## C. Later or on hold
 
 ### 17. Impuestos (tax trail, lowest priority)
@@ -867,6 +877,8 @@ also picks whichever matching expense comes first.
 
 When any account misses an older month, BA-003 lists only those accounts. An account missing only the last closed month
 is not named; the text says "además de noviembre" without saying which account.
+
+**Decided 2026-12-19: A**, with question 74 (the reminder names every missing account). Not built.
 
 | Options                                                                                   | Recommended and why                           |
 | ----------------------------------------------------------------------------------------- | --------------------------------------------- |
@@ -1079,11 +1091,11 @@ once by BR-O08 and is not listed by `/salud` (R-9.14 names only the restarting t
 
 `/health` would answer (nothing is named in the public body):
 
-| Case                                        | Today    | A                | B        |
-| ------------------------------------------- | -------- | ---------------- | -------- |
-| No config or secrets file (first install)   | 200 ok   | 200 ok           | 200 ok   |
-| No `DATABASE_URL`, D174 or D124             | 200 ok   | 503 degraded     | 200 ok   |
-| A module periodic task keeps failing        | 200 ok   | 200 ok           | 200 ok   |
+| Case                                      | Today  | A            | B      |
+| ----------------------------------------- | ------ | ------------ | ------ |
+| No config or secrets file (first install) | 200 ok | 200 ok       | 200 ok |
+| No `DATABASE_URL`, D174 or D124           | 200 ok | 503 degraded | 200 ok |
+| A module periodic task keeps failing      | 200 ok | 200 ok       | 200 ok |
 
 With A, a deploy with that mistake fails the health check and rolls back to the previous image. The first install keeps
 answering 200, as `deploy.sh` needs.
@@ -1098,8 +1110,8 @@ Fallan varias veces seguidas: catalog_sync, sales_summary. Revisa el diario del 
 Only the lines that apply are sent. With neither: `Ninguna tarea de fondo se reinicia ni falla seguido.` A periodic
 task is listed from its third failure in a row, as BR-O08, and leaves the list after one good run.
 
-| Options                                                                                             | Recommended and why                                                 |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Options                                                                                                               | Recommended and why                                                  |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | A. 503 for a fail-closed startup, and `/salud` lists failing periodic tasks / B. Only the `/salud` list / C. As today | A: a broken deploy rolls back by itself instead of answering nothing |
 
 - **Blocks:** a small brief in `app.py`, `kernel/daily.py`, `pipeline/commands.py`; R-9.14 and the BR text change.
