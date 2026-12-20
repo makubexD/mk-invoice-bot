@@ -1,0 +1,177 @@
+"""Ask about one unknown bank line at a time and remember the answers (R-G45, E-D736 to E-D741)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from typing import Any
+
+from psycopg import AsyncConnection
+
+from invoicebot.channels.base import Button
+from invoicebot.kernel.registry import TaskContext
+from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.expenses import matching, names, reconcile
+from invoicebot.modules.expenses.format import cut
+from invoicebot.modules.expenses.records import ExpensesEnv
+from invoicebot.modules.expenses.settings import Account
+from invoicebot.modules.expenses.texts_es import PIECES
+
+Conn = AsyncConnection[Any]
+
+_BODY = "GA-037"
+_RECORD = "GA-579"
+_QUESTION = "GA-580"
+_REMEMBERED = "GA-581"
+_PREFIX = "gas_lin_"
+_CHOICES = ("x", "xo", "xn", "loan", "exp", "sale", "oth", "later", "again", "ask")
+_CHOICE_ARG = re.compile(rf"({'|'.join(_CHOICES)}):{reconcile.KEY_ARG.pattern}")
+_LETTERS = re.compile(r"[^\W\d_]+")
+_QUESTION_BUTTONS = (
+    ("x", "exchange"),
+    ("loan", "loan"),
+    ("exp", "is_expense"),
+    ("sale", "is_sale"),
+    ("oth", "other_line"),
+    ("later", "later"),
+)
+_REMEMBERED_TITLES = {
+    "exchange": "exchange",
+    "exchange_own": "exchange",
+    "loan": "loan",
+    "other": "other_line",
+}
+
+
+async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
+    """Ask the next unknown line of the expenses accounts, if no question is open (R-G45, E-D736, E-D737)."""
+    codes = {account.code for account in env.settings.accounts}
+    async with task.transaction() as conn:
+        lines = [line for line in await bank_api.open_lines(conn) if line.code in codes]
+        skipped = [_key(line) for line in lines if _unanswered(line) and _kind_of(line) != "other"]
+        if skipped:
+            await bank_api.skip_lines(conn, skipped)
+        candidates = [line for line in lines if _unanswered(line) and _kind_of(line) == "other"]
+        if any(line.asked for line in candidates):
+            return
+        found = next((line for line in candidates if not line.asked), None)
+        if found is None:
+            return
+        people = await reconcile.question_holders(task, conn)
+        await send_question(env, task, conn, found, people)
+
+
+async def send_question(
+    env: ExpensesEnv,
+    task: TaskContext,
+    conn: Conn,
+    open_line: bank_api.OpenLine,
+    people: Sequence[str],
+) -> None:
+    """Send the unknown-line question of ``open_line`` to ``people`` and stamp it asked (R-G45, E-D741)."""
+    if not people:
+        return
+    account = _account(env, open_line.code)
+    line = open_line.line
+    key = _key(open_line)
+    texts = task.texts
+    direction = texts[PIECES["money_in" if line.direction == "in" else "money_out"]]
+    record = texts[_RECORD].format(
+        account=account.name,
+        currency=account.currency,
+        date=names.date_text(line.day),
+        direction=direction,
+        amount=names.money(line.amount, account.currency),
+    )
+    prior = await remembered(conn, line.direction, line.description)
+    if prior is None:
+        lines = texts[_QUESTION].format(description=line.description)
+        buttons = _question_buttons(task, key)
+    else:
+        answer, counterpart = prior
+        lines = texts[_REMEMBERED].format(
+            description=line.description,
+            answer=_remembered_said(task, answer, counterpart),
+        )
+        buttons = _remembered_buttons(task, key, answer)
+    for person in people:
+        await task.notify(conn, person, _BODY, record=record, lines=lines, buttons=buttons)
+    await bank_api.mark_asked(conn, key)
+
+
+def memory_key(direction: str, description: str) -> tuple[str, str]:
+    """Return the remembered-counterpart key: direction and the description's letters (E-D741)."""
+    return direction, " ".join(_LETTERS.findall(description.casefold()))
+
+
+async def remembered(conn: Conn, direction: str, description: str) -> tuple[str, str | None] | None:
+    """Return the latest remembered answer and counterpart for a line, or None (E-D741)."""
+    key = memory_key(direction, description)
+    if not key[1]:
+        return None
+    for other_direction, other_description, answer, counterpart in await bank_api.answered_lines(conn):
+        if memory_key(other_direction, other_description) == key:
+            return answer, counterpart
+    return None
+
+
+def button_id(choice: str, key: reconcile.DifferenceKey) -> str:
+    """Return the button id of ``choice`` for the bank line ``key`` (R-G45)."""
+    return f"{_PREFIX}{choice}:{reconcile.line_key(*key)}"
+
+
+def parse_choice(arg: str) -> tuple[str, reconcile.DifferenceKey] | None:
+    """Read the ``choice:CODE:YYYY-MM:NN`` of an unknown-line button, or None (R-G45)."""
+    found = _CHOICE_ARG.fullmatch(arg)
+    if found is None:
+        return None
+    return found[1], (found[2], int(found[3]), int(found[4]), int(found[5]))
+
+
+def _unanswered(line: bank_api.OpenLine) -> bool:
+    """Tell whether an open line still awaits an unknown-line answer (E-D737)."""
+    return line.answer == "gone" or (line.answer is None and line.difference_row is None)
+
+
+def _kind_of(line: bank_api.OpenLine) -> matching.Kind:
+    stored = line.line
+    probe = matching.Line(stored.nn, stored.day, stored.description, stored.direction, stored.amount)
+    return matching.kind_of(probe)
+
+
+def _key(line: bank_api.OpenLine) -> bank_api.LineKey:
+    return line.code, line.year, line.month, line.line.nn
+
+
+def _account(env: ExpensesEnv, code: str) -> Account:
+    for account in env.settings.accounts:
+        if account.code == code:
+            return account
+    raise ValueError(f"account {code!r} is not in the expenses settings")
+
+
+def _question_buttons(task: TaskContext, key: reconcile.DifferenceKey) -> tuple[Button, ...]:
+    return tuple(
+        Button(id=button_id(choice, key), title=task.texts[PIECES[piece]])
+        for choice, piece in _QUESTION_BUTTONS
+    )
+
+
+def _remembered_buttons(
+    task: TaskContext, key: reconcile.DifferenceKey, answer: str
+) -> tuple[Button, Button]:
+    title = cut(task.texts[PIECES[_REMEMBERED_TITLES[answer]]])
+    return (
+        Button(id=button_id("again", key), title=title),
+        Button(id=button_id("ask", key), title=task.texts[PIECES["something_else"]]),
+    )
+
+
+def _remembered_said(task: TaskContext, answer: str, counterpart: str | None) -> str:
+    if answer == "other":
+        return counterpart or ""
+    piece = "own_exchange_said" if answer == "exchange_own" else answer
+    said = task.texts[PIECES[piece]].lower()
+    if answer == "loan" and counterpart:
+        return f"{said} -- {counterpart}"
+    return said

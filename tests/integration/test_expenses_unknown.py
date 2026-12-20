@@ -1,0 +1,501 @@
+"""R-G45: asking one unknown bank line at a time and remembering the answers."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+import pytest_asyncio
+
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
+from integration.task_context import CFG, task_context
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.bank import store as bank_store
+from invoicebot.modules.bank.lines import Line, Read
+from invoicebot.modules.expenses import module, reconcile, unknown
+from invoicebot.modules.expenses.records import ExpensesEnv
+from invoicebot.modules.expenses.settings import ExpenseSettings
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
+OWNER = CFG.owner.profile
+BANK_PEN = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA"}
+DAY = date(2026, 11, 14)
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_expenses(db_pool: Any) -> AsyncIterator[None]:
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active, created_at) "
+            "VALUES (%s, %s, 'config', true, %s) "
+            "ON CONFLICT (profile_id) DO UPDATE SET active = true",
+            (OWNER, "Dueño", NOW),
+        )
+        await conn.commit()
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+def _settings(**changes: Any) -> ExpenseSettings:
+    return ExpenseSettings.model_validate(
+        {**SETTINGS, "accounts": [BANK_PEN], "itf_start": "01/11/2026", **changes}
+    )
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> ExpensesEnv:
+    return ExpensesEnv(
+        FakeFolders("root"),
+        FakeSheet(),
+        _settings(),
+        tmp_path,
+        ZoneInfo("America/Lima"),
+        asyncio.Lock(),
+        asyncio.Lock(),
+    )
+
+
+@pytest.fixture
+def task(db_pool: Any, tmp_path: Path) -> TaskContext:
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders("root"),
+        sheets=FakeSheet(),
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    erp = ErpConfig(enabled=("expenses",), modules={"expenses": SETTINGS})
+    expenses = module.build(erp, Roles(OWNER, frozenset()), deps)
+    return task_context(db_pool, expenses, NOW)
+
+
+async def _matched(
+    db_pool: Any,
+    code: str,
+    year: int,
+    month: int,
+    lines: Sequence[Line],
+    *,
+    asks: dict[int, int] | None = None,
+) -> None:
+    total_in = sum((line.amount for line in lines if line.direction == "in"), Decimal("0.00"))
+    total_out = sum((line.amount for line in lines if line.direction == "out"), Decimal("0.00"))
+    read = Read(lines=tuple(lines), total_in=total_in, total_out=total_out, closing=-total_out)
+    async with db_pool.connection() as conn:
+        await bank_store.record_statement(
+            conn,
+            account_code=code,
+            year=year,
+            month=month,
+            file_id="f1",
+            file_name="2026-11.pdf",
+            total_in=total_in,
+            total_out=total_out,
+            closing_balance=-total_out,
+            filed_by="yo",
+        )
+        assert await bank_store.save_lines(conn, code, year, month, read)
+        assert await bank_store.save_matches(conn, code, year, month, {}, asks=asks)
+        await conn.commit()
+
+
+async def _max_outbox(db_pool: Any) -> int:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT coalesce(max(id), 0) FROM outbox")
+        found = await cur.fetchone()
+        assert found is not None
+        return int(found[0])
+
+
+async def _sent(db_pool: Any, after_id: int) -> list[OutboundMessage]:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", (after_id,))
+        return [OutboundMessage.model_validate(found[0]) for found in await cur.fetchall()]
+
+
+async def _stored(db_pool: Any, key: bank_api.LineKey) -> tuple[Any, ...]:
+    code, year, month, nn = key
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT answer, asked_at IS NOT NULL, book_row_id, asked_row_id FROM bank_lines "
+            "WHERE account_code = %s AND year = %s AND month = %s AND nn = %s",
+            (code, year, month, nn),
+        )
+        found = await cur.fetchone()
+    assert found is not None
+    return tuple(found)
+
+
+async def _link(db_pool: Any, key: bank_api.LineKey, row_id: int) -> None:
+    async with db_pool.connection() as conn:
+        assert await bank_api.link_line(conn, key, row_id)
+        await conn.commit()
+
+
+async def test_first_open_line_is_asked_once_and_a_second_call_sends_nothing(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D737: the first open line is asked with six buttons; a second pass waits."""
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (
+            Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),
+            Line(DAY, "DEPOSITO EJEMPLO", "in", Decimal("50.00")),
+        ),
+    )
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.profile_id == OWNER
+    assert question.text == (
+        'Gastos · Banco A · PEN · 14/11/2026 · salida S/ 100.00\n"TRANSFERENCIA EJEMPLO"\n¿Qué es?'
+    )
+    assert [(button.id, button.title) for button in question.buttons] == [
+        ("gas_lin_x:BA-PEN:2026-11:1", "Cambio de moneda"),
+        ("gas_lin_loan:BA-PEN:2026-11:1", "Préstamo de socio"),
+        ("gas_lin_exp:BA-PEN:2026-11:1", "Es un gasto"),
+        ("gas_lin_sale:BA-PEN:2026-11:1", "Cobro de cliente"),
+        ("gas_lin_oth:BA-PEN:2026-11:1", "Otro"),
+        ("gas_lin_later:BA-PEN:2026-11:1", "Después"),
+    ]
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, True, None, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, None)
+
+    before = await _max_outbox(db_pool)
+    await unknown.ask_next(env, task)
+    assert await _sent(db_pool, before) == []
+
+
+async def test_itf_and_fee_lines_become_skip_and_the_next_line_is_asked(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D736: ITF and fee lines are marked skip before the first other line is asked."""
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (
+            Line(DAY, "IMPUESTO ITF", "out", Decimal("0.10")),
+            Line(DAY, "COMISION MANTENIMIENTO", "out", Decimal("12.50")),
+            Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),
+        ),
+    )
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:3"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("skip", False, None, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == ("skip", False, None, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 3)) == (None, True, None, None)
+
+
+async def test_difference_lines_are_left_alone(db_pool: Any, env: ExpensesEnv, task: TaskContext) -> None:
+    """R-G45, E-D736: a line with a difference question is neither asked nor marked skip."""
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (
+            Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),
+            Line(DAY, "IMPUESTO ITF", "out", Decimal("0.10")),
+        ),
+        asks={1: 501, 2: 502},
+    )
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, None, 501)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, 502)
+
+
+async def test_with_nobody_holding_both_areas_nothing_is_sent_or_marked(
+    db_pool: Any,
+    env: ExpensesEnv,
+    task: TaskContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-G45, E-D736: with nobody holding admin and gastos no question is sent and nothing is marked."""
+
+    async def nobody(*_args: Any) -> list[str]:
+        return []
+
+    monkeypatch.setattr(reconcile, "question_holders", nobody)
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),),
+    )
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, None, None)
+
+
+async def test_a_second_statement_waits_while_one_question_is_open(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D737: over all statements only one unanswered line is asked at a time."""
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (Line(DAY, "TRANSFERENCIA UNO", "out", Decimal("100.00")),),
+    )
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        12,
+        (Line(date(2026, 12, 2), "TRANSFERENCIA DOS", "out", Decimal("200.00")),),
+    )
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 12, 1)) == (None, False, None, None)
+
+    before = await _max_outbox(db_pool)
+    await unknown.ask_next(env, task)
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 12, 1)) == (None, False, None, None)
+
+
+async def test_a_linked_asked_line_frees_the_queue(db_pool: Any, env: ExpensesEnv, task: TaskContext) -> None:
+    """R-G45, E-D737: linking an asked line lets the next line be asked."""
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (
+            Line(DAY, "TRANSFERENCIA UNO", "out", Decimal("100.00")),
+            Line(DAY, "TRANSFERENCIA DOS", "out", Decimal("200.00")),
+        ),
+    )
+    await unknown.ask_next(env, task)
+    await _link(db_pool, ("BA-PEN", 2026, 11, 1), 501)
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:2"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, True, 501, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, True, None, None)
+
+
+async def test_an_open_question_on_a_removed_account_does_not_stop_the_next_line(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D737: an asked line of an account outside the settings does not block the queue."""
+    await _matched(
+        db_pool,
+        "BA-OLD",
+        2026,
+        11,
+        (Line(DAY, "TRANSFERENCIA VIEJA", "out", Decimal("50.00")),),
+    )
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (Line(DAY, "TRANSFERENCIA NUEVA", "out", Decimal("100.00")),),
+    )
+    async with db_pool.connection() as conn:
+        await bank_api.mark_asked(conn, ("BA-OLD", 2026, 11, 1))
+        await conn.commit()
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert "TRANSFERENCIA NUEVA" in question.text
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+
+
+async def test_a_gone_line_is_asked(db_pool: Any, env: ExpensesEnv, task: TaskContext) -> None:
+    """R-G45, E-D737: a line whose difference answer was gone is asked as an unknown line."""
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),),
+        asks={1: 501},
+    )
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_difference(conn, "BA-PEN", 2026, 11, 1, "gone")
+        await conn.commit()
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("gone", True, None, 501)
+
+
+async def test_a_remembered_description_offers_ga_581_and_other_direction_does_not(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D741: digits do not break the remembered key, the direction does."""
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        10,
+        (Line(date(2026, 10, 14), "TRANSFERENCIA 123", "out", Decimal("100.00")),),
+    )
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(
+            conn, ("BA-PEN", 2026, 10, 1), "loan", counterpart="Ana", row_id=901
+        )
+        await conn.commit()
+    day = date(2026, 11, 20)
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (
+            Line(day, "TRANSFERENCIA 456", "out", Decimal("100.00")),
+            Line(day, "TRANSFERENCIA 456", "in", Decimal("100.00")),
+        ),
+    )
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.text == (
+        "Gastos · Banco A · PEN · 20/11/2026 · salida S/ 100.00\n"
+        '"TRANSFERENCIA 456"\nLa vez pasada: préstamo de socio -- Ana.'
+    )
+    assert [(button.id, button.title) for button in question.buttons] == [
+        ("gas_lin_again:BA-PEN:2026-11:1", "Préstamo de socio"),
+        ("gas_lin_ask:BA-PEN:2026-11:1", "Otra cosa"),
+    ]
+
+    await _link(db_pool, ("BA-PEN", 2026, 11, 1), 902)
+    before = await _max_outbox(db_pool)
+    await unknown.ask_next(env, task)
+
+    [other] = await _sent(db_pool, before)
+    assert other.text == (
+        'Gastos · Banco A · PEN · 20/11/2026 · entrada S/ 100.00\n"TRANSFERENCIA 456"\n¿Qué es?'
+    )
+    assert [button.id for button in other.buttons] == [
+        "gas_lin_x:BA-PEN:2026-11:2",
+        "gas_lin_loan:BA-PEN:2026-11:2",
+        "gas_lin_exp:BA-PEN:2026-11:2",
+        "gas_lin_sale:BA-PEN:2026-11:2",
+        "gas_lin_oth:BA-PEN:2026-11:2",
+        "gas_lin_later:BA-PEN:2026-11:2",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("exchange", (None, "cambio de moneda", "Cambio de moneda")),
+        ("exchange_own", (None, "cambio de moneda entre tus cuentas", "Cambio de moneda")),
+        ("loan", ("Ana", "préstamo de socio -- Ana", "Préstamo de socio")),
+        ("other", ("Taller", "Taller", "Otro")),
+    ],
+)
+async def test_a_remembered_answer_shows_its_piece_and_wording(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext, answer: str, expected: tuple[str | None, str, str]
+) -> None:
+    """R-G45, E-D741: GA-581 names the remembered answer and the button title is its piece."""
+    counterpart, said, title = expected
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        10,
+        (Line(date(2026, 10, 14), "TRANSFERENCIA 123", "out", Decimal("100.00")),),
+    )
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(
+            conn,
+            ("BA-PEN", 2026, 10, 1),
+            answer,
+            counterpart=counterpart,
+            row_id=901,
+        )
+        await conn.commit()
+    await _matched(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (Line(DAY, "TRANSFERENCIA 456", "out", Decimal("100.00")),),
+    )
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.text == (
+        f'Gastos · Banco A · PEN · 14/11/2026 · salida S/ 100.00\n"TRANSFERENCIA 456"\nLa vez pasada: {said}.'
+    )
+    assert [(button.id, button.title) for button in question.buttons] == [
+        ("gas_lin_again:BA-PEN:2026-11:1", title),
+        ("gas_lin_ask:BA-PEN:2026-11:1", "Otra cosa"),
+    ]
+
+
+async def test_the_button_id_builder_and_parser_are_strict() -> None:
+    """R-G45: the button ids round-trip and malformed choices or keys are refused."""
+    key = ("BA-PEN", 2026, 11, 7)
+    assert unknown.button_id("x", key) == "gas_lin_x:BA-PEN:2026-11:7"
+    assert unknown.button_id("again", key) == "gas_lin_again:BA-PEN:2026-11:7"
+    assert unknown.parse_choice("xo:BA-PEN:2026-11:7") == ("xo", key)
+    assert unknown.parse_choice("ask:BA-PEN:2026-11:7") == ("ask", key)
+    assert unknown.parse_choice("bad:BA-PEN:2026-11:7") is None
+    assert unknown.parse_choice("x:ba-pen:2026-11:7") is None
+    assert unknown.parse_choice("x:BA-PEN:2026-11") is None
+    assert unknown.parse_choice("x:BA-PEN:2026-11:7extra") is None
+
+
+async def test_memory_key_keeps_only_letters_casefolded_with_single_spaces() -> None:
+    """E-D741: the remembered key is the direction and the description's letters, casefolded."""
+    assert unknown.memory_key("out", "  Transferencia  124 – PÉREZ ") == ("out", "transferencia pérez")
+    assert unknown.memory_key("out", "123 / --") == ("out", "")

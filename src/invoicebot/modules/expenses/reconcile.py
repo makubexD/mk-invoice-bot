@@ -43,7 +43,8 @@ _LISTED_MORE = "GA-575"
 #: The generic body holder of the summary and difference questions.
 _BODY = "GA-037"
 _MAX_LISTED = 10
-_DIFFERENCE_ARG = re.compile(r"([A-Z0-9-]{1,12}):([0-9]{4})-([0-9]{2}):([0-9]{1,4})")
+#: The ``CODE:YYYY-MM:NN`` of a line inside a button id (R-G44, R-G45).
+KEY_ARG = re.compile(r"([A-Z0-9-]{1,12}):([0-9]{4})-([0-9]{2}):([0-9]{1,4})")
 _ITF_CONCEPTS = frozenset(concept.casefold() for concept in book.ITF_CONCEPTS)
 
 #: What a difference button carries: account code, year, month and line number (R-G44).
@@ -123,7 +124,7 @@ async def _reconcile(env: ExpensesEnv, task: TaskContext, account: Account, year
     async with task.transaction() as conn:
         stored = await bank_api.statement_lines(conn, account.code, year, month)
         linked = await bank_api.linked_rows(conn)
-        candidates, rows = await _rows(conn, account, year, month, linked)
+        candidates, rows = await rows_of(conn, account, year, month, linked)
     lines = [
         matching.Line(line.nn, line.day, line.description, line.direction, line.amount) for line in stored
     ]
@@ -151,9 +152,10 @@ async def _reconcile(env: ExpensesEnv, task: TaskContext, account: Account, year
     return bool(fees) and saved
 
 
-async def _rows(
+async def rows_of(
     conn: Conn, account: Account, year: int, month: int, linked: set[int]
 ) -> tuple[list[matching.Row], dict[int, BookRow]]:
+    """Return the book rows that may match ``account``'s statement, and their candidates (R-G43)."""
     first = date(year, month, 1)
     last = date(year, month, monthrange(year, month)[1])
     async with conn.cursor(row_factory=class_row(BookRow)) as cur:
@@ -324,7 +326,7 @@ async def _links(conn: Conn, task: TaskContext, summary: _Summary, matched: dict
     links = dict(matched)
     now = task.now()
     for line in summary.fees:
-        key = _line_key(account.code, summary.year, summary.month, line.nn)
+        key = line_key(account.code, summary.year, summary.month, line.nn)
         links[line.nn] = await book.record_fee(conn, account, key, line.day, line.amount, now)
     return links
 
@@ -342,7 +344,7 @@ async def _send_questions(
 ) -> None:
     if not questions:
         return
-    people = await _question_holders(task, conn)
+    people = await question_holders(task, conn)
     account = summary.account
     if not people:
         logger.warning(
@@ -358,7 +360,8 @@ async def _send_questions(
             await task.notify(conn, person, _BODY, record=record, lines=lines, buttons=buttons)
 
 
-async def _question_holders(task: TaskContext, conn: Conn) -> list[str]:
+async def question_holders(task: TaskContext, conn: Conn) -> list[str]:
+    """Return the people holding both admin and gastos, sorted (R-G44)."""
     admins = frozenset(await task.holders(conn, bank_api.AREA))
     gastos = frozenset(await task.holders(conn, rights.AREA))
     return sorted(admins & gastos)
@@ -395,19 +398,20 @@ def _question_buttons(task: TaskContext, code: str, year: int, month: int, nn: i
 
 def difference_ids(code: str, year: int, month: int, nn: int) -> tuple[str, str]:
     """Return the keep and fix button ids of one difference question (R-G44)."""
-    arg = _line_key(code, year, month, nn)
+    arg = line_key(code, year, month, nn)
     return f"gas_dfk_{arg}", f"gas_dfx_{arg}"
 
 
 def parse_difference(arg: str) -> DifferenceKey | None:
     """Read the ``CODE:YYYY-MM:NN`` of a difference button, or None when malformed (R-G44)."""
-    found = _DIFFERENCE_ARG.fullmatch(arg)
+    found = KEY_ARG.fullmatch(arg)
     if found is None:
         return None
     return found[1], int(found[2]), int(found[3]), int(found[4])
 
 
-def _line_key(code: str, year: int, month: int, nn: int) -> str:
+def line_key(code: str, year: int, month: int, nn: int) -> str:
+    """Return the ``CODE:YYYY-MM:NN`` of one bank line (R-G44, R-G45)."""
     return f"{code}:{year}-{month:02d}:{nn}"
 
 

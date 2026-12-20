@@ -602,7 +602,7 @@ async def test_a_question_with_nobody_to_receive_it_is_logged_and_not_sent(
     async def nobody(*_args: Any) -> list[str]:
         return []
 
-    monkeypatch.setattr(reconcile, "_question_holders", nobody)
+    monkeypatch.setattr(reconcile, "question_holders", nobody)
     _seed(env, 7, "BA", "14/11/2026", "Taxi centro", None, Decimal("120.00"))
     await sync.run(env, task, itf_on=True)
     day = datetime(2026, 11, 14, tzinfo=UTC).date()
