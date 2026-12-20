@@ -21,6 +21,7 @@ from invoicebot.modules.expenses import (
     expenses,
     generated,
     itf,
+    reconcile,
     rights,
 )
 from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv
@@ -60,6 +61,7 @@ async def run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = False) -> N
             await _sync_book(env, task, refused)
             if itf_on:
                 await _sync_itf(env, task, refused)
+                await _match_statements(env, task, refused)
             await _rewrite_stale(env, task, refused)
             await _copy_book(env, task, refused)
             await _generate_book(env, task, refused)
@@ -104,6 +106,12 @@ async def _sync_book(env: ExpensesEnv, task: TaskContext, refused: list[str]) ->
 async def _sync_itf(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:
     with _skipping_refused("the ITF rows", refused):
         if await itf.refresh(env, task):
+            await book.append_pending(task.transaction, env.sheets, env.settings.book, task.now())
+
+
+async def _match_statements(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:
+    with _skipping_refused("the statement matching", refused):
+        if await reconcile.run(env, task):
             await book.append_pending(task.transaction, env.sheets, env.settings.book, task.now())
 
 

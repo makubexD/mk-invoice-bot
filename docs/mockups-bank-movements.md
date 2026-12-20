@@ -1,6 +1,6 @@
 # Bank movements from the bank side: mock-ups (E-D041, R-G41 to R-G48)
 
-For the owner to review. **Nothing here is built.** Every name, number and amount is invented. Spec:
+For the owner to review. Phases A to D are built; phase E is not. Every name, number and amount is invented. Spec:
 [mvp4a](../specs/erp/mvp4a/spec.md); phases: [plan-erp-bank-movements.md](plan-erp-bank-movements.md).
 
 Expenses and customer payments stay as they are. This is about the other rows of the book: ITF, bank fees, currency
@@ -25,15 +25,15 @@ give 0.80, which is wrong.) A day that adds up to 0.00 gets no row. A transfer b
 ## 2. Sending the statement: everything matches
 
 ```text
-BA · Banco A · PEN · noviembre 2026. Lo guardé como 2026-11_A_PEN_0000.pdf.
-Movimientos: 42. Coinciden: 39.
+Banco A · PEN · noviembre 2026. Movimientos: 42. Coinciden: 39.
 ITF confirmado: 14 días.
 Comisiones agregadas: 2 (S/ 18.00).
 Por preguntar: 1.
-[Ver preguntas] [Después]
 ```
 
-A confirmed ITF row loses the word "calculado".
+The summary is one message to the admins, with no buttons yet: lines still to ask are only counted (R-G44 and R-G45
+come later). A confirmed ITF row reads `ITF` (it loses the word "calculado"), and an added fee row reads
+`Comisión bancaria`.
 
 ## 3. A difference: nothing changes without your answer
 
@@ -143,15 +143,15 @@ The reminder for that account and month stops. The others go on.
 
 ## Points to confirm
 
-| #   | Question                                                   | Answer (owner, 2026-12-19/20)                                                                                      |
-| --- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| 1   | Which movements does ITF count?                            | Every row of the book for the account and day, the owner's too                                                     |
-| 2   | How does the bot know a movement is between your accounts? | Marked when the statement asks '¿Entre tus cuentas?'; no new question when the movement is recorded                 |
-| 3   | Do bank fees pay ITF?                                      | No                                                                                                                  |
-| 4   | The bank posts the ITF the next day                        | Row dated the movement's day; a bank line of that day or the next matches it                                       |
-| 5   | Your own ITF rows typed today                              | A date set in /admin, empty = off; the owner fills it (the 1st of a month)                                         |
-| 6   | "Está bien" means keep the book                            | 'Está bien' keeps the book, 'Corregir' writes the bank's amount; nothing changes without the answer                 |
-| 7   | IBK and dollar accounts                                    | One formula for every bank and currency: 0.05 per full 1,000 of each movement, in the account's currency            |
-| 8   | "Confirmar" with several old months                        | It closes all the missing months of the account picked                                                              |
+| #   | Question                                                   | Answer (owner, 2026-12-19/20)                                                                            |
+| --- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| 1   | Which movements does ITF count?                            | Every row of the book for the account and day, the owner's too                                           |
+| 2   | How does the bot know a movement is between your accounts? | Marked when the statement asks '¿Entre tus cuentas?'; no new question when the movement is recorded      |
+| 3   | Do bank fees pay ITF?                                      | No                                                                                                       |
+| 4   | The bank posts the ITF the next day                        | Row dated the movement's day; a bank line of that day or the next matches it                             |
+| 5   | Your own ITF rows typed today                              | A date set in /admin, empty = off; the owner fills it (the 1st of a month)                               |
+| 6   | "Está bien" means keep the book                            | 'Está bien' keeps the book, 'Corregir' writes the bank's amount; nothing changes without the answer      |
+| 7   | IBK and dollar accounts                                    | One formula for every bank and currency: 0.05 per full 1,000 of each movement, in the account's currency |
+| 8   | "Confirmar" with several old months                        | It closes all the missing months of the account picked                                                   |
 
 For point 2, "Cambio de moneda" gets a second question, "¿Entre tus cuentas?" with `[Sí] [No]`.

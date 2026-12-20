@@ -42,6 +42,6 @@ def test_itf_concept_text() -> None:
 
 
 def test_itf_unverified_concept_text_and_set() -> None:
-    """R-G46: a closed month's ITF row reads 'ITF -- sin verificar', and ITF_CONCEPTS holds both."""
+    """R-G46: a closed month's ITF row reads 'ITF -- sin verificar', and ITF_CONCEPTS holds all three."""
     assert ITF_UNVERIFIED == "ITF -- sin verificar"
-    assert frozenset({ITF_CONCEPT, ITF_UNVERIFIED}) == ITF_CONCEPTS
+    assert frozenset({ITF_CONCEPT, "ITF", ITF_UNVERIFIED}) == ITF_CONCEPTS

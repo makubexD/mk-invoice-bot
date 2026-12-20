@@ -36,12 +36,15 @@ _BOT_COLUMNS = 7
 _ACTOR = "bot"
 _INCOME = "income"
 _ITF = "itf"
-#: The bot's concepts for an ITF row: calculated, or unverified in a month closed with no statement (R-G46).
+_FEE = "fee"
+_FEE_CONCEPT: Final = "Comisión bancaria"
+#: The bot's concepts for an ITF row: calculated, confirmed by a statement, or unverified when closed (R-G46).
 ITF_CONCEPT: Final = "ITF -- calculado"
+ITF_CONFIRMED: Final = "ITF"
 ITF_UNVERIFIED: Final = "ITF -- sin verificar"
-ITF_CONCEPTS: Final = frozenset({ITF_CONCEPT, ITF_UNVERIFIED})
+ITF_CONCEPTS: Final = frozenset({ITF_CONCEPT, ITF_CONFIRMED, ITF_UNVERIFIED})
 #: Bot row kinds that have no expense and keep their own concept.
-_NO_EXPENSE = (_INCOME, _ITF)
+_NO_EXPENSE = (_INCOME, _ITF, _FEE)
 #: Audit markers of one append, in order: chosen before the write, written right after it, confirmed by the
 #: read-back (``book_row_written``). They tell a write that never landed from one the sheet then changed.
 _STARTED = "book_row_append_started"
@@ -114,7 +117,7 @@ async def _pending(tx: Tx) -> list[int]:
         cur = await conn.execute(
             "SELECT id FROM expenses_book_rows "
             "WHERE origin = 'bot' AND state = 'pending' "
-            "AND (expense_id IS NOT NULL OR kind IN ('income', 'itf')) "
+            "AND (expense_id IS NOT NULL OR kind IN ('income', 'itf', 'fee')) "
             "ORDER BY id"
         )
         return [int(found[0]) for found in await cur.fetchall()]
@@ -529,6 +532,40 @@ async def record_itf(
         return
     detail = {"book_row": int(created[0]), "amount": str(amount)}
     await _audit_income(conn, int(created[0]), now, _ACTOR, "itf_added", detail)
+
+
+async def record_fee(
+    conn: Conn,
+    account: Account,
+    line_key: str,
+    day: date,
+    amount: Decimal,
+    now: datetime,
+) -> int:
+    """Record the pending fee row of ``line_key``, once; return its id (R-G43).
+
+    A second call for the same ``line_key`` changes nothing and returns the same id.
+    """
+    key = f"{_FEE}:{line_key}"
+    out_pen = amount if account.currency == "PEN" else None
+    out_usd = amount if account.currency == "USD" else None
+    cur = await conn.execute(
+        "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+        "out_pen, out_usd, state, kind) "
+        "VALUES ('bot', %s, %s, %s, %s, %s, %s, %s, 'pending', %s) "
+        "ON CONFLICT (idem_key) DO NOTHING RETURNING id",
+        (key, account.sheet_code, day, names.date_text(day), _FEE_CONCEPT, out_pen, out_usd, _FEE),
+    )
+    if (created := await cur.fetchone()) is None:
+        cur = await conn.execute("SELECT id FROM expenses_book_rows WHERE idem_key = %s", (key,))
+        found = await cur.fetchone()
+        if found is None:
+            raise RuntimeError(f"the book row {key} conflicts and cannot be read")
+        return int(found[0])
+    row_id = int(created[0])
+    detail = {"book_row": row_id, "amount": str(amount)}
+    await _audit_income(conn, row_id, now, _ACTOR, "fee_added", detail)
+    return row_id
 
 
 async def _kind_row(tx: Tx, row_id: int, kind: str) -> BookRow | None:

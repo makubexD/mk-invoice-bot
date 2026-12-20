@@ -5,9 +5,9 @@ Every function takes the caller's connection and never commits; the caller owns 
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -180,5 +180,81 @@ async def save_lines(conn: Conn, account_code: str, year: int, month: int, read:
                 (account_code, year, month, nn, line.day, line.description, line.direction, line.amount)
                 for nn, line in enumerate(read.lines, start=1)
             ],
+        )
+    return True
+
+
+@dataclass(frozen=True)
+class StatementLine:
+    """One stored movement line, as read from the statement."""
+
+    nn: int
+    day: date
+    description: str
+    direction: lines.Direction
+    amount: Decimal
+
+
+async def unmatched_statements(conn: Conn) -> list[tuple[str, int, int]]:
+    """Statements whose lines were read and never matched, as ``(account_code, year, month)``."""
+    cur = await conn.execute(
+        """
+        SELECT account_code, year, month FROM bank_statements
+        WHERE lines_read_at IS NOT NULL AND matched_at IS NULL
+        ORDER BY year, month, account_code
+        """
+    )
+    return [(code, year, month) for code, year, month in await cur.fetchall()]
+
+
+async def statement_lines(conn: Conn, code: str, year: int, month: int) -> list[StatementLine]:
+    """The stored lines of one statement, ordered by ``nn``."""
+    cur = await conn.execute(
+        """
+        SELECT nn, day, description, direction, amount FROM bank_lines
+        WHERE account_code = %s AND year = %s AND month = %s
+        ORDER BY nn
+        """,
+        (code, year, month),
+    )
+    return [StatementLine(*values) for values in await cur.fetchall()]
+
+
+async def linked_rows(conn: Conn) -> set[int]:
+    """The book row ids that any bank line holds."""
+    cur = await conn.execute("SELECT book_row_id FROM bank_lines WHERE book_row_id IS NOT NULL")
+    return {row_id for (row_id,) in await cur.fetchall()}
+
+
+async def matched_months(conn: Conn) -> set[tuple[str, int, int]]:
+    """The statements already matched, as ``(account_code, year, month)``."""
+    cur = await conn.execute(
+        "SELECT account_code, year, month FROM bank_statements WHERE matched_at IS NOT NULL"
+    )
+    return {(code, year, month) for code, year, month in await cur.fetchall()}
+
+
+async def save_matches(conn: Conn, code: str, year: int, month: int, links: Mapping[int, int]) -> bool:
+    """Link each ``nn`` to its book row id and stamp ``matched_at``; never commits.
+
+    Returns False and changes nothing when the statement is missing or already matched.
+    """
+    cur = await conn.execute(
+        """
+        UPDATE bank_statements
+        SET matched_at = now()
+        WHERE account_code = %s AND year = %s AND month = %s AND matched_at IS NULL
+        """,
+        (code, year, month),
+    )
+    if cur.rowcount == 0:
+        return False
+    async with conn.cursor() as line_cur:
+        await line_cur.executemany(
+            """
+            UPDATE bank_lines SET book_row_id = %s
+            WHERE account_code = %s AND year = %s AND month = %s AND nn = %s
+            """,
+            [(row_id, code, year, month, nn) for nn, row_id in links.items()],
         )
     return True
