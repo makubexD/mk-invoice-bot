@@ -1,0 +1,258 @@
+"""R-G43: matching a statement's lines to the book and its summary message."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+import pytest_asyncio
+from psycopg.rows import class_row
+
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
+from integration.task_context import CFG, task_context
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.storage import Cell
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.bank import store as bank_store
+from invoicebot.modules.bank.lines import Line, Read
+from invoicebot.modules.expenses import book, module, sync
+from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
+from invoicebot.modules.expenses.settings import ExpenseSettings
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
+OWNER = CFG.owner.profile
+BANK_PEN = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA"}
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_expenses(db_pool: Any) -> AsyncIterator[None]:
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active, created_at) "
+            "VALUES (%s, %s, 'config', true, %s) "
+            "ON CONFLICT (profile_id) DO UPDATE SET active = true",
+            (OWNER, "Dueño", NOW),
+        )
+        await conn.commit()
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+def _settings(**changes: Any) -> ExpenseSettings:
+    return ExpenseSettings.model_validate(
+        {**SETTINGS, "accounts": [BANK_PEN], "itf_start": "01/11/2026", **changes}
+    )
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> ExpensesEnv:
+    return ExpensesEnv(
+        FakeFolders("root"),
+        FakeSheet(),
+        _settings(),
+        tmp_path,
+        ZoneInfo("America/Lima"),
+        asyncio.Lock(),
+        asyncio.Lock(),
+    )
+
+
+@pytest.fixture
+def task(db_pool: Any, tmp_path: Path) -> TaskContext:
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders("root"),
+        sheets=FakeSheet(),
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    erp = ErpConfig(enabled=("expenses",), modules={"expenses": SETTINGS})
+    expenses = module.build(erp, Roles(OWNER, frozenset()), deps)
+    return task_context(db_pool, expenses, NOW)
+
+
+def _seed(env: ExpensesEnv, row: int, *values: Cell) -> None:
+    env.sheets.seed(env.settings.book.spreadsheet_id, env.settings.book.tab, row, values)
+
+
+async def _cells(env: ExpensesEnv, row: int) -> list[Cell]:
+    found = await env.sheets.read(env.settings.book.spreadsheet_id, env.settings.book.tab, row, row, "A", "G")
+    return found[0] if found else []
+
+
+async def _rows(db_pool: Any) -> list[BookRow]:
+    async with db_pool.connection() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute("SELECT * FROM expenses_book_rows ORDER BY id")
+        return await cur.fetchall()
+
+
+def _statement_lines() -> tuple[Line, ...]:
+    return (
+        Line(datetime(2026, 11, 14, tzinfo=UTC).date(), "PAGO PROVEEDOR EJEMPLO", "out", Decimal("2500.00")),
+        Line(datetime(2026, 11, 14, tzinfo=UTC).date(), "IMPUESTO ITF", "out", Decimal("0.10")),
+        Line(datetime(2026, 11, 15, tzinfo=UTC).date(), "COMISION MANTENIMIENTO", "out", Decimal("12.50")),
+        Line(datetime(2026, 11, 16, tzinfo=UTC).date(), "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),
+    )
+
+
+async def _file_statement(db_pool: Any, code: str, year: int, month: int, lines: Sequence[Line]) -> None:
+    total_in = sum((line.amount for line in lines if line.direction == "in"), Decimal("0.00"))
+    total_out = sum((line.amount for line in lines if line.direction == "out"), Decimal("0.00"))
+    read = Read(lines=tuple(lines), total_in=total_in, total_out=total_out, closing=-total_out)
+    async with db_pool.connection() as conn:
+        await bank_store.record_statement(
+            conn,
+            account_code=code,
+            year=year,
+            month=month,
+            file_id="f1",
+            file_name="2026-11.pdf",
+            total_in=total_in,
+            total_out=total_out,
+            closing_balance=-total_out,
+            filed_by="yo",
+        )
+        assert await bank_store.save_lines(conn, code, year, month, read)
+        await conn.commit()
+
+
+async def _max_outbox(db_pool: Any) -> int:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT coalesce(max(id), 0) FROM outbox")
+        found = await cur.fetchone()
+        assert found is not None
+        return int(found[0])
+
+
+async def _sent(db_pool: Any, after_id: int) -> list[OutboundMessage]:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", (after_id,))
+        return [OutboundMessage.model_validate(found[0]) for found in await cur.fetchall()]
+
+
+async def _prepared(env: ExpensesEnv, task: TaskContext) -> None:
+    """An owner payment row in the book and its calculated ITF row, on the sheet."""
+    _seed(env, 7, "BA", "14/11/2026", "Pago", None, Decimal("2500.00"))
+    await sync.run(env, task, itf_on=True)
+
+
+async def test_a_matched_statement_confirms_itf_adds_fees_and_sends_one_summary(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: one summary with matched, ITF, fees and left; the ITF and fee rows reach the sheet."""
+    await _prepared(env, task)
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, _statement_lines())
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    [sent] = await _sent(db_pool, before)
+    assert sent.text == (
+        "Gastos · Banco A · PEN · noviembre 2026. Movimientos: 4. Coinciden: 2.\n"
+        "ITF confirmado: 1 día.\n"
+        "Comisiones agregadas: 1 (S/ 12.50).\n"
+        "Por preguntar: 1."
+    )
+    rows = await _rows(db_pool)
+    itf_row = next(row for row in rows if row.kind == "itf")
+    fee_row = next(row for row in rows if row.kind == "fee")
+    assert (itf_row.concept, itf_row.out_pen) == (book.ITF_CONFIRMED, Decimal("0.10"))
+    assert (fee_row.concept, fee_row.out_pen, fee_row.state) == (
+        "Comisión bancaria",
+        Decimal("12.50"),
+        "present",
+    )
+    assert (await _cells(env, 8))[2] == book.ITF_CONFIRMED
+    assert await _cells(env, 9) == [
+        "BA",
+        "15/11/2026",
+        "Comisión bancaria",
+        None,
+        Decimal("12.50"),
+        None,
+        None,
+    ]
+    async with db_pool.connection() as conn:
+        assert await bank_store.unmatched_statements(conn) == []
+        assert await bank_store.matched_months(conn) == {("BA-PEN", 2026, 11)}
+
+
+async def test_a_second_run_sends_nothing_and_adds_nothing(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: once matched, the statement is not read again; nothing is sent or added."""
+    await _prepared(env, task)
+    await _file_statement(db_pool, "BA-PEN", 2026, 11, _statement_lines())
+    await sync.run(env, task, itf_on=True)
+    before = await _max_outbox(db_pool)
+    rows_before = len(await _rows(db_pool))
+    writes_before = len(env.sheets.writes)
+
+    await sync.run(env, task, itf_on=True)
+
+    assert await _sent(db_pool, before) == []
+    assert len(await _rows(db_pool)) == rows_before
+    assert len(env.sheets.writes) == writes_before
+
+
+async def test_a_statement_of_an_unknown_account_is_left_unmatched(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G43: a statement of an account expenses does not have is left as it is."""
+    await _file_statement(
+        db_pool,
+        "ZX-OTHER",
+        2026,
+        11,
+        (Line(datetime(2026, 11, 15, tzinfo=UTC).date(), "COMISION EJEMPLO", "out", Decimal("5.00")),),
+    )
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=True)
+
+    assert await _sent(db_pool, before) == []
+    assert await _rows(db_pool) == []
+    async with db_pool.connection() as conn:
+        assert await bank_store.unmatched_statements(conn) == [("ZX-OTHER", 2026, 11)]
+
+
+async def test_with_itf_off_nothing_is_matched(db_pool: Any, env: ExpensesEnv, task: TaskContext) -> None:
+    """R-G43: without itf_on the matching pass does not run."""
+    _seed(env, 7, "BA", "14/11/2026", "Pago", None, Decimal("2500.00"))
+    await sync.run(env, task)
+    await _file_statement(
+        db_pool,
+        "BA-PEN",
+        2026,
+        11,
+        (
+            Line(
+                datetime(2026, 11, 14, tzinfo=UTC).date(), "PAGO PROVEEDOR EJEMPLO", "out", Decimal("2500.00")
+            ),
+            Line(datetime(2026, 11, 15, tzinfo=UTC).date(), "COMISION EJEMPLO", "out", Decimal("5.00")),
+        ),
+    )
+    before = await _max_outbox(db_pool)
+
+    await sync.run(env, task, itf_on=False)
+
+    assert await _sent(db_pool, before) == []
+    assert [row.kind for row in await _rows(db_pool)] == ["expense"]
+    async with db_pool.connection() as conn:
+        assert await bank_store.unmatched_statements(conn) == [("BA-PEN", 2026, 11)]
