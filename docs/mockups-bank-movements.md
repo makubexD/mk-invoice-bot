@@ -32,7 +32,7 @@ Por preguntar: 1.
 ```
 
 The summary is one message to the admins, with no buttons: each difference is its own question (section 3), and lines
-the bot does not know are still only counted (R-G45 comes later). A confirmed ITF row reads `ITF` (it loses the word "calculado"), and an added fee row reads
+the bot does not know are counted and then asked one at a time (section 4). A confirmed ITF row reads `ITF` (it loses the word "calculado"), and an added fee row reads
 `Comisión bancaria`.
 
 ## 3. A difference: nothing changes without your answer
