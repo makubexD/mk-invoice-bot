@@ -16,7 +16,7 @@ from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import money, month, numbered
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.normalize import normalize
-from invoicebot.modules.catalog.rights import require
+from invoicebot.modules.catalog.rights import allowed, require
 from invoicebot.modules.catalog.screens_history import history_row
 from invoicebot.modules.catalog.view import back, button, card_rows, clip, hide_row, page_number, show
 
@@ -403,9 +403,22 @@ async def _typed_new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -
         await _ask_new_name(ctx, product)
         return
     key = normalize(name, ctx.catalog.dictionary).key
+    holder = await products.name_holder(ctx.conn, ctx.catalog.dictionary, key, besides=product.id)
+    if holder is not None:
+        await _refuse_clash(ctx, product, holder)
+        return
     await products.rename_product(ctx.conn, product.id, name, key, actor=ctx.person, now=ctx.now)
     await show(ctx, "CA-172", record=name, name=name)
     await ctx.open("product", msg, str(product.id))
+
+
+async def _refuse_clash(ctx: CatalogContext, product: products.Product, holder: products.Product) -> None:
+    """Say another product already has that name and offer to merge into it (R-C16)."""
+    rows = []
+    if allowed(ctx.areas, "merge"):
+        rows.append(button(ids.button_id("prodclash", record=holder.id), ctx.texts[texts_es.MERGE]))
+    rows.append(button(ids.button_id("product", record=product.id), ctx.texts[texts_es.CANCEL]))
+    await show(ctx, "CA-175", rows, record=product.name, other=holder.name)
 
 
 @screen("produnits", "edit_product")
@@ -501,6 +514,25 @@ async def _picked_other(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     if kept is None or other is None or kept.id == other.id or _searched_for(ctx) is None:
         await ctx.open("products", msg)
         return
+    await _ask_to_merge(ctx, kept, other)
+
+
+@screen("prodclash", "merge")
+async def _clash_merge(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    product = await _editable(ctx, _record(ctx))
+    holder = await _editable(ctx, int(arg) if arg.isdecimal() else None)
+    # An old "Unir" button merges nothing once the rename question is over.
+    if (
+        ctx.focus is None
+        or ctx.focus.step != "prod_rename"
+        or product is None
+        or holder is None
+        or product.id == holder.id
+    ):
+        await ctx.open("products", msg)
+        return
+    # A hidden holder would hide the merged product, so the card's product is kept.
+    kept, other = (product, holder) if holder.hidden_at is not None else (holder, product)
     await _ask_to_merge(ctx, kept, other)
 
 
