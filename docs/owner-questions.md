@@ -64,7 +64,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 65    | Catálogo        | Renaming a product to another product's name           | A: refuse, name the other            |
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
-| 76    | Recibos         | An approved receipt is never asked its container       | A: ask after "Aprobado"              |
+| 76    | Recibos         | An approved receipt is never asked its container       | Decided: A, built                    |
 | 77    | Embarques       | "Zarpó" accepts a sailing date in the future           | A: refuse a date after today         |
 | 79    | Estados by mail | Which mailbox the bot takes statements from            | A: the company mailbox               |
 | 80    | Estados by mail | A mailed statement that was already filed              | A: say it                            |
@@ -724,6 +724,9 @@ twice a day until the statement is filed or confirmed as missing.
   [mockups-bank-movements.md](mockups-bank-movements.md), including its eight points to confirm.
 
 ### 76. Recibos: an approved receipt is never asked its container
+
+**Decided 2026-12-20 (owner, question 76): A, built.** After "Aprobado", the approver gets the question `/gastos` asks
+(GA-041, R-W6), under the same conditions; E-D493 and R-W6 change.
 
 A gasto registered in `/gastos` with a container category (Transporte, Pallets, Fumigación, Agencia de carga, or what
 `/admin` marks) is asked which container it belongs to (R-W6). A gasto opened by approving a receipt is not asked,
