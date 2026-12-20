@@ -6,13 +6,13 @@ from collections.abc import Sequence
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.kernel.screens import HOME
+from invoicebot.kernel.screens import HOME, page_turns
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import documents, gate, records, rights, steps
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.sales import api as sales_api
 
-#: Records of one page; "Ver más" and "Cerradas" take the list's other two rows (P1).
+#: Records of one page; "Ver más", "Cerradas" and "Volver" take the list's other rows at most (P1, R-K45).
 _PAGE = 8
 
 #: How a row says what its operation waits for.
@@ -51,11 +51,15 @@ async def _home(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: s
 
 
 async def _rows(ctx: ModuleContext, found: Sequence[Record], offset: int, more: str) -> tuple[Button, ...]:
-    """One page of ``found``, and "Ver más" while the screen ``more`` has another."""
+    """One page of ``found``, and the turns: "Ver más" while ``more`` has another, "Volver" to 0 (R-K45)."""
     rows = [await _row(ctx, record) for record in found[offset : offset + _PAGE]]
-    if len(found) > offset + _PAGE:
-        rows.append(button(more, ctx.texts["EM-171"], offset + _PAGE))
-    return tuple(rows)
+    turns = page_turns(
+        offset,
+        len(found) > offset + _PAGE,
+        button(more, ctx.texts["EM-171"], offset + _PAGE),
+        button(more, ctx.texts["EM-117"], 0),
+    )
+    return (*rows, *turns)
 
 
 async def _row(ctx: ModuleContext, record: Record) -> Button:

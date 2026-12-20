@@ -10,6 +10,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import records, rights
 from invoicebot.modules.exports.audit import By
@@ -30,17 +31,22 @@ async def places(
     operation_id: int,
     offset: int = 0,
 ) -> tuple[Button, ...]:
-    """The loading branches from ``offset``, the one last used first, and "Va al puerto"."""
+    """The loading branches from ``offset``, the one last used first, "Va al puerto" and the turns (R-K45)."""
     branches = await catalog_api.loading_branches(conn, areas)
     last = await records.last_branch(conn)
     rest = sorted(branches, key=lambda branch: branch.id != last)[offset:]
-    shown = rest
-    more: tuple[Button, ...] = ()
-    if len(rest) >= _ROWS_MAX:  # one row is the port's, so the others need "Ver más"
-        shown = rest[: _ROWS_MAX - 2]
-        more = (button("places", texts["EM-171"], f"{operation_id}_{offset + len(shown)}"),)
+    # One row is the port's, and on a later page another is "Volver".
+    room = _ROWS_MAX - 1 - (offset > 0)
+    has_more = len(rest) > room
+    shown = rest[: room - 1 if has_more else room]
     rows = tuple(button("at", branch.name, f"{operation_id}_{branch.id}") for branch in shown)
-    return (*rows, *more, button("port", texts["EM-104"], operation_id))
+    turns = page_turns(
+        offset,
+        has_more,
+        button("places", texts["EM-171"], f"{operation_id}_{offset + len(shown)}"),
+        button("places", texts["EM-117"], f"{operation_id}_0"),
+    )
+    return (*rows, *turns, button("port", texts["EM-104"], operation_id))
 
 
 async def question(conn: AsyncConnection[Any], operation: records.Operation) -> dict[str, object]:

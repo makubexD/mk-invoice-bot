@@ -116,7 +116,7 @@ async def test_going_to_the_port_asks_no_contact(db_pool: Pool, tmp_path: Path) 
 
 
 async def test_many_branches_page_with_the_last_used_first(db_pool: Pool, tmp_path: Path) -> None:
-    """R-E6, P1: at most 10 rows, "Ver más" reaches the rest, and the last used one leads."""
+    """R-K45, R-E6, P1: at most 10 rows, "Ver más" reaches the rest, "Volver" goes back, last used leads."""
     supplier = await add_supplier(db_pool)
     ids = [await add_branch(db_pool, supplier, f"Patio {n:02}") for n in range(12)]
     chat = await _chat(db_pool, tmp_path, "whatsapp")
@@ -125,12 +125,99 @@ async def test_many_branches_page_with_the_last_used_first(db_pool: Pool, tmp_pa
     assert len(first) == 10
     assert [title for _, title in first[-2:]] == ["Ver más", "Va al puerto"]
     rest = _buttons(await chat.press(first[-2][0]), "EM-008")
-    assert [title for _, title in rest] == ["Patio 08", "Patio 09", "Patio 10", "Patio 11", "Va al puerto"]
+    assert len(rest) <= 10
+    assert [title for _, title in rest] == [
+        "Patio 08",
+        "Patio 09",
+        "Patio 10",
+        "Patio 11",
+        "Volver",
+        "Va al puerto",
+    ]
+    back = _buttons(await chat.press(rest[-2][0]), "EM-008")
+    assert [title for _, title in back] == [title for _, title in first]
     await chat.press(f"emb_at_{op}_{ids[11]}")
 
     second = _buttons(await _confirm(chat, db_pool, "COT-2027-002"), "EM-008")
 
     assert [title for _, title in second[:2]] == ["Patio 11", "Patio 00"]
+
+
+async def test_places_pages_never_pass_ten_rows_and_volver_returns_to_the_first(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K45: EM-008 later pages show "Volver" to offset 0 and keep at most 10 rows with "Ver más"."""
+    supplier = await add_supplier(db_pool)
+    for n in range(20):
+        await add_branch(db_pool, supplier, f"Patio {n:02}")
+    chat = await _chat(db_pool, tmp_path, "whatsapp")
+    first = _buttons(await _confirm(chat, db_pool), "EM-008")
+
+    assert len(first) <= 10
+    assert [title for _, title in first[-2:]] == ["Ver más", "Va al puerto"]
+    second = _buttons(await chat.press(first[-2][0]), "EM-008")
+    assert len(second) <= 10
+    assert [title for _, title in second[:7]] == [f"Patio {n:02}" for n in range(8, 15)]
+    assert [title for _, title in second[-3:]] == ["Ver más", "Volver", "Va al puerto"]
+    third = _buttons(await chat.press(second[-3][0]), "EM-008")
+    assert len(third) <= 10
+    assert [title for _, title in third[:5]] == [f"Patio {n:02}" for n in range(15, 20)]
+    assert [title for _, title in third[-2:]] == ["Volver", "Va al puerto"]
+
+    back = _buttons(await chat.press(second[-2][0]), "EM-008")
+
+    assert [title for _, title in back] == [title for _, title in first]
+
+
+async def test_the_open_list_pages_carry_volver_to_the_first(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K45: EM-001 later pages show "Volver" to offset 0 and no page holds over 10 rows."""
+    for n in range(20):
+        await accepted_quote(db_pool, f"COT-2027-{n:03}")
+    chat = await _chat(db_pool, tmp_path, "whatsapp")
+    first = _buttons(await chat.send("/embarques"), "EM-001")
+
+    assert len(first) <= 10
+    assert [title for _, title in first[-1:]] == ["Ver más"]
+    second = _buttons(await chat.press(first[-1][0]), "EM-001")
+    assert len(second) <= 10
+    assert [title for _, title in second[-2:]] == ["Ver más", "Volver"]
+    third = _buttons(await chat.press(second[-2][0]), "EM-001")
+    assert len(third) <= 10
+    assert [title for _, title in third[-1:]] == ["Volver"]
+
+    back = _buttons(await chat.press(second[-1][0]), "EM-001")
+
+    assert [title for _, title in back] == [title for _, title in first]
+
+
+async def test_the_closed_list_pages_carry_volver_to_the_first(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K45: EM-107 later pages show "Volver" to offset 0 and no page holds over 10 rows."""
+    for n in range(20):
+        quote_id = await accepted_quote(db_pool, f"COT-2027-{n:03}")
+        async with db_pool.connection() as conn:
+            await conn.execute("UPDATE sales_quotes SET agreed_version = 1 WHERE id = %s", (quote_id,))
+            await conn.execute(
+                "INSERT INTO exports_operations (quote_id, number, customer_id, state, confirmed_by) "
+                "SELECT id, number, customer_id, 'closed', 'tester' FROM sales_quotes WHERE id = %s",
+                (quote_id,),
+            )
+    chat = await _chat(db_pool, tmp_path, "whatsapp")
+    home = _buttons(await chat.send("/embarques"), "EM-001")
+    assert home == [("emb_closed_0", "Cerradas")]
+    first = _buttons(await chat.press(home[0][0]), "EM-107")
+
+    assert len(first) <= 10
+    assert [title for _, title in first[-1:]] == ["Ver más"]
+    second = _buttons(await chat.press(first[-1][0]), "EM-107")
+    assert len(second) <= 10
+    assert [title for _, title in second[-2:]] == ["Ver más", "Volver"]
+    third = _buttons(await chat.press(second[-2][0]), "EM-107")
+    assert len(third) <= 10
+    assert [title for _, title in third[-1:]] == ["Volver"]
+
+    back = _buttons(await chat.press(second[-1][0]), "EM-107")
+
+    assert [title for _, title in back] == [title for _, title in first]
 
 
 async def test_a_representatives_confirmation_asks_the_admin_where(db_pool: Pool, tmp_path: Path) -> None:

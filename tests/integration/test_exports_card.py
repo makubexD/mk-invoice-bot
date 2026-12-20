@@ -91,7 +91,7 @@ async def test_the_list_says_what_each_one_waits_for(db_pool: Pool, tmp_path: Pa
 
 
 async def test_twenty_operations_page_with_ver_mas(db_pool: Pool, tmp_path: Path) -> None:
-    """R-E7, P1: 8 records and "Ver más"; the last page holds the other 4."""
+    """R-K45, R-E7, P1: 8 records and "Ver más"; the last page holds the other 4 and "Volver"."""
     for n in range(20):
         await accepted_quote(db_pool, f"COT-2027-{n:03}")
     chat = exports_chat(db_pool, tmp_path, "whatsapp")
@@ -101,9 +101,13 @@ async def test_twenty_operations_page_with_ver_mas(db_pool: Pool, tmp_path: Path
     assert len(first.buttons) == 9
     assert first.buttons[-1].title == "Ver más"
     second = _one(await chat.press(first.buttons[-1].id), "EM-001")
-    last = _one(await chat.press(second.buttons[-1].id), "EM-001")
-    assert len(last.buttons) == 4
+    assert len(second.buttons) <= 10
+    assert _titles(second)[-2:] == ["Ver más", "Volver"]
+    last = _one(await chat.press(second.buttons[-2].id), "EM-001")
+    assert len(last.buttons) == 5
     assert "Ver más" not in _titles(last)
+    back = _one(await chat.press(last.buttons[-1].id), "EM-001")
+    assert _titles(back) == _titles(first)
 
 
 async def test_closed_operations_are_listed_apart(db_pool: Pool, tmp_path: Path) -> None:
