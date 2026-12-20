@@ -27,12 +27,15 @@ from invoicebot.store.whatsapp_ids import Binding, bind, binding_of
 _ADMIN_MODULE = "admin"
 APPROVE_PREFIX = "ad_joinok_"
 REJECT_PREFIX = "ad_joinno_"
+LATER_BUTTON = "ad_jlater"
+LATER_ANSWER = "AD-883"
 _ANSWER = "K-017"
 _NO_ACCESS = "K-020"
 _NOTICE = "AD-140"
 NO_CONTACT = "AD-145"
 _APPROVE_TITLE = "AD-143"
 _REJECT_TITLE = "AD-144"
+_LATER_TITLE = "AD-882"
 _CHANNEL_NAMES: dict[ChannelName, str] = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
 
 #: Serializes the check and the insert, so the limits and one request per sender hold.
@@ -194,12 +197,13 @@ async def waiting(conn: AsyncConnection[Any]) -> list[Pending]:
 def card(
     texts: Mapping[str, str], request_id: int, who: JoinAsk | Pending
 ) -> tuple[dict[str, str], tuple[Button, ...]]:
-    """What AD-140 says about a request, and its "Aprobar" and "Rechazar" (R-K32, R-K33)."""
+    """What AD-140 says about a request, and its "Aprobar", "Rechazar" and "Después" (R-K32, R-K33)."""
     contact = who.contact or texts[NO_CONTACT]
     values = {"name": who.name or contact, "channel": _CHANNEL_NAMES[who.channel], "contact": contact}
     buttons = (
         Button(id=f"{APPROVE_PREFIX}{request_id}", title=texts[_APPROVE_TITLE]),
         Button(id=f"{REJECT_PREFIX}{request_id}", title=texts[_REJECT_TITLE]),
+        Button(id=LATER_BUTTON, title=texts[_LATER_TITLE]),
     )
     return values, buttons
 

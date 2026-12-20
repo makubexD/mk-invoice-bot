@@ -1,7 +1,7 @@
 """Admin → "Volver": a person's screen (R-A15) and the permissions and cover screens (R-K46)."""
 
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -10,8 +10,8 @@ import pytest
 from integration.admin_chat import OWNER, Chat, titles
 from integration.test_admin_remove import _add, owner
 from integration.test_admin_settings_change import Owner
-from invoicebot.channels.base import InboundMessage, OutboundMessage, SharedCard
-from invoicebot.kernel import store
+from invoicebot.channels.base import InboundMessage, JoinAsk, OutboundMessage, SharedCard
+from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.people import DbPerson
 from invoicebot.modules.admin.handler import (
     AREA_TITLES,
@@ -28,6 +28,7 @@ pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures
 __all__ = ["owner"]
 
 _BACK = "Volver"
+_LATER = "Después"
 _SINCE = datetime(2026, 1, 1, tzinfo=UTC)
 
 
@@ -290,6 +291,40 @@ async def _pending_request(owner: Owner, name: str | None, contact: str) -> None
         )
 
 
+async def _pending_requests(owner: Owner, count: int) -> None:
+    """Store ``count`` waiting join requests with distinct senders."""
+    async with owner.chat.pool.connection() as conn:
+        await conn.execute("DELETE FROM k_join_requests")
+        for number in range(count):
+            await conn.execute(
+                "INSERT INTO k_join_requests "
+                "(channel, sender_keys, telegram_user_id, name, contact, created_at, expires_at) "
+                "VALUES ('telegram', %s, %s, %s, %s, now() - make_interval(mins => %s), "
+                "now() + interval '1 day')",
+                ([f"key-{number}"], 900280 + number, f"Persona {number + 1:02d}", "Contacto", count - number),
+            )
+
+
+async def _pushed_notice(owner: Owner, name: str, contact: str, sender: int) -> dict[str, Any]:
+    """File a join request from ``sender`` and return the AD-140 card queued for the owner."""
+    async with owner.chat.pool.connection() as conn:
+        await conn.execute("DELETE FROM k_join_requests")
+        async with conn.transaction():
+            await join_requests.request(
+                conn,
+                JoinAsk(channel="telegram", telegram_user_id=sender, name=name, contact=contact),
+                services=owner.chat.front_door.services,
+                owner=OWNER,
+            )
+        cur = await conn.execute(
+            "SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' = 'AD-140' "
+            "ORDER BY id DESC LIMIT 1"
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    return dict(row[0])
+
+
 async def _waiting_requests(owner: Owner) -> int:
     """Count the waiting join requests stored."""
     async with owner.chat.pool.connection() as conn:
@@ -297,6 +332,66 @@ async def _waiting_requests(owner: Owner) -> int:
         row = await cur.fetchone()
     assert row is not None
     return int(row[0])
+
+
+async def test_the_requests_list_ends_with_volver_to_people(owner: Owner) -> None:
+    """R-K46: AD-169 ends with "Volver", which opens AD-002."""
+    await _pending_request(owner, "Eva Ejemplo", "Eva")
+    [menu] = await owner.say(text="/admin")
+    [people] = await owner.press(menu, "Personas")
+    [requests] = await owner.press(people, "Solicitudes (1)")
+    assert requests.rule_id == "AD-169"
+    assert titles(requests)[-1] == _BACK
+
+    [back] = await owner.press(requests, _BACK)
+
+    assert back.rule_id == "AD-002"
+
+
+async def test_the_join_card_from_the_list_ends_with_despues_and_keeps_the_request_waiting(
+    owner: Owner,
+) -> None:
+    """R-K46: AD-140 opened from the list ends with "Después", answers AD-883 and keeps the request."""
+    await _pending_request(owner, "Eva Ejemplo", "Eva")
+    [menu] = await owner.say(text="/admin")
+    [people] = await owner.press(menu, "Personas")
+    [requests] = await owner.press(people, "Solicitudes (1)")
+    [card] = await owner.press(requests, "Eva Ejemplo")
+    assert card.rule_id == "AD-140"
+    assert titles(card) == ["Aprobar", "Rechazar", _LATER]
+
+    [answer] = await owner.press(card, _LATER)
+
+    assert answer.rule_id == "AD-883"
+    assert "Queda esperando en Solicitudes." in answer.text
+    [menu] = await owner.say(text="/admin")
+    [people] = await owner.press(menu, "Personas")
+    [still] = await owner.press(people, "Solicitudes (1)")
+    assert "Eva Ejemplo" in titles(still)
+
+
+async def test_the_pushed_join_card_ends_with_despues_and_keeps_the_request_waiting(owner: Owner) -> None:
+    """R-K46: the pushed AD-140 card ends with "Después", answers AD-883 and keeps the request."""
+    notice = await _pushed_notice(owner, "Eva Ejemplo", "Eva", 900290)
+    buttons = list(notice["buttons"])
+    assert [button["title"] for button in buttons] == ["Aprobar", "Rechazar", _LATER]
+
+    [answer] = await owner.say(button_id=buttons[-1]["id"])
+
+    assert answer.rule_id == "AD-883"
+    assert "Queda esperando en Solicitudes." in answer.text
+    assert await _waiting_requests(owner) == 1
+
+
+async def test_the_requests_list_sends_ten_rows_at_most(owner: Owner) -> None:
+    """R-K46: with 10 requests the list sends 9 request rows plus "Volver", 10 at most."""
+    await _pending_requests(owner, 10)
+    [menu] = await owner.say(text="/admin")
+    [people] = await owner.press(menu, "Personas")
+    [requests] = await owner.press(people, "Solicitudes (10)")
+
+    assert len(requests.buttons) <= LIST_ROWS
+    assert titles(requests) == [f"Persona {number:02d}" for number in range(1, 10)] + [_BACK]
 
 
 async def test_volver_at_the_invite_name_opens_the_people_list(owner: Owner) -> None:

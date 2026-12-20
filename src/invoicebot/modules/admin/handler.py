@@ -246,7 +246,8 @@ class AdminHandler:
             HOLDER_MORE_BUTTON: self._next_holder_page,
             HOLDER_BACK_BUTTON: self._first_holder_page,
             HOME_BUTTON: self._menu,
-            join.LIST_BUTTON: join.show_list,
+            join.LIST_BUTTON: self._show_join_list,
+            join_requests.LATER_BUTTON: join.later,
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
             (PICK_PREFIX, self._pick),
@@ -330,20 +331,25 @@ class AdminHandler:
         elif step == INVITE_NAME_STEP:
             if "request" in state:
                 await ctx.close_focus()
-                await join.show_list(ctx)
+                await self._show_join_list(ctx)
             else:
                 await ctx.set_focus(MENU_STEP, {})
                 await self._people(ctx)
         elif step == INVITE_AREAS_STEP:
             if "request" in state:
                 await ctx.close_focus()
-                await join.show_list(ctx)
+                await self._show_join_list(ctx)
             else:
                 await _ask_name(ctx)
         elif step == INVITE_CHANNEL_STEP:
             await _ask_areas(ctx, state)
         elif step in invite_number.STEPS:
             await self._ask_channel(ctx, invite_number.asked(state))
+
+    async def _show_join_list(self, ctx: ModuleContext) -> None:
+        """Show the waiting requests with "Volver" to the people list (AD-169, R-K46)."""
+        back = Button(id=PEOPLE_BUTTON, title=ctx.texts["AD-104"])
+        await join.show_list(ctx, back)
 
     async def _ask_again(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> bool:
         """Ask the open admin question of ``step`` again for a stale press; False when not ours (R-K46)."""

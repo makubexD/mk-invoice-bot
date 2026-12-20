@@ -32,8 +32,8 @@ async def list_button(ctx: ModuleContext) -> Button | None:
     return Button(id=LIST_BUTTON, title=ctx.texts[_LIST_TITLE].format(n=count)) if count else None
 
 
-async def show_list(ctx: ModuleContext) -> None:
-    """List the waiting requests, oldest first, one row each (AD-169, R-K33)."""
+async def show_list(ctx: ModuleContext, back: Button) -> None:
+    """List the waiting requests, oldest first, one row each, then ``back`` (AD-169, R-K33, R-K46)."""
     asked = await join_requests.waiting(ctx.conn)
     if not asked:
         await ctx.reply(_ANSWERED)
@@ -47,11 +47,16 @@ async def show_list(ctx: ModuleContext) -> None:
     )
     rest = len(asked) - len(rows)
     more = "\n" + ctx.texts[MORE_PEOPLE].format(count=rest) if rest else ""
-    await ctx.reply(_LIST, buttons=rows, more=more)
+    await ctx.reply(_LIST, buttons=(*rows, back), more=more)
+
+
+async def later(ctx: ModuleContext) -> None:
+    """Answer "Después" on a request's card, leaving the request waiting (AD-883, R-K46)."""
+    await ctx.reply(join_requests.LATER_ANSWER)
 
 
 async def show_card(ctx: ModuleContext, raw_id: str) -> None:
-    """Show the picked request with "Aprobar" and "Rechazar" (AD-140)."""
+    """Show the picked request with "Aprobar", "Rechazar" and "Después" (AD-140, R-K46)."""
     if (asked := await open_request(ctx, raw_id)) is None:
         return
     values, buttons = join_requests.card(ctx.texts, asked.id, asked)
