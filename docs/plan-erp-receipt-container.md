@@ -38,4 +38,4 @@ Files: `specs/erp/receipts/spec.md`, `specs/erp/results/spec.md`, `docs/owner-qu
 - In `docs/owner-questions.md`, only question 76: mark its section decided (A) and built, and its table row, the way
   other decided questions there are marked.
 
-Test: `uv run pytest -q tests/unit/test_receipts_texts.py`
+Test: `uv run pytest -q tests/unit/test_receipts_module.py`
