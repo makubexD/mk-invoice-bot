@@ -1,6 +1,6 @@
 # People on both channels: chat mock-ups
 
-Draft for the owner, 2026-12-09. Spec additions are in `specs/erp/mvp0/spec.md` (R-K36 to R-K40, AD-750 to AD-763 (AD-756 unused),
+Draft for the owner, 2026-12-09. Spec additions are in `specs/erp/mvp0/spec.md` (R-K36 to R-K40, AD-750 to AD-763 (AD-756: the WhatsApp notice of E-D747),
 E-D680 to E-D687). Approved and built on 2026-12-14, with E-D700 changing answer 2. Every name and number here is invented. `[ ]` is a button.
 
 **Cast.** Tú (admin, on either channel). Rosa Ejemplo (a person who arrived through WhatsApp). Luis Ejemplo (a person

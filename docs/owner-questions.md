@@ -10,7 +10,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | #     | Area            | Decide                                                 | Recommended                          |
 | ----- | --------------- | ------------------------------------------------------ | ------------------------------------ |
 | **A** |                 | **Blocking: a build waits for you**                    |                                      |
-| 1     | People          | Add Telegram to a WhatsApp person, contact cards       | Approve the mock-ups                 |
+| 1     | People          | Add Telegram to a WhatsApp person, contact cards       | Decided: a, b and c, built           |
 | 2     | Gastos          | "A document is missing" screens                        | Decided: built                       |
 | 3     | Embarques       | "Resultado" button on the card                         | Decided: A                           |
 | 4     | Recibos         | Answer to a plain "hola"                               | Decided: once a day, built           |
@@ -86,6 +86,8 @@ code is proposed as `+51` only for a 9-digit mobile, and confirmed before any ac
 confirmation; "Desvincular Telegram" only while a WhatsApp stays.
 
 ### 1b. People on both channels: who may add a Telegram
+
+**Decided** 2026-12-20: the recommended option of a, b and c (E-D747). Built.
 
 Built as the spec says (E-D215, E-D684): any admin may link a Telegram to a database person, also one who holds
 areas that admin does not, and could open the link from a second account and act as them. Only the admin is told.
