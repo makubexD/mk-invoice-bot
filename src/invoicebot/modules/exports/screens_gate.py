@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import store
+from invoicebot.kernel.button_ids import number_in
 from invoicebot.kernel.daily import holders_of
 from invoicebot.kernel.registry import CONTAINER_AREA, ModuleContext
 from invoicebot.kernel.report_format import shown_date
@@ -22,12 +23,13 @@ _PEOPLE_MAX = 10
 
 async def _asked_sale(ctx: ModuleContext, arg: str) -> sales_api.Sale | None:
     """The quotation an answer button names, for the admin or its representative; else None."""
-    if not arg.isdecimal():
+    quote_id = number_in(arg)
+    if quote_id is None:
         return None
     allowed = rights.allowed(ctx.areas, "confirm") or (
-        CONTAINER_AREA in ctx.areas and await gate.represents(ctx.conn, ctx.person, int(arg))
+        CONTAINER_AREA in ctx.areas and await gate.represents(ctx.conn, ctx.person, quote_id)
     )
-    return await sales_api.sale(ctx.conn, int(arg)) if allowed else None
+    return await sales_api.sale(ctx.conn, quote_id) if allowed else None
 
 
 @screen("ok")

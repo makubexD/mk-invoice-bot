@@ -16,6 +16,7 @@ from integration.exports_chat import (
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.test_exports_mail_link import FORWARDER
 from integration.test_exports_mail_send import BOSS, COMPANY, Reply
+from invoicebot.kernel.shown import address
 from invoicebot.modules.exports import letters, mail_out
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -37,8 +38,8 @@ async def test_a_reply_from_the_senders_copy_is_not_from_outside(reply: Reply) -
     await reply.rig.chat.press(reply.open_button)
 
     text, _ = await reply.screen()
-    assert FORWARDER in text
-    assert PERSONAL not in text
+    assert address(FORWARDER) in text
+    assert address(PERSONAL) not in text
 
 
 async def test_the_senders_own_address_is_not_in_a_reply_all(reply: Reply) -> None:
@@ -49,8 +50,8 @@ async def test_the_senders_own_address_is_not_in_a_reply_all(reply: Reply) -> No
     await reply.rig.chat.press(reply.open_button)
 
     text, _ = await reply.screen()
-    assert BOSS in text
-    assert PERSONAL not in text.lower()
+    assert address(BOSS) in text
+    assert address(PERSONAL) not in text.lower()
 
 
 async def test_a_reply_all_carries_the_copy_of_who_pressed(reply: Reply) -> None:

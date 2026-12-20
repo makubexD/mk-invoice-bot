@@ -30,6 +30,7 @@ from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.registry import PeriodicTask, TaskContext, TaskDegraded
+from invoicebot.kernel.shown import address
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.store.db import Pool
 
@@ -225,7 +226,8 @@ async def test_a_mail_too_big_to_read_is_told_once(files: Files, sender: str) ->
     await files.run()
 
     [told] = await sent(files.rig.pool, "EM-087")
-    assert sender in told.text
+    assert address(sender) in told.text
+    assert sender not in told.text
     assert await files.saved() == []
 
 
@@ -312,7 +314,7 @@ async def test_files_past_the_fifth_are_told_once(files: Files) -> None:
 
     assert len(await files.saved()) == 5
     [told] = await sent(files.rig.pool, "EM-100")
-    assert FORWARDER in told.text
+    assert address(FORWARDER) in told.text
 
 
 async def test_a_sixth_file_that_would_not_be_kept_is_not_told(files: Files) -> None:
@@ -343,3 +345,19 @@ async def test_a_file_name_from_a_stranger_is_not_a_link(files: Files) -> None:
     [told] = await sent(files.rig.pool, "EM-075")
     assert "www.x.example" not in told.text
     assert "x․example" in told.text
+
+
+async def test_the_sender_of_a_mail_is_shown_as_an_address_in_the_payment_question(files: Files) -> None:
+    """EM-076, R-E35: a forged customer address is not a link in the admin's question."""
+    async with files.rig.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE catalog_parties SET emails = ARRAY[%s] WHERE kind = 'customer'", (CUSTOMER,)
+        )
+    await files.arrives()
+    await files.arrives(("pago.pdf", PDF), sender=CUSTOMER, verified=False)
+
+    await files.run()
+
+    [question] = await sent(files.rig.pool, "EM-076")
+    assert "cliente.example" not in question.text
+    assert "cliente․example" in question.text

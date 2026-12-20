@@ -27,6 +27,7 @@ from integration.test_exports_card import _worker
 from integration.test_exports_mail_link import FORWARDER, Rig
 from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
+from invoicebot.kernel.shown import address
 from invoicebot.kernel.storage import StorageRefused
 from invoicebot.modules.exports import documents, records
 from invoicebot.modules.exports.audit import By
@@ -36,6 +37,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 COMPANY = "ventas@empresa.example"
 BOSS = "jefa@agencia.example"
+BOSS_SHOWN = "jefa@agencia․example"  # as a chat shows it: no dot a client would link
 
 
 @dataclass
@@ -101,9 +103,9 @@ async def test_it_goes_to_everyone_but_the_company_once(reply: Reply) -> None:
 
     await reply.rig.chat.press(reply.open_button)
     text, buttons = await reply.screen()
-    assert f"⚠ {BOSS}" in text
-    assert f"⚠ {FORWARDER}" not in text
-    assert COMPANY not in text
+    assert f"⚠ {BOSS_SHOWN}" in text
+    assert f"⚠ {address(FORWARDER)}" not in text
+    assert address(COMPANY) not in text
     await reply.rig.chat.press(buttons[0])
     await reply.rig.chat.press(buttons[0])
 
@@ -125,7 +127,7 @@ async def test_a_newer_message_shows_the_addresses_again(reply: Reply) -> None:
 
     assert reply.rig.mail.sent == []
     text, _ = await reply.screen()
-    assert BOSS in text
+    assert BOSS_SHOWN in text
 
 
 async def test_another_text_replaces_the_body(reply: Reply) -> None:
