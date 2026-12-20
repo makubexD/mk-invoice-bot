@@ -191,6 +191,7 @@ EXPENSES = Catalog(
         "GA-052": "¿Cómo se llama el documento? Hasta 20 letras.",
         "GA-053": "Ya está anotado que falta {document}.",
         "GA-054": "¿Cuál ya no falta?",
+        "GA-055": "La factura {doc} ya está en otro gasto de este proveedor. No la guardé.",
         "GA-048": "Ese RUC no es válido ({reason}). Envíamelo de nuevo.",
         "GA-049": "SUNAT no tiene el RUC {ruc}. Revísalo y envíamelo de nuevo.",
         "GA-123": "De ninguno",
