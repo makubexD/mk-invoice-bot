@@ -129,6 +129,33 @@ async def test_reply_pay_cancel_and_new_version_walk(walked: Sent) -> None:
     assert await desk.sql("SELECT count(*) FROM sales_versions") == [(1,)]
 
 
+async def test_volver_on_the_customer_list_while_copying_keeps_the_copy(walked: Sent) -> None:
+    """R-K46: "Volver" on VE-004 while copying, then picking a customer, still copies the quotation."""
+    desk, _ = walked
+    await desk.sql(
+        "INSERT INTO catalog_parties (kind, short_name, currency, country)"
+        " VALUES ('customer', 'Cliente Dos SL', 'PEN', 'España')"
+    )
+    source = desk.quote_id
+
+    assert _ids(await desk.chat.press(f"ven_copy_{source}")) == ["VE-002"]
+    listed = await desk.chat.send("cliente")
+    assert _ids(listed) == ["VE-004"]
+    assert _button(listed[-1], "Volver").endswith(f"_{source}")
+    assert _ids(await desk.chat.press(_button(listed[-1], "Volver"))) == ["VE-002"]
+    found = await desk.chat.send("dos")
+    assert _ids(found) == ["VE-003"]
+
+    made = await desk.chat.press(_button(found[-1], "Es este"))
+
+    assert _ids(made) == ["VE-094", "VE-029"]
+    assert await desk.sql("SELECT count(*) FROM sales_quotes") == [(2,)]
+    assert await desk.sql(
+        "SELECT p.short_name FROM sales_quotes q JOIN catalog_parties p ON p.id = q.customer_id ORDER BY q.id"
+    ) == [("Cliente Uno SL",), ("Cliente Dos SL",)]
+    assert await desk.sql("SELECT count(*) FROM sales_lines") == [(2,)]
+
+
 async def test_new_version_double_tap_after_acceptance(walked: Sent) -> None:
     """R-Q36, R-Q38: "Nueva versión" of an accepted quotation makes one draft; the second tap makes none."""
     desk, watch = walked

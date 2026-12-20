@@ -120,7 +120,7 @@ async def test_a_second_press_makes_no_second_record(db_pool: Pool, tmp_path: Pa
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_several_matches_are_a_list_with_mas(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-K45, R-Q23, R-Q19: eight rows and "Más"; page 2 has "Volver" back to the first."""
+    """R-K45, R-K46, R-Q23, R-Q19: eight rows, "Más" and "Volver"; page 2 has one "Volver" to the first."""
     chat = sales_chat(db_pool, tmp_path, channel)
     for n in range(11):
         await _party(db_pool, f"Cliente {n:02d}")
@@ -129,15 +129,67 @@ async def test_several_matches_are_a_list_with_mas(db_pool: Pool, tmp_path: Path
 
     assert first[-1].rule_id == "VE-004"
     assert len(first[-1].buttons) <= 10
-    assert [b.title for b in first[-1].buttons] == [f"Cliente {n:02d}" for n in range(8)] + ["Más"]
+    assert [b.title for b in first[-1].buttons] == [f"Cliente {n:02d}" for n in range(8)] + ["Más", "Volver"]
     later = await chat.press(_button(first, "Más"))
     assert len(later[-1].buttons) <= 10
     assert [b.title for b in later[-1].buttons] == ["Cliente 08", "Cliente 09", "Cliente 10", "Volver"]
+    assert [b.title for b in later[-1].buttons].count("Volver") == 1
     back = await chat.press(_button(later, "Volver"))
     assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
     replies = await chat.press(_button(back, "Más"))
     replies = await chat.press(_button(replies, "Cliente 10"))
     assert replies[-1].rule_id == "VE-003"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_customer_question_opens_the_menu(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-002 carries "Volver", which answers VE-001."""
+    chat = sales_chat(db_pool, tmp_path, channel)
+    await chat.send("/ventas")
+
+    asked = await chat.press("ven_new")
+    home = await chat.press(_button(asked, "Volver"))
+
+    assert asked[-1].rule_id == "VE-002"
+    assert [b.title for b in asked[-1].buttons] == ["Volver"]
+    assert [r.rule_id for r in home] == ["VE-001"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_no_customer_found_opens_the_menu(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-005 carries "Volver", which answers VE-001."""
+    chat = sales_chat(db_pool, tmp_path, channel)
+    await _party(db_pool, "Cliente Uno SL")
+
+    missed = await _search(chat, "nadie")
+    home = await chat.press(_button(missed, "Volver"))
+
+    assert missed[-1].rule_id == "VE-005"
+    assert [b.title for b in missed[-1].buttons] == ["Volver"]
+    assert [r.rule_id for r in home] == ["VE-001"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_ve_004_page_one_offers_volver_to_the_customer_question(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-004 page 1 ends with "Volver" to VE-002 and has at most 10 rows."""
+    chat = sales_chat(db_pool, tmp_path, channel)
+    for n in range(11):
+        await _party(db_pool, f"Cliente {n:02d}")
+
+    first = await _search(chat, "cliente")
+    asked = await chat.press(_button(first, "Volver"))
+
+    assert first[-1].rule_id == "VE-004"
+    assert len(first[-1].buttons) <= 10
+    assert [b.title for b in first[-1].buttons] == [f"Cliente {n:02d}" for n in range(8)] + ["Más", "Volver"]
+    assert first[-1].buttons[-1].id == "ven_new"
+    assert [r.rule_id for r in asked] == ["VE-002"]
 
 
 async def _category_list(pool: Pool, tmp_path: Path, channel: Channel, count: int) -> tuple[CatalogChat, Any]:
