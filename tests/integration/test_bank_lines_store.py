@@ -122,3 +122,45 @@ async def test_a_read_with_no_lines_still_stamps(conn: Conn) -> None:
 
     assert await store.lines_read(conn, "BA-PEN", 2026, 11) is True
     assert await _stored_lines(conn) == []
+
+
+async def test_unmatched_statements_only_lists_read_unmatched_months(conn: Conn) -> None:
+    """R-G43: an unread statement is not unmatched; once lines are read it is."""
+    await _file(conn)
+    assert await store.unmatched_statements(conn) == []
+
+    await store.save_lines(conn, "BA-PEN", 2026, 11, READ)
+
+    assert await store.unmatched_statements(conn) == [("BA-PEN", 2026, 11)]
+
+
+async def test_save_matches_marks_the_statement_linked_and_matched(conn: Conn) -> None:
+    """R-G43: save_matches stamps matched_at and the links show in matched_months and linked_rows."""
+    await _file(conn)
+    await store.save_lines(conn, "BA-PEN", 2026, 11, READ)
+
+    assert await store.save_matches(conn, "BA-PEN", 2026, 11, {1: 101, 2: 102}) is True
+
+    assert await store.unmatched_statements(conn) == []
+    assert await store.matched_months(conn) == {("BA-PEN", 2026, 11)}
+    assert await store.linked_rows(conn) == {101, 102}
+    assert await store.statement_lines(conn, "BA-PEN", 2026, 11) == [
+        store.StatementLine(1, date(2026, 11, 3), "invented first", "in", Decimal("120.50")),
+        store.StatementLine(2, date(2026, 11, 4), "invented second", "out", Decimal("40.25")),
+    ]
+
+
+async def test_save_matches_twice_returns_false_and_keeps_the_first_links(conn: Conn) -> None:
+    """R-G43: a second save_matches returns False and leaves the first links in place."""
+    await _file(conn)
+    await store.save_lines(conn, "BA-PEN", 2026, 11, READ)
+    await store.save_matches(conn, "BA-PEN", 2026, 11, {1: 101})
+
+    assert await store.save_matches(conn, "BA-PEN", 2026, 11, {2: 202}) is False
+    assert await store.linked_rows(conn) == {101}
+
+
+async def test_save_matches_for_a_missing_month_returns_false(conn: Conn) -> None:
+    """R-G43: save_matches on a statement that does not exist returns False."""
+    assert await store.save_matches(conn, "BA-PEN", 2026, 11, {1: 101}) is False
+    assert await store.linked_rows(conn) == set()

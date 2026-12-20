@@ -40,22 +40,30 @@ from invoicebot.modules.bank.texts_es import BANK, STATEMENTS
 
 __all__ = [
     "ACCOUNT_KEYS",
+    "AREA",
     "NAME",
     "OPEN_BUTTON_ID",
     "AccountFacts",
     "BankLine",
     "BookTotals",
+    "StatementLine",
     "account_value_fits",
     "accounts_fit",
     "build",
     "closed_months",
     "host_accounts",
+    "linked_rows",
+    "matched_months",
     "month_lines",
     "month_name",
     "open_statements",
+    "save_matches",
+    "statement_lines",
+    "unmatched_statements",
 ]
 
 NAME = ids.NAME
+AREA = ids.AREA
 OPEN_BUTTON_ID = ids.OPEN
 #: The prefix of the accounts' settings; a module that reads the accounts follows it (E-D253).
 ACCOUNT_KEYS = "bank.accounts."
@@ -159,6 +167,34 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
 async def closed_months(conn: store.Conn) -> set[tuple[str, int, int]]:
     """Return the months closed without a statement, as ``(account_code, year, month)`` (R-G46, R-G47)."""
     return await store.closed_months(conn)
+
+
+StatementLine = store.StatementLine
+
+
+async def unmatched_statements(conn: store.Conn) -> list[tuple[str, int, int]]:
+    """Return the read, unmatched statements as ``(account_code, year, month)``."""
+    return await store.unmatched_statements(conn)
+
+
+async def statement_lines(conn: store.Conn, code: str, year: int, month: int) -> list[StatementLine]:
+    """Return the stored lines of one statement, ordered by ``nn``."""
+    return await store.statement_lines(conn, code, year, month)
+
+
+async def linked_rows(conn: store.Conn) -> set[int]:
+    """Return the book row ids that any bank line holds."""
+    return await store.linked_rows(conn)
+
+
+async def matched_months(conn: store.Conn) -> set[tuple[str, int, int]]:
+    """Return the matched statements, as ``(account_code, year, month)``."""
+    return await store.matched_months(conn)
+
+
+async def save_matches(conn: store.Conn, code: str, year: int, month: int, links: Mapping[int, int]) -> bool:
+    """Link each ``nn`` to its book row id and stamp ``matched_at``; never commits."""
+    return await store.save_matches(conn, code, year, month, links)
 
 
 async def month_lines(
