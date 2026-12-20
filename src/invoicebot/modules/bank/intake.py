@@ -28,6 +28,7 @@ from invoicebot.kernel.registry import (
     TaskContext,
 )
 from invoicebot.kernel.storage import DriveItem, Folders
+from invoicebot.kernel.zip_files import Entry, Unopened
 from invoicebot.modules.bank import coverage, ids, lines, statement, store
 from invoicebot.modules.bank.names import (
     account_label,
@@ -61,6 +62,7 @@ class Seams:
     media: Media
     lines_on: bool
     admins: tuple[str, ...]
+    unzip: Callable[[bytes], list[Entry] | Unopened] | None = None
 
 
 @dataclass

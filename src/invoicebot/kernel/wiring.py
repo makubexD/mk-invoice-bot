@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from invoicebot.channels.base import ChannelName, InboundMessage
 from invoicebot.channels.whatsapp.transport import Notice
-from invoicebot.config.models import Config
+from invoicebot.config.models import Config, MediaLimits
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig
@@ -104,6 +104,7 @@ class ModuleDeps:
     sheets: SheetValues | None = None
     reader: FileReader | None = None
     media: Media | None = None
+    media_limits: MediaLimits | None = None
     data_dir: Path | None = None
     slots: SlowSlots = field(default_factory=SlowSlots)
     #: The expenses module's seams, for a module that pays through it (R-Q65).
