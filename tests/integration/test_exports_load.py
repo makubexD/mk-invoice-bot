@@ -219,3 +219,30 @@ async def test_an_old_notice_button_does_not_answer_a_newer_one(
 
     assert "07:30" in again.text
     assert (await _operation(db_pool)).noticed_at is None
+
+
+@_LOOP
+async def test_volver_leaves_the_question_and_what_is_typed_is_no_answer(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" opens the card and closes the question, so a later text answers nothing."""
+    chat, op = await _confirmed(db_pool, tmp_path)
+    await _at_patio(chat, op)
+    _one(await chat.press(f"emb_load_{op}"), "EM-013")
+
+    card = _one(await chat.press(f"emb_back_{op}"), "EM-011")
+
+    assert "COT-2027-001" in card.text
+    typed = await chat.send("abc90000002")
+    assert [reply.rule_id for reply in typed if reply.rule_id.startswith("EM-01")] == []
+    assert (await _operation(db_pool)).booking is None
+
+
+@_LOOP
+async def test_volver_with_a_bad_argument_opens_the_home(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: a "Volver" that names no operation shows the exports home."""
+    chat, _ = await _confirmed(db_pool, tmp_path)
+
+    replies = await chat.press("emb_back_x")
+
+    assert [reply.rule_id for reply in replies] == ["EM-001"]

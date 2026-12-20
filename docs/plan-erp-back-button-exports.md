@@ -13,7 +13,7 @@ admin) has none to go back to: `back_button` is not used, see step 2.
 
 ## Step 1: the "Volver" button and its screen `[inline: shared seam, a few lines]`
 
-Files: `exports/screens.py`, `exports/screens_card.py`, `tests/integration/test_exports_card.py`.
+Files: `exports/screens.py`, `exports/screens_card.py`, `tests/integration/test_exports_load.py`.
 
 - `screens.py`: `back_button(texts: Mapping[str, str], operation_id: int) -> Button` = `button("back", texts["EM-117"],
 operation_id)`.
@@ -24,7 +24,7 @@ operation_id)`.
 Tests: a question waiting at the focus, "Volver" → the card, and a typed text afterwards opens the home, not the
 answer; a bad arg → the home.
 
-Test: `uv run pytest -q tests/integration/test_exports_card.py`
+Test: `uv run pytest -q tests/integration/test_exports_load.py`
 
 ## Step 2: "Volver" on the place and load questions `[worker]`
 

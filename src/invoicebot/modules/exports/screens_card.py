@@ -182,6 +182,13 @@ async def _open(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     await card(ctx, seams, int(arg))
 
 
+@screen("back")
+async def _back(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Volver": the card, and the question left behind no longer takes what is typed (R-K46)."""
+    await ctx.close_focus()
+    await _open(ctx, seams, _msg, arg)
+
+
 @screen("more")
 async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Más": only what applies."""
