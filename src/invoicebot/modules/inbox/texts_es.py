@@ -18,6 +18,7 @@ IS_OTHER = "BZ-112"
 LINK_TO = "BZ-113"
 TAX_MONTH = "BZ-114"
 TAX_KIND = "BZ-047"
+NO_MONTHS = "BZ-048"
 UNVERIFIED = "BZ-022"
 NO_SUBJECT = "BZ-501"
 NO_TEXT = "BZ-502"
@@ -62,6 +63,7 @@ INBOX = Catalog(
         "BZ-045": "Guardando los archivos…",
         "BZ-046": "Ese gasto ya no admite archivos.",
         "BZ-047": "¿Qué son estos archivos?",
+        "BZ-048": "Todavía no hay ningún mes de impuestos cerrado. Vuelve cuando termine el mes.",
         "BZ-101": "Correo sin atender",
         "BZ-102": "Ver correo",
         "BZ-103": "Más",

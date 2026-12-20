@@ -143,6 +143,21 @@ async def test_the_card_offers_no_tax_button_with_tax_off(db_pool: Pool, tmp_pat
     assert "Un mes de impuestos" not in buttons(card)
 
 
+async def test_no_closed_tax_month_says_so_and_offers_only_volver(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX10, BZ-048: with no closed tax month, the mail says so and Volver opens its card."""
+    mail, folders = FakeMail(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, mail, folders, first_month="2026-12")
+    card = await _open_card(chat, mail, (MediaFile(PDF, "application/pdf", "guia.pdf"),))
+
+    empty = await _press(chat, buttons(card)["Un mes de impuestos"])
+
+    assert len(empty.texts_with("BZ-048")) == 1
+    assert empty.texts_with("IM-027") == []
+    assert [button.title for sent in empty for button in sent.buttons] == ["Volver"]
+    back = await _press(chat, buttons(empty)["Volver"])
+    assert [sent.rule_id for sent in back] == ["BZ-020"]
+
+
 async def test_a_mail_is_saved_into_the_month_and_marked_seen(db_pool: Pool, tmp_path: Path) -> None:
     """R-TX10, E-D776: each PDF, JPG or PNG is saved as the month's file and the mail is marked seen."""
     mail, folders = FakeMail(), FakeFolders("root")
