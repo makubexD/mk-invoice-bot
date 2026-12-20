@@ -121,7 +121,10 @@ def _is_account_alone(part: str) -> bool:
 
 
 def _account_tokens(lines: Sequence[str]) -> list[str]:
-    """Each run of digits, joined, and each of its parts that is an account alone (D14)."""
+    """Account numbers of ``cuenta`` lines and after a currency word (D14, R-G33).
+
+    A ``cuenta`` line gives each run of digits, joined, and each of its parts that is an account alone.
+    """
     tokens: list[str] = []
     for line in lines:
         folded = fold(line)

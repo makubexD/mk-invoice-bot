@@ -136,10 +136,14 @@ def _rows(lines: list[_Line]) -> list[list[_Line]]:
 
 
 def _page_text(page: PdfPage) -> str:
-    """The page's lines in reading order: top to bottom, left to right within a row."""
+    """The page's lines in reading order: top to bottom, left to right within a row.
+
+    A rotated page, or text whose offsets do not match its characters, keeps the drawing order.
+    """
     textpage = page.get_textpage()
     text: str = textpage.get_text_range()
-    if len(text) != textpage.count_chars():
+    # Character boxes ignore /Rotate, so their top and left are not the reader's.
+    if page.get_rotation() or len(text) != textpage.count_chars():
         return text
     rows = _rows(_line_boxes(textpage, text))
     return "\r\n".join(line[0] for row in rows for line in sorted(row, key=lambda placed: placed[1]))

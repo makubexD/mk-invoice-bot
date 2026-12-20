@@ -171,6 +171,16 @@ def test_plain_pdf_text_is_in_reading_order() -> None:
     assert result["text"].splitlines() == ["TOP", "LEFT RIGHT", "BOTTOM"]
 
 
+def test_rotated_pdf_text_keeps_the_drawing_order() -> None:
+    """R-G33: a rotated page is not reordered, its character boxes ignore the rotation."""
+    document = pdfium.PdfDocument(placed_pdf([("BOTTOM", 50, 700), ("TOP", 50, 780)]))
+    document[0].set_rotation(90)
+    rotated = io.BytesIO()
+    document.save(rotated)
+    result, _ = _run(rotated.getvalue(), [])
+    assert result["text"].splitlines() == ["BOTTOM", "TOP"]
+
+
 def test_statement_with_the_most_pages_still_opens() -> None:
     """R-9.1: the limits leave room for a statement of ``DEFAULT_MAX_PAGES`` pages."""
     source = pdfium.PdfDocument(_month_pdf())
