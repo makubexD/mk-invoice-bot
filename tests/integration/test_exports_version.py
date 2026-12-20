@@ -172,7 +172,7 @@ async def test_discard_keeps_the_agreed_version_and_the_number_is_not_reused(
     assert (sale.agreed_version, sale.current_version) == (1, 1)
     assert "v1" in asked.text
     assert "v3" in asked.text
-    assert _titles(asked) == ["Crear v3", "Cancelar"]
+    assert _titles(asked) == ["Crear v3", "Cancelar", "Volver"]
 
 
 async def test_cancel_with_a_pending_draft_leaves_a_draft_quotation(db_pool: Pool, tmp_path: Path) -> None:
@@ -340,3 +340,19 @@ async def test_a_discard_press_without_a_version_discards_nothing(db_pool: Pool,
     _one(await chat.press(f"emb_discard_{operation_id}"), "EM-011")
 
     assert (await _sale(db_pool, quote_id)).current_version == 2
+
+
+async def test_the_new_version_ask_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-030 ends in "Volver", which opens the card with the focus closed."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, _quote_id = await _operation(db_pool, chat)
+
+    asked = _one(await chat.press(f"emb_change_{operation_id}"), "EM-030")
+
+    assert asked.buttons[-1].id == f"emb_back_{operation_id}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)

@@ -1,6 +1,6 @@
 # E10 `erp-tax-trail`: chat mock-ups
 
-Draft for the owner, 2026-12-08. Sections 1 to 3 are built (2026-12-20, [spec](../specs/erp/tax/spec.md)); the rest is not. Every name, number and amount here is invented. Lowest priority
+Draft for the owner, 2026-12-08. Sections 1 to 3 are built (2026-12-20, [spec](../specs/erp/tax/spec.md)); the rest is not. Section 4 (detracciones) is drawn for the owner and waits for an OK. Every name, number and amount here is invented. Lowest priority
 on the roadmap.
 
 It answers two questions: is each month's tax paid, with its papers? And which export IGV refunds are still to arrive?
@@ -71,13 +71,62 @@ paid.
 
 ## 4. Detracciones
 
+A detracción is the part of a supplier invoice paid into the Banco de la Nación account (SPOT) and not to the
+supplier. The bot never moves or spends it. The balance is what you type from the bank's own screen.
+
 ```text
 IM-030
 Detracciones
 Saldo al 30/11: S/ 312.00 (lo escribiste tú)
-Este mes pagadas a proveedores: 2 · S/ 96.00
-[Actualizar saldo] [Volver]
+Este mes depositadas por compras: 2 · S/ 96.00
+Este mes usadas para pagar impuestos: ninguna
+Facturas con detracción sin depositar: 1
+[Actualizar saldo] [Depósitos del mes] [Sin depositar] [Volver]
 ```
+
+```text
+IM-031
+Actualizar saldo
+¿Cuánto dice la cuenta de detracciones al 30/11?
+(Escribe el monto en soles.)
+[Cancelar]
+```
+
+```text
+IM-032
+Saldo al 30/11: S/ 340.00
+Antes: S/ 312.00 (escrito el 31/10)
+[Guardar] [Corregir] [Volver]
+```
+
+```text
+IM-033
+Depósitos de noviembre
+1. Proveedor Ejemplo SAC · F001-123 · S/ 48.00 · 12/11
+2. Proveedor Ejemplo SAC · F001-130 · S/ 48.00 · 20/11
+[Marcar un depósito] [Volver]
+```
+
+"Marcar un depósito" lists purchase invoices that carry a detracción, as in IM-011: you tap the invoice and type the
+date and amount of the deposit. Nothing is matched by guess.
+
+```text
+IM-034
+Sin depositar
+1. Proveedor Ejemplo SAC · F001-140 · detracción S/ 52.00 · factura 02/11
+[Ya la deposité] [Volver]
+```
+
+```text
+IM-035
+Noviembre: pagaste impuestos con detracciones S/ 60.00
+Eso baja el saldo de S/ 340.00 a S/ 280.00. ¿Lo anotas?
+[Sí, anotar] [No] [Volver]
+```
+
+The balance is always the number you typed: the bot adds and subtracts only what you tap, and the last typed balance
+wins. A deposit or use shows as a difference from that balance, never as a bank row. The 08:00 summary gets nothing
+from detracciones.
 
 ## 5. Bancos: ITF, fees and currency exchange
 
@@ -105,7 +154,7 @@ A confirmed exchange is a transfer between our own accounts: neither an expense 
 | Tax month and amount to pay    | The accountants' guide, which comes by mail | A record per month. Reading the amount from the PDF is untested: until then you type it         |
 | Proof of payment               | The bank's mail or a photo                  | These proofs are kept only in the mail today                                                    |
 | Refund requests and status     | Nothing                                     | All of it. Whether the accountants can tell us when they file one is unknown                    |
-| Detracciones balance           | Nothing                                     | No detraction account or statement in the system, and the book rows do not mark detracciones    |
+| Detracciones balance           | What you type, plus the deposits you tap    | No detraction account or statement in the system, and the book rows do not mark detracciones    |
 | ITF and fees from statement    | The statements the bot already files        | The bot keeps only each statement's totals, not its lines. Reading lines needs a spike per bank |
 | Currency exchange              | Two bank book rows                          | A mark that joins them and leaves them out of the totals                                        |
 | Mail from accountants and bank | Correo sin atender (E7), off today          | The "Un mes de impuestos" link                                                                  |
@@ -117,10 +166,12 @@ entries, loans from partners.
 
 ## Open points
 
-| #   | Question                                    | Recommended answer                                                                                             |
-| --- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| 1   | From which month does the trail start?      | January of the year it is built. Older years stay as plain rows in the book.                                   |
-| 2   | ITF and fees: line by line from statements? | Superseded 2026-12-19 (E-D041): yes, line by line.                                                             |
-| 3   | Track the detracciones balance?             | Not at first. Leave section 4 out until the accountants say what balance they can send each month.             |
-| 4   | Who enters refund requests?                 | You, in three taps, when the accountants tell you. No mail reading.                                            |
-| 5   | Build it in one piece?                      | No: months and refunds first (sections 1 to 3), then the category split and exchanges. The rest only if asked. |
+| #   | Question                                             | Recommended answer                                                                                             |
+| --- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| 1   | From which month does the trail start?               | January of the year it is built. Older years stay as plain rows in the book.                                   |
+| 2   | ITF and fees: line by line from statements?          | Superseded 2026-12-19 (E-D041): yes, line by line.                                                             |
+| 3   | Track the detracciones balance?                      | Only as a typed balance plus the deposits you tap (section 4). No account statement is read.                   |
+| 6   | Does a purchase invoice say it carries a detracción? | Unknown: a purchase may carry a mark or not. Until then "Sin depositar" lists only invoices you mark.          |
+| 7   | May a detracción pay a tax month (IM-035)?           | Yes, only as a note you confirm. The bot never pays or declares.                                               |
+| 4   | Who enters refund requests?                          | You, in three taps, when the accountants tell you. No mail reading.                                            |
+| 5   | Build it in one piece?                               | No: months and refunds first (sections 1 to 3), then the category split and exchanges. The rest only if asked. |

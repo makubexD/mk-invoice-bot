@@ -14,7 +14,16 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import checks, issue_data, records, unit
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, GATHER, Seams, Upload, button, screen, step
+from invoicebot.modules.exports.screens import (
+    FILED,
+    GATHER,
+    Seams,
+    Upload,
+    back_button,
+    button,
+    screen,
+    step,
+)
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import show_files
 from invoicebot.modules.exports.screens_issue import issue_button, waits
@@ -41,10 +50,11 @@ _GROSS_MAX = 100_000
 async def _ask(ctx: ModuleContext, operation: records.Operation, wanted: str) -> None:
     """Ask for the seals, the pallets or one unit fact."""
     await ctx.set_focus("ask", {"operation": operation.id, "field": wanted})
+    back = (back_button(ctx.texts, operation.id),)
     if wanted in _QUESTIONS:
-        await ctx.reply(_QUESTIONS[wanted], record=operation.number)
+        await ctx.reply(_QUESTIONS[wanted], record=operation.number, buttons=back)
         return
-    await ctx.reply("EM-021", record=operation.number, field=unit.label(wanted))
+    await ctx.reply("EM-021", record=operation.number, buttons=back, field=unit.label(wanted))
 
 
 async def _blocked(ctx: ModuleContext, seams: Seams, operation: records.Operation) -> bool:
@@ -197,7 +207,12 @@ async def _answer(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: 
     field = str(ctx.focus.state.get("field"))
     if field == "pallets":
         if (pallets := _count(text, _PALLETS_MAX)) is None:
-            await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-023"])
+            await ctx.reply(
+                "EM-066",
+                record=operation.number,
+                buttons=(back_button(ctx.texts, operation.id),),
+                hint=ctx.texts["EM-023"],
+            )
             return
         await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, {"pallets": pallets})
     elif read := _answered(field, text):
@@ -208,7 +223,12 @@ async def _answer(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: 
         asked = ctx.texts["EM-022"]
         if field not in _QUESTIONS:
             asked = ctx.texts["EM-021"].format(field=unit.label(field))
-        await ctx.reply("EM-066", record=operation.number, hint=asked)
+        await ctx.reply(
+            "EM-066",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+            hint=asked,
+        )
         return
     await _carry_on(ctx, seams, operation)
 
@@ -219,7 +239,11 @@ async def _ask_gross(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, ar
     if (operation := await workable(ctx, arg)) is None or await waits(ctx, operation, GUIDE):
         return
     await ctx.set_focus("gross", {"operation": operation.id})
-    await ctx.reply("EM-036", record=operation.number)
+    await ctx.reply(
+        "EM-036",
+        record=operation.number,
+        buttons=(back_button(ctx.texts, operation.id),),
+    )
 
 
 @step("gross")
@@ -227,7 +251,12 @@ async def _gross(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
     if (operation := await _focused(ctx)) is None or await waits(ctx, operation, GUIDE):
         return
     if (kg := _count(text, _GROSS_MAX)) is None:
-        await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-036"])
+        await ctx.reply(
+            "EM-066",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+            hint=ctx.texts["EM-036"],
+        )
         return
     await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, {"gross_kg": kg})
     await _carry_on(ctx, seams, operation)
@@ -287,7 +316,11 @@ async def _done(ctx: ModuleContext, operation: records.Operation, doc: str | Non
         await _saved(ctx, operation, doc, lines)
         return
     await ctx.set_focus("doc", {"operation": operation.id, "checks": lines})
-    await ctx.reply("EM-065", record=operation.number)
+    await ctx.reply(
+        "EM-065",
+        record=operation.number,
+        buttons=(back_button(ctx.texts, operation.id),),
+    )
 
 
 @step("doc")
@@ -295,7 +328,12 @@ async def _typed_doc(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, te
     if (operation := await _focused(ctx)) is None or ctx.focus is None or await waits(ctx, operation, GUIDE):
         return
     if (doc := checks.doc_number(text)) is None:
-        await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-065"])
+        await ctx.reply(
+            "EM-066",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+            hint=ctx.texts["EM-065"],
+        )
         return
     await _saved(ctx, operation, doc, str(ctx.focus.state.get("checks", "")))
 

@@ -11,7 +11,15 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import checks, drive, invoice, records, rights
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
+from invoicebot.modules.exports.screens import (
+    FILED,
+    Seams,
+    Upload,
+    back_button,
+    button,
+    screen,
+    step,
+)
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_issue import waits
 from invoicebot.modules.exports.screens_place import workable
@@ -112,7 +120,12 @@ async def ask_file(ctx: ModuleContext, operation: records.Operation, kind: str) 
 
 
 async def _ask(ctx: ModuleContext, operation: records.Operation, kind: str) -> None:
-    await ctx.reply("EM-017", record=operation.number, kind=ctx.texts[KINDS[kind]])
+    await ctx.reply(
+        "EM-017",
+        record=operation.number,
+        buttons=(back_button(ctx.texts, operation.id),),
+        kind=ctx.texts[KINDS[kind]],
+    )
 
 
 @step(FILE_STEP)
@@ -129,14 +142,22 @@ async def _file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
         return
     sent = msg.attachments[0]
     if sent.mime not in _extensions(kind) or sent.size > MAX_BYTES:
-        await ctx.reply("EM-064", record=operation.number)
+        await ctx.reply(
+            "EM-064",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )
         return
     try:
         async with seams.slots.hold():
             media = await seams.media.read(msg.channel, sent)
             await take(ctx, seams, operation, kind, media, msg.external_id)
     except (MediaUnavailable, MediaRefused, StorageUnavailable):
-        await ctx.reply("EM-064", record=operation.number)  # nothing is recorded; the step stays
+        await ctx.reply(
+            "EM-064",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )  # nothing is recorded; the step stays
 
 
 async def take(

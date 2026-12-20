@@ -9,7 +9,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import bl, checks, documents, letters, records, rights, unit
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen
+from invoicebot.modules.exports.screens import FILED, Seams, Upload, back_button, button, screen
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import ask_file
 from invoicebot.modules.exports.screens_invoice import agreed_proforma
@@ -127,6 +127,7 @@ async def _show(ctx: ModuleContext, operation: records.Operation, noted: documen
         buttons.insert(0, button("blok", ctx.texts["EM-139"], draft))
     elif approves:
         buttons.insert(1, button("blanyway", ctx.texts["EM-142"], draft))
+    buttons.append(back_button(ctx.texts, operation.id))
     message = "EM-055" if clean else "EM-056"
     report = _report(ctx, held["rows"])
     await ctx.reply(message, record=operation.number, buttons=tuple(buttons), checks=report)

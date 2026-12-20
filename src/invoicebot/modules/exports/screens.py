@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import Any
 
+from invoicebot.channels.base import Button
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.files import FileReader, FileText, Media, SlowSlots
@@ -72,6 +73,11 @@ GATHER: dict[str, Gather] = {}
 #: answers EM-098 and says True while an attempt of one of the kinds is unresolved.
 type Wait = Callable[[ModuleContext, records.Operation, tuple[str, ...]], Awaitable[bool]]
 WAIT: dict[str, Wait] = {}
+
+
+def back_button(texts: Mapping[str, str], operation_id: int) -> Button:
+    """The "Volver" of a question or result about an operation: its card, with the question closed (R-K46)."""
+    return button("back", texts["EM-117"], operation_id)
 
 
 def mark(shown: str) -> str:
