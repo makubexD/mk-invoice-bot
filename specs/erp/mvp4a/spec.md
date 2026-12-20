@@ -282,6 +282,28 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-576 | Esa fila ya no está en el libro: no cambié nada.                                                                                                                                   |
 | GA-577 | entrada                                                                                                                                                                            |
 | GA-578 | salida                                                                                                                                                                             |
+| GA-579 | {account} · {currency} · {date} · {direction} {amount}                                                                                                                             |
+| GA-580 | "{description}"\n¿Qué es?                                                                                                                                                          |
+| GA-581 | "{description}"\nLa vez pasada: {answer}.                                                                                                                                          |
+| GA-582 | Cambio de moneda                                                                                                                                                                   |
+| GA-583 | Préstamo de socio                                                                                                                                                                  |
+| GA-584 | Es un gasto                                                                                                                                                                        |
+| GA-585 | Cobro de cliente                                                                                                                                                                   |
+| GA-586 | Otro                                                                                                                                                                               |
+| GA-587 | Después                                                                                                                                                                            |
+| GA-588 | Otra cosa                                                                                                                                                                          |
+| GA-589 | ¿Entre tus cuentas?                                                                                                                                                                |
+| GA-590 | Sí                                                                                                                                                                                 |
+| GA-591 | No                                                                                                                                                                                 |
+| GA-592 | ¿De qué socio?                                                                                                                                                                     |
+| GA-593 | Escribe un nombre corto.                                                                                                                                                           |
+| GA-594 | Anotado en el libro: {concept}.                                                                                                                                                    |
+| GA-595 | Regístralo en /gastos; después lo reconozco.                                                                                                                                       |
+| GA-596 | Regístralo como cobro en la venta; después lo reconozco.                                                                                                                           |
+| GA-597 | Queda pendiente. Lo encuentras en «Estados de cuenta».                                                                                                                             |
+| GA-598 | Movimientos pendientes ({n}):                                                                                                                                                      |
+| GA-599 | · {account} · {date} · {direction} {amount} · "{description}"                                                                                                                      |
+| GA-600 | cambio de moneda entre tus cuentas                                                                                                                                                 |
 | GA-041 | ¿De qué embarque es?                                                                                                                                                               |
 | GA-042 | Listo: es del embarque {number}.                                                                                                                                                   |
 | GA-043 | Listo: queda sin embarque.                                                                                                                                                         |
@@ -328,6 +350,7 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-023 | Ya tenía {name}. Ahora leí sus movimientos: {count}.                                                                                                                               |
 | BA-024 | {account} · {period}. Guardé el PDF, pero no escribí nada en el libro: las líneas no suman los totales del estado.\n{figure}: líneas {lines}, estado {total}.                      |
 | BA-025 | {account} · {period}. Guardé el PDF, pero no escribí nada en el libro: no pude leer los totales del estado.                                                                        |
+| BA-026 | Pendientes ({n})                                                                                                                                                                   |
 | BA-101 | Enviar estados                                                                                                                                                                     |
 | BA-102 | Más tarde                                                                                                                                                                          |
 | BA-103 | Ver carpeta                                                                                                                                                                        |
