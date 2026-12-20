@@ -38,12 +38,13 @@ async def test_job_takes_the_expenses_lock_before_the_book_lock(monkeypatch: pyt
         async with BOOK_LOCK:
             seen.append((env.lock.locked(), BOOK_LOCK.locked()))
 
-    async def report_gone(*_args: Any) -> None:
+    async def report(*_args: Any) -> None:
         return None
 
     monkeypatch.setattr(drive, "sync_files", sync_files)
     monkeypatch.setattr(after, "_sync_book", sync_book)
-    monkeypatch.setattr(after, "report_gone", report_gone)
+    monkeypatch.setattr(after, "report_gone", report)
+    monkeypatch.setattr(after, "report_held", report)
 
     await after.after_message(env, 1, person="p", rewrite=False)(SimpleNamespace(transaction=None))
 
