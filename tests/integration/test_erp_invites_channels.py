@@ -41,17 +41,18 @@ from invoicebot.channels.fake import FakeChannel
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.telegram.client import TELEGRAM_SECRETS
 from invoicebot.channels.telegram.parse import parse_update
-from invoicebot.channels.whatsapp.parse import parse_webhook
+from invoicebot.channels.whatsapp.parse import CodeStart, parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, TelegramChannel
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
-from invoicebot.kernel.invites import may_link_telegram
+from invoicebot.kernel.invites import redeem_whatsapp
 from invoicebot.kernel.people import (
     INVITE_ALPHABET,
     INVITE_CODE_LENGTH,
     INVITE_PATTERN,
     hash_code,
+    new_invite_code,
     telegram_link_text,
 )
 from invoicebot.kernel.registry import AREAS, Catalog, MenuEntry, Module, ModuleContext
@@ -59,12 +60,13 @@ from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ErpWiring, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin import person_channels
-from invoicebot.modules.admin.handler import PICK_PREFIX, TELEGRAM_LINK_PREFIX
+from invoicebot.modules.admin.handler import LINK_PREFIX, PICK_PREFIX, TELEGRAM_LINK_PREFIX
 from invoicebot.modules.admin.invite_number import NUMBER_STEP as INVITE_NUMBER_STEP
-from invoicebot.modules.admin.limits import tag_of
+from invoicebot.modules.admin.limits import INVITE_TTL, tag_of
 from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
+from invoicebot.pipeline.intake_config import admin_profiles
 from invoicebot.queue.outbox import OutboxSender
 from invoicebot.secrets import SecretStore
 from invoicebot.store.whatsapp_ids import Binding, bind
@@ -80,6 +82,9 @@ type Pool = AsyncConnectionPool[AsyncConnection[Any]]
 CHANNELS: tuple[Channel, ...] = ("telegram", "whatsapp")
 EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 OWNER = "yo"
+CONFIG_ADMIN = "cfg-admin"
+CONFIG_ADMIN_WHATSAPP = "51966666666"
+CONFIG_ADMIN_TELEGRAM = 100000003
 #: The admin's synthetic channel ids; the WhatsApp number is the owner's, which an invite may not reuse.
 ADMIN = _Identity(profile_id=OWNER, whatsapp="51999999999", telegram=100000001)
 BOT_USERNAME = "EjemploBot"
@@ -100,16 +105,24 @@ DB_PERSON_ANSWER = "K-009"
 
 
 def _config() -> Config:
-    """Return the example config with the owner as its only profile and Telegram switched on."""
+    """Return the example config with the owner and a config admin, and Telegram switched on."""
     cfg = load_config(EXAMPLE_CONFIG)
     owner = cfg.profiles[OWNER].model_copy(
         update={"whatsapp": ADMIN.whatsapp, "telegram_user_id": ADMIN.telegram}
+    )
+    admin = cfg.profiles["asistente"].model_copy(
+        update={
+            "name": "Admin Config",
+            "whatsapp": CONFIG_ADMIN_WHATSAPP,
+            "telegram_user_id": CONFIG_ADMIN_TELEGRAM,
+            "admin": True,
+        }
     )
     channels = [
         channel.model_copy(update={"enabled": True}) if isinstance(channel, TelegramChannel) else channel
         for channel in cfg.channels
     ]
-    return cfg.model_copy(update={"profiles": {OWNER: owner}, "channels": channels})
+    return cfg.model_copy(update={"profiles": {OWNER: owner, CONFIG_ADMIN: admin}, "channels": channels})
 
 
 class _Recorder:
@@ -150,6 +163,10 @@ class _World:
         """Return the sender index with the database people the front door knows."""
         return ProfileIndex.from_config(self.cfg, fallback=self.erp.services.db_senders.resolve)
 
+    def _admin_profiles(self) -> frozenset[str]:
+        """Return the config's admin profile ids (R-1.2)."""
+        return admin_profiles(self.cfg)
+
     def inbound(
         self, channel: Channel, identity: _Identity, text: str, button_id: str | None
     ) -> InboundMessage:
@@ -160,7 +177,7 @@ class _World:
                 _whatsapp_payload(identity, received_at, text=text, photo=False, button_id=button_id),
                 self._index(),
                 owner_profile=OWNER,
-                admin_profiles=frozenset(),
+                admin_profiles=self._admin_profiles(),
                 sender_hash_key=HASH_KEY,
             )
         else:
@@ -168,7 +185,7 @@ class _World:
                 _telegram_update(identity, received_at, text=text, photo=False, button_id=button_id),
                 self._index(),
                 owner_profile=OWNER,
-                admin_profiles=frozenset(),
+                admin_profiles=self._admin_profiles(),
                 sender_hash_key=HASH_KEY,
                 now=received_at,
             )
@@ -195,17 +212,17 @@ class _World:
         [button] = [b for b in reply.buttons if b.title == title]
         return await self.send(button_id=button.id, identity=identity)
 
-    async def to_channel_question(self) -> OutboundMessage:
+    async def to_channel_question(self, identity: _Identity = ADMIN) -> OutboundMessage:
         """Run /admin, Personas, Invitar, the name, Ventas and Compras, then Listo; return AD-011."""
-        menu = await self.send(text="/admin")
-        people = await self.press(menu, "Personas")
-        asked_name = await self.press(people, "Invitar")
+        menu = await self.send(text="/admin", identity=identity)
+        people = await self.press(menu, "Personas", identity=identity)
+        asked_name = await self.press(people, "Invitar", identity=identity)
         assert asked_name.rule_id == "AD-008"
-        areas = await self.send(text=INVITED_NAME)
+        areas = await self.send(text=INVITED_NAME, identity=identity)
         assert areas.rule_id == "AD-009"
-        areas = await self.press(areas, "Ventas")
-        areas = await self.press(areas, "Compras")
-        question = await self.press(areas, "Listo")
+        areas = await self.press(areas, "Ventas", identity=identity)
+        areas = await self.press(areas, "Compras", identity=identity)
+        question = await self.press(areas, "Listo", identity=identity)
         assert question.rule_id == "AD-011"
         return question
 
@@ -276,14 +293,18 @@ async def _clean(pool: Pool) -> None:
             "k_audit",
             "k_focus",
             "k_invites",
+            "k_link_codes",
+            "k_code_failures",
             "k_people",
             "whatsapp_user_ids",
         ):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
-        await conn.execute("DELETE FROM messages WHERE profile_id ~ '^p-[0-9]+$'")
+        await conn.execute(
+            "DELETE FROM messages WHERE profile_id ~ '^p-[0-9]+$' OR profile_id = %s", (CONFIG_ADMIN,)
+        )
         await conn.execute(
             "DELETE FROM channel_windows WHERE recipient = ANY(%s) OR recipient ~ '^p-[0-9]+$'",
-            ([OWNER, FIRST_PERSON],),
+            ([OWNER, FIRST_PERSON, CONFIG_ADMIN],),
         )
         await conn.execute("ALTER SEQUENCE k_person_seq RESTART")
 
@@ -564,7 +585,11 @@ def _card_message(world: _World, *cards: list[str]) -> InboundMessage:
         message["type"] = "contacts"
         message["contacts"] = [{"phones": [{"phone": phone} for phone in card]} for card in cards]
         parsed = parse_webhook(
-            payload, world._index(), owner_profile=OWNER, admin_profiles=frozenset(), sender_hash_key=HASH_KEY
+            payload,
+            world._index(),
+            owner_profile=OWNER,
+            admin_profiles=admin_profiles(world.cfg),
+            sender_hash_key=HASH_KEY,
         )
     else:
         update = _telegram_update(ADMIN, received_at, text="x", photo=False, button_id=None)
@@ -574,7 +599,7 @@ def _card_message(world: _World, *cards: list[str]) -> InboundMessage:
             update,
             world._index(),
             owner_profile=OWNER,
-            admin_profiles=frozenset(),
+            admin_profiles=admin_profiles(world.cfg),
             sender_hash_key=HASH_KEY,
             now=received_at,
         )
@@ -598,7 +623,7 @@ async def _numbers(world: _World) -> list[str | None]:
 
 
 async def test_a_card_with_its_country_code_adds_the_person_and_offers_telegram(world: _World) -> None:
-    """R-K38, R-K40: a ``+`` number on a card is used at once; AD-016 carries the Telegram link."""
+    """R-K36, R-K38, R-K40, E-D781: a ``+`` card number is added at once; AD-016 links Telegram."""
     await _to_number_question(world)
 
     added = await _share(world, [f"+{ABROAD}"])
@@ -853,15 +878,15 @@ async def test_a_slash_command_at_the_invite_name_is_still_the_command(ventas_wo
     assert await ventas_world.rule_ids_to(OWNER) == before
 
 
-# Who may link a Telegram (R-K36, E-D747).
+# Who may link a channel (R-K26, R-K36, E-D781).
 
 DB_ADMIN_WHATSAPP = "51977777777"
 DB_ADMIN_TELEGRAM = 100000002
-CONFIG_ADMIN = "cfg-admin"
 TARGET_NAME = "Luis Ejemplo"
 LINK_TELEGRAM = "Vincular Telegram"
 UNLINK_TELEGRAM = "Desvincular Telegram"
 LINK_WHATSAPP = "Vincular WhatsApp"
+UNLINK_WHATSAPP = "Desvincular WhatsApp"
 LINK_ROLES = Roles(OWNER, frozenset({CONFIG_ADMIN}))
 
 
@@ -895,6 +920,23 @@ async def _db_admin(world: _World, areas: frozenset[str]) -> _Identity:
     return _Identity(profile_id=person.profile_id, whatsapp=DB_ADMIN_WHATSAPP, telegram=DB_ADMIN_TELEGRAM)
 
 
+async def _admin_with_channel(world: _World, areas: frozenset[str], channel: Channel) -> _Identity:
+    """Add a database admin reachable only on ``channel`` and return their identity."""
+    if channel == "telegram":
+        person = await _add_db_person(world, "Admin Ejemplo", areas | {"admin"}, telegram=DB_ADMIN_TELEGRAM)
+        identity = _Identity(person.profile_id, "", DB_ADMIN_TELEGRAM)
+    else:
+        person = await _add_db_person(world, "Admin Ejemplo", areas | {"admin"}, whatsapp=DB_ADMIN_WHATSAPP)
+        identity = _Identity(person.profile_id, DB_ADMIN_WHATSAPP, 0)
+    world.erp.services.db_senders.add(person)
+    return identity
+
+
+def _config_admin_identity() -> _Identity:
+    """Return the config admin's channel identity."""
+    return _Identity(CONFIG_ADMIN, CONFIG_ADMIN_WHATSAPP, CONFIG_ADMIN_TELEGRAM)
+
+
 async def _grant(world: _World, profile_id: str, area: str) -> None:
     async with world.pool.connection() as conn, conn.transaction():
         await store.grant(conn, profile_id, area, OWNER, await store.db_now(conn))
@@ -906,87 +948,212 @@ async def _cover(world: _World, *, holder: str, covered: str, areas: frozenset[s
         await store.add_cover(conn, store.Cover(holder, covered, areas, now + timedelta(days=1)), OWNER, now)
 
 
-async def _may_link(world: _World, actor: str, target: str) -> bool:
+async def _link_code_rows(world: _World) -> list[tuple[str, str]]:
+    """Return ``(channel, created_by)`` of every stored link code, by channel."""
     async with world.pool.connection() as conn:
-        return await may_link_telegram(conn, LINK_ROLES, actor, target)
+        cur = await conn.execute("SELECT channel, created_by FROM k_link_codes ORDER BY channel")
+        return [(row[0], row[1]) for row in await cur.fetchall()]
 
 
-async def test_a_database_admin_holding_all_the_targets_areas_may_link_telegram(
-    world: _World,
+async def _store_link_code(
+    world: _World, *, profile_id: str, maker: str, code: str, channel: Channel
 ) -> None:
-    """R-K36, E-D747: a database admin who holds every area the target holds may link their Telegram."""
-    target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
-    admin = await _db_admin(world, frozenset({"ventas"}))
+    """Store a link code as if an admin had made it earlier (R-K26, R-K36, E-D781)."""
+    now = datetime.now(UTC)
+    code_hash = hash_code(CODE_KEY, telegram_link_text(code) if channel == "telegram" else code)
+    async with world.pool.connection() as conn, conn.transaction():
+        await store.create_link_code(
+            conn, code_hash, store.LinkCode(profile_id, maker, channel), now, now + INVITE_TTL
+        )
 
-    assert await _may_link(world, admin.profile_id, target.profile_id) is True
+
+async def _assert_link_refused(world: _World, target: str, actor: _Identity) -> None:
+    """Show no link button, and store no code from a raw press of either link button (E-D781)."""
+    card = await _person_card(world, profile_id=target, identity=actor)
+    assert not {LINK_WHATSAPP, LINK_TELEGRAM} & {b.title for b in card.buttons}
+    for prefix in (LINK_PREFIX, TELEGRAM_LINK_PREFIX):
+        again = await world.send(button_id=f"{prefix}{tag_of(target)}", identity=actor)
+        assert again.rule_id == "AD-004"
+        assert "tiene:" in again.text
+        assert await _link_code_rows(world) == []
+    assert await world.outbox("AD-095") == []
+    assert await world.outbox("AD-752") == []
+
+
+async def test_a_database_admin_holding_all_areas_may_not_link_either_channel(world: _World) -> None:
+    """R-K26, R-K36, E-D781: an admin holding every area of the target and more may not link."""
+    target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
+    admin = await _db_admin(world, frozenset(AREAS))
+
+    await _assert_link_refused(world, target.profile_id, admin)
 
 
 async def test_an_admin_missing_an_area_cannot_link_and_a_stale_press_sends_no_ad752(
     world: _World,
 ) -> None:
-    """R-K36, E-D747: an admin lacking one of the target's areas cannot link their Telegram."""
+    """R-K36, E-D781: an admin lacking one of the target's areas also cannot link or store a code."""
     target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas", "gastos"}))
     admin = await _db_admin(world, frozenset({"ventas"}))
 
-    assert await _may_link(world, admin.profile_id, target.profile_id) is False
-    card = await _person_card(world, profile_id=target.profile_id, identity=admin)
-    assert LINK_TELEGRAM not in [b.title for b in card.buttons]
-    reply = await world.send(button_id=f"{TELEGRAM_LINK_PREFIX}{tag_of(target.profile_id)}", identity=admin)
-    assert reply.rule_id == "AD-004"
-    assert await world.outbox("AD-752") == []
+    await _assert_link_refused(world, target.profile_id, admin)
 
 
 async def test_an_admin_holding_the_missing_area_only_through_a_cover_cannot_link(
     world: _World,
 ) -> None:
-    """R-K36, E-D747: a cover of the admin does not count toward the areas needed to link."""
+    """R-K36, E-D781: an area an admin holds through a cover still does not let them link."""
     target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas", "gastos"}))
     admin = await _db_admin(world, frozenset({"ventas"}))
     await _cover(world, holder=admin.profile_id, covered=OWNER, areas=frozenset({"gastos"}))
 
-    assert await _may_link(world, admin.profile_id, target.profile_id) is False
+    assert LINK_ROLES.may_link(admin.profile_id, target.profile_id) is False
+    await _assert_link_refused(world, target.profile_id, admin)
 
 
-async def test_a_target_holding_an_extra_area_only_through_a_cover_cannot_be_linked(
+async def test_a_config_admin_with_all_areas_may_not_link_a_target_with_a_cover(
     world: _World,
 ) -> None:
-    """R-K36, E-D747: an area the target holds through a cover still counts against the admin."""
-    target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
-    admin = await _db_admin(world, frozenset({"ventas"}))
-    await _cover(world, holder=target.profile_id, covered=OWNER, areas=frozenset({"gastos"}))
-
-    assert await _may_link(world, admin.profile_id, target.profile_id) is False
-
-
-@pytest.mark.parametrize("actor", [OWNER, CONFIG_ADMIN])
-async def test_the_owner_and_a_config_admin_may_link_the_same_target(world: _World, actor: str) -> None:
-    """R-K36, E-D747: the owner and a config admin hold every area and may link the same target."""
+    """R-K26, R-K36, E-D781: a config admin may not link either channel, even with a cover."""
     target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
     await _cover(world, holder=target.profile_id, covered=OWNER, areas=frozenset({"gastos"}))
 
-    assert await _may_link(world, actor, target.profile_id) is True
+    assert LINK_ROLES.may_link(CONFIG_ADMIN, target.profile_id) is False
+    await _assert_link_refused(world, target.profile_id, _config_admin_identity())
 
 
-async def test_a_code_made_while_allowed_links_nothing_after_the_target_gains_an_area(
-    world: _World,
+@pytest.mark.parametrize(("actor", "allowed"), [(OWNER, True), (CONFIG_ADMIN, False)])
+async def test_only_the_owner_and_the_person_may_link_the_target(
+    world: _World, actor: str, allowed: bool
 ) -> None:
-    """R-K36, E-D747: opening a code after the target gained an area the maker lacks links nothing."""
-    await _to_number_question(world)
-    assert (await world.send(text=NORMAL_NUMBER)).rule_id == "AD-016"
-    admin = await _db_admin(world, frozenset({"ventas", "compras"}))
-    card = await _person_card(world, identity=admin)
-    link = await world.press(card, LINK_TELEGRAM, identity=admin)
-    assert link.rule_id == "AD-752"
-    found = LINK_PATTERN.search(link.text)
-    assert found is not None
-    await _grant(world, FIRST_PERSON, "gastos")
+    """R-K36, E-D781: the owner may link the target, a config admin may not, the person may."""
+    target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
+    await _cover(world, holder=target.profile_id, covered=OWNER, areas=frozenset({"gastos"}))
+    roles = Roles(OWNER, frozenset({CONFIG_ADMIN}))
 
-    response = await world.start_as(NEW_USER, found.group(1))
+    assert roles.may_link(actor, target.profile_id) is allowed
+    assert roles.may_link(target.profile_id, target.profile_id) is True
 
-    assert response.status_code == 200
+
+async def test_the_owner_sees_vincular_and_can_link_both_channels(world: _World) -> None:
+    """R-K26, R-K36, E-D781: the owner sees both link buttons on a person and gets a code for each."""
+    target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
+    card = await _person_card(world, profile_id=target.profile_id)
+    assert {LINK_WHATSAPP, LINK_TELEGRAM} <= {b.title for b in card.buttons}
+
+    whatsapp = await world.press(card, LINK_WHATSAPP)
+    assert whatsapp.rule_id == "AD-095"
+    card = await _person_card(world, profile_id=target.profile_id)
+    telegram = await world.press(card, LINK_TELEGRAM)
+    assert telegram.rule_id == "AD-752"
+
+    assert await _link_code_rows(world) == [
+        ("telegram", OWNER),
+        ("whatsapp", OWNER),
+    ]
+
+
+async def test_an_admin_sees_vincular_on_their_own_card(world: _World) -> None:
+    """R-K26, R-K36, E-D781: the person themself may link their missing channel."""
+    admin = await _admin_with_channel(world, frozenset(AREAS), world.channel)
+    card = await _person_card(world, profile_id=admin.profile_id, identity=admin)
+    missing = LINK_WHATSAPP if world.channel == "telegram" else LINK_TELEGRAM
+    assert missing in [b.title for b in card.buttons]
+
+    reply = await world.press(card, missing, identity=admin)
+    assert reply.rule_id == ("AD-095" if missing == LINK_WHATSAPP else "AD-752")
+    expected_channel = "whatsapp" if missing == LINK_WHATSAPP else "telegram"
+    assert await _link_code_rows(world) == [(expected_channel, admin.profile_id)]
+
+
+async def test_an_old_admin_made_telegram_code_binds_nothing_when_opened(world: _World) -> None:
+    """R-K36, E-D781: an old admin-made Telegram code binds nothing and tells nobody when opened."""
+    target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
+    admin = await _db_admin(world, frozenset(AREAS))
+    for offset, maker in enumerate((admin.profile_id, CONFIG_ADMIN)):
+        code = new_invite_code()
+        await _store_link_code(
+            world, profile_id=target.profile_id, maker=maker, code=code, channel="telegram"
+        )
+        response = await world.start_as(NEW_USER + offset, code)
+        assert response.status_code == 200
+
     assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) is None
+    assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER + 1)) is None
     assert await world.outbox("AD-753") == []
     assert await world.outbox("AD-756") == []
+    assert await world.rule_ids_to(target.profile_id) == []
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT telegram_user_id FROM k_people WHERE profile_id = %s", (target.profile_id,)
+        )
+        assert await cur.fetchone() == (None,)
+        cur = await conn.execute("SELECT 1 FROM k_audit WHERE action = 'telegram_linked'")
+        assert await cur.fetchall() == []
+
+
+async def test_an_old_admin_made_whatsapp_code_binds_nothing_when_opened(world: _World) -> None:
+    """R-K26, E-D781: an old admin-made WhatsApp code binds no user id and tells nobody when sent."""
+    target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
+    admin = await _db_admin(world, frozenset(AREAS))
+    roles = Roles(OWNER, admin_profiles(world.cfg))
+    for offset, maker in enumerate((admin.profile_id, CONFIG_ADMIN)):
+        code = new_invite_code()
+        await _store_link_code(
+            world, profile_id=target.profile_id, maker=maker, code=code, channel="whatsapp"
+        )
+        user_id = f"PE.old-admin-{offset}"
+        start = CodeStart(
+            code,
+            user_id,
+            None,
+            f"wamid.old-admin-{offset}-{code}",
+            datetime.now(UTC),
+            f"old-admin-{offset}-{code}",
+        )
+        async with world.pool.connection() as conn, conn.transaction():
+            outcome = await redeem_whatsapp(
+                conn,
+                start,
+                services=world.erp.services,
+                registry=world.erp.front_door.registry,
+                roles=roles,
+            )
+        assert outcome is None
+        assert world.erp.services.db_senders.resolve("whatsapp", user_id) is None
+
+    assert await world.outbox("AD-096") == []
+    assert await world.rule_ids_to(target.profile_id) == []
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT 1 FROM whatsapp_user_ids WHERE profile_id = %s OR user_id LIKE %s",
+            (target.profile_id, "PE.old-admin-%"),
+        )
+        assert await cur.fetchall() == []
+        cur = await conn.execute("SELECT whatsapp FROM k_people WHERE profile_id = %s", (target.profile_id,))
+        assert await cur.fetchone() == (None,)
+        cur = await conn.execute("SELECT 1 FROM k_audit WHERE action = 'whatsapp_linked'")
+        assert await cur.fetchall() == []
+
+
+async def test_an_admin_still_sees_and_can_use_unlink_telegram_on_a_code_linked_person(
+    world: _World,
+) -> None:
+    """R-K36, E-D781: an admin who may not link still sees and can use "Desvincular Telegram"."""
+    code = await _telegram_link_code(world)
+    await world.start_as(NEW_USER, code)
+    await _drain(world)
+    await _grant(world, FIRST_PERSON, "gastos")
+    admin = await _db_admin(world, frozenset(AREAS))
+
+    assert LINK_ROLES.may_link(admin.profile_id, FIRST_PERSON) is False
+    card = await _person_card(world, identity=admin)
+
+    card_titles = [b.title for b in card.buttons]
+    assert UNLINK_TELEGRAM in card_titles
+    assert LINK_TELEGRAM not in card_titles
+    gone = await world.press(card, UNLINK_TELEGRAM, identity=admin)
+    assert gone.rule_id == "AD-754"
+    assert world.erp.services.db_senders.resolve("telegram", str(NEW_USER)) is None
     async with world.pool.connection() as conn:
         cur = await conn.execute(
             "SELECT telegram_user_id FROM k_people WHERE profile_id = %s", (FIRST_PERSON,)
@@ -994,28 +1161,30 @@ async def test_a_code_made_while_allowed_links_nothing_after_the_target_gains_an
         assert await cur.fetchone() == (None,)
 
 
-async def test_a_refused_admin_still_sees_unlink_telegram_on_a_linked_person(
+async def test_an_admin_still_sees_and_can_use_unlink_whatsapp_on_a_code_linked_person(
     world: _World,
 ) -> None:
-    """R-K36, E-D747: unlinking keeps E-D215, so an admin who may not link still unlinks."""
-    code = await _telegram_link_code(world)
-    await world.start_as(NEW_USER, code)
-    await _drain(world)
-    await _grant(world, FIRST_PERSON, "gastos")
-    admin = await _db_admin(world, frozenset({"ventas", "compras"}))
+    """R-K26, E-D781: an admin who may not link still sees and can use "Desvincular WhatsApp"."""
+    target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
+    async with world.pool.connection() as conn, conn.transaction():
+        await bind(conn, Binding("PE.unlink-target", target.profile_id))
+    admin = await _db_admin(world, frozenset(AREAS))
 
-    assert await _may_link(world, admin.profile_id, FIRST_PERSON) is False
-    card = await _person_card(world, identity=admin)
-
-    titles = [b.title for b in card.buttons]
-    assert UNLINK_TELEGRAM in titles
-    assert LINK_TELEGRAM not in titles
+    card = await _person_card(world, profile_id=target.profile_id, identity=admin)
+    card_titles = [b.title for b in card.buttons]
+    assert UNLINK_WHATSAPP in card_titles
+    assert LINK_WHATSAPP not in card_titles
+    gone = await world.press(card, UNLINK_WHATSAPP, identity=admin)
+    assert gone.rule_id == "AD-139"
+    async with world.pool.connection() as conn:
+        cur = await conn.execute("SELECT 1 FROM whatsapp_user_ids WHERE user_id = 'PE.unlink-target'")
+        assert await cur.fetchall() == []
 
 
 async def test_a_successful_link_queues_ad756_once_on_whatsapp_and_ad753_to_the_maker(
     world: _World,
 ) -> None:
-    """R-K36, E-D747: linking a Telegram tells the person once on WhatsApp; the maker gets AD-753."""
+    """R-K36, E-D781: linking a Telegram tells the person once on WhatsApp; the maker gets AD-753."""
     code = await _telegram_link_code(world)
 
     response = await world.start_as(NEW_USER, code)
@@ -1031,7 +1200,7 @@ async def test_a_successful_link_queues_ad756_once_on_whatsapp_and_ad753_to_the_
 
 
 async def test_a_person_without_whatsapp_gets_no_ad756(world: _World) -> None:
-    """R-K36, E-D747: linking a Telegram of a person with no WhatsApp queues no AD-756."""
+    """R-K36, E-D781: linking a Telegram of a person with no WhatsApp queues no AD-756."""
     target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
     card = await _person_card(world, profile_id=target.profile_id)
     link = await world.press(card, LINK_TELEGRAM)
@@ -1050,7 +1219,7 @@ async def test_a_person_without_whatsapp_gets_no_ad756(world: _World) -> None:
 async def test_a_person_with_a_code_linked_whatsapp_and_no_number_gets_ad756_once(
     world: _World,
 ) -> None:
-    """R-K36, E-D747: a WhatsApp linked by code makes a Telegram link tell the person once (AD-756)."""
+    """R-K36, E-D781: a WhatsApp linked by code makes a Telegram link tell the person once (AD-756)."""
     target = await _add_db_person(world, TARGET_NAME, frozenset({"ventas"}))
     async with world.pool.connection() as conn, conn.transaction():
         await bind(conn, Binding("PE.linked-person", target.profile_id))
@@ -1071,36 +1240,32 @@ async def test_a_person_with_a_code_linked_whatsapp_and_no_number_gets_ad756_onc
         assert await cur.fetchall() == [("whatsapp", ADMIN_CATALOG.entries["AD-756"])]
 
 
-async def test_an_admin_missing_an_area_of_the_new_person_gets_ad016_without_telegram_link(
+async def test_an_admin_can_still_invite_by_link_and_by_number_without_the_telegram_link(
     world: _World,
 ) -> None:
-    """R-K36, E-D747: an admin lacking one of the new person's areas gets AD-016 with no Telegram link."""
-    admin = await _db_admin(world, frozenset({"ventas"}))
-    menu = await world.send(text="/admin", identity=admin)
-    people = await world.press(menu, "Personas", identity=admin)
-    await world.press(people, "Invitar", identity=admin)
-    areas = await world.press(await world.send(text=TARGET_NAME, identity=admin), "Ventas", identity=admin)
-    areas = await world.press(areas, "Gastos", identity=admin)
-    channels = await world.press(areas, "Listo", identity=admin)
-    asked = await world.press(channels, "WhatsApp", identity=admin)
-    assert asked.rule_id == "AD-013"
+    """R-K26, R-K36, E-D781: an admin may still invite; AD-016 offers the Telegram link to the owner."""
+    admin = await _db_admin(world, frozenset(AREAS))
 
+    link = await world.press(await world.to_channel_question(admin), "Telegram", identity=admin)
+    assert link.rule_id == "AD-012"
+    assert LINK_PATTERN.search(link.text) is not None
+
+    question = await world.press(await world.to_channel_question(admin), "WhatsApp", identity=admin)
+    assert question.rule_id == "AD-013"
     added = await world.send(text=NORMAL_NUMBER, identity=admin)
 
     assert added.rule_id == "AD-016"
     assert LINK_TELEGRAM not in [b.title for b in added.buttons]
 
 
-async def test_a_refused_admin_still_sees_link_whatsapp_on_a_person_with_whatsapp(
+async def test_an_admin_may_not_link_either_channel_to_a_person_with_whatsapp(
     world: _World,
 ) -> None:
-    """R-K36, E-D747: WhatsApp link rights stay E-D215 for an admin refused a Telegram link."""
+    """R-K26, R-K36, E-D781: an admin is refused a WhatsApp link as well as a Telegram link."""
     await _to_number_question(world)
-    assert (await world.send(text=NORMAL_NUMBER)).rule_id == "AD-016"
-    admin = await _db_admin(world, frozenset({"ventas"}))
+    added = await world.send(text=NORMAL_NUMBER)
+    assert added.rule_id == "AD-016"
+    assert LINK_TELEGRAM in [b.title for b in added.buttons]
+    admin = await _db_admin(world, frozenset(AREAS))
 
-    card = await _person_card(world, identity=admin)
-
-    titles = [b.title for b in card.buttons]
-    assert LINK_WHATSAPP in titles
-    assert LINK_TELEGRAM not in titles
+    await _assert_link_refused(world, FIRST_PERSON, admin)
