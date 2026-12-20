@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any, cast
 
 import pytest
@@ -11,17 +14,61 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from bank_pdfs import month_lines_of, range_lines, statement_pdf
+from integration.catalog_chat import clean_catalog_chat  # noqa: F401  clean_catalog_chat is autouse
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import FakeFolders, FakeMedia
+from integration.mail_rig import FakeMail
+from integration.task_context import CFG, task_context
+from invoicebot.channels.base import InboundMessage, OutboundMessage
+from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import ReadMail
-from invoicebot.kernel.registry import TaskContext
-from invoicebot.modules.bank import store
-from invoicebot.modules.bank.mail import BankMail
+from invoicebot.kernel.registry import Module, ModuleContext, TaskContext, TaskDegraded
+from invoicebot.kernel.storage import SignInNeeded, StorageUnavailable
+from invoicebot.modules.bank import ids, intake, store
+from invoicebot.modules.bank import mail as bank_mail
+from invoicebot.modules.bank.mail import BankMail, file_mails
 from invoicebot.modules.bank.settings import BankSettings
+from invoicebot.modules.bank.texts_es import BANK
+from invoicebot.pdfunlock.unlock import HelperUnlocker
+from invoicebot.queue.worker import HEAVY
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 Conn = AsyncConnection[Any]
+
+OWNER = CFG.owner.profile
+NOW = datetime(2026, 12, 20, 15, tzinfo=UTC)
+PASSWORD = "clave-a"  # noqa: S105  # synthetic, opens only the PDFs built here
+PDF = "application/pdf"
+NAME_PEN = "2026-11_BA-PEN_PEN_1234.pdf"
+NAME_USD = "2026-11_BB-USD_USD_5678.pdf"
+HEADING = "Admin · Estados de cuenta\n"
+BA_PEN: dict[str, Any] = {
+    "code": "BA-PEN",
+    "name": "Banco A",
+    "currency": "PEN",
+    "last4": "1234",
+    "bank_folder": "Banco A",
+    "currency_folder": "Soles",
+    "format": "range",
+    "first_month": "2026-11",
+    "sheet_code": "BA",
+}
+BB_USD: dict[str, Any] = {
+    "code": "BB-USD",
+    "password_secret": "bank_bb_usd",
+    "name": "Banco B",
+    "currency": "USD",
+    "last4": "5678",
+    "bank_folder": "Banco B",
+    "currency_folder": "Dolares",
+    "format": "month",
+    "first_month": "2026-11",
+    "sheet_code": "BB",
+}
 
 SENDER = "estados@banco.example"
 RECEIVED = datetime(2026, 12, 20, 15, 0, tzinfo=UTC)
@@ -185,3 +232,427 @@ async def test_finishing_a_mail_stamps_it_once(conn: Conn) -> None:
     assert second is not None
     assert second[0] == first[0]
     assert await store.pending_mail_files(conn) == []
+
+
+def _pen(currency: str = "SOLES", end: date = date(2026, 11, 30), **totals: float | None) -> bytes:
+    return statement_pdf(range_lines("1234", currency, date(2026, 11, 1), end, **totals))
+
+
+def _usd(password: str | None = PASSWORD) -> bytes:
+    return statement_pdf(month_lines_of("5678", "USD", "NOVIEMBRE", 2026), password=password)
+
+
+def _mismatch_pdf() -> bytes:
+    lines = range_lines(
+        "1234",
+        "SOLES",
+        date(2026, 11, 1),
+        date(2026, 11, 30),
+        total_in=None,
+        total_out=None,
+        closing=None,
+    )
+    lines += [
+        "03-11 ALTURA UNO 100.00 500.00",
+        "05-11 ALTURA DOS 250.50 750.50",
+        "07-11 BAJADA TRES 40.99- 709.51",
+        "09-11 BAJADA CUATRO 60.00- 649.51",
+        "0.00 200.01 100.50 40.99 60.00 50.00 0.00 649.51 0.00",
+    ]
+    return statement_pdf(lines)
+
+
+async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
+    """A handler these tests never call."""
+
+
+class _Mail:
+    """The bank's mail task with a fake mailbox, Drive, unlocker and owner."""
+
+    def __init__(self, pool: Pool, *, lines_on: bool = False, max_bytes: int = 1_000_000) -> None:
+        self.pool = pool
+        self.folders = FakeFolders("root")
+        self.media = FakeMedia()
+        self.mailbox = FakeMail()
+        self.unlocker = HelperUnlocker(read_password=lambda _name: PASSWORD, slot=HEAVY)
+        self.live = LiveSection(
+            {
+                "statements_folder_id": "root",
+                "mail_sender": SENDER,
+                "accounts": [dict(BA_PEN), dict(BB_USD)],
+            },
+            BankSettings.model_validate,
+            (),
+        )
+        self.seams = intake.Seams(
+            folders=self.folders,
+            unlocker=self.unlocker,
+            media=self.media,
+            lines_on=lines_on,
+            admins=(OWNER,) if lines_on else (),
+        )
+        self.max_bytes = max_bytes
+        self.reading = asyncio.Lock()
+        module = Module("bank", "admin", "Estados de cuenta", (), ids.PREFIX, _ignore, BANK, ())
+        self.task = task_context(pool, module, NOW)
+
+    async def add_mail(self, message_id: str, *files: MediaFile, subject: str = "", body: str = "") -> None:
+        """Record a waiting mail and the files its attachments return."""
+        self.mailbox.messages[message_id] = ReadMail(
+            message_id, "t-1", frozenset({"INBOX"}), RECEIVED, subject=subject, body=body
+        )
+        self.mailbox.files[message_id] = files
+        async with self.task.transaction() as conn:
+            await store.add_mail_file(conn, message_id, RECEIVED)
+
+    async def run(self) -> None:
+        await file_mails(self.task, self.mailbox, self.live, self.seams, self.reading, self.max_bytes)
+
+    async def queued(self) -> list[OutboundMessage]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT payload_json FROM outbox ORDER BY id")
+            return [OutboundMessage.model_validate(row[0]) for row in await cur.fetchall()]
+
+    async def outbox_text(self) -> str:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT payload_json::text FROM outbox")
+            return "\n".join(row[0] for row in await cur.fetchall())
+
+    async def mail_rows(self) -> list[tuple[Any, ...]]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT message_id, attempts, done_at FROM bank_mail_files ORDER BY message_id"
+            )
+            return list(await cur.fetchall())
+
+    async def statements(self) -> dict[str, store.StatementRow]:
+        async with self.pool.connection() as conn:
+            return await store.statements_of_month(conn, 2026, 11)
+
+    async def statement(self, code: str) -> store.StatementRow | None:
+        async with self.pool.connection() as conn:
+            return await store.get_statement(conn, code, 2026, 11)
+
+    async def audit_rows(self) -> list[tuple[Any, ...]]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT actor_profile_id, module, action, subject, detail FROM k_audit "
+                "WHERE module = 'bank' ORDER BY id"
+            )
+            return list(await cur.fetchall())
+
+    async def stored_lines(self) -> list[Any]:
+        async with self.pool.connection() as conn:
+            return await store.statement_lines(conn, "BA-PEN", 2026, 11)
+
+    async def lines_read(self) -> bool:
+        async with self.pool.connection() as conn:
+            return await store.lines_read(conn, "BA-PEN", 2026, 11)
+
+    async def year_folder(self, bank: str = "Banco A", currency: str = "Soles") -> str:
+        parent = "root"
+        for part in (bank, currency, "2026"):
+            parent = await self.folders.ensure_folder(parent, part)
+        return parent
+
+    def uploads(self) -> list[tuple[Any, ...]]:
+        return [args for method, args in self.folders.calls if method == "put_file"]
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _clean_mail(db_pool: Pool) -> AsyncIterator[None]:
+    async def reset() -> None:
+        async with db_pool.connection() as conn:
+            await clear_expenses(conn)
+            await conn.execute("DELETE FROM bank_mail_files")
+            await conn.execute("DELETE FROM k_audit WHERE module = 'bank'")
+
+    await reset()
+    yield
+    await reset()
+
+
+async def test_a_mailed_statement_is_filed_as_mail_with_audit(db_pool: Pool) -> None:
+    """R-G51: a mailed PDF is filed by the same path, recorded as ``mail`` and audited as the mail."""
+    rig = _Mail(db_pool)
+    await rig.add_mail("m-1", MediaFile(_pen(), PDF, "estado.pdf"))
+
+    await rig.run()
+
+    queued = await rig.queued()
+    assert [m.rule_id for m in queued] == ["BA-032"]
+    assert queued[0].profile_id == OWNER
+    assert queued[0].text == (
+        f"{HEADING}Llegó por correo: Banco A · soles · noviembre 2026. "
+        f"Lo guardé como {NAME_PEN}.\nPor enviar: 1."
+    )
+    row = await rig.statement("BA-PEN")
+    assert row is not None
+    assert (row.file_name, row.filed_by) == (NAME_PEN, "mail")
+    assert (row.total_in, row.total_out, row.closing_balance) == (
+        Decimal("1200.00"),
+        Decimal("800.00"),
+        Decimal("5000.00"),
+    )
+    assert len(rig.uploads()) == 1
+    rows = await rig.mail_rows()
+    assert rows[0][:2] == ("m-1", 0)
+    assert rows[0][2] is not None
+    assert await rig.audit_rows() == [
+        (
+            "mail",
+            "bank",
+            "statement_filed",
+            "statement:BA-PEN:2026-11",
+            {"file_name": NAME_PEN, "was_locked": False},
+        )
+    ]
+
+
+async def test_a_month_in_the_book_gets_ba_034_without_uploading(db_pool: Pool) -> None:
+    """R-G52: a mailed statement of a month already filed gets BA-034 and no second copy."""
+    rig = _Mail(db_pool)
+    async with rig.task.transaction() as conn:
+        await store.record_statement(
+            conn,
+            account_code="BA-PEN",
+            year=2026,
+            month=11,
+            file_id="existing",
+            file_name=NAME_PEN,
+            total_in=None,
+            total_out=None,
+            closing_balance=None,
+            filed_by="o",
+        )
+    await rig.add_mail("m-1", MediaFile(_pen(), PDF, "estado.pdf"))
+
+    await rig.run()
+
+    queued = await rig.queued()
+    assert [m.rule_id for m in queued] == ["BA-034"]
+    assert queued[0].profile_id == OWNER
+    assert queued[0].text == (
+        f"{HEADING}Llegó por correo Banco A · soles · noviembre 2026, "
+        f"que ya tenía ({NAME_PEN}). No cambié nada."
+    )
+    assert rig.uploads() == []
+    row = await rig.statement("BA-PEN")
+    assert row is not None
+    assert (row.file_id, row.filed_by) == ("existing", "o")
+    assert await rig.audit_rows() == []
+    assert (await rig.mail_rows())[0][2] is not None
+
+
+async def test_a_statement_only_in_drive_is_recorded_without_a_second_copy(db_pool: Pool) -> None:
+    """R-G51: a month whose file is already in Drive gets its row and no new upload."""
+    rig = _Mail(db_pool)
+    folder_id = await rig.year_folder()
+    file_id = await rig.folders.put_file(folder_id, NAME_PEN, b"synthetic", PDF)
+    uploads = rig.uploads()
+    await rig.add_mail("m-1", MediaFile(_pen(), PDF, "estado.pdf"))
+
+    await rig.run()
+
+    assert rig.uploads() == uploads
+    queued = await rig.queued()
+    assert [m.rule_id for m in queued] == ["BA-032"]
+    assert f"Ya estaba en Drive como {NAME_PEN}." in queued[0].text
+    row = await rig.statement("BA-PEN")
+    assert row is not None
+    assert (row.file_id, row.file_name) == (file_id, NAME_PEN)
+    assert (row.total_in, row.total_out, row.closing_balance) == (
+        Decimal("1200.00"),
+        Decimal("800.00"),
+        Decimal("5000.00"),
+    )
+    assert (await rig.mail_rows())[0][2] is not None
+
+
+@pytest.mark.parametrize(
+    ("data", "rule_id"),
+    [
+        (_usd("otra-clave"), "BA-035"),
+        (_pen("DOLARES"), "BA-036"),
+        (statement_pdf(["FACTURA ELECTRONICA", "Total 100.00"]), "BA-036"),
+        (statement_pdf(month_lines_of("5678", "USD", "DICIEMBRE", 2026)), "BA-037"),
+    ],
+    ids=["locked", "wrong-currency", "not-a-statement", "open-month"],
+)
+async def test_an_unfit_mailed_pdf_is_answered_and_finishes_the_mail(
+    db_pool: Pool, data: bytes, rule_id: str
+) -> None:
+    """R-G52: each refused mailed PDF gets its text, changes nothing and finishes the mail."""
+    rig = _Mail(db_pool)
+    await rig.add_mail("m-1", MediaFile(data, PDF, "estado.pdf"))
+
+    await rig.run()
+
+    queued = await rig.queued()
+    assert [m.rule_id for m in queued] == [rule_id]
+    assert queued[0].profile_id == OWNER
+    assert rig.uploads() == []
+    assert await rig.statements() == {}
+    assert await rig.audit_rows() == []
+    assert (await rig.mail_rows())[0][2] is not None
+
+
+async def test_two_pdfs_are_both_filed_and_the_last_finishes_the_mail(db_pool: Pool) -> None:
+    """R-G51: every usable PDF of a mail is filed; only the last one finishes the row."""
+    rig = _Mail(db_pool)
+    await rig.add_mail(
+        "m-1",
+        MediaFile(_pen(), PDF, "PRIMERO.PDF"),
+        MediaFile(b"not a pdf", "text/plain", "nota.txt"),
+        MediaFile(_usd(), PDF, "segundo.pdf"),
+    )
+
+    await rig.run()
+
+    queued = await rig.queued()
+    assert [m.rule_id for m in queued] == ["BA-032", "BA-033"]
+    assert set(await rig.statements()) == {"BA-PEN", "BB-USD"}
+    assert len(rig.uploads()) == 2
+    assert (await rig.mail_rows())[0][2] is not None
+    assert len(await rig.audit_rows()) == 2
+
+
+@pytest.mark.parametrize(
+    "case", ["over-cap", "no-pdf-name", "no-files"], ids=["over-cap", "not-pdf", "empty"]
+)
+async def test_a_mail_without_a_usable_pdf_gets_ba_036_and_finishes(db_pool: Pool, case: str) -> None:
+    """R-G52: a mail with no PDF under the size cap is answered BA-036 and taken off the list."""
+    data = _pen()
+    if case == "over-cap":
+        rig = _Mail(db_pool, max_bytes=len(data) - 1)
+        await rig.add_mail("m-1", MediaFile(data, PDF, "estado.pdf"))
+    elif case == "no-pdf-name":
+        rig = _Mail(db_pool)
+        await rig.add_mail("m-1", MediaFile(data, PDF, "estado.txt"))
+    else:
+        rig = _Mail(db_pool)
+        await rig.add_mail("m-1")
+
+    await rig.run()
+
+    queued = await rig.queued()
+    assert [m.rule_id for m in queued] == ["BA-036"]
+    assert queued[0].profile_id == OWNER
+    assert rig.uploads() == []
+    assert await rig.statements() == {}
+    assert (await rig.mail_rows())[0][2] is not None
+
+
+async def test_drive_failing_once_leaves_the_mail_and_the_next_run_files_it(db_pool: Pool) -> None:
+    """R-G51: a Drive failure counts one attempt and leaves the mail waiting for the next run."""
+    rig = _Mail(db_pool)
+    await rig.add_mail("m-1", MediaFile(_pen(), PDF, "estado.pdf"))
+    rig.folders.fail("put_file")
+
+    await rig.run()
+
+    assert await rig.queued() == []
+    assert await rig.statements() == {}
+    row = (await rig.mail_rows())[0]
+    assert (row[0], row[1]) == ("m-1", 1)
+    assert row[2] is None
+
+    await rig.run()
+
+    assert [m.rule_id for m in await rig.queued()] == ["BA-032"]
+    row = (await rig.mail_rows())[0]
+    assert row[1] == 1
+    assert row[2] is not None
+    assert await rig.statement("BA-PEN") is not None
+
+
+async def test_five_failures_tell_ba_038_and_finish_the_mail(db_pool: Pool) -> None:
+    """R-G52: the fifth failed attempt tells the owner BA-038 and stops trying the mail."""
+    rig = _Mail(db_pool)
+    await rig.add_mail("m-1", MediaFile(_pen(), PDF, "estado.pdf"))
+    rig.folders.fail("put_file", times=5)
+
+    for attempts in range(1, 5):
+        await rig.run()
+        assert await rig.queued() == []
+        row = (await rig.mail_rows())[0]
+        assert (row[1], row[2]) == (attempts, None)
+
+    await rig.run()
+
+    queued = await rig.queued()
+    assert [m.rule_id for m in queued] == ["BA-038"]
+    assert queued[0].profile_id == OWNER
+    assert queued[0].text == (
+        f"{HEADING}No pude archivar el estado de cuenta que llegó por correo. "
+        "Descárgalo y envíamelo como PDF."
+    )
+    row = (await rig.mail_rows())[0]
+    assert (row[1], row[2] is not None) == (5, True)
+    assert await rig.statements() == {}
+
+
+async def test_lines_that_do_not_add_up_are_told_to_the_owner(db_pool: Pool) -> None:
+    """R-G42, R-G51: a mailed statement with mismatched lines is filed and the admins get BA-024."""
+    rig = _Mail(db_pool, lines_on=True)
+    await rig.add_mail("m-1", MediaFile(_mismatch_pdf(), PDF, "estado.pdf"))
+
+    await rig.run()
+
+    queued = await rig.queued()
+    assert [m.rule_id for m in queued] == ["BA-024", "BA-032"]
+    assert all(m.profile_id == OWNER for m in queued)
+    assert "Entradas: líneas S/ 350.50, estado S/ 350.51." in queued[0].text
+    assert await rig.statement("BA-PEN") is not None
+    assert await rig.stored_lines() == []
+    assert await rig.lines_read() is False
+    assert (await rig.mail_rows())[0][2] is not None
+
+
+async def test_no_untrusted_mail_text_reaches_the_outbox_or_the_log(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G50: no attachment name, subject or body reaches an outbox text or a log record."""
+    caplog.set_level(logging.WARNING, logger=bank_mail.__name__)
+    rig = _Mail(db_pool)
+    subject = "ASUNTO-NO-LOG"
+    body = "CUERPO-NO-LOG"
+    name = "ADJUNTO-NO-LOG.pdf"
+    await rig.add_mail("m-1", MediaFile(_pen(), PDF, name), subject=subject, body=body)
+    await rig.run()
+    failing = "FALLO-NO-LOG.pdf"
+    await rig.add_mail("m-2", MediaFile(_usd(), PDF, failing), subject=subject, body=body)
+
+    async def broken(*args: object, **kwargs: object) -> str:
+        raise StorageUnavailable(f"{subject} {body} {failing}")
+
+    monkeypatch.setattr(rig.folders, "put_file", broken)
+    await rig.run()
+
+    assert [m.rule_id for m in await rig.queued()] == ["BA-032"]
+    warnings = [r for r in caplog.records if r.name == bank_mail.__name__]
+    assert len(warnings) == 1
+    message = warnings[0].getMessage()
+    assert "m-2" in message
+    assert "StorageUnavailable" in message
+    outbox = await rig.outbox_text()
+    log = "\n".join(r.getMessage() for r in caplog.records)
+    for secret in (subject, body, name, failing):
+        assert secret not in outbox
+        assert secret not in log
+
+
+async def test_a_lost_sign_in_counts_no_failure_and_degrades_the_run(db_pool: Pool) -> None:
+    """R-G51: a lost sign-in counts no attempt, continues the list and ends the run degraded."""
+    rig = _Mail(db_pool)
+    await rig.add_mail("m-1", MediaFile(_pen(), PDF, "estado.pdf"))
+    await rig.add_mail("m-2", MediaFile(_pen(), PDF, "estado.pdf"))
+    rig.folders.fail("put_file", times=2, error=SignInNeeded)
+
+    with pytest.raises(TaskDegraded):
+        await rig.run()
+
+    assert await rig.queued() == []
+    rows = await rig.mail_rows()
+    assert [(row[0], row[1], row[2]) for row in rows] == [("m-1", 0, None), ("m-2", 0, None)]
+    assert await rig.statements() == {}

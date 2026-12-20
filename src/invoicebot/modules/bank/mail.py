@@ -2,18 +2,39 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import Button
+from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.live_settings import LiveSection
-from invoicebot.kernel.mail import ReadMail
-from invoicebot.kernel.registry import MailSend, TaskContext
-from invoicebot.modules.bank import store
+from invoicebot.kernel.log import error_where
+from invoicebot.kernel.mail import CompanyMail, ReadMail
+from invoicebot.kernel.registry import Focus, MailSend, TaskContext, TaskDegraded
+from invoicebot.kernel.storage import SignInNeeded
+from invoicebot.kernel.texts import LiveTexts
+from invoicebot.modules.bank import ids, intake, store
 from invoicebot.modules.bank.settings import BankSettings
 
+logger = logging.getLogger(__name__)
+
 _IGNORED_LABELS = frozenset({"SPAM", "TRASH"})
+_MAX_ATTEMPTS = 5
+_NOT_A_STATEMENT = "BA-036"
+_GAVE_UP = "BA-038"
+_OUTCOMES = intake.Outcomes(
+    filed="BA-032",
+    filed_all="BA-033",
+    already="BA-034",
+    locked="BA-035",
+    wrong_currency="BA-036",
+    not_whole_month="BA-037",
+)
 
 
 @dataclass(frozen=True)
@@ -59,3 +80,149 @@ async def take(conn: AsyncConnection[Any], settings: BankSettings, mail: ReadMai
         return False
     await store.add_mail_file(conn, mail.id, mail.received)
     return True
+
+
+@dataclass(frozen=True)
+class MailSource:
+    """A statement PDF of a waiting mail, answered to the owner and finishing the mail after its last PDF."""
+
+    message_id: str
+    received_at: datetime
+    last: bool
+
+    @property
+    def outcomes(self) -> intake.Outcomes:
+        """The texts a mailed statement is answered with."""
+        return _OUTCOMES
+
+    @property
+    def filed_by(self) -> str:
+        """What the statement row records as who filed it."""
+        return "mail"
+
+    async def context(self, task: TaskContext, conn: AsyncConnection[Any]) -> intake.Answers:
+        """Answer in ``conn`` as the owner, finishing the mail's row when this is its last PDF."""
+        return _MailAnswers(task, conn, self.message_id, self.last)
+
+    async def not_statement(self, ctx: intake.Answers) -> None:
+        """Say the mailed PDF is not a statement of the company's accounts (R-G52)."""
+        await ctx.reply(_NOT_A_STATEMENT, record=ids.RECORD)
+
+
+class _MailAnswers:
+    """What answers a mailed statement: the owner hears it, and no focus is opened."""
+
+    def __init__(self, task: TaskContext, conn: AsyncConnection[Any], message_id: str, last: bool) -> None:
+        self._task = task
+        self.conn = conn
+        self._message_id = message_id
+        self._last = last
+        self.focus: Focus | None = None
+
+    @property
+    def texts(self) -> LiveTexts:
+        """Every ERP text as it is sent now."""
+        return self._task.texts
+
+    async def reply(
+        self, text_id: str, *, buttons: tuple[Button, ...] = (), record: str | None = None, **values: object
+    ) -> None:
+        """Tell the owner how the filing ended; the last PDF finishes the mail in the same transaction."""
+        await self._task.notify(
+            self.conn, self._task.owner, text_id, record=record, buttons=buttons, **values
+        )
+        if self._last:
+            await store.finish_mail_file(self.conn, self._message_id)
+
+    async def notify(
+        self,
+        profile_id: str,
+        text_id: str,
+        *,
+        record: str | None = None,
+        buttons: tuple[Button, ...] = (),
+        **values: object,
+    ) -> None:
+        """Queue a text to another person."""
+        await self._task.notify(self.conn, profile_id, text_id, record=record, buttons=buttons, **values)
+
+    async def audit(self, action: str, subject: str, detail: dict[str, Any]) -> None:
+        """Write one audit row in this transaction, as the mail (R-K13)."""
+        entry = kernel_store.AuditEntry("mail", ids.NAME, action, subject, detail)
+        await kernel_store.audit(self.conn, self._task.now(), entry)
+
+    async def set_focus(self, step: str, state: dict[str, Any]) -> None:
+        """A mailed statement never moves the owner's focus."""
+
+    async def close_focus(self) -> None:
+        """A mailed statement never ends the owner's focus."""
+
+
+async def file_mails(
+    task: TaskContext,
+    mailbox: CompanyMail,
+    live: LiveSection[BankSettings],
+    seams: intake.Seams,
+    reading: asyncio.Lock,
+    max_bytes: int,
+) -> None:
+    """File every statement mail waiting in the list (R-G51, R-G52).
+
+    Each mail is downloaded and its PDFs filed one at a time under ``reading``; a PDF naming a
+    statement, of at most ``max_bytes``, is a statement PDF. ``SignInNeeded`` counts as no failure
+    and the run ends degraded; any other failure counts one attempt and gives up at five.
+
+    Raises:
+        TaskDegraded: a sign-in was needed while filing.
+    """
+    settings = live.current
+    async with task.transaction() as conn:
+        pending = await store.pending_mail_files(conn)
+    signed_out = False
+    for row in pending:
+        try:
+            async with reading:
+                await _file_mail(task, mailbox, settings, seams, max_bytes, row)
+        except SignInNeeded as err:
+            signed_out = True
+            _log_failure(row.message_id, err)
+        except Exception as err:  # the job runner's boundary: one bad mail must not stop the ones behind it
+            _log_failure(row.message_id, err)
+            await _failed(task, row.message_id)
+    if signed_out:
+        raise TaskDegraded("bank mail: the mailbox or Drive needs signing in")
+
+
+async def _file_mail(
+    task: TaskContext,
+    mailbox: CompanyMail,
+    settings: BankSettings,
+    seams: intake.Seams,
+    max_bytes: int,
+    row: store.MailFile,
+) -> None:
+    """File the usable PDFs of one waiting mail; without any usable PDF the owner hears BA-036."""
+    found = await mailbox.attachments(row.message_id)
+    pdfs = [file for file in found if file.name.lower().endswith(".pdf") and len(file.data) <= max_bytes]
+    if not pdfs:
+        source = MailSource(row.message_id, row.received_at, last=True)
+        async with task.transaction() as conn:
+            await source.not_statement(await source.context(task, conn))
+        return
+    for position, file in enumerate(pdfs):
+        source = MailSource(row.message_id, row.received_at, last=position == len(pdfs) - 1)
+        await intake.file_statement(task, source, file.data, settings, seams)
+
+
+def _log_failure(message_id: str, err: BaseException) -> None:
+    """Log a failed mail with only its message id, error type and place (R-G50)."""
+    logger.warning("bank mail %s: not filed: %s at %s", message_id, type(err).__name__, error_where(err))
+
+
+async def _failed(task: TaskContext, message_id: str) -> None:
+    """Count one failure; at the fifth, tell the owner BA-038 and finish the mail in one transaction."""
+    async with task.transaction() as conn:
+        attempts = await store.fail_mail_file(conn, message_id)
+        if attempts >= _MAX_ATTEMPTS:
+            await task.notify(conn, task.owner, _GAVE_UP, record=ids.RECORD)
+            await store.finish_mail_file(conn, message_id)
