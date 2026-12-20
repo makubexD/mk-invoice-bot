@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from invoicebot.modules.bank.names import (
     account_label,
@@ -20,7 +21,7 @@ from invoicebot.modules.bank.names import (
     parse_file_name,
     statement_file_name,
 )
-from invoicebot.modules.bank.settings import BankAccount
+from invoicebot.modules.bank.settings import DEFAULT_FILE_NAME, BankAccount, BankSettings
 from invoicebot.modules.bank.texts_es import BANK
 
 BASE: dict[str, Any] = {
@@ -45,12 +46,126 @@ def _account(**change: Any) -> BankAccount:
 
 
 def test_statement_file_name_round_trips_through_parse() -> None:
-    """R-G33: the standard name reads back as its code, year and month."""
+    """R-G33: the default name reads back as its code, year and month."""
     account = _account()
     name = statement_file_name(account, 2026, 11)
-    assert name == "2026-11_BA-PEN_PEN_1234.pdf"
+    assert name == "2026-11_BA_SOL_1234.pdf"
     assert parse_file_name(name, [account]) == ("BA-PEN", 2026, 11)
     assert parse_file_name(name.upper(), [account]) == ("BA-PEN", 2026, 11)
+
+
+def test_default_file_name_for_pen_and_usd_accounts() -> None:
+    """R-G33: the default name uses the sheet code, SOL or DOL and the last4."""
+    pen = _account()
+    usd = _account(code="BB-USD", currency="USD", last4="5678", sheet_code="BB")
+    assert statement_file_name(pen, 2026, 11) == "2026-11_BA_SOL_1234.pdf"
+    assert statement_file_name(usd, 2026, 3) == "2026-03_BB_DOL_5678.pdf"
+
+
+def test_sheet_code_with_a_space_gives_a_dash() -> None:
+    """R-G33: a run of characters other than letters, digits or "-" in the sheet code becomes one "-"."""
+    account = _account(sheet_code="BA Central")
+    assert statement_file_name(account, 2026, 11) == "2026-11_BA-CENTRAL_SOL_1234.pdf"
+    assert parse_file_name("2026-11_BA-CENTRAL_SOL_1234.pdf", [account]) == ("BA-PEN", 2026, 11)
+
+
+def test_custom_pattern_writes_and_reads_back() -> None:
+    """R-G33: a custom pattern builds the name and reads it back."""
+    pattern = "{cuenta} {moneda} {mes}-{año}"
+    account = _account()
+    name = statement_file_name(account, 2026, 11, pattern)
+    assert name == "1234 SOL 11-2026.pdf"
+    assert parse_file_name(name, [account], pattern) == ("BA-PEN", 2026, 11)
+
+
+@pytest.mark.parametrize(
+    ("name", "accounts"),
+    [
+        ("2026-11_BA_SOL_1234.pdf", [_account()]),
+        ("2026-11_BA-PEN_PEN_1234.pdf", [_account()]),
+        ("2026-11_BB-USD_USD_5678.pdf", [_account(code="BB-USD", currency="USD", last4="5678")]),
+        ("2026-11_BA-PEN_SOL_1234.pdf", [_account()]),
+    ],
+    ids=["default", "code PEN", "code USD", "code SOL"],
+)
+def test_reading_default_and_old_names(name: str, accounts: list[BankAccount]) -> None:
+    """R-G33: the default name and the old <code>_<PEN|USD|SOL> names read as their account."""
+    assert parse_file_name(name, accounts) == (accounts[0].code, 2026, 11)
+
+
+def test_default_name_still_reads_when_the_pattern_is_custom() -> None:
+    """R-G33: the built-in shape is read even when the configured pattern is custom."""
+    account = _account()
+    assert parse_file_name("2026-11_BA_SOL_1234.pdf", [account], "{cuenta} {moneda} {mes}-{año}") == (
+        "BA-PEN",
+        2026,
+        11,
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "2026-11_BA_SOL_9999.pdf",
+        "2026-11_BA_DOL_1234.pdf",
+        "2026-11_XX_SOL_1234.pdf",
+        "2026-13_BA_SOL_1234.pdf",
+    ],
+    ids=["wrong last4", "wrong currency", "unknown bank word", "month 13"],
+)
+def test_unreadable_default_names_give_none(name: str) -> None:
+    """R-G33: a wrong last4, currency, bank word or a month out of range gives None."""
+    assert parse_file_name(name, [_account()]) is None
+
+
+def _settings(file_name: str) -> BankSettings:
+    return BankSettings(statements_folder_id="statements-folder", file_name=file_name, accounts=(_account(),))
+
+
+@pytest.mark.parametrize(
+    ("pattern", "stored"),
+    [
+        (DEFAULT_FILE_NAME, DEFAULT_FILE_NAME),
+        ("{año}{mes}-{banco}-{moneda}", "{año}{mes}-{banco}-{moneda}"),
+        ("{moneda} {cuenta} {mes}.{año}.pdf", "{moneda} {cuenta} {mes}.{año}"),
+    ],
+)
+def test_pattern_accepted(pattern: str, stored: str) -> None:
+    """R-G33: the default and custom patterns are accepted; one trailing .pdf is dropped."""
+    assert _settings(pattern).file_name == stored
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "{mes}_{banco}_{moneda}",
+        "{año}_{banco}_{moneda}",
+        "{año}-{mes}_{banco}_{cuenta}",
+        "{año}-{mes}_{moneda}",
+        "{año}-{año}_{mes}_{banco}_{moneda}",
+        "{año}-{mes}_{dia}_{banco}_{moneda}",
+        "{año}-{mes}_{banco}_{moneda_{cuenta}",
+        "{año}/{mes}_{banco}_{moneda}",
+        "{año}\\{mes}_{banco}_{moneda}",
+        "",
+    ],
+    ids=[
+        "missing año",
+        "missing mes",
+        "missing moneda",
+        "no banco or cuenta",
+        "repeated token",
+        "unknown dia",
+        "stray brace",
+        "slash",
+        "backslash",
+        "empty",
+    ],
+)
+def test_pattern_refused(pattern: str) -> None:
+    """R-G33: a pattern with a missing, repeated or unknown token or bad character is refused."""
+    with pytest.raises(ValidationError):
+        _settings(pattern)
 
 
 def test_parse_file_name_wrong_currency_is_none() -> None:
