@@ -23,7 +23,7 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import api as purchases_api
 from invoicebot.modules.sales import drafts, pricing, records, screens_send
 from invoicebot.modules.sales.audit import By
-from invoicebot.modules.sales.screens import Seams, button, screen, step
+from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen, step
 from invoicebot.sunat.port import SunatPortError
 
 logger = logging.getLogger(__name__)
@@ -34,6 +34,16 @@ _TYPED_PRICE = re.compile(r"(.*\S)\s+a\s+([0-9][0-9.,]*)", re.IGNORECASE)
 _MARGIN_MAX = Decimal(1000)
 _RATE_MAX = Decimal(1000)
 _SOLES = "PEN"
+
+
+def _reprice_button(ctx: ModuleContext, quote_id: int) -> Button:
+    """ "Volver" to the price summary (R-K46)."""
+    return button("reprice", ctx.texts["VE-139"], quote_id)
+
+
+def _resume_button(ctx: ModuleContext, quote_id: int) -> Button:
+    """ "Volver" to the lines and their open question (R-K46)."""
+    return button("resume", ctx.texts["VE-139"], quote_id)
 
 
 @dataclass(frozen=True)
@@ -51,12 +61,30 @@ async def _price(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
         _suggest_after_commit(ctx, seams, msg, quote, _Terms(seams.settings.current.margin_pct))
 
 
+@screen("reprice")
+async def _reprice(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """Back to the price summary with the margin and rate it had; without costs, to the lines (R-K46)."""
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
+        return
+    await ctx.close_focus()
+    version = await records.current_version(ctx.conn, quote)
+    kept = await records.version_lines(ctx.conn, version.id)
+    if all(line.cost_pen is None for line in kept):
+        await SCREENS["resume"](ctx, seams, msg, arg)
+        return
+    margin = seams.settings.current.margin_pct if version.margin_pct is None else version.margin_pct
+    _suggest_after_commit(ctx, seams, msg, quote, _Terms(margin, version.rate))
+
+
 @screen("adjust")
 async def _adjust(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     await ctx.set_focus(ADJUST, {"quote": quote.id})
-    await ctx.reply("VE-022" if quote.currency == _SOLES else "VE-021")
+    await ctx.reply(
+        "VE-022" if quote.currency == _SOLES else "VE-021",
+        buttons=(_reprice_button(ctx, quote.id),),
+    )
 
 
 @step(ADJUST)
@@ -69,7 +97,10 @@ async def _adjusted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text:
     rate = typed[1] if len(typed) == 2 else None
     bad_rate = len(typed) == 2 and not (rate and rate < _RATE_MAX)
     if margin is None or margin > _MARGIN_MAX or len(typed) > 2 or bad_rate:
-        await ctx.reply("VE-022" if quote.currency == _SOLES else "VE-021")
+        await ctx.reply(
+            "VE-022" if quote.currency == _SOLES else "VE-021",
+            buttons=(_reprice_button(ctx, quote.id),),
+        )
         return
     _suggest_after_commit(ctx, seams, msg, quote, _Terms(margin, rate))
 
@@ -82,7 +113,7 @@ async def _rated(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
         return
     rate = typed_lines.number(text.strip())
     if rate is None or not 0 < rate < _RATE_MAX:
-        await ctx.reply("VE-020")
+        await ctx.reply("VE-020", buttons=(_resume_button(ctx, quote.id),))
         return
     state = ctx.focus.state if ctx.focus else {}
     margin = Decimal(str(state.get("margin", seams.settings.current.margin_pct)))
@@ -120,7 +151,12 @@ async def _type_one(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
 
 async def _ask_price(ctx: ModuleContext, quote: records.Quote, product: str) -> None:
     await ctx.set_focus(ONE, {"quote": quote.id, "line": product})
-    await ctx.reply("VE-028", product=product, currency=quote.currency)
+    await ctx.reply(
+        "VE-028",
+        product=product,
+        currency=quote.currency,
+        buttons=(_reprice_button(ctx, quote.id),),
+    )
 
 
 @screen("typed")
@@ -128,7 +164,7 @@ async def _type_all(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
     if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     await ctx.set_focus(PRICES, {"quote": quote.id})
-    await ctx.reply("VE-023")
+    await ctx.reply("VE-023", buttons=(_reprice_button(ctx, quote.id),))
 
 
 @step(PRICES)
@@ -147,7 +183,7 @@ async def _typed_all(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text
             continue
         kept = [replace(line, price=price) if line.text == named else line for line in kept]
     if not understood and all(line.price is not None for line in kept):
-        await ctx.reply("VE-023")
+        await ctx.reply("VE-023", buttons=(_reprice_button(ctx, quote.id),))
         return
     await _save(ctx, seams, msg, quote, kept)
 
@@ -160,7 +196,12 @@ async def _typed_one(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text
     name = str(ctx.focus.state.get("line"))
     price = typed_lines.number(text)
     if not price:
-        await ctx.reply("VE-028", product=name, currency=quote.currency)
+        await ctx.reply(
+            "VE-028",
+            product=name,
+            currency=quote.currency,
+            buttons=(_reprice_button(ctx, quote.id),),
+        )
         return
     priced = [replace(line, price=price) if line.text == name else line for line in kept]
     await _save(ctx, seams, msg, quote, priced)
@@ -186,7 +227,7 @@ async def _save(
     # A tiny exchange rate gives a price no column holds, under a total that fits.
     too_dear = any(line.price is not None and line.price > records.PRICE_MAX for line in priced)
     if too_dear or records.total_of(priced) > records.TOTAL_MAX:
-        await ctx.reply("VE-023")
+        await ctx.reply("VE-023", buttons=(_reprice_button(ctx, quote.id),))
         return
     await records.replace_lines(ctx.conn, By(ctx.person, ctx.now), quote, priced)
     drafts.write_then(ctx, seams, msg, quote, _priced)
@@ -315,12 +356,20 @@ async def _show(
     soles = quote.currency == _SOLES
     if not soles and terms.rate is None:
         await ctx.set_focus(RATE, {"quote": quote.id, "margin": str(terms.margin_pct)})
-        await ctx.reply("VE-020", buttons=(button("adjust", ctx.texts["VE-127"], quote.id), typed))
+        await ctx.reply(
+            "VE-020",
+            buttons=(
+                button("adjust", ctx.texts["VE-127"], quote.id),
+                typed,
+                _resume_button(ctx, quote.id),
+            ),
+        )
         return
     buttons: tuple[Button, ...] = (
         button("suggested", ctx.texts["VE-123"], quote.id),
         button("adjust", ctx.texts["VE-126" if soles else "VE-124"], quote.id),
         typed,
+        _resume_button(ctx, quote.id),
     )
     prices = drafts.cut(
         "\n".join(
