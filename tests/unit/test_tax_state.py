@@ -18,7 +18,7 @@ def _month(*, amount: str | None = None, guides: tuple[str, ...] = (), proofs: t
 @pytest.mark.parametrize(
     ("month", "paid", "expected"),
     [
-        pytest.param(_month(amount="1240.00"), False, texts_es.DUE_LINE, id="due-amount-only"),
+        pytest.param(_month(amount="1240.00"), False, texts_es.DUE_NO_GUIDE_LINE, id="due-amount-only"),
         pytest.param(
             _month(amount="1240.00", guides=("Guia_11-2026.pdf",)),
             False,
