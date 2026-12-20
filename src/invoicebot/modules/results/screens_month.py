@@ -22,6 +22,10 @@ from invoicebot.modules.sales import api as sales_api
 _FIRST_YEAR = 2000
 #: The year after a month's is still a date, as the next-month bound of its loads needs.
 _LAST_YEAR = date.max.year - 1
+#: How many numbers a list names before counting the rest.
+_LISTED_MAX = 5
+#: How many other-currency gasto entries the month's note names before counting the rest.
+_FOREIGN_MAX = 4
 
 
 @dataclass(frozen=True)
@@ -80,8 +84,25 @@ def _per_currency(totals: Mapping[str, Decimal]) -> str:
     return " + ".join(money(totals[one], one) for one in sorted(totals)) or _soles(Decimal(0))
 
 
+def _foreign_entry(one: expenses_api.containers.Spent) -> str:
+    return f"{one.category} {money(one.amount, one.currency)}"
+
+
 def _foreign(spent: Sequence[expenses_api.containers.Spent]) -> str:
-    return ", ".join(f"{one.category} {money(one.amount, one.currency)}" for one in spent)
+    return ", ".join(_foreign_entry(one) for one in spent)
+
+
+def _capped(ctx: ModuleContext, items: Sequence[str], limit: int) -> str:
+    """The first ``limit`` items joined by ", ", then the rest counted with RS-529."""
+    if len(items) <= limit:
+        return ", ".join(items)
+    more = ctx.texts[texts_es.MORE_NUMBERS].format(n=len(items) - limit)
+    return f"{', '.join(items[:limit])} {more}"
+
+
+def _listed(ctx: ModuleContext, numbers: Sequence[str]) -> str:
+    """The numbers joined by ", ", then how many more were left out once there are over ``_LISTED_MAX``."""
+    return _capped(ctx, numbers, _LISTED_MAX)
 
 
 def _notes(ctx: ModuleContext, read: _Read) -> list[str]:
@@ -89,11 +110,12 @@ def _notes(ctx: ModuleContext, read: _Read) -> list[str]:
     texts, month = ctx.texts, read.month
     lines = []
     if read.provisional:
-        lines.append(texts[texts_es.PROVISIONAL_ONES].format(numbers=", ".join(read.provisional)))
+        lines.append(texts[texts_es.PROVISIONAL_ONES].format(numbers=_listed(ctx, read.provisional)))
     if month.left_out:
-        lines.append(texts[texts_es.LEFT_OUT].format(numbers=", ".join(month.left_out)))
+        lines.append(texts[texts_es.LEFT_OUT].format(numbers=_listed(ctx, month.left_out)))
     if month.foreign_gastos:
-        lines.append(texts[texts_es.NOT_SUBTRACTED].format(gastos=_foreign(month.foreign_gastos)))
+        entries = [_foreign_entry(one) for one in month.foreign_gastos]
+        lines.append(texts[texts_es.NOT_SUBTRACTED].format(gastos=_capped(ctx, entries, _FOREIGN_MAX)))
     return lines
 
 
@@ -115,7 +137,7 @@ async def _month(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: st
         record=_record(ctx, first),
         buttons=buttons,
         loaded=len(month.counted),
-        numbers=f" ({', '.join(month.counted)})" if month.counted else "",
+        numbers=f" ({_listed(ctx, month.counted)})" if month.counted else "",
         sales=_soles(month.sales),
         result=_soles(month.result),
         margin="" if month.margin is None else f" · {month.margin:.1f} %",
