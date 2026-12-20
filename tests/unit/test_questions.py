@@ -9,13 +9,17 @@ from invoicebot.config.models import Brand, Flow, Store
 from invoicebot.extract.fields import REQUIRED, Field, Reading, Source
 from invoicebot.pipeline.field_ask import ASK_ACTION, ASK_MENU, ASKABLE_FIELDS
 from invoicebot.pipeline.questions import (
+    LATER_ACTION,
+    SEND_PDF_ACTION,
+    TEACH_PORTAL_ACTION,
     brand_question,
     buyer_question,
     candidate_flows,
+    docs_needed_buttons,
     flow_question,
     summary_buttons,
 )
-from invoicebot.rules.messages_es import BUTTON_FIX, BUTTON_VOID
+from invoicebot.rules.messages_es import BUTTON_FIX, BUTTON_LATER, BUTTON_VOID
 
 OWNER_RUC = "20000000001"
 UNKNOWN_BUYER_RUC = "20000000002"
@@ -202,6 +206,23 @@ def test_summary_buttons_without_a_doubtful_field_are_corregir_and_anular_only()
 def test_summary_buttons_stay_empty_for_a_confirmed_reading_with_doubtful_names() -> None:
     """D215, D189: a reading without printed required fields has no buttons, doubtful or not."""
     assert summary_buttons(42, _reading_with_sources(), ["total"]) == []
+
+
+@pytest.mark.parametrize("offer_portal", [True, False])
+def test_docs_needed_buttons_end_with_later(offer_portal: bool) -> None:
+    """R-K46: BR-F13's buttons end with [Después] with or without the portal offer."""
+    buttons = docs_needed_buttons(42, offer_portal)
+
+    actions = (
+        [TEACH_PORTAL_ACTION, SEND_PDF_ACTION, LATER_ACTION]
+        if offer_portal
+        else [
+            SEND_PDF_ACTION,
+            LATER_ACTION,
+        ]
+    )
+    assert [button.id for button in buttons] == [button_id(42, action) for action in actions]
+    assert buttons[-1].title == BUTTON_LATER
 
 
 def test_candidate_flows_keeps_config_order() -> None:

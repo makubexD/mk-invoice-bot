@@ -159,6 +159,8 @@ Built (2026-12-20): "Volver" (`res_home_0`) on the first list page and the month
 | Asks and confirms with "Cancelar" (AD-048..063, 07x, 08x, 62x, 64x, 66x) | C    | no change                                 |
 | AD-801 Google link                                                       | N    | the Google screen                         |
 
+Built (2026-12-20): "Volver" is chosen by the step in the button id (`ad_prev_<step>`, no trail) and `ad_home` on AD-002 and AD-018; the join card (AD-140, pushed and from the list) has "Después" (`ad_jlater`), and AD-169 has "Volver" to AD-002. AD-801 and the confirms stay as they are.
+
 ## Capture (invoices) and the kernel
 
 | Screen                                                | Kind | Volver goes to                          |
@@ -168,6 +170,10 @@ Built (2026-12-20): "Volver" (`res_home_0`) on the first list page and the month
 | Portal, captcha, fetch, delivery and bounce questions | Q    | add "Después" where there is no way out |
 | K-010/K-011 "¿Qué hago con el archivo?"               | Q    | "Descartar" stays                       |
 | Pending list (from K-012)                             | F    | the summary                             |
+
+Built in phase 8b: the picker's last button "Volver" shows the summary again; "Después" (BR-S11) is the last button
+of BR-F13, BR-D07 and the bounce notices; BR-E09 offers at most 2 likely values (2 + "Volver" = 3 reply buttons, one tap;
+with 3 values WhatsApp would send a list). The cap is one constant, `MAX_LIKELY_VALUES`.
 
 Capture is not an ERP module: a change there is its own plan.
 

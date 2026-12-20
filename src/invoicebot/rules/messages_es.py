@@ -320,6 +320,7 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-S09": "📥 Recibido. Estoy leyendo tu comprobante #{id}.",
     "BR-S10": "¿Está todo bien?",
+    "BR-S11": "Queda pendiente. Cuando quieras, sigue por donde lo dejaste.",
     "BR-O01": "📮 Hay {n} mensajes sin enviar (el más antiguo de hace {age}).",
     "BR-O02": "💾 El disco está al {pct}%.",
     "BR-O03": "🔑 El token de {channel} no funciona. Renuévalo.",
@@ -743,6 +744,8 @@ BUTTON_CONTINUE = "Continuar"
 BUTTON_CANCEL = "Cancelar"
 # Same words as the kernel's K-116; capture cannot import the kernel.
 BUTTON_BACK = "Volver"
+#: "Después" leaves a question open for later (R-K46).
+BUTTON_LATER = "Después"
 #: BR-S10 and BR-E03: the sender confirms the routed summary (D126).
 BUTTON_CONFIRM = "Confirmar"
 #: The [Editar] button of a question that waits: BR-E01 and the confirmation (R-3.4, D126).

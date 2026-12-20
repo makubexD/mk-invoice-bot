@@ -108,6 +108,7 @@ from invoicebot.pipeline.questions import (
     DOCS_ACTION,
     RULE_CAP,
     cap_question,
+    later_button,
     retry_button,
 )
 from invoicebot.pipeline.review import (
@@ -568,10 +569,10 @@ async def _resend_eml(
 ) -> None:
     """Rewrite the draft, queue it as a document, then answer BR-D07 (R-7.8, D109, D194).
 
-    The button is [Ya lo envié] only when prepared.
+    The buttons are [Ya lo envié] and [Después] only when prepared (R-K46).
 
     Rewriting the ``.eml`` is harmless, so this step keeps no marker and changes no
-    invoice or batch state; a ``prepared`` batch keeps its button, a ``sent`` one has
+    invoice or batch state; a ``prepared`` batch keeps its buttons, a ``sent`` one has
     nothing left to confirm.
     """
     mode = _named_mode(context.modes, DRY_RUN_MODE)
@@ -580,7 +581,7 @@ async def _resend_eml(
         raise RuntimeError("an assisted mail mode returned no .eml path")
     if not Path(eml_path).is_relative_to(context.data_dir):
         raise RuntimeError("an assisted mail mode wrote outside the data directory")
-    text, button = _draft_reply(delivery)
+    text, buttons = _draft_reply(delivery)
     size = (await asyncio.to_thread(Path(eml_path).stat)).st_size
     draft = _draft_document(Path(eml_path), prepared, size)
     async with context.pool.connection() as conn, conn.transaction():
@@ -590,7 +591,7 @@ async def _resend_eml(
             conn,
             delivery.head,
             delivery.invoice_id,
-            _Reply(RULE_BATCHED, text, [button] if awaiting else [], _folder_links(delivery)),
+            _Reply(RULE_BATCHED, text, buttons if awaiting else [], _folder_links(delivery)),
         )
 
 
@@ -835,7 +836,8 @@ async def _queue_draft(conn: AsyncConnection[Any], delivery: _Delivery, draft: D
 async def _assisted(context: DeliverContext, delivery: _Delivery, prepared: _Values, mode: MailMode) -> None:
     """Write the draft and record the ``prepared`` batch in one transaction (R-7.5, R-7.7, R-8.1).
 
-    The same transaction queues the draft as a document, then BR-D07 with [Ya lo envié] (D194).
+    The same transaction queues the draft as a document, then BR-D07 with [Ya lo envié] and
+    [Después] (D194, R-K46).
     """
     eml_path = await mode.deliver(delivery.invoice_id, delivery.mail, delivery.folder_path)
     if eml_path is None:
@@ -844,7 +846,7 @@ async def _assisted(context: DeliverContext, delivery: _Delivery, prepared: _Val
     if not eml.is_relative_to(context.data_dir):
         raise RuntimeError("an assisted mail mode wrote outside the data directory")
     data = await _read_bytes(eml)
-    text, button = _draft_reply(delivery)
+    text, buttons = _draft_reply(delivery)
     draft = _draft_document(eml, prepared, len(data))
     async with context.pool.connection() as conn, conn.transaction():
         if not await _still_delivering(conn, delivery.invoice_id):
@@ -868,7 +870,7 @@ async def _assisted(context: DeliverContext, delivery: _Delivery, prepared: _Val
             conn,
             delivery.head,
             delivery.invoice_id,
-            _Reply(RULE_BATCHED, text, [button], _folder_links(delivery)),
+            _Reply(RULE_BATCHED, text, buttons, _folder_links(delivery)),
         )
         await _close_fixed_gap(conn, context, delivery.invoice_id)
 
@@ -914,12 +916,12 @@ async def _review(
         await _close_fixed_gap(conn, context, invoice_id)
 
 
-def _draft_reply(delivery: _Delivery) -> tuple[str, Button]:
-    """Return BR-D07's text and its [Ya lo envié] button for a ready draft (R-8.1)."""
+def _draft_reply(delivery: _Delivery) -> tuple[str, list[Button]]:
+    """Return BR-D07's text and its [Ya lo envié] then [Después] buttons for a ready draft (R-8.1, R-K46)."""
     text = MESSAGES[RULE_BATCHED].format(folder=delivery.folder, modes_desc=modes_desc([DRY_RUN_MODE]))
     text += delivery.xml_amounts
-    button = Button(id=button_id(delivery.invoice_id, SENT_ACTION), title=BUTTON_SENT)
-    return text, button
+    sent = Button(id=button_id(delivery.invoice_id, SENT_ACTION), title=BUTTON_SENT)
+    return text, [sent, later_button(delivery.invoice_id)]
 
 
 async def _watch_for_bounce(

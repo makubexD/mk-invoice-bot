@@ -25,6 +25,7 @@ from invoicebot.pipeline.actions import SENT_ACTION
 from invoicebot.pipeline.done import MAIL_INVOICE_KEY
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound, safe_links
 from invoicebot.pipeline.pending_auth import MICROSOFT, RULE_AUTH_ADMIN
+from invoicebot.pipeline.questions import later_button
 from invoicebot.pipeline.steps import BOUNCE_CHECK_STEP, FOLDER_STATUS_STEP
 from invoicebot.queue.jobs import Job, db_now_plus, enqueue, is_superseded
 from invoicebot.queue.worker import Handler
@@ -237,7 +238,8 @@ async def _draft(reader: BounceReader, invoice_id: int, bounce: Bounce, message_
 
 
 async def _report(pool: Pool, invoice_id: int, watch: _Watch, bounce: Bounce, link: str | None) -> None:
-    """Mark the batch ``bounced`` and queue BR-D26 or BR-D27, unless it changed meanwhile (D207)."""
+    """Mark the batch ``bounced`` and queue BR-D26 or BR-D27 with [Ya lo envié] and [Después], unless
+    it changed meanwhile (D207, R-K46)."""
     async with pool.connection() as conn, conn.transaction():
         await lock_invoice(conn, invoice_id)
         batch = await load_sent_batch(conn, invoice_id)
@@ -265,7 +267,7 @@ async def _report(pool: Pool, invoice_id: int, watch: _Watch, bounce: Bounce, li
             Addressee(head.origin_channel, head.profile_id),
             text,
             rule_id=rule_id,
-            buttons=[sent],
+            buttons=[sent, later_button(invoice_id)],
             links=links,
         )
         await queue_outbound(conn, message, invoice_id=invoice_id)
