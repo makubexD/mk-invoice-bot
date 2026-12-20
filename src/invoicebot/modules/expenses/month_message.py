@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
@@ -47,32 +48,29 @@ async def _unread(conn: AsyncConnection[Any], erp: ErpConfig, month: date) -> bo
     return True
 
 
-async def _waiting(conn: AsyncConnection[Any], erp: ErpConfig, month: date) -> bool:
-    """Whether the check must wait: already done, or a statement's lines still unread (E-D751)."""
+async def _waiting(conn: AsyncConnection[Any], erp: ErpConfig, month: date, held: asyncio.Event) -> bool:
+    """Whether the check must wait: done, or a statement's lines unread (sets ``held``; E-D751)."""
     if await _is_checked(conn, month):
         return True
-    return await _unread(conn, erp, month)
+    if await _unread(conn, erp, month):
+        held.set()
+        return True
+    return False
 
 
-async def pending(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> bool:
-    """Whether the month before still waits for its check (E-D751).
-
-    True only once the local time is at or after ``expenses.daily_at``, on or after
-    ``expenses.month_check_day``, with the month before unchecked and no statement of it unread.
-    """
-    local = task.now().astimezone(env.tz)
-    if local.time() < env.settings.daily_at or local.date().day < env.settings.month_check_day:
-        return False
+async def still_unread(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> bool:
+    """Whether a statement of the month before today still has its lines unread (E-D751)."""
+    today = task.now().astimezone(env.tz).date()
     async with task.transaction() as conn:
-        return not await _waiting(conn, erp, _month_before(local.date()))
+        return await _unread(conn, erp, _month_before(today))
 
 
-async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> bool:
+async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext, held: asyncio.Event) -> bool:
     """Check the month before, once, on the first run on or after ``month_check_day`` (D7).
 
     An unreachable Drive saves nothing, so the next day's run tries again. While a statement of the
-    month still has its lines unread, it saves and sends nothing (E-D751). Returns False when Drive or a
-    book left the check undone or short.
+    month still has its lines unread, it saves and sends nothing and sets ``held`` (E-D751). Returns
+    False when Drive or a book left the check undone or short.
     """
     today = task.now().astimezone(env.tz).date()
     if today.day < env.settings.month_check_day:
@@ -80,7 +78,7 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> bool:
     last = _month_before(today)
     try:
         async with task.transaction() as conn:
-            if await _waiting(conn, erp, last):
+            if await _waiting(conn, erp, last, held):
                 return True
         # Outside a transaction: it waits for the book's lock.
         complete = True
@@ -90,7 +88,7 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> bool:
             books, complete = None, False
         async with task.transaction() as conn:
             await conn.execute("SELECT pg_advisory_xact_lock(hashtext('expenses_checks'))")
-            if await _waiting(conn, erp, last):
+            if await _waiting(conn, erp, last, held):
                 return True
             found = await month_check.run(
                 conn, erp, env.settings.facturas_folder_id, env.folders.children, last.year, last.month

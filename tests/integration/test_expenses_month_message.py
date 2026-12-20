@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -464,7 +465,7 @@ async def _month_run(chat: CatalogChat, erp: ErpConfig, day: int = 3) -> tuple[b
     result: list[bool] = []
 
     async def job(task: Any) -> None:
-        result.append(await month_message.run(env, erp, _OnDay(task, day)))
+        result.append(await month_message.run(env, erp, _OnDay(task, day), asyncio.Event()))
 
     sent = await world.run(chat, job)
     return result[0], [message for message in sent if message.rule_id == "GA-023"]
@@ -549,53 +550,90 @@ async def test_an_unread_statement_does_not_block_with_bank_off(db_pool: Pool, t
     assert len(sent) == 1
 
 
-@pytest.mark.parametrize(("day", "hour"), [(2, 15), (3, 12)], ids=["before-month-day", "before-daily-at"])
-async def test_the_month_check_task_waits_until_its_time(
-    db_pool: Pool, tmp_path: Path, day: int, hour: int
-) -> None:
-    """R-G19, E-D751: before month_check_day or before expenses.daily_at local, the task saves nothing."""
+async def _read_lines(pool: Pool, code: str = "BA-PEN", year: int = 2026, month: int = 11) -> None:
+    """Mark a filed statement's lines as read."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE bank_statements SET lines_read_at = now() "
+            "WHERE account_code = %s AND year = %s AND month = %s",
+            (code, year, month),
+        )
+
+
+def _degraded_count(caplog: pytest.LogCaptureFixture) -> int:
+    return sum(getattr(record, "error_type", None) == "TaskDegraded" for record in caplog.records)
+
+
+async def test_the_month_check_task_runs_once_the_lines_are_read(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G19, E-D751: after the daily run held on an unread statement, the task saves once it is read."""
     chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
-    await _statement(db_pool, read=True)
+    await _statement(db_pool)
 
-    sent = await _retry(chat, day, hour)
-
-    assert sent == []
+    assert await _daily(chat, 3) == []
+    assert await _retry(chat, 3) == []
     assert await _checks(db_pool) == 0
 
-
-async def test_the_month_check_task_saves_a_pending_check(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G19, E-D751: after expenses.daily_at on or after month_check_day the task saves and sends it."""
-    chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
-    await _statement(db_pool, read=True)
-
-    sent = await _retry(chat, 3, 15)
+    await _read_lines(db_pool)
+    sent = await _retry(chat, 3, 16)
 
     assert await _checks(db_pool) == 1
     assert len(sent) == 1
     assert sent[0].text.startswith("Gastos · cierre de noviembre")
+    assert await _retry(chat, 3, 17) == []
+    assert await _checks(db_pool) == 1
 
 
-async def test_the_month_check_task_waits_for_unread_lines(
-    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """R-G19, E-D751: with a statement still unread the task saves nothing and does not raise."""
+async def test_the_month_check_task_does_nothing_without_a_held_check(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G19, E-D751: with the lines read and no daily run holding the check, the task saves nothing."""
     chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
-    await _statement(db_pool)
+    await _statement(db_pool, read=True)
 
     sent = await _retry(chat, 3, 15)
 
     assert sent == []
     assert await _checks(db_pool) == 0
-    assert "TaskDegraded" not in {getattr(record, "error_type", None) for record in caplog.records}
 
 
-async def test_the_month_check_task_sends_nothing_once_checked(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G19, E-D751: once the check is saved, a second run of the task sends nothing more."""
+async def test_a_refusing_drive_fails_the_month_check_task_once(
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G19, E-D751: a Drive failure after the lines are read raises once, then waits for the daily run."""
+    folders = FakeFolders(_ROOT)
+    chat = _bank_chat(db_pool, tmp_path, "telegram", folders)
+    await _statement(db_pool)
+    await _daily(chat, 3)
+    await _read_lines(db_pool)
+    folders.fail("children", error=StorageRefused)
+    caplog.clear()
+
+    await _retry(chat, 3, 15)
+
+    assert _degraded_count(caplog) == 1
+    assert await _checks(db_pool) == 0
+
+    await _retry(chat, 3, 16)
+
+    assert _degraded_count(caplog) == 1
+    assert await _checks(db_pool) == 0
+
+
+async def test_two_concurrent_month_checks_save_one(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G19, E-D751: two runs at once save one check and send GA-023 once."""
     chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
+    await _expense(db_pool)
+    await chat.ready()
+    door = chat._intake.front_door  # type: ignore[union-attr]  # ready() builds the intake
+    assert door is not None
+    world = _World(chat._pool, Path(), FakeFolders(_ROOT), FakeSheet())
+    env = await world.env(chat)
 
-    first = await _retry(chat, 3, 15)
-    second = await _retry(chat, 3, 16)
+    async def job(task: Any) -> None:
+        await asyncio.gather(
+            month_message.run(env, _ERP_WITH_BANK, _OnDay(task, 3), asyncio.Event()),
+            month_message.run(env, _ERP_WITH_BANK, _OnDay(task, 3), asyncio.Event()),
+        )
 
-    assert len(first) == 1
-    assert second == []
+    sent = await world.run(chat, job)
+
     assert await _checks(db_pool) == 1
+    assert len([message for message in sent if message.rule_id == "GA-023"]) == 1

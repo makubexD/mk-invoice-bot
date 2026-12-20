@@ -55,26 +55,31 @@ async def _sync(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> None
     await sync.run(seams.env(task.timezone), task, itf_on="bank" in erp.enabled)
 
 
-async def _daily(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> None:
+async def _daily(seams: screens.Seams, erp: ErpConfig, held: asyncio.Event, task: TaskContext) -> None:
     env = seams.env(task.timezone)
+    held.clear()
     # Against an unread book every folder looks unpaid, and a saved check never runs again.
     outcome = await daily.run(env, task)
-    checked = await month_message.run(env, erp, task) if outcome.read else True
+    checked = await month_message.run(env, erp, task, held) if outcome.read else True
     if not (outcome.complete and checked):
         raise TaskDegraded("the expenses daily run left work undone")
 
 
-async def _month_retry(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> None:
-    """Run a pending monthly check as soon as the lines are read (E-D751).
+async def _month_retry(seams: screens.Seams, erp: ErpConfig, held: asyncio.Event, task: TaskContext) -> None:
+    """Run a monthly check held for unread statement lines once they are read (E-D751).
 
-    The daily run claims its day, so a check left undone would otherwise wait until tomorrow; against
-    an unread book every folder looks unpaid.
+    Only a run that left the check waiting for unread lines follows up: the daily run claims its day,
+    so the check would otherwise wait until tomorrow. A Drive or book failure is left to the next daily
+    run (E-D090).
     """
-    env = seams.env(task.timezone)
-    if not await month_message.pending(env, erp, task):
+    if not held.is_set():
         return
+    env = seams.env(task.timezone)
+    if await month_message.still_unread(env, erp, task):
+        return
+    held.clear()
     outcome = await daily.read_book(env, task)
-    checked = await month_message.run(env, erp, task) if outcome.read else True
+    checked = await month_message.run(env, erp, task, held) if outcome.read else True
     if not (outcome.complete and checked):
         raise TaskDegraded("the expenses monthly retry left work undone")
 
@@ -122,6 +127,7 @@ def build(
         deps.invoices,
     )
     deps.expenses_seams.held = seams  # the payer's door (R-Q65)
+    held = asyncio.Event()
     every = timedelta(minutes=settings.current.copy_delay_minutes)
     return Module(
         name=NAME,
@@ -138,10 +144,10 @@ def build(
             screens_attach.ATTACH_STEP,
             named=record_name,
         ),
-        daily=(ModuleTask("daily", lambda: settings.current.daily_at, partial(_daily, seams, erp)),),
+        daily=(ModuleTask("daily", lambda: settings.current.daily_at, partial(_daily, seams, erp, held)),),
         periodic=(
             PeriodicTask("sync", every, partial(_sync, seams, erp)),
-            PeriodicTask("month_check", timedelta(minutes=10), partial(_month_retry, seams, erp)),
+            PeriodicTask("month_check", timedelta(minutes=10), partial(_month_retry, seams, erp, held)),
         ),
         settings=settings,
         summary=daily.MissingSummary(),
