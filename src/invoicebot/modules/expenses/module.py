@@ -64,6 +64,21 @@ async def _daily(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> Non
         raise TaskDegraded("the expenses daily run left work undone")
 
 
+async def _month_retry(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> None:
+    """Run a pending monthly check as soon as the lines are read (E-D751).
+
+    The daily run claims its day, so a check left undone would otherwise wait until tomorrow; against
+    an unread book every folder looks unpaid.
+    """
+    env = seams.env(task.timezone)
+    if not await month_message.pending(env, erp, task):
+        return
+    outcome = await daily.read_book(env, task)
+    checked = await month_message.run(env, erp, task) if outcome.read else True
+    if not (outcome.complete and checked):
+        raise TaskDegraded("the expenses monthly retry left work undone")
+
+
 def build(
     erp: ErpConfig,
     roles: Roles,  # noqa: ARG001  # ModuleFactory
@@ -124,7 +139,10 @@ def build(
             named=record_name,
         ),
         daily=(ModuleTask("daily", lambda: settings.current.daily_at, partial(_daily, seams, erp)),),
-        periodic=(PeriodicTask("sync", every, partial(_sync, seams, erp)),),
+        periodic=(
+            PeriodicTask("sync", every, partial(_sync, seams, erp)),
+            PeriodicTask("month_check", timedelta(minutes=10), partial(_month_retry, seams, erp)),
+        ),
         settings=settings,
         summary=daily.MissingSummary(),
     )

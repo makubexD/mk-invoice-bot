@@ -33,12 +33,8 @@ class DailyRun:
     complete: bool
 
 
-async def run(env: ExpensesEnv, task: TaskContext) -> DailyRun:
-    """Read the owner's rows, file what arrived, then remind; no unreachable service stops the reminder.
-
-    ``read`` is False when the book could not be read or the read waited for an unfinished append; only
-    the first of those, like an unreachable mailbox or Drive, leaves the run incomplete.
-    """
+async def read_book(env: ExpensesEnv, task: TaskContext) -> DailyRun:
+    """Read the owner's book rows into the database, holding the folder lock; say if the read was usable."""
     read = False
     complete = True
     async with env.lock:
@@ -55,9 +51,19 @@ async def run(env: ExpensesEnv, task: TaskContext) -> DailyRun:
             )
             complete = False
         await after.report_gone(task)
+    return DailyRun(read, complete)
+
+
+async def run(env: ExpensesEnv, task: TaskContext) -> DailyRun:
+    """Read the owner's rows, file what arrived, then remind; no unreachable service stops the reminder.
+
+    ``read`` is False when the book could not be read or the read waited for an unfinished append; only
+    the first of those, like an unreachable mailbox or Drive, leaves the run incomplete.
+    """
+    outcome = await read_book(env, task)
     searched = await invoices.run(env, task)
     await _remind(task)
-    return DailyRun(read, complete and searched)
+    return DailyRun(outcome.read, outcome.complete and searched)
 
 
 async def _remind(task: TaskContext) -> None:

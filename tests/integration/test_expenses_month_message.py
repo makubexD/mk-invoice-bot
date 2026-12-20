@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -26,12 +26,16 @@ from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeRea
 from integration.test_expenses_after import Pool, _World
 from integration.test_expenses_channels import FACTORIES, _expense
 from invoicebot.channels.base import Channel, OutboundMessage
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.pdf_unlock import UnlockedPdf
 from invoicebot.kernel.storage import StorageRefused
 from invoicebot.kernel.store import revoke
 from invoicebot.kernel.texts import merge
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.texts_es import BANK, BANK_LINE_MISSING
 from invoicebot.modules.expenses import book_owner, month_check, month_message
 from invoicebot.modules.expenses.texts_es import EXPENSES
@@ -40,6 +44,19 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 _ROOT = SETTINGS["facturas_folder_id"]
 _MONTH = f"{_ROOT}/2026/11/Compras - Pagos"
+_ACCOUNT: dict[str, Any] = {
+    "code": "BA-PEN",
+    "name": "Banco A",
+    "currency": "PEN",
+    "last4": "1234",
+    "bank_folder": "Banco A",
+    "currency_folder": "Soles",
+    "format": "range",
+    "first_month": "2026-09",
+    "sheet_code": "BCA",
+}
+_BANK: dict[str, Any] = {"statements_folder_id": "root", "accounts": [_ACCOUNT]}
+_ERP_WITH_BANK = ErpConfig(enabled=("expenses", "bank"), modules={"expenses": SETTINGS, "bank": _BANK})
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -54,15 +71,22 @@ async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
 class _OnDay:
     """The kernel's task context, with the clock on a chosen day of December 2026."""
 
-    def __init__(self, task: Any, day: int) -> None:
+    def __init__(self, task: Any, day: int, hour: int = 15) -> None:
         self._task = task
-        self._now = datetime(2026, 12, day, 15, 0, tzinfo=UTC)
+        self._now = datetime(2026, 12, day, hour, 0, tzinfo=UTC)
 
     def now(self) -> datetime:
         return self._now
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._task, name)
+
+
+class _Unlocker:
+    """The PDF unlocker the month-check tests never call."""
+
+    async def unlock(self, data: bytes, password_names: Sequence[str]) -> UnlockedPdf:
+        raise AssertionError("no statement is read here")
 
 
 def _chat(
@@ -81,9 +105,18 @@ def _chat(
         reader=FakeReader({}),
         media=FakeMedia(),
         data_dir=tmp_path,
+        pdf_unlocker=_Unlocker(),
     )
     chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
     chat.erp_modules = {"expenses": SETTINGS}
+    return chat
+
+
+def _bank_chat(pool: Pool, tmp_path: Path, channel: Channel, folders: FakeFolders) -> CatalogChat:
+    """A chat with expenses and bank enabled."""
+    chat = _chat(pool, tmp_path, channel, folders)
+    chat.add_module("bank", AVAILABLE["bank"])
+    chat.erp_modules["bank"] = _BANK
     return chat
 
 
@@ -374,3 +407,195 @@ async def test_a_refused_old_book_sends_the_check_and_fails_the_run(
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM expenses_checks")
         assert await cur.fetchone() == (1,)
+
+
+async def _checks(pool: Pool) -> int:
+    """Return how many month checks are saved."""
+    async with pool.connection() as conn:
+        row = await (await conn.execute("SELECT count(*) FROM expenses_checks")).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def _statement(
+    pool: Pool,
+    code: str = "BA-PEN",
+    year: int = 2026,
+    month: int = 11,
+    *,
+    read: bool = False,
+    failed: bool = False,
+) -> None:
+    """File a statement row whose lines are neither read nor failed unless told otherwise."""
+    async with pool.connection() as conn:
+        await bank_store.record_statement(
+            conn,
+            account_code=code,
+            year=year,
+            month=month,
+            file_id=f"f-{code}-{year}-{month}",
+            file_name="estado.pdf",
+            total_in=None,
+            total_out=None,
+            closing_balance=None,
+            filed_by=OWNER,
+        )
+        if read:
+            await conn.execute(
+                "UPDATE bank_statements SET lines_read_at = now() "
+                "WHERE account_code = %s AND year = %s AND month = %s",
+                (code, year, month),
+            )
+        if failed:
+            await conn.execute(
+                "UPDATE bank_statements SET lines_failed_at = now() "
+                "WHERE account_code = %s AND year = %s AND month = %s",
+                (code, year, month),
+            )
+
+
+async def _month_run(chat: CatalogChat, erp: ErpConfig, day: int = 3) -> tuple[bool, list[OutboundMessage]]:
+    """Run ``month_message.run`` directly with ``erp`` on ``day``; return its answer and its GA-023."""
+    await chat.ready()
+    door = chat._intake.front_door  # type: ignore[union-attr]  # ready() builds the intake
+    assert door is not None
+    world = _World(chat._pool, Path(), FakeFolders(_ROOT), FakeSheet())
+    env = await world.env(chat)
+    result: list[bool] = []
+
+    async def job(task: Any) -> None:
+        result.append(await month_message.run(env, erp, _OnDay(task, day)))
+
+    sent = await world.run(chat, job)
+    return result[0], [message for message in sent if message.rule_id == "GA-023"]
+
+
+async def _retry(chat: CatalogChat, day: int, hour: int = 15) -> list[OutboundMessage]:
+    """Run the expenses module's ``month_check`` periodic task on ``day`` at ``hour`` UTC."""
+    await chat.ready()
+    door = chat._intake.front_door  # type: ignore[union-attr]  # ready() builds the intake
+    assert door is not None
+    [task] = [found for found in door.registry.by_name("expenses").periodic if found.key == "month_check"]
+    world = _World(chat._pool, Path(), FakeFolders(_ROOT), FakeSheet())
+    sent = await world.run(chat, lambda ctx: task.run(_OnDay(ctx, day, hour)))
+    return [message for message in sent if message.rule_id == "GA-023"]
+
+
+async def test_an_unread_statement_holds_the_check(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G19, E-D751: while a configured account's statement has unread lines, nothing is saved or sent."""
+    chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
+    await _expense(db_pool)
+    await _statement(db_pool)
+
+    checked, sent = await _month_run(chat, _ERP_WITH_BANK)
+
+    assert checked is True
+    assert await _checks(db_pool) == 0
+    assert sent == []
+
+
+@pytest.mark.parametrize(("read", "failed"), [(False, True), (True, False)], ids=["failed", "read"])
+async def test_a_settled_statement_lets_the_check_run(
+    db_pool: Pool, tmp_path: Path, read: bool, failed: bool
+) -> None:
+    """R-G19, E-D751: lines read or marked failed do not hold the check; it saves and reports as today."""
+    chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
+    await _statement(db_pool, read=read, failed=failed)
+
+    checked, sent = await _month_run(chat, _ERP_WITH_BANK)
+
+    assert checked is True
+    assert await _checks(db_pool) == 1
+    assert len(sent) == 1
+    assert sent[0].text.startswith("Gastos · cierre de noviembre")
+
+
+async def test_an_unread_statement_of_another_month_does_not_block(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G19, E-D751: only a statement of the checked month holds the check."""
+    chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
+    await _statement(db_pool, month=10)
+
+    checked, sent = await _month_run(chat, _ERP_WITH_BANK)
+
+    assert checked is True
+    assert await _checks(db_pool) == 1
+    assert len(sent) == 1
+
+
+async def test_an_unread_statement_of_an_account_not_in_the_settings_does_not_block(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G19, E-D751: the backfill skips unlisted accounts, so their statements do not hold the check."""
+    chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
+    await _statement(db_pool, code="BA-OTHER")
+
+    checked, sent = await _month_run(chat, _ERP_WITH_BANK)
+
+    assert checked is True
+    assert await _checks(db_pool) == 1
+    assert len(sent) == 1
+
+
+async def test_an_unread_statement_does_not_block_with_bank_off(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G19, E-D751: with bank off the check runs and saves despite an unread statement."""
+    chat = _chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
+    await _statement(db_pool)
+    erp = ErpConfig(enabled=("expenses",), modules={"expenses": SETTINGS, "bank": _BANK})
+
+    checked, sent = await _month_run(chat, erp)
+
+    assert checked is True
+    assert await _checks(db_pool) == 1
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(("day", "hour"), [(2, 15), (3, 12)], ids=["before-month-day", "before-daily-at"])
+async def test_the_month_check_task_waits_until_its_time(
+    db_pool: Pool, tmp_path: Path, day: int, hour: int
+) -> None:
+    """R-G19, E-D751: before month_check_day or before expenses.daily_at local, the task saves nothing."""
+    chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
+    await _statement(db_pool, read=True)
+
+    sent = await _retry(chat, day, hour)
+
+    assert sent == []
+    assert await _checks(db_pool) == 0
+
+
+async def test_the_month_check_task_saves_a_pending_check(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G19, E-D751: after expenses.daily_at on or after month_check_day the task saves and sends it."""
+    chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
+    await _statement(db_pool, read=True)
+
+    sent = await _retry(chat, 3, 15)
+
+    assert await _checks(db_pool) == 1
+    assert len(sent) == 1
+    assert sent[0].text.startswith("Gastos · cierre de noviembre")
+
+
+async def test_the_month_check_task_waits_for_unread_lines(
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G19, E-D751: with a statement still unread the task saves nothing and does not raise."""
+    chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
+    await _statement(db_pool)
+
+    sent = await _retry(chat, 3, 15)
+
+    assert sent == []
+    assert await _checks(db_pool) == 0
+    assert "TaskDegraded" not in {getattr(record, "error_type", None) for record in caplog.records}
+
+
+async def test_the_month_check_task_sends_nothing_once_checked(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G19, E-D751: once the check is saved, a second run of the task sends nothing more."""
+    chat = _bank_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
+
+    first = await _retry(chat, 3, 15)
+    second = await _retry(chat, 3, 16)
+
+    assert len(first) == 1
+    assert second == []
+    assert await _checks(db_pool) == 1
