@@ -605,11 +605,11 @@ def _titles(message: dict[str, Any]) -> list[str]:
 async def test_personas_offers_the_requests_only_while_one_waits(bot: _Bot) -> None:
     """R-K33: no button with nobody waiting; with two, it says 2 and lists the oldest first."""
     await bot.press("ad_people")
-    assert _titles(await _last(bot)) == ["Invitar", "Salir"]
+    assert _titles(await _last(bot)) == ["Invitar", "Volver", "Salir"]
 
     await _wait(bot, 2)
     await bot.press("ad_people")
-    assert _titles(await _last(bot)) == ["Invitar", "Solicitudes (2)", "Salir"]
+    assert _titles(await _last(bot)) == ["Invitar", "Solicitudes (2)", "Volver", "Salir"]
 
     await bot.press("ad_jlist")
     listed = await _last(bot)

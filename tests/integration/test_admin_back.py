@@ -254,3 +254,149 @@ async def test_volver_with_no_focus_opens_the_menu_and_saves_nothing(owner: Owne
 
     assert answer.rule_id == "AD-001"
     assert await _stored_counts(owner) == before
+
+
+async def _invite_areas(owner: Owner, name: str) -> OutboundMessage:
+    """Run /admin, Personas, Invitar and the name; return AD-009."""
+    [menu] = await owner.say(text="/admin")
+    [people] = await owner.press(menu, "Personas")
+    [asked] = await owner.press(people, "Invitar")
+    assert asked.rule_id == "AD-008"
+    [areas] = await owner.say(name)
+    assert areas.rule_id == "AD-009"
+    return areas
+
+
+async def _invite_channel(owner: Owner, name: str) -> OutboundMessage:
+    """Choose Ventas and "Listo" at AD-009; return AD-011."""
+    areas = await _invite_areas(owner, name)
+    [chosen] = await owner.press(areas, "Ventas")
+    [channel] = await owner.press(chosen, "Listo")
+    assert channel.rule_id == "AD-011"
+    return channel
+
+
+async def _pending_request(owner: Owner, name: str | None, contact: str) -> None:
+    """Store one waiting join request for the test's admin to decide."""
+    async with owner.chat.pool.connection() as conn:
+        await conn.execute("DELETE FROM k_join_requests")
+        await conn.execute(
+            "INSERT INTO k_join_requests "
+            "(channel, sender_keys, telegram_user_id, name, contact, expires_at) "
+            "VALUES ('telegram', %s, 900280, %s, %s, now() + interval '1 day')",
+            (["key-join"], name, contact),
+        )
+
+
+async def _waiting_requests(owner: Owner) -> int:
+    """Count the waiting join requests stored."""
+    async with owner.chat.pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_join_requests")
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_volver_at_the_invite_name_opens_the_people_list(owner: Owner) -> None:
+    """R-K46: AD-008's "Volver" opens AD-002."""
+    [menu] = await owner.say(text="/admin")
+    [people] = await owner.press(menu, "Personas")
+    [asked] = await owner.press(people, "Invitar")
+    assert asked.rule_id == "AD-008"
+    assert titles(asked) == [_BACK]
+
+    [back] = await owner.press(asked, _BACK)
+
+    assert back.rule_id == "AD-002"
+
+
+async def test_volver_at_the_area_question_asks_the_name_again(owner: Owner) -> None:
+    """R-K46: AD-009's "Volver" asks AD-008, and the name typed again gives AD-009 with no areas chosen."""
+    areas = await _invite_areas(owner, "Luis Ejemplo")
+    [marked] = await owner.press(areas, "Ventas")
+    [asked] = await owner.press(marked, _BACK)
+    assert asked.rule_id == "AD-008"
+
+    [again] = await owner.say("Ana Ejemplo")
+
+    assert again.rule_id == "AD-009"
+    assert "Ana Ejemplo" in again.text
+    assert not [title for title in titles(again) if title.startswith("✓")]
+
+
+async def test_volver_at_the_channel_question_keeps_the_areas_and_a_second_tap_asks_them_again(
+    owner: Owner,
+) -> None:
+    """R-K46: AD-011's "Volver" opens AD-009 with its areas marked; the same button again asks AD-009."""
+    channel = await _invite_channel(owner, "Luis Ejemplo")
+    assert titles(channel)[-1] == _BACK
+    [old] = [b for b in channel.buttons if b.title == _BACK]
+
+    [first] = await owner.say(button_id=old.id)
+    [second] = await owner.say(button_id=old.id)
+
+    assert (first.rule_id, second.rule_id) == ("AD-009", "AD-009")
+    assert "✓ Ventas" in titles(first)
+    assert titles(second) == titles(first)
+
+
+async def test_a_name_typed_at_the_area_question_opens_the_menu(owner: Owner) -> None:
+    """R-K46: AD-009 is not a text step; a name typed there still opens AD-001."""
+    await _invite_areas(owner, "Luis Ejemplo")
+
+    [answer] = await owner.say("Otro Nombre")
+
+    assert answer.rule_id == "AD-001"
+
+
+async def test_volver_from_a_join_request_with_a_name_returns_to_the_list(owner: Owner) -> None:
+    """R-K46: AD-009 of a join request with a name goes back to AD-169; the request stays waiting."""
+    await _pending_request(owner, "Eva Ejemplo", "Eva")
+    [menu] = await owner.say(text="/admin")
+    [people] = await owner.press(menu, "Personas")
+    [requests] = await owner.press(people, "Solicitudes (1)")
+    assert requests.rule_id == "AD-169"
+    [card] = await owner.press(requests, "Eva Ejemplo")
+    [areas] = await owner.press(card, "Aprobar")
+    assert areas.rule_id == "AD-009"
+
+    [back] = await owner.press(areas, _BACK)
+
+    assert back.rule_id == "AD-169"
+    assert await _waiting_requests(owner) == 1
+
+
+async def test_volver_from_a_nameless_join_request_returns_to_the_list(owner: Owner) -> None:
+    """R-K46: AD-008 of a nameless join request goes back to AD-169; the request stays waiting."""
+    await _pending_request(owner, None, "Sin nombre")
+    [menu] = await owner.say(text="/admin")
+    [people] = await owner.press(menu, "Personas")
+    [requests] = await owner.press(people, "Solicitudes (1)")
+    [card] = await owner.press(requests, "Sin nombre")
+    [asked] = await owner.press(card, "Aprobar")
+    assert asked.rule_id == "AD-008"
+
+    [back] = await owner.press(asked, _BACK)
+
+    assert back.rule_id == "AD-169"
+    assert await _waiting_requests(owner) == 1
+
+
+async def test_an_old_channel_volver_after_the_invite_is_saved_opens_the_menu(owner: Owner) -> None:
+    """R-K46: AD-011's old "Volver" after saving the invite opens AD-001 and stores no second invite."""
+    channel = await _invite_channel(owner, "Luis Ejemplo")
+    [old] = [b for b in channel.buttons if b.title == _BACK]
+    [number] = await owner.press(channel, "WhatsApp")
+    assert number.rule_id == "AD-013"
+    [saved] = await owner.press(number, "No tengo el número")
+    assert saved.rule_id == "AD-095"
+    async with owner.chat.pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_invites")
+        before = await cur.fetchone()
+
+    [answer] = await owner.say(button_id=old.id)
+
+    assert answer.rule_id == "AD-001"
+    async with owner.chat.pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_invites")
+        assert await cur.fetchone() == before

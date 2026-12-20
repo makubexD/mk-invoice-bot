@@ -534,10 +534,10 @@ async def test_a_person_id_clash_is_not_reported_as_a_taken_number(
 
 @pytest.mark.parametrize("bot_username", [None], indirect=True)
 async def test_without_a_bot_username_only_whatsapp_is_offered(world: _World) -> None:
-    """E-D012: with no telegram_bot_username, AD-011 offers only the WhatsApp button."""
+    """E-D012, R-K46: with no telegram_bot_username, AD-011 offers only WhatsApp, then "Volver"."""
     question = await world.to_channel_question()
 
-    assert [button.title for button in question.buttons] == ["WhatsApp"]
+    assert [button.title for button in question.buttons] == ["WhatsApp", "Volver"]
 
 
 async def test_the_invite_area_choice_lists_gastos_after_embarques(world: _World) -> None:
