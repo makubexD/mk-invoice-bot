@@ -150,7 +150,9 @@ class TaxFiling:
         seams = api.seams_from(self._tax)
         attachments = await self._mail.attachments(order.message_id)
         target = api.Target(order.month.year, order.month.month, order.kind)
-        uploaded = await api.upload_mail_files(seams, target, attachments)
+        async with task.transaction() as conn:
+            recorded = await api.recorded_ids(conn)
+        uploaded = await api.upload_mail_files(seams, target, attachments, recorded)
         async with task.transaction() as conn:
             if not await records.still_held(conn, order.hold):
                 return

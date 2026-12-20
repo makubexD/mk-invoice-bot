@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -15,7 +15,7 @@ from invoicebot.kernel.storage import Folders
 from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.tax import files as tax_files
-from invoicebot.modules.tax import state, texts_es
+from invoicebot.modules.tax import records, state, texts_es
 from invoicebot.modules.tax.settings import TaxSettings
 
 #: The two kinds a mail may be filed as; a refund is never offered from the mailbox (E-D777).
@@ -92,10 +92,12 @@ async def upload_mail_files(
     seams: Seams,
     target: Target,
     attachments: Sequence[MediaFile],
+    recorded: Collection[str],
 ) -> list[tax_files.Uploaded]:
     """Put each PDF, JPG or PNG of a mail in Drive and return them (R-TX10, R-TX6).
 
     Files of any other type are left out. No transaction is open while Drive runs.
+    ``recorded`` are the Drive ids already stored (``recorded_ids``), which are never reused.
 
     Raises:
         ValueError: ``target.kind`` is not guide or proof.
@@ -108,16 +110,16 @@ async def upload_mail_files(
     for attachment in attachments:
         if kind_of(attachment.data) is None:
             continue
-        one = await tax_files.upload(
-            seams.folders,
-            folder_id,
-            target.year,
-            target.month,
-            target.kind,
-            attachment.data,
-        )
+        where = (seams.folders, folder_id, target.year, target.month, target.kind, attachment.data)
+        used = {*recorded, *(done.drive_id for done in uploaded)}
+        one = await tax_files.find_same(*where, used) or await tax_files.upload(*where)
         uploaded.append(one)
     return uploaded
+
+
+async def recorded_ids(conn: AsyncConnection[Any]) -> set[str]:
+    """Return the Drive ids of the tax files already stored (R-TX6)."""
+    return await records.recorded_drive_ids(conn)
 
 
 async def record_mail_files(

@@ -38,6 +38,7 @@ WAS_REJECTED = "IM-515"
 PAID = "IM-516"
 AMOUNT_MISSING = "IM-517"
 NO_PROOF_NO_AMOUNT_LINE = "IM-518"
+DUE_NO_GUIDE_LINE = "IM-519"
 
 TAX = Catalog(
     "IM-",
@@ -111,6 +112,7 @@ TAX = Catalog(
         "IM-516": "abonada {date}",
         "IM-517": "sin importe",
         "IM-518": "{month} · pagado · falta la constancia",
+        "IM-519": "{month} · por pagar S/ {amount} (falta la guía)",
     },
     title="Impuestos",
     kinds={

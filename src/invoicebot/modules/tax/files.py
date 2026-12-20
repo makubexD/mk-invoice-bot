@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from invoicebot.kernel.files import kind_of
@@ -71,6 +74,32 @@ async def upload(
     name = _free_name(taken, _stem(kind, year, month), ext)
     drive_id = await folders.put_file(year_folder, name, data, _MIME_OF[ext])
     return Uploaded(kind, drive_id, name)
+
+
+async def find_same(  # noqa: PLR0913 - the same file coordinates as upload, plus the ids already used
+    folders: Folders,
+    folder_id: str,
+    year: int,
+    month: int,
+    kind: str,
+    data: bytes,
+    taken_ids: Collection[str],
+) -> Uploaded | None:
+    """Return the month's ``kind`` file in Drive that has these very bytes, or None (R-TX6).
+
+    It is the file an earlier, unrecorded attempt left there, so filing again makes no ``_2`` copy.
+    ``taken_ids`` are the files already used by this attempt.
+
+    Raises:
+        StorageUnavailable: Drive failed.
+    """
+    year_folder = await folders.ensure_folder(folder_id, _YEAR_FOLDER.format(year=year))
+    checksum = hashlib.md5(data, usedforsecurity=False).hexdigest()  # as Drive reports
+    name = re.compile(rf"{re.escape(_stem(kind, year, month))}(_\d+)?\.{kind_of(data)}")
+    for item in await folders.children(year_folder):
+        if item.md5 == checksum and item.id not in taken_ids and name.fullmatch(item.name):
+            return Uploaded(kind, item.id, item.name)
+    return None
 
 
 async def record(

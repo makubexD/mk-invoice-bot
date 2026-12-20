@@ -15,7 +15,8 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   "Otro mes" and "Devoluciones".
 - **R-TX4** A month's state comes only from what is attached and marked: a guide with an amount and no payment is
   "por pagar"; paid without a proof is "falta la constancia"; guide, payment and proof is "completo"; paid without a
-  guide is "falta la guía". No sum is compared with the guide.
+  guide is "falta la guía". No sum is compared with the guide. An amount
+  typed with no guide file is "por pagar" and says the guide is missing.
 - **R-TX5** "Marcar pago" lists the bank book's soles outflows dated from the month's first day on, newest first,
   that are not yet marked. A month can have more than one payment. A book row is marked once, as a payment or a
   refund credit.
@@ -28,7 +29,8 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   subtracted from the tax paid.
 - **R-TX9** The 08:00 summary has a line for each month with a guide amount and no payment, for the admin.
 - **R-TX10** `/correo`'s card offers "Un mes de impuestos" while the module is on: the mail's files are saved as the
-  month's guide or proof. A mail whose files were not saved goes back on the list.
+  month's guide or proof. A mail whose files were not saved goes back on the list, and filing it
+  again reuses the files already in Drive.
 - **R-TX11** The folder and the first month are set in /admin, and every text is editable there.
 
 ## Decisions

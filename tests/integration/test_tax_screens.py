@@ -312,3 +312,16 @@ async def test_a_month_outside_the_closed_range_is_refused(
     replies = await _press(chat, button_id)
 
     assert replies.texts_with("IM-030")
+
+
+async def test_a_typed_amount_with_no_guide_file_says_the_guide_is_missing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX4: an amount with no guide file never reads as a received guide."""
+    await _month(db_pool, 2026, 11, amount="1240.00")
+    chat = _chat(db_pool, tmp_path)
+
+    replies = await _send(chat, "/impuestos")
+
+    [home] = replies.texts_with("IM-001")
+    assert "Noviembre · por pagar S/ 1,240.00 (falta la guía)" in home
