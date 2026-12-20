@@ -61,17 +61,21 @@ _OLD_PEN_NAME = "2026-11_BA-PEN_PEN_1234.pdf"
 _OLD_USD_NAME = "2026-11_BB-USD_USD_5678.pdf"
 #: "Nueva cuenta": each question's id, then the answer; True is a button.
 _NEW_ACCOUNT = (
-    ("AD-631", "bcp-s", False),
-    ("AD-632", "Banco Soles", False),
-    ("AD-633", "PEN", True),
+    ("AD-631", "BCP", False),
+    ("AD-633", "Soles", True),
     ("AD-634", "4321", False),
-    ("AD-635", "Banco C", False),
-    ("AD-636", "Soles", False),
-    ("AD-637", "Dos fechas", True),
     ("AD-638", "2026-11", False),
-    ("AD-639", "BCA", False),
-    ("AD-640", "bank_a", True),
 )
+_BCP_ACCOUNT = {
+    "code": "BCP-S",
+    "name": "BCP",
+    "currency": "PEN",
+    "last4": "4321",
+    "first_month": "2026-11",
+    "sheet_code": "BCP",
+    "bank_folder": "BCP",
+    "currency_folder": "SOLES",
+}
 
 
 class _Walk(_Owner):
@@ -415,44 +419,81 @@ async def _answer_all(walk: _Walk, answers: tuple[tuple[str, str, bool], ...]) -
 async def test_a_new_account_is_asked_saved_and_listed(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-A34: live-run #9 and #10, AD-631 to AD-640, AD-643, AD-630, then "Ajustes" > "Cuentas"."""
+    """R-A34: live-run #9 and #10, AD-631, AD-633, AD-634, AD-638, AD-643, AD-630, then Cuentas."""
     walk = _Walk(db_pool, tmp_path, channel)
 
     preview = await _answer_all(walk, _NEW_ACCOUNT)
     assert _ids(preview) == ["AD-643"]
+    assert preview[0].text.endswith("Cuenta BCP\nCarpeta: BCP/SOLES\nArchivo: 2026-11_BCP_SOL_4321.pdf")
     saved = await walk.tap(preview, "Guardar")
     assert _ids(saved) == ["AD-630"]
     assert walk.control.restarts == 1
 
     async with db_pool.connection() as conn:
-        applied = walk.control.in_use(await stored_settings(conn))  # what the server loads on restart
+        rows = await stored_settings(conn)
+        applied = walk.control.in_use(rows)  # what the server loads on restart
+        assert {row.key: row.value for row in rows} == {"setup/modules.bank.accounts.BCP-S": _BCP_ACCOUNT}
     bank = {**SETTINGS, "accounts": applied.modules["bank"]["accounts"]}
     restarted = _Walk(db_pool, tmp_path, channel, bank=bank, folders=walk.folders)
     settings = await restarted.tap(await restarted.say("/admin"), "Ajustes")
     accounts = await restarted.tap(settings, "Cuentas")
     assert "Cuenta BCP-S" in _titles(accounts)
     card = await restarted.tap(accounts, "Cuenta BCP-S")
-    assert "Banco Soles" in card[0].text
-    assert "Código del libro" in card[0].text + " ".join(_titles(card))
-    assert "BCA" in card[0].text
+    assert "Nombre: BCP" in card[0].text
+    assert "Código del libro: BCP" in card[0].text
     status = await restarted.statements()
     assert "(3)" in status[0].text
 
 
-@pytest.mark.parametrize(
-    ("question", "taken_value"), [("AD-639", "BA"), ("AD-634", "1234")], ids=["book-code", "last-digits"]
-)
-async def test_a_new_account_refuses_a_taken_code_and_a_clash(
-    walk: _Walk, question: str, taken_value: str
+async def test_a_second_account_of_the_same_bank_and_currency_is_saved_as_the_next_code(
+    walk: _Walk,
 ) -> None:
-    """R-A34: live-run #9, AD-642 for a taken code; AD-644 for a clash in one currency."""
-    asked = await _open_new_account(walk)
-    taken = await walk.say("ba-pen")
-    assert _ids(asked) == ["AD-631"]
-    assert _ids(taken) == ["AD-642"]
+    """R-A34, E-D748: live-run #9, a second BCP account of soles is BCP-S2 and the first stays."""
+    await walk.tap(await _answer_all(walk, _NEW_ACCOUNT), "Guardar")
+    second_answers = (
+        ("AD-631", "BCP", False),
+        ("AD-633", "Soles", True),
+        ("AD-634", "8765", False),
+        ("AD-638", "2026-11", False),
+    )
 
-    clash = tuple((r, taken_value if r == question else v, b) for r, v, b in _NEW_ACCOUNT)
-    refused = await _answer_all(walk, clash)
+    preview = await _answer_all(walk, second_answers)
+    assert _ids(preview) == ["AD-643"]
+    await walk.tap(preview, "Guardar")
+
+    async with walk.pool.connection() as conn:
+        stored = {row.key: row.value for row in await stored_settings(conn)}
+    assert stored == {
+        "setup/modules.bank.accounts.BCP-S": _BCP_ACCOUNT,
+        "setup/modules.bank.accounts.BCP-S2": {
+            "code": "BCP-S2",
+            "name": "BCP 8765",
+            "currency": "PEN",
+            "last4": "8765",
+            "first_month": "2026-11",
+            "sheet_code": "BCP 8765",
+            "bank_folder": "BCP",
+            "currency_folder": "SOLES",
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("bank", "currency", "last4"),
+    [("Banco A", "Soles", "1234"), ("Banco B", "Dólares", "5678")],
+    ids=["pen", "usd"],
+)
+async def test_a_new_account_refuses_a_clash_by_last_four_and_currency(
+    walk: _Walk, bank: str, currency: str, last4: str
+) -> None:
+    """R-A34: live-run #9, AD-644 for a clash of last four in one currency."""
+    answers = (
+        ("AD-631", bank, False),
+        ("AD-633", currency, True),
+        ("AD-634", last4, False),
+        ("AD-638", "2026-11", False),
+    )
+    refused = await _answer_all(walk, answers)
 
     assert _ids(refused) == ["AD-644"]
 

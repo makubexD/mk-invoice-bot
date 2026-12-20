@@ -35,7 +35,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import backfill, ids, intake, store
 from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
 from invoicebot.modules.bank.handler import BankHandler
-from invoicebot.modules.bank.names import month_name
+from invoicebot.modules.bank.names import fold, month_name
 from invoicebot.modules.bank.new_account import bank_name_fits, example_file_name, new_account
 from invoicebot.modules.bank.reminder import reminder_tasks
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
@@ -63,6 +63,7 @@ __all__ = [
     "build",
     "closed_months",
     "example_file_name",
+    "fold",
     "host_accounts",
     "link_line",
     "linked_lines",

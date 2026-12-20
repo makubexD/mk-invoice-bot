@@ -1,13 +1,13 @@
-"""Admin → Módulos → Estados de cuenta → "Nueva cuenta": a bank account, asked field by field (R-A34).
+"""Admin → Módulos → Estados de cuenta → "Nueva cuenta": a bank account from four answers (R-A34).
 
-Each answer is checked by the bank's model as it comes, and the whole list again before the account
-is stored as a ``setup/`` choice (E-D520). The names of the old files and the statement's password
-stay on the server: only the password's secret name is picked here (E-D523).
+The bank, currency, last four digits and first month are asked; the bank's own derivation (E-D748)
+builds the code, name, book code, folders and password. The whole list is checked again before the
+account is stored as a ``setup/`` choice (E-D520). The names of the old files stay on the server.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, cast
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.config import ErpConfig
@@ -23,7 +23,6 @@ from invoicebot.kernel.setting_store import (
 from invoicebot.modules.admin import history, module_fields
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
-from invoicebot.modules.admin.limits import PAGE_ROWS
 from invoicebot.modules.bank import api as bank_api
 
 PREFIX = module_fields.ACCOUNT_PREFIX
@@ -52,25 +51,15 @@ class _Question:
 
 
 _QUESTIONS = (
-    _Question("code", "AD-631"),
-    _Question("name", "AD-632"),
-    _Question("currency", "AD-633", (("PEN", None), ("USD", None))),
+    _Question("bank", "AD-631"),
+    _Question("currency", "AD-633", (("PEN", texts.CURRENCY_PEN), ("USD", texts.CURRENCY_USD))),
     _Question("last4", "AD-634"),
-    _Question("bank_folder", "AD-635"),
-    _Question("currency_folder", "AD-636"),
-    _Question("format", "AD-637", (("range", texts.FORMAT_RANGE), ("month", texts.FORMAT_MONTH))),
     _Question("first_month", "AD-638"),
-    _Question("sheet_code", "AD-639"),
-    _Question("password_secret", "AD-640"),
 )
 
 
-def _options(ctx: ModuleContext, question: _Question, control: ModuleControl) -> list[tuple[str, str]]:
+def _options(ctx: ModuleContext, question: _Question) -> list[tuple[str, str]]:
     """The values to pick from, each with its title; none for a typed field."""
-    if question.field == "password_secret":
-        names = (n for n in control.password_names() if bank_api.account_value_fits("password_secret", n))
-        secrets = [(name, name) for name in names][: PAGE_ROWS - 1]
-        return [("", ctx.texts[texts.OPENS_WITHOUT]), *secrets]
     return [(value, ctx.texts[text_id] if text_id else value) for value, text_id in question.options]
 
 
@@ -91,57 +80,66 @@ async def _ask(ctx: ModuleContext, answers: Mapping[str, str], control: ModuleCo
     await ctx.set_focus(_ASK_STEP, {"answers": dict(answers)})
     rows = tuple(
         Button(id=f"{_OPTION}{row}_{question.field}", title=title)
-        for row, (_, title) in enumerate(_options(ctx, question, control))
+        for row, (_, title) in enumerate(_options(ctx, question))
     )
     await ctx.reply(question.asks, buttons=(*rows, _cancel(ctx)))
 
 
 async def _preview(ctx: ModuleContext, answers: Mapping[str, str], control: ModuleControl) -> None:
-    if await _refused(ctx, answers, control):
+    account = await _derived(ctx, answers, control)
+    if await _refused(ctx, account, control):
         return
     await ctx.set_focus(_CONFIRM_STEP, {"answers": dict(answers)})
-    [kind] = [question for question in _QUESTIONS if question.field == "format"]
     save = Button(id=_SAVE, title=ctx.texts["AD-112"])
+    folders = f"{account['bank_folder']}/{account['currency_folder']}"
     await ctx.reply(
         "AD-643",
         buttons=(save, _cancel(ctx)),
-        account=answers["code"],
-        name=answers["name"],
-        currency=answers["currency"],
-        digits=answers["last4"],
-        folders=f"{answers['bank_folder']}/{answers['currency_folder']}",
-        kind=dict(_options(ctx, kind, control))[answers["format"]],
-        month=answers["first_month"],
-        sheet=answers["sheet_code"],
-        password=answers["password_secret"] or ctx.texts[texts.OPENS_WITHOUT],
+        name=account["name"],
+        folders=folders,
+        file=bank_api.example_file_name(account, await _erp(ctx, control)),
     )
 
 
-def _row(ctx: ModuleContext, answers: Mapping[str, str]) -> StoredSetting:
-    account = {field: value for field, value in answers.items() if value}
-    key = f"{module_fields.ADDED_ACCOUNT}{answers['code']}"
-    return StoredSetting(key, account, ctx.person, ctx.now)
+def _row(ctx: ModuleContext, account: Mapping[str, str]) -> StoredSetting:
+    key = f"{module_fields.ADDED_ACCOUNT}{account['code']}"
+    return StoredSetting(key, dict(account), ctx.person, ctx.now)
+
+
+async def _erp(ctx: ModuleContext, control: ModuleControl) -> ErpConfig:
+    return control.in_use(await stored_settings(ctx.conn)) or ErpConfig()
 
 
 async def _accounts(ctx: ModuleContext, control: ModuleControl) -> list[Mapping[str, Any]]:  # YAML
-    erp = control.in_use(await stored_settings(ctx.conn)) or ErpConfig()
-    return list(bank_api.host_accounts(erp))
+    return list(bank_api.host_accounts(await _erp(ctx, control)))
 
 
-async def _taken(ctx: ModuleContext, code: str, control: ModuleControl) -> bool:
-    """Whether the server's file already has ``code``; one added here can be written again."""
-    key = f"{module_fields.ADDED_ACCOUNT}{code}"
-    if any(row.key == key for row in await stored_settings(ctx.conn)):
-        return False
-    return any(account.get("code") == code for account in await _accounts(ctx, control))
+def _added_codes(stored: list[StoredSetting]) -> set[str]:
+    """The codes of the accounts added in the chat."""
+    prefix = module_fields.ADDED_ACCOUNT
+    return {row.key.removeprefix(prefix) for row in stored if row.key.startswith(prefix)}
 
 
-async def _refused(ctx: ModuleContext, answers: Mapping[str, str], control: ModuleControl) -> bool:
+async def _derived(ctx: ModuleContext, answers: Mapping[str, str], control: ModuleControl) -> dict[str, str]:
+    """Build the account from the answers and the accounts and passwords in use now (E-D748)."""
+    stored = await stored_settings(ctx.conn)
+    return bank_api.new_account(
+        bank=answers["bank"],
+        currency=cast(Literal["PEN", "USD"], answers["currency"]),
+        last4=answers["last4"],
+        first_month=answers["first_month"],
+        others=await _accounts(ctx, control),
+        taken_codes=_added_codes(stored),
+        passwords=control.password_names(),
+    )
+
+
+async def _refused(ctx: ModuleContext, account: Mapping[str, str], control: ModuleControl) -> bool:
     """Say that the account does not fit with the others, if it does not (R-A27, BA-016)."""
     stored = await stored_settings(ctx.conn)
-    row = _row(ctx, answers)
+    row = _row(ctx, account)
     after = [*(kept for kept in stored if kept.key != row.key), row]
-    others = [a for a in await _accounts(ctx, control) if a.get("code") != answers["code"]]
+    others = [a for a in await _accounts(ctx, control) if a.get("code") != account["code"]]
     broken = set(control.would_be_off(after)) - set(control.would_be_off(stored))
     if bank_api.accounts_fit([*others, row.value]) and not broken & set(_READERS):
         return False
@@ -158,18 +156,17 @@ async def _answer(ctx: ModuleContext, value: str, control: ModuleControl) -> Non
     question = _next(answers)
     if question is None:
         return
-    options = _options(ctx, question, control)
+    options = _options(ctx, question)
     if options:
-        picked = next((v for v, title in options if value.casefold() == title.casefold()), None)
+        wanted = bank_api.fold(value)
+        picked = next((v for v, title in options if bank_api.fold(title) == wanted), None)
+    elif question.field == "bank":
+        picked = value if bank_api.bank_name_fits(value) else None
     else:
-        picked = value.upper() if question.field == "code" else value
-        fits = len(picked) <= _ANSWER_MAX_CHARS and bank_api.account_value_fits(question.field, picked)
-        picked = picked if fits else None
+        fits = len(value) <= _ANSWER_MAX_CHARS and bank_api.account_value_fits(question.field, value)
+        picked = value if fits else None
     if picked is None:
         await ctx.reply("AD-641", buttons=(_cancel(ctx),))
-        return
-    if question.field == "code" and await _taken(ctx, picked, control):
-        await ctx.reply("AD-642", buttons=(_cancel(ctx),), account=picked)
         return
     await _ask(ctx, {**answers, question.field: picked}, control)
 
@@ -185,14 +182,15 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
         return False
     answers = ctx.focus.state["answers"]
     await lock_settings(ctx.conn)
-    if await _refused(ctx, answers, control):  # another change may have come since the preview
+    account = await _derived(ctx, answers, control)
+    if await _refused(ctx, account, control):  # another change may have come since the preview
         return True
-    row = _row(ctx, answers)
+    row = _row(ctx, account)
     before = await history.stored(ctx, row.key)
-    ajustes = await history.stored(ctx, f"{bank_api.ACCOUNT_KEYS}{answers['code']}")  # on top of it (E-D520)
+    ajustes = await history.stored(ctx, f"{bank_api.ACCOUNT_KEYS}{account['code']}")  # on top of it (E-D520)
     await save_setting(ctx.conn, row)
     # A change made in Ajustes would stay on top of this one (E-D520).
-    await delete_setting(ctx.conn, f"{bank_api.ACCOUNT_KEYS}{answers['code']}")
+    await delete_setting(ctx.conn, f"{bank_api.ACCOUNT_KEYS}{account['code']}")
     await history.record(
         ctx,
         "module_setting_changed",
@@ -202,7 +200,7 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     await ctx.set_focus(screens.VIEW_STEP, {})
     restart = changes_what_runs(ctx, control.would_be_off(await stored_settings(ctx.conn)))
     back = module_fields.list_back(ctx, bank_api.NAME)
-    await ctx.reply("AD-630" if restart else "AD-629", buttons=(back,), setting=answers["code"])
+    await ctx.reply("AD-630" if restart else "AD-629", buttons=(back,), setting=account["code"])
     if restart:
         module_fields.restart_after_commit(ctx, control)
     return True
@@ -230,7 +228,7 @@ async def press(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl)
     question = _next(ctx.focus.state["answers"])
     if question is None or question.field != field:
         return False  # the button of a question already answered
-    options = _options(ctx, question, control)
+    options = _options(ctx, question)
     if int(row) >= len(options):
         return False
     await _answer(ctx, options[int(row)][1], control)
