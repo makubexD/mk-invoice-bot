@@ -14,7 +14,8 @@ Mark = Literal["✓", "✗", "?"]
 #: A document's number as a person may type it.
 DOC_NUMBER = re.compile(r"[A-Z0-9][A-Z0-9 -]{2,19}")
 
-_SERIE_NUMBER = re.compile(r"([A-Z0-9]{4})(?: ?- ?| )([0-9]{1,8})")
+#: A series holds a digit, so a four-letter word before a number ("guia 345") is no series.
+_SERIE_NUMBER = re.compile(r"((?=[A-Z]{0,3}[0-9])[A-Z0-9]{4})(?: ?- ?| )([0-9]{1,8})")
 
 
 def doc_number(text: str) -> str | None:
@@ -23,10 +24,13 @@ def doc_number(text: str) -> str | None:
     One spelling, so the same document typed and read is one document (R-E24, R-E25).
     """
     spaced = " ".join(unicodedata.normalize("NFKC", text).translate(DASHES).upper().split())
+    spaced = spaced.rstrip(" .")  # a sentence's full stop is no part of the number
     if DOC_NUMBER.fullmatch(spaced) is None or not any(ch.isdigit() for ch in spaced):
         return None
     found = _SERIE_NUMBER.fullmatch(spaced)
-    return f"{found[1]}-{found[2]}" if found else spaced
+    if found:
+        return f"{found[1]}-{found[2]}"
+    return None if " " in spaced else spaced  # words around a number are not the number
 
 
 _PLATE = r"(?=[0-9]{0,2}[A-Z])[A-Z0-9]{3}-[0-9]{3}"

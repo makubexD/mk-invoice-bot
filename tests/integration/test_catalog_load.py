@@ -620,7 +620,11 @@ async def test_log_line_holds_counts_only(live_conn: Conn, caplog: pytest.LogCap
         dry_run=False,
     )  # fmt: skip
 
-    text = " ".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
+    clock = {"created", "msecs", "relativeCreated", "asctime"}  # their digits hold "10.5" by chance
+    text = " ".join(
+        f"{r.getMessage()} { {k: v for k, v in r.__dict__.items() if k not in clock} }"
+        for r in caplog.records
+    )
     assert "catalog load finished" in text
     for private in ("Arroz", KNOWN_RUC, "secreto", "Proveedor Demo", "10.5"):
         assert private not in text
