@@ -24,6 +24,7 @@ from invoicebot.modules.receipts.screens import (
     TABLE,
     Seams,
     document_of,
+    send_card,
     values_of,
 )
 
@@ -102,7 +103,8 @@ async def _ask_category(ctx: ModuleContext, claim_id: int, start: int) -> bool:
         TABLE.button("more", ctx.texts[t.BUTTON_MORE], f"{claim_id}_{start + _PAGE}"),
         TABLE.button("more", ctx.texts[t.BUTTON_BACK], f"{claim_id}_0"),
     )
-    await ctx.reply(t.ASK_CATEGORY, buttons=(*rows, *turns))
+    back = (TABLE.button("card", ctx.texts[t.BUTTON_BACK], claim_id),) if start == 0 else ()
+    await ctx.reply(t.ASK_CATEGORY, buttons=(*rows, *turns, *back))
     return True
 
 
@@ -236,9 +238,21 @@ async def _ask_rejection(ctx: ModuleContext, seams: Seams, _msg: InboundMessage,
 
 
 async def _ask_reason(ctx: ModuleContext, claim_id: int) -> None:
-    """Ask why, with the button that skips the reason (R-U14)."""
+    """Ask why, with the button that skips the reason and the one back to the card (R-U14, R-K46)."""
     skip = TABLE.button("noreason", ctx.texts[t.BUTTON_NO_REASON], claim_id)
-    await ctx.reply(t.ASK_REJECTION, buttons=(skip,))
+    back = TABLE.button("card", ctx.texts[t.BUTTON_BACK], claim_id)
+    await ctx.reply(t.ASK_REJECTION, buttons=(skip, back))
+
+
+@TABLE.screen("card")
+async def _card(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Show the card again after stepping back from a decision (R-K46)."""
+    claim = await _pending(ctx, seams, arg)
+    if claim is None:
+        await ctx.reply(t.SETTLED)
+        return
+    await _close_question(ctx, claim.id)
+    await send_card(ctx, seams, claim, (ctx.person,))
 
 
 async def _reject(ctx: ModuleContext, seams: Seams, claim: claims.Claim, reason: str) -> None:

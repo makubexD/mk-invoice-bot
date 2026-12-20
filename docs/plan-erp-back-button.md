@@ -3,16 +3,16 @@
 Screens and decisions: `docs/mockups-back-button.md` (approved by the owner 2026-12-20). One PR per phase, in this
 order. Each phase writes its own `docs/plan-erp-back-button-<phase>.md` when it starts.
 
-| Phase | What                                                              | Plan                                               |
-| ----- | ----------------------------------------------------------------- | -------------------------------------------------- |
-| 1     | The shared mechanism and Gastos                                   | `plan-erp-back-button-gastos.md`, done 2026-12-20  |
-| 2     | Sales                                                             | `plan-erp-back-button-sales.md`, done 2026-12-20   |
-| 3     | Purchases                                                         | taken by the catalog lane (2026-12-20)             |
-| 4     | Catalog                                                           | taken by the catalog lane (2026-12-20)             |
-| 5     | Admin                                                             | taken by sunat-hardening (2026-12-20)              |
-| 6     | Exports                                                           | `plan-erp-back-button-exports.md`, done 2026-12-20 |
-| 7     | Receipts, Bank and Results                                        | not written                                        |
-| 8     | Capture (invoices) and the kernel's own questions; not ERP module | not written, its own plan                          |
+| Phase | What                                                                                                   | Plan                                               |
+| ----- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| 1     | The shared mechanism and Gastos                                                                        | `plan-erp-back-button-gastos.md`, done 2026-12-20  |
+| 2     | Sales                                                                                                  | `plan-erp-back-button-sales.md`, done 2026-12-20   |
+| 3     | Purchases                                                                                              | taken by the catalog lane (2026-12-20)             |
+| 4     | Catalog                                                                                                | taken by the catalog lane (2026-12-20)             |
+| 5     | Admin                                                                                                  | taken by sunat-hardening (2026-12-20)              |
+| 6     | Exports                                                                                                | `plan-erp-back-button-exports.md`, done 2026-12-20 |
+| 7     | Receipts, Bank and Results: 7a Receipts done (`plan-erp-back-button-receipts.md`); 7b Bank, 7c Results | not written (Bank, Results)                        |
+| 8     | Capture (invoices) and the kernel's own questions; not ERP module                                      | not written, its own plan                          |
 
 **Mechanism.** A question's focus state keeps `trail`: the earlier questions of the same flow as `[step, state]`
 pairs, oldest first. A flow is the states that share one `ask` token. "Volver" reopens the last pair with the step's
