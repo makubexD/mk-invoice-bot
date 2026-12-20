@@ -47,7 +47,9 @@ FIGURE_NAMES: dict[Figure, str] = {
 BANK = Catalog(
     "BA-",
     {
-        "BA-001": "Faltan por enviar ({n}):\n{lines}\nEnvíamelos como PDF, en cualquier orden.",
+        "BA-001": (
+            "Faltan por enviar ({n}):\n{lines}\nEnvíamelos como PDF o juntos en un .zip, en cualquier orden."
+        ),
         "BA-002": "{account} · {month} {year}. {action} {name}.\nPor enviar: {n}.",
         "BA-003": "Faltan estados de cuenta de meses anteriores ({n}){also}:\n{lines}",
         "BA-004": "Están todos los estados de cuenta hasta {month}.",
@@ -136,6 +138,11 @@ BANK = Catalog(
         ),
         "BA-042": "Escribe una sola dirección de correo, como estados@banco.example.",
         "BA-043": "Faltan por enviar ({n}):\n{lines}",
+        "BA-050": "Sin cambios, no parecen estados de cuenta: {names}.",
+        "BA-051": "No pude abrir con las claves guardadas: {names}. Envía sin clave lo que falte.",
+        "BA-052": "No pude abrir el .zip. Si pesa mucho, envíalo en partes o manda los PDF sueltos.",
+        "BA-053": "El .zip no tiene archivos.",
+        "BA-054": "El .zip trae demasiados archivos o pesa demasiado. Envíalo en partes.",
         "BA-060": "Parece el estado de cuenta {account} de {month} {year}. ¿Qué es?",
         "BA-061": (
             "No respondiste: traté el archivo como factura. Si era el estado de cuenta, envíalo otra vez "
@@ -216,6 +223,7 @@ BANK = Catalog(
         "also": ("lo que se añade si falta el último mes", " además de noviembre"),
         "n": ("cuántos faltan", "2"),
         "name": ("el nombre del archivo", "2026-11_soles.pdf"),
+        "names": ("los archivos que no se tomaron", "nota.txt, factura.pdf"),
         "BA-509.n": ("cuántas líneas más hay", "2"),
         "period": ("el periodo que dice el PDF", "01/11 al 15/11"),
         "year": ("el año", "2026"),

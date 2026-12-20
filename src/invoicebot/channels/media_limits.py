@@ -15,7 +15,7 @@ import zipfile
 import zlib
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import Literal
+from typing import IO, Literal
 
 from invoicebot.channels.base import AttachmentKind
 from invoicebot.config.models import MediaLimits, MediaMaxBytes
@@ -75,6 +75,7 @@ _BYTES_FOR_KIND: dict[AttachmentKind, Callable[[MediaMaxBytes], int]] = {
     "photo": lambda caps: caps.image,
     "pdf": lambda caps: caps.pdf,
     "xml": lambda caps: caps.xml,
+    "zip": lambda caps: caps.zip,
 }
 
 #: Document mime types every channel keeps, mapped to their attachment kind (R-1.4).
@@ -145,6 +146,13 @@ def document_kind(mime: str) -> AttachmentKind | None:
     return DOCUMENT_KINDS.get(mime)
 
 
+def is_zip_document(mime: str, name: str | None) -> bool:
+    """Return whether a channel document is a .zip the bank step may take (R-G55)."""
+    if mime in {"application/zip", "application/x-zip-compressed"}:
+        return True
+    return mime == "application/octet-stream" and name is not None and name.lower().endswith(".zip")
+
+
 async def write_capped_stream(
     chunks: AsyncIterator[bytes],
     path: Path,
@@ -188,7 +196,7 @@ def _append_bytes(path: Path, data: bytes) -> None:
         file.write(data)
 
 
-def check_zip(path: Path, max_entries: int, max_ratio: int) -> None:
+def check_zip(path: Path | IO[bytes], max_entries: int, max_ratio: int) -> None:
     """Reject a zip with too many entries or too much compression.
 
     Only the central directory is read; no entry is extracted or decompressed.

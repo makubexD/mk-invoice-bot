@@ -319,6 +319,31 @@ def test_document_with_unsupported_mime_has_no_attachment(index: ProfileIndex) -
     assert message.refused_file
 
 
+def test_zip_document_is_refused_and_kept_as_archive(index: ProfileIndex) -> None:
+    """R-G55: a .zip document is refused and keeps its cleaned name as an archive."""
+    document = {"id": "MEDIA5", "mime_type": "application/zip", "filename": "../estados.ZIP"}
+    message = _only(_parse(_payload(_message(message_type="document", document=document)), index))
+
+    assert message.refused_file
+    assert message.attachments == []
+    assert message.archive == Attachment(
+        kind="zip", media_ref="MEDIA5", mime="application/zip", size=0, name="estados.ZIP"
+    )
+
+
+def test_docx_document_is_refused_without_archive(index: ProfileIndex) -> None:
+    """R-G55: a document that is not a .zip keeps no archive."""
+    document = {
+        "id": "MEDIA6",
+        "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "filename": "carta.docx",
+    }
+    message = _only(_parse(_payload(_message(message_type="document", document=document)), index))
+
+    assert message.refused_file
+    assert message.archive is None
+
+
 def test_text_nul_is_replaced_with_a_space(index: ProfileIndex) -> None:
     """R-12.8: a NUL in the text body becomes a space so the text can be stored."""
     message = _only(_parse(_payload(_message(text={"body": "ho\x00la"})), index))

@@ -16,6 +16,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mappi
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum
 from functools import partial
 from typing import Any, Protocol, cast
 
@@ -34,6 +35,7 @@ from invoicebot.kernel.registry import (
 )
 from invoicebot.kernel.storage import DriveItem, Folders
 from invoicebot.kernel.texts import LiveTexts
+from invoicebot.kernel.zip_files import Entry, Unopened
 from invoicebot.modules.bank import coverage, ids, lines, statement, store
 from invoicebot.modules.bank.names import (
     account_label,
@@ -67,6 +69,14 @@ class Seams:
     media: Media
     lines_on: bool
     admins: tuple[str, ...]
+    unzip: Callable[[bytes], list[Entry] | Unopened] | None = None
+
+
+class _Left(Enum):
+    """Why a PDF was left unfiled with its answer still to give."""
+
+    NOT_STATEMENT = "not_statement"
+    LOCKED = "locked"
 
 
 class Answers(Protocol):
@@ -221,21 +231,21 @@ async def recognise(
 async def take_statement(
     ctx: ModuleContext, msg: InboundMessage, settings: BankSettings, seams: Seams, reading: asyncio.Lock
 ) -> None:
-    """Take the file in ``msg``: refuse what is not a PDF now, read a PDF after the commit (R-G33).
+    """Take the file in ``msg``: read a PDF or a .zip after the commit, refuse the rest now (R-G33, R-G55).
 
     ``reading`` is shared by every call, so one statement is read at a time.
     """
-    if msg.attachments[0].kind != "pdf":
+    if msg.attachments[0].kind not in ("pdf", "zip"):
         await _not_a_statement(ctx, msg)
         return
-    # shortcut: the job lives in memory, so a restart loses it and the person sends the PDF again.
+    # shortcut: the job lives in memory, so a restart loses it and the person sends the file again.
     ctx.after_commit(partial(_read_and_file, msg, settings, seams, reading))
 
 
 async def _read_and_file(
     msg: InboundMessage, settings: BankSettings, seams: Seams, reading: asyncio.Lock, task: TaskContext
 ) -> None:
-    """Answer the PDF in ``msg``: file it as a statement, or say why it is not one (R-G33, D13).
+    """Answer the file in ``msg``: file its statements, or say why one is not filed (R-G33, R-G55, D13).
 
     Raises:
         StorageUnavailable: Drive failed; nothing is recorded and sending it again works (D10).
@@ -246,7 +256,10 @@ async def _read_and_file(
     source = _Upload(msg)
     async with reading:
         try:
-            await _answer_pdf(task, source, settings, seams)
+            if msg.attachments[0].kind == "zip":
+                await _answer_zip(task, source, settings, seams)
+            else:
+                await _answer_pdf(task, source, settings, seams)
         except Exception:  # R-K14: whatever failed, the person hears it; the caller logs the type
             async with _answering(task, source) as ctx:
                 await ctx.reply(K_MODULE_FAILED)
@@ -282,24 +295,43 @@ async def file_statement(
         TimeoutError: the unlock helper ran out of time.
         RuntimeError: the unlock helper failed.
     """
-    unlocked = await _open_pdf(task, source, data, seams, settings)
-    if unlocked is None:
+    left = await _take_pdf(task, source, data, settings, seams)
+    if left is None:
         return
+    async with _answering(task, source) as ctx:
+        if left is _Left.LOCKED:
+            await ctx.reply(source.outcomes.locked, record=ids.RECORD)
+        else:
+            await source.not_statement(ctx)
+
+
+async def _take_pdf(
+    task: TaskContext, source: Source, data: bytes, settings: BankSettings, seams: Seams
+) -> _Left | None:
+    """File ``data`` as a statement or say why not; return what the caller still has to say about it."""
+    names = [a.password_secret for a in settings.active_accounts if a.password_secret]
+    try:
+        unlocked = await seams.unlocker.unlock(data, names)
+    except PdfLocked:
+        return _Left.LOCKED
+    except PdfUnreadable:
+        return _Left.NOT_STATEMENT
     # In a thread: it scans text nobody vouches for.
     found = await asyncio.to_thread(statement.match, unlocked.text, settings.active_accounts)
     if isinstance(found, statement.Matched):
         await _file(task, source, found, unlocked, settings, seams)
-        return
+        return None
+    if isinstance(found, statement.NotStatement):
+        return _Left.NOT_STATEMENT
     async with _answering(task, source) as ctx:
         await _refuse(ctx, source, found)
+    return None
 
 
 async def _refuse(
-    ctx: Answers,
-    source: Source,
-    found: statement.WrongCurrency | statement.NotOneMonth | statement.NotStatement,
+    ctx: Answers, source: Source, found: statement.WrongCurrency | statement.NotOneMonth
 ) -> None:
-    """Say why an opened PDF is not filed."""
+    """Say why a statement is not filed."""
     match found:
         case statement.WrongCurrency():
             await ctx.reply(
@@ -315,24 +347,48 @@ async def _refuse(
                 account=account_label(ctx.texts, found.account),
                 period=found.period_text,
             )
-        case statement.NotStatement():
-            await source.not_statement(ctx)
 
 
-async def _open_pdf(
-    task: TaskContext, source: Source, data: bytes, seams: Seams, settings: BankSettings
-) -> UnlockedPdf | None:
-    """The PDF opened, or None after answering why it cannot be."""
+async def _answer_zip(task: TaskContext, source: _Upload, settings: BankSettings, seams: Seams) -> None:
+    """Take each PDF of the zip in turn, then name the files that were left out (R-G55).
+
+    No answer offers "Es una factura": its button would hand capture the whole zip.
+    """
+    entries = await _open_zip(task, source, seams)
+    left: dict[_Left, list[str]] = {}
+    # shortcut: a Drive or unlock helper failure ends the whole zip, with no summary of the names left out.
+    # Sending it again works: months already filed only say so.
+    for entry in entries:
+        outcome = (
+            _Left.NOT_STATEMENT
+            if entry.data is None
+            else await _take_pdf(task, source, entry.data, settings, seams)
+        )
+        if outcome is not None:
+            left.setdefault(outcome, []).append(entry.name)
+    if not left:
+        return
+    async with _answering(task, source) as ctx:
+        for outcome, text_id in ((_Left.NOT_STATEMENT, "BA-050"), (_Left.LOCKED, "BA-051")):
+            if outcome in left:
+                await ctx.reply(text_id, record=ids.RECORD, names=", ".join(left[outcome]))
+
+
+async def _open_zip(task: TaskContext, source: _Upload, seams: Seams) -> list[Entry]:
+    """The files of the sent zip, or none after answering why there are none."""
+    assert seams.unzip is not None  # noqa: S101  # nosec B101  # a zip arrives only when it is set
     try:
-        names = [a.password_secret for a in settings.active_accounts if a.password_secret]
-        return await seams.unlocker.unlock(data, names)
-    except PdfLocked:
-        async with _answering(task, source) as ctx:
-            await ctx.reply(source.outcomes.locked, record=ids.RECORD)
-    except PdfUnreadable:
-        async with _answering(task, source) as ctx:
-            await source.not_statement(ctx)
-    return None
+        file = await seams.media.read(source.msg.channel, source.msg.attachments[0])
+    except MediaRefused:
+        opened: list[Entry] | Unopened = Unopened.BROKEN
+    else:
+        opened = await asyncio.to_thread(seams.unzip, file.data)
+    if isinstance(opened, list) and opened:
+        return opened
+    text_id = {Unopened.BROKEN: "BA-052", Unopened.TOO_BIG: "BA-054"}
+    async with _answering(task, source) as ctx:
+        await ctx.reply("BA-053" if isinstance(opened, list) else text_id[opened], record=ids.RECORD)
+    return []
 
 
 async def _not_a_statement(ctx: ModuleContext, msg: InboundMessage) -> None:

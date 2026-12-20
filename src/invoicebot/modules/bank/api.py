@@ -17,6 +17,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import zip_files
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import (
@@ -218,6 +219,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         deps.media,
         lines_on=lines_on,
         admins=admins(roles.owner_profile, roles.admin_profiles),
+        unzip=(None if deps.media_limits is None else partial(zip_files.unpack, limits=deps.media_limits)),
     )
     reading = asyncio.Lock()
     mail_wired = erp.mail is not None and deps.company_mail is not None
@@ -261,7 +263,12 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         catalog=BANK,
         daily=reminder_tasks(settings, deps.folders, mail_wired),
         periodic=tuple(periodic),
-        files=FileSteps(frozenset({ids.WAITING}), _no_record, ids.WAITING),
+        files=FileSteps(
+            frozenset({ids.WAITING}),
+            _no_record,
+            ids.WAITING,
+            zips=deps.media_limits is not None,
+        ),
         settings=settings,
         mail=mail,
         offer=offer,

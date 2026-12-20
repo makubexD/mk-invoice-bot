@@ -47,6 +47,7 @@ _MIME_BY_KIND: dict[AttachmentKind, str] = {
     "photo": "image/jpeg",
     "pdf": "application/pdf",
     "xml": "application/xml",
+    "zip": "application/zip",
 }
 
 

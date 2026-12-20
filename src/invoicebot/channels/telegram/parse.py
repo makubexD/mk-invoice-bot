@@ -31,7 +31,7 @@ from invoicebot.channels.base import (
     shared_card,
     split_lines,
 )
-from invoicebot.channels.media_limits import document_kind
+from invoicebot.channels.media_limits import document_kind, is_zip_document
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.telegram.client import GETFILE_MAX_BYTES, int_value
@@ -97,6 +97,7 @@ class _Content:
     text: str = ""
     attachments: list[Attachment] = field(default_factory=list)
     refused_file: bool = False
+    archive: Attachment | None = None
     shared_card: SharedCard | None = None
 
 
@@ -180,6 +181,7 @@ def _parse_message(
                 text_lines=split_lines(content.text),
                 attachments=content.attachments,
                 refused_file=content.refused_file,
+                archive=content.archive,
                 shared_card=content.shared_card,
                 reply_to_external_id=_reply_to(message, chat_id),
                 received_at=received_at,
@@ -360,7 +362,8 @@ def _document_content(document: object, text: str) -> _Content | None:
     if kind is None and mime == _OCTET_STREAM_MIME and _is_xml_name(file_name):
         kind, mime = "xml", _XML_MIME
     if kind is None:
-        return _Content(text=text, refused_file=True)
+        archive = _zip_archive(mime, file_name, file_id, _file_size(document))
+        return _Content(text=text, refused_file=True, archive=archive)
     attachment = Attachment(
         kind=kind,
         media_ref=file_id,
@@ -369,6 +372,15 @@ def _document_content(document: object, text: str) -> _Content | None:
         name=clean_file_name(file_name),
     )
     return _Content(text=text, attachments=[attachment])
+
+
+def _zip_archive(mime: str, file_name: str | None, file_id: str, size: int) -> Attachment | None:
+    """Return the refused .zip kept for a step that takes one (R-G55), or ``None``."""
+    if not is_zip_document(mime, file_name):
+        return None
+    return Attachment(
+        kind="zip", media_ref=file_id, mime="application/zip", size=size, name=clean_file_name(file_name)
+    )
 
 
 def _is_xml_name(file_name: str | None) -> bool:
