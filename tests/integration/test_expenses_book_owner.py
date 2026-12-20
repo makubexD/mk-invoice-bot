@@ -218,6 +218,41 @@ async def test_sync_leaves_equal_rows_alone_when_the_bot_row_cannot_be_told_apar
     assert result.gone == []
 
 
+async def test_sync_reports_a_deleted_equal_owner_row(db_pool: Pool) -> None:
+    """R-G17: an owner row equal to the bot row is retired when the owner deletes it after a shift."""
+    sheet = FakeSheet()
+    await _open_expense(db_pool, sheet)
+    bot = (await _rows(db_pool))[0]
+    for row in (7, 8):
+        sheet.seed("book-sheet-id", "2026", row, book.row_values(replace(bot, sheet_row=row)))
+    _owner(sheet, 9, "ITF")
+    await _sync(db_pool, sheet)
+    await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
+    _insert(sheet, 3, "COMISION")
+    await _sync(db_pool, sheet)
+    _remove(sheet, 11)
+    result = await _sync(db_pool, sheet)
+    assert [r.origin for r in result.gone] == ["owner"]
+    present_equal = [r for r in await _rows(db_pool) if r.state == "present" and r.concept == bot.concept]
+    assert len(present_equal) == 2
+
+
+async def test_sync_records_a_hand_typed_equal_row_after_a_shift(db_pool: Pool) -> None:
+    """R-G17: a row typed equal to a shifted bot row is added as a new owner occurrence."""
+    sheet = FakeSheet()
+    await _open_expense(db_pool, sheet)
+    bot = (await _rows(db_pool))[0]
+    sheet.seed("book-sheet-id", "2026", 7, book.row_values(replace(bot, sheet_row=7)))
+    _owner(sheet, 8, "ITF")
+    await _sync(db_pool, sheet)
+    await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
+    _insert(sheet, 3, "COMISION")
+    await _sync(db_pool, sheet)
+    sheet.seed("book-sheet-id", "2026", 11, book.row_values(replace(bot, sheet_row=11)))
+    result = await _sync(db_pool, sheet)
+    assert (result.added, result.gone) == (1, [])
+
+
 async def test_sync_keeps_two_identical_bot_rows_when_the_owner_inserts_above(db_pool: Pool) -> None:
     """R-G17: two equal bot rows shifted down are both kept, with no owner row or gone row for them."""
     sheet = FakeSheet()
