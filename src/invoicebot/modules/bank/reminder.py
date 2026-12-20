@@ -35,7 +35,7 @@ def status_message(
     missing: dict[str, list[tuple[int, int]]],
     last: tuple[int, int],
     settings: BankSettings,
-    unrecorded: Mapping[str, object] | None = None,
+    unrecorded: Mapping[str, list[tuple[int, int]]] | None = None,
 ) -> Status:
     """Pick the BA text for ``missing`` (per account code) given the last closed month ``last`` (D3).
 
@@ -47,6 +47,11 @@ def status_message(
         return Status(_NO_TOTALS, {"month": month, "lines": "\n".join(capped(texts, lines))}, ids.RECORD)
     if not missing:
         return Status(_ALL_FILED, {"month": month}, ids.RECORD)
+    if unrecorded:
+        merged = {code: list(months) for code, months in missing.items()}
+        for code, months in unrecorded.items():
+            merged[code] = sorted({*merged.get(code, []), *months})
+        missing = merged
     accounts = [account for account in settings.active_accounts if account.code in missing]
     older = {account.code: [m for m in missing[account.code] if m < last] for account in accounts}
     if any(older.values()):

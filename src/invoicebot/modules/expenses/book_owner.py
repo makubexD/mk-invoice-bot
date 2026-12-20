@@ -168,15 +168,42 @@ async def _mark_gone(conn: Conn, now: datetime, row: BookRow) -> None:
     await _audit(conn, now, row, "book_row_gone", {"sheet_row": row.sheet_row})
 
 
+async def _held_digests(conn: Conn, book: BookSettings) -> dict[str, int]:
+    """Count this book's present owner and backfill rows by digest."""
+    held: dict[str, int] = defaultdict(int)
+    for row in await _book_rows(conn, "owner", "backfill"):
+        if row.state == "present" and _held_in(row, book):
+            held[_row_digest(row)] += 1
+    return held
+
+
+def _choose_equal(free: dict[int, _SheetRow], equal: list[int], held: dict[str, int]) -> int:
+    """Pick the equal row a bot row reserves: one no present owner row accounts for, with an empty K."""
+    counts: dict[str, int] = defaultdict(int)
+    for found in free.values():
+        counts[found.digest] += 1
+    return max(
+        equal,
+        key=lambda n: (
+            counts[free[n].digest] > held.get(free[n].digest, 0),
+            _plain(free[n].cells[_TAG_INDEX]) == "",
+            n,
+        ),
+    )
+
+
 async def _match_bot_rows(
     conn: Conn, now: datetime, book: BookSettings, free: dict[int, _SheetRow]
 ) -> list[BookRow]:
     """Match each present bot row to a sheet row, at its own place first, else to the one equal row.
 
-    With several equal rows the bot row cannot be told from the owner's, so it is not matched; returns the
-    ones not found. A pending bot row still equal to the sheet row it was written to claims it too: the first
-    load runs in another process and may read between the bot's write and its mark."""
+    With several equal rows the bot row cannot be told from the owner's: after the loop, one of the still
+    free rows equal to it that no present owner row accounts for is counted as its own and the rest are left
+    for the owner rows by count. Returns the bot rows no longer found. A pending bot row still equal to the
+    sheet row it was written to claims it too: the first load runs in another process and may read between
+    the bot's write and its mark."""
     gone: list[BookRow] = []
+    unsure: list[tuple[BookRow, set[str]]] = []
     held = [r for r in await _book_rows(conn, "bot") if _held_in(r, book)]
     for row in (r for r in held if r.state == "pending"):
         if row.sheet_row is None or row.sheet_row not in free:
@@ -190,8 +217,7 @@ async def _match_bot_rows(
         if place is None or not same_values(free[place].cells, row, concepts):
             equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
             if len(equal) > 1:
-                for number in equal:  # the bot row cannot be told from the owner's: leave all of them alone
-                    del free[number]
+                unsure.append((row, concepts))
                 continue
             place = equal[0] if equal else None
         if place is None:
@@ -200,6 +226,16 @@ async def _match_bot_rows(
             continue
         await _set_sheet_row(conn, row, place)
         del free[place]
+    owner_held = await _held_digests(conn, book)
+    for row, concepts in unsure:
+        equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
+        if equal:
+            # The bot row cannot be told from its equals, so one of them is counted as its own: a free row
+            # no present owner row accounts for; the rest are matched to owner rows by count.
+            del free[_choose_equal(free, equal, owner_held)]
+        else:
+            await _mark_gone(conn, now, row)
+            gone.append(row)
     return gone
 
 
@@ -224,20 +260,22 @@ def months_allowed(row_date: date) -> set[tuple[int, int]]:
 async def _linked_expense(
     conn: Conn, concept: str, row_date: date | None
 ) -> tuple[Expense | None, names.ParsedConcept | None]:
-    """Return the bot expense a concept names (same number and name, month within two before the row)."""
+    """Return the bot expense a concept names: same number and name, latest month within two before."""
     parsed = names.parse_concept(concept)
     if parsed is None or row_date is None:
         return None, None
     cur = await conn.execute("SELECT id FROM expenses_expenses WHERE nn = %s", (parsed.nn,))
+    best: Expense | None = None
     for (expense_id,) in await cur.fetchall():
         expense = await expenses.get(conn, expense_id)
         if (
             expense is not None
             and fold_name(names.short_name_of(expense.folder_name)) == fold_name(parsed.name)
             and (expense.year, expense.month) in months_allowed(row_date)
+            and (best is None or (expense.year, expense.month) > (best.year, best.month))
         ):
-            return expense, parsed
-    return None, parsed
+            best = expense
+    return best, parsed
 
 
 def to_cents(value: Decimal) -> Decimal:
@@ -308,7 +346,11 @@ async def _insert_owner_row(
 
 
 async def _match_owner_rows(
-    conn: Conn, now: datetime, book: BookSettings, free: dict[int, _SheetRow], origin: Origin
+    conn: Conn,
+    now: datetime,
+    book: BookSettings,
+    free: dict[int, _SheetRow],
+    origin: Origin,
 ) -> tuple[int, list[BookRow]]:
     """Match the sheet rows left over to the owner rows of the same content; add or retire the rest."""
     owners = await _book_rows(conn, "owner", "backfill")

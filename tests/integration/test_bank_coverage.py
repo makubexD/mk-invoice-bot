@@ -111,6 +111,17 @@ async def test_missing_counts_files_rows_and_legacy_names(conn: Conn) -> None:
     assert await coverage.missing(conn, folders, settings, LAST) == {}
 
 
+async def test_missing_ignores_a_file_named_for_another_year(conn: Conn) -> None:
+    """R-G31: a 2025-11 file in the 2026 folder does not count as November 2025 filed."""
+    folders, root = _drive()
+    settings = _settings({**BA, "first_month": "2025-11"}, folder_id=root)
+    path = "root/EECC/Banco A/Soles/2026"
+    await _put(folders, path, "2025-11_BA-PEN_PEN_1234.pdf")
+    await _put(folders, path, "2026-01_BA-PEN_PEN_1234.pdf")
+    gaps = await coverage.missing(conn, folders, settings, (2026, 1))
+    assert gaps == {"BA-PEN": [(2025, 11), (2025, 12)]}
+
+
 async def test_missing_ignores_other_accounts_and_folders(conn: Conn) -> None:
     """R-G31: another account's file, or a sub-folder named like a statement, covers nothing."""
     folders, root = _drive()

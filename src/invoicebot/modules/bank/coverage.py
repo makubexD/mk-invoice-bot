@@ -71,7 +71,7 @@ async def missing(
 ) -> dict[str, list[tuple[int, int]]]:
     """Per active account, the months from its first to ``last`` that nothing shows as filed.
 
-    Each year folder is listed once and never created; an account with nothing missing is left out. With
+    Each year folder is listed once and never created; an account with nothing missing is left out.
     A month counts as filed when its file is in Drive (R-G31, E-D670); ``unrecorded`` lists the months whose
     totals were never recorded, and it does not read Drive.
 
@@ -91,7 +91,11 @@ async def missing(
                 continue
             if folder_id not in listings:
                 listings[folder_id] = await folders.children(folder_id)
-            in_drive |= _files_reading_as(account, listings[folder_id])
+            in_drive |= {
+                (file_year, month)
+                for file_year, month in _files_reading_as(account, listings[folder_id])
+                if file_year == year
+            }
         left = [month for month in wanted if month not in in_drive]
         if left:
             gaps[account.code] = left
