@@ -1367,7 +1367,7 @@ async def test_zip_files_the_good_statement_and_names_the_failed_one_in_ba055(
     replies = await bank.send(data, ZIP, "estados.zip")
 
     assert [r.rule_id for r in replies] == ["BA-002", "BA-055", "K-033"]
-    assert replies[1].text == f"{HEADING}No pude archivar: soles.pdf."
+    assert replies[1].text == f"{HEADING}No pude archivar: soles.pdf. Envíalos de nuevo en un momento."
     folder_id = await bank.year_folder("Banco B", "Dolares")
     assert list(bank.folders.files_in(folder_id)) == [NAME_USD]
     assert list(await bank.rows()) == ["BB-USD"]

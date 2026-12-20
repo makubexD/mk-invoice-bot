@@ -18,7 +18,7 @@ Files: `src/invoicebot/kernel/zip_files.py`, `src/invoicebot/modules/bank/intake
 
 - `Entry` gets `too_big: bool = False`: `True` only for a `.pdf` member over the cap (by its declared size or by
   what is read); `data` stays `None`.
-- New texts after `BA-054`, verbatim: `BA-055` "No pude archivar: {names}." and `BA-056` "Sin cambios, pesan
+- New texts after `BA-054`, verbatim: `BA-055` "No pude archivar: {names}. Envíalos de nuevo en un momento." and `BA-056` "Sin cambios, pesan
   demasiado: {names}."
 - `_Left` gets `TOO_BIG` and `FAILED`. A `too_big` entry is `TOO_BIG` (BA-056), not `NOT_STATEMENT`.
 - In `_answer_zip`, `StorageUnavailable`, `TimeoutError` and `RuntimeError` from one `_take_pdf` mark that name
