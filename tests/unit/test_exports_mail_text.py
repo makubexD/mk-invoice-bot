@@ -46,6 +46,15 @@ def test_loading_reads_only_a_loading_line_with_day_and_month(text: str, found: 
         ("carga 10/12 de 8-10 am", time(8, 0)),
         ("carga 10/12 2 contenedores a las 10 am", time(10, 0)),
         ("carga 10/12 5pm de 8 a 10 am", time(17, 0)),
+        ("carga 10/12 de 10 a 12 am", time(10, 0)),
+        ("carga 10/12 de 11 a 12 am", time(11, 0)),
+        ("carga 10/12 de 2 a 3 contenedores, de 8 a 10 am", time(8, 0)),
+        ("carga 10/12 de 20 a 25 cajas de 8 a 10 am", time(8, 0)),
+        ("carga 10/12 de 8 – 10 am", time(8, 0)),
+        ("carga 10/12 de 8—10 am", time(8, 0)),
+        ("carga 10/12 lote de 3 5pm", time(17, 0)),
+        ("carga 10/12 desde las 8 hasta las 10 am", time(8, 0)),
+        ("carga 10/12 de 8.30 a 10 am", time(8, 30)),
     ],
 )
 def test_loading_a_time_range_offers_its_start(text: str, hour: time) -> None:
