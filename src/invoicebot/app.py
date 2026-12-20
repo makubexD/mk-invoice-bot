@@ -155,7 +155,7 @@ from invoicebot.ops.google_signin import (
     finish,
 )
 from invoicebot.ops.housekeeping import housekeep
-from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
+from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_is_due, refresh_padron
 from invoicebot.ops.reset import BackgroundReset
 from invoicebot.ops.selfcheck import Watch, disk_used_pct, selfcheck_forever
 from invoicebot.ops.supervision import Supervision
@@ -1959,9 +1959,11 @@ async def _run_backup(settings: Settings, cfg: Config, pool: Pool, drive: Drive)
 
 
 async def _run_padron_refresh(pool: Pool, http: httpx.AsyncClient, cfg: Config, data_dir: Path) -> None:
-    """Refresh the padrón on its configured weekday; a failed download is logged and fails the run (S12.4)."""
-    today = await _owner_today(pool, cfg.owner.timezone)
-    if today.weekday() != cfg.sunat.padron.weekday:
+    """Refresh the padrón when due, catching up after a missed week or failed run (BR-O10).
+
+    A failed download is logged and fails the run (S12.4).
+    """
+    if not await refresh_is_due(pool, cfg.sunat.padron, cfg.owner.timezone):
         return
     try:
         await refresh_padron(pool, http, cfg.sunat.padron, data_dir)
