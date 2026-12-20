@@ -211,7 +211,7 @@ def _unanswered(line: bank_api.OpenLine) -> bool:
 
 def _linkable(line: bank_api.OpenLine) -> bool:
     """Tell whether an open line may still be linked to a book row added later (E-D740)."""
-    return _unanswered(line) or line.answer in ("later", "expense", "sale")
+    return _kind_of(line) == "other" and (_unanswered(line) or line.answer in ("later", "expense", "sale"))
 
 
 def _matching_line(line: bank_api.OpenLine) -> matching.Line:

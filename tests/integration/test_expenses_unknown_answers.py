@@ -520,6 +520,45 @@ async def test_a_100_character_name_is_cut(db_pool: Pool, tmp_path: Path) -> Non
     assert await _line(db_pool) == ("loan", cut, row.id, False)
 
 
+async def test_a_name_typed_after_the_line_was_answered_replies_ga_571_and_goes_home(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G45: a name typed after the line was answered replies GA-571 once and leaves the focus home."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),))
+    await chat.press(_id("loan"))
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(conn, ("BA-PEN", 2026, 11, 1), "exchange", row_id=901)
+        await conn.commit()
+
+    replies = await chat.send("Ana")
+
+    assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
+    assert await _focus(db_pool) == ("expenses", "home", {})
+    again = await chat.send("Ana")
+    assert [sent.rule_id for sent in again] == ["GA-001"]
+    assert await _rows(db_pool) == []
+
+
+async def test_a_stale_button_while_a_name_is_asked_drops_the_name_focus(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G45: a button for a stale line drops the name focus before refusing it."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),))
+    await chat.press(_id("loan"))
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(conn, ("BA-PEN", 2026, 11, 1), "exchange", row_id=901)
+        await conn.commit()
+
+    replies = await chat.press(_id("xo"))
+
+    assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
+    assert await _focus(db_pool) == ("expenses", "home", {})
+
+
 async def test_an_empty_name_asks_again(db_pool: Pool, tmp_path: Path) -> None:
     """R-G45: an empty or blank typed name asks for it again and stores nothing."""
     sheet, folders = FakeSheet(), FakeFolders("root")

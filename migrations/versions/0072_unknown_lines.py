@@ -39,7 +39,9 @@ def downgrade() -> None:
     """Unlink and delete movement rows, restore both checks and drop the two columns."""
     op.execute(
         """
-        UPDATE bank_lines SET book_row_id = NULL, answer = NULL, counterpart = NULL
+        UPDATE bank_lines SET book_row_id = NULL,
+            answer = CASE WHEN asked_row_id IS NOT NULL THEN 'gone' END,
+            counterpart = NULL
         WHERE book_row_id IN (SELECT id FROM expenses_book_rows WHERE kind IN ('movement', 'transfer'))
         """
     )

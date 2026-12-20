@@ -43,6 +43,7 @@ DAY = date(2026, 11, 14)
 async def _no_expenses(db_pool: Any) -> AsyncIterator[None]:
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
+        await conn.execute("DELETE FROM k_grants")
         await conn.execute(
             "INSERT INTO k_people (profile_id, display_name, source, active, created_at) "
             "VALUES (%s, %s, 'config', true, %s) "
@@ -593,6 +594,27 @@ async def test_an_itf_or_fee_row_is_never_taken(db_pool: Any, env: ExpensesEnv, 
     assert await _sent(db_pool, before) == []
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("skip", False, None, None)
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == ("skip", False, None, None)
+
+
+@pytest.mark.parametrize(
+    ("description", "amount"),
+    [
+        ("IMPUESTO ITF", Decimal("0.10")),
+        ("COMISION MANTENIMIENTO", Decimal("12.50")),
+    ],
+)
+async def test_an_itf_or_fee_line_never_takes_a_plain_row(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext, description: str, amount: Decimal
+) -> None:
+    """R-G45, E-D740: an ITF or fee line is skipped and never linked to a plain book row."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, (Line(DAY, description, "out", amount),))
+    await _book_row(db_pool, out_pen=amount)
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("skip", False, None, None)
 
 
 async def test_a_refused_statement_does_not_stop_the_question(

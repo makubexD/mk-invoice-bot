@@ -74,11 +74,11 @@ async def _pending(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, _arg:
         await ctx.reply("K-002", area=AREA_TITLES[bank_api.AREA])
         return
     lines = await bank_api.open_lines(ctx.conn)
-    if not lines:
-        await ctx.reply(_STALE)
-        return
     accounts = {account.code: account for account in seams.settings.accounts}
     listed = [line for line in lines if line.code in accounts]
+    if not listed:
+        await ctx.reply(_STALE)
+        return
     record = ctx.texts[_PENDING_HEADER].format(n=len(lines))
     await ctx.reply(_BODY, record=record, lines=_pending_text(ctx.texts, accounts, listed))
     env = seams.env(ctx.timezone)
@@ -123,6 +123,9 @@ async def _send_pending(task: TaskContext, env: ExpensesEnv, person: str) -> Non
             if question is not None:
                 record, body, buttons = question
                 await task.notify(conn, person, _BODY, record=record, lines=body, buttons=buttons)
+            elif line.difference_row is not None:
+                await bank_api.answer_difference(conn, line.code, line.year, line.month, line.line.nn, "gone")
+        lines = [line for line in await bank_api.open_lines(conn) if line.code in accounts]
         found = unknown.pending_question(lines, accounts)
         if found is not None:
             open_line, mark = found
@@ -136,11 +139,11 @@ async def _line(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     if found is None:
         return
     choice, key = found
+    if ctx.focus is not None and ctx.focus.step in (_LOAN_STEP, _OTHER_STEP):
+        await ctx.set_focus(HOME, {})  # another button drops the name being asked
     open_line = await _open_line(ctx, seams, key)
     if open_line is None:
         return
-    if ctx.focus is not None and ctx.focus.step in (_LOAN_STEP, _OTHER_STEP):
-        await ctx.set_focus(HOME, {})  # another button drops the name being asked
     if choice == "x":
         await _ask_own(ctx, key)
     elif choice == "loan":
@@ -172,9 +175,11 @@ async def _other_name(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, te
 async def _typed_name(ctx: ModuleContext, seams: Seams, text: str, answer: Literal["loan", "other"]) -> None:
     key = _focus_key(ctx)
     if key is None:
+        await ctx.set_focus(HOME, {})
         await ctx.reply(_STALE)
         return
     if await _open_line(ctx, seams, key) is None:
+        await ctx.set_focus(HOME, {})
         return
     name = _clean_name(text)
     if not name:

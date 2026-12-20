@@ -236,6 +236,37 @@ async def test_a_line_of_a_removed_account_is_counted_but_not_listed(db_pool: Po
     assert replies[1].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
 
 
+async def test_a_difference_without_its_row_is_stored_gone_and_the_line_asked(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G45, E-D742: a difference whose book row is gone is stored gone and its line asked."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    row_id = await _book_row(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row_id,))
+        await conn.commit()
+    await _matched(
+        db_pool,
+        (Line(DAY, "TAXI EJEMPLO", "out", Decimal("125.00")),),
+        asks={1: row_id},
+    )
+
+    replies = await chat.press("gas_pend")
+
+    assert replies[1].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("gone", True, None, row_id)
+
+
+async def test_with_only_removed_account_lines_the_list_replies_ga_571(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45, E-D742: with open lines only for removed accounts the pending list replies GA-571."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA VIEJA", "out", Decimal("50.00")),), code="BA-OLD")
+
+    replies = await chat.press("gas_pend")
+
+    assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
+
+
 async def test_with_nothing_pending_the_list_replies_ga_571(db_pool: Pool, tmp_path: Path) -> None:
     """R-G45, E-D742: with nothing pending the screen replies GA-571 and sends nothing else."""
     chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
