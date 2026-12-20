@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import os
 from collections.abc import AsyncIterator, Iterator
@@ -214,3 +215,47 @@ async def test_configured_channel_without_secrets_starts_nothing(
     assert webhook.status_code == 404
     assert health.status_code == 503
     assert health.json()["status"] == "degraded"
+
+
+async def test_failing_tasks_reach_park_laptop_and_chat_roles(
+    runtime_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.14: startup passes app.state.failing to the park loop, the laptop loop and /salud's roles."""
+    _write_config(runtime_env, yaml.safe_load(EXAMPLE.read_text(encoding="utf-8")))
+    _write_secrets(runtime_env, SECRET_VALUES)
+    captured: dict[str, Any] = {}
+
+    @contextlib.asynccontextmanager
+    async def capture_background(app: Any, factories: dict[str, Any]) -> AsyncIterator[None]:
+        captured["factories"] = factories
+        yield
+
+    monkeypatch.setattr(invoicebot.app, "_background", capture_background)
+    monkeypatch.setattr(
+        invoicebot.app, "_laptop_root_and_key", lambda *_args: ("synthetic-root", b"synthetic-key")
+    )
+    real_build_channels = invoicebot.app._build_channels
+
+    def capture(cfg: Any, builders: Any, build: Any) -> Any:
+        captured["deps"] = build(lambda _cfg, _store, _http, deps: deps)
+        return real_build_channels(cfg, builders, build)
+
+    monkeypatch.setattr(invoicebot.app, "_build_channels", capture)
+    alerted: list[tuple[str, int]] = []
+
+    async def record_alert(name: str, failures: int) -> None:
+        alerted.append((name, failures))
+
+    # The real alert commits rows to the shared test database.
+    monkeypatch.setattr(invoicebot.app, "stuck_alert", lambda *_args: record_alert)
+
+    app = create_app(_no_ping, lifespan=lifespan)
+    async with app.router.lifespan_context(app):
+        factories = captured["factories"]
+        for name in ("park", "laptop"):
+            factory = factories[name]
+            assert isinstance(factory, functools.partial)
+            await factory.args[3](name, 1)  # repeat()'s on_stuck hook
+        assert alerted == [("park", 1), ("laptop", 1)]
+        assert app.state.failing.names() == ["laptop", "park"]
+        assert captured["deps"].intake.roles.failing() == ["laptop", "park"]
