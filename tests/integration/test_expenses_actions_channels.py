@@ -196,7 +196,7 @@ async def test_changing_the_category_shows_it_and_audits_both(
 
     page = await chat.press(f"gas_recat_{expense.id}")
     while not any(b.id.startswith(f"gas_setcat_{tolls}_") for b in page[0].buttons):
-        page = await chat.press(page[0].buttons[-1].id)
+        page = await chat.press(next(b.id for b in page[0].buttons if b.id.startswith("gas_recats_")))
     card = await chat.press(next(b.id for b in page[0].buttons if b.id.startswith(f"gas_setcat_{tolls}_")))
 
     assert "Grifo Sur · Peajes y estacionamiento" in card[0].text

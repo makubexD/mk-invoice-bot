@@ -163,13 +163,13 @@ async def test_only_gastos_and_admin_may_create_vendors(db_pool: Pool) -> None:
         )
 
 
-async def test_expense_categories_are_the_six_seeded_ones(db_pool: Pool) -> None:
+async def test_expense_categories_are_the_visible_seeded_ones(db_pool: Pool) -> None:
     """E-D046: ``gastos`` picks the categories of the expenses group, group name then name."""
     async with db_pool.connection() as conn:
         found = await api.categories(conn, GASTOS, "expenses")
 
     assert {c.group_name for c in found} == {EXPENSES_GROUP}
-    assert sorted(c.name for c in found) == sorted(SEEDED_EXPENSE_CATEGORIES)
+    assert sorted(c.name for c in found) == sorted(set(SEEDED_EXPENSE_CATEGORIES) - {"Impuestos y bancos"})
 
 
 async def test_catalog_categories_leave_out_the_expense_ones_and_the_hidden(db_pool: Pool) -> None:
