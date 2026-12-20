@@ -241,6 +241,13 @@ async def test_failing_tasks_reach_park_laptop_and_chat_roles(
         return real_build_channels(cfg, builders, build)
 
     monkeypatch.setattr(invoicebot.app, "_build_channels", capture)
+    alerted: list[tuple[str, int]] = []
+
+    async def record_alert(name: str, failures: int) -> None:
+        alerted.append((name, failures))
+
+    # The real alert commits rows to the shared test database.
+    monkeypatch.setattr(invoicebot.app, "stuck_alert", lambda *_args: record_alert)
 
     app = create_app(_no_ping, lifespan=lifespan)
     async with app.router.lifespan_context(app):
@@ -248,6 +255,7 @@ async def test_failing_tasks_reach_park_laptop_and_chat_roles(
         for name in ("park", "laptop"):
             factory = factories[name]
             assert isinstance(factory, functools.partial)
-            await factory.args[3](name, 1)
+            await factory.args[3](name, 1)  # repeat()'s on_stuck hook
+        assert alerted == [("park", 1), ("laptop", 1)]
         assert app.state.failing.names() == ["laptop", "park"]
         assert captured["deps"].intake.roles.failing() == ["laptop", "park"]
