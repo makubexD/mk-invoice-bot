@@ -275,7 +275,9 @@ async def test_the_category_press_creates_the_expense_once(
     done = await chat.press(fuel)
     await chat.press(fuel)
 
-    assert asked.texts_with("GA-003") == ["Gastos\nTransferencia de S/ 1,200.00 a Grifo Sur. ¿Qué es?"]
+    assert asked.texts_with("GA-003") == [
+        "Gastos\nTransferencia de S/ 1,200.00 a Grifo Sur. ¿En qué categoría?"
+    ]
     assert [b.title for b in asked[-1].buttons] == ["Combustible", "Otra categoría"]
     saved = done.texts_with("GA-008")[0]
     assert "/Compras - Pagos/01_Grifo Sur -- FACTURA PENDIENTE" in saved  # E-D671: the name the folder gets
@@ -676,3 +678,131 @@ async def test_a_file_at_a_typed_step_is_answered_not_ignored(
     assert [r.rule_id for r in again] == ["K-010"]
     step, draft = await _focus(db_pool, chat)
     assert (step, draft["field"]) == ("nuevo_dato", "amount")
+
+
+# --- Paged category lists (R-K45) ---
+
+
+async def _new_payee_categories(chat: CatalogChat) -> Replies:
+    """Start an unpaid expense for a new payee; return the GA-007 category list it opens."""
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+    unknown = await chat.send("Taxi Lima")
+    await chat.press(_button(unknown, "Sin RUC"))
+    return await chat.send("Taxi Lima")
+
+
+async def _new_vendor_with_proof(chat: CatalogChat) -> Replies:
+    """Add the proof's payee by RUC; return the GA-003 category list it opens."""
+    await _send_proof(chat)
+    return await chat.send(RUC)
+
+
+async def _change_category_list(chat: CatalogChat) -> Replies:
+    """Open "Cambiar categoría" on the one pending expense; return its GA-007 list."""
+    menu = await chat.send("/gastos")
+    listed = await chat.press(_button(menu, "Pendientes (1)"))
+    card = await chat.press(listed[-1].buttons[0].id)
+    return await chat.press(_button(card, "Cambiar categoría"))
+
+
+async def _prove_turns(first: Replies, later: Replies, back: Replies) -> None:
+    """Prove "Más", then "Volver", turn a category list between pages two and one (R-K45)."""
+    assert len(first[-1].buttons) <= 10
+    assert [r.rule_id for r in first] == ["GA-007"]
+    assert len(later[-1].buttons) <= 10
+    assert [b.title for b in later[-1].buttons][-1] == "Volver"
+    assert [b.title for b in first[-1].buttons][-1] == "Más"
+    assert all(b.id not in {other.id for other in first[-1].buttons} for b in later[-1].buttons[:-1])
+    assert [r.rule_id for r in back] == ["GA-007"]
+    assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_payee_with_proof_gets_the_category_list_at_once(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K45: without a last category, GA-003 lists the first page of categories."""
+    chat = _chat(db_pool, tmp_path, channel)
+
+    asked = await _new_vendor_with_proof(chat)
+
+    titles = [b.title for b in asked[-1].buttons]
+    assert [r.rule_id for r in asked] == ["GA-003"]
+    assert asked.texts_with("GA-003") == [
+        "Gastos\nTransferencia de S/ 1,200.00 a GRIFO SUR. ¿En qué categoría?"
+    ]
+    assert "Otra categoría" not in titles
+    assert titles[-1] == "Más"
+    assert len(titles) == 9
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_payee_without_proof_gets_the_category_list_at_once(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K45: without a last category, GA-007 lists the first page of categories."""
+    chat = _chat(db_pool, tmp_path, channel)
+
+    asked = await _new_payee_categories(chat)
+
+    titles = [b.title for b in asked[-1].buttons]
+    assert [r.rule_id for r in asked] == ["GA-007"]
+    assert "Otra categoría" not in titles
+    assert titles[-1] == "Más"
+    assert len(titles) == 9
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_payee_with_history_gets_two_buttons(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-K45: with a last category, GA-003 offers it and "Otra categoría"."""
+    await _known_payee(db_pool)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    asked = await _send_proof(chat)
+
+    assert [r.rule_id for r in asked] == ["GA-003"]
+    assert [b.title for b in asked[-1].buttons] == ["Combustible", "Otra categoría"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_typed_text_at_the_category_question_asks_again_with_the_same_list(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K45: typed text at GA-003 shows the same category list again."""
+    chat = _chat(db_pool, tmp_path, channel)
+    asked = await _new_vendor_with_proof(chat)
+
+    again = await chat.send("no sé")
+
+    assert [r.rule_id for r in again] == ["GA-003"]
+    assert [b.id for b in again[-1].buttons] == [b.id for b in asked[-1].buttons]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_later_new_expense_category_page_has_volver_to_the_first_page(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K45: GA-007 page 2 has "Volver" to page 1, and no page has over 10 rows."""
+    chat = _chat(db_pool, tmp_path, channel)
+    first = await _new_payee_categories(chat)
+
+    later = await chat.press(_button(first, "Más"))
+    back = await chat.press(_button(later, "Volver"))
+
+    await _prove_turns(first, later, back)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_later_change_category_page_has_volver_to_the_first_page(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K45: "Cambiar categoría" page 2 has "Volver" to page 1, and no page has over 10 rows."""
+    await _known_payee(db_pool)
+    chat = _chat(db_pool, tmp_path, channel)
+    first = await _change_category_list(chat)
+
+    later = await chat.press(_button(first, "Más"))
+    back = await chat.press(_button(later, "Volver"))
+
+    await _prove_turns(first, later, back)

@@ -12,6 +12,7 @@ from typing import Final
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import (
     after,
@@ -54,7 +55,7 @@ _CATEGORY_STEP: Final = "nuevo_categoria"
 _PAYEE_KINDS: Final = frozenset({"supplier", "vendor"})
 _PAYEE_SEARCH: Final = 50
 _PAYEE_SHOWN: Final = 9
-_PAGE: Final = 9
+_PAGE: Final = 8
 _PURPOSES: Final = ("catalog", "expenses")
 
 
@@ -264,33 +265,43 @@ async def categories(ctx: ModuleContext) -> list[tuple[int, str, str]]:
 async def category_page(
     ctx: ModuleContext, start: int, token: int, pick: str, more: str
 ) -> tuple[Button, ...]:
-    """Return the rows of one page of categories: ``pick`` chooses one, ``more`` opens the next page."""
+    """Return the rows of one page of categories: ``pick`` chooses one, ``more`` turns the page."""
     found = await categories(ctx)
     rows = [
         choice(pick, category_id, token, cut(name), group)
         for category_id, name, group in found[start : start + _PAGE]
     ]
-    if len(found) > start + _PAGE:
-        rows.append(choice(more, start + _PAGE, token, ctx.texts[PIECES["more"]]))
-    return tuple(rows)
+    turns = page_turns(
+        start,
+        len(found) > start + _PAGE,
+        choice(more, start + _PAGE, token, ctx.texts[PIECES["more"]]),
+        choice(more, 0, token, ctx.texts[PIECES["back"]]),
+    )
+    return (*rows, *turns)
 
 
 async def _ask_category(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
-    """GA-003 with a payment, else GA-007: the payee's last category first, then the others."""
+    """GA-003 with a payment, else GA-007: the payee's last category first, else the category list."""
     if draft["proof"] is not None:
         draft = with_currency(seams, draft)
     await ctx.set_focus(_CATEGORY_STEP, draft)
-    rows: list[Button] = []
     last = await queries.last_category(ctx.conn, draft["party_id"])
-    for category_id, name, _ in await categories(ctx):
-        if category_id == last:
-            rows.append(choice("cat", category_id, draft["ask"], cut(name)))
-    rows.append(choice("cats", 0, draft["ask"], ctx.texts[PIECES["other_category"]]))
+    if last is None:
+        rows = await category_page(ctx, 0, draft["ask"], "cat", "cats")
+    else:
+        rows = (
+            *(
+                choice("cat", category_id, draft["ask"], cut(name))
+                for category_id, name, _ in await categories(ctx)
+                if category_id == last
+            ),
+            choice("cats", 0, draft["ask"], ctx.texts[PIECES["other_category"]]),
+        )
     if draft["proof"] is None:
-        await ctx.reply("GA-007", buttons=tuple(rows))
+        await ctx.reply("GA-007", buttons=rows)
         return
     amount = names.money(Decimal(draft["amount"]), draft["currency"])
-    await ctx.reply("GA-003", buttons=tuple(rows), amount=amount, payee=draft["payee"])
+    await ctx.reply("GA-003", buttons=rows, amount=amount, payee=draft["payee"])
 
 
 REASK[PAYEE_STEP] = _find_payee
