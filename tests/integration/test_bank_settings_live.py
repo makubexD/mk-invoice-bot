@@ -1,7 +1,7 @@
 """R-A18: a change of the bank's statements folder is used at once, with no rebuild."""
 
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -130,6 +130,34 @@ async def _change_mail_sender(chat: CatalogChat) -> None:
     await _press_title(chat, card, "Cambiar")
 
 
+async def _save_mail_sender(chat: CatalogChat, address: str, when: datetime) -> None:
+    """Through /admin, save ``address`` as bank.mail_sender at ``when``."""
+    chat.at(when)
+    menu = await chat.send("/admin")
+    chat.at(when)
+    ajustes = await _press_title(chat, menu, "Ajustes")
+    chat.at(when)
+    archivos = await _press_title(chat, ajustes, "Archivos")
+    chat.at(when)
+    card = await _press_title(chat, archivos, "Correo de estados")
+    chat.at(when)
+    await _press_title(chat, card, "Cambiar")
+    chat.at(when)
+    preview = await chat.send(address)
+    chat.at(when)
+    saved = await _press_title(chat, preview, "Guardar")
+    assert [sent.rule_id for sent in saved] == ["AD-077"]
+
+
+async def _mail_sender_changed_at(pool: Pool) -> datetime:
+    """The stored bank.mail_sender's changed_at."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT changed_at FROM k_settings WHERE key = 'bank.mail_sender'")
+        row = await cur.fetchone()
+    assert row is not None
+    return row[0]
+
+
 async def _stored_keys(pool: Pool) -> dict[str, object]:
     """The stored settings as key to value."""
     async with pool.connection() as conn:
@@ -181,6 +209,34 @@ async def test_the_owner_setting_a_malformed_mail_sender_is_refused_with_ba_042(
 
     assert refused.rule_id == "BA-042"
     assert "bank.mail_sender" not in await _stored_keys(db_pool)
+
+
+@pytest.mark.parametrize(
+    "again", ["estados@banco.example", "ESTADOS@Banco.Example"], ids=["same", "other-case"]
+)
+async def test_saving_the_same_mail_sender_keeps_when_it_was_set(
+    db_pool: Pool, tmp_path: Path, again: str
+) -> None:
+    """R-G50: saving the same bank.mail_sender again keeps changed_at; a different address moves it."""
+    chat = CatalogChat(
+        db_pool,
+        tmp_path,
+        "telegram",
+        factories={"admin": AVAILABLE["admin"], "bank": api.build},
+        deps=_mail_deps(),
+        sender=OWNER,
+    )
+    chat.erp_modules = {"bank": {"statements_folder_id": "root", "accounts": [ACCOUNT]}}
+    await _save_mail_sender(chat, "estados@banco.example", NOW)
+    first = await _mail_sender_changed_at(db_pool)
+    assert first == NOW
+
+    await _save_mail_sender(chat, again, NOW + timedelta(minutes=1))
+    assert await _mail_sender_changed_at(db_pool) == first
+
+    moved = NOW + timedelta(minutes=2)
+    await _save_mail_sender(chat, "otro@banco.example", moved)
+    assert await _mail_sender_changed_at(db_pool) == moved
 
 
 async def test_a_bad_file_name_is_refused_and_a_good_one_names_the_next_filing(

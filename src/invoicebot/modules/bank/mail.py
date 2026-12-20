@@ -46,8 +46,12 @@ class BankMail:
     async def claim(self, _task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
         """Take a mail from the sender, verified and carrying a PDF, and record it to file later (R-G50).
 
-        Nothing of the subject or body is read or stored.
+        A mail that arrived before the sender was saved is left. Nothing of the subject or body is
+        read or stored.
         """
+        saved = self.settings.change("bank.mail_sender")
+        if saved is not None and mail.received < saved.changed_at:
+            return False
         return await take(conn, self.settings.current, mail)
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:

@@ -28,7 +28,7 @@ from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaFile
-from invoicebot.kernel.live_settings import LiveSection
+from invoicebot.kernel.live_settings import FILES, LiveSection, Setting, TextKind
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import Module, ModuleContext, TaskContext, TaskDegraded
 from invoicebot.kernel.setting_store import StoredSetting
@@ -123,6 +123,19 @@ def _handler(mail_sender: str = SENDER) -> BankMail:
     return BankMail(LiveSection(data, BankSettings.model_validate, ()))
 
 
+def _saved_handler(changed_at: datetime) -> BankMail:
+    """A handler whose declared and loaded ``bank.mail_sender`` change was saved at ``changed_at``."""
+    data = {
+        "statements_folder_id": "statements-folder-1",
+        "mail_sender": SENDER,
+        "accounts": [ACCOUNT],
+    }
+    setting = Setting("bank.mail_sender", FILES, "BA-039", TextKind(), "BA-042", owner_only=True)
+    section = LiveSection(data, BankSettings.model_validate, (setting,))
+    section.load([StoredSetting("bank.mail_sender", SENDER, OWNER, changed_at)])
+    return BankMail(section)
+
+
 async def _claim(conn: Conn, handler: BankMail, mail: ReadMail) -> bool:
     return await handler.claim(cast(TaskContext, None), conn, mail)
 
@@ -144,6 +157,23 @@ async def test_a_verified_pdf_mail_from_the_sender_is_taken(conn: Conn) -> None:
     assert await _rows(conn) == [("m-1", RECEIVED, 0, None)]
     pending = await store.pending_mail_files(conn)
     assert pending == [store.MailFile("m-1", RECEIVED, 0, 0, None)]
+
+
+@pytest.mark.parametrize(
+    ("received", "taken"),
+    [
+        (RECEIVED - timedelta(seconds=1), False),
+        (RECEIVED, True),
+        (RECEIVED + timedelta(seconds=1), True),
+    ],
+    ids=["before-the-save", "at-the-save", "after-the-save"],
+)
+async def test_mail_before_the_sender_was_saved_is_left(conn: Conn, received: datetime, taken: bool) -> None:
+    """R-G50: a mail that arrived before bank.mail_sender was saved is left; from then on it is taken."""
+    handler = _saved_handler(RECEIVED)
+
+    assert await _claim(conn, handler, _mail(received=received)) is taken
+    assert await _rows(conn) == ([("m-1", received, 0, None)] if taken else [])
 
 
 async def test_mail_is_not_taken_when_the_sender_is_off(conn: Conn) -> None:
