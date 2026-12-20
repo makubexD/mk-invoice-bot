@@ -9,9 +9,10 @@ from typing import Final
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.modules.catalog import parties, row_edit
+from invoicebot.modules.catalog.choices import stamped
 from invoicebot.modules.catalog.handler import CatalogContext, screen, step
-from invoicebot.modules.catalog.screens_contacts import branch_line, show_branches
-from invoicebot.modules.catalog.screens_suppliers import ask, branch_title
+from invoicebot.modules.catalog.screens_contacts import ask, branch_line, show_branches
+from invoicebot.modules.catalog.screens_suppliers import branch_title
 
 _BRANCHES: Final[row_edit.RowKind[parties.Branch]] = row_edit.RowKind(
     sublist="branches",
@@ -47,12 +48,14 @@ async def _edit(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     pressed = await row_edit.pressed_row(ctx, msg, _BRANCHES, arg)
     if pressed is not None:
         party, branch = pressed
-        draft = {
-            "branch_id": branch.id,
-            "services": list(branch.services),
-            "anexo": branch.anexo_code,
-            "current": branch.address,
-        }
+        draft = stamped(
+            {
+                "branch_id": branch.id,
+                "services": list(branch.services),
+                "anexo": branch.anexo_code,
+                "current": branch.address,
+            }
+        )
         await ask(ctx, "br_name", "CA-138", party, draft)
 
 

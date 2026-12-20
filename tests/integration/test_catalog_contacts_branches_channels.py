@@ -162,15 +162,17 @@ async def test_branch_takes_one_of_the_company_anexos(chat: CatalogChat, db_pool
     saved = await chat.choose("cat_branexo_0002")
     [card] = await chat.press(f"cat_supplier_{party_id}")
 
-    assert len(services.buttons) == 4
+    assert len(services.buttons) == 5
+    assert services.buttons[-1].title == "Volver"
     assert marked.buttons[1].title == "✓ Paletizado"
     assert asked.rule_id == "CA-141"
     assert "0001 · AV. EJEMPLO 100, LIMA\n0002 · JR. EJEMPLO 200, CALLAO" in asked.text
-    assert [_base(b.id) for b in asked.buttons] == [
+    assert [_base(b.id) for b in asked.buttons[:3]] == [
         "cat_branexo_0001",
         "cat_branexo_0002",
         "cat_branexo_none",
     ]
+    assert asked.buttons[-1].title == "Volver"
     assert _rules(saved) == ["CA-143", "CA-137"]
     assert "Norte (anexo 0002) · Paletizado" in saved[1].text
     [branch] = await _branches(db_pool, party_id)
@@ -643,3 +645,192 @@ async def test_no_typed_as_another_role_leaves_the_role_empty(chat: CatalogChat,
     await chat.send("no")
 
     assert await _contacts(db_pool, party_id) == [("Jorge", None, None, None)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_new_contact_volver_asks_the_field_before_and_drops_later_answers(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: a new contact's "Volver" walks reach and role back, dropping later answers."""
+    party_id = await _supplier(db_pool)
+    first = await chat.press(f"cat_newcontact_{party_id}")
+    role_asked = await chat.send("Jorge")
+    reach = await chat.choose("cat_conrole_sales")
+
+    back_to_role = await chat.press(reach[0].buttons[-1].id)
+    role_again = await chat.choose("cat_conrole_dispatch")
+    saved = await chat.send("no")
+
+    assert first[0].rule_id == "CA-131"
+    assert first[0].buttons[-1].title == "Volver"
+    assert role_asked[0].rule_id == "CA-132"
+    assert role_asked[0].buttons[-1].title == "Volver"
+    assert reach[0].rule_id == "CA-134"
+    assert reach[0].buttons[-1].title == "Volver"
+    assert back_to_role[0].rule_id == "CA-132"
+    assert role_again[0].rule_id == "CA-134"
+    assert _rules(saved) == ["CA-136", "CA-130"]
+    assert await _contacts(db_pool, party_id) == [("Jorge", "Despacho", None, None)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_typed_contact_role_and_reach_retries_keep_volver(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: CA-133 and the CA-135 retry keep "Volver" to the field before."""
+    party_id = await _supplier(db_pool)
+    await chat.press(f"cat_newcontact_{party_id}")
+    await chat.send("Eva")
+    typed = await chat.choose("cat_conrole_otro")
+    retried_role = await chat.send("x" * 41)
+    back_to_role = await chat.press(retried_role[0].buttons[-1].id)
+    await chat.choose("cat_conrole_sales")
+    refused = await chat.send("hola")
+    back_again = await chat.press(refused[0].buttons[-1].id)
+
+    assert typed[0].rule_id == "CA-133"
+    assert typed[0].buttons[-1].title == "Volver"
+    assert _rules(retried_role) == ["CA-133"]
+    assert retried_role[0].buttons[-1].title == "Volver"
+    assert back_to_role[0].rule_id == "CA-132"
+    assert _rules(refused) == ["CA-135"]
+    assert refused[0].buttons[-1].title == "Volver"
+    assert back_again[0].rule_id == "CA-132"
+    assert await _contacts(db_pool, party_id) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_new_contact_first_volver_opens_the_contacts_list(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: CA-131's "Volver" opens the contacts list and a typed name then continues no flow."""
+    party_id = await _supplier(db_pool)
+    asked = await chat.press(f"cat_newcontact_{party_id}")
+
+    listed = await chat.press(asked[0].buttons[-1].id)
+    typed = await chat.send("Jorge")
+
+    assert listed[0].rule_id == "CA-130"
+    assert _rules(typed) == ["CA-120"]
+    assert await _contacts(db_pool, party_id) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_contact_edit_volver_asks_the_field_before_then_opens_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: an edited contact's "Volver" asks the name again, then opens the contacts list."""
+    party_id, contact_id = await _with_contact(db_pool)
+    asked = await chat.press(f"cat_conedit_{party_id}_{contact_id}")
+    role = await chat.send("Jorge Ruiz")
+    back_to_name = await chat.press(role[0].buttons[-1].id)
+    listed = await chat.press(back_to_name[0].buttons[-1].id)
+
+    assert asked[0].rule_id == "CA-131"
+    assert asked[0].buttons[-1].title == "Volver"
+    assert role[0].rule_id == "CA-132"
+    assert back_to_name[0].rule_id == "CA-131"
+    assert listed[0].rule_id == "CA-130"
+    assert await _contacts(db_pool, party_id) == [
+        ("Jorge", "Despacho", "jorge@bebidas-ejemplo.example", "999000002")
+    ]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_a_deleted_contact_opens_the_contacts_list(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: "Volver" to a contact hidden meanwhile opens the contacts list and edits nothing."""
+    party_id, contact_id = await _with_contact(db_pool)
+    await chat.press(f"cat_conedit_{party_id}_{contact_id}")
+    role = await chat.send("Jorge Ruiz")
+    async with db_pool.connection() as conn:
+        await parties.hide_contact(conn, party_id, contact_id, actor=OWNER, now=NOW)
+
+    listed = await chat.press(role[0].buttons[-1].id)
+
+    assert _rules(listed) == ["CA-130"]
+    assert await _contacts(db_pool, party_id) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_stale_contact_volver_asks_the_open_question(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: a second press of the reach question's "Volver" asks the open role question, not twice back."""
+    party_id = await _supplier(db_pool)
+    await chat.press(f"cat_newcontact_{party_id}")
+    await chat.send("Jorge")
+    reach = await chat.choose("cat_conrole_sales")
+    pressed = reach[0].buttons[-1].id
+    once = await chat.press(pressed)
+    twice = await chat.press(pressed)
+
+    assert once[0].rule_id == "CA-132"
+    assert twice[0].rule_id == "CA-132"
+    assert twice[0].buttons[-1].title == "Volver"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_new_branch_volver_walks_back_to_the_first_field_and_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: a new branch's "Volver" walks anexo, services, address and name back to the list."""
+    party_id = await _supplier(db_pool)
+    first = await chat.press(f"cat_newbranch_{party_id}")
+    address = await chat.send("Norte")
+    services = await chat.send("Av. Norte 1, Lima")
+    toggled = await chat.choose("cat_brsvc_toggle1")
+    done = await chat.choose("cat_brsvc_done")
+    back_to_services = await chat.press(done[0].buttons[-1].id)
+    done_again = await chat.choose("cat_brsvc_done")
+    back_to_address = await chat.press(done_again[0].buttons[-1].id)
+    at_address = await chat.press(back_to_address[0].buttons[-1].id)
+    services_again = await chat.send("Av. Sur 2, Lima")
+    address_again = await chat.press(services_again[0].buttons[-1].id)
+    name_again = await chat.press(address_again[0].buttons[-1].id)
+    listed = await chat.press(name_again[0].buttons[-1].id)
+
+    assert first[0].rule_id == "CA-138"
+    assert first[0].buttons[-1].title == "Volver"
+    assert address[0].rule_id == "CA-139"
+    assert services[0].rule_id == "CA-140"
+    assert toggled[0].buttons[1].title == "✓ Paletizado"
+    assert done[0].rule_id == "CA-141"
+    assert done[0].buttons[-1].title == "Volver"
+    assert back_to_services[0].rule_id == "CA-140"
+    assert back_to_address[0].rule_id == "CA-140"
+    assert at_address[0].rule_id == "CA-139"
+    assert services_again[0].rule_id == "CA-140"
+    assert address_again[0].rule_id == "CA-139"
+    assert name_again[0].rule_id == "CA-138"
+    assert name_again[0].buttons[-1].title == "Volver"
+    assert listed[0].rule_id == "CA-137"
+    assert await _branches(db_pool, party_id) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_branch_edit_volver_asks_the_field_before_then_opens_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: an edited branch's "Volver" asks its name again, then opens the branches list."""
+    party_id, branch_id = await _with_branch(db_pool)
+    asked = await chat.press(f"cat_bredit_{party_id}_{branch_id}")
+    address = await chat.send("Sur")
+    back_to_name = await chat.press(address[-1].buttons[-1].id)
+    listed = await chat.press(back_to_name[0].buttons[-1].id)
+
+    assert asked[0].rule_id == "CA-138"
+    assert asked[0].buttons[-1].title == "Volver"
+    assert _rules(address) == ["CA-242", "CA-139"]
+    assert back_to_name[0].rule_id == "CA-138"
+    assert listed[0].rule_id == "CA-137"
+    [branch] = await _branches(db_pool, party_id)
+    assert (branch.name, branch.address) == ("Norte", "AV. EJEMPLO 1")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_a_deleted_branch_opens_the_branches_list(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: "Volver" to a branch hidden meanwhile opens the branches list and saves nothing."""
+    party_id, branch_id = await _with_branch(db_pool)
+    await chat.press(f"cat_bredit_{party_id}_{branch_id}")
+    address = await chat.send("Sur")
+    async with db_pool.connection() as conn:
+        await parties.hide_branch(conn, party_id, branch_id, actor=OWNER, now=NOW)
+
+    listed = await chat.press(address[-1].buttons[-1].id)
+
+    assert _rules(listed) == ["CA-137"]
+    assert await _branches(db_pool, party_id) == []
