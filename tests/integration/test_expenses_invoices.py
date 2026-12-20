@@ -193,7 +193,7 @@ async def test_a_mailed_invoice_is_offered_never_filed(search: _Search) -> None:
     sent = await search.run_in()
 
     assert _rules(sent) == ["GA-020"]
-    assert [b.title for b in sent[0].buttons] == ["F001-5", "Ninguno"]
+    assert [b.title for b in sent[0].buttons] == ["F001-5", "Ninguno", "Después"]
     assert (await search.get(expense)).invoice_state == "missing"
 
 
@@ -240,7 +240,11 @@ async def test_any_doubt_asks_and_files_nothing(search: _Search, deliveries: lis
     sent = await search.run_in()
 
     assert _rules(sent) == ["GA-020"]
-    assert [b.title for b in sent[0].buttons] == [*["F001-5", "F001-6"][: len(deliveries)], "Ninguno"]
+    assert [b.title for b in sent[0].buttons] == [
+        *["F001-5", "F001-6"][: len(deliveries)],
+        "Ninguno",
+        "Después",
+    ]
     assert sent[0].buttons[0].id.endswith(f"_{expense.id}_F001-5")
     assert (await search.get(expense)).invoice_state == "missing"
 
@@ -311,8 +315,31 @@ async def test_nine_mailed_candidates_show_three_then_more_and_none(search: _Sea
 
     [sent] = await search.run_in()
 
-    assert len(sent.buttons) == 5
-    assert [b.id for b in sent.buttons[-2:]] == [f"gas_invmore_{expense.id}_3", f"gas_invnone_{expense.id}"]
+    assert len(sent.buttons) == 6
+    assert [b.id for b in sent.buttons[-3:]] == [
+        f"gas_invmore_{expense.id}_3",
+        f"gas_invnone_{expense.id}",
+        "gas_later",
+    ]
+
+
+async def test_a_full_list_fits_ten_rows_on_every_page_and_keeps_every_candidate(search: _Search) -> None:
+    """R-K46: a full GA-020 list, on page 1 and on a middle page, has at most 10 rows and no gap."""
+    expense = await search.expense()
+    for number in range(1, 15):
+        await search.capture(number, total=None)
+
+    [first] = await search.run_in()
+    pages = [first]
+    for offset in (6, 12):
+        job = invoices.next_page(search.env, expense.id, offset, person=OWNER)
+        [page] = await search.world.run(search.world.chat(), job)
+        pages.append(page)
+
+    assert all(len(page.buttons) <= 10 for page in pages)
+    docs = [b.title for page in pages for b in page.buttons if b.title.startswith("F001-")]
+    assert sorted(docs) == sorted(f"F001-{number}" for number in range(1, 15))
+    assert [page.buttons[-1].id for page in pages[:2]] == ["gas_later", "gas_later"]
 
 
 async def test_a_number_already_filed_is_skipped(search: _Search) -> None:

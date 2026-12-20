@@ -277,7 +277,8 @@ async def test_two_identical_rows_are_asked_and_the_pick_is_rewritten_once(world
     sent, second_button = await _asked_about_twins(world, chat, OWNER)
 
     assert [(m.rule_id, m.profile_id) for m in sent] == [("GA-022", OWNER)]
-    assert [b.title for b in sent[0].buttons] == ["Fila 12", "Fila 13"]
+    assert [b.title for b in sent[0].buttons] == ["Fila 12", "Fila 13", "Después"]
+    assert sent[0].buttons[-1].id == "gas_later"
     world.sheet.writes.clear()
 
     replies = await chat.press(second_button)

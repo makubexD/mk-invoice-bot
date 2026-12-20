@@ -16,6 +16,7 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import book, book_owner, drive, expenses, names
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
+from invoicebot.modules.expenses.screens import button
 from invoicebot.modules.expenses.texts_es import PIECES
 
 logger = logging.getLogger(__name__)
@@ -210,12 +211,15 @@ async def report_held(task: TaskContext) -> None:
 
 async def ask_which(task: TaskContext, row: BookRow, found: Sequence[int], person: str) -> None:
     """Ask ``person`` which of the identical rows to rewrite, and record that they were asked (GA-022)."""
-    buttons = tuple(
-        Button(
-            id=ROW_BUTTON.format(book_row=row.id, sheet_row=number),
-            title=task.texts[PIECES["sheet_row"]].format(n=number),
-        )
-        for number in found[:_MAX_ROW_BUTTONS]
+    buttons = (
+        *(
+            Button(
+                id=ROW_BUTTON.format(book_row=row.id, sheet_row=number),
+                title=task.texts[PIECES["sheet_row"]].format(n=number),
+            )
+            for number in found[:_MAX_ROW_BUTTONS]
+        ),
+        button("later", task.texts[PIECES["later"]]),
     )
     async with task.transaction() as conn:
         if row.expense_id is None:

@@ -229,10 +229,17 @@ async def test_more_shows_the_next_rows(db_pool: Pool, tmp_path: Path, channel: 
 
     [first] = await asked.chat.press(f"gas_invmore_{asked.expense.id}_0")
     [second] = await asked.chat.press(f"gas_invmore_{asked.expense.id}_3")
-    [back] = await asked.chat.press(second.buttons[-2].id)
+    [back] = await asked.chat.press(second.buttons[-3].id)
 
     assert len(first.buttons) <= 10
-    assert [button.title for button in first.buttons] == ["F001-1", "F001-2", "F001-3", "Más", "Ninguno"]
+    assert [button.title for button in first.buttons] == [
+        "F001-1",
+        "F001-2",
+        "F001-3",
+        "Más",
+        "Ninguno",
+        "Después",
+    ]
     assert len(second.buttons) <= 10
     assert [button.title for button in second.buttons] == [
         "F001-4",
@@ -241,8 +248,9 @@ async def test_more_shows_the_next_rows(db_pool: Pool, tmp_path: Path, channel: 
         "Más",
         "Volver",
         "Ninguno",
+        "Después",
     ]
-    assert second.buttons[-2].id == f"gas_invmore_{asked.expense.id}_0"
+    assert second.buttons[-3].id == f"gas_invmore_{asked.expense.id}_0"
     assert [button.title for button in back.buttons] == [button.title for button in first.buttons]
 
 

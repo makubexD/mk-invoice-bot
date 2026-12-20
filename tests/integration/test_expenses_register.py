@@ -150,6 +150,21 @@ async def test_registrar_registers_the_filed_pdf_once(
     assert len(setup.registrar.registered) == 1
 
 
+async def test_the_register_offer_ends_with_despues(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: GA-044 ends with "Después", which answers GA-601 and leaves the offer open."""
+    setup = await _setup(db_pool, tmp_path)
+
+    sent = await setup.chat.press(f"gas_inv_{setup.expense_id}_F001-5")
+
+    [offer] = [message for message in sent if message.rule_id == "GA-044"]
+    assert [b.title for b in offer.buttons] == ["Registrar", "No", "Después"]
+    assert offer.buttons[-1].id == "gas_later"
+    answered = await setup.chat.press("gas_later")
+    assert [r.rule_id for r in answered] == ["GA-601"]
+    await setup.press()
+    assert len(setup.registrar.registered) == 1
+
+
 async def test_no_closes_the_offer(db_pool: Pool, tmp_path: Path) -> None:
     """R-W19: "No" answers it, and "Registrar" afterwards does nothing."""
     setup = await _setup(db_pool, tmp_path)

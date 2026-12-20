@@ -48,6 +48,7 @@ def offer_for(ctx: ModuleContext, seams: Seams) -> Offer | None:
             buttons = (
                 Button(id=f"{PREFIX}reg_{expense.id}", title=task.texts[PIECES["register"]]),
                 Button(id=f"{PREFIX}regno_{expense.id}", title=task.texts[PIECES["register_no"]]),
+                Button(id=f"{PREFIX}later", title=task.texts[PIECES["later"]]),
             )
             await task.notify(
                 conn, person, "GA-044", record=expense.number, buttons=buttons, doc=expense.invoice_doc
