@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -103,8 +103,13 @@ async def send_question(
     conn: Conn,
     open_line: bank_api.OpenLine,
     people: Sequence[str],
+    *,
+    mark: bool = True,
 ) -> None:
-    """Send the unknown-line question of ``open_line`` to ``people`` and stamp it asked (R-G45, E-D741)."""
+    """Send the unknown-line question of ``open_line`` to ``people`` (R-G45, E-D741).
+
+    Stamps the line asked when ``mark`` is true.
+    """
     if not people:
         return
     account = _account(env, open_line.code)
@@ -112,7 +117,29 @@ async def send_question(
     record, lines, buttons = question(task.texts, account, open_line, prior)
     for person in people:
         await task.notify(conn, person, _BODY, record=record, lines=lines, buttons=buttons)
-    await bank_api.mark_asked(conn, _key(open_line))
+    if mark:
+        await bank_api.mark_asked(conn, _key(open_line))
+
+
+def pending_question(
+    lines: Sequence[bank_api.OpenLine], codes: Collection[str]
+) -> tuple[bank_api.OpenLine, bool] | None:
+    """Return the line a pending list asks and whether to mark it asked (R-G45, E-D742).
+
+    Prefers the line already asked and unanswered, then the first never-asked unanswered line,
+    then the first line answered later, expense or sale.
+    """
+    eligible = [line for line in lines if line.code in codes and _kind_of(line) == "other"]
+    for line in eligible:
+        if _unanswered(line) and line.asked:
+            return line, False
+    for line in eligible:
+        if _unanswered(line):
+            return line, True
+    for line in eligible:
+        if line.answer in ("later", "expense", "sale"):
+            return line, False
+    return None
 
 
 def question(

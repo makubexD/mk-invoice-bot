@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
@@ -14,7 +14,7 @@ from invoicebot.kernel.registry import AREA_TITLES, ModuleContext, TaskContext
 from invoicebot.kernel.screens import HOME
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import book, reconcile, screens_difference, unknown
+from invoicebot.modules.expenses import book, names, reconcile, screens_difference, unknown
 from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.screens import Seams, screen, step
@@ -29,6 +29,10 @@ _LOAN_QUESTION = "GA-592"
 _NAME_QUESTION = "GA-593"
 _RECORDED = "GA-594"
 _BODY = "GA-037"
+_PENDING_HEADER = "GA-598"
+_PENDING_ROW = "GA-599"
+_PENDING_MORE = "GA-575"
+_MAX_LISTED = 10
 _LOAN_STEP: Final = "linloan"
 _OTHER_STEP: Final = "linother"
 _LINE = "line"
@@ -61,6 +65,68 @@ class _Reply:
     answer: bank_api.Answer
     person: str
     counterpart: str | None = None
+
+
+@screen("pend")
+async def _pending(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, _arg: str) -> None:
+    """List the pending bank lines and resend the open questions (R-G45, E-D742)."""
+    if bank_api.AREA not in ctx.areas:
+        await ctx.reply("K-002", area=AREA_TITLES[bank_api.AREA])
+        return
+    lines = await bank_api.open_lines(ctx.conn)
+    if not lines:
+        await ctx.reply(_STALE)
+        return
+    accounts = {account.code: account for account in seams.settings.accounts}
+    listed = [line for line in lines if line.code in accounts]
+    record = ctx.texts[_PENDING_HEADER].format(n=len(lines))
+    await ctx.reply(_BODY, record=record, lines=_pending_text(ctx.texts, accounts, listed))
+    env = seams.env(ctx.timezone)
+    ctx.after_commit(_pending_job(env, ctx.person))
+
+
+def _pending_text(
+    texts: Mapping[str, str],
+    accounts: Mapping[str, Account],
+    lines: Sequence[bank_api.OpenLine],
+) -> str:
+    parts = [
+        texts[_PENDING_ROW].format(
+            account=accounts[line.code].name,
+            date=names.date_text(line.line.day),
+            direction=texts[PIECES["money_in" if line.line.direction == "in" else "money_out"]],
+            amount=names.money(line.line.amount, accounts[line.code].currency),
+            description=line.line.description,
+        )
+        for line in lines[:_MAX_LISTED]
+    ]
+    more = len(lines) - _MAX_LISTED
+    if more > 0:
+        parts.append(texts[_PENDING_MORE].format(n=more))
+    return "\n".join(parts)
+
+
+def _pending_job(env: ExpensesEnv, person: str) -> Job:
+    async def job(task: TaskContext) -> None:
+        async with env.lock:
+            await _send_pending(task, env, person)
+
+    return job
+
+
+async def _send_pending(task: TaskContext, env: ExpensesEnv, person: str) -> None:
+    accounts = {account.code: account for account in env.settings.accounts}
+    async with task.transaction() as conn:
+        lines = [line for line in await bank_api.open_lines(conn) if line.code in accounts]
+        for line in lines:
+            question = await reconcile.difference_question(task, conn, accounts[line.code], line)
+            if question is not None:
+                record, body, buttons = question
+                await task.notify(conn, person, _BODY, record=record, lines=body, buttons=buttons)
+        found = unknown.pending_question(lines, accounts)
+        if found is not None:
+            open_line, mark = found
+            await unknown.send_question(env, task, conn, open_line, [person], mark=mark)
 
 
 @screen("lin")

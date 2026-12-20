@@ -284,21 +284,54 @@ def _questions(
     by_nn = {line.nn: line for line in lines}
     found: list[_Question] = []
     for nn, row_id in sorted(asks.items()):
-        line = by_nn[nn]
-        row = rows[row_id]
-        found.append(
-            _Question(
-                line.nn,
-                line.day,
-                line.description,
-                line.direction,
-                line.amount,
-                row.concept,
-                side_amount(row, account.currency, line.direction),
-                row.kind == "itf",
-            )
-        )
+        found.append(_question_of(account, by_nn[nn], rows[row_id]))
     return tuple(found)
+
+
+def _question_of(
+    account: Account,
+    line: matching.Line | bank_api.StatementLine,
+    row: BookRow,
+) -> _Question:
+    return _Question(
+        line.nn,
+        line.day,
+        line.description,
+        line.direction,
+        line.amount,
+        row.concept,
+        side_amount(row, account.currency, line.direction),
+        row.kind == "itf",
+    )
+
+
+async def difference_question(
+    task: TaskContext,
+    conn: Conn,
+    account: Account,
+    open_line: bank_api.OpenLine,
+) -> tuple[str, str, tuple[Button, Button]] | None:
+    """Rebuild the record, body and buttons of ``open_line``'s open difference, or None (R-G44, R-G45).
+
+    None when the line holds no open difference, or its book row is gone or cannot hold the amount
+    in the account's currency.
+    """
+    row_id = open_line.difference_row
+    if row_id is None:
+        return None
+    async with conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute("SELECT * FROM expenses_book_rows WHERE id = %s", (row_id,))
+        row = await cur.fetchone()
+    if (
+        row is None
+        or row.state == "gone"
+        or not has_side_amount(row, account.currency, open_line.line.direction)
+    ):
+        return None
+    question = _question_of(account, open_line.line, row)
+    record, body = _question_text(task, account, question)
+    buttons = _question_buttons(task, open_line.code, open_line.year, open_line.month, question.nn)
+    return record, body, buttons
 
 
 async def _save(
