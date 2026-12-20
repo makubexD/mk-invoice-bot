@@ -70,7 +70,7 @@ async def _reply_product(
 
 @step(PRODUCT)
 async def _product_typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
-    """The product the text names, or the ones it may be; CP-094 again when there is none."""
+    """The product the text names, or the ones it may be; CP-232 when nothing matches and no candidates."""
     if not text:
         state = ctx.focus.state if ctx.focus is not None else {}
         await _ask_product(ctx, state)

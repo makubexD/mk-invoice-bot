@@ -19,6 +19,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     clean_purchases,
     purchases_chat,
 )
+from integration.test_purchases_supplier import _seed
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -85,3 +86,21 @@ async def test_an_unknown_product_with_no_candidates_says_so(
     assert _titles(unknown) == ["Volver"]
     again = await chat.send("arandelas 2")
     assert again[-1].rule_id == "CP-232"
+    home = await chat.press(_press(again, "Volver"))
+    assert [reply.rule_id for reply in home] == ["CP-001"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_known_product_still_goes_to_the_lines(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q51: with one product, a text that matches nothing gives CP-232 and the product gives CP-095."""
+    await _seed(db_pool, [], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    await chat.send("/compras")
+    await chat.press("com_byproduct")
+
+    unknown = await chat.send("tornillos 5")
+    assert unknown[-1].rule_id == "CP-232"
+    found = await chat.send("Gaseosa A")
+    assert found[-1].rule_id == "CP-095"

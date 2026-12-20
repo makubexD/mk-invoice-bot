@@ -39,7 +39,7 @@ _STATE_TEXTS = {
 
 @screen("list")
 async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """CP-089, the admin CP-090: the requests this person may see, newest first (R-K46)."""
+    """CP-089, the admin CP-090: the requests this person may see, newest first (R-K46, CP-230 when empty)."""
     offset = number_in(arg)
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
     room = ROWS - 1
