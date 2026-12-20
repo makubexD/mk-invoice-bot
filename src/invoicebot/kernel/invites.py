@@ -188,21 +188,6 @@ async def redeem_whatsapp(
     return await _link(conn, start, (binding, link), services=services, registry=registry, roles=roles)
 
 
-async def may_link_telegram(conn: AsyncConnection[Any], roles: Roles, actor: str, target: str) -> bool:
-    """Whether ``actor`` may link a Telegram to ``target`` (E-D747).
-
-    A cover counts for the target and not for the actor. Does not commit.
-    """
-    if not roles.may_link(actor, target):
-        return False
-    if actor in (roles.owner_profile, target):
-        return True
-    now = await store.db_now(conn)
-    target_areas = areas_for(roles.of(target), await store.granted_areas(conn, target, now))
-    actor_areas = areas_for(roles.of(actor), await store.own_areas(conn, actor))
-    return target_areas <= actor_areas
-
-
 async def _may_try(conn: AsyncConnection[Any], sender_key: str) -> bool:
     """Whether this sender has wrong codes left; locks them, so their codes count one by one (R-K28)."""
     await conn.execute(store.LOCK_SQL, (_FAILURES_LOCK + sender_key,))
@@ -263,8 +248,7 @@ async def _link_telegram(
 ) -> Redeemed | None:
     """Give the code's person the sender's Telegram, audit it and tell both (R-K36)."""
     if not (
-        await _maker_may(conn, roles, link.created_by)
-        and await may_link_telegram(conn, roles, link.created_by, link.profile_id)
+        await _maker_may(conn, roles, link.created_by) and roles.may_link(link.created_by, link.profile_id)
     ):
         return None
     person = await store.bind_telegram(conn, link.profile_id, start.telegram_user_id)
