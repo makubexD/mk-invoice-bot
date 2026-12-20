@@ -40,6 +40,11 @@ class _Preview:
 type _Show = Callable[[ModuleContext, records.Quote, _Preview], Awaitable[None]]
 
 
+def _to_edit(ctx: ModuleContext, quote: records.Quote) -> Button:
+    """ "Volver" to the edit menu (VE-033)."""
+    return button("edit", ctx.texts["VE-139"], quote.id)
+
+
 async def ask_terms(ctx: ModuleContext, quote: records.Quote) -> None:
     """VE-029: the quotation's terms, to keep or to change (R-Q28)."""
     version = await records.current_version(ctx.conn, quote)
@@ -47,6 +52,7 @@ async def ask_terms(ctx: ModuleContext, quote: records.Quote) -> None:
     buttons = (
         button("keep", ctx.texts["VE-129"], quote.id),
         button("terms", ctx.texts["VE-130"], quote.id),
+        _to_edit(ctx, quote),
     )
     await ctx.reply("VE-029", buttons=buttons, terms=drafts.cut(version.terms))
 
@@ -91,6 +97,7 @@ async def _pdf(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
 async def _edit(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
+    await ctx.close_focus()
     await ctx.reply("VE-033", buttons=edit_choices(ctx, seams, quote))
 
 
@@ -99,7 +106,7 @@ async def _change_terms(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
     if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     await ctx.set_focus(TERMS, {"quote": quote.id})
-    await ctx.reply("VE-030")
+    await ctx.reply("VE-030", buttons=(_to_edit(ctx, quote),))
 
 
 @step(TERMS)
@@ -108,7 +115,7 @@ async def _typed_terms(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
         return
     terms = ("\n".join(msg.text_lines) or text).strip()
     if not terms or len(terms) > _TERMS_MAX:
-        await ctx.reply("VE-030")
+        await ctx.reply("VE-030", buttons=(_to_edit(ctx, quote),))
         return
     await records.set_terms(ctx.conn, By(ctx.person, ctx.now), quote, terms)
     await ctx.close_focus()
@@ -141,7 +148,7 @@ async def _change_lines(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
     if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
         return
     await ctx.set_focus(QUANTITIES, {"quote": quote.id})
-    await ctx.reply("VE-036")
+    await ctx.reply("VE-036", buttons=(_to_edit(ctx, quote),))
 
 
 @step(QUANTITIES)
@@ -156,12 +163,12 @@ async def _typed_lines(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
     if typed.unread or not typed.lines:  # a partial list would silently drop the rest
         for line in typed.unread:
             await ctx.reply("VE-008", line=line)
-        await ctx.reply("VE-036")
+        await ctx.reply("VE-036", buttons=(_to_edit(ctx, quote),))
         return
     old = {line.product_id: line for line in await drafts.lines_of(ctx, quote) if line.product_id}
     new = [_carried(line, old) for line in await screens_lines.matched(ctx, seams, typed.lines)]
     if records.total_of(new) > records.TOTAL_MAX:
-        await ctx.reply("VE-036")
+        await ctx.reply("VE-036", buttons=(_to_edit(ctx, quote),))
         return
     if all(line.product_id and line.price is not None for line in new):
         await records.replace_lines(ctx.conn, By(ctx.person, ctx.now), quote, new)
@@ -198,7 +205,7 @@ async def _ask_language(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
     rows = tuple(
         button("inlang", _language_title(ctx, code), f"{quote.id}_{code}") for code in sorted(templates)
     )
-    await ctx.reply("VE-035", buttons=rows)
+    await ctx.reply("VE-035", buttons=(*rows, _to_edit(ctx, quote)))
 
 
 def _language_title(ctx: ModuleContext, code: str) -> str:
@@ -230,7 +237,7 @@ async def _in_language(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
 
 async def _ask_days(ctx: ModuleContext, quote: records.Quote) -> None:
     version = await records.current_version(ctx.conn, quote)
-    await ctx.reply("VE-034", days=version.validity_days)
+    await ctx.reply("VE-034", buttons=(_to_edit(ctx, quote),), days=version.validity_days)
 
 
 def _preview(
@@ -283,7 +290,7 @@ async def blocked(ctx: ModuleContext, quote: records.Quote) -> bool:
     kept: Sequence[records.Line] = await drafts.lines_of(ctx, quote)
     if not kept:
         await ctx.set_focus(QUANTITIES, {"quote": quote.id})
-        await ctx.reply("VE-036")
+        await ctx.reply("VE-036", buttons=(_to_edit(ctx, quote),))
         return True
     missing = next((line for line in kept if line.price is None), None)
     if missing is None:

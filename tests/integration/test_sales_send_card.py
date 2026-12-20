@@ -271,3 +271,80 @@ async def test_the_admin_edits_another_persons_draft(db_pool: Pool, tmp_path: Pa
 
     assert (await _edit(chat, card, "Validez"))[-1].rule_id == "VE-034"
     assert (await chat.send("5"))[-1].rule_id == "VE-032"
+
+
+async def test_volver_on_ve_029_shows_the_edit_menu(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: VE-029 ends with "Volver", which shows VE-033."""
+    await _setup(db_pool)
+    chat = sales_chat(db_pool, tmp_path, CHANNELS[0], deps=sales_deps(_folders(), FakeSheet()))
+    replies = await _at_terms(chat)
+    assert replies[-1].rule_id == "VE-029"
+    assert [b.title for b in replies[-1].buttons] == ["Usar estas", "Cambiar texto", "Volver"]
+
+    back = await chat.press(_button(replies, "Volver"))
+
+    assert back[-1].rule_id == "VE-033"
+
+
+@pytest.mark.parametrize(
+    ("title", "question"),
+    [("Condiciones de pago", "VE-030"), ("Validez", "VE-034"), ("Cantidades", "VE-036")],
+)
+async def test_volver_on_the_edit_questions_shows_the_edit_menu(
+    db_pool: Pool, tmp_path: Path, title: str, question: str
+) -> None:
+    """R-K46: VE-030, VE-034 and VE-036 end with "Volver", which shows VE-033."""
+    chat, card = await _card(db_pool, tmp_path, CHANNELS[0], FakeSheet())
+
+    replies = await _edit(chat, card, title)
+    assert replies[-1].rule_id == question
+    assert [b.title for b in replies[-1].buttons] == ["Volver"]
+    back = await chat.press(_button(replies, "Volver"))
+
+    assert back[-1].rule_id == "VE-033"
+
+
+async def test_volver_on_ve_035_shows_the_edit_menu(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: VE-035 puts "Volver" after the language rows, and it shows VE-033."""
+    await _setup(db_pool)
+    chat = sales_chat(db_pool, tmp_path, CHANNELS[0], deps=sales_deps(_folders(), FakeSheet()))
+    chat.erp_modules["sales"] = {
+        **chat.erp_modules["sales"],
+        "proforma_templates": {"es": "example-template-es-id", "en": "example-template-en-id"},
+    }
+    card = await chat.press(_button(await _at_terms(chat), "Usar estas"))
+
+    replies = await _edit(chat, card, "Idioma del PDF")
+    assert replies[-1].rule_id == "VE-035"
+    assert [b.title for b in replies[-1].buttons] == ["Inglés", "Español", "Volver"]
+    back = await chat.press(_button(replies, "Volver"))
+
+    assert back[-1].rule_id == "VE-033"
+
+
+async def test_volver_from_ve_030_leaves_the_terms_unchanged(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: after "Volver" from VE-030, a typed text does not change the terms."""
+    chat, card = await _card(db_pool, tmp_path, CHANNELS[0], FakeSheet())
+    (terms,) = await _row(db_pool, "SELECT terms FROM sales_versions")
+
+    replies = await _edit(chat, card, "Condiciones de pago")
+    assert replies[-1].rule_id == "VE-030"
+    assert (await chat.press(_button(replies, "Volver")))[-1].rule_id == "VE-033"
+    later = await chat.send("Pago al contado")
+
+    assert "VE-032" not in [r.rule_id for r in later]
+    assert await _row(db_pool, "SELECT terms FROM sales_versions") == (terms,)
+
+
+async def test_volver_from_ve_034_leaves_the_days_unchanged(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: after "Volver" from VE-034, a typed number does not change the validity days."""
+    chat, card = await _card(db_pool, tmp_path, CHANNELS[0], FakeSheet())
+    (days,) = await _row(db_pool, "SELECT validity_days FROM sales_versions")
+
+    replies = await _edit(chat, card, "Validez")
+    assert replies[-1].rule_id == "VE-034"
+    assert (await chat.press(_button(replies, "Volver")))[-1].rule_id == "VE-033"
+    later = await chat.send("30")
+
+    assert "VE-032" not in [r.rule_id for r in later]
+    assert await _row(db_pool, "SELECT validity_days FROM sales_versions") == (days,)
