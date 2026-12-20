@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Sequence
-from dataclasses import replace
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import PurePath
 from typing import Any, Literal
@@ -78,6 +78,7 @@ __all__ = [
     "INCOME_KEYS",
     "Account",
     "BookLoad",
+    "BookMove",
     "BookSettings",
     "Correction",
     "Difference",
@@ -100,6 +101,7 @@ __all__ = [
     "add_payment",
     "add_refund",
     "ask_container",
+    "book_moves",
     "containers",
     "correct_income",
     "create_expense",
@@ -114,6 +116,7 @@ __all__ = [
     "may_change",
     "open_expense",
     "open_expenses",
+    "present_moves",
     "proof_extension",
     "refuse_copy_tab",
     "repayment",
@@ -134,6 +137,46 @@ INCOME_KEYS = ("expenses.book", "expenses.cash_sheet_code")
 _PROOF_KIND = "payment_proof"
 _DOCUMENT_KINDS = frozenset({"invoice", "guia", "quote", _PROOF_KIND, "other"})
 _EXTENSION = re.compile(r"[a-z0-9]{1,5}")
+
+
+@dataclass(frozen=True)
+class BookMove:
+    """A present book row that may be marked as a tax payment or refund credit (R-TX5, E-D771)."""
+
+    id: int
+    day: date
+    account: str
+    concept: str
+    amount: Decimal
+
+
+async def book_moves(conn: Conn, *, out: bool, since: date) -> list[BookMove]:
+    """Return the book's present soles moves in ``out``'s direction from ``since``, newest first (R-TX5)."""
+    cur = await conn.execute(
+        """
+        SELECT id, row_date, sheet_code, concept, CASE WHEN %s THEN out_pen ELSE in_pen END AS amount
+        FROM expenses_book_rows
+        WHERE state = 'present' AND row_date >= %s
+          AND (CASE WHEN %s THEN out_pen ELSE in_pen END) > 0
+        ORDER BY row_date DESC, id DESC
+        """,
+        (out, since, out),
+    )
+    return [BookMove(*row) for row in await cur.fetchall()]
+
+
+async def present_moves(conn: Conn, ids: Collection[int]) -> list[BookMove]:
+    """Return the given book rows that are still present, oldest first (R-TX5, E-D771)."""
+    cur = await conn.execute(
+        """
+        SELECT id, row_date, sheet_code, concept, coalesce(in_pen, out_pen) AS amount
+        FROM expenses_book_rows
+        WHERE id = ANY(%s) AND state = 'present'
+        ORDER BY row_date, id
+        """,
+        (list(ids),),
+    )
+    return [BookMove(*row) for row in await cur.fetchall()]
 
 
 def _check_ext(ext: str | None) -> None:
