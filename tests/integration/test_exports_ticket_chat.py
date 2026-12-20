@@ -44,7 +44,7 @@ async def test_a_matching_ticket_is_shown_and_leaves_the_guide_alone(db_pool: Po
 
     assert "22,100 kg" in shown.text
     assert "✓ Tara: 3900" in shown.text
-    assert [b.title for b in shown.buttons] == ["Ver packing list", "Corregir"]
+    assert [b.title for b in shown.buttons] == ["Ver packing list", "Corregir", "Volver"]
     assert await _weight(db_pool, operation_id) == Decimal("22100")
     assert (await _unit(db_pool, operation_id)).gross_kg is None
 
@@ -104,3 +104,19 @@ async def test_a_second_tap_does_not_answer_the_next_seal(db_pool: Pool, tmp_pat
 
     noted = await _unit(db_pool, operation_id)
     assert (noted.seal_customs, noted.seal_line) == ("A99999", "HL12345")
+
+
+async def test_an_unread_weight_ask_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-040 ends in "Volver", which opens the card with the focus closed."""
+    chat = _chat(db_pool, tmp_path, text="Peso Neto 3,900 kg")
+    operation_id = await _operation(db_pool, chat, _NOTED)
+
+    asked = _one(await _upload(chat, operation_id), "EM-040")
+
+    assert asked.buttons[-1].id == f"emb_back_{operation_id}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)

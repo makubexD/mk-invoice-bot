@@ -17,7 +17,7 @@ from invoicebot.kernel.shown import ADDRESS_WHOLE, address, file_name
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.exports import documents, ids, letters, mail_out, records, rights
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import Seams, button, mark, screen, step
+from invoicebot.modules.exports.screens import Seams, back_button, button, mark, screen, step
 from invoicebot.modules.exports.screens_card import card, may_change_versions
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import workable
@@ -238,7 +238,11 @@ async def _open_reply(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, ar
 async def _edit_reply(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     if (ready := await _reply_now(ctx, seams, arg)) is not None:
         await ctx.set_focus(_EDIT, {"arg": arg})
-        await ctx.reply("EM-080", record=ready.operation.number)
+        await ctx.reply(
+            "EM-080",
+            record=ready.operation.number,
+            buttons=(back_button(ctx.texts, ready.operation.id),),
+        )
 
 
 @step(_EDIT)
@@ -250,7 +254,12 @@ async def _new_text(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text:
     # ``text`` has the lines joined by spaces (E-D273).
     body = "\n".join(msg.text_lines).strip() or text
     if not 0 < len(body) <= _TEXT_MAX:
-        await ctx.reply("EM-066", record=ready.operation.number, hint=ctx.texts["EM-080"])
+        await ctx.reply(
+            "EM-066",
+            record=ready.operation.number,
+            buttons=(back_button(ctx.texts, ready.operation.id),),
+            hint=ctx.texts["EM-080"],
+        )
         return
     await _show(ctx, ready, arg, body)
 

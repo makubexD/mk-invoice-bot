@@ -25,7 +25,7 @@ from invoicebot.modules.exports import (
 )
 from invoicebot.modules.exports.audit import By, audit_change
 from invoicebot.modules.exports.notice import offer_notice
-from invoicebot.modules.exports.screens import Seams, button, screen
+from invoicebot.modules.exports.screens import Seams, back_button, button, screen
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import fileable, show_files, take
 from invoicebot.modules.exports.screens_gate import refused, tell_confirmed
@@ -150,6 +150,7 @@ async def _ask_again(
     buttons = (
         button("munit", ctx.texts["EM-123"], f"{operation.id}_{message_id}_{mail_in.unit_mark(noted)}"),
         button("unit", ctx.texts["EM-124"], operation.id),
+        back_button(ctx.texts, operation.id),
     )
     await ctx.reply("EM-019", record=operation.number, buttons=buttons, unit=shown)
 
@@ -201,4 +202,8 @@ async def _use(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str)
             media = MediaFile(data, mail_files.MIMES[ext], kept.name)
             await take(ctx, seams, operation, kind, media, source)
     except (MediaRefused, StorageUnavailable):
-        await ctx.reply("EM-064", record=operation.number)
+        await ctx.reply(
+            "EM-064",
+            record=operation.number,
+            buttons=(back_button(ctx.texts, operation.id),),
+        )

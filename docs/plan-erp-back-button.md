@@ -10,7 +10,7 @@ order. Each phase writes its own `docs/plan-erp-back-button-<phase>.md` when it 
 | 3     | Purchases                                                         | taken by the catalog lane (2026-12-20)              |
 | 4     | Catalog                                                           | taken by the catalog lane (2026-12-20)              |
 | 5     | Admin                                                             | taken by sunat-hardening (2026-12-20)               |
-| 6     | Exports                                                           | taken by sunat-hardening (2026-12-20)               |
+| 6     | Exports                                                           | `plan-erp-back-button-exports.md`, done 2026-12-20  |
 | 7     | Receipts, Bank and Results                                        | not written                                         |
 | 8     | Capture (invoices) and the kernel's own questions; not ERP module | `plan-erp-back-button-capture.md`: 8a done, 8b open |
 

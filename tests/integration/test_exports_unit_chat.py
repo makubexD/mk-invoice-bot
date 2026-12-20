@@ -66,7 +66,7 @@ async def test_the_block_is_shown_and_confirmed(db_pool: Pool, tmp_path: Path, c
     assert "Contenedor: ABCU1234567" in shown.text
     assert "Placa: —" in shown.text
     assert "Tara: 3900 kg" in shown.text
-    assert [b.title for b in shown.buttons] == ["Correcto", "Corregir"]
+    assert [b.title for b in shown.buttons] == ["Correcto", "Corregir", "Volver"]
     assert (await _unit(db_pool, operation_id)).confirmed_at is None
     card = _one(await chat.press(shown.buttons[0].id), "EM-011")
     assert "✓ Unidad" in card.text
@@ -185,3 +185,19 @@ async def test_correcto_does_not_confirm_data_pasted_since(db_pool: Pool, tmp_pa
     assert (await _unit(db_pool, operation_id)).confirmed_at is None
     await chat.press(again.buttons[0].id)
     assert (await _unit(db_pool, operation_id)).confirmed_at is not None
+
+
+async def test_the_unit_question_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-020 ends in "Volver", which opens the card with the focus closed."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id = await _operation(db_pool, chat)
+
+    asked = _one(await chat.press(f"emb_unit_{operation_id}"), "EM-020")
+
+    assert asked.buttons[-1].id == f"emb_back_{operation_id}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)

@@ -74,7 +74,7 @@ async def test_conforme_approves_and_gives_the_reply_to_copy(db_pool: Pool, tmp_
     """R-E27, R-E28: EM-055, "Conforme", EM-058 with EM-204."""
     chat, operation_id = await _ready(db_pool, tmp_path)
     shown = _one(await _upload(chat, operation_id, _CLEAN), "EM-055")
-    assert _titles(shown.buttons) == ["Conforme", "Ver BL", "Pedir corrección"]
+    assert _titles(shown.buttons) == ["Conforme", "Ver BL", "Pedir corrección", "Volver"]
 
     done = _one(await chat.press(shown.buttons[0].id), "EM-058")
 
@@ -86,7 +86,7 @@ async def test_a_draft_with_nothing_read_is_not_conforme(db_pool: Pool, tmp_path
     """R-E27: EM-056, and "Aprobar igual" asks once more before it approves and is audited."""
     chat, operation_id = await _ready(db_pool, tmp_path)
     shown = _one(await _upload(chat, operation_id, _BLANK), "EM-056")
-    assert _titles(shown.buttons) == ["Pedir corrección", "Aprobar igual", "Ver BL"]
+    assert _titles(shown.buttons) == ["Pedir corrección", "Aprobar igual", "Ver BL", "Volver"]
 
     asked = _one(await chat.press(shown.buttons[1].id), "EM-057")
     assert (await _noted(db_pool, operation_id)).bl_approved_at is None
@@ -127,7 +127,7 @@ async def test_only_the_admin_approves(db_pool: Pool, tmp_path: Path) -> None:
     seen = _one(await other.press(f"emb_blsee_{operation_id}"), "EM-055")
     await other.press(shown.buttons[0].id)
 
-    assert _titles(seen.buttons) == ["Ver BL", "Pedir corrección"]
+    assert _titles(seen.buttons) == ["Ver BL", "Pedir corrección", "Volver"]
     assert (await _noted(db_pool, operation_id)).bl_approved_at is None
 
 
@@ -246,3 +246,18 @@ async def test_the_final_bl_stops_the_reminder(db_pool: Pool, tmp_path: Path) ->
 
     assert await _due_now(db_pool, chat) is None
     assert await sent(db_pool, "EM-059") == []
+
+
+async def test_the_bl_comparison_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-055 ends in "Volver", which opens the card with the focus closed."""
+    chat, operation_id = await _ready(db_pool, tmp_path)
+
+    shown = _one(await _upload(chat, operation_id, _CLEAN), "EM-055")
+
+    assert shown.buttons[-1].id == f"emb_back_{operation_id}"
+    assert shown.buttons[-1].title == "Volver"
+    card = _one(await chat.press(shown.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)

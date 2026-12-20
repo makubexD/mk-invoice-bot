@@ -95,7 +95,7 @@ async def test_the_data_to_type_in_sol_is_shown(db_pool: Pool, tmp_path: Path) -
     [first, *_] = matching.lines
     for part in (_TAX_ID, first.description, "IGV 0.00", "CAJAS -- FOB CALLAO", "Forma de pago: Contado"):
         assert part in data.text
-    assert [b.title for b in data.buttons] == ["Subir factura"]
+    assert [b.title for b in data.buttons] == ["Subir factura", "Volver"]
 
 
 async def test_the_typed_data_takes_the_configured_terms(db_pool: Pool, tmp_path: Path) -> None:
@@ -143,7 +143,7 @@ async def test_the_admin_may_accept_an_unread_photo(db_pool: Pool, tmp_path: Pat
 
     asked = _one(await _upload(chat, operation_id, _PDF), "EM-049")
     assert "no lo pude leer" in asked.text
-    assert [b.title for b in asked.buttons] == ["Nota de crédito", "Subir otro", "Está bien"]
+    assert [b.title for b in asked.buttons] == ["Nota de crédito", "Subir otro", "Está bien", "Volver"]
     assert (await _noted(db_pool, operation_id)).invoice_ok_at is None
     _one(await chat.press(asked.buttons[2].id), "EM-065")
 
@@ -181,7 +181,7 @@ async def test_only_the_admin_may_accept(db_pool: Pool, tmp_path: Path) -> None:
     [filed] = await _invoices(db_pool, operation_id)
     await chat.press(f"emb_invoiceok_{operation_id}_{filed.id}")
 
-    assert [b.title for b in asked.buttons] == ["Nota de crédito", "Subir otro"]
+    assert [b.title for b in asked.buttons] == ["Nota de crédito", "Subir otro", "Volver"]
     assert (await _noted(db_pool, operation_id)).invoice_ok_at is None
 
 
@@ -213,3 +213,34 @@ async def test_a_number_typed_for_a_replaced_invoice_is_not_taken(db_pool: Pool,
     _one(await chat.send("E001-13"), "EM-011")
 
     assert [f.doc for f in await _invoices(db_pool, operation_id)] == [None, None]
+
+
+async def test_the_invoice_data_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-047 ends in "Volver", which opens the card with the focus closed."""
+    chat, _, operation_id, _ = await _ready(db_pool, tmp_path)
+
+    data = _one(await chat.press(f"emb_invoice_{operation_id}"), "EM-047")
+
+    assert data.buttons[-1].id == f"emb_back_{operation_id}"
+    assert data.buttons[-1].title == "Volver"
+    card = _one(await chat.press(data.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_the_wrong_invoice_result_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: EM-049 ends in "Volver", which opens the card with the focus closed."""
+    chat, files, operation_id, _ = await _ready(db_pool, tmp_path)
+    files[_PDF] = FileText("")
+
+    asked = _one(await _upload(chat, operation_id, _PDF), "EM-049")
+
+    assert asked.buttons[-1].id == f"emb_back_{operation_id}"
+    assert asked.buttons[-1].title == "Volver"
+    card = _one(await chat.press(asked.buttons[-1].id), "EM-011")
+    assert "COT-2027-001" in card.text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (0,)

@@ -132,6 +132,10 @@ A module's focus already holds the step and its draft. Proposed, in `kernel/scre
 | EM-019, 024, 041, 045, 047, 049..051, 055, 056, 063, 064, 083, 085 results   | W    | the card                                      |
 | EM-002, 003, 018, 027, 028, 054, 059, 070..076, 082, 096, 611                | Q/N  | "Aún no", "Posponer" stay; else proposed none |
 
+Built (2026-12-20): "Volver" is `emb_back_<operation>`, which closes the open question and shows the card. EM-006 and
+EM-008 sent to an admin have no card yet, so they stay without it. EM-019 sent from the mail (`mail_in.py`) and EM-024,
+EM-026 (guide results) are not changed. EM-010 goes back to EM-008.
+
 ## Results
 
 | Screen                                              | Kind | Volver goes to |
