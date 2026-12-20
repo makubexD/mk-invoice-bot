@@ -51,6 +51,13 @@ _DATE = re.compile(
     r"|\s*(?:de\s+|-\s*)?(?P<name>enero|ene|febrero|feb|marzo|mar|abril|abr|mayo|may|junio|jun|julio|jul|"
     r"agosto|ago|setiembre|septiembre|sept|set|sep|octubre|oct|noviembre|nov|diciembre|dic)\b)"
 )
+#: A time range starts at its first hour: "de 8 a 10 am" is 08:00.
+_RANGE = re.compile(
+    r"\b(?:de|desde|entre)(?P<las>\s+las)?\s+(?P<h>\d{1,2})(?:[:.](?P<m>\d{2}))?"
+    r"(?:\s*-\s*|\s+(?:[ay]|hasta)(?(las)(?:\s+las)?)\s+)"
+)
+#: En and em dashes, which mail programs type for "-" and which the ASCII fold would drop.
+_DASHES = str.maketrans("\u2013\u2014", "--")
 _HOUR = re.compile(
     r"(?<![\d/:.])(?:"
     r"(?P<h12>\d{1,2})(?::(?P<m12>\d{2}))?\s*(?P<half>[ap])\.?\s?m\b"
@@ -109,7 +116,8 @@ class Loading:
 
 def _plain(line: str) -> str:
     """``line`` as the words are looked for: no accents or capitals."""
-    return unicodedata.normalize("NFKD", line).encode("ascii", "ignore").decode().casefold().strip()
+    folded = unicodedata.normalize("NFKD", line.translate(_DASHES))
+    return folded.encode("ascii", "ignore").decode().casefold().strip()
 
 
 def latest(body: str) -> str:
@@ -126,8 +134,40 @@ def latest(body: str) -> str:
     return "\n".join(kept)
 
 
+def _range_hour(words: str, span: re.Match[str]) -> time | None:
+    """The hour a range like "de 8 a 10 am" starts at, or None when its end is not a valid hour."""
+    end = _HOUR.match(words, span.end())
+    if end is None:
+        return None
+    end_hour = int(end["h12"] or end["h24"] or end["hh"] or end["hours"])
+    end_minute = int(end["m12"] or end["m24"] or end["mm"] or 0)
+    half = end["half"]
+    if not (1 <= end_hour <= 12 if half else end_hour < 24) or end_minute >= 60:
+        return None
+    hour, minute = int(span["h"]), int(span["m"] or 0)
+    if half and 1 <= hour <= 12:
+        if (half == "p" or end_hour != 12) and hour % 12 > end_hour % 12:
+            half = "a" if half == "p" else "p"
+        hour = hour % 12 + (12 if half == "p" else 0)
+    return time(hour, minute) if hour < 24 and minute < 60 else None
+
+
+def _resolved_ranges(words: str) -> list[tuple[int, time]]:
+    """Every time range in ``words`` that names a valid end, with where it starts."""
+    resolved = []
+    for span in _RANGE.finditer(words):
+        start = _range_hour(words, span)
+        if start is not None:
+            resolved.append((span.start(), start))
+    return resolved
+
+
 def _hour(words: str) -> time | None:
+    ranges = _resolved_ranges(words)
     for found in _HOUR.finditer(words):
+        start = next((start for pos, start in ranges if pos < found.start()), None)
+        if start is not None:
+            return start
         hour = int(found["h12"] or found["h24"] or found["hh"] or found["hours"])
         minute = int(found["m12"] or found["m24"] or found["mm"] or 0)
         if found["half"]:
