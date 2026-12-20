@@ -2372,8 +2372,9 @@ def create_app(
         looping = [] if supervision is None else supervision.looping()
         if db_ok and not looping and not app.state.fail_closed:
             return JSONResponse({"status": "ok", "db": "ok"}, status_code=200)
-        # The public route does not name the looping tasks nor why startup failed closed;
-        # the owner reads them with ``/salud``.
+        # The public route does not name the looping tasks nor why startup failed closed. The
+        # owner reads the tasks with ``/salud``; a failed start mounts no chat, so its reason is
+        # only in the log.
         return JSONResponse({"status": "degraded", "db": "ok" if db_ok else "down"}, status_code=503)
 
     return app

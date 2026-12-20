@@ -71,6 +71,8 @@ def stuck_alert(pool: Pool, profiles: Mapping[str, Profile], every: timedelta) -
     """Return the hook that queues BR-O08 to the admins, once per ``every`` for each task."""
 
     async def alert(task_name: str, failures: int) -> None:
+        if failures == 0:  # the task works again: nothing to tell
+            return
         text = MESSAGES[RULE_PERIODIC_STUCK].format(task=task_name, n=failures)
         async with pool.connection() as conn, conn.transaction():
             await queue_rate_limited_alert(

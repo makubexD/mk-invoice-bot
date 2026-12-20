@@ -47,6 +47,9 @@ class Supervision:
 class FailingTasks:
     """The periodic tasks failing several runs in a row now, for ``/salud`` (R-9.14)."""
 
+    # shortcut: a loop restarted while listed starts at 0 failures and never reports 0, so its
+    # name stays until the process restarts; rare, as ``repeat`` catches every run's error.
+
     def __init__(self) -> None:
         self._names: set[str] = set()
 
