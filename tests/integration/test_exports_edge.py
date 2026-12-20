@@ -353,6 +353,7 @@ async def test_the_sailing_is_saved_once_when_pressed_twice(db_pool: Pool, tmp_p
     """R-E29: a second "Zarpó" after the sailing is noted only shows the card."""
     chat, op = await _plain_operation(db_pool, tmp_path)
     await chat.press(f"emb_sail_{op}")
+    chat.at(datetime(2027, 1, 20, 17, 0, tzinfo=UTC))  # "14/01" is past on any day the test runs
     await chat.send("14/01\nBuque Uno\n20/01")
 
     again = await chat.press(f"emb_sail_{op}")

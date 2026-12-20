@@ -73,6 +73,7 @@ async def _documents_to_closed(chat: CatalogChat, pool: Pool, op: int, files: di
     _one(await chat.press(draft.buttons[0].id), "EM-058")
 
     _one(await chat.press(f"emb_sail_{op}"), "EM-060")
+    chat.at(datetime(2027, 1, 20, 17, 0, tzinfo=UTC))  # "14/01" is past on any day the test runs
     await chat.send("14/01\nNave Ejemplo\n02/02")
     _one(await chat.press(f"emb_kind_{op}_dam"), "EM-017")
     asked = _one(await chat.send_file("dam.pdf", "application/pdf", _DAM), "EM-069")
