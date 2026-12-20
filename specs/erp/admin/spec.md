@@ -384,6 +384,8 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-842 | Llega por correo |
 | AD-843 | No llega por correo |
 | AD-198 | Nueva cuenta                                                                                                                                                                                                                    |
+| AD-200 | Impuestos                                                                                                                                                                                                                       |
+| AD-201 | Carpeta de impuestos                                                                                                                                                                                                            |
 
 ## 5. Decisions
 
