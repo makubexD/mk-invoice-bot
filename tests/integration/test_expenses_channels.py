@@ -180,8 +180,7 @@ async def test_new_expense_with_proof_is_created_once(
     asked = await run.file("proof.jpg", "image/jpeg", UNDATED)
     category = await run.send("14/11/2026")
     await run.redeliver()
-    listed = await run.press(_button(category, "Otra categoría"))
-    pick = listed[0].buttons[0].id
+    pick = category[0].buttons[0].id
     done = await run.press(pick)
     await run.redeliver()
     await run.press(pick)
@@ -203,8 +202,7 @@ async def test_new_expense_without_payment_writes_no_book_row(
     await run.press("gas_new")
 
     category = await run.send("Grifo Sur")
-    listed = await run.press(_button(category, "Otra categoría"))
-    pick = listed[0].buttons[0].id
+    pick = category[0].buttons[0].id
     done = await run.press(pick)
     await run.redeliver()
     await run.press(pick)
@@ -335,8 +333,7 @@ async def test_a_gastos_persons_whole_run_leaks_no_supplier_data(
 
     listed = await run.send("Grifo")
     category = await run.press(_button(listed, "Grifo Sur Norte"))
-    cats = await run.press(_button(category, "Otra categoría"))
-    await run.press(cats[0].buttons[0].id)
+    await run.press(category[0].buttons[0].id)
     await run.send("/gastos")
     await run.press("gas_search")
     found = await run.send("Grifo")
