@@ -15,8 +15,11 @@ from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import payments, records
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
+    REASK,
     SCREENS,
     Seams,
+    ask_at,
+    back_row,
     expense_closed,
     keep_file,
     kept_message,
@@ -68,8 +71,8 @@ async def _at(
 
 
 async def _ask_file(ctx: ModuleContext, request: records.Request) -> None:
-    await ctx.set_focus(_FILE, {"request": request.id})
-    await ctx.reply("CP-071", record=await record_of(ctx, request))
+    await ask_at(ctx, _FILE, {"request": request.id})
+    await ctx.reply("CP-071", buttons=(back_row(ctx),), record=await record_of(ctx, request))
 
 
 @screen("creditnote")
@@ -104,25 +107,32 @@ async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
     try:
         file = await sent_file(seams, msg)
     except MediaUnavailable:
-        await ctx.reply("CP-174", record=await record_of(ctx, request))
+        await ctx.reply("CP-174", buttons=(back_row(ctx),), record=await record_of(ctx, request))
         return
     ext = None if file is None else expenses_api.file_extension(file.mime)
     if file is None or ext not in ("pdf", "xml"):
-        await ctx.reply("CP-071", record=await record_of(ctx, request))
+        await ctx.reply("CP-071", buttons=(back_row(ctx),), record=await record_of(ctx, request))
         return
     if ext == "pdf":
-        await ctx.set_focus(_DOC, {**state, **keep_file(msg)})
-        await ctx.reply("CP-076", record=await record_of(ctx, request))
+        await ask_at(ctx, _DOC, {**state, **keep_file(msg)})
+        await ctx.reply("CP-076", buttons=(back_row(ctx),), record=await record_of(ctx, request))
         return
     if (note := await _from_xml(ctx, seams, request, file)) is None:
         supplier = await supplier_name(ctx, request.supplier_id)
-        await ctx.reply("CP-214", record=await record_of(ctx, request), supplier=supplier)
+        await ctx.reply(
+            "CP-214", buttons=(back_row(ctx),), record=await record_of(ctx, request), supplier=supplier
+        )
         return
     await _save(ctx, seams, request, note, "CP-174")
 
 
 async def _ask_amount(ctx: ModuleContext, request: records.Request) -> None:
-    await ctx.reply("CP-072", record=await record_of(ctx, request), currency=request.currency)
+    await ctx.reply(
+        "CP-072",
+        buttons=(back_row(ctx),),
+        record=await record_of(ctx, request),
+        currency=request.currency,
+    )
 
 
 @step(_DOC)
@@ -131,9 +141,9 @@ async def _typed_doc(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text
         return
     state, request = found
     if (number := doc_number(text)) is None:
-        await ctx.reply("CP-076", record=await record_of(ctx, request))
+        await ctx.reply("CP-076", buttons=(back_row(ctx),), record=await record_of(ctx, request))
         return
-    await ctx.set_focus(_AMOUNT, {**state, "doc": f"{number[0]}-{number[1]}"})
+    await ask_at(ctx, _AMOUNT, {**state, "doc": f"{number[0]}-{number[1]}"})
     await _ask_amount(ctx, request)
 
 
@@ -214,3 +224,32 @@ async def _save(ctx: ModuleContext, seams: Seams, request: records.Request, note
     amount = money(note.amount, request.currency)
     await ctx.reply("CP-073", record=record, doc=note.doc, amount=amount, folder=said.folder)
     ctx.after_commit(expenses_api.sync(env, said.expense_id, person=ctx.person))
+
+
+async def _reask_file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the credit note's file again for "Volver" (R-K46)."""
+    if (request := await _creditable(ctx, seams, msg, str(state["request"]))) is None:
+        return
+    await ask_at(ctx, _FILE, state)
+    await ctx.reply("CP-071", buttons=(back_row(ctx),), record=await record_of(ctx, request))
+
+
+async def _reask_doc(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the credit note's series and number again for "Volver" (R-K46)."""
+    if (request := await _creditable(ctx, seams, msg, str(state["request"]))) is None:
+        return
+    await ask_at(ctx, _DOC, state)
+    await ctx.reply("CP-076", buttons=(back_row(ctx),), record=await record_of(ctx, request))
+
+
+async def _reask_amount(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the credit note's amount again for "Volver" (R-K46)."""
+    if (request := await _creditable(ctx, seams, msg, str(state["request"]))) is None:
+        return
+    await ask_at(ctx, _AMOUNT, state)
+    await _ask_amount(ctx, request)
+
+
+REASK[_FILE] = _reask_file
+REASK[_DOC] = _reask_doc
+REASK[_AMOUNT] = _reask_amount

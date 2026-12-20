@@ -24,6 +24,8 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     purchases_chat,
 )
 from integration.test_catalog_api import NOW
+from integration.test_purchases_credit_notes import _NOTES, _overpaid
+from integration.test_purchases_credit_notes import _world as _credit_world
 from integration.test_purchases_invoice import _PDF, _mailed, _world
 from integration.test_purchases_new import _more_categories, _past
 from integration.test_purchases_pay_ask import _accounts
@@ -1075,3 +1077,77 @@ async def test_a_stale_volver_press_on_a_one_question_flow_asks_it_again(
 
     assert asked[-1].rule_id == question
     assert [r.rule_id for r in replies] == [question]
+
+
+@pytest.mark.usefixtures("clean_paying")
+async def test_going_back_to_the_file_asks_it_again_and_files_the_second_credit_note_file(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" to the doc and to the file drops the first file; the credit note uses the second."""
+    world = _credit_world(db_pool, tmp_path)
+    chat = world.chat()
+    request = await _overpaid(chat, db_pool)
+    await chat.press(f"com_creditnote_{request}")
+    first_file, second_file = b"%PDF-1.4 first", b"%PDF-1.4 second"
+
+    doc = await chat.send_file("primera.pdf", "application/pdf", first_file)
+    amount = await chat.send("FC01-8")
+    doc_again = await chat.press(_press(amount, "Volver"))
+    file_again = await chat.press(_press(doc_again, "Volver"))
+    second_doc = await chat.send_file("segunda.pdf", "application/pdf", second_file)
+    second_amount = await chat.send("FC01-8")
+    saved = await chat.send("5")
+
+    assert doc[-1].rule_id == "CP-076"
+    assert amount[-1].rule_id == "CP-072"
+    assert doc_again[-1].rule_id == "CP-076"
+    assert file_again[-1].rule_id == "CP-071"
+    assert second_doc[-1].rule_id == "CP-076"
+    assert second_amount[-1].rule_id == "CP-072"
+    assert saved[-1].rule_id == "CP-073"
+    assert await _rows(db_pool, _NOTES) == [("FC01-8", Decimal("5.00"), True)]
+    ((folder_id,),) = await _rows(db_pool, "SELECT folder_id FROM expenses_expenses")
+    assert world.folders.files_in(str(folder_id)) == {"Nota de crédito FC01-8.pdf": second_file}
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_credit_note_file_question_opens_the_card_and_closes_the_flow(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: "Volver" on CP-071 opens the card and a typed number no longer continues the flow."""
+    world = _credit_world(db_pool, tmp_path)
+    chat = world.chat(channel)
+    request = await _overpaid(chat, db_pool)
+    asked = await chat.press(f"com_creditnote_{request}")
+
+    card = await chat.press(_press(asked, "Volver"))
+    typed = await chat.send("FC01-8")
+
+    assert asked[-1].rule_id == "CP-071"
+    assert card[-1].rule_id == "CP-093"
+    assert await _focus(db_pool) is None
+    assert not any(r.rule_id and r.rule_id.startswith("CP-") for r in typed)
+    assert await _focus(db_pool) is None
+
+
+@pytest.mark.usefixtures("clean_paying")
+async def test_a_stale_volver_press_on_the_credit_note_amount_asks_it_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46, R-C22: "Volver" with another token asks the open credit note amount question again."""
+    world = _credit_world(db_pool, tmp_path)
+    chat = world.chat()
+    request = await _overpaid(chat, db_pool)
+    await chat.press(f"com_creditnote_{request}")
+    await chat.send_file("nota.pdf", "application/pdf", b"%PDF-1.4")
+    asked = await chat.send("FC01-8")
+    prefix, _, _token = _press(asked, "Volver").rpartition("_")
+    focus = await _focus(db_pool)
+    assert focus is not None
+    wrong = 1 if focus[2]["ask"] == 999_999_999 else 999_999_999
+
+    replies = await chat.press(f"{prefix}_{wrong}")
+
+    assert asked[-1].rule_id == "CP-072"
+    assert [r.rule_id for r in replies] == ["CP-072"]
