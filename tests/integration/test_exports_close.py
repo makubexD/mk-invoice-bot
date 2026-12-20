@@ -195,7 +195,8 @@ async def test_a_sailing_after_today_in_lima_is_refused(db_pool: Pool, tmp_path:
     await chat.press(f"emb_sail_{operation_id}")
 
     chat.at(lima_evening)
-    _one(await chat.send("20/01\nNave Ejemplo\n02/02"), "EM-619")
+    refused = await chat.send("20/01\nNave Ejemplo\n02/02")
+    assert [reply.rule_id for reply in refused] == ["EM-619", "EM-060"]
     assert (await _noted(db_pool, operation_id)).sailed_on is None
 
     chat.at(lima_evening)

@@ -344,7 +344,10 @@ async def test_bad_typed_seals_are_asked_again(db_pool: Pool, tmp_path: Path, an
 async def test_a_bad_sailing_is_asked_again(db_pool: Pool, tmp_path: Path, answer: str) -> None:
     """R-E29: not three lines, a vessel over 60, an arrival before the sailing or no dates: EM-060 again."""
     chat, op = await _plain_operation(db_pool, tmp_path)
+    sailing_day = datetime(2027, 1, 20, 17, 0, tzinfo=UTC)  # pinned: "10/01" moves a year in July
+    chat.at(sailing_day)
     await chat.press(f"emb_sail_{op}")
+    chat.at(sailing_day)
 
     assert _ids(await chat.send(answer)) == ["EM-060"]
 
@@ -352,7 +355,7 @@ async def test_a_bad_sailing_is_asked_again(db_pool: Pool, tmp_path: Path, answe
 async def test_the_sailing_is_saved_once_when_pressed_twice(db_pool: Pool, tmp_path: Path) -> None:
     """R-E29: a second "Zarpó" after the sailing is noted only shows the card."""
     chat, op = await _plain_operation(db_pool, tmp_path)
-    sailing_day = datetime(2027, 1, 20, 17, 0, tzinfo=UTC)  # "14/01" is past on any day the test runs
+    sailing_day = datetime(2027, 1, 20, 17, 0, tzinfo=UTC)  # pinned so "14/01" reads as past
     chat.at(sailing_day)
     await chat.press(f"emb_sail_{op}")
     chat.at(sailing_day)

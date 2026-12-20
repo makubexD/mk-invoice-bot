@@ -135,6 +135,8 @@ async def _sailing_taken(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     changes = _sailing("\n".join(msg.text_lines) or text, today)
     if isinstance(changes, str):
         await ctx.reply(changes, record=operation.number)
+        if changes == "EM-619":  # it says what is wrong; EM-060 says what to type again
+            await ctx.reply("EM-060", record=operation.number)
         return
     await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
     await records.drop_reminder(ctx.conn, operation.id, "bl")
