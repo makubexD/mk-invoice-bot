@@ -352,8 +352,10 @@ async def test_a_bad_sailing_is_asked_again(db_pool: Pool, tmp_path: Path, answe
 async def test_the_sailing_is_saved_once_when_pressed_twice(db_pool: Pool, tmp_path: Path) -> None:
     """R-E29: a second "Zarpó" after the sailing is noted only shows the card."""
     chat, op = await _plain_operation(db_pool, tmp_path)
+    sailing_day = datetime(2027, 1, 20, 17, 0, tzinfo=UTC)  # "14/01" is past on any day the test runs
+    chat.at(sailing_day)
     await chat.press(f"emb_sail_{op}")
-    chat.at(datetime(2027, 1, 20, 17, 0, tzinfo=UTC))  # "14/01" is past on any day the test runs
+    chat.at(sailing_day)
     await chat.send("14/01\nBuque Uno\n20/01")
 
     again = await chat.press(f"emb_sail_{op}")
