@@ -26,7 +26,7 @@ Everything works the same with Podman and Docker. The script picks the engine fr
 
 ## Prerequisites
 
-- Bash, `curl` and `gzip`.
+- Bash, `curl` and `gzip`; `jq` for `deploy/tunnel.sh`.
 - Podman with `podman-compose` installed (the `podman compose` provider), or
   Docker with the `compose` plugin.
 - The image tag being deployed must exist locally or be pullable: build it first
@@ -115,9 +115,9 @@ bash tests/deploy/test_deploy_prune.sh  # cleanup after a deploy, with a stub en
 The test builds throwaway tags from the same Dockerfile and leaves postgres and
 its volume running.
 
-Both tests publish loopback port 8080, so they fail with `address already in use` on a host where the live app is
-running (rehearsed 2026-12-15: every deploy case exited 1 and the live app was untouched). Run them on a host or in a
-session where nothing else holds 8080; do not stop the live app for them.
+`test_deploy.sh` publishes loopback port 8080, so it fails with `address already in use` on a host where the live app
+is running (rehearsed 2026-12-15: every deploy case exited 1 and the live app was untouched). Run it on a host or in a
+session where nothing else holds 8080; do not stop the live app for it.
 
 ## VPS run
 
@@ -323,7 +323,7 @@ Then run `wsl --shutdown` from PowerShell and open the distro again.
 
 ```sh
 sudo apt update
-sudo apt install podman pipx git curl
+sudo apt install podman pipx git curl jq
 pipx install podman-compose==1.6.0
 pipx ensurepath && exec bash -l
 podman-compose --version          # 1.6.0

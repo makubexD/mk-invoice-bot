@@ -27,7 +27,8 @@ The bot asks for this with BR-D01: a revoked or expired token parks the invoice 
    export CONFIG_PATH="$LIVE_ROOT/config/config.yaml" SECRETS_PATH="$LIVE_ROOT/config/secrets.age" \
        AGE_IDENTITY_PATH="$LIVE_ROOT/config/age-identity.txt" DATA_DIR=/tmp/gauth \
        DATABASE_URL=postgresql://invoicebot:invoicebot@127.0.0.1:5432/invoicebot
-   uv run invoicebot auth-google --account owner   # then --account invoices_a
+   # the identity file belongs to the container's user, hence `podman unshare` (as in section 5)
+   podman unshare "$(command -v uv)" run invoicebot auth-google --account owner   # then --account invoices_a
    ```
 
    Approve every scope checkbox: an unticked scope is refused. The sign-in asks for the permissions of the modules
