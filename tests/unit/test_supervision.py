@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 import invoicebot.app as app_module
 from invoicebot.app import _looping, create_app
 from invoicebot.kernel.daily import repeat
-from invoicebot.ops.supervision import LOOP_AFTER, WINDOW_S, Supervision
+from invoicebot.ops.supervision import LOOP_AFTER, WINDOW_S, FailingTasks, Supervision
 from invoicebot.pipeline.park import PARK_SWEEP_S
 
 
@@ -164,6 +164,53 @@ def test_salud_reads_the_supervision_the_app_state_holds() -> None:
         seen.ended("outbox")
 
     assert looping() == ["outbox"]
+
+
+async def test_a_failing_task_is_listed_sorted_and_the_alert_gets_its_failures() -> None:
+    """R-9.14: the watched hook lists a failing task and passes the failures to the alert."""
+    failing = FailingTasks()
+    alerts: list[tuple[str, int]] = []
+
+    async def alert(name: str, failures: int) -> None:
+        alerts.append((name, failures))
+
+    watch = failing.watch(alert)
+    await watch("demo_sync", 3)
+    await watch("other_task", 5)
+
+    assert failing.names() == ["demo_sync", "other_task"]
+    assert alerts == [("demo_sync", 3), ("other_task", 5)]
+
+
+async def test_a_zero_failure_removes_the_task_without_alerting() -> None:
+    """R-9.14: a good run removes the task from the list and does not call the alert."""
+    failing = FailingTasks()
+    alerts: list[tuple[str, int]] = []
+
+    async def alert(name: str, failures: int) -> None:
+        alerts.append((name, failures))
+
+    watch = failing.watch(alert)
+    await watch("demo_sync", 3)
+    await watch("demo_sync", 0)
+
+    assert failing.names() == []
+    assert alerts == [("demo_sync", 3)]
+
+
+async def test_a_task_stays_listed_when_the_alert_raises() -> None:
+    """R-9.14: the name is added before the alert runs, so a failed alert leaves it listed."""
+
+    async def alert(name: str, failures: int) -> None:
+        raise ValueError("outbox unavailable")
+
+    failing = FailingTasks()
+    watch = failing.watch(alert)
+
+    with pytest.raises(ValueError, match="outbox unavailable"):
+        await watch("demo_sync", 3)
+
+    assert failing.names() == ["demo_sync"]
 
 
 async def _no_ping() -> bool:

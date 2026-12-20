@@ -38,7 +38,7 @@ RULE_PERIODIC_STUCK = "BR-O08"
 #: Called with a daily task's key after it failed or timed out.
 type FailureHook = Callable[[str], Awaitable[None]]
 
-#: Called with a periodic task's name and its failures in a row.
+#: Called with a periodic task's name and its failures in a row; 0 means it works again.
 type StuckHook = Callable[[str, int], Awaitable[None]]
 
 #: A time of day, or how to read one that can change while the app runs (R-A25).
