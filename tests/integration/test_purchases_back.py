@@ -28,7 +28,7 @@ from integration.test_purchases_new import _more_categories, _past
 from integration.test_purchases_pay_ask import _accounts
 from integration.test_purchases_payments import ordered, pay
 from integration.test_purchases_prices import _answer, _draft, _rows
-from integration.test_purchases_supplier import _press, _price, _seed, _titles
+from integration.test_purchases_supplier import _ask, _press, _price, _seed, _titles
 from invoicebot.kernel import store as kernel_store
 from invoicebot.modules.purchases import records
 from invoicebot.modules.purchases.audit import By
@@ -698,3 +698,101 @@ async def test_a_stale_volver_on_the_suppliers_asks_them_again(db_pool: Pool, tm
 
     assert [r.rule_id for r in replies] == ["CP-097"]
     assert _titles(replies) == ["Bebidas Alfa", "Volver"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_cp_002_asks_the_lines(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-K46: "Volver" on CP-002 returns to the CP-095 lines question it came from."""
+    (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    await _price(db_pool, soda, alfa, date(2027, 1, 14))
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    await chat.send("/compras")
+    await chat.press("com_byproduct")
+    await chat.send("Gaseosa A")
+    asked = await chat.send("10")
+
+    back = await chat.press(_press(asked, "Volver"))
+
+    assert asked[-1].rule_id == "CP-002"
+    assert [r.rule_id for r in back] == ["CP-095"]
+    assert "Gaseosa A" in back[-1].text
+    focus = await _focus(db_pool)
+    assert focus is not None
+    assert focus[1] == "newlines"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_cp_005_asks_cp_002(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-K46: "Volver" on CP-005 asks the CP-002 supplier question again."""
+    (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    await _price(db_pool, soda, alfa, date(2027, 1, 14))
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    _, replies = await _ask(db_pool, chat, [(soda, Decimal(5))])
+    await chat.press(_press(replies, "Otro proveedor"))
+    found = await chat.send("alfa")
+
+    back = await chat.press(_press(found, "Volver"))
+
+    assert found[-1].rule_id == "CP-005"
+    assert [r.rule_id for r in back] == ["CP-002"]
+    assert _titles(back) == ["Bebidas Alfa", "Añadir otro", "Otro proveedor", "Volver"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_a_sale_started_question_opens_the_purchases_menu(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: from a sale the first supplier question's "Volver" opens CP-001, not Sales."""
+    (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    await _price(db_pool, soda, alfa, date(2027, 1, 14))
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    started, replies = await _ask(db_pool, chat, [(soda, Decimal(5))])
+
+    home = await chat.press(_press(replies, "Volver"))
+
+    assert started
+    assert replies[-1].rule_id == "CP-002"
+    assert [r.rule_id for r in home] == ["CP-001"]
+
+
+async def test_a_full_first_page_of_sellers_sends_ten_rows_and_page_two_keeps_its_volver(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46, R-K45: CP-003 page 1 sends ten rows with "Volver"; page 2 keeps its own to page 1."""
+    names = [f"Proveedor {letter}" for letter in "ABCDEFGHIJKL"]
+    suppliers, (soda, box) = await _seed(db_pool, names, ["Gaseosa A", "Caja B"])
+    for day, supplier in enumerate(suppliers, 1):
+        await _price(db_pool, box, supplier, date(2027, 1, day))
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    _, first = await _ask(db_pool, chat, [(soda, Decimal(5)), (box, Decimal(2))])
+
+    second = await chat.press(_press(first, "Más"))
+
+    assert first[-1].rule_id == "CP-003"
+    assert len(first[-1].buttons) == 10
+    assert _titles(first)[-1] == "Volver"
+    assert first[-1].buttons[-1].id.startswith("com_back_")
+    assert _titles(second)[-2:] == ["Volver", "Otro proveedor"]
+    assert second[-1].buttons[-2].id == "com_supmore_0"
+
+
+async def test_a_full_first_page_of_supplier_search_sends_ten_rows_and_page_two_keeps_its_volver(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46, R-K45: CP-005 page 1 sends ten rows with "Volver"; page 2 keeps its own to page 1."""
+    names = [f"Proveedor {n:02d}" for n in range(1, 21)]
+    _, (soda,) = await _seed(db_pool, names, ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    _, replies = await _ask(db_pool, chat, [(soda, Decimal(5))])
+    await chat.press(_press(replies, "Otro proveedor"))
+    first = await chat.send("proveedor")
+
+    second = await chat.press(_press(first, "Más"))
+
+    assert first[-1].rule_id == "CP-005"
+    assert len(first[-1].buttons) == 10
+    assert _titles(first) == [f"Proveedor {n:02d}" for n in range(1, 9)] + ["Más", "Volver"]
+    assert first[-1].buttons[-1].id.startswith("com_back_")
+    assert len(second[-1].buttons) <= 10
+    assert _titles(second)[-1] == "Volver"
+    assert second[-1].buttons[-1].id == "com_supmore_0"
