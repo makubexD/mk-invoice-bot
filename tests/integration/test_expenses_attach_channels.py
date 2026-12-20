@@ -509,7 +509,7 @@ async def test_a_number_on_another_expense_of_the_vendor_is_asked_again(
     await chat.send("F001-5")
     asked = await chat.send("50")
 
-    assert [r.rule_id for r in asked] == ["GA-012"]
+    assert [r.rule_id for r in asked] == ["GA-055", "GA-012"]
     assert (await _stored(db_pool, second)).invoice_state == "missing"
 
 

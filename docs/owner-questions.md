@@ -59,7 +59,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 48    | Captura         | Choose what each flow downloads (PDF, XML, both)       | Build as drawn                       |
 | 49    | Ventas          | Company logo on the proforma                           | Keep it in your template             |
 | 52    | All modules     | Cap the replies to one person                          | Waiting                              |
-| 55    | Gastos          | Same invoice number twice for one vendor               | A: refuse, as Recibos does           |
+| 55    | Gastos          | Same invoice number twice for one vendor               | Decided: A, built                    |
 | 63    | Host            | The webhook watch alerts only on the desktop           | A: also a Telegram message           |
 | 65    | Catálogo        | Renaming a product to another product's name           | A: refuse, name the other            |
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
@@ -876,7 +876,8 @@ not annulled already has it. The mail-filing and invoice-pick paths skip such a 
 | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | A. Refuse with a notice (new copy GA-xxx) / B. Allow it and pin that in a test / C. Warn only | A: the same number twice means one invoice is counted twice in the book |
 
-- **Blocks:** a build brief; A needs new copy, which goes through `docs/copy-questions.md`.
+- **Decided 2026-12-20:** A, built. A manual attach is refused with GA-055 and the number is asked again (R-G13,
+  R-G40).
 - **Source:** edge-review #448 and #468, `changes.number_taken`, `screens_attach._file_invoice`.
 
 ### 56. Captura: an invoice and a credit note that share one Drive file name
