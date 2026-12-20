@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from invoicebot.channels.base import Button
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import (
@@ -33,7 +33,17 @@ from invoicebot.kernel.live_settings import (
 )
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.notices import admins
-from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module, ModuleOff, PeriodicTask
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    FileOffer,
+    FileSteps,
+    Focus,
+    Module,
+    ModuleContext,
+    ModuleOff,
+    PeriodicTask,
+    TaskContext,
+)
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import backfill, ids, intake, store
@@ -44,7 +54,13 @@ from invoicebot.modules.bank.names import fold, month_name
 from invoicebot.modules.bank.new_account import bank_name_fits, example_file_name, new_account
 from invoicebot.modules.bank.reminder import reminder_tasks
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
-from invoicebot.modules.bank.texts_es import BANK, STATEMENTS
+from invoicebot.modules.bank.texts_es import (
+    BANK,
+    OFFER_QUESTION,
+    OFFER_RELEASED,
+    OFFER_YES,
+    STATEMENTS,
+)
 
 __all__ = [
     "ACCOUNT_KEYS",
@@ -206,6 +222,21 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     reading = asyncio.Lock()
     mail_wired = erp.mail is not None and deps.company_mail is not None
     handler = BankHandler(settings, seams, reading, mail_wired)
+
+    async def recognise(task: TaskContext, msg: InboundMessage) -> Mapping[str, object] | None:
+        return await intake.recognise(task, msg, settings.current, seams, reading)
+
+    async def take(ctx: ModuleContext, msg: InboundMessage) -> None:
+        await intake.take_statement(ctx, msg, settings.current, seams, reading)
+
+    offer = FileOffer(
+        recognise=recognise,
+        take=take,
+        question=OFFER_QUESTION,
+        yes=OFFER_YES,
+        released=OFFER_RELEASED,
+        record=ids.RECORD,
+    )
     periodic = [backfill.backfill_task(settings, seams, reading)] if lines_on else []
     mail: BankMail | None = None
     if erp.mail is not None and deps.company_mail is not None:
@@ -233,6 +264,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         files=FileSteps(frozenset({ids.WAITING}), _no_record, ids.WAITING),
         settings=settings,
         mail=mail,
+        offer=offer,
     )
 
 

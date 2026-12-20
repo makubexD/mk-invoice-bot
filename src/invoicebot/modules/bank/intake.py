@@ -184,6 +184,40 @@ class _Drive:
     read: lines.Read | lines.Mismatch | lines.Unreadable | None = field(default=None, repr=False)
 
 
+async def recognise(
+    task: TaskContext,
+    msg: InboundMessage,
+    settings: BankSettings,
+    seams: Seams,
+    reading: asyncio.Lock,
+) -> Mapping[str, object] | None:
+    """Return the values of a held-file question when ``msg`` is a closed month's statement (R-G54).
+
+    None when there is no active account, the media or PDF cannot be read, or the PDF is not one
+    whole month of an active account. The caller's reading lock is held while the PDF is read.
+    """
+    accounts = settings.active_accounts
+    if not accounts:
+        return None
+    async with reading:
+        try:
+            file = await seams.media.read(msg.channel, msg.attachments[0])
+            names = [account.password_secret for account in accounts if account.password_secret]
+            unlocked = await seams.unlocker.unlock(file.data, names)
+        except (MediaRefused, PdfLocked, PdfUnreadable):
+            return None
+        found = await asyncio.to_thread(statement.match, unlocked.text, accounts)
+    if not isinstance(found, statement.Matched):
+        return None
+    if (found.year, found.month) > coverage.last_closed(msg.received_at, task.timezone):
+        return None
+    return {
+        "account": account_label(task.texts, found.account),
+        "month": month_name(found.month),
+        "year": found.year,
+    }
+
+
 async def take_statement(
     ctx: ModuleContext, msg: InboundMessage, settings: BankSettings, seams: Seams, reading: asyncio.Lock
 ) -> None:
