@@ -352,7 +352,12 @@ def match(text: str, accounts: Sequence[BankAccount]) -> Result:
         return NotStatement()  # two accounts named in the header: filing under either could be wrong
     account = same_currency[0]
     header = _header(lines)
-    period = _range_period(header) if account.format == "range" else _month_period(header)
+    if account.format == "month":
+        period = _month_period(header)
+    else:
+        period = _range_period(header)
+        if account.format is None and period is None:
+            period = _month_period(header)
     if period is None:
         return NotStatement()
     year, month, period_text = period
