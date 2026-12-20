@@ -32,6 +32,7 @@ def entry_of(mail: ReadMail) -> records.NewEntry:
         files=", ".join(name for name in names if name),
         verified=mail.verified,
         received_at=mail.received,
+        oversized=mail.oversized,
     )
 
 

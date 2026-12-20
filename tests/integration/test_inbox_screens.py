@@ -21,6 +21,26 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 BANK = "avisos@banco.example"
 
 
+@pytest.mark.parametrize("oversized", [True, False])
+async def test_a_mail_too_big_to_read_says_so(db_pool: Pool, tmp_path: Path, oversized: bool) -> None:
+    """R-I7: an oversized mail's card names no text, no files and offers no link; a normal one does."""
+    mail = FakeMail()
+    chat = chat_for(db_pool, tmp_path, "telegram", mail)
+    await watching(chat)
+    mail.add("t1", sender=BANK, subject="Nueva cuenta", oversized=oversized)
+    await arrive(chat)
+    card = await chat.press(buttons(await chat.send("/correo"))["1"])
+
+    if oversized:
+        assert "muy grande" in said(card)
+        assert "Adjuntos" not in said(card)
+        assert "(sin texto)" not in said(card)
+        assert "Vincular a un gasto" not in buttons(card)
+    else:
+        assert "Adjuntos" in said(card)
+        assert "muy grande" not in said(card)
+
+
 async def test_the_card_warns_of_an_unverified_sender(db_pool: Pool, tmp_path: Path) -> None:
     """R-I7: what it says of the mail, and the warning only when nobody vouches for the sender."""
     mail = FakeMail()

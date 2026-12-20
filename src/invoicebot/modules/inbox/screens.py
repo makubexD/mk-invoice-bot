@@ -113,7 +113,7 @@ async def card(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
         return
     await reply(
         ctx,
-        "BZ-020",
+        "BZ-021" if entry.oversized else "BZ-020",
         await card_buttons(ctx, entry),
         sender=sender_of(ctx, entry),
         subject=entry.subject or ctx.texts[texts_es.NO_SUBJECT],

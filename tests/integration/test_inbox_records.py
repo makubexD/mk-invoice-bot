@@ -54,6 +54,22 @@ async def test_a_mail_is_kept_once_and_listed_newest_first(db_pool: Pool) -> Non
         assert await records.new_count(conn) == 2
 
 
+async def test_an_oversized_mail_is_read_back_as_such(db_pool: Pool) -> None:
+    """R-I7: the flag survives keeping and is read back through the inbox_open view."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("big", oversized=True))
+        await records.keep(conn, _mail("plain"))
+        entries, _ = await records.page(conn, 0, 5)
+        ids = {entry.message_id: entry.id for entry in entries}
+        big = await records.get_open(conn, ids["big"])
+        plain = await records.get_open(conn, ids["plain"])
+
+    assert big is not None
+    assert big.oversized is True
+    assert plain is not None
+    assert plain.oversized is False
+
+
 async def test_a_seen_mail_leaves_the_list_once(db_pool: Pool) -> None:
     """R-I8: the second press finds nothing."""
     async with db_pool.connection() as conn:
