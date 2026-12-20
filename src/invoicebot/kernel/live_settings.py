@@ -148,7 +148,7 @@ class AccountKind:
 
 
 #: What of an account /admin changes.
-ACCOUNT_FIELDS = ("name", "sheet_code", "active")
+ACCOUNT_FIELDS = ("name", "sheet_code", "active", "by_mail")
 
 
 @dataclass(frozen=True)
