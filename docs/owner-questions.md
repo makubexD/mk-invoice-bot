@@ -66,6 +66,9 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
 | 76    | Recibos         | An approved receipt is never asked its container       | A: ask after "Aprobado"              |
 | 77    | Embarques       | "Zarpó" accepts a sailing date in the future           | A: refuse a date after today         |
+| 79    | Estados by mail | Which mailbox the bot takes statements from            | A: the company mailbox               |
+| 80    | Estados by mail | A mailed statement that was already filed              | A: say it                            |
+| 81    | Estados by mail | Statements that arrived before it was turned on        | A: only new mail                     |
 | **C** |                 | **Later or on hold**                                   |                                      |
 | 17    | Impuestos       | Tax trail, five points                                 | Parked                               |
 | 18    | Repo            | Make it private and rename it (O1 to O4)               | Decided: stay public                 |
@@ -1182,3 +1185,34 @@ in the book.
 
 - **Blocks:** nothing.
 - **Source:** E-D739 (R-G45).
+
+### 79. Estados by mail: which mailbox
+
+The BCP mail reaches the company Gmail, which the bot already watches for replies.
+
+| Options                                            | Recommended and why                                  |
+| -------------------------------------------------- | ---------------------------------------------------- |
+| A. That mailbox / B. Another one, picked in /admin | A: nothing to connect; B needs a second mail watcher |
+
+- **Blocks:** E4e (`plan-erp-bank-mail.md`).
+- **Source:** R-G49.
+
+### 80. Estados by mail: a statement already filed
+
+You asked for it in the app, but the bot already has that month.
+
+| Options                                  | Recommended and why                 |
+| ---------------------------------------- | ----------------------------------- |
+| A. One line: "ya tenía" / B. Say nothing | A: you asked and are waiting for it |
+
+- **Blocks:** E4e.
+- **Source:** R-G52.
+
+### 81. Estados by mail: the ones already in the mailbox
+
+| Options                                                        | Recommended and why                                   |
+| -------------------------------------------------------------- | ----------------------------------------------------- |
+| A. Only mail that arrives from now / B. Also search older ones | A: ask the app again for a missing month, two minutes |
+
+- **Blocks:** E4e.
+- **Source:** R-G51.
