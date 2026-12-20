@@ -25,6 +25,10 @@ _ACCOUNT_TOKEN = re.compile(r"[\d*][\d*\- ]*")
 _RANGE = re.compile(
     r"(\d{2})/(\d{2})/(\d{4})\s*(?:al|a|-|–|—|hasta)\s*(\d{2})/(\d{2})/(\d{4})", re.IGNORECASE
 )
+#: "del" starts a period even when a date follows directly ("DEL01/06/2026AL30/06/2026").
+_DEL_WORD = re.compile(r"\bdel(?![a-z])")
+#: A currency word right before a full account number, without a "cuenta" label.
+_CURRENCY_ACCOUNT = re.compile(r"\b(?:soles|dolares)\s+(\d{3}-\d{7,10}-\d-\d{2})")
 #: A 20xx year, as ``first_month``: 0206 or 1999 is not a statement year.
 _YEAR = re.compile(r"\b(20\d{2})\b")
 _YEAR_FROM, _YEAR_TO = 2000, 2099
@@ -120,14 +124,16 @@ def _account_tokens(lines: Sequence[str]) -> list[str]:
     """Each run of digits, joined, and each of its parts that is an account alone (D14)."""
     tokens: list[str] = []
     for line in lines:
-        if "cuenta" not in line.casefold():
-            continue
-        for found in _ACCOUNT_TOKEN.findall(line):
-            parts = [part for part in found.split() if _is_account_alone(part)]
-            for run in (found, *parts):
-                token = re.sub(r"[\s-]", "", run)
-                if len(token) >= _MIN_ACCOUNT_CHARS:
-                    tokens.append(token)
+        folded = fold(line)
+        if "cuenta" in folded:
+            for found in _ACCOUNT_TOKEN.findall(line):
+                parts = [part for part in found.split() if _is_account_alone(part)]
+                for run in (found, *parts):
+                    token = re.sub(r"[\s-]", "", run)
+                    if len(token) >= _MIN_ACCOUNT_CHARS:
+                        tokens.append(token)
+        for found in _CURRENCY_ACCOUNT.findall(folded):
+            tokens.append(found.replace("-", ""))
     return tokens
 
 
@@ -159,7 +165,7 @@ def _range_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
     for line in lines:
         folded = fold(line)
         found = _RANGE.search(line)
-        if found is None or not ("periodo" in folded or re.search(r"\bdel\b", folded)):
+        if found is None or not ("periodo" in folded or _DEL_WORD.search(folded)):
             continue
         d1, m1, y1, d2, m2, y2 = (int(part) for part in found.groups())
         if not _YEAR_FROM <= y1 <= _YEAR_TO:

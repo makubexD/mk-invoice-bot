@@ -14,7 +14,7 @@ from datetime import date
 import pypdfium2 as pdfium
 import pytest
 
-from bank_pdfs import month_lines_of, range_lines, statement_pdf
+from bank_pdfs import month_lines_of, placed_pdf, range_lines, statement_pdf
 from invoicebot.pdfunlock.__main__ import _unlock
 from invoicebot.pdfunlock.unlock import DEFAULT_MAX_BYTES, DEFAULT_MAX_PAGES, HelperUnlocker
 
@@ -161,6 +161,14 @@ def test_helper_process_sets_the_core_limit_with_the_others() -> None:
         [sys.executable, "-c", code], capture_output=True, check=True, timeout=60
     )
     assert json.loads(done.stdout) == [512 * 1024 * 1024, 10, 0, 0]
+
+
+def test_plain_pdf_text_is_in_reading_order() -> None:
+    """R-G33: lines come back top to bottom, and left to right within a row, not in drawing order."""
+    pdf = placed_pdf([("BOTTOM", 50, 700), ("RIGHT", 250, 760), ("LEFT", 50, 760), ("TOP", 50, 780)])
+    result, _ = _run(pdf, [])
+    assert result["state"] == "plain"
+    assert result["text"].splitlines() == ["TOP", "LEFT RIGHT", "BOTTOM"]
 
 
 def test_statement_with_the_most_pages_still_opens() -> None:

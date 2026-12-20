@@ -70,14 +70,8 @@ def _escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def statement_pdf(lines: Sequence[str], *, password: str | None = None, padding: int = 0) -> bytes:
-    """A one-page PDF with one text line per entry; encrypted when ``password`` is given.
-
-    ``padding`` adds that many bytes that show no text.
-    """
-    ops = ["BT", "/F1 12 Tf", "14 TL", "50 780 Td"]
-    ops += [f"({_escape(line)}) Tj T*" for line in lines]
-    ops.append("ET")
+def _pdf_from_ops(ops: Sequence[str], *, password: str | None = None, padding: int = 0) -> bytes:
+    """Assemble a one-page PDF whose content stream runs ``ops``."""
     stream = "\n".join(ops).encode("latin-1")
     if padding:  # a content-stream comment: size without text
         stream += b"\n%" + os.urandom(padding).translate(None, b"\r\n")  # random: stays large when saved
@@ -115,6 +109,25 @@ def statement_pdf(lines: Sequence[str], *, password: str | None = None, padding:
     trailer = f"trailer\n<< /Size {len(bodies) + 1} /Root 1 0 R /ID [<{ident}> <{ident}>]{encrypt} >>\n"
     out += trailer.encode("latin-1") + b"startxref\n%d\n%%%%EOF\n" % xref
     return bytes(out)
+
+
+def statement_pdf(lines: Sequence[str], *, password: str | None = None, padding: int = 0) -> bytes:
+    """A one-page PDF with one text line per entry; encrypted when ``password`` is given.
+
+    ``padding`` adds that many bytes that show no text.
+    """
+    ops = ["BT", "/F1 12 Tf", "14 TL", "50 780 Td"]
+    ops += [f"({_escape(line)}) Tj T*" for line in lines]
+    ops.append("ET")
+    return _pdf_from_ops(ops, password=password, padding=padding)
+
+
+def placed_pdf(items: Sequence[tuple[str, float, float]]) -> bytes:
+    """A one-page PDF drawing each ``(text, x, y)`` at that baseline, in the order given."""
+    ops = ["BT", "/F1 12 Tf"]
+    ops += [f"1 0 0 1 {x} {y} Tm ({_escape(text)}) Tj" for text, x, y in items]
+    ops.append("ET")
+    return _pdf_from_ops(ops)
 
 
 def _money(value: float | None, label: str) -> list[str]:

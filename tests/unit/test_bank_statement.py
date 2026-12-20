@@ -10,6 +10,7 @@ import pypdfium2 as pdfium
 import pytest
 
 from bank_pdfs import month_lines_of, range_lines, statement_pdf
+from invoicebot.modules.bank import statement as st
 from invoicebot.modules.bank.settings import BankAccount
 from invoicebot.modules.bank.statement import Matched, NotOneMonth, NotStatement, WrongCurrency, match
 
@@ -195,6 +196,42 @@ def test_match_thousands_separators_are_read() -> None:
 def test_match_no_period_is_not_a_statement() -> None:
     """R-G33: an account and a currency without a period is not a statement."""
     assert match("Cuenta: 191-****1234\nMoneda: SOLES\nSaldo final 5,000.00", ACCOUNTS) == NotStatement()
+
+
+def test_match_range_with_del_joined_to_a_date() -> None:
+    """R-G33: "DEL01/06/2026AL30/06/2026" marks the period even without a space after "del"."""
+    lines = [
+        "ESTADO DE CUENTA",
+        "Cuenta: 191-****1234",
+        "Moneda: SOLES",
+        "DEL01/06/2026AL30/06/2026",
+    ]
+    result = match(_text(lines), ACCOUNTS)
+    assert result == Matched(BA_PEN, 2026, 6, None, None, None)
+
+
+def test_match_delivery_is_not_a_del_marker() -> None:
+    """R-G33: a word starting with "del" ("Delivery") does not make a range line a period."""
+    text = "Cuenta: 191-****1234\nMoneda: SOLES\nDelivery 01/06/2026 al 30/06/2026"
+    assert match(text, ACCOUNTS) == NotStatement()
+
+
+def test_match_currency_immediately_before_a_full_account_number() -> None:
+    """D14: a currency word followed by a full account number names the account without "cuenta"."""
+    account = BA_PEN.model_copy(update={"last4": "2344"})
+    lines = [
+        "ESTADO DE CUENTA CORRIENTE",
+        "MONEDA CODIGO DE CUENTA",
+        "Calle Falsa 123 SOLES 111-2222222-3-44",
+        "DEL01/06/2026AL30/06/2026",
+    ]
+    assert match(_text(lines), [account]) == Matched(account, 2026, 6, None, None, None)
+    assert match(_text(lines), ACCOUNTS) == NotStatement()
+
+
+def test_currency_before_an_amount_is_not_an_account_token() -> None:
+    """D14: a movement line "DOLARES 1,234.56" gives no account token."""
+    assert st._account_tokens(["DOLARES 1,234.56"]) == []
 
 
 def test_match_invoice_text_is_not_a_statement() -> None:
