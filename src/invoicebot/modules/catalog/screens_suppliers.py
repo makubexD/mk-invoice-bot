@@ -18,10 +18,11 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import ids, parties, prices, texts_es
+from invoicebot.modules.catalog.back import REASK, ask_at, back_row
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import CURRENCY_CODES, currency_word, day, month, row_title
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
-from invoicebot.modules.catalog.rights import Action
+from invoicebot.modules.catalog.rights import Action, require
 from invoicebot.modules.catalog.ruc import RUC_LENGTH, rucs_in_text
 from invoicebot.modules.catalog.screens_history import history_row
 from invoicebot.modules.catalog.suppliers import (
@@ -66,6 +67,12 @@ _CARD_ROWS: Final = (
     ("supterms", texts_es.CARD_TERMS),
     ("supbank", texts_es.CARD_BANK),
 )
+#: The question at the short-name step that asks to choose a name, not to type one (R-K46).
+_NAME_FIELD: Final = "sup_name"
+#: The typed-name question at the short-name step (R-K46).
+_TYPED_FIELD: Final = "sup_typed"
+#: The text id of the open short-name screen, for "Volver" to ask it again (R-K46).
+_PROMPT: Final = "prompt"
 
 
 def suggest_short_name(legal_name: str) -> str:
@@ -83,21 +90,32 @@ def suggest_short_name(legal_name: str) -> str:
 
 @screen("newsupplier", "add_supplier")
 async def _new_supplier(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
-    await ctx.set_focus("sup_ruc", focus_state("newsupplier"))
-    await show(ctx, "CA-002")
+    state = {**focus_state("newsupplier", draft=stamped({})), "target": ["suppliers", ""]}
+    await _show_ruc(ctx, state)
+
+
+async def _show_ruc(ctx: CatalogContext, state: Mapping[str, Any]) -> None:
+    """Ask for the RUC (CA-002), with "Volver" to the suppliers list (R-K46)."""
+    await ask_at(ctx, "sup_ruc", state)
+    await show(ctx, "CA-002", [back_row(ctx)])
+
+
+async def _focus_ruc(ctx: CatalogContext) -> None:
+    """Move the focus to the RUC question, keeping the flow's token, trail and target (R-K46)."""
+    await ask_at(ctx, "sup_ruc", focus_state("newsupplier"))
 
 
 @step("sup_ruc", "add_supplier")
 @step("sup_pick_ruc", "add_supplier")
 async def _typed_ruc(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     """Look up a typed RUC, or the one in a forwarded email (R-C5)."""
-    await ctx.set_focus("sup_ruc", focus_state("newsupplier"))
+    await _focus_ruc(ctx)
     if _TYPED_RUC.fullmatch(text):
         await _look_up(ctx, msg, text)
         return
     found = rucs_in_text(text, exclude=ctx.catalog.deps.company_ruc)
     if not found:
-        await show(ctx, "CA-004")
+        await show(ctx, "CA-004", [back_row(ctx)])
     elif len(found) == 1:
         await _look_up(ctx, msg, found[0])
     else:
@@ -105,8 +123,14 @@ async def _typed_ruc(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
 
 
 async def _offer_rucs(ctx: CatalogContext, draft: dict[str, Any]) -> None:
-    draft = stamped(draft)
-    await ctx.set_focus("sup_pick_ruc", focus_state("newsupplier", draft=draft))
+    await _show_pick_ruc(ctx, focus_state("newsupplier", draft=draft))
+
+
+async def _show_pick_ruc(ctx: CatalogContext, state: Mapping[str, Any]) -> None:
+    """Ask which RUC of a forwarded email is the supplier's (CA-110) (R-C5)."""
+    await ask_at(ctx, "sup_pick_ruc", state)
+    focus = ctx.focus
+    draft: Mapping[str, Any] = focus.state["draft"] if focus is not None else state.get("draft", {})
     rows = [button(choice_id("suppick", f"r{ruc}", draft), ruc) for ruc in draft["rucs"]]
     await show(ctx, "CA-110", [*rows, back(ctx, ids.HOME_BUTTON)])
 
@@ -125,7 +149,7 @@ async def _picked_ruc(ctx: CatalogContext, msg: InboundMessage, arg: str) -> Non
     if ruc not in draft["rucs"]:
         await ctx.open("suppliers", msg)
         return
-    await ctx.set_focus("sup_ruc", focus_state("newsupplier"))
+    await _focus_ruc(ctx)
     await _look_up(ctx, msg, ruc)
 
 
@@ -134,11 +158,16 @@ async def _look_up(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     outcome = await lookup_supplier(ctx.conn, ctx.catalog.deps.sunat, text)
     if isinstance(outcome, Invalid):
         why = ctx.texts[texts_es.RUC_PROBLEMS[outcome.reason.kind]]
-        await show(ctx, "CA-003", reason=why.format(length=outcome.reason.length, needed=RUC_LENGTH))
+        await show(
+            ctx,
+            "CA-003",
+            [back_row(ctx)],
+            reason=why.format(length=outcome.reason.length, needed=RUC_LENGTH),
+        )
     elif isinstance(outcome, Existing):
         await _already_there(ctx, msg, outcome.party)
     elif isinstance(outcome, Unknown):
-        await show(ctx, "CA-005", ruc=_digits(text))
+        await show(ctx, "CA-005", [back_row(ctx)], ruc=_digits(text))
     elif isinstance(outcome, Found):
         draft = asdict(outcome.facts)
         if flagged(outcome.facts.estado, outcome.facts.condicion) is None:
@@ -146,17 +175,26 @@ async def _look_up(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
         else:
             await _warn(ctx, draft)
     elif isinstance(outcome, NotInPadron):
-        await _await_unverified_name(ctx, text)
-        await show(ctx, "CA-241", ruc=_digits(text))
+        await _ask_unverified_name(ctx, text, "CA-241")
     else:
-        await _await_unverified_name(ctx, text)
-        await show(ctx, "CA-007")
+        await _ask_unverified_name(ctx, text, "CA-007")
 
 
-async def _await_unverified_name(ctx: CatalogContext, text: str) -> None:
+async def _ask_unverified_name(ctx: CatalogContext, text: str, text_id: str) -> None:
     """Wait for the short name of a supplier SUNAT could not confirm; it is saved unverified (R-C6)."""
-    draft = {"ruc": _digits(text), "source": None}
-    await ctx.set_focus("sup_name", focus_state("newsupplier", draft=draft))
+    await _show_unverified_name(ctx, {"ruc": _digits(text), "source": None}, text_id)
+
+
+async def _show_unverified_name(ctx: CatalogContext, draft: Mapping[str, Any], text_id: str) -> None:
+    """Ask for the short name of a supplier SUNAT did not confirm (CA-007, CA-241) (R-K46)."""
+    state = {
+        **focus_state("newsupplier", draft=dict(draft)),
+        "field": _TYPED_FIELD,
+        _PROMPT: text_id,
+    }
+    await ask_at(ctx, "sup_name", state)
+    values = {"ruc": draft["ruc"]} if text_id == "CA-241" else {}
+    await show(ctx, text_id, [back_row(ctx)], **values)
 
 
 async def _already_there(ctx: CatalogContext, msg: InboundMessage, party: parties.Party) -> None:
@@ -190,11 +228,18 @@ async def _make_supplier(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
 
 
 async def _warn(ctx: CatalogContext, draft: dict[str, Any]) -> None:
-    draft = stamped(draft)
-    await ctx.set_focus("sup_flagged", focus_state("newsupplier", draft=draft))
+    await _show_warning(ctx, focus_state("newsupplier", draft=draft))
+
+
+async def _show_warning(ctx: CatalogContext, state: Mapping[str, Any]) -> None:
+    """Warn about a flagged supplier and offer to keep it (CA-008), with "Volver" (R-C7, R-K46)."""
+    await ask_at(ctx, "sup_flagged", state)
+    focus = ctx.focus
+    draft: Mapping[str, Any] = focus.state["draft"] if focus is not None else state.get("draft", {})
     rows = [
         button(choice_id("supkeep", None, draft), ctx.texts[texts_es.KEEP_ANYWAY]),
         button(choice_id("supdrop", None, draft), ctx.texts[texts_es.DROP]),
+        back_row(ctx),
     ]
     await show(
         ctx,
@@ -256,11 +301,18 @@ async def _drop(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
 
 async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     """Show what SUNAT says and ask the short name, suggesting one (R-C6)."""
-    draft = stamped(draft)
-    await ctx.set_focus("sup_name", focus_state("newsupplier", draft=draft))
     suggestion = suggest_short_name(draft["legal_name"])
-    rows = [button(choice_id("supname", None, draft), suggestion)] if suggestion else []
-    rows.append(button(choice_id("supother", None, draft), ctx.texts[texts_es.TYPE_ANOTHER]))
+    state = {
+        **focus_state("newsupplier", draft=draft),
+        "field": _NAME_FIELD if suggestion else _TYPED_FIELD,
+        _PROMPT: "CA-010",
+    }
+    await ask_at(ctx, "sup_name", state)
+    focus = ctx.focus
+    asked: Mapping[str, Any] = focus.state["draft"] if focus is not None else draft
+    rows = [button(choice_id("supname", None, asked), suggestion)] if suggestion else []
+    rows.append(button(choice_id("supother", None, asked), ctx.texts[texts_es.TYPE_ANOTHER]))
+    rows.append(back_row(ctx))
     await show(
         ctx,
         "CA-010",
@@ -270,6 +322,17 @@ async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
         condicion=draft["condicion"].lower(),
         address=draft["address"] or ctx.texts[texts_es.NO_ADDRESS],
     )
+
+
+async def _ask_typed_name(ctx: CatalogContext, draft: Mapping[str, Any]) -> None:
+    """Ask the short name to be typed (CA-112), with "Volver" (R-K46)."""
+    state = {
+        **focus_state("newsupplier", draft=dict(draft)),
+        "field": _TYPED_FIELD,
+        _PROMPT: "CA-112",
+    }
+    await ask_at(ctx, "sup_name", state)
+    await show(ctx, "CA-112", [back_row(ctx)])
 
 
 async def _name_answered(ctx: CatalogContext, msg: InboundMessage, arg: str) -> dict[str, Any] | None:
@@ -297,8 +360,9 @@ async def _take_suggestion(ctx: CatalogContext, msg: InboundMessage, arg: str) -
 
 @screen("supother", "add_supplier")
 async def _type_another(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    if await _name_answered(ctx, msg, arg) is not None:
-        await show(ctx, "CA-112")
+    draft = await _name_answered(ctx, msg, arg)
+    if draft is not None:
+        await _ask_typed_name(ctx, draft)
 
 
 @step("sup_name", "add_supplier")
@@ -308,9 +372,65 @@ async def _typed_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> No
         await ctx.open("suppliers", msg)
         return
     if not 1 <= len(text) <= _SHORT_NAME_MAX:
-        await show(ctx, "CA-112")
+        await _ask_typed_name(ctx, draft)
         return
     await _choose_categories(ctx, {**draft, "short_name": text})
+
+
+async def _reask_ruc(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the RUC again for "Volver" (R-K46)."""
+    require(ctx.areas, "add_supplier")
+    if state.get("screen") != "newsupplier":
+        await ctx.open("suppliers", msg)
+        return
+    await _show_ruc(ctx, state)
+
+
+async def _reask_pick_ruc(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask which RUC of a forwarded email again for "Volver" (R-K46)."""
+    require(ctx.areas, "add_supplier")
+    draft = state.get("draft")
+    if state.get("screen") != "newsupplier" or not isinstance(draft, Mapping) or not draft.get("rucs"):
+        await ctx.open("suppliers", msg)
+        return
+    await _show_pick_ruc(ctx, state)
+
+
+async def _reask_flagged(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Warn about the flagged supplier again for "Volver" (R-K46)."""
+    require(ctx.areas, "add_supplier")
+    draft = state.get("draft")
+    keys = {"legal_name", "estado", "condicion"}
+    if state.get("screen") != "newsupplier" or not isinstance(draft, Mapping) or not keys <= draft.keys():
+        await ctx.open("suppliers", msg)
+        return
+    await _show_warning(ctx, state)
+
+
+async def _reask_name(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask the short-name question again for "Volver" (R-K46)."""
+    require(ctx.areas, "add_supplier")
+    draft = state.get("draft")
+    if state.get("screen") != "newsupplier" or not isinstance(draft, Mapping) or "ruc" not in draft:
+        await ctx.open("suppliers", msg)
+        return
+    prompt = state.get(_PROMPT)
+    if prompt == "CA-010" and "legal_name" in draft:
+        await _ask_name(ctx, dict(draft))
+    elif prompt == "CA-112":
+        await _ask_typed_name(ctx, draft)
+    elif prompt == "CA-007":
+        await _show_unverified_name(ctx, draft, "CA-007")
+    elif prompt == "CA-241":
+        await _show_unverified_name(ctx, draft, "CA-241")
+    else:
+        await ctx.open("suppliers", msg)
+
+
+REASK["sup_ruc"] = _reask_ruc
+REASK["sup_pick_ruc"] = _reask_pick_ruc
+REASK["sup_flagged"] = _reask_flagged
+REASK["sup_name"] = _reask_name
 
 
 async def _choose_categories(ctx: CatalogContext, draft: dict[str, Any], *, page: int = 0) -> None:

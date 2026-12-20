@@ -25,9 +25,14 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.sunat.fake import FakeSunat
+from invoicebot.sunat.port import Taxpayer
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
+FACTORIES = {**AVAILABLE, "catalog": catalog_api.build}
 BUTTONS = (Button(id="dm_a", title="A"), Button(id="dm_b", title="B"))
 
 
@@ -74,6 +79,16 @@ def chat(
     deps: ModuleDeps,
 ) -> CatalogChat:
     return CatalogChat(db_pool, tmp_path, channel, factories={"demo": demo.build}, deps=deps, sender=OWNER)
+
+
+@pytest.fixture
+def supplier_chat(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    channel: Channel,
+    deps: ModuleDeps,
+) -> CatalogChat:
+    return CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=OWNER)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -127,3 +142,149 @@ async def test_factory_receives_the_passed_deps(chat: CatalogChat, demo: _Demo, 
 
     assert demo.deps == [deps]
     assert demo.deps[0] is deps
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_new_supplier_ruc_question_volver_opens_the_suppliers_list(
+    supplier_chat: CatalogChat,
+) -> None:
+    """R-K46: CA-002 ends with "Volver", which opens the suppliers list."""
+    asked = await supplier_chat.press("cat_newsupplier")
+    assert [r.rule_id for r in asked] == ["CA-002"]
+    assert asked[0].buttons[-1].title == "Volver"
+
+    left = await supplier_chat.press(asked[0].buttons[-1].id)
+
+    assert [r.rule_id for r in left] == ["CA-105"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_name_question_volver_asks_the_ruc_again(supplier_chat: CatalogChat) -> None:
+    """R-K46: CA-010 ends with "Volver", which asks the RUC question again."""
+    await supplier_chat.press("cat_newsupplier")
+    name = await supplier_chat.send("20000000001")
+    assert [r.rule_id for r in name] == ["CA-010"]
+    assert name[0].buttons[-1].title == "Volver"
+
+    back = await supplier_chat.press(name[0].buttons[-1].id)
+    assert [r.rule_id for r in back] == ["CA-002"]
+    assert back[0].buttons[-1].title == "Volver"
+
+    again = await supplier_chat.send("20000000001")
+    assert [r.rule_id for r in again] == ["CA-010"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_type_another_volver_asks_the_name_choice_when_one_was_offered(
+    supplier_chat: CatalogChat,
+) -> None:
+    """R-K46: the first CA-112 ends with "Volver", which asks CA-010 when a name was suggested."""
+    await supplier_chat.press("cat_newsupplier")
+    name = await supplier_chat.send("20000000001")
+    other = next(b for b in name[0].buttons if b.title == "Escribir otro")
+
+    typed = await supplier_chat.press(other.id)
+    assert [r.rule_id for r in typed] == ["CA-112"]
+    assert typed[0].buttons[-1].title == "Volver"
+
+    back = await supplier_chat.press(typed[0].buttons[-1].id)
+    assert [r.rule_id for r in back] == ["CA-010"]
+    assert [b.title for b in back[0].buttons] == ["Cajas Ejemplo", "Escribir otro", "Volver"]
+
+    ruc = await supplier_chat.press(back[0].buttons[-1].id)
+    assert [r.rule_id for r in ruc] == ["CA-002"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_type_another_volver_asks_the_ruc_when_no_name_was_offered(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    channel: Channel,
+) -> None:
+    """R-K46: CA-112 ends with "Volver", which asks the RUC question without a suggested name."""
+    taxpayer = Taxpayer(
+        ruc="20000000010",
+        razon_social="S.A.C.",
+        estado="ACTIVO",
+        condicion="HABIDO",
+        direccion_fiscal="AV. EJEMPLO 98, LIMA",
+        establishments=(),
+        source="fake",
+        fetched_at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    deps = ModuleDeps(sunat=FakeSunat({"20000000010": taxpayer}, {}), company_ruc=COMPANY_RUC)
+    chat = CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=OWNER)
+    await chat.press("cat_newsupplier")
+    name = await chat.send("20000000010")
+    assert [r.rule_id for r in name] == ["CA-010"]
+    assert [b.title for b in name[0].buttons] == ["Escribir otro", "Volver"]
+
+    typed = await chat.press(name[0].buttons[0].id)
+    assert [r.rule_id for r in typed] == ["CA-112"]
+    back = await chat.press(typed[0].buttons[-1].id)
+
+    assert [r.rule_id for r in back] == ["CA-002"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_sunat_warning_volver_asks_the_ruc_again(supplier_chat: CatalogChat) -> None:
+    """R-K46: CA-008 ends with "Volver", which asks the RUC question again."""
+    await supplier_chat.press("cat_newsupplier")
+    warning = await supplier_chat.send("20000000044")
+    assert [r.rule_id for r in warning] == ["CA-008"]
+    assert warning[0].buttons[-1].title == "Volver"
+
+    back = await supplier_chat.press(warning[0].buttons[-1].id)
+
+    assert [r.rule_id for r in back] == ["CA-002"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize(("ruc", "rule_id"), [("20000000079", "CA-241"), ("20000000028", "CA-007")])
+async def test_unverified_name_volver_asks_the_ruc_again(
+    supplier_chat: CatalogChat, ruc: str, rule_id: str
+) -> None:
+    """R-K46: CA-007 and CA-241 end with "Volver", which asks the RUC question again."""
+    await supplier_chat.press("cat_newsupplier")
+    asked = await supplier_chat.send(ruc)
+    assert [r.rule_id for r in asked] == [rule_id]
+    assert asked[0].buttons[-1].title == "Volver"
+
+    back = await supplier_chat.press(asked[0].buttons[-1].id)
+
+    assert [r.rule_id for r in back] == ["CA-002"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize(
+    ("text", "rule_id"),
+    [("2000000001", "CA-003"), ("Estimados, saludos cordiales desde Lima.", "CA-004")],
+)
+async def test_ruc_retry_volver_opens_the_suppliers_list(
+    supplier_chat: CatalogChat, text: str, rule_id: str
+) -> None:
+    """R-K46: a RUC retry collapses onto the RUC question; its "Volver" opens the suppliers list."""
+    await supplier_chat.press("cat_newsupplier")
+    retry = await supplier_chat.send(text)
+    assert [r.rule_id for r in retry] == [rule_id]
+    assert retry[0].buttons[-1].title == "Volver"
+
+    back = await supplier_chat.press(retry[0].buttons[-1].id)
+
+    assert [r.rule_id for r in back] == ["CA-105"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_stale_volver_on_the_name_question_asks_the_ruc_again(
+    supplier_chat: CatalogChat,
+) -> None:
+    """R-K46: a second press of CA-010's "Volver" asks the open RUC question, not going back twice."""
+    await supplier_chat.press("cat_newsupplier")
+    name = await supplier_chat.send("20000000001")
+    pressed = name[0].buttons[-1].id
+    assert [r.rule_id for r in await supplier_chat.press(pressed)] == ["CA-002"]
+
+    stale = await supplier_chat.press(pressed)
+
+    assert [r.rule_id for r in stale] == ["CA-002"]
+    assert stale[0].buttons[-1].title == "Volver"
