@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -183,6 +183,25 @@ async def test_zarpo_takes_three_lines_and_then_asks_for_the_dam(db_pool: Pool, 
         True,
     )
     assert card.buttons[0].title == "Subir DAM"
+
+
+async def test_a_sailing_after_today_in_lima_is_refused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E30: at 03:00 UTC Lima is still the 19th, so "20/01" is refused and "19/01" is taken."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _documents_done(db_pool, operation_id, quote_id)
+    lima_evening = datetime(2027, 1, 20, 3, 0, tzinfo=UTC)
+    chat.at(lima_evening)
+    await chat.press(f"emb_sail_{operation_id}")
+
+    chat.at(lima_evening)
+    refused = await chat.send("20/01\nNave Ejemplo\n02/02")
+    assert [reply.rule_id for reply in refused] == ["EM-619", "EM-060"]
+    assert (await _noted(db_pool, operation_id)).sailed_on is None
+
+    chat.at(lima_evening)
+    _one(await chat.send("19/01\nNave Ejemplo\n02/02"), "EM-011")
+    assert (await _noted(db_pool, operation_id)).sailed_on == date(2027, 1, 19)
 
 
 async def test_the_dam_closes_and_a_closed_operation_only_takes_files(db_pool: Pool, tmp_path: Path) -> None:

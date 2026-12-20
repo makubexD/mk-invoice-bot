@@ -372,6 +372,7 @@ EXPORTS = Catalog(
         "EM-603": "Verde azulado",
         "EM-604": "Azul",
         "EM-605": "Negro",
+        "EM-619": "La fecha de zarpe no puede ser posterior a hoy.",
         "EM-615": "Margen de la hoja",
         "EM-616": "Angosto",
         "EM-617": "Ancho",

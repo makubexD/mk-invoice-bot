@@ -108,6 +108,24 @@ def _file_decision(
     return Claim(module, "file_question") if module.files.ask_elsewhere else PassAndCloseFocus()
 
 
+def _open_archive(
+    msg: InboundMessage, registry: Registry, focus: Focus | None, timeout: timedelta
+) -> InboundMessage:
+    """Swap a kept .zip in as the attachment when a live file step that takes zips claims it (R-G55)."""
+    if msg.archive is None:
+        return msg
+    opened = msg.model_copy(update={"attachments": [msg.archive], "refused_file": False})
+    decision = _file_decision(registry, focus, opened.received_at, timeout)
+    if (
+        isinstance(decision, Claim)
+        and decision.reason == "focus"
+        and decision.module.files is not None
+        and decision.module.files.zips
+    ):
+        return opened
+    return msg
+
+
 def _button_decision(
     msg: InboundMessage, registry: Registry, focus: Focus | None, timeout: timedelta
 ) -> Decision:
@@ -214,6 +232,7 @@ class FrontDoor:
         await release(conn, msg, self.held_limits, self.registry.modules)
         async with conn.transaction():
             focus = await store.get_focus(conn, msg.profile_id)
+        msg = _open_archive(msg, self.registry, focus, self.focus_timeout)
         decision = decide(msg, self.registry, focus, self.focus_timeout, self.registry.bot_commands)
         if isinstance(decision, Pass | PassAndCloseFocus):
             return await self._capture_or_db_person(

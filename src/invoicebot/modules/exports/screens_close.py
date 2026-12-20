@@ -108,14 +108,16 @@ async def _sail(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     await ctx.reply("EM-060", record=operation.number)
 
 
-def _sailing(text: str, today: date) -> dict[str, object] | None:
-    """The date, vessel and arrival date, one per line, or None."""
+def _sailing(text: str, today: date) -> dict[str, object] | str:
+    """The date, vessel and arrival date, one per line, or the id of the text that refuses them."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if len(lines) != _SAILING_LINES or len(lines[1]) > _VESSEL_MAX:
-        return None
+        return "EM-060"
     sailed, arrives = load_day(lines[0], today), load_day(lines[2], today)
     if sailed is None or arrives is None or arrives < sailed:
-        return None
+        return "EM-060"
+    if sailed > today:
+        return "EM-619"
     return {"sailed_on": sailed, "vessel": lines[1], "arrives_on": arrives}
 
 
@@ -129,9 +131,12 @@ async def _sailing_taken(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
         await ctx.close_focus()
         await card(ctx, seams, operation.id)
         return
-    changes = _sailing("\n".join(msg.text_lines) or text, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
-    if changes is None:
-        await ctx.reply("EM-060", record=operation.number)
+    today = ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
+    changes = _sailing("\n".join(msg.text_lines) or text, today)
+    if isinstance(changes, str):
+        await ctx.reply(changes, record=operation.number)
+        if changes == "EM-619":  # it says what is wrong; EM-060 says what to type again
+            await ctx.reply("EM-060", record=operation.number)
         return
     await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
     await records.drop_reminder(ctx.conn, operation.id, "bl")

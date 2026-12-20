@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import zipfile
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -30,6 +31,7 @@ from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
 from invoicebot.api.intake_route import persist
 from invoicebot.channels.base import Attachment, InboundMessage, OutboundMessage
+from invoicebot.config.models import MediaLimits, MediaMaxBytes
 from invoicebot.kernel import setting_store
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.pdf_unlock import UnlockedPdf
@@ -113,6 +115,28 @@ def _with_lines(
     return statement_pdf(lines, password=password)
 
 
+ZIP = "application/zip"
+
+
+def _zip(*members: tuple[str, bytes]) -> bytes:
+    """Build an uncompressed zip in memory with the given members in order."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED) as archive:
+        for name, data in members:
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def _media_limits() -> MediaLimits:
+    """The example config's media limits: 20 MiB a zip, 10 MiB a PDF, 20 entries, ratio 50."""
+    return MediaLimits(
+        max_megapixels=40,
+        max_bytes=MediaMaxBytes(image=10_485_760, pdf=10_485_760, xml=2_097_152, zip=20_971_520),
+        zip_max_entries=20,
+        zip_max_ratio=50,
+    )
+
+
 class _Unlocker:
     """The real unlocker, which a test can hold at the door or make fail."""
 
@@ -152,6 +176,7 @@ class _Bank:
             sheets=self.sheet,
             media=self.media,
             data_dir=tmp_path,
+            media_limits=_media_limits(),
             pdf_unlocker=self.unlocker,
         )
         factories = (
@@ -1209,3 +1234,108 @@ async def test_same_text_as_the_original_for_a_drive_only_month_is_not_uploaded(
     row = (await copy_bank.rows())["BA-PEN"]
     assert (row.file_id, row.file_name) == (original_id, NAME_PEN)
     assert await copy_bank.line_count() == 4
+
+
+async def test_zip_with_two_statements_files_both(bank: _Bank) -> None:
+    """R-G55: a zip with two statements files both rows and answers BA-002 then BA-011."""
+    data = _zip(("soles.pdf", _pen()), ("dolares.pdf", _usd()))
+
+    replies = await bank.send(data, ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-002", "BA-011"]
+    assert set(await bank.rows()) == {"BA-PEN", "BB-USD"}
+    assert sorted(args[1] for args in bank.uploads()) == sorted([NAME_PEN, NAME_USD])
+    assert await bank.focus() is None
+
+
+async def test_zip_names_non_statements_in_one_ba050_without_buttons(bank: _Bank) -> None:
+    """R-G55: a .txt and a non-statement PDF are named in one BA-050, with no button, and nothing is filed."""
+    invoice = statement_pdf(["FACTURA ELECTRONICA", "Total 100.00"])
+    data = _zip(("notas.txt", b"hola"), ("factura.pdf", invoice))
+
+    replies = await bank.send(data, ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-050"]
+    assert replies[0].text == f"{HEADING}Sin cambios, no parecen estados de cuenta: notas.txt, factura.pdf."
+    assert replies[0].buttons == ()
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
+async def test_zip_names_locked_pdf_in_ba051_and_files_the_good_one(bank: _Bank) -> None:
+    """R-G55: a PDF no saved password opens is named in BA-051 while a good one beside it is filed."""
+    data = _zip(("bueno.pdf", _pen()), ("bloqueado.pdf", _usd("otra-clave")))
+
+    replies = await bank.send(data, ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-002", "BA-051"]
+    assert replies[1].text == (
+        f"{HEADING}No pude abrir con las claves guardadas: bloqueado.pdf. Envía sin clave lo que falte."
+    )
+    assert [args[1] for args in bank.uploads()] == [NAME_PEN]
+    assert list(await bank.rows()) == ["BA-PEN"]
+
+
+async def test_zip_with_wrong_currency_statement_answers_ba009_and_files_the_other(bank: _Bank) -> None:
+    """R-G55: a wrong-currency statement in a zip answers BA-009, the good one is filed and no BA-050."""
+    data = _zip(("soles-en-dolares.pdf", _pen("DOLARES")), ("dolares.pdf", _usd()))
+
+    replies = await bank.send(data, ZIP, "estados.zip")
+
+    rule_ids = [r.rule_id for r in replies]
+    assert len(rule_ids) == 2
+    assert rule_ids[0] == "BA-009"
+    assert rule_ids[1] in {"BA-002", "BA-011"}
+    assert "BA-050" not in rule_ids
+    assert [args[1] for args in bank.uploads()] == [NAME_USD]
+    assert set(await bank.rows()) == {"BB-USD"}
+
+
+async def test_zip_whose_download_is_refused_answers_ba052(bank: _Bank) -> None:
+    """R-G55: a zip the channel refuses to hand over (over its cap) answers BA-052 and files nothing."""
+    bank.media.fail(refused=True)
+
+    replies = await bank.send(_zip(("soles.pdf", _pen())), ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-052"]
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
+async def test_broken_zip_answers_ba052(bank: _Bank) -> None:
+    """R-G55: a .zip that cannot be opened answers BA-052 and files nothing."""
+    replies = await bank.send(b"not a zip", ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-052"]
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
+async def test_zip_over_the_entry_cap_answers_ba054(bank: _Bank) -> None:
+    """R-G55: a zip with more entries than the cap answers BA-054 and files nothing."""
+    data = _zip(*[(f"nota{index}.txt", b"x") for index in range(21)])
+
+    replies = await bank.send(data, ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-054"]
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
+async def test_empty_zip_answers_ba053(bank: _Bank) -> None:
+    """R-G55: an empty .zip answers BA-053 and files nothing."""
+    replies = await bank.send(_zip(), ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-053"]
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
+async def test_zip_without_a_waiting_bank_step_is_refused_and_files_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G55: with no bank step open a .zip is refused as before and files nothing."""
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    unopened = _Bank(db_pool, tmp_path)
+    data = _zip(("soles.pdf", _pen()))
+
+    replies = await unopened.send(data, ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BR-E07"]
+    assert (unopened.uploads(), await unopened.rows()) == ([], {})

@@ -72,7 +72,10 @@ async def _documents_to_closed(chat: CatalogChat, pool: Pool, op: int, files: di
     draft = _one(await chat.send_file("bl.pdf", "application/pdf", _BL), "EM-055")
     _one(await chat.press(draft.buttons[0].id), "EM-058")
 
+    sailing_day = datetime(2027, 1, 20, 17, 0, tzinfo=UTC)  # pinned so "14/01" reads as past
+    chat.at(sailing_day)
     _one(await chat.press(f"emb_sail_{op}"), "EM-060")
+    chat.at(sailing_day)
     await chat.send("14/01\nNave Ejemplo\n02/02")
     _one(await chat.press(f"emb_kind_{op}_dam"), "EM-017")
     asked = _one(await chat.send_file("dam.pdf", "application/pdf", _DAM), "EM-069")

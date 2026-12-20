@@ -66,7 +66,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 73    | Gastos          | A book row typed over before the bot confirmed it      | Decided 2026-12-20: A, built         |
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
 | 76    | Recibos         | An approved receipt is never asked its container       | Decided: A, built                    |
-| 77    | Embarques       | "Zarpó" accepts a sailing date in the future           | A: refuse a date after today         |
+| 77    | Embarques       | "Zarpó" accepts a sailing date in the future           | Decided: A, built                    |
 | 79    | Estados by mail | Which mailbox the bot takes statements from            | Decided 2026-12-20: A                |
 | 80    | Estados by mail | A mailed statement that was already filed              | Decided 2026-12-20: A                |
 | 81    | Estados by mail | Statements that arrived before it was turned on        | Decided 2026-12-20: A                |
@@ -1172,6 +1172,8 @@ past days next to any typed by hand.
 - **Decided (2026-12-20):** B. /admin refuses a start before the first of the current month (Lima).
 
 ### 77. Embarques: "Zarpó" accepts a sailing date in the future
+
+**Decided 2026-12-20 (owner, question 77): A, built.** "Zarpó" refuses a sailing date after today (Lima); R-E30.
 
 The person types the sailing date, the vessel and the arrival date (EM-060). A sailing date after today is saved, and the
 operation reads as sailed. Nothing is changed.

@@ -195,6 +195,46 @@ def test_document_with_unsupported_mime_has_no_attachment(index: ProfileIndex) -
     assert message.refused_file
 
 
+def test_zip_document_is_refused_and_kept_as_archive(index: ProfileIndex) -> None:
+    """R-G55: a .zip document is refused and keeps its cleaned name as an archive."""
+    document = {
+        "file_id": "document4",
+        "mime_type": "application/zip",
+        "file_size": 2048,
+        "file_name": "../estados.ZIP",
+    }
+    message = _only(_parse(_update(_message(document=document)), index))
+
+    assert message.refused_file
+    assert message.attachments == []
+    assert message.archive == Attachment(
+        kind="zip", media_ref="document4", mime="application/zip", size=2048, name="estados.ZIP"
+    )
+
+
+def test_docx_document_is_refused_without_archive(index: ProfileIndex) -> None:
+    """R-G55: a document that is not a .zip keeps no archive."""
+    document = {
+        "file_id": "document5",
+        "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+    message = _only(_parse(_update(_message(document=document)), index))
+
+    assert message.refused_file
+    assert message.archive is None
+
+
+def test_octet_stream_zip_name_is_kept_as_archive(index: ProfileIndex) -> None:
+    """R-G55: an octet-stream document named .zip is kept as an archive."""
+    document = {"file_id": "document6", "mime_type": "application/octet-stream", "file_name": "estados.zip"}
+    message = _only(_parse(_update(_message(document=document)), index))
+
+    assert message.refused_file
+    assert message.archive == Attachment(
+        kind="zip", media_ref="document6", mime="application/zip", size=0, name="estados.zip"
+    )
+
+
 @pytest.mark.parametrize("field", ["voice", "audio", "video", "video_note", "sticker"])
 def test_audio_video_and_stickers_are_refused(index: ProfileIndex, field: str) -> None:
     """BR-E07: audio, video and stickers are marked refused."""
