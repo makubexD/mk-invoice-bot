@@ -126,7 +126,8 @@ class _Company:
 
     async def task(self, chat: CatalogChat, name: str, when: datetime) -> list[OutboundMessage]:
         """Run the module's ``daily`` or ``periodic`` task at ``when``; return what it queued."""
-        [found] = getattr(await chat.module("expenses"), name)
+        tasks = getattr(await chat.module("expenses"), name)
+        [found] = [each for each in tasks if name == "daily" or each.key == "sync"]
         world = _World(self.pool, self.tmp_path, self.folders, self.sheet)
         return await world.run(chat, lambda task: found.run(_At(task, when)))
 
