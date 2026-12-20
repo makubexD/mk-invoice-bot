@@ -19,6 +19,7 @@ from invoicebot.modules.purchases import (
     replace,  # noqa: F401  registers its screens
     replies,  # noqa: F401  registers its screens
     rights,
+    screens_back,  # noqa: F401  registers its screens
     screens_cancel,  # noqa: F401  registers its screens
     screens_card,  # noqa: F401  registers its screens
     screens_credit,  # noqa: F401  registers its screens

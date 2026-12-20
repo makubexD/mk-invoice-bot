@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
@@ -54,6 +55,8 @@ OPEN_STATES = ("draft", "sent")
 PRICEABLE_STATES = (*OPEN_STATES, "accepted")
 #: A request in one of these has nothing left to cancel.
 CLOSED_STATES = ("cancelled", "rejected")
+#: A question's token is below this, so a forged button number fits the database.
+_TOKEN_MAX = 10**9
 
 #: Asks sales, in the caller's transaction, whether the sale of this number is cancelled (E-D354).
 type SaleCancelled = Callable[[AsyncConnection[Any], str], Awaitable[bool]]
@@ -138,6 +141,44 @@ TABLE: kernel_screens.ScreenTable[Seams] = kernel_screens.ScreenTable(ids.PREFIX
 #: Button screens by the word after the prefix, and typed-answer screens by focus step.
 SCREENS, STEPS = TABLE.screens, TABLE.steps
 screen, step, button = TABLE.screen, TABLE.step, TABLE.button
+
+type Reask = Callable[[ModuleContext, Seams, InboundMessage, dict[str, Any]], Awaitable[None]]
+#: What asks again the question open at a focus step, for a button of an older one (R-C22, R-K46).
+REASK: dict[str, Reask] = {}
+
+
+def new_token() -> int:
+    """Return the token that ties a question's buttons to it."""
+    return secrets.randbelow(_TOKEN_MAX) + 1
+
+
+def choice(name: str, value: object, token: int, title: str) -> Button:
+    """Return a choice button of ``name`` tied to the question whose ``token`` it carries (R-C22)."""
+    return Button(id=f"{ids.PREFIX}{name}_{value}_{token}", title=title)
+
+
+def chosen(arg: str, token: object) -> str | None:
+    """Return the value of a pressed choice, or None when it belongs to another question."""
+    value, _, pressed = arg.rpartition("_")
+    return value if value and pressed == str(token) else None
+
+
+async def ask_at(ctx: ModuleContext, step_name: str, state: Mapping[str, Any]) -> None:
+    """Open ``step_name`` with ``state``, keeping the flow's trail (R-K46)."""
+    current = None
+    if ctx.focus is not None and ctx.focus.module == ids.NAME:
+        current = (ctx.focus.step, ctx.focus.state)
+    asked = {**state, "ask": state.get("ask") or new_token()}
+    await ctx.set_focus(step_name, kernel_screens.with_trail(current, step_name, asked))
+
+
+def back_row(ctx: ModuleContext) -> Button:
+    """The "Volver" row of the question just opened at ``ctx.focus`` (R-K46)."""
+    focus = ctx.focus
+    if focus is None:
+        raise RuntimeError("back_row needs the focus ask_at just opened")
+    trail = focus.state.get("trail", [])
+    return choice("back", f"{len(trail)}.{focus.step}", focus.state["ask"], ctx.texts["CP-112"])
 
 
 def stored(lines: Sequence[records.Line]) -> list[dict[str, Any]]:
