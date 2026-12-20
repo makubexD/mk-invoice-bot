@@ -15,8 +15,8 @@ Design:
   not a statement.
 
 Texts: `BA-050` "Sin cambios, no parecen estados de cuenta: {names}." `BA-051` "No pude abrir con las claves
-guardadas: {names}. Envía sin clave lo que falte." `BA-052` "No pude abrir el .zip. Envíalo de nuevo o manda los
-PDF sueltos." `BA-053` "El .zip no tiene archivos." `BA-054` "El .zip trae demasiados archivos o pesa demasiado.
+guardadas: {names}. Envía sin clave lo que falte." `BA-052` "No pude abrir el .zip. Si pesa mucho, envíalo en partes o manda
+los PDF sueltos." `BA-053` "El .zip no tiene archivos." `BA-054` "El .zip trae demasiados archivos o pesa demasiado.
 Envíalo en partes." `BA-001` ends "Envíamelos como PDF o juntos en un .zip, en cualquier orden."
 
 The caps in `config/example.yaml`: 20 MiB a zip, 10 MiB a PDF, 20 entries, ratio 50. They are not raised.
