@@ -50,7 +50,7 @@ Files: `src/invoicebot/modules/bank/texts_es.py`, `ids.py`, `tests/integration/t
 (screen 7's wording),
 `BA-022` "Listo: cerré sin estado de cuenta {account} · {months}.", `BA-104` "Confirmar", `BA-105` "Sí, cerrar",
 `BA-106` "Volver"; `BA-102` becomes "Más tarde". Sample for `months`. Ids: `CONFIRM = "ban_confirm"`, `BACK =
-"ban_back"`, `PICK = "ban_close_"`, `YES = "ban_yes_"`, `TASK_SECOND = "statements_2"`.
+"ban_back"`, `PICK = "ban_close_"`, `YES = "ban_yes_"`, `TASK_SECOND = "statements_second"`.
 
 Test: `uv run pytest -q tests/unit/test_text_check.py`
 

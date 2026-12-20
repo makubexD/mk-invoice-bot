@@ -19,4 +19,4 @@ YES = "ban_yes_"
 WAITING = "esperando_estados"
 
 TASK = "statements"
-TASK_SECOND = "statements_2"
+TASK_SECOND = "statements_second"

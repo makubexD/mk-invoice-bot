@@ -507,7 +507,7 @@ async def test_last_statement_keeps_a_file_still_waiting_for_an_answer(bank: _Ba
 
 
 async def test_later_with_a_file_waiting_stops_taking_statements(bank: _Bank) -> None:
-    """R-G32, R-G26 "Recordarme mañana" ends the wait; an "Adjuntar" never offered here does nothing."""
+    """R-G32, R-G26 "Más tarde" ends the wait; an "Adjuntar" never offered here does nothing."""
     await bank.send(b"not a pdf", mime="image/jpeg", name="foto.jpg")
     bank.chat.at(NOW)
     await bank.chat.press(ids.LATER)

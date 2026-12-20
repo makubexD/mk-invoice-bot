@@ -188,7 +188,7 @@ async def test_later_closes_only_the_banks_focus(
     step: str,
     left: tuple[str, str] | None,
 ) -> None:
-    """R-G32, D7: "Recordarme mañana" says nothing and leaves other conversations open."""
+    """R-G32, D7: "Más tarde" says nothing and leaves other conversations open."""
     chat = _chat(db_pool, tmp_path, channel)
     await chat.ready()
     await _set_focus(db_pool, module, step)

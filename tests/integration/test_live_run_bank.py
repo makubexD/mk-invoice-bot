@@ -326,11 +326,11 @@ async def test_the_reminder_and_remind_me_tomorrow(walk: _Walk) -> None:
     asked = await walk.remind(NOW)
 
     assert _ids(asked) == ["BA-001"]
-    assert _titles(asked) == ["Recordarme mañana", "Ver carpeta"]
+    assert _titles(asked) == ["Confirmar", "Más tarde", "Ver carpeta"]
     assert await walk.focus() == ("bank", ids.WAITING)
-    assert await walk.tap(asked, "Recordarme mañana") == []
+    assert await walk.tap(asked, "Más tarde") == []
     assert await walk.focus() is None
-    assert await walk.tap(asked, "Recordarme mañana") == []  # the old button, pressed twice
+    assert await walk.tap(asked, "Más tarde") == []  # the old button, pressed twice
     assert _ids(await walk.remind(NOW + timedelta(days=1))) == ["BA-001"]
 
 
@@ -342,7 +342,7 @@ async def test_the_reminder_during_another_conversation(walk: _Walk) -> None:
 
     asked = await walk.remind(NOW)
 
-    assert _titles(asked) == ["Enviar estados", "Recordarme mañana", "Ver carpeta"]
+    assert _titles(asked) == ["Enviar estados", "Confirmar", "Más tarde", "Ver carpeta"]
     assert await walk.focus() == ("catalog", "buscar")
     await walk.tap(asked, "Enviar estados")
     assert await walk.focus() == ("bank", ids.WAITING)
