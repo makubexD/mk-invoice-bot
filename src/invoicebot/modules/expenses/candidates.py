@@ -26,7 +26,7 @@ _KIND_BY_LETTER = {"F": "factura", "B": "boleta"}
 #: label before a colon), or goes on to the RUC.
 _OWN_NOTE_TITLE = re.compile(
     r"^[ \t]*nota[ \t]+de[ \t]+(?:cr[eé]dito|d[eé]bito)"
-    r"(?:[ \t]*\r?$|[ \t]+electr[oó]nica(?![ \t]*:)|[ \t]+r\.?u\.?c\b)",
+    r"(?:[ \t]*\r?$|[ \t]+electr[oó]nica(?![ \t]*(?::|relacionad|asociad|aplicad|emitid))|[ \t]+r\.?u\.?c\b)",
     re.IGNORECASE | re.MULTILINE,
 )
 #: A note's number mention, never taken for the invoice's number.
