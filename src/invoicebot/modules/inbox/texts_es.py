@@ -16,6 +16,8 @@ IGNORED = "BZ-110"
 IS_INVOICE = "BZ-111"
 IS_OTHER = "BZ-112"
 LINK_TO = "BZ-113"
+TAX_MONTH = "BZ-114"
+TAX_KIND = "BZ-047"
 UNVERIFIED = "BZ-022"
 NO_SUBJECT = "BZ-501"
 NO_TEXT = "BZ-502"
@@ -59,6 +61,7 @@ INBOX = Catalog(
         "BZ-044": "Volveré a mostrar los correos nuevos de {sender}.",
         "BZ-045": "Guardando los archivos…",
         "BZ-046": "Ese gasto ya no admite archivos.",
+        "BZ-047": "¿Qué son estos archivos?",
         "BZ-101": "Correo sin atender",
         "BZ-102": "Ver correo",
         "BZ-103": "Más",
@@ -72,6 +75,7 @@ INBOX = Catalog(
         "BZ-111": "Es la factura",
         "BZ-112": "Es otro documento",
         "BZ-113": "A {number}",
+        "BZ-114": "Un mes de impuestos",
         "BZ-501": "(sin asunto)",
         "BZ-502": "(sin texto)",
         "BZ-503": "ninguno",
@@ -87,7 +91,7 @@ INBOX = Catalog(
         "BZ-001": SUMMARY_LINE,
         "BZ-022": SUMMARY_LINE,
         "BZ-101": MENU_DESCRIPTION,
-        **{f"BZ-{n}": LABEL for n in range(102, 114)},
+        **{f"BZ-{n}": LABEL for n in range(102, 115)},
         "BZ-501": VALUE_WORD,
         "BZ-502": VALUE_WORD,
         "BZ-503": VALUE_WORD,

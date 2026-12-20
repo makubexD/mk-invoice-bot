@@ -22,6 +22,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.inbox import ids, records, screens, texts_es
 from invoicebot.modules.inbox.intake import Intake
 from invoicebot.modules.inbox.screens_link import Linking
+from invoicebot.modules.inbox.screens_tax import TaxFiling
 from invoicebot.modules.inbox.summary import InboxSummary
 
 NAME = ids.NAME
@@ -73,7 +74,11 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         title=texts_es.INBOX.title,
         commands=(MenuEntry(ids.COMMAND, "BZ-101"),),
         button_prefix=ids.PREFIX,
-        handle=_handler(screens.SCREENS | Linking(deps.company_mail, deps.expenses_seams).screens),
+        handle=_handler(
+            screens.SCREENS
+            | Linking(deps.company_mail, deps.expenses_seams).screens
+            | TaxFiling(deps.company_mail, deps.tax_seams).screens
+        ),
         catalog=texts_es.INBOX,
         mail=Intake(),
         summary=InboxSummary(),

@@ -25,10 +25,12 @@ from invoicebot.kernel.setting_store import (
 from invoicebot.modules.admin import history, module_accounts, module_fields, module_original
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.admin.limits import PAGE_ROWS
 
 PREFIX = "ad_mod_"
 HOME = f"{PREFIX}home"
 _CARD = module_fields.CARD_PREFIX
+_PAGE = f"{PREFIX}page_"
 #: "Encender" or "Apagar" on a card, then its "Confirmar".
 _ASK = {f"{PREFIX}on_": True, f"{PREFIX}off_": False}
 _DO = {f"{PREFIX}yes_on_": True, f"{PREFIX}yes_off_": False}
@@ -61,17 +63,37 @@ def _name(ctx: ModuleContext, module: str) -> str:
     return _title(ctx.texts, module)
 
 
-async def _home(ctx: ModuleContext, states: Mapping[str, ModuleState]) -> None:
-    await ctx.set_focus(screens.VIEW_STEP, {})
-    rows = tuple(
-        Button(
-            id=f"{_CARD}{name}",
-            title=_name(ctx, name),
-            description=ctx.texts[_state_word(state)],
-        )
-        for name, state in states.items()
+def _card_button(ctx: ModuleContext, name: str, state: ModuleState) -> Button:
+    return Button(
+        id=f"{_CARD}{name}",
+        title=_name(ctx, name),
+        description=ctx.texts[_state_word(state)],
     )
-    await ctx.reply("AD-610", buttons=(*rows, screens.back(ctx, _TO_MENU)))
+
+
+def _page_of(button: str) -> int:
+    number = button.removeprefix(_PAGE)
+    return int(number) if number.isdecimal() else 0
+
+
+async def _home(ctx: ModuleContext, states: Mapping[str, ModuleState], page: int = 0) -> None:
+    await ctx.set_focus(screens.VIEW_STEP, {})
+    items = tuple(states.items())
+    back = screens.back(ctx, _TO_MENU)
+    if len(items) <= PAGE_ROWS:
+        rows = tuple(_card_button(ctx, name, state) for name, state in items)
+        await ctx.reply("AD-610", buttons=(*rows, back))
+        return
+    per_page = PAGE_ROWS - 1
+    pages = -(-len(items) // per_page)
+    if page < 0 or page >= pages:
+        page = 0
+    start = page * per_page
+    page_buttons = [_card_button(ctx, name, state) for name, state in items[start : start + per_page]]
+    if page + 1 < pages:
+        page_buttons.append(Button(id=f"{_PAGE}{page + 1}", title=ctx.texts[texts.MORE]))
+    page_buttons.append(back)
+    await ctx.reply("AD-610", buttons=tuple(page_buttons))
 
 
 def why_text(catalog: Mapping[str, str], name: str, problem: ModuleProblem) -> tuple[str, dict[str, str]]:
@@ -286,7 +308,7 @@ def _is_waiting(ctx: ModuleContext, name: str, on: bool) -> bool:
 
 
 def _only_looks(button: str) -> bool:
-    return button == HOME or button.startswith((_CARD, module_fields.LIST_PREFIX))
+    return button == HOME or button.startswith((_CARD, module_fields.LIST_PREFIX, _PAGE))
 
 
 async def _not_owner(ctx: ModuleContext) -> None:
@@ -331,7 +353,9 @@ async def press(
             if await answer(ctx, button, states, control):
                 return
     name = button.removeprefix(_CARD)
-    if button.startswith(_CARD) and name in states:
+    if button.startswith(_PAGE):
+        await _home(ctx, states, _page_of(button))
+    elif button.startswith(_CARD) and name in states:
         await _card(ctx, name, states[name], control)
     else:
         await _home(ctx, states)

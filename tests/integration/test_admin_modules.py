@@ -59,6 +59,14 @@ async def _modules(chat: Chat) -> OutboundMessage:
     return home
 
 
+async def _module_page(chat: Chat, name: str) -> OutboundMessage:
+    """The list page that holds the module ``name``."""
+    shown = await _modules(chat)
+    while name not in titles(shown):
+        [shown] = await chat.press(shown, "Más")
+    return shown
+
+
 def test_every_module_has_a_name_on_the_screen() -> None:
     """R-A30: a new module needs its title, or the screen would leave it out."""
     assert set(texts_es.MODULE_TITLES) == set(AVAILABLE) - {"admin"}
@@ -66,18 +74,43 @@ def test_every_module_has_a_name_on_the_screen() -> None:
 
 @_ASYNC
 async def test_the_list_shows_each_module_with_its_state(chat: Chat) -> None:
-    """R-A30: every module but admin, then "Volver" to the menu; at most ten rows."""
-    home = await _modules(chat)
+    """R-A30: every module but admin, then "Volver" to the menu; at most ten rows per page."""
+    page = await _modules(chat)
+    states: dict[str, str | None] = {}
+    while True:
+        assert page.rule_id == "AD-610"
+        assert len(page.buttons) <= 10
+        states.update({b.title: b.description for b in page.buttons if b.title not in ("Más", "Volver")})
+        if "Más" not in titles(page):
+            break
+        [page] = await chat.press(page, "Más")
 
-    assert home.rule_id == "AD-610"
-    states = {b.title: b.description for b in home.buttons[:-1]}
     assert len(states) == len(AVAILABLE) - 1
     assert states["Ventas"] == "apagado"
     assert states["Resultados"] == "con error"
     assert states["Catálogo"] == "con error"
-    assert len(home.buttons) <= 10
-    [menu] = await chat.press(home, "Volver")
+    [menu] = await chat.press(page, "Volver")
     assert menu.rule_id == "AD-001"
+
+
+@_ASYNC
+async def test_mas_shows_the_remaining_modules(chat: Chat) -> None:
+    """R-A30: "Más" shows the modules that did not fit on the first page."""
+    first = await _modules(chat)
+    assert "Más" in titles(first)
+    assert titles(first)[-1] == "Volver"
+
+    [second] = await chat.press(first, "Más")
+
+    assert second.rule_id == "AD-610"
+    assert titles(second)[-1] == "Volver"
+    assert "Más" not in titles(second)
+    first_modules = set(titles(first)) - {"Más", "Volver"}
+    second_modules = set(titles(second)) - {"Volver"}
+    assert first_modules
+    assert second_modules
+    assert not first_modules & second_modules
+    assert len(first_modules) + len(second_modules) == len(AVAILABLE) - 1
 
 
 @_ASYNC
@@ -91,7 +124,7 @@ async def test_the_list_shows_each_module_with_its_state(chat: Chat) -> None:
 )
 async def test_a_card_says_why(chat: Chat, name: str, rule_id: str, said: str) -> None:
     """R-A30: the card gives the state and its reason, then "Volver" to the list."""
-    [card] = await chat.press(await _modules(chat), name)
+    [card] = await chat.press(await _module_page(chat, name), name)
 
     assert card.rule_id == rule_id
     assert said in card.text
@@ -221,7 +254,7 @@ def _stand_in(name: str) -> ModuleFactory:
 
 
 async def _card_of(chat: Chat, name: str) -> OutboundMessage:
-    [card] = await chat.press(await _modules(chat), name)
+    [card] = await chat.press(await _module_page(chat, name), name)
     return card
 
 

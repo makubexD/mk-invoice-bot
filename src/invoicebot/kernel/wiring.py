@@ -137,6 +137,8 @@ class ModuleDeps:
     secrets_held: frozenset[str] = frozenset()
     #: The app's record of periodic tasks failing now, for ``/salud`` (R-9.14); None outside the app.
     failing: FailingTasks | None = None
+    #: The tax module's seams, for the inbox's "Un mes de impuestos" (R-TX10).
+    tax_seams: SeamSlot = field(default_factory=SeamSlot)
 
 
 #: Builds the receipt users' intake from the enabled modules and the database people (R-U3).

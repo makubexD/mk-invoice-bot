@@ -123,6 +123,9 @@ DOCS_BOTH = "AD-877"
 DOCS_UNSET = "AD-874"
 DOCS_SINK_WARNING = "AD-873"
 DOCS_SERVER_ASKS = "AD-881"
+#: The tax module's name and "Datos" folder label (R-A30, R-A33).
+TAX_TITLE = "AD-200"
+TAX_FOLDER = "AD-201"
 MODULE_TITLES = {
     "receipts": "AD-178",
     "catalog": "AD-179",
@@ -133,6 +136,7 @@ MODULE_TITLES = {
     "inbox": "AD-199",
     "exports": EXPORTS_GROUP,
     "purchases": PURCHASES_GROUP,
+    "tax": TAX_TITLE,
 }
 #: Channel names and SUNAT's, which are not texts (E-D201).
 SUNAT = "SUNAT"
@@ -413,6 +417,8 @@ ADMIN_CATALOG = Catalog(
         "AD-180": "Estados de cuenta",
         "AD-181": "Resultados",
         "AD-199": "Correo sin atender",
+        TAX_TITLE: "Impuestos",
+        TAX_FOLDER: "Carpeta de impuestos",
         SWITCH_ON: "Encender",
         SWITCH_OFF: "Apagar",
         NEW_ACCOUNT: "Nueva cuenta",
@@ -653,6 +659,8 @@ ADMIN_CATALOG = Catalog(
                 "AD-180",
                 "AD-181",
                 "AD-199",
+                TAX_TITLE,
+                TAX_FOLDER,
                 NEW_ACCOUNT,
                 *_DATA_LABELS,
             ),

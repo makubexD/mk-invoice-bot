@@ -90,7 +90,8 @@ async def test_recibos_goes_on_after_gastos(server: Bot) -> None:
     """R-A30, R-A32, live-run #1-#6, #12: the states, the refusal, the switch and its dependency."""
     home = await _modules(server)  # 1
     assert _rules(home) == ["AD-610"]
-    states = _rows(home)
+    states = _rows(home) | _rows(await server.press("Más"))
+    await _modules(server)
     for name in ("Recibos", "Catálogo", "Estados de cuenta", "Gastos", "Ventas"):
         assert states[name] == "apagado", states
 

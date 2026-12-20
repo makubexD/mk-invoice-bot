@@ -252,6 +252,8 @@ class Bot:
     async def module_card(self, name: str) -> None:
         await self.say("/admin")
         await self.press("Módulos")
+        if name not in [b.title for m in self.last for b in m.buttons]:
+            await self.press("Más")
         await self.press(name)
 
     async def datos(self, module: str, field: str, *answers: str) -> None:

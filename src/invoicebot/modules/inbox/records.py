@@ -118,6 +118,10 @@ _LINKED_SQL = """
     UPDATE inbox_mail SET state = 'linked', expense_id = %s, expense_number = %s, decided_at = now()
     WHERE id = %s AND state = 'linking' AND decided_at = %s
 """
+_SEEN_SQL = """
+    UPDATE inbox_mail SET state = 'seen', decided_at = now()
+    WHERE id = %s AND state = 'linking' AND decided_at = %s
+"""
 
 
 #: A filing that never ended (the server restarted in the middle of it) is let go after this long.
@@ -160,6 +164,11 @@ async def release(conn: Conn, hold: Hold) -> str | None:
 async def finish_link(conn: Conn, hold: Hold, expense_id: int, number: str) -> None:
     """Record where the held mail's files went (R-I11)."""
     await conn.execute(_LINKED_SQL, (expense_id, number, hold.entry_id, hold.since))
+
+
+async def finish_seen(conn: Conn, hold: Hold) -> None:
+    """Take the held mail off the list as seen once its files went to a tax month (E-D776)."""
+    await conn.execute(_SEEN_SQL, (hold.entry_id, hold.since))
 
 
 async def last_link(conn: Conn, entry: Entry) -> tuple[int, str] | None:

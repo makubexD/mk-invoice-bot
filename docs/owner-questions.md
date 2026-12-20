@@ -95,7 +95,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 84    | Operation       | A bot that started with nothing running looks healthy  | Decided 2026-12-20: A, built         |
 | 85    | People          | An admin can link a phone and act as another person    | B                                    |
 | **C** |                 | **Later or on hold**                                   |                                      |
-| 17    | Impuestos       | Tax trail, five points                                 | Parked                               |
+| 17    | Impuestos       | Tax trail, five points                                 | Decided 2026-12-20: recommended      |
 | 18    | Repo            | Make it private and rename it (O1 to O4)               | Decided: stay public                 |
 | 20    | Captura         | Sender text when a resend meets a broken template      | Decided: A, built                    |
 | 21    | Captura         | A retaken photo that does not quote the old one        | Decided: A, keep open                |
@@ -778,7 +778,8 @@ asked without Resultados and Embarques on, without an accepted quotation, or for
 
 ### 17. Impuestos (tax trail, lowest priority)
 
-**Parked** (2026-12-14).
+**Decided** 2026-12-20: every recommended option. Phase A (months and refunds) is built, off until turned on (R-TX1); b was
+settled earlier by E-D041 (lines are read).
 
 `/impuestos` would show each month's tax as paid or unpaid, with its papers, and the pending IGV refunds.
 
@@ -796,7 +797,7 @@ Nov · por pagar S/ 1,240.00 (guía recibida)
 | d. Who enters refund requests | you / from mail               | You: three taps                               |
 | e. Build                      | at once / in parts            | In parts: months and refunds first            |
 
-- **Blocks:** E10 (no spec yet). **Source:** [mockups-e10-tax-trail.md](mockups-e10-tax-trail.md), "Open points".
+- **Spec:** [tax](../specs/erp/tax/spec.md). **Source:** [mockups-e10-tax-trail.md](mockups-e10-tax-trail.md), "Open points".
 
 ### 18. Make the repo private and rename it to mk-invoice-erp
 
