@@ -6,7 +6,7 @@ direction and amount, nearest day first, one row per line and one line per row.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -19,6 +19,7 @@ _ITF_WORDS = ("IMPUESTO ITF", "ITF OPERACION")
 _FEE_WORDS = ("COMISION", "COM.", "MANT TD", "ENVIO.EST.CTA")
 _FEE_ANYWHERE = "MANTENIM"
 _MAX_DAYS = 3
+_ITF_MAX_DAYS = 1
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class Row:
     direction: Direction
     amount: Decimal
     itf: bool
+    plain: bool = True
 
 
 def kind_of(line: Line) -> Kind:
@@ -96,3 +98,95 @@ def _assign(pair: _Pair, chosen: dict[int, int], taken_rows: set[int]) -> None:
         return
     chosen[nn] = row_id
     taken_rows.add(row_id)
+
+
+def differences(lines: Sequence[Line], rows: Sequence[Row], matched: Mapping[int, int]) -> dict[int, int]:
+    """Return ``{line nn: row id}`` for the unmatched lines and rows that differ (R-G44)."""
+    taken_lines = set(matched)
+    taken_rows = set(matched.values())
+    chosen = _pair_itf(lines, rows, taken_lines, taken_rows)
+    chosen.update(_pair_others(lines, rows, taken_lines, taken_rows))
+    return chosen
+
+
+def _pair_itf(
+    lines: Sequence[Line],
+    rows: Sequence[Row],
+    taken_lines: set[int],
+    taken_rows: set[int],
+) -> dict[int, int]:
+    """Pair each ITF row with its unique nearest ITF line, then resolve lines to rows."""
+    free_lines = [line for line in lines if line.nn not in taken_lines and kind_of(line) == "itf"]
+    picks: dict[int, tuple[int, int]] = {}
+    for row in rows:
+        if row.id in taken_rows or not row.itf:
+            continue
+        nearest = _nearest_itf(row, free_lines)
+        if nearest is None:
+            continue
+        distance, nn = nearest
+        candidate = (distance, row.id)
+        if nn not in picks or candidate < picks[nn]:
+            picks[nn] = candidate
+    chosen: dict[int, int] = {}
+    for nn, (_, row_id) in picks.items():
+        chosen[nn] = row_id
+        taken_rows.add(row_id)
+    return chosen
+
+
+def _nearest_itf(row: Row, lines: Sequence[Line]) -> tuple[int, int] | None:
+    """Return ``(distance, nn)`` of the unique nearest line, or None when absent or tied."""
+    matches: list[tuple[int, int]] = []
+    for line in lines:
+        distance = (line.day - row.day).days
+        if line.direction == row.direction and 0 <= distance <= _ITF_MAX_DAYS:
+            matches.append((distance, line.nn))
+    if not matches:
+        return None
+    nearest = min(distance for distance, _ in matches)
+    closest = [(distance, nn) for distance, nn in matches if distance == nearest]
+    return closest[0] if len(closest) == 1 else None
+
+
+def _group_by_day_direction(
+    lines: Sequence[Line], taken: set[int]
+) -> dict[tuple[date, Direction], list[Line]]:
+    """Group the free other lines by day and direction."""
+    groups: dict[tuple[date, Direction], list[Line]] = {}
+    for line in lines:
+        if line.nn not in taken and kind_of(line) == "other":
+            groups.setdefault((line.day, line.direction), []).append(line)
+    return groups
+
+
+def _group_rows_by_day_direction(
+    rows: Sequence[Row], taken: set[int]
+) -> dict[tuple[date, Direction], list[Row]]:
+    """Group the free plain non-ITF rows by day and direction."""
+    groups: dict[tuple[date, Direction], list[Row]] = {}
+    for row in rows:
+        if row.id not in taken and not row.itf and row.plain:
+            groups.setdefault((row.day, row.direction), []).append(row)
+    return groups
+
+
+def _pair_others(
+    lines: Sequence[Line],
+    rows: Sequence[Row],
+    taken_lines: set[int],
+    taken_rows: set[int],
+) -> dict[int, int]:
+    """Pair a lone other line with a lone plain non-ITF row of the same day and direction."""
+    line_groups = _group_by_day_direction(lines, taken_lines)
+    row_groups = _group_rows_by_day_direction(rows, taken_rows)
+    chosen: dict[int, int] = {}
+    for key in sorted(line_groups):
+        group_lines = line_groups[key]
+        candidates = [row for row in row_groups.get(key, ()) if row.id not in taken_rows]
+        if len(group_lines) != 1 or len(candidates) != 1:
+            continue
+        row = candidates[0]
+        chosen[group_lines[0].nn] = row.id
+        taken_rows.add(row.id)
+    return chosen

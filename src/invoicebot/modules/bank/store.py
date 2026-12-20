@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
@@ -221,9 +221,61 @@ async def statement_lines(conn: Conn, code: str, year: int, month: int) -> list[
 
 
 async def linked_rows(conn: Conn) -> set[int]:
-    """The book row ids that any bank line holds."""
-    cur = await conn.execute("SELECT book_row_id FROM bank_lines WHERE book_row_id IS NOT NULL")
+    """The book row ids that any bank line holds, linked or asked (R-G43, R-G44)."""
+    cur = await conn.execute(
+        """
+        SELECT book_row_id FROM bank_lines WHERE book_row_id IS NOT NULL
+        UNION
+        SELECT asked_row_id FROM bank_lines WHERE asked_row_id IS NOT NULL
+        """
+    )
     return {row_id for (row_id,) in await cur.fetchall()}
+
+
+@dataclass(frozen=True)
+class StatementDifference:
+    """An open difference question: the asked line and the book row it was paired with (R-G44)."""
+
+    line: StatementLine
+    row_id: int
+
+
+async def open_difference(
+    conn: Conn, code: str, year: int, month: int, nn: int
+) -> StatementDifference | None:
+    """The unanswered difference question of one line, or ``None`` (R-G44)."""
+    cur = await conn.execute(
+        """
+        SELECT nn, day, description, direction, amount, asked_row_id FROM bank_lines
+        WHERE account_code = %s AND year = %s AND month = %s AND nn = %s
+          AND answer IS NULL AND asked_row_id IS NOT NULL
+        """,
+        (code, year, month, nn),
+    )
+    found = await cur.fetchone()
+    if found is None:
+        return None
+    return StatementDifference(StatementLine(*found[:5]), found[5])
+
+
+async def answer_difference(
+    conn: Conn, code: str, year: int, month: int, nn: int, answer: Literal["keep", "fix", "gone"]
+) -> bool:
+    """Store the answer to an open difference question and link its row, except when ``gone`` (R-G44).
+
+    Returns False and changes nothing when the line has no open question. Never commits.
+    """
+    cur = await conn.execute(
+        """
+        UPDATE bank_lines
+        SET answer = %s,
+            book_row_id = CASE %s::text WHEN 'gone' THEN NULL ELSE asked_row_id END
+        WHERE account_code = %s AND year = %s AND month = %s AND nn = %s
+          AND answer IS NULL AND asked_row_id IS NOT NULL
+        """,
+        (answer, answer, code, year, month, nn),
+    )
+    return cur.rowcount == 1
 
 
 async def matched_months(conn: Conn) -> set[tuple[str, int, int]]:
@@ -234,10 +286,18 @@ async def matched_months(conn: Conn) -> set[tuple[str, int, int]]:
     return {(code, year, month) for code, year, month in await cur.fetchall()}
 
 
-async def save_matches(conn: Conn, code: str, year: int, month: int, links: Mapping[int, int]) -> bool:
-    """Link each ``nn`` to its book row id and stamp ``matched_at``; never commits.
+async def save_matches(
+    conn: Conn,
+    code: str,
+    year: int,
+    month: int,
+    links: Mapping[int, int],
+    asks: Mapping[int, int] | None = None,
+) -> bool:
+    """Link each ``nn`` to its book row id, store ``asks`` and stamp ``matched_at``; never commits.
 
-    Returns False and changes nothing when the statement is missing or already matched.
+    ``asks`` maps each differing line's ``nn`` to the row id its question names. Returns False and changes
+    nothing when the statement is missing or already matched.
     """
     cur = await conn.execute(
         """
@@ -257,4 +317,12 @@ async def save_matches(conn: Conn, code: str, year: int, month: int, links: Mapp
             """,
             [(row_id, code, year, month, nn) for nn, row_id in links.items()],
         )
+        if asks:
+            await line_cur.executemany(
+                """
+                UPDATE bank_lines SET asked_row_id = %s
+                WHERE account_code = %s AND year = %s AND month = %s AND nn = %s
+                """,
+                [(row_id, code, year, month, nn) for nn, row_id in asks.items()],
+            )
     return True

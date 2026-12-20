@@ -94,7 +94,7 @@ def match_concepts(row: BookRow) -> set[str]:
     return {row.concept}
 
 
-def _same_amount(cell: Cell, expected: Cell) -> bool:
+def same_amount(cell: Cell, expected: Cell) -> bool:
     if expected is None:
         return cell is None
     return isinstance(cell, Decimal) and cell == expected
@@ -108,7 +108,7 @@ def same_values(cells: list[Cell], row: BookRow, concepts: Collection[str]) -> b
         padded[0] == expected[0]
         and padded[1] == expected[1]
         and padded[_CONCEPT_INDEX] in concepts
-        and all(_same_amount(cell, want) for cell, want in zip(padded[3:], expected[3:], strict=False))
+        and all(same_amount(cell, want) for cell, want in zip(padded[3:], expected[3:], strict=False))
     )
 
 
@@ -191,7 +191,7 @@ async def _landed_unconfirmed(tx: Tx, row: BookRow) -> bool:
     return bool(landed) and not confirmed
 
 
-async def _settle_earlier_attempt(
+async def settle_earlier_attempt(
     tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, now: datetime
 ) -> tuple[BookRow | None, bool]:
     """Check the row an earlier attempt chose; return the row to append (None when done) and if it is held.
@@ -244,7 +244,7 @@ async def _append_one(
 ) -> tuple[int | None, bool, bool]:
     """Append one row; return the sheet row written (if any), whether the run must stop, and if it is held."""
     book = _kept_book(row, book)  # E-D092: also once an earlier attempt's sheet row is cleared
-    settled, held = await _settle_earlier_attempt(tx, sheets, book, row, now)
+    settled, held = await settle_earlier_attempt(tx, sheets, book, row, now)
     if held:
         return None, False, True
     if settled is None:
@@ -653,7 +653,7 @@ async def _correct(
     async with BOOK_LOCK:
         row = await _kind_row(tx, row_id, change.kind)
         if row is not None and row.state == "pending" and row.sheet_row is not None:
-            _, held = await _settle_earlier_attempt(tx, sheets, book, row, now)
+            _, held = await settle_earlier_attempt(tx, sheets, book, row, now)
             row = None if held else await _kind_row(tx, row_id, change.kind)
         if row is None or row.state == "gone":
             return "not_found"

@@ -1,4 +1,7 @@
-"""R-G42: storing a statement's movement lines and totals through ``bank.store``."""
+"""R-G42: storing a statement's movement lines and totals through ``bank.store``.
+
+R-G44: storing the open difference question and its answer.
+"""
 
 from __future__ import annotations
 
@@ -12,6 +15,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import store
 from invoicebot.modules.bank.lines import Line, Read
 
@@ -164,3 +168,88 @@ async def test_save_matches_for_a_missing_month_returns_false(conn: Conn) -> Non
     """R-G43: save_matches on a statement that does not exist returns False."""
     assert await store.save_matches(conn, "BA-PEN", 2026, 11, {1: 101}) is False
     assert await store.linked_rows(conn) == set()
+
+
+async def _stored_links(conn: Conn) -> list[tuple[Any, ...]]:
+    cur = await conn.execute(
+        "SELECT nn, book_row_id, asked_row_id, answer FROM bank_lines "
+        "WHERE account_code = 'BA-PEN' AND year = 2026 AND month = 11 ORDER BY nn"
+    )
+    return list(await cur.fetchall())
+
+
+async def test_save_matches_stores_asks_and_linked_rows_returns_them(conn: Conn) -> None:
+    """R-G44: asks are stored as asked_row_id, not linked yet, and linked_rows returns both kinds of id."""
+    await _file(conn)
+    await store.save_lines(conn, "BA-PEN", 2026, 11, READ)
+
+    assert await store.save_matches(conn, "BA-PEN", 2026, 11, {1: 101}, asks={2: 202}) is True
+
+    assert await _stored_links(conn) == [(1, 101, None, None), (2, None, 202, None)]
+    assert await store.linked_rows(conn) == {101, 202}
+
+
+async def test_open_difference_returns_the_pair_then_none_after_an_answer(conn: Conn) -> None:
+    """R-G44: open_difference returns the asked line and its row while unanswered, then None."""
+    await _file(conn)
+    await store.save_lines(conn, "BA-PEN", 2026, 11, READ)
+    await store.save_matches(conn, "BA-PEN", 2026, 11, {}, asks={2: 202})
+    expected = store.StatementDifference(
+        store.StatementLine(2, date(2026, 11, 4), "invented second", "out", Decimal("40.25")),
+        202,
+    )
+
+    assert await store.open_difference(conn, "BA-PEN", 2026, 11, 2) == expected
+    assert await store.open_difference(conn, "BA-PEN", 2026, 11, 1) is None
+
+    assert await store.answer_difference(conn, "BA-PEN", 2026, 11, 2, "keep") is True
+    assert await store.open_difference(conn, "BA-PEN", 2026, 11, 2) is None
+
+
+@pytest.mark.parametrize("answer", ["keep", "fix"])
+async def test_answer_difference_links_the_row_once(conn: Conn, answer: str) -> None:
+    """R-G44: a first keep or fix answer links asked_row_id as book_row_id and a second answer is refused."""
+    await _file(conn)
+    await store.save_lines(conn, "BA-PEN", 2026, 11, READ)
+    await store.save_matches(conn, "BA-PEN", 2026, 11, {}, asks={2: 202})
+
+    assert await store.answer_difference(conn, "BA-PEN", 2026, 11, 2, answer) is True
+    assert (await _stored_links(conn))[1] == (2, 202, 202, answer)
+    assert await store.answer_difference(conn, "BA-PEN", 2026, 11, 2, "keep") is False
+    assert (await _stored_links(conn))[1] == (2, 202, 202, answer)
+
+
+async def test_answer_difference_gone_closes_without_linking(conn: Conn) -> None:
+    """R-G44: a gone answer closes the question and leaves book_row_id empty."""
+    await _file(conn)
+    await store.save_lines(conn, "BA-PEN", 2026, 11, READ)
+    await store.save_matches(conn, "BA-PEN", 2026, 11, {}, asks={2: 202})
+
+    assert await store.answer_difference(conn, "BA-PEN", 2026, 11, 2, "gone") is True
+
+    assert (await _stored_links(conn))[1] == (2, None, 202, "gone")
+    assert await store.open_difference(conn, "BA-PEN", 2026, 11, 2) is None
+
+
+async def test_answer_difference_refuses_a_line_never_asked(conn: Conn) -> None:
+    """R-G44: a line that was never asked cannot be answered."""
+    await _file(conn)
+    await store.save_lines(conn, "BA-PEN", 2026, 11, READ)
+    await store.save_matches(conn, "BA-PEN", 2026, 11, {1: 101})
+
+    assert await store.answer_difference(conn, "BA-PEN", 2026, 11, 1, "keep") is False
+    assert await store.answer_difference(conn, "BA-PEN", 2026, 11, 2, "fix") is False
+    assert await _stored_links(conn) == [(1, 101, None, None), (2, None, None, None)]
+
+
+async def test_bank_api_exports_the_difference_question(conn: Conn) -> None:
+    """R-G44: the bank module's public surface exposes the question, its answer and their type."""
+    await _file(conn)
+    await store.save_lines(conn, "BA-PEN", 2026, 11, READ)
+    await bank_api.save_matches(conn, "BA-PEN", 2026, 11, {}, asks={2: 202})
+
+    found = await bank_api.open_difference(conn, "BA-PEN", 2026, 11, 2)
+    assert isinstance(found, bank_api.StatementDifference)
+    assert found.row_id == 202
+    assert await bank_api.answer_difference(conn, "BA-PEN", 2026, 11, 2, "fix") is True
+    assert await bank_api.open_difference(conn, "BA-PEN", 2026, 11, 2) is None

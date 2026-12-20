@@ -7,7 +7,15 @@ from decimal import Decimal
 
 import pytest
 
-from invoicebot.modules.expenses.matching import Direction, Kind, Line, Row, kind_of, match
+from invoicebot.modules.expenses.matching import (
+    Direction,
+    Kind,
+    Line,
+    Row,
+    differences,
+    kind_of,
+    match,
+)
 
 DAY = date(2026, 11, 10)
 
@@ -28,8 +36,9 @@ def _row(
     direction: Direction = "out",
     amount: str = "100.00",
     itf: bool = False,
+    plain: bool = True,
 ) -> Row:
-    return Row(row_id, day, direction, Decimal(amount), itf)
+    return Row(row_id, day, direction, Decimal(amount), itf, plain)
 
 
 def test_same_day_matches() -> None:
@@ -120,3 +129,110 @@ def test_kind_of_reads_the_line_wording(description: str, expected: Kind) -> Non
 def test_kind_of_money_in_is_other(description: str) -> None:
     """R-G43: ITF and fee wording on money in is other."""
     assert kind_of(_line(1, description=description, direction="in")) == "other"
+
+
+def test_itf_line_and_itf_row_same_day_differ() -> None:
+    """R-G44: an ITF line and an ITF row of the same day with different amounts differ."""
+    line = _line(1, description="IMPUESTO ITF", amount="0.80")
+    row = _row(7, amount="0.75", itf=True)
+    assert differences([line], [row], {}) == {1: 7}
+
+
+def test_itf_line_and_itf_row_day_before_differ() -> None:
+    """R-G44: an ITF line and an ITF row of the day before differ."""
+    line = _line(1, description="IMPUESTO ITF", amount="0.80")
+    row = _row(7, day=date.fromordinal(DAY.toordinal() - 1), amount="0.75", itf=True)
+    assert differences([line], [row], {}) == {1: 7}
+
+
+def test_itf_line_and_itf_row_two_days_before_do_not_differ() -> None:
+    """R-G44: an ITF row dated two days before the ITF line is not paired."""
+    line = _line(1, description="IMPUESTO ITF", amount="0.80")
+    row = _row(7, day=date.fromordinal(DAY.toordinal() - 2), amount="0.75", itf=True)
+    assert differences([line], [row], {}) == {}
+
+
+def test_itf_row_takes_nearest_line() -> None:
+    """R-G44: when two ITF lines reach an ITF row, the nearer day wins."""
+    row = _row(7, day=DAY, amount="0.75", itf=True)
+    same_day = _line(1, day=DAY, description="IMPUESTO ITF", amount="0.80")
+    next_day = _line(2, day=date.fromordinal(DAY.toordinal() + 1), description="IMPUESTO ITF", amount="0.80")
+    assert differences([same_day, next_day], [row], {}) == {1: 7}
+
+
+def test_itf_row_with_two_nearest_itf_lines_is_not_paired() -> None:
+    """R-G44: an ITF row whose nearest ITF lines tie is not paired."""
+    row = _row(7, day=DAY, amount="0.75", itf=True)
+    first = _line(1, day=DAY, description="IMPUESTO ITF", amount="0.80")
+    second = _line(2, day=DAY, description="IMPUESTO ITF", amount="0.80")
+    assert differences([first, second], [row], {}) == {}
+
+
+def test_itf_line_with_only_non_itf_row_does_not_differ() -> None:
+    """R-G44: an ITF line never pairs with a row that is not an ITF row."""
+    line = _line(1, description="IMPUESTO ITF", amount="0.80")
+    row = _row(7, amount="0.75", itf=False)
+    assert differences([line], [row], {}) == {}
+
+
+def test_one_other_line_and_one_row_different_amounts_differ() -> None:
+    """R-G44: one other line and one row of the same day and direction differ despite the amount."""
+    line = _line(1, description="PAGO", amount="0.80")
+    row = _row(7, amount="0.75")
+    assert differences([line], [row], {}) == {1: 7}
+
+
+def test_two_other_lines_and_one_row_do_not_differ() -> None:
+    """R-G44: two unmatched other lines and one row of the same day and direction do not differ."""
+    first = _line(1, description="PAGO", amount="0.80")
+    second = _line(2, description="PAGO", amount="0.80")
+    row = _row(7, amount="0.75")
+    assert differences([first, second], [row], {}) == {}
+
+
+def test_one_other_line_and_two_rows_do_not_differ() -> None:
+    """R-G44: one other line and two unmatched rows of the same day and direction do not differ."""
+    line = _line(1, description="PAGO", amount="0.80")
+    first = _row(7, amount="0.75")
+    second = _row(8, amount="0.75")
+    assert differences([line], [first, second], {}) == {}
+
+
+def test_other_line_and_row_of_different_direction_do_not_differ() -> None:
+    """R-G44: an other line and a row of another direction do not differ."""
+    line = _line(1, description="PAGO", direction="out", amount="0.80")
+    row = _row(7, direction="in", amount="0.75")
+    assert differences([line], [row], {}) == {}
+
+
+def test_fee_line_never_differs() -> None:
+    """R-G44: a fee line is never part of a difference."""
+    line = _line(1, description="COMISION", amount="5.00")
+    row = _row(7, amount="5.00")
+    assert differences([line], [row], {}) == {}
+
+
+def test_other_line_with_non_plain_row_does_not_differ() -> None:
+    """R-G44: an other line never pairs with a row marked not plain."""
+    line = _line(1, description="PAGO", amount="0.80")
+    row = _row(7, amount="0.75", plain=False)
+    assert differences([line], [row], {}) == {}
+
+
+def test_row_with_in_and_out_candidates_pairs_only_once() -> None:
+    """R-G44: a row that is both an in and an out candidate is paired only once."""
+    incoming = _line(1, description="DEPOSITO", direction="in", amount="50.00")
+    outgoing = _line(2, description="PAGO", direction="out", amount="80.00")
+    row_in = _row(7, direction="in", amount="50.00")
+    row_out = _row(7, direction="out", amount="80.00")
+    result = differences([incoming, outgoing], [row_in, row_out], {})
+    assert len(result) == 1
+    assert set(result.values()) == {7}
+
+
+def test_already_matched_line_or_row_is_not_paired_again() -> None:
+    """R-G44: a line or row already matched is left out of the differences."""
+    line = _line(1, description="IMPUESTO ITF", amount="0.80")
+    row = _row(7, amount="0.75", itf=True)
+    assert differences([line], [row], {1: 99}) == {}
+    assert differences([line], [row], {99: 7}) == {}

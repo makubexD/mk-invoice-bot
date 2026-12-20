@@ -46,9 +46,11 @@ __all__ = [
     "AccountFacts",
     "BankLine",
     "BookTotals",
+    "StatementDifference",
     "StatementLine",
     "account_value_fits",
     "accounts_fit",
+    "answer_difference",
     "build",
     "closed_months",
     "host_accounts",
@@ -56,6 +58,7 @@ __all__ = [
     "matched_months",
     "month_lines",
     "month_name",
+    "open_difference",
     "open_statements",
     "save_matches",
     "statement_lines",
@@ -170,6 +173,7 @@ async def closed_months(conn: store.Conn) -> set[tuple[str, int, int]]:
 
 
 StatementLine = store.StatementLine
+StatementDifference = store.StatementDifference
 
 
 async def unmatched_statements(conn: store.Conn) -> list[tuple[str, int, int]]:
@@ -183,8 +187,22 @@ async def statement_lines(conn: store.Conn, code: str, year: int, month: int) ->
 
 
 async def linked_rows(conn: store.Conn) -> set[int]:
-    """Return the book row ids that any bank line holds."""
+    """Return the book row ids that any bank line holds, linked or asked (R-G43, R-G44)."""
     return await store.linked_rows(conn)
+
+
+async def open_difference(
+    conn: store.Conn, code: str, year: int, month: int, nn: int
+) -> StatementDifference | None:
+    """Return the unanswered difference question of one line, or None (R-G44)."""
+    return await store.open_difference(conn, code, year, month, nn)
+
+
+async def answer_difference(
+    conn: store.Conn, code: str, year: int, month: int, nn: int, answer: Literal["keep", "fix", "gone"]
+) -> bool:
+    """Store the answer to an open difference question; never commits (R-G44)."""
+    return await store.answer_difference(conn, code, year, month, nn, answer)
 
 
 async def matched_months(conn: store.Conn) -> set[tuple[str, int, int]]:
@@ -192,9 +210,16 @@ async def matched_months(conn: store.Conn) -> set[tuple[str, int, int]]:
     return await store.matched_months(conn)
 
 
-async def save_matches(conn: store.Conn, code: str, year: int, month: int, links: Mapping[int, int]) -> bool:
-    """Link each ``nn`` to its book row id and stamp ``matched_at``; never commits."""
-    return await store.save_matches(conn, code, year, month, links)
+async def save_matches(
+    conn: store.Conn,
+    code: str,
+    year: int,
+    month: int,
+    links: Mapping[int, int],
+    asks: Mapping[int, int] | None = None,
+) -> bool:
+    """Link each ``nn`` to its book row id, store ``asks`` and stamp ``matched_at``; never commits."""
+    return await store.save_matches(conn, code, year, month, links, asks=asks)
 
 
 async def month_lines(

@@ -142,6 +142,21 @@ EXPENSES = Catalog(
         "GA-563": "ITF confirmado: {days} días.",
         "GA-564": "Comisiones agregadas: {count} ({total}).",
         "GA-565": "Por preguntar: {left}.",
+        "GA-566": "{account} · {currency} · {date}",
+        "GA-567": "ITF: el libro dice {book}, el banco {bank}.",
+        "GA-568": "Libro: {concept}, {book}. Banco: {description}, {bank}.",
+        "GA-569": "Corregido: el libro tiene {amount}.",
+        "GA-570": "Listo: el libro queda con {amount}.",
+        "GA-571": "Esa pregunta ya no está abierta.",
+        "GA-572": "No pude cambiar la fila. Toca el botón en un momento, o corrígela en la hoja.",
+        "GA-573": "En el libro y no en el estado:",
+        "GA-574": "· {date} · {direction} {amount} · {concept}",
+        "GA-575": "… y {n} más.",
+        "GA-576": "Esa fila ya no está en el libro: no cambié nada.",
+        "GA-577": "entrada",
+        "GA-578": "salida",
+        "GA-128": "Está bien",
+        "GA-129": "Corregir",
         "GA-041": "¿De qué embarque es?",
         "GA-042": "Listo: es del embarque {number}.",
         "GA-043": "Listo: queda sin embarque.",
@@ -172,6 +187,10 @@ EXPENSES = Catalog(
         "GA-125": LABEL,
         "GA-126": LABEL,
         "GA-127": LABEL,
+        "GA-128": LABEL,
+        "GA-129": LABEL,
+        "GA-577": VALUE_WORD,
+        "GA-578": VALUE_WORD,
         "GA-551": LABEL,
         "GA-102": LABEL,
         "GA-103": LABEL,
@@ -267,6 +286,10 @@ EXPENSES = Catalog(
         "left": ("cuántas líneas quedan por preguntar", "1"),
         "GA-561.lines": ("cuántos movimientos tiene el estado de cuenta", "42"),
         "GA-564.total": ("cuánto suman las comisiones", "S/ 18.00"),
+        "book": ("lo que dice el libro", "S/ 0.75"),
+        "bank": ("lo que dice el banco", "S/ 0.80"),
+        "description": ("lo que dice la línea del banco", "TRANSF EJEMPLO"),
+        "direction": ("si el dinero entra o sale", "salida"),
     },
 )
 
@@ -294,6 +317,8 @@ TITLES = {
     "see_pending": "GA-120",
     "none_of_these": "GA-121",
     "see_all": "GA-122",
+    "keep_book": "GA-128",
+    "fix_book": "GA-129",
 }
 
 #: The ids of the parts the texts above are filled with (R-K10).
@@ -354,4 +379,7 @@ PIECES = {
     "register_no": "GA-125",
     "missing_document": "GA-126",
     "no_longer_missing": "GA-127",
+    # R-G44: GA-574's {direction}.
+    "money_in": "GA-577",
+    "money_out": "GA-578",
 }

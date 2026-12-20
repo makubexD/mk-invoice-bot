@@ -8,16 +8,19 @@ from dataclasses import dataclass
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.kernel.screens import HOME
+from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import (
     after,
     invoices,
     month_message,
     queries,
     reading,
+    reconcile,
     rights,
     screens_actions,  # noqa: F401  importing it registers its screens
     screens_attach,  # noqa: F401  importing it registers its screens
     screens_card,  # noqa: F401  importing it registers its screens
+    screens_difference,
     screens_expected,  # noqa: F401  importing it registers its screens
     screens_new,  # noqa: F401  importing it registers its screens
     screens_register,
@@ -87,6 +90,39 @@ async def _row(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str)
         return
     env = seams.env(ctx.timezone)
     ctx.after_commit(after.pick_row(env, book_row, sheet_row, person=ctx.person))
+
+
+@screen("dfk")
+async def _keep_difference(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """GA-128 "Está bien": keep the book's amount (R-G44)."""
+    await _answer_difference(ctx, seams, arg, fix=False)
+
+
+@screen("dfx")
+async def _fix_difference(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """GA-129 "Corregir": write the bank's amount (R-G44)."""
+    await _answer_difference(ctx, seams, arg, fix=True)
+
+
+async def _answer_difference(ctx: ModuleContext, seams: Seams, arg: str, *, fix: bool) -> None:
+    found = reconcile.parse_difference(arg)
+    if found is None:
+        return
+    if bank_api.AREA not in ctx.areas:
+        await ctx.reply("K-002", area=AREA_TITLES[bank_api.AREA])
+        return
+    if not await _open_question(ctx, seams, found):
+        await ctx.reply("GA-571")
+        return
+    env = seams.env(ctx.timezone)
+    ctx.after_commit(screens_difference.answer(env, found, fix=fix, person=ctx.person))
+
+
+async def _open_question(ctx: ModuleContext, seams: Seams, key: reconcile.DifferenceKey) -> bool:
+    code, year, month, nn = key
+    if screens_difference.find_account(seams.settings, code) is None:
+        return False
+    return await bank_api.open_difference(ctx.conn, code, year, month, nn) is not None
 
 
 @screen("check")
