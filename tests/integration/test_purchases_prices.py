@@ -85,7 +85,7 @@ async def test_prices_with_and_without_igv_make_a_version(
 
     asked = await chat.press(f"com_price_{request}")
     assert asked[-1].rule_id == "CP-015"
-    assert _titles(asked) == ["Sin IGV", "Con IGV"]
+    assert _titles(asked) == ["Sin IGV", "Con IGV", "Volver"]
     first = await chat.press(_press(asked, igv))
     assert first[-1].rule_id == "CP-016"
     assert "Gaseosa A (PEN)" in first[-1].text
@@ -93,7 +93,7 @@ async def test_prices_with_and_without_igv_make_a_version(
     assert "Gaseosa B (PEN)" in second[-1].text
     validity = await chat.send("1.50")
     assert validity[-1].rule_id == "CP-024"
-    assert _titles(validity) == ["No dice", "Escribir fecha"]
+    assert _titles(validity) == ["No dice", "Escribir fecha", "Volver"]
     saved = await chat.press(_press(validity, "No dice"))
 
     assert [reply.rule_id for reply in saved[-2:]] == ["CP-018", "CP-033"]

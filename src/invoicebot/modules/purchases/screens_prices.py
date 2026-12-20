@@ -20,8 +20,11 @@ from invoicebot.modules.purchases import mail_records, quote_files, records, ver
 from invoicebot.modules.purchases.order import after_prices
 from invoicebot.modules.purchases.screens import (
     PRICEABLE_STATES,
+    REASK,
     SCREENS,
     Seams,
+    ask_at,
+    back_row,
     button,
     next_day,
     number_in,
@@ -51,7 +54,7 @@ async def _start(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
     if request is None or request.state not in PRICEABLE_STATES:
         await SCREENS["card"](ctx, seams, msg, arg)
         return
-    await ctx.set_focus(_IGV, {"request": request.id, "file": await _pdf(ctx, request.id, held)})
+    await ask_at(ctx, _IGV, {"request": request.id, "file": await _pdf(ctx, request.id, held)})
     await _ask_igv(ctx, request)
 
 
@@ -75,15 +78,15 @@ async def _igv_chosen(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg
         return
     if (request := await _open(ctx, seams, msg, state)) is None:
         return
-    state = {**state, "igv": included == "1", "prices": [], "others": {}}
-    await ctx.set_focus(_LINE, state)
+    state = {**state, "igv": included == "1", "prices": [], "others": {}, "field": 0}
+    await ask_at(ctx, _LINE, state)
     await _ask_price(ctx, request, await _asked(ctx, request), state)
 
 
 @step(_IGV)
 async def _typed_at_igv(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: str) -> None:
-    if (state := state_at(ctx, _IGV)) and (request := await _open(ctx, seams, msg, state)):
-        await _ask_igv(ctx, request)
+    if (state := state_at(ctx, _IGV)) is not None:
+        await _reask_igv(ctx, seams, msg, state)
 
 
 @step(_LINE)
@@ -93,9 +96,10 @@ async def _priced(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: s
     if state is None or (request := await _open(ctx, seams, msg, state)) is None:
         return
     lines = await _asked(ctx, request)
+    index = state["field"]
     if text.casefold() == _OTHER_WORD:
-        await ctx.set_focus(_OTHER, state)
-        await _ask_other(ctx, request, lines[len(state["prices"])])
+        await ask_at(ctx, _OTHER, state)
+        await _ask_other(ctx, request, lines[index])
         return
     price = typed_lines.number(text)
     prices = [*state["prices"], str(price)]
@@ -104,10 +108,11 @@ async def _priced(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: s
         return
     state = {**state, "prices": prices}
     if len(prices) < len(lines):
-        await ctx.set_focus(_LINE, state)
-        await _ask_price(ctx, request, lines, state)
+        next_state = {**state, "field": index + 1}
+        await ask_at(ctx, _LINE, next_state)
+        await _ask_price(ctx, request, lines, next_state)
         return
-    await ctx.set_focus(_VALID, state)
+    await ask_at(ctx, _VALID, {**state, "field": None})
     await _ask_validity(ctx, request)
 
 
@@ -122,12 +127,12 @@ async def _other_named(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
     if found.product is not None:
         await _offered_instead(ctx, request, lines, state, found.product.id)
         return
-    await ctx.set_focus(_OTHER, {**state, "offered": [product.id for product in found.candidates]})
+    await ask_at(ctx, _OTHER, {**state, "offered": [product.id for product in found.candidates]})
     buttons = tuple(
         button("other", product.name[:BUTTONS_LABEL_MAX_CHARS], product.id, product.name)
         for product in found.candidates
     )
-    await _ask_other(ctx, request, lines[len(state["prices"])], buttons)
+    await _ask_other(ctx, request, lines[state["field"]], buttons)
 
 
 @screen("other")
@@ -148,19 +153,19 @@ async def _offered_instead(
     product_id: int,
 ) -> None:
     """Ask the price of what is offered; naming the asked product takes the REEMPLAZO back."""
-    index = len(state["prices"])
+    index = state["field"]
     others = {key: value for key, value in state["others"].items() if key != str(index)}
     if product_id != lines[index].asked_product_id:
         others[str(index)] = product_id
     state = {**state, "others": others}
-    await ctx.set_focus(_LINE, state)
+    await ask_at(ctx, _LINE, state)
     await _ask_price(ctx, request, lines, state)
 
 
 @step(_VALID)
 async def _typed_at_validity(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: str) -> None:
-    if (state := state_at(ctx, _VALID)) and (request := await _open(ctx, seams, msg, state)):
-        await _ask_validity(ctx, request)
+    if (state := state_at(ctx, _VALID)) is not None:
+        await _reask_valid(ctx, seams, msg, state)
 
 
 @screen("novalid")
@@ -180,8 +185,8 @@ async def _validity_date(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
         return
     if (request := await _open(ctx, seams, msg, state)) is None:
         return
-    await ctx.set_focus(_DATE, state)
-    await ctx.reply("CP-025", record=await _record(ctx, request))
+    await ask_at(ctx, _DATE, state)
+    await ctx.reply("CP-025", buttons=(back_row(ctx),), record=await _record(ctx, request))
 
 
 @step(_DATE)
@@ -193,7 +198,9 @@ async def _dated(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
         return
     if (request := await _open(ctx, seams, msg, state)) is not None:
         record = await _record(ctx, request)
-        await ctx.reply("CP-008", record=record, text=text[:BUTTONS_LABEL_MAX_CHARS])
+        await ctx.reply(
+            "CP-008", buttons=(back_row(ctx),), record=record, text=text[:BUTTONS_LABEL_MAX_CHARS]
+        )
 
 
 async def _save(
@@ -297,6 +304,7 @@ async def _ask_igv(ctx: ModuleContext, request: records.Request) -> None:
     buttons = (
         button("igv", ctx.texts["CP-118"], f"{request.id}_0"),
         button("igv", ctx.texts["CP-119"], f"{request.id}_1"),
+        back_row(ctx),
     )
     await ctx.reply("CP-015", buttons=buttons, record=await _record(ctx, request))
 
@@ -305,10 +313,11 @@ async def _ask_price(
     ctx: ModuleContext, request: records.Request, lines: list[records.Line], state: dict[str, Any]
 ) -> None:
     """CP-016 for the next line, naming the product offered for it."""
-    index = len(state["prices"])
+    index = state["field"]
     product_id = state["others"].get(str(index), lines[index].product_id)
     await ctx.reply(
         "CP-016",
+        buttons=(back_row(ctx),),
         record=await _record(ctx, request),
         product=await product_name(ctx, product_id),
         currency=request.currency,
@@ -322,16 +331,77 @@ async def _ask_other(
     buttons: tuple[Button, ...] = (),
 ) -> None:
     product = await product_name(ctx, line.asked_product_id)
-    await ctx.reply("CP-022", buttons=buttons, record=await _record(ctx, request), product=product)
+    await ctx.reply(
+        "CP-022",
+        buttons=(*buttons, back_row(ctx)),
+        record=await _record(ctx, request),
+        product=product,
+    )
 
 
 async def _ask_validity(ctx: ModuleContext, request: records.Request) -> None:
     buttons = (
         button("novalid", ctx.texts["CP-123"], request.id),
         button("validdate", ctx.texts["CP-124"], request.id),
+        back_row(ctx),
     )
     await ctx.reply("CP-024", buttons=buttons, record=await _record(ctx, request))
 
 
 async def _record(ctx: ModuleContext, request: records.Request) -> str:
     return f"{request.number} · {await supplier_name(ctx, request.supplier_id)}"
+
+
+async def _reask_igv(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask whether prices include IGV again for "Volver" (R-K46)."""
+    if (request := await _open(ctx, seams, msg, state)) is None:
+        return
+    await ask_at(ctx, _IGV, state)
+    await _ask_igv(ctx, request)
+
+
+async def _reask_line(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the line's price again for "Volver" (R-K46)."""
+    if (request := await _open(ctx, seams, msg, state)) is None:
+        return
+    lines = await _asked(ctx, request)
+    await ask_at(ctx, _LINE, state)
+    await _ask_price(ctx, request, lines, state)
+
+
+async def _reask_other(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the product offered instead again for "Volver" (R-K46)."""
+    if (request := await _open(ctx, seams, msg, state)) is None:
+        return
+    lines = await _asked(ctx, request)
+    await ask_at(ctx, _OTHER, state)
+    buttons = []
+    for product_id in state.get("offered", []):
+        product = await catalog_api.get_product(ctx.conn, ctx.areas, product_id)
+        if product is not None:
+            title = product.name[:BUTTONS_LABEL_MAX_CHARS]
+            buttons.append(button("other", title, product.id, product.name))
+    await _ask_other(ctx, request, lines[state["field"]], tuple(buttons))
+
+
+async def _reask_valid(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask about the quotation's validity again for "Volver" (R-K46)."""
+    if (request := await _open(ctx, seams, msg, state)) is None:
+        return
+    await ask_at(ctx, _VALID, state)
+    await _ask_validity(ctx, request)
+
+
+async def _reask_date(ctx: ModuleContext, seams: Seams, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the validity date again for "Volver" (R-K46)."""
+    if (request := await _open(ctx, seams, msg, state)) is None:
+        return
+    await ask_at(ctx, _DATE, state)
+    await ctx.reply("CP-025", buttons=(back_row(ctx),), record=await _record(ctx, request))
+
+
+REASK[_IGV] = _reask_igv
+REASK[_LINE] = _reask_line
+REASK[_OTHER] = _reask_other
+REASK[_VALID] = _reask_valid
+REASK[_DATE] = _reask_date

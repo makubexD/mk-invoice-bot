@@ -26,7 +26,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
 from integration.test_catalog_api import NOW
 from integration.test_purchases_pay_ask import _accounts
 from integration.test_purchases_payments import ordered, pay
-from integration.test_purchases_prices import _rows
+from integration.test_purchases_prices import _answer, _draft, _rows
 from integration.test_purchases_supplier import _press, _seed, _titles
 from invoicebot.kernel import store as kernel_store
 from invoicebot.modules.purchases import records
@@ -348,3 +348,161 @@ async def test_another_refund_saved_meanwhile_starts_a_fresh_flow_at_the_amount(
     assert focus[1] == "payamount"
     assert focus[2].get("trail") == []
     assert [r.rule_id for r in card] == ["CP-093"]
+
+
+async def test_volver_on_the_igv_question_opens_the_card_and_closes_the_flow(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" on CP-015 opens the request card and drops the flow."""
+    (alfa,), goods = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    request = await _draft(db_pool, await chat.ready(), alfa, goods)
+    asked = await chat.press(f"com_price_{request}")
+
+    card = await chat.press(_press(asked, "Volver"))
+    typed = await chat.send("10")
+
+    assert [r.rule_id for r in asked] == ["CP-015"]
+    assert [r.rule_id for r in card] == ["CP-168"]
+    assert await _focus(db_pool) is None
+    assert not any(r.rule_id and r.rule_id.startswith("CP-") for r in typed)
+    assert await _focus(db_pool) is None
+
+
+async def test_volver_on_the_first_line_asks_igv(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on CP-016 for line 1 asks CP-015 again."""
+    (alfa,), goods = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    request = await _draft(db_pool, await chat.ready(), alfa, goods)
+    asked = await chat.press(f"com_price_{request}")
+    first = await chat.press(_press(asked, "Sin IGV"))
+
+    back = await chat.press(_press(first, "Volver"))
+
+    assert [r.rule_id for r in first] == ["CP-016"]
+    assert [r.rule_id for r in back] == ["CP-015"]
+
+
+async def test_volver_on_the_second_line_asks_the_first_and_drops_its_price(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" on CP-016 line 2 asks line 1, dropping line 1's typed price."""
+    (alfa,), goods = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A", "Gaseosa B"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    request = await _draft(db_pool, await chat.ready(), alfa, goods)
+    asked = await chat.press(f"com_price_{request}")
+    first = await chat.press(_press(asked, "Sin IGV"))
+    second = await chat.send("2")
+    saved = await _focus(db_pool)
+
+    back = await chat.press(_press(second, "Volver"))
+
+    assert [r.rule_id for r in first] == ["CP-016"]
+    assert "Gaseosa A" in first[-1].text
+    assert [r.rule_id for r in second] == ["CP-016"]
+    assert "Gaseosa B" in second[-1].text
+    assert saved is not None
+    assert saved[2]["prices"] == ["2"]
+    assert [r.rule_id for r in back] == ["CP-016"]
+    assert "Gaseosa A" in back[-1].text
+    focus = await _focus(db_pool)
+    assert focus is not None
+    assert focus[1] == "price_line"
+    assert focus[2]["field"] == 0
+    assert focus[2]["prices"] == []
+
+
+async def test_volver_on_validity_asks_the_last_line_keeping_the_earlier_price(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" on CP-024 asks line 2, dropping its price and keeping line 1's."""
+    (alfa,), goods = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A", "Gaseosa B"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    request = await _draft(db_pool, await chat.ready(), alfa, goods)
+    validity = await _answer(chat, request, "Sin IGV", "2", "1.50")
+
+    back = await chat.press(_press(validity, "Volver"))
+
+    assert [r.rule_id for r in validity] == ["CP-024"]
+    assert [r.rule_id for r in back] == ["CP-016"]
+    assert "Gaseosa B" in back[-1].text
+    focus = await _focus(db_pool)
+    assert focus is not None
+    assert focus[1] == "price_line"
+    assert focus[2]["field"] == 1
+    assert focus[2]["prices"] == ["2"]
+
+
+async def test_volver_on_the_other_product_question_asks_the_line(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on CP-022 asks CP-016 for the same line, keeping the earlier price."""
+    (alfa,), goods = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A", "Gaseosa B"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    request = await _draft(db_pool, await chat.ready(), alfa, goods)
+    asked = await chat.press(f"com_price_{request}")
+    await chat.press(_press(asked, "Sin IGV"))
+    await chat.send("2")
+    other = await chat.send("otro")
+
+    back = await chat.press(_press(other, "Volver"))
+
+    assert [r.rule_id for r in other] == ["CP-022"]
+    assert [r.rule_id for r in back] == ["CP-016"]
+    assert "Gaseosa B" in back[-1].text
+    focus = await _focus(db_pool)
+    assert focus is not None
+    assert focus[1] == "price_line"
+    assert focus[2]["field"] == 1
+    assert focus[2]["prices"] == ["2"]
+
+
+async def test_volver_on_the_date_asks_validity(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" on CP-025 asks CP-024 again."""
+    (alfa,), goods = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    request = await _draft(db_pool, await chat.ready(), alfa, goods)
+    validity = await _answer(chat, request, "Sin IGV", "2")
+    date_question = await chat.press(_press(validity, "Escribir fecha"))
+
+    back = await chat.press(_press(date_question, "Volver"))
+
+    assert [r.rule_id for r in date_question] == ["CP-025"]
+    assert [r.rule_id for r in back] == ["CP-024"]
+    focus = await _focus(db_pool)
+    assert focus is not None
+    assert focus[1] == "price_valid"
+
+
+async def test_a_full_candidate_page_fits_the_ten_row_limit(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: CP-022's full candidate list keeps the new "Volver" row within ROWS."""
+    names = [f"Nectar {n:02d}" for n in range(1, 13)]
+    (alfa,), goods = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A", *names])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    request = await _draft(db_pool, await chat.ready(), alfa, [goods[0]])
+    asked = await chat.press(f"com_price_{request}")
+    await chat.press(_press(asked, "Sin IGV"))
+    await chat.send("otro")
+
+    near = await chat.send("Nectar")
+
+    assert near[-1].rule_id == "CP-022"
+    assert len(near[-1].buttons) == 9
+    assert near[-1].buttons[-1].title == "Volver"
+
+
+async def test_a_stale_volver_press_asks_the_open_price_question(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46, R-C22: "Volver" with another token asks the open CP-016 again."""
+    (alfa,), goods = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    request = await _draft(db_pool, await chat.ready(), alfa, goods)
+    asked = await chat.press(f"com_price_{request}")
+    first = await chat.press(_press(asked, "Sin IGV"))
+    back = _press(first, "Volver")
+    prefix, _, _token = back.rpartition("_")
+    focus = await _focus(db_pool)
+    assert focus is not None
+    wrong = 1 if focus[2]["ask"] == 999_999_999 else 999_999_999
+
+    replies = await chat.press(f"{prefix}_{wrong}")
+
+    assert [r.rule_id for r in replies] == ["CP-016"]
+    assert "Gaseosa A" in replies[-1].text
