@@ -427,10 +427,34 @@ async def _reask_name(ctx: CatalogContext, msg: InboundMessage, state: dict[str,
         await ctx.open("suppliers", msg)
 
 
+async def _reask_categories(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask the categories again for "Volver" (R-K46)."""
+    require(ctx.areas, "add_supplier")
+    draft = state.get("draft")
+    prompt = state.get(_PROMPT)
+    if (
+        state.get("screen") != "newsupplier"
+        or not isinstance(draft, Mapping)
+        or "short_name" not in draft
+        or prompt not in ("CA-113", "CA-114")
+    ):
+        await ctx.open("suppliers", msg)
+        return
+    available = await parties.categories(ctx.conn)
+    if not available:
+        await ctx.set_focus(ids.HOME, focus_state(ids.HOME))
+        await show(ctx, "CA-115", [back(ctx, ids.HOME_BUTTON)])
+        return
+    text_id = "CA-114" if prompt == "CA-114" else "CA-113"
+    page = state.get("page")
+    await _show_categories(ctx, text_id, dict(draft), available, page=page if isinstance(page, int) else 0)
+
+
 REASK["sup_ruc"] = _reask_ruc
 REASK["sup_pick_ruc"] = _reask_pick_ruc
 REASK["sup_flagged"] = _reask_flagged
 REASK["sup_name"] = _reask_name
+REASK["sup_categories"] = _reask_categories
 
 
 async def _choose_categories(ctx: CatalogContext, draft: dict[str, Any], *, page: int = 0) -> None:
@@ -453,22 +477,31 @@ async def _show_categories(
 ) -> None:
     if page * _CATEGORY_ROWS >= len(available):
         page = 0
-    draft = stamped(draft)
-    await ctx.set_focus("sup_categories", focus_state("newsupplier", page=page, draft=draft))
+    if "party_id" in draft:
+        # An edit keeps its own flow until the edit questions carry "Volver" (R-K46).
+        draft = stamped(draft)
+        await ctx.set_focus("sup_categories", focus_state("newsupplier", page=page, draft=draft))
+    else:
+        state = {**focus_state("newsupplier", page=page, draft=draft), _PROMPT: text_id}
+        await ask_at(ctx, "sup_categories", state)
+    focus = ctx.focus
+    asked: Mapping[str, Any] = focus.state["draft"] if focus is not None else draft
     rows = []
     for category in available[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]:
-        marked = category.id in draft["categories"]
+        marked = category.id in asked["categories"]
         title = texts_es.MARKED.format(name=category.name) if marked else category.name
-        rows.append(button(choice_id("supcat", f"toggle{category.id}", draft), title))
+        rows.append(button(choice_id("supcat", f"toggle{category.id}", asked), title))
     turns = page_turns(
         page,
         len(available) > (page + 1) * _CATEGORY_ROWS,
-        button(choice_id("supcat", f"page{page + 1}", draft), ctx.texts[texts_es.MORE]),
-        button(choice_id("supcat", "page0", draft), ctx.texts[texts_es.BACK]),
+        button(choice_id("supcat", f"page{page + 1}", asked), ctx.texts[texts_es.MORE]),
+        button(choice_id("supcat", "page0", asked), ctx.texts[texts_es.BACK]),
     )
     rows.extend(turns)
-    rows.append(button(choice_id("supcat", "done", draft), ctx.texts[texts_es.DONE]))
-    await show(ctx, text_id, rows, record=draft["short_name"])
+    rows.append(button(choice_id("supcat", "done", asked), ctx.texts[texts_es.DONE]))
+    if "party_id" not in draft and page == 0:
+        rows.append(back_row(ctx))
+    await show(ctx, text_id, rows, record=asked["short_name"])
 
 
 @screen("supcat", "add_supplier")
@@ -563,6 +596,7 @@ async def _save(ctx: CatalogContext, draft: dict[str, Any], chosen: Sequence[par
         button(ids.button_id("newcontact", record=party.id), ctx.texts[texts_es.ADD_CONTACT]),
         button(ids.button_id("supplier", record=party.id), ctx.texts[texts_es.SEE_CARD]),
         button(ids.button_id("suppliers"), ctx.texts[texts_es.DONE]),
+        back(ctx, ids.button_id("supcard", record=party.id)),
     ]
     await show(
         ctx,
@@ -584,6 +618,12 @@ async def _supplier_card(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
         await ctx.open("suppliers", msg)
         return
     await _show_card(ctx, party)
+
+
+@screen("supcard", "view_suppliers")
+async def _supplier_card_from_saved(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    """Open the supplier's card from CA-011's "Volver" (R-K46)."""
+    await _supplier_card(ctx, msg, arg)
 
 
 @step("sup_card", "view_suppliers")

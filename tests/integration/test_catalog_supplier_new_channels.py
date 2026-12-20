@@ -110,7 +110,7 @@ async def test_known_ruc_is_saved_verified(chat: CatalogChat, db_pool: Pool) -> 
     assert saved[0].text == (
         "Catálogo · Cajas Ejemplo\nGuardado en Embalaje. Falta: correo de cotizaciones, contactos."
     )
-    assert [b.title for b in saved[0].buttons] == ["Agregar contacto", "Ver ficha", "Listo"]
+    assert [b.title for b in saved[0].buttons] == ["Agregar contacto", "Ver ficha", "Listo", "Volver"]
     party = await _stored(db_pool, "20000000001")
     assert party is not None
     assert (party.verification, party.sunat_checked_at) == ("verified", when)
@@ -322,7 +322,7 @@ async def test_finishing_without_a_category_asks_for_one(chat: CatalogChat, db_p
     replies = await chat.choose("cat_supcat_done")
 
     assert _rules(replies) == ["CA-114"]
-    assert [b.title for b in replies[0].buttons] == ["Embalaje", "Listo"]
+    assert [b.title for b in replies[0].buttons] == ["Embalaje", "Listo", "Volver"]
     assert await _stored(db_pool, "20000000001") is None
 
 
@@ -399,7 +399,7 @@ async def test_an_old_category_picker_changes_and_saves_nothing(chat: CatalogCha
     await _start(chat, "20000000001")
     [first] = await chat.choose("cat_supname")
     old_toggle = first.buttons[0].id
-    old_done = first.buttons[-1].id
+    old_done = next(b.id for b in first.buttons if b.title == "Listo")
     await _start(chat, "20000000044")
     await chat.choose("cat_supkeep")
     [second] = await chat.choose("cat_supname")
