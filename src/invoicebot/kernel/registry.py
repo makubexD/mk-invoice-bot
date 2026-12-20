@@ -359,6 +359,22 @@ class FileSteps:
 
 
 @dataclass(frozen=True)
+class FileOffer:
+    """A module's question about a file sent with no step open, and how it files one (R-G54).
+
+    ``recognise`` gives the values of the question, or None when the file is not the module's. ``take``
+    files it as at the module's own step. The other fields are the text ids and the ``record`` heading.
+    """
+
+    recognise: Callable[[TaskContext, InboundMessage], Awaitable[Mapping[str, object] | None]]
+    take: Handler
+    question: str
+    yes: str
+    released: str
+    record: str
+
+
+@dataclass(frozen=True)
 class SummaryScope:
     """Whose summary is being built; ``everyone`` is True for an admin, who sees every record (R-Q5)."""
 
@@ -505,6 +521,8 @@ class Module:
     guest: GuestAccess | None = None
     #: Records what capture read from a receipt user's document, in the caller's transaction (R-U9).
     take_claim: Callable[[AsyncConnection[Any], ReadReceipt], Awaitable[None]] | None = None
+    #: Asks about a file sent with no step open and files it if the person says so (R-G54).
+    offer: FileOffer | None = None
 
 
 #: Why a module did not start: a key is missing, unknown or has a bad value, another module is
