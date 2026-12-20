@@ -51,6 +51,7 @@ SUMMARY_INVOICES = "K-014"
 PENDING_LIST = "K-015"
 NOTHING_PENDING = "K-016"
 BUTTON_PENDING = "K-101"
+BUTTON_BACK = "K-116"
 WEEKDAYS = {
     "K-501": "lunes",
     "K-502": "martes",
@@ -196,6 +197,7 @@ KERNEL = Catalog(
         PENDING_LIST: "Pendientes:",
         NOTHING_PENDING: "Ya no hay nada pendiente.",
         BUTTON_PENDING: "Ver pendientes",
+        BUTTON_BACK: "Volver",
         **WEEKDAYS,
         **_NOTICE_LABELS,
         ROUTE_NOW: "Al momento",
@@ -241,6 +243,7 @@ KERNEL = Catalog(
             LABEL,
         ),
         BUTTON_PENDING: LABEL,
+        BUTTON_BACK: LABEL,
         **dict.fromkeys((*_ROUTE_WORDS, *WEEKDAYS), VALUE_WORD),
     },
     samples={
