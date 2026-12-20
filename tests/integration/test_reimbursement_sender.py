@@ -150,7 +150,7 @@ async def test_claims_are_asked_one_at_a_time_and_keep_their_own_reason(
         assert [b.id for b in asked[-1].buttons] == [
             f"rc_paid_{claim_id}",
             f"rc_notpaid_{claim_id}",
-            "rc_later",
+            f"rc_later_{claim_id}",
         ]
         assert (await chat.press(f"rc_paid_{claim_id}")).texts_with("RC-006")
         assert (await chat.send(f"motivo {count}")).texts_with("RC-007")
@@ -175,7 +175,11 @@ async def test_the_line_sends_the_admin_the_file_then_the_card(
     for part in ("Factura F001-1", "FERRETERIA DEMO SAC", "S/ 45.00", "Cinta para el taller"):
         assert part in message.text
     assert "Ojo" not in message.text
-    assert [b.id for b in message.buttons] == [f"rc_ok_{claim_id}", f"rc_no_{claim_id}", "rc_later"]
+    assert [b.id for b in message.buttons] == [
+        f"rc_ok_{claim_id}",
+        f"rc_no_{claim_id}",
+        f"rc_later_{claim_id}",
+    ]
     assert await _state(db_pool, claim_id) == ("pending", paid, "Cinta para el taller")
 
 

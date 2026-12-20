@@ -150,7 +150,7 @@ async def test_a_sender_sees_only_their_own(db_pool: Pool, tmp_path: Path) -> No
     assert [(b.id, b.description) for b in listed.buttons] == [(f"rc_show_{own}", "Falta tu respuesta")]
     assert refused.rule_id == "RC-008"
     assert asked.rule_id == "RC-003"
-    assert [b.id for b in asked.buttons] == [f"rc_paid_{own}", f"rc_notpaid_{own}", "rc_later"]
+    assert [b.id for b in asked.buttons] == [f"rc_paid_{own}", f"rc_notpaid_{own}", f"rc_later_{own}"]
 
 
 async def test_full_payment_closes_the_claim_and_tells_the_sender_once(db_pool: Pool, tmp_path: Path) -> None:
