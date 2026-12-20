@@ -281,6 +281,24 @@ class _Unsure:
     fallback: BookRow | None = None
 
 
+def _equals(free: dict[int, _SheetRow], row: BookRow, concepts: set[str]) -> list[int]:
+    """Return the free rows equal to ``row``: those with its stored concept when any, else all equals."""
+    equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
+    own = [n for n in equal if same_values(free[n].cells, row, {row.concept})]
+    return own or equal
+
+
+def _keeps_place(free: dict[int, _SheetRow], place: int, row: BookRow, concepts: set[str]) -> bool:
+    """Tell whether ``row`` keeps its place: it holds the stored concept, or no other free line does."""
+    if not same_values(free[place].cells, row, concepts):
+        return False
+    if same_values(free[place].cells, row, {row.concept}):
+        return True
+    return not any(
+        number != place and same_values(found.cells, row, {row.concept}) for number, found in free.items()
+    )
+
+
 async def _match_present(
     conn: Conn,
     now: datetime,
@@ -291,7 +309,7 @@ async def _match_present(
 ) -> Literal["matched", "gone"] | _Unsure:
     """Match one present bot row to its sheet row, at its place, its unfinished values, or one equal."""
     place = row.sheet_row if row.sheet_row in free else None
-    if place is not None and same_values(free[place].cells, row, concepts):
+    if place is not None and _keeps_place(free, place, row, concepts):
         if row.id in unfinished:
             await _drop_correction(conn, now, row)
         await _claim_plain(conn, row, place, free)
@@ -303,7 +321,7 @@ async def _match_present(
             return _Unsure(row, concepts, fallback=values)
         await _claim_unfinished(conn, now, row, values, at, free)
         return "matched"
-    equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
+    equal = _equals(free, row, concepts)
     if len(equal) > 1:
         return _Unsure(row, concepts)
     if not equal:
@@ -325,7 +343,7 @@ async def _settle_unsure(
     A free row equal to the stored row is counted as its own; else its unfinished values are taken
     when one free row holds them, or one of several is counted; else the stored row is gone.
     """
-    equal = [n for n, found in free.items() if same_values(found.cells, candidate.row, candidate.concepts)]
+    equal = _equals(free, candidate.row, candidate.concepts)
     if equal:
         # The bot row cannot be told from its equals, so one of them is counted as its own: a free row
         # no present owner row accounts for; the rest are matched to owner rows by count.

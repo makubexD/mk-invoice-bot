@@ -390,6 +390,61 @@ async def test_the_owner_sync_keeps_an_itf_row_with_the_other_bot_concept(
     ]
 
 
+async def test_a_moved_bot_itf_row_prefers_the_line_with_its_own_concept(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G46: an owner ITF line inserted at the bot row's place leaves the bot row on its own-concept line."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    _insert_above(env, 8, ["BA", TODAY, book.ITF_CONFIRMED, None, Decimal("0.10"), None, None])
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (synced.added, synced.gone) == (1, [])
+    rows = await _rows(db_pool)
+    bot = next(row for row in rows if row.kind == "itf")
+    assert (bot.concept, bot.state, bot.sheet_row) == (book.ITF_CONCEPT, "present", 9)
+    owners = [row for row in rows if row.origin == "owner" and row.sheet_row == 8]
+    assert [(row.concept, row.out_pen, row.state) for row in owners] == [
+        (book.ITF_CONFIRMED, Decimal("0.10"), "present")
+    ]
+
+
+async def test_an_itf_row_relabelled_in_place_is_still_claimed(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G46: a bot ITF row relabelled 'ITF' in place stays the bot's row."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    _seed(env, 8, "BA", TODAY, book.ITF_CONFIRMED, None, Decimal("0.10"))
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (synced.added, synced.gone) == (0, [])
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.concept, row.state, row.sheet_row) for row in itf_rows] == [
+        (book.ITF_CONFIRMED, "present", 8)
+    ]
+
+
+async def test_an_itf_row_relabelled_and_moved_with_no_old_concept_is_still_claimed(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G46: a bot ITF row relabelled 'ITF' and moved, with no old-concept line left, stays the bot's row."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    del env.sheets.grid[(env.settings.book.spreadsheet_id, env.settings.book.tab)][8]
+    _seed(env, 9, "BA", TODAY, book.ITF_CONFIRMED, None, Decimal("0.10"))
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (synced.added, synced.gone) == (0, [])
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.concept, row.state, row.sheet_row) for row in itf_rows] == [
+        (book.ITF_CONFIRMED, "present", 9)
+    ]
+
+
 async def test_an_owner_typed_concept_is_not_the_bot_itf_row(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:
