@@ -427,7 +427,7 @@ async def _save(ctx: ModuleContext, key: str) -> None:
     original = await step.tried(ctx, key, None)
     row = None if after == original else StoredSetting(key, value, ctx.person, ctx.now)
     kept = section.change(key)
-    if row is not None and kept is not None and section.value(key) == section.value(key, after):
+    if row is not None and kept is not None and section.value(key) == after:
         row = kept  # the same value again keeps when it was set: bank mail counts from it (R-G50)
     await step.store(ctx, key, row, "setting_changed", {"before": section.value(key), "after": after})
     buttons = (*screens.sample_buttons(ctx, setting), screens.back(ctx))
