@@ -86,12 +86,13 @@ module ships off. Every name, number and address here and in the tests is invent
 - Mail that arrives while the inbox is off is never listed, not even after turning it on.
 - The invoice question names the first file called ".pdf"; the file filed is the first one whose bytes are PDF.
 - The card names five files; "Vincular" files up to twenty.
+- A mail over the mailbox's size or part cap (`max_message_bytes`: 8 MiB of Gmail's encoded answer) shows no files
+  and no text, and offers no "Vincular"; one attachment of about 4.4 MiB is enough.
 - A mail the watcher gave up on after five tries is not listed.
 - An invoice the daily search (R-G20) files does not take its mail off this list; "Ya está visto" does.
 - Mails still on file after 30 days are kept in the database; they are only not shown.
 - A filing that lost its hold (E-D649) ends with no message.
 - An address ignored from an unverified mail looks like any other in the ignored list.
-- A filing cut off by a restart is listed again after ten minutes, even if its address was ignored meanwhile.
 - Any file named XML that starts with `<` is filed as XML.
 
 ## Not in E7

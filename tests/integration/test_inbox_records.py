@@ -194,7 +194,7 @@ async def test_a_filing_a_restart_cut_off_is_put_back(db_pool: Pool) -> None:
 
 
 async def test_a_stale_hold_of_an_ignored_sender_becomes_ignored(db_pool: Pool) -> None:
-    """The address was ignored while the mail was held: it stays off the list, as release would leave it."""
+    """R-I9, R-I10: ignored while held, the mail stays off the list, as release would leave it."""
     async with db_pool.connection() as conn:
         await records.keep(conn, _mail("a"))
         (entry,), _ = await records.page(conn, 0, 5)
@@ -203,6 +203,8 @@ async def test_a_stale_hold_of_an_ignored_sender_becomes_ignored(db_pool: Pool) 
             "INSERT INTO inbox_ignored (address, hides_verified, added_by) VALUES (%s, true, 'u')",
             ("avisos@banco.example",),
         )
+        await conn.execute("UPDATE inbox_mail SET decided_at = now() - interval '11 minutes'")
+        assert await records.page(conn, 0, 5) == ([], 0)  # not listed again while it waits for the release
         await conn.execute("UPDATE inbox_mail SET decided_at = now() - interval '31 minutes'")
 
         assert await records.release_stale(conn) == 1

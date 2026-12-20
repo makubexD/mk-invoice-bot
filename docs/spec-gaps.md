@@ -31,13 +31,20 @@ No gaps left (2026-12-15): the spec was brought up to the code (fifth port error
 
 Fixed in the same change: with downloads switched off, or no Perunio key, a skip flag left by an earlier block no longer answers "Perunio: parado" instead of BR-K05's downloads-off line (E-D660).
 
-## specs/erp/inbox (checked 2026-12-14)
+## specs/erp/inbox (checked 2026-12-19)
 
 Covered: all 13 requirements `R-I1` to `R-I13`, the `BZ-` texts of the table and the decisions `E-D640` to `E-D649`,
 against `src/invoicebot/modules/inbox/`, the leftover hook in `kernel/mail_watch.py`, expenses' `file_mail`,
 `migrations/versions/0051_inbox.py` and the inbox tests.
 
-No product gap beyond the spec's own "Known gaps".
+Re-checked 2026-12-19, adding the company mail adapter and migration 0059.
+
+- R-I10, R-I7: a mail over the mailbox's size cap (`max_message_bytes`, 8 MiB of Gmail's encoded answer) or part cap
+  arrives with headers only: its card says "Adjuntos: ninguno" and "(sin texto)" although it has both, and offers no
+  "Vincular". A single attachment of about 4.4 MiB is enough, under the 10 MiB of E-D646. A fix needs the inbox to keep
+  the port's `oversized` flag when the mail arrives and say so on the card.
+
+Dropped from the spec's "Known gaps": an ignored address's cut-off filing is not listed again (0059).
 
 Fixed in the same change: "Ignorar remitente" left on the list a mail whose filing never ended, including the mail the admin ignored from
 (R-I9, E-D649). A test now checks R-I4 for arrival and ignoring (keeping and ignoring a mail sends, drafts and changes nothing).
