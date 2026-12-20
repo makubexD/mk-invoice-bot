@@ -556,28 +556,20 @@ async def test_an_old_save_button_stores_nothing(switching: Chat, db_pool: Pool)
 
 #: One answer per question of a new account, in the order asked; True is a button.
 _ACCOUNT_ANSWERS = (
-    ("bcp-s", False),
-    ("Banco Soles", False),
-    ("PEN", True),
+    ("BCP", False),
+    ("Soles", True),
     ("1234", False),
-    ("Banco A", False),
-    ("Soles", False),
-    ("Dos fechas", True),
     ("2026-01", False),
-    ("BCA", False),
-    ("bank_a", True),
 )
 _ACCOUNT = {
     "code": "BCP-S",
-    "name": "Banco Soles",
+    "name": "BCP",
     "currency": "PEN",
     "last4": "1234",
-    "bank_folder": "Banco A",
-    "currency_folder": "Soles",
-    "format": "range",
     "first_month": "2026-01",
-    "sheet_code": "BCA",
-    "password_secret": "bank_a",
+    "sheet_code": "BCP",
+    "bank_folder": "BCP",
+    "currency_folder": "SOLES",
 }
 
 
@@ -601,8 +593,12 @@ async def test_a_new_account_is_asked_previewed_and_stored(
     switching: Chat, control: _Control, db_pool: Pool
 ) -> None:
     """R-A34: each field is asked, nothing is stored before "Guardar", the bank being off."""
+    asked = await _new_account(switching)
+    assert asked.rule_id == "AD-518"
+    assert asked.text == "Admin\nCuenta nueva. ¿De qué banco es? Escribe su nombre, como BCP."
     preview = await _answered(switching)
     assert preview.rule_id == "AD-643"
+    assert preview.text == "Admin\nCuenta BCP\nCarpeta: BCP/SOLES\nArchivo: 2026-01_BCP_SOL_1234.pdf"
     assert await _stored(db_pool) == {}
 
     [saved] = await switching.press(preview, "Guardar")
@@ -615,25 +611,100 @@ async def test_a_new_account_is_asked_previewed_and_stored(
 
 @_ASYNC
 async def test_an_answer_the_model_refuses_is_asked_again(switching: Chat) -> None:
-    """R-A34: the bank's model checks each answer as it comes."""
+    """R-A34: the bank checks each answer as it comes; a rejected bank name gets AD-641."""
     await _new_account(switching)
 
-    [refused] = await switching.send("un código demasiado largo")
+    [refused] = await switching.send("a/b")
     assert refused.rule_id == "AD-641"
 
-    [name] = await switching.send("BCP-S")
-    assert name.rule_id == "AD-632"
+    [currency] = await switching.send("BCP")
+    assert currency.rule_id == "AD-633"
 
 
 @_ASYNC
-async def test_a_code_of_the_server_file_is_not_taken(switching: Chat, control: _Control) -> None:
-    """R-A34, E-D523: the file's accounts are not written over from chat."""
-    control.file_accounts = [{**_ACCOUNT, "last4": "9999"}]
+async def test_currency_can_be_typed_by_its_title_ignoring_case_and_accents(switching: Chat) -> None:
+    """R-A34: typed text matches a currency button's title ignoring case and accents."""
+    asked = await _new_account(switching)
+    assert asked.rule_id == "AD-518"
+    [currency] = await switching.send("BCP")
+    assert titles(currency) == ["Soles", "Dólares", "Cancelar"]
+
+    [last4] = await switching.send("dolares")
+
+    assert last4.rule_id == "AD-634"
+
+
+@_ASYNC
+@pytest.mark.parametrize(("typed", "word"), [("PEN", "SOL"), ("USD", "DOL")], ids=["pen", "usd"])
+async def test_currency_can_be_typed_by_its_code(switching: Chat, typed: str, word: str) -> None:
+    """R-A34, E-D748: typed "PEN" or "USD" picks the currency as its title does."""
     await _new_account(switching)
+    [currency] = await switching.send("BCP")
+    assert currency.rule_id == "AD-633"
 
-    [taken] = await switching.send("BCP-S")
+    [shown] = await switching.send(typed)
+    assert shown.rule_id == "AD-634"
+    for answer in ("1234", "2026-01"):
+        [shown] = await switching.send(answer)
 
-    assert taken.rule_id == "AD-642"
+    assert shown.rule_id == "AD-643"
+    assert f"Archivo: 2026-01_BCP_{word}_1234.pdf" in shown.text
+
+
+@_ASYNC
+async def test_a_second_account_of_the_same_bank_and_currency_gets_the_next_code(
+    switching: Chat, db_pool: Pool
+) -> None:
+    """R-A34, E-D748: the second BCP account of soles is BCP-S2 and leaves the first as it was."""
+    await switching.press(await _answered(switching), "Guardar")
+
+    shown = await _new_account(switching)
+    for value, is_button in (("BCP", False), ("Soles", True), ("5678", False), ("2026-02", False)):
+        [shown] = await (switching.press(shown, value) if is_button else switching.send(value))
+    assert shown.rule_id == "AD-643"
+    [saved] = await switching.press(shown, "Guardar")
+
+    assert saved.rule_id == "AD-629"
+    assert await _stored(db_pool) == {
+        "setup/modules.bank.accounts.BCP-S": _ACCOUNT,
+        "setup/modules.bank.accounts.BCP-S2": {
+            "code": "BCP-S2",
+            "name": "BCP 5678",
+            "currency": "PEN",
+            "last4": "5678",
+            "first_month": "2026-02",
+            "sheet_code": "BCP 5678",
+            "bank_folder": "BCP",
+            "currency_folder": "SOLES",
+        },
+    }
+
+
+@_ASYNC
+async def test_a_save_after_the_derived_code_changes_previews_again(switching: Chat, db_pool: Pool) -> None:
+    """R-A34, E-D748: Guardar re-derives the account and previews again when its code changed."""
+    preview = await _answered(switching)
+    added = {**_ACCOUNT, "last4": "9999", "name": "BCP añadida"}
+    async with db_pool.connection() as conn:
+        await save_setting(
+            conn,
+            StoredSetting("setup/modules.bank.accounts.BCP-S", added, OWNER, datetime.now(UTC)),
+        )
+
+    [again] = await switching.press(preview, "Guardar")
+
+    assert again.rule_id == "AD-643"
+    assert await _stored(db_pool) == {"setup/modules.bank.accounts.BCP-S": added}
+
+    [saved] = await switching.press(again, "Guardar")
+
+    assert saved.rule_id == "AD-629"
+    stored = await _stored(db_pool)
+    assert set(stored) == {
+        "setup/modules.bank.accounts.BCP-S",
+        "setup/modules.bank.accounts.BCP-S2",
+    }
+    assert stored["setup/modules.bank.accounts.BCP-S2"]["code"] == "BCP-S2"
 
 
 @_ASYNC
@@ -660,9 +731,8 @@ async def test_an_old_account_save_button_stores_nothing(switching: Chat, db_poo
 
 @_ASYNC
 async def test_an_answer_that_looks_like_a_command_stays_in_the_flow(switching: Chat) -> None:
-    """R-A23, R-A34: an account named like a command is the name asked for."""
+    """R-A23, R-A34: a bank named like a command is the name asked for."""
     await _new_account(switching)
-    await switching.send("BCP-S")
 
     [currency] = await switching.send("Admin dólares")
 
@@ -673,9 +743,8 @@ async def test_an_answer_that_looks_like_a_command_stays_in_the_flow(switching: 
 async def test_an_old_option_button_answers_nothing(switching: Chat) -> None:
     """R-A34: a button of an answered question does not answer the next one."""
     await _new_account(switching)
-    await switching.send("BCP-S")
-    [currency] = await switching.send("Banco Soles")
-    await switching.press(currency, "USD")
+    [currency] = await switching.send("BCP")
+    await switching.press(currency, "Soles")
 
     [answer] = await switching.send(button_id=currency.buttons[0].id)
 
@@ -731,9 +800,8 @@ async def _value_preview(chat: Chat) -> str:
 
 async def _currency_question(chat: Chat) -> str:
     asked = await _new_account(chat)
-    for value in ("BCP-S", "Banco A"):
-        [asked] = await chat.send(value)
-    return next(b.id for b in asked.buttons if b.title == "PEN")
+    [asked] = await chat.send("BCP")
+    return next(b.id for b in asked.buttons if b.title == "Soles")
 
 
 async def _account_preview(chat: Chat) -> str:
@@ -782,7 +850,7 @@ async def test_another_admin_cannot_type_an_answer(switching: Chat, db_pool: Poo
     await _new_account(switching)
     _as_another_admin(switching)
 
-    [answer] = await switching.send("BCP-S")
+    [answer] = await switching.send("BCP")
 
     assert answer.rule_id == "AD-156"
     assert await _stored(db_pool) == {}

@@ -218,15 +218,18 @@ afterwards.
 **You provide:**
 
 - The statements Drive folder.
-- Per account: name, currency, last four digits, its folders, whether statements are by month or by date range, the
-  first month wanted, its code in the Gastos book, and the PDF password if it has one.
+- Per account: the bank, the currency, the last four digits and the first month wanted. The bot derives the code,
+  name, book code, folders and password from them; the statement's format (by month or by date range) is read from
+  each statement.
 - A list of the old file names, so the bot recognises the months you already have.
 
-**[server]** Store each PDF password as a `bank_…` secret. The old file names (`legacy_pattern`) go in `erp.yaml`, on an
-account written there: an account added in the chat cannot have them.
+**[server]** Before adding the account, store its PDF password as the `bank_…` secret made from the bank's name (`bank_bcp`,
+`bank_banco_a`); an account uses it when that exact name is in the secrets. The old file names (`legacy_pattern`) go
+in `erp.yaml`, on an account written there: an account added in the chat cannot have them.
 
 **[/admin]** "Módulos" → "Estados de cuenta" → "Datos": the Google account, the statements folder and "Nueva cuenta" for
-each account (the password is picked by its secret name). Later: "Ajustes" → "Archivos" → "Carpeta de estados";
+each account: it asks the bank, currency, last four digits and first month, derives the rest and shows the name, folder
+and an example file name to confirm. Later: "Ajustes" → "Archivos" → "Carpeta de estados";
 the statement file name is "Ajustes" → "Archivos" → "Nombre de estados", default `2026-08_BCP_SOL_1234.pdf` style;
 "Horarios" → "Aviso estados"; "Cuentas" (name, book code, on or off). Changing a book code makes the check of past
 months compare the new code with old rows (E-D254, still open). Give "Admin" only to people allowed to know the

@@ -34,23 +34,39 @@ def _months(first: tuple[int, int], last: tuple[int, int]) -> list[tuple[int, in
     return months
 
 
+async def _find_folder(folders: Folders, parent: str, name: str) -> DriveItem | None:
+    """The folder ``name`` in ``parent``, exact name first and then ignoring case."""
+    entry = await folders.child(parent, name)
+    if entry is not None and entry.is_folder:
+        return entry
+    folded = name.casefold()
+    return next(
+        (
+            item
+            for item in await folders.children(parent)
+            if item.is_folder and item.name.casefold() == folded
+        ),
+        None,
+    )
+
+
 async def year_folder(
     folders: Folders, settings: BankSettings, account: BankAccount, year: int, *, create: bool
 ) -> str | None:
     """The id of ``<statements>/<bank_folder>/<currency_folder>/<year>``.
 
-    Without ``create`` a missing level gives ``None`` and nothing is created; with it each missing level is
-    created once.
+    Each level matches its name exactly, then ignoring case. Without ``create`` a missing level gives
+    ``None`` and nothing is created; with it each missing level is created once.
     """
     parent = settings.statements_folder_id
     for name in (account.bank_folder, account.currency_folder, str(year)):
-        if create:
+        entry = await _find_folder(folders, parent, name)
+        if entry is not None:
+            parent = entry.id
+        elif create:
             parent = await folders.ensure_folder(parent, name)
-            continue
-        entry = await folders.child(parent, name)
-        if entry is None or not entry.is_folder:
+        else:
             return None
-        parent = entry.id
     return parent
 
 

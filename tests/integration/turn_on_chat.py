@@ -68,14 +68,14 @@ class _Control(app._AppModuleControl):
 
 
 class _Passwords:
-    """The secret store as the PDF unlocker reads it: it holds ``bank_a`` and nothing else."""
+    """The secret store as the PDF unlocker reads it: it holds ``bank_banco_a`` and nothing else."""
 
     def scoped(self, _adapter: str, names: set[str]) -> "_Passwords":
-        assert names <= {"bank_a"}, names
+        assert names <= {"bank_banco_a"}, names
         return self
 
     def get(self, name: str) -> str:
-        assert name == "bank_a", name
+        assert name == "bank_banco_a", name
         return PASSWORD
 
     def names(self, _prefix: str) -> tuple[str, ...]:
@@ -125,7 +125,7 @@ class Bot:
             sunat,
             self.http,
             no_tokens,
-            ("bank_a",),
+            ("bank_banco_a",),
             facts,
             LateSeams(),
             None,
@@ -279,16 +279,10 @@ class Bot:
         await self.datos(
             "Estados de cuenta",
             "Nueva cuenta",
-            "BA-PEN",
-            "Banco A",
-            "PEN",
-            "1234",
             "Banco A",
             "Soles",
-            "Nombre del mes",
+            "1234",
             first_month,
-            "BA",
-            "bank_a",
         )
         await self.switch_on("Estados de cuenta")
 
