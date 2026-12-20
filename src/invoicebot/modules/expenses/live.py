@@ -24,6 +24,9 @@ from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import containers, copy
 from invoicebot.modules.expenses.settings import ExpenseSettings
 
+#: Named so ``kernel/readers.py`` is checked against it: its ``Setting`` call spans several lines.
+_ITF_REFUSAL = "GA-560"
+
 
 def _items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...]:
     """Files, cash's name, the daily times and the invoice window (R-A16, R-A25, R-Q17)."""
@@ -52,6 +55,16 @@ def section(erp: ErpConfig, folders: Folders, sheets: SheetValues) -> LiveSectio
         picks = PicksKind(containers.category_options, containers.default_categories)
         key = "expenses.container_categories"
         items += (Setting(key, live_settings.EXPENSES, "GA-551", picks, owner_only=True),)
+    if "bank" in erp.enabled:
+        itf = Setting(
+            "expenses.itf_start",
+            live_settings.EXPENSES,
+            "GA-559",
+            TextKind(falta_if_empty=True),
+            _ITF_REFUSAL,
+            owner_only=True,
+        )
+        items += (itf,)
     return LiveSection(
         ExpenseSettings.section(erp), ExpenseSettings.model_validate, items, follows=bank_api.ACCOUNT_KEYS
     )

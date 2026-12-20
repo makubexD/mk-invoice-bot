@@ -51,8 +51,8 @@ def _record(focus: Focus) -> str | None:
     return None if number is None else str(number)
 
 
-async def _sync(seams: screens.Seams, task: TaskContext) -> None:
-    await sync.run(seams.env(task.timezone), task)
+async def _sync(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> None:
+    await sync.run(seams.env(task.timezone), task, itf_on="bank" in erp.enabled)
 
 
 async def _daily(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> None:
@@ -124,7 +124,7 @@ def build(
             named=record_name,
         ),
         daily=(ModuleTask("daily", lambda: settings.current.daily_at, partial(_daily, seams, erp)),),
-        periodic=(PeriodicTask("sync", every, partial(_sync, seams)),),
+        periodic=(PeriodicTask("sync", every, partial(_sync, seams, erp)),),
         settings=settings,
         summary=daily.MissingSummary(),
     )

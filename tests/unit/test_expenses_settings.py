@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
-from datetime import time
+from datetime import date, time
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -259,3 +259,38 @@ def test_a_total_cell_outside_the_header_is_refused(cell: str) -> None:
 
     with pytest.raises(ValidationError):
         ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "book_totals": totals}}))
+
+
+def test_itf_start_is_unset_by_default() -> None:
+    """R-G41: no itf_start means ITF is off."""
+    assert ExpenseSettings.from_erp(_erp({"expenses": SECTION})).itf_start is None
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [("01/01/2027", date(2027, 1, 1)), ("2027-01-01", date(2027, 1, 1)), ("", None)],
+    ids=["day-first", "iso", "empty"],
+)
+def test_itf_start_takes_a_first_of_the_month_or_empty(typed: str, expected: date | None) -> None:
+    """R-G41: ITF starts on the 1st of a month, written DD/MM/YYYY or ISO; empty is off."""
+    settings = ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "itf_start": typed}}))
+
+    assert settings.itf_start == expected
+
+
+@pytest.mark.parametrize(
+    "typed", ["02/01/2027", "31/02/2027", "mañana"], ids=["not-first", "no-such-day", "not-a-date"]
+)
+def test_a_bad_itf_start_is_refused(typed: str) -> None:
+    """R-G41: a day other than the 1st, a date that does not exist and words are refused."""
+    with pytest.raises(ValidationError):
+        ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "itf_start": typed}}))
+
+
+def test_itf_start_is_serialized_as_day_first_text() -> None:
+    """R-G41: JSON holds DD/MM/YYYY, and empty when ITF is off."""
+    started = ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "itf_start": "01/01/2027"}}))
+    unset = ExpenseSettings.from_erp(_erp({"expenses": SECTION}))
+
+    assert started.model_dump(mode="json")["itf_start"] == "01/01/2027"
+    assert unset.model_dump(mode="json")["itf_start"] == ""

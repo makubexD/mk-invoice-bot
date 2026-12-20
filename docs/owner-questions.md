@@ -17,7 +17,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 24    | Embarques       | Font, sizes and positions of the packing list         | Decided: yes, built                  |
 | 38    | All modules     | ERP mail while the send switch is off                 | Decided: B, built                    |
 | 73    | Operation       | A bot that started with nothing running looks healthy | A                                    |
-| 74    | Bancos          | Who enters movements that are not expenses (E-D041)   | Decided: the bank side               |
+| 74    | Bancos          | Who enters movements that are not expenses (E-D041)   | Decided 2026-12-19/20: A-D, E not    |
 | **B** |                 | **A fix or a spec correction waits for you**          |                                      |
 | 5     | Captura         | Reply when a file cannot be downloaded                | Decided: A, built                    |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open            | Decided: A                           |
@@ -63,6 +63,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 63    | Host            | The webhook watch alerts only on the desktop          | A: also a Telegram message           |
 | 65    | Catálogo        | Renaming a product to another product's name          | A: refuse, name the other            |
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time    | B: leave it, a wrong join costs more |
+| 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | B: refuse a date before this month |
 | **C** |                 | **Later or on hold**                                  |                                      |
 | 17    | Impuestos       | Tax trail, five points                                | Parked                               |
 | 18    | Repo            | Make it private and rename it (O1 to O4)              | Decided: stay public                 |
@@ -706,12 +707,12 @@ every sync reads it again, the payment has no confirmed bot row, and the month c
 
 ### 74. Bancos: who enters the movements that are not expenses (E-D041)
 
-**Decided 2026-12-19 (owner).** They come from the bank side: ITF is calculated the same day and marked "calculado";
+**Decided 2026-12-19/20 (owner).** They come from the bank side: ITF is calculated the same day and marked "calculado";
 the monthly statement is read line by line, confirms it, adds fees and asks what it does not know; the reminder runs
 twice a day until the statement is filed or confirmed as missing.
 
-- **Not built.** Waits for your review of [mockups-bank-movements.md](mockups-bank-movements.md), including its eight
-  points to confirm.
+- **Phases A to D released (2026-12-19/20); phase E not released.** Reviewed in
+  [mockups-bank-movements.md](mockups-bank-movements.md), including its eight points to confirm.
 
 ## C. Later or on hold
 
@@ -1116,3 +1117,16 @@ task is listed from its third failure in a row, as BR-O08, and leaves the list a
 
 - **Blocks:** a small brief in `app.py`, `kernel/daily.py`, `pipeline/commands.py`; R-9.14 and the BR text change.
 - **Source:** brief 1219-2300 (from PR #566).
+
+### 75. Gastos: a past ITF start date writes rows over hand-typed ones
+
+In /admin the ITF start date may be the 1st of any month, including a month already past. With such a date the pass
+writes ITF rows for those past days beside any ITF rows typed by hand. Current behavior: allowed, it writes rows for
+past days next to any typed by hand.
+
+| Options                                                                      | Recommended and why                                                     |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| A. Allow any 1st of a month / B. Refuse a date before the current month      | B: past months usually have ITF rows typed by hand; refusing avoids two |
+
+- **Blocks:** a small brief in `expenses/settings.py` and `expenses/itf.py` with tests.
+- **Source:** R-G41, E-D728; review of the calculated ITF (12-20).
