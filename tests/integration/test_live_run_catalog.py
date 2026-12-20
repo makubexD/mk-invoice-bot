@@ -166,7 +166,7 @@ async def _suppliers_steps(chat: CatalogChat, db_pool: Pool) -> None:
     # 8
     flagged = await _new_supplier(chat, BAD_RUC)
     assert _rules(flagged) == ["CA-008"]
-    assert _titles(flagged) == ["Guardar igual", "No guardar"]
+    assert _titles(flagged) == ["Guardar igual", "No guardar", "Volver"]
     kept = await _tap(chat, flagged, "Guardar igual")
     named = await chat.send("Este demo")
     marked = await _tap(chat, named, "Embalaje demo")

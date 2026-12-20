@@ -120,9 +120,9 @@ async def test_searched_text_becomes_a_new_product(chat: CatalogChat, db_pool: P
         "CA-167",
     ]
     assert "Nombre completo:" in name.text
-    assert [b.title for b in name.buttons] == ["turron 450"]
-    assert [b.title for b in buy.buttons] == ["Caja", "Paquete", "Unidad"]
-    assert [b.title for b in export.buttons] == ["Igual", "Caja master", "Otro"]
+    assert [b.title for b in name.buttons] == ["turron 450", "Volver"]
+    assert [b.title for b in buy.buttons] == ["Caja", "Paquete", "Unidad", "Volver"]
+    assert [b.title for b in export.buttons] == ["Igual", "Caja master", "Otro", "Volver"]
     assert "¿Cuántas unidades por caja master?" in factor.text
     assert created.rule_id == "CA-014"
     assert "Catálogo · Turrón 450 g" in created.text
@@ -266,9 +266,9 @@ async def test_categories_page_by_eight(chat: CatalogChat, db_pool: Pool) -> Non
     [second] = await chat.choose("cat_prodcat_page1")
     [again] = await chat.choose("cat_prodcat_page0")
 
-    assert [b.title for b in first.buttons][-1] == "Más"
+    assert [b.title for b in first.buttons][-2:] == ["Más", "Volver"]
     assert len(first.buttons) <= 10
-    assert len(first.buttons) == 9
+    assert len(first.buttons) == 10
     assert len(second.buttons) <= 10
     assert len(second.buttons) == 3
     assert [b.title for b in second.buttons][-1] == "Volver"
@@ -371,5 +371,139 @@ async def test_an_old_searched_text_button_with_nothing_searched_asks_the_name(
     [replies] = await chat.press(first.buttons[0].id)
 
     assert replies.rule_id == "CA-161"
-    assert replies.buttons == ()
+    assert [b.title for b in replies.buttons] == ["Volver"]
     assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_name_question_volver_opens_the_products_list(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: CA-161 ends with "Volver" to the products list and leaves the flow."""
+    name = await _start(chat)
+    assert _rules(name) == ["CA-161"]
+    assert [b.title for b in name[0].buttons] == ["Volver"]
+
+    listed = await chat.press(name[0].buttons[-1].id)
+    typed = await chat.send("Turrón 450 g")
+
+    assert _rules(listed) == ["CA-105"]
+    assert _rules(typed) == ["CA-013"]
+    assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_walks_the_new_product_questions_back(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: each new product question's "Volver" asks the field before, down to the list."""
+    await _start(chat)
+    category = await chat.send("Turrón 450 g")
+    buy = await _choose_category(chat, category)
+    export = await chat.choose("cat_prodbuy_unidad")
+    typed = await chat.choose("cat_prodexport_other")
+    factor = await chat.send("Pallet")
+
+    back_to_export = await chat.press(factor[0].buttons[-1].id)
+    back_to_choose_export = await chat.press(back_to_export[0].buttons[-1].id)
+    back_to_buy = await chat.press(back_to_choose_export[0].buttons[-1].id)
+    back_to_category = await chat.press(back_to_buy[0].buttons[-1].id)
+    back_to_name = await chat.press(back_to_category[0].buttons[-1].id)
+    listed = await chat.press(back_to_name[0].buttons[-1].id)
+
+    assert [_rules(sent) for sent in (category, buy, export, typed, factor)] == [
+        ["CA-163"],
+        ["CA-164"],
+        ["CA-165"],
+        ["CA-166"],
+        ["CA-167"],
+    ]
+    for sent in (category, buy, export, typed, factor):
+        assert sent[0].buttons[-1].title == "Volver"
+    assert [_rules(sent) for sent in (back_to_export, back_to_choose_export)] == [
+        ["CA-166"],
+        ["CA-165"],
+    ]
+    assert [_rules(sent) for sent in (back_to_buy, back_to_category, back_to_name)] == [
+        ["CA-164"],
+        ["CA-163"],
+        ["CA-161"],
+    ]
+    assert _rules(listed) == ["CA-105"]
+    assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_from_category_asks_name_and_a_new_name_asks_categories_again(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: CA-163's "Volver" asks CA-161 again; a typed name asks the categories again."""
+    await _start(chat)
+    category = await chat.send("Turrón 450 g")
+
+    back = await chat.press(category[0].buttons[-1].id)
+    again = await chat.send("Alfajor 50 g")
+
+    assert _rules(back) == ["CA-161"]
+    assert _rules(again) == ["CA-163"]
+    assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_typed_export_unit_retry_volver_asks_export_again(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: CA-166's retry keeps "Volver" to the export question."""
+    await _up_to_export(chat, "Turrón 450 g", "unidad")
+    await chat.choose("cat_prodexport_other")
+
+    refused = await chat.send("x" * 21)
+    back = await chat.press(refused[0].buttons[-1].id)
+
+    assert _rules(refused) == ["CA-166"]
+    assert refused[0].buttons[-1].title == "Volver"
+    assert _rules(back) == ["CA-165"]
+    assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_factor_retry_volver_asks_the_export_unit_again(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: CA-168 keeps "Volver" to the export unit question, not to an earlier retry."""
+    await _up_to_export(chat, "Turrón 450 g", "unidad")
+    await chat.choose("cat_prodexport_other")
+    await chat.send("Pallet")
+
+    refused = await chat.send("treinta")
+    back = await chat.press(refused[0].buttons[-1].id)
+
+    assert _rules(refused) == ["CA-168"]
+    assert refused[0].buttons[-1].title == "Volver"
+    assert _rules(back) == ["CA-166"]
+    assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_stale_volver_on_a_product_question_asks_the_open_question(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: a second press of CA-164's "Volver" asks the open category question, not twice back."""
+    buy = await _to_question(chat, "Turrón 450 g", "purchase")
+    pressed = buy[0].buttons[-1].id
+
+    once = await chat.press(pressed)
+    twice = await chat.press(pressed)
+
+    assert once[0].rule_id == "CA-163"
+    assert twice[0].rule_id == "CA-163"
+    assert twice[0].buttons[-1].title == "Volver"
+    assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_old_volver_after_saving_opens_the_products_list(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: a product saved by the last question ends the flow; an old "Volver" opens the list."""
+    await _up_to_export(chat, "Turrón 450 g", "unidad")
+    factor = await chat.choose("cat_prodexport_master")
+    old_back = factor[0].buttons[-1].id
+    created = await chat.send("30")
+    [product] = await _new_ones(db_pool)
+
+    listed = await chat.press(old_back)
+
+    assert _rules(created) == ["CA-014"]
+    assert _rules(listed) == ["CA-105"]
+    assert await _new_ones(db_pool) == [product]
