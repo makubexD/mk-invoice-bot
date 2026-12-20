@@ -120,6 +120,7 @@ async def _pending(tx: Tx) -> list[int]:
             "SELECT id FROM expenses_book_rows "
             "WHERE origin = 'bot' AND state = 'pending' "
             "AND (expense_id IS NOT NULL OR kind IN ('income', 'itf', 'fee', 'movement', 'transfer')) "
+            "AND NOT (kind = 'itf' AND sheet_row IS NULL AND coalesce(out_pen, out_usd) = 0) "
             "ORDER BY id"
         )
         return [int(found[0]) for found in await cur.fetchall()]
@@ -672,66 +673,215 @@ async def _kind_row(tx: Tx, row_id: int, kind: str) -> BookRow | None:
 
 @dataclass(frozen=True)
 class _Change:
-    """One kind of bot row with no expense: how its new values are built, stored and audited."""
+    """One kind of bot row with no expense: how its new values are built and who changes it."""
 
     kind: str
     actor: str
     new_row: Callable[[BookRow], BookRow]
-    action: str
-    detail: Callable[[BookRow, BookRow], dict[str, Any]]
 
 
-async def _store_change(tx: Tx, old: BookRow, new: BookRow, change: _Change, now: datetime) -> None:
+_CORRECTED_ACTIONS = {_INCOME: "income_corrected", _ITF: "itf_corrected"}
+
+
+def _correction_detail(old: BookRow, new: BookRow) -> dict[str, Any]:
+    if old.kind == _ITF:
+        return _itf_detail(old, new)
+    return {"old": _logged(old), "new": _logged(new)}
+
+
+async def store_correction(conn: Conn, old: BookRow, new: BookRow, now: datetime, *, actor: str) -> None:
+    """Store the values a correction wrote to the sheet, with its ``*_corrected`` audit."""
+    action = _CORRECTED_ACTIONS.get(old.kind)
+    if action is None:
+        raise ValueError(f"book row {old.id} has no correction of kind {old.kind!r}")
+    await conn.execute(
+        "UPDATE expenses_book_rows SET sheet_code = %s, row_date = %s, date_text = %s, "
+        "concept = %s, in_pen = %s, out_pen = %s, in_usd = %s, out_usd = %s, synced_at = %s "
+        "WHERE id = %s",
+        (
+            new.sheet_code,
+            new.row_date,
+            new.date_text,
+            new.concept,
+            new.in_pen,
+            new.out_pen,
+            new.in_usd,
+            new.out_usd,
+            now,
+            old.id,
+        ),
+    )
+    await _audit_income(conn, old.id, now, actor, action, _correction_detail(old, new))
+
+
+_CORRECTING = "book_row_correcting"
+_RESOLVED_ACTIONS = (
+    "income_corrected",
+    "itf_corrected",
+    "book_row_gone",
+    "book_row_correction_dropped",
+    "amount_corrected",
+)
+_UNFINISHED_SQL = """
+    SELECT DISTINCT ON (c.subject) c.subject, c.detail
+    FROM k_audit c
+    WHERE c.module = 'expenses'
+      AND c.action = %s
+      AND c.subject = ANY(%s)
+      AND NOT EXISTS (
+          SELECT 1 FROM k_audit done
+          WHERE done.module = c.module
+            AND done.subject = c.subject
+            AND done.action = ANY(%s)
+            AND done.id > c.id
+      )
+    ORDER BY c.subject, c.id DESC
+"""
+
+
+def _amount_text(value: Decimal | None) -> str | None:
+    return None if value is None else str(value)
+
+
+def _parse_amount(value: Any) -> Decimal | None:
+    return None if value is None else Decimal(str(value))
+
+
+def _from_correcting_detail(row: BookRow, detail: dict[str, Any]) -> BookRow:
+    row_date = detail.get("row_date")
+    return replace(
+        row,
+        sheet_row=int(detail["sheet_row"]),
+        sheet_code=detail["sheet_code"],
+        row_date=None if row_date is None else date.fromisoformat(row_date),
+        date_text=detail["date_text"],
+        concept=detail["concept"],
+        in_pen=_parse_amount(detail["in_pen"]),
+        out_pen=_parse_amount(detail["out_pen"]),
+        in_usd=_parse_amount(detail["in_usd"]),
+        out_usd=_parse_amount(detail["out_usd"]),
+    )
+
+
+async def unfinished_corrections(conn: Conn, rows: Collection[BookRow]) -> dict[int, BookRow]:
+    """Return each row's latest correction not yet resolved, carrying the values written to the sheet.
+
+    A ``book_row_correcting`` audit is committed before the sheet is written; until a later
+    ``income_corrected``, ``itf_corrected``, ``book_row_gone``, ``book_row_correction_dropped`` or
+    ``amount_corrected`` audit of the same row follows it, its values may stand in the sheet while the
+    database still holds the row's old ones.
+    """
+    by_id = {row.id: row for row in rows}
+    if not by_id:
+        return {}
+    subjects = [f"book:{row_id}" for row_id in by_id]
+    cur = await conn.execute(_UNFINISHED_SQL, (_CORRECTING, subjects, list(_RESOLVED_ACTIONS)))
+    found: dict[int, BookRow] = {}
+    for subject, detail in await cur.fetchall():
+        row_id = int(subject.removeprefix("book:"))
+        row = by_id.get(row_id)
+        if row is not None:
+            found[row_id] = _from_correcting_detail(row, detail)
+    return found
+
+
+def _correcting_detail(row_id: int, sheet_row: int, new: BookRow) -> dict[str, Any]:
+    return {
+        "book_row": row_id,
+        "sheet_row": sheet_row,
+        "sheet_code": new.sheet_code,
+        "row_date": None if new.row_date is None else new.row_date.isoformat(),
+        "date_text": new.date_text,
+        "concept": new.concept,
+        "in_pen": _amount_text(new.in_pen),
+        "out_pen": _amount_text(new.out_pen),
+        "in_usd": _amount_text(new.in_usd),
+        "out_usd": _amount_text(new.out_usd),
+    }
+
+
+async def _record_correcting(
+    tx: Tx, row_id: int, sheet_row: int, new: BookRow, actor: str, now: datetime
+) -> None:
+    detail = _correcting_detail(row_id, sheet_row, new)
     async with tx() as conn:
-        await conn.execute(
-            "UPDATE expenses_book_rows SET sheet_code = %s, row_date = %s, date_text = %s, "
-            "concept = %s, in_pen = %s, out_pen = %s, in_usd = %s, out_usd = %s, synced_at = %s "
-            "WHERE id = %s",
-            (
-                new.sheet_code,
-                new.row_date,
-                new.date_text,
-                new.concept,
-                new.in_pen,
-                new.out_pen,
-                new.in_usd,
-                new.out_usd,
-                now,
-                old.id,
-            ),
-        )
-        await _audit_income(conn, old.id, now, change.actor, change.action, change.detail(old, new))
+        await _audit_income(conn, row_id, now, actor, _CORRECTING, detail)
 
 
-# shortcut: a correction that reaches the sheet and is not read back keeps the old values here, so an
-# owner-row sync before the retry takes the sheet's row for the owner's and reports the bot's as gone.
+async def _unfinished_in_sheet(
+    tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, cells: list[Cell]
+) -> tuple[BookRow, int | None] | None:
+    """Return the row's unfinished values and where they stand, or None for the own-values path.
+
+    They are taken at the row's own place when the sheet holds them there; else, when the place holds
+    neither them nor the row's own values, at the single row holding them. ``None`` as the place means
+    they are ambiguous: several rows hold them, or a row holding the row's own values is not one of
+    them. When no row holds them, the normal own-values path applies.
+    """
+    async with tx() as conn:
+        unfinished = (await unfinished_corrections(conn, [row])).get(row.id)
+    if unfinished is None:
+        return None
+    own_concepts = match_concepts(row)
+    unfinished_concepts = match_concepts(unfinished)
+    if row.sheet_row is not None and same_values(cells, unfinished, unfinished_concepts):
+        return unfinished, row.sheet_row
+    if row.sheet_row is not None and same_values(cells, row, own_concepts):
+        return None
+    found = await _candidates(sheets, book, unfinished, unfinished_concepts)
+    if not found:
+        return None
+    own = await _candidates(sheets, book, row, own_concepts)
+    at = found[0] if len(found) == 1 and all(number in found for number in own) else None
+    return unfinished, at
+
+
 async def _rewrite_change(
-    tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, new: BookRow, now: datetime
+    tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, change: _Change, now: datetime
 ) -> Correction:
     """Make the sheet row of a present no-expense row hold ``new``, found as R-G16 finds one."""
+    new = change.new_row(row)
     book = book_of(row, book)
     cells = await _read_row(sheets, book, row.sheet_row) if row.sheet_row is not None else []
     concepts = match_concepts(row)
     if row.sheet_row is not None and same_values(cells, new, {new.concept}):
         return "corrected"  # an earlier attempt wrote it
-    if row.sheet_row is None or not same_values(cells, row, concepts):
-        found = await _candidates(sheets, book, row, concepts)
-        if not found:
+    target: int | None = None
+    if row.sheet_row is not None and same_values(cells, row, concepts):
+        target = row.sheet_row
+    else:
+        unfinished = await _unfinished_in_sheet(tx, sheets, book, row, cells)
+        if unfinished is not None:
+            values, at = unfinished
+            if at is None:
+                return "ambiguous"
+            target = at
+            row = await _store_sheet_row(tx, row, at)
             async with tx() as conn:
-                await conn.execute("UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row.id,))
-                await _audit(conn, row, now, "book_row_gone", {"sheet_row": row.sheet_row})
-            return "not_found"
-        if len(found) > 1:
-            return "ambiguous"
-        row = await _store_sheet_row(tx, row, found[0])
-    target = row.sheet_row
+                await store_correction(conn, row, values, now, actor=change.actor)
+            if same_values(row_values(values), new, {new.concept}):
+                return "corrected"
+        else:
+            found = await _candidates(sheets, book, row, concepts)
+            if not found:
+                async with tx() as conn:
+                    await conn.execute(
+                        "UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row.id,)
+                    )
+                    await _audit(conn, row, now, "book_row_gone", {"sheet_row": row.sheet_row})
+                return "not_found"
+            if len(found) > 1:
+                return "ambiguous"
+            row = await _store_sheet_row(tx, row, found[0])
+            target = found[0]
     if target is None:
         raise ValueError(f"book row {row.id} has no sheet row")
+    await _record_correcting(tx, row.id, target, new, change.actor, now)
     await sheets.write(book.spreadsheet_id, book.tab, target, _FIRST_COL, row_values(new))
-    if not same_values(await _read_row(sheets, book, target), new, {new.concept}):
+    written = same_values(await _read_row(sheets, book, target), new, {new.concept})
+    if not written:
         logger.warning("book row %s: sheet row %s was not corrected", row.id, target)
-        return "not_written"
-    return "corrected"
+    return "corrected" if written else "not_written"
 
 
 async def _correct(
@@ -753,9 +903,10 @@ async def _correct(
         new = change.new_row(row)
         outcome: Correction = "corrected"
         if row.state == "present":
-            outcome = await _rewrite_change(tx, sheets, book, row, new, now)
+            outcome = await _rewrite_change(tx, sheets, book, row, change, now)
         if outcome == "corrected":
-            await _store_change(tx, row, new, change, now)
+            async with tx() as conn:
+                await store_correction(conn, row, new, now, actor=change.actor)
         return outcome
 
 
@@ -778,8 +929,6 @@ async def correct_income(  # noqa: PLR0913  # the sheet, its settings, the row a
         kind=_INCOME,
         actor=actor,
         new_row=lambda row: _holding(row, income),
-        action="income_corrected",
-        detail=lambda old, new: {"old": _logged(old), "new": _logged(new)},
     )
     return await _correct(tx, sheets, book, row_id, change, now)
 
@@ -823,7 +972,5 @@ async def correct_itf(  # noqa: PLR0913  # the sheet, its settings, the row, amo
         kind=_ITF,
         actor=_ACTOR,
         new_row=lambda row: _itf_row(row, amount, concept),
-        action="itf_corrected",
-        detail=_itf_detail,
     )
     return await _correct(tx, sheets, book, row_id, change, now)

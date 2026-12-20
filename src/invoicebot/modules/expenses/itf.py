@@ -71,6 +71,7 @@ async def refresh(env: ExpensesEnv, task: TaskContext) -> bool:
         async with task.transaction() as conn:
             movements = await _movements(conn, account, start, today)
             existing = await _itf_rows(conn, account, start, today)
+            unfinished = await book.unfinished_corrections(conn, list(existing.values()))
         pair = (account.sheet_code.casefold(), account.currency)
         for day in _days(start, today):
             month = (*pair, day.year, day.month)
@@ -78,7 +79,7 @@ async def refresh(env: ExpensesEnv, task: TaskContext) -> bool:
                 continue
             concept = book.ITF_UNVERIFIED if month in closed else book.ITF_CONCEPT
             found = _Day(account, day, concept, movements.get(day, []), existing.get(day))
-            if await _refresh_day(env, task, found, linked):
+            if await _refresh_day(env, task, found, linked, unfinished):
                 added = True
     return added
 
@@ -137,13 +138,21 @@ async def _itf_rows(conn: Conn, account: Account, start: date, today: date) -> d
         return {row.row_date: row for row in await cur.fetchall() if row.row_date is not None}
 
 
-async def _refresh_day(env: ExpensesEnv, task: TaskContext, found: _Day, linked: set[int]) -> bool:
+async def _refresh_day(
+    env: ExpensesEnv,
+    task: TaskContext,
+    found: _Day,
+    linked: set[int],
+    unfinished: dict[int, BookRow],
+) -> bool:
     total = day_total(found.amounts)
     row = found.row
     if row is not None:
-        if row.state == "gone" or row.concept == book.ITF_CONFIRMED or row.id in linked:
+        # An unread correction to the confirmed concept may stand in the sheet: it counts as confirmed.
+        concepts = {row.concept, unfinished.get(row.id, row).concept}
+        if row.state == "gone" or book.ITF_CONFIRMED in concepts or row.id in linked:
             return False
-        if _amount_of(row) != total or row.concept != found.concept:
+        if _amount_of(row) != total or row.concept != found.concept or row.id in unfinished:
             outcome = await book.correct_itf(
                 task.transaction,
                 env.sheets,
