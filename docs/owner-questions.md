@@ -17,7 +17,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 24    | Embarques       | Font, sizes and positions of the packing list         | Decided: yes, built                  |
 | 38    | All modules     | ERP mail while the send switch is off                 | Decided: B, built                    |
 | 73    | Operation       | A bot that started with nothing running looks healthy | A                                    |
-| 74    | Bancos          | Who enters movements that are not expenses (E-D041)   | Decided: the bank side               |
+| 74    | Bancos          | Who enters movements that are not expenses (E-D041)   | Decided 2026-12-19/20: A-D, E not    |
 | **B** |                 | **A fix or a spec correction waits for you**          |                                      |
 | 5     | Captura         | Reply when a file cannot be downloaded                | Decided: A, built                    |
 | 6     | Captura         | SUNAT key: "Te envío el PDF" with two open            | Decided: A                           |
@@ -706,12 +706,12 @@ every sync reads it again, the payment has no confirmed bot row, and the month c
 
 ### 74. Bancos: who enters the movements that are not expenses (E-D041)
 
-**Decided 2026-12-19 (owner).** They come from the bank side: ITF is calculated the same day and marked "calculado";
+**Decided 2026-12-19/20 (owner).** They come from the bank side: ITF is calculated the same day and marked "calculado";
 the monthly statement is read line by line, confirms it, adds fees and asks what it does not know; the reminder runs
 twice a day until the statement is filed or confirmed as missing.
 
-- **Not built.** Waits for your review of [mockups-bank-movements.md](mockups-bank-movements.md), including its eight
-  points to confirm.
+- **Phases A to D released (2026-12-19/20); phase E not released.** Reviewed in
+  [mockups-bank-movements.md](mockups-bank-movements.md), including its eight points to confirm.
 
 ## C. Later or on hold
 

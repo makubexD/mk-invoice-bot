@@ -1,6 +1,6 @@
 # Plan: bank movements from the bank side (E4d, E-D041)
 
-Roadmap. **Do not build** until the coordinator says the owner reviewed
+Roadmap. Phases A to D are released (owner, 2026-12-19 and 20); **phase E is not**. Mock-ups:
 [mockups-bank-movements.md](mockups-bank-movements.md). Each phase gets its own `docs/plan-erp-bank-movements-<phase>.md`
 when it starts, written from the answers to the mock-ups' points. Requirements: R-G41 to R-G48 and R-G39 of
 [mvp4a](../specs/erp/mvp4a/spec.md). All of it stays behind the `expenses` and `bank` switches.
