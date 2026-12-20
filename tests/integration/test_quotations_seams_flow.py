@@ -29,7 +29,7 @@ from invoicebot.channels.whatsapp.parse import parse_webhook
 from invoicebot.channels.whatsapp.transport import PaidTemplates, address_book, make_transport
 from invoicebot.kernel.daily import DailySettings
 from invoicebot.kernel.held import NOTICES_PRESS, HeldNotice
-from invoicebot.kernel.summary import PENDING_PRESS, Summary
+from invoicebot.kernel.summary import BACK_PRESS, PENDING_PRESS, Summary
 from invoicebot.queue.outbox import OutboxRow, OutboxSender, Transport
 from invoicebot.store.db import Pool
 
@@ -133,7 +133,7 @@ async def test_telegram_summary_lists_the_pending_expense_and_opens_it(db_pool: 
 
     assert "1 gasto sin documento." in summary.payload["text"]
     assert button["id"] == f"{PENDING_PRESS}:gastos,admin"
-    assert [row.title for row in listed.buttons] == [expense.number]
+    assert [row.title for row in listed.buttons if row.id != BACK_PRESS] == [expense.number]
     assert [message.rule_id for message in card] == ["GA-009"]
 
 
@@ -162,5 +162,5 @@ async def test_whatsapp_summary_waits_behind_the_template_then_opens_the_expense
     delivered = meta.sent[-1]["interactive"]
     assert "1 gasto sin documento." in delivered["body"]["text"]
     assert [row["reply"]["id"] for row in delivered["action"]["buttons"]] == [f"{PENDING_PRESS}:gastos,admin"]
-    assert [row.title for row in listed.buttons] == [expense.number]
+    assert [row.title for row in listed.buttons if row.id != BACK_PRESS] == [expense.number]
     assert [message.rule_id for message in card] == ["GA-009"]

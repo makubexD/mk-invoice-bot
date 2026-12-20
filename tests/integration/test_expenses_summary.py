@@ -23,7 +23,7 @@ from integration.test_kernel_held import PERSON, TEMPLATE, Meta, _transport
 from invoicebot.channels.base import Channel, OutboundMessage
 from invoicebot.kernel.held import HeldNotice
 from invoicebot.kernel.registry import SummaryLine, SummaryScope
-from invoicebot.kernel.summary import PENDING_PRESS
+from invoicebot.kernel.summary import BACK_PRESS, PENDING_PRESS
 from invoicebot.modules.expenses import daily
 from invoicebot.modules.expenses.texts_es import EXPENSES
 from invoicebot.queue.outbox import OutboxSender, add
@@ -87,7 +87,10 @@ async def test_the_route_says_how_missing_documents_are_told(
 
     assert [message.rule_id for message in queued] == sent
     assert len(lines) == summarised
-    assert len([button for message in listed for button in message.buttons]) == summarised
+    assert (
+        len([button for message in listed for button in message.buttons if button.id != BACK_PRESS])
+        == summarised
+    )
 
 
 @pytest.mark.parametrize(
@@ -126,7 +129,7 @@ async def test_a_pending_row_opens_the_expense_card(db_pool: Pool, tmp_path: Pat
 
     card = await _run(db_pool, tmp_path, channel).press(listed.buttons[0].id)
 
-    assert [button.title for button in listed.buttons] == [expense.number]
+    assert [button.title for button in listed.buttons if button.id != BACK_PRESS] == [expense.number]
     assert [message.rule_id for message in card] == ["GA-009"]
 
 
