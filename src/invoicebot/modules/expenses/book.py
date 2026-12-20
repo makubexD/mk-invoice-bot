@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
@@ -36,6 +36,10 @@ _BOT_COLUMNS = 7
 _ACTOR = "bot"
 _INCOME = "income"
 _ITF = "itf"
+#: The bot's concepts for an ITF row: calculated, or unverified in a month closed with no statement (R-G46).
+ITF_CONCEPT: Final = "ITF -- calculado"
+ITF_UNVERIFIED: Final = "ITF -- sin verificar"
+ITF_CONCEPTS: Final = frozenset({ITF_CONCEPT, ITF_UNVERIFIED})
 #: Bot row kinds that have no expense and keep their own concept.
 _NO_EXPENSE = (_INCOME, _ITF)
 #: Audit markers of one append, in order: chosen before the write, written right after it, confirmed by the
@@ -78,6 +82,13 @@ async def target_concept(conn: Conn, row: BookRow) -> str:
 def concept_of(expense: Expense) -> str:
     """Return the concept an expense wants in the book."""
     return names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc)
+
+
+def match_concepts(row: BookRow) -> set[str]:
+    """Return the sheet concepts that match ``row``: its own and both bot ones for an ITF row (R-G46)."""
+    if row.kind == _ITF:
+        return {row.concept} | set(ITF_CONCEPTS)
+    return {row.concept}
 
 
 def _same_amount(cell: Cell, expected: Cell) -> bool:
@@ -570,10 +581,11 @@ async def _rewrite_change(
     """Make the sheet row of a present no-expense row hold ``new``, found as R-G16 finds one."""
     book = book_of(row, book)
     cells = await _read_row(sheets, book, row.sheet_row) if row.sheet_row is not None else []
+    concepts = match_concepts(row)
     if row.sheet_row is not None and same_values(cells, new, {new.concept}):
         return "corrected"  # an earlier attempt wrote it
-    if row.sheet_row is None or not same_values(cells, row, {row.concept}):
-        found = await _candidates(sheets, book, row, {row.concept})
+    if row.sheet_row is None or not same_values(cells, row, concepts):
+        found = await _candidates(sheets, book, row, concepts)
         if not found:
             async with tx() as conn:
                 await conn.execute("UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row.id,))

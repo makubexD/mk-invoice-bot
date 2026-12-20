@@ -20,7 +20,13 @@ from invoicebot.kernel import store
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.modules.expenses import expenses, names
 from invoicebot.modules.expenses.audit import audit_change
-from invoicebot.modules.expenses.book import BOOK_LOCK, LANDED, same_values, target_concept
+from invoicebot.modules.expenses.book import (
+    BOOK_LOCK,
+    LANDED,
+    match_concepts,
+    same_values,
+    target_concept,
+)
 from invoicebot.modules.expenses.records import BookRow, Expense, Tx
 from invoicebot.modules.expenses.settings import BookSettings
 
@@ -208,11 +214,11 @@ async def _match_bot_rows(
     for row in (r for r in held if r.state == "pending"):
         if row.sheet_row is None or row.sheet_row not in free:
             continue
-        concepts = {row.concept, await target_concept(conn, row)}
+        concepts = match_concepts(row) | {await target_concept(conn, row)}
         if same_values(free[row.sheet_row].cells, row, concepts):
             del free[row.sheet_row]
     for row in (r for r in held if r.state == "present"):
-        concepts = {row.concept, await target_concept(conn, row)}
+        concepts = match_concepts(row) | {await target_concept(conn, row)}
         place = row.sheet_row if row.sheet_row in free else None
         if place is None or not same_values(free[place].cells, row, concepts):
             equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]

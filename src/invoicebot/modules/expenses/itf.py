@@ -19,7 +19,6 @@ from invoicebot.modules.expenses.settings import Account
 
 logger = logging.getLogger(__name__)
 
-ITF_CONCEPT: Final = "ITF -- calculado"
 _STEP: Final = Decimal("1000")
 _RATE: Final = Decimal("0.05")
 _CENTS: Final = Decimal("0.01")
@@ -125,7 +124,7 @@ async def _refresh_day(
         return False
     now: datetime = task.now()
     async with task.transaction() as conn:
-        await book.record_itf(conn, account, day, total, now, concept=ITF_CONCEPT)
+        await book.record_itf(conn, account, day, total, now, concept=book.ITF_CONCEPT)
     return True
 
 

@@ -6,7 +6,8 @@ from decimal import Decimal
 
 import pytest
 
-from invoicebot.modules.expenses.itf import ITF_CONCEPT, charge, day_total
+from invoicebot.modules.expenses.book import ITF_CONCEPT, ITF_CONCEPTS, ITF_UNVERIFIED
+from invoicebot.modules.expenses.itf import charge, day_total
 
 
 @pytest.mark.parametrize(
@@ -38,3 +39,9 @@ def test_day_total_of_no_movements_is_zero() -> None:
 def test_itf_concept_text() -> None:
     """R-G41: the book names the calculated ITF row 'ITF -- calculado'."""
     assert ITF_CONCEPT == "ITF -- calculado"
+
+
+def test_itf_unverified_concept_text_and_set() -> None:
+    """R-G46: a closed month's ITF row reads 'ITF -- sin verificar', and ITF_CONCEPTS holds both."""
+    assert ITF_UNVERIFIED == "ITF -- sin verificar"
+    assert frozenset({ITF_CONCEPT, ITF_UNVERIFIED}) == ITF_CONCEPTS

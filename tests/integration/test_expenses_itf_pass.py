@@ -24,7 +24,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import Cell
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.expenses import book_owner, itf, module, sync
+from invoicebot.modules.expenses import book, book_owner, itf, module, sync
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
 
@@ -329,3 +329,34 @@ async def test_an_ambiguous_itf_correction_keeps_the_amount_and_warns(
     assert "ambiguous" in message
     assert "0.10" not in message
     assert "0.15" not in message
+
+
+async def test_the_owner_sync_keeps_an_itf_row_with_the_other_bot_concept(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G46: an ITF row whose sheet concept is the other bot concept stays present."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    _seed(env, 8, "BA", TODAY, book.ITF_UNVERIFIED, None, Decimal("0.10"))
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert (synced.added, synced.gone) == (0, [])
+    itf_rows = [row for row in await _rows(db_pool) if row.kind == "itf"]
+    assert [(row.concept, row.state, row.sheet_row) for row in itf_rows] == [(book.ITF_CONCEPT, "present", 8)]
+
+
+async def test_an_owner_typed_concept_is_not_the_bot_itf_row(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G46: an ITF row whose concept the owner typed is not the bot's and is marked gone."""
+    _seed(env, 7, "BA", TODAY, "Pago", None, Decimal("2500.00"))
+    await _run(env, task)
+    _seed(env, 8, "BA", TODAY, "ITF -- comision", None, Decimal("0.10"))
+
+    synced = await book_owner.sync_owner_rows(db_pool.connection, env.sheets, env.settings.book, NOW)
+
+    assert [row.kind for row in synced.gone] == ["itf"]
+    rows = await _rows(db_pool)
+    assert [(row.origin, row.state) for row in rows if row.kind == "itf"] == [("bot", "gone")]
+    assert any(row.origin == "owner" and row.concept == "ITF -- comision" for row in rows)
