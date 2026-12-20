@@ -29,6 +29,10 @@ class AlreadyFiled(Exception):
     """The request, or its expense, holds an invoice already."""
 
 
+class FiledElsewhere(Exception):
+    """The supplier's invoice number is already filed on another expense."""
+
+
 async def file(
     ctx: ModuleContext, env: expenses_api.ExpensesEnv, request: records.Request, found: Found
 ) -> expenses_api.PaymentShown:
@@ -37,7 +41,8 @@ async def file(
     The caller holds the request's lock and, after the commit, runs ``expenses_api.sync`` on the expense.
 
     Raises:
-        AlreadyFiled: an invoice is recorded already.
+        AlreadyFiled: the request, or its expense, holds an invoice already.
+        FiledElsewhere: the supplier's invoice number is already on another expense.
         ExpenseCancelled: the request's expense is cancelled.
         ExpensesDenied: this person may not open or change the expense.
         StorageUnavailable: Drive could not be read or written; nothing is recorded.
@@ -70,7 +75,7 @@ async def file(
                 now=ctx.now,
             )
         except expenses_api.InvoiceAlreadyFiled as error:
-            raise AlreadyFiled(request.number) from error
+            raise FiledElsewhere(found.doc) from error
         stored = records.Invoice(found.doc, found.total, found.currency, found.lines)
         await records.set_invoice(ctx.conn, By(ctx.person, ctx.now), request, stored)
         return await expenses_api.shown(ctx.conn, expense_id)

@@ -311,7 +311,11 @@ async def _filed(  # one filing, and the words for the way it came in
         await ctx.reply(retry, record=record)
         return None, False
     except invoice.AlreadyFiled:
-        refused = "CP-179"
+        await ctx.reply("CP-179", record=record)
+        return None, True
+    except invoice.FiledElsewhere as error:
+        await ctx.reply("CP-218", record=record, doc=str(error))
+        return None, True
     except payments.ExpenseCancelled:
         refused = "CP-172"
     except expenses_api.ExpensesDenied:

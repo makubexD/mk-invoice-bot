@@ -1055,3 +1055,15 @@ test pins this. Also, the seal-differs buttons (`sealticket`, `sealnoted`) stay 
 
 - **Blocks:** a small brief in `exports/screens_guide.py` and `screens_ticket.py`.
 - **Source:** brief 1215-1753 (edge review 13, exports).
+
+### 73. Compras: Anular asks about money that already came back
+
+After a full "Llegó devolución", Anular still shows CP-082 with the gross amount paid and offers "Devolución" /
+"Queda a favor" (R-Q75 as written: "A request with payments asks CP-082"). Nothing is changed.
+
+| Options                                                                                                              | Recommended and why                                                                                                         |
+| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| A. Keep / B. Use paid minus refunded, and when zero offer only "Solo anular" (recommended)                           | B: money that already came back is not asked about again, and with nothing left to return only "Solo anular" makes sense |
+
+- **Blocks:** a small brief in `purchases/screens_cancel.py` with a test.
+- **Source:** walk of Compras (1219).

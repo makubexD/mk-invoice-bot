@@ -16,7 +16,7 @@ from invoicebot.kernel.amounts import money
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import mail_records, quote_files, records, versions
+from invoicebot.modules.purchases import mail_records, quote_files, records, sale_changes, versions
 from invoicebot.modules.purchases.order import after_prices
 from invoicebot.modules.purchases.screens import (
     PRICEABLE_STATES,
@@ -75,9 +75,23 @@ async def _igv_chosen(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg
         return
     if (request := await _open(ctx, seams, msg, state)) is None:
         return
-    state = {**state, "igv": included == "1", "prices": [], "others": {}}
+    if request.state == "accepted":
+        shown = await records.shown_version(ctx.conn, request)
+        wanted = await records.sale_wanted(ctx.conn, request.id)
+        base = 0 if shown is None else shown.version
+        pinned = None if wanted is None else {str(p): str(q) for p, q in wanted.items()}
+    else:
+        base, pinned = 0, None
+    state = {
+        **state,
+        "igv": included == "1",
+        "prices": [],
+        "others": {},
+        "base": base,
+        "wanted": pinned,
+    }
     await ctx.set_focus(_LINE, state)
-    await _ask_price(ctx, request, await _asked(ctx, request), state)
+    await _ask_price(ctx, request, await _asked(ctx, request, state), state)
 
 
 @step(_IGV)
@@ -92,7 +106,7 @@ async def _priced(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: s
     state = state_at(ctx, _LINE)
     if state is None or (request := await _open(ctx, seams, msg, state)) is None:
         return
-    lines = await _asked(ctx, request)
+    lines = await _asked(ctx, request, state)
     if text.casefold() == _OTHER_WORD:
         await ctx.set_focus(_OTHER, state)
         await _ask_other(ctx, request, lines[len(state["prices"])])
@@ -117,7 +131,7 @@ async def _other_named(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
     state = state_at(ctx, _OTHER)
     if state is None or (request := await _open(ctx, seams, msg, state)) is None:
         return
-    lines = await _asked(ctx, request)
+    lines = await _asked(ctx, request, state)
     [found] = await catalog_api.match_names(ctx.conn, ctx.areas, [text], seams.matching)
     if found.product is not None:
         await _offered_instead(ctx, request, lines, state, found.product.id)
@@ -137,7 +151,7 @@ async def _other_picked(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
         await SCREENS["home"](ctx, seams, msg, "")
         return
     if (request := await _open(ctx, seams, msg, state)) is not None:
-        await _offered_instead(ctx, request, await _asked(ctx, request), state, int(arg))
+        await _offered_instead(ctx, request, await _asked(ctx, request, state), state, int(arg))
 
 
 async def _offered_instead(
@@ -150,7 +164,7 @@ async def _offered_instead(
     """Ask the price of what is offered; naming the asked product takes the REEMPLAZO back."""
     index = len(state["prices"])
     others = {key: value for key, value in state["others"].items() if key != str(index)}
-    if product_id != lines[index].asked_product_id:
+    if product_id != lines[index].product_id:
         others[str(index)] = product_id
     state = {**state, "others": others}
     await ctx.set_focus(_LINE, state)
@@ -165,7 +179,7 @@ async def _typed_at_validity(ctx: ModuleContext, seams: Seams, msg: InboundMessa
 
 @screen("novalid")
 async def _no_validity(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    state = state_at(ctx, _VALID)
+    state = state_at(ctx, _VALID) or state_at(ctx, _DATE)
     if state is None or str(state["request"]) != arg:
         await SCREENS["card"](ctx, seams, msg, arg)
         return
@@ -174,7 +188,7 @@ async def _no_validity(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
 
 @screen("validdate")
 async def _validity_date(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    state = state_at(ctx, _VALID)
+    state = state_at(ctx, _VALID) or state_at(ctx, _DATE)
     if state is None or str(state["request"]) != arg:
         await SCREENS["card"](ctx, seams, msg, arg)
         return
@@ -209,7 +223,7 @@ async def _save(
     """
     if (request := await _open(ctx, seams, msg, state, lock=True)) is None:
         return
-    offer = with_values(_offer(await _asked(ctx, request), state), valid_until=valid_until)
+    offer = with_values(_offer(await _asked(ctx, request, state), state), valid_until=valid_until)
     version, saved = await versions.save_offer(ctx, request, offer)
     await ctx.close_focus()
     record = await _record(ctx, request)
@@ -256,21 +270,39 @@ async def _open(
     return None
 
 
-async def _asked(ctx: ModuleContext, request: records.Request) -> list[records.Line]:
-    version = await records.get_version(ctx.conn, request.id, 0)
+async def _asked(ctx: ModuleContext, request: records.Request, state: dict[str, Any]) -> list[records.Line]:
+    base = state["base"]
+    version = await records.get_version(ctx.conn, request.id, base)
     if version is None:
-        raise RuntimeError(f"request {request.id} has no version 0")
-    return await records.version_lines(ctx.conn, version.id)
+        raise RuntimeError(f"request {request.id} has no version {base}")
+    lines = await records.version_lines(ctx.conn, version.id)
+    if base != 0:
+        lines = [_reasked(line) for line in lines]
+    if (wanted := state.get("wanted")) is not None:
+        quantities = {int(product): Decimal(quantity) for product, quantity in wanted.items()}
+        lines = await sale_changes.requantified(ctx.conn, lines, quantities)
+    return lines
+
+
+def _reasked(line: records.Line) -> records.Line:
+    """A line of the final version ready to be priced again; a refused REEMPLAZO goes back."""
+    reset = with_values(line, price=None)
+    if line.replacement in ("rejected", "pending"):
+        return with_values(reset, product_id=line.asked_product_id, replacement="none")
+    return reset
+
+
+def _named(line: records.Line, product_id: int) -> records.Line:
+    """A line priced for another product: a REEMPLAZO unless it is the one asked for."""
+    replacement = "none" if product_id == line.asked_product_id else "pending"
+    return with_values(line, product_id=product_id, replacement=replacement)
 
 
 def _offer(lines: list[records.Line], state: dict[str, Any]) -> records.Offer:
     """The asked lines with the prices and REEMPLAZO answered so far."""
     others = state["others"]
     swapped = [
-        with_values(line, product_id=others[str(index)], replacement="pending")
-        if str(index) in others
-        else line
-        for index, line in enumerate(lines)
+        _named(line, others[str(index)]) if str(index) in others else line for index, line in enumerate(lines)
     ]
     # strict=False: the lines not asked yet have no price.
     priced = [

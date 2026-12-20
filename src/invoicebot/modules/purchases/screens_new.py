@@ -135,6 +135,9 @@ async def _lines_typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
     """Read and match every line; one that cannot be read or found means typing them all again."""
     state = ctx.focus.state if ctx.focus else {}
     written = [line.strip() for line in msg.text_lines or text.splitlines() if line.strip()]
+    if _state(ctx, WHICH) is not None and len(written) == 1 and typed_lines.number(written[0]):
+        await _settle(ctx, state)
+        return
     picked = state.get("product")
     lines = await _leading(ctx, picked, written)
     written = written[len(lines) :]
@@ -189,7 +192,7 @@ async def _settle(ctx: ModuleContext, state: dict[str, Any]) -> None:
         asked = state["pending"][0]
         found = [await catalog_api.get_product(ctx.conn, ctx.areas, i) for i in asked["offered"]]
         await ctx.set_focus(WHICH, state)
-        buttons = _products("newwhich", [p for p in found if p is not None])
+        buttons = _products("newwhich", [p for p in found if p is not None], f"{len(state['pending'])}_")
         await ctx.reply("CP-100", buttons=buttons, text=asked["text"])
         return
     lines = read_lines(state["lines"])
@@ -202,8 +205,13 @@ async def _settle(ctx: ModuleContext, state: dict[str, Any]) -> None:
 
 @screen("newwhich")
 async def _which(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    product = await _offered_product(ctx, WHICH, arg)
-    if product is None or (state := _state(ctx, WHICH)) is None:
+    count, _, product_id = arg.partition("_")
+    state = _state(ctx, WHICH)
+    if state is not None and count != str(len(state["pending"])):
+        await _settle(ctx, state)
+        return
+    product = await _offered_product(ctx, WHICH, product_id)
+    if product is None or state is None:
         await _by_product(ctx, seams, msg, "")
         return
     asked, *rest = state["pending"]
@@ -268,8 +276,8 @@ async def _offered_product(ctx: ModuleContext, name: str, arg: str) -> catalog_a
     return await catalog_api.get_product(ctx.conn, ctx.areas, int(arg))
 
 
-def _products(action: str, found: Sequence[catalog_api.Product]) -> tuple[Button, ...]:
-    return tuple(button(action, p.name[:BUTTONS_LABEL_MAX_CHARS], p.id, p.name) for p in found)
+def _products(action: str, found: Sequence[catalog_api.Product], prefix: str = "") -> tuple[Button, ...]:
+    return tuple(button(action, p.name[:BUTTONS_LABEL_MAX_CHARS], f"{prefix}{p.id}", p.name) for p in found)
 
 
 def _line(product: catalog_api.Product, quantity: Decimal) -> records.Line:

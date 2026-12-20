@@ -31,6 +31,37 @@ async def _wanted(
     return wanted
 
 
+async def _grouped(
+    conn: AsyncConnection[Any], lines: Sequence[records.Line]
+) -> dict[int, list[records.Line]]:
+    """The lines by the catalog product asked for; the asked id when it is gone."""
+    grouped: dict[int, list[records.Line]] = {}
+    for line in lines:
+        product = await catalog_api.get_product(conn, _AREAS, line.asked_product_id)
+        key = line.asked_product_id if product is None else product.id
+        grouped.setdefault(key, []).append(line)
+    return grouped
+
+
+async def requantified(
+    conn: AsyncConnection[Any], lines: Sequence[records.Line], wanted: Mapping[int, Decimal]
+) -> list[records.Line]:
+    """The lines at the quantities the sale asks now; a product it dropped is not asked.
+
+    A product whose lines already add up to what the sale asks keeps them; one with a new
+    quantity keeps its first line at that quantity; one absent from the sale is dropped.
+    """
+    grouped = await _grouped(conn, lines)
+    kept: list[records.Line] = []
+    for key, group in grouped.items():
+        quantity = wanted.get(key, Decimal(0))
+        if quantity == sum((line.quantity for line in group), Decimal(0)):
+            kept.extend(group)
+        elif quantity > 0:
+            kept.append(replace(group[0], quantity=quantity))
+    return kept or list(lines)
+
+
 async def difference(
     conn: AsyncConnection[Any], request: records.Request, texts: Mapping[str, str]
 ) -> tuple[str, str] | None:
@@ -40,12 +71,10 @@ async def difference(
     if wanted is None or version is None or request.state != "accepted":
         return None
     ordered: dict[int, records.Line] = {}
-    for line in await records.version_lines(conn, version.id):
-        product = await catalog_api.get_product(conn, _AREAS, line.asked_product_id)
-        key = line.asked_product_id if product is None else product.id
-        if key in ordered:
-            line = replace(line, quantity=ordered[key].quantity + line.quantity)
-        ordered[key] = line
+    grouped = await _grouped(conn, await records.version_lines(conn, version.id))
+    for key, group in grouped.items():
+        total = sum((line.quantity for line in group), Decimal(0))
+        ordered[key] = replace(group[0], quantity=total)
     asked, bought = [], []
     for key, line in ordered.items():
         if (quantity := wanted.get(key, Decimal(0))) != line.quantity:
