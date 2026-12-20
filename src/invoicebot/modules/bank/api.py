@@ -36,6 +36,7 @@ from invoicebot.modules.bank import backfill, ids, intake, store
 from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
 from invoicebot.modules.bank.handler import BankHandler
 from invoicebot.modules.bank.names import month_name
+from invoicebot.modules.bank.new_account import bank_name_fits, example_file_name, new_account
 from invoicebot.modules.bank.reminder import reminder_tasks
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
 from invoicebot.modules.bank.texts_es import BANK, STATEMENTS
@@ -58,8 +59,10 @@ __all__ = [
     "answer_difference",
     "answer_line",
     "answered_lines",
+    "bank_name_fits",
     "build",
     "closed_months",
+    "example_file_name",
     "host_accounts",
     "link_line",
     "linked_lines",
@@ -68,6 +71,7 @@ __all__ = [
     "matched_months",
     "month_lines",
     "month_name",
+    "new_account",
     "open_difference",
     "open_line",
     "open_lines",
