@@ -18,6 +18,10 @@ the kernel's summary. All new tests have an `R-K46` docstring. Test files: `test
   `ask`/`edit` handlers hold no `Config`, so a re-post needs its own path through `pipeline/`. Not built here.
 - **"Después" on the portal, captcha, fetch, delivery and bounce questions.** Each is a separate question with its own
   state and expiry; one PR each, after the owner picks the wording.
+- **Parked invoice.** On an invoice parked (PENDING_USER) under BR-R03 or BR-R04, a value button of BR-E09 still answers
+  and unparks it, but "Volver" (the `edit` press) gets BR-S02, as [Corregir] does today (`VALID_STATES` and
+  `_resumes_parked` in `pipeline/actions.py`). Known shortcut; letting `edit` resume a parked invoice that has a field
+  pinned is a change to `actions.py` for the owner to decide.
 - BR-R03/R04/R09/D06, S10, E03, V02/03/06 and K-010/K-011 keep "Cancelar" and "Descartar" (no change, as in the table).
 
 ## Step 1: the button text `[inline: copy]`
