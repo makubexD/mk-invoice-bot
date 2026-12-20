@@ -82,6 +82,10 @@ class TaxFiling:
         if (entry := await _filable(ctx, msg, entry_arg)) is None:
             return
         months = _closed(self._tax, kernel_screens.today(ctx))
+        if not months:
+            buttons = [screens.button("open", ctx.texts[texts_es.BACK], entry.id)]
+            await screens.reply(ctx, texts_es.NO_MONTHS, buttons)
+            return
         if page * _PAGE >= len(months):
             page = 0
         part = months[page * _PAGE : (page + 1) * _PAGE]

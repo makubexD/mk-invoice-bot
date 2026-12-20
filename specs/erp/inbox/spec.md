@@ -58,6 +58,7 @@ module ships off. Every name, number and address here and in the tests is invent
 | BZ-044 | Volveré a mostrar los correos nuevos de {sender}.                                                    |
 | BZ-045 | Guardando los archivos…                                                                              |
 | BZ-046 | Ese gasto ya no admite archivos.                                                                     |
+| BZ-048 | Todavía no hay ningún mes de impuestos cerrado. El correo sigue en la lista.                         |
 
 ## Decisions
 
