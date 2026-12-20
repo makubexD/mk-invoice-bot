@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from invoicebot.kernel.config import ErpConfig, FolderId, TimeOfDay
 from invoicebot.kernel.live_settings import DAY_OF_MONTH_MAX
+from invoicebot.kernel.mail_address import is_mail_address
 
 _NAME_MAX = 40
 
@@ -40,6 +41,7 @@ class BankAccount(BaseModel):
     # The prefix keeps a config slip from trying another secret, a token or a SOL key, as a password (E-D125).
     password_secret: str | None = Field(default=None, pattern=r"^bank_[a-z0-9_]{1,36}$")
     active: bool = True
+    by_mail: bool = False
 
     @property
     def first(self) -> tuple[int, int]:
@@ -70,7 +72,16 @@ class BankSettings(BaseModel):
     reminder_day: int = Field(1, ge=1, le=DAY_OF_MONTH_MAX)
     reminder_at: TimeOfDay = time(9, 0)
     reminder_at_2: TimeOfDay = time(18, 0)
+    mail_sender: str = ""
     accounts: tuple[BankAccount, ...] = Field(min_length=1)
+
+    @field_validator("mail_sender")
+    @classmethod
+    def _bare_mail_sender(cls, value: str) -> str:
+        address = value.strip().lower()
+        if address and not is_mail_address(address):
+            raise ValueError("mail_sender must be one bare mail address")
+        return address
 
     @model_validator(mode="after")
     def _accounts_are_distinct(self) -> Self:

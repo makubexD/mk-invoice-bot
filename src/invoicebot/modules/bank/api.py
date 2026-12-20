@@ -25,6 +25,7 @@ from invoicebot.kernel.live_settings import (
     FolderKind,
     LiveSection,
     Setting,
+    TextKind,
     TimeKind,
 )
 from invoicebot.kernel.notices import admins
@@ -150,6 +151,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("bank needs Drive folders, the PDF unlocker and the media seam")
     items = (
         Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look)),
+        Setting("bank.mail_sender", FILES, "BA-039", TextKind(), "BA-040"),
         Setting("bank.reminder_day", SCHEDULES, "BA-013", DayKind()),
         Setting("bank.reminder_at", SCHEDULES, "BA-014", TimeKind()),
         Setting("bank.reminder_at_2", SCHEDULES, "BA-019", TimeKind()),
