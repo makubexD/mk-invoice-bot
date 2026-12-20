@@ -138,7 +138,8 @@ async def test_last_month_missing_sends_ba_001_and_opens_the_focus(db_pool: Pool
     (payload,) = await _sent(db_pool)
     assert payload["text"] == (
         "Admin · Estados de cuenta · noviembre\n"
-        "Faltan por enviar (2):\nBanco A · soles\nBanco B · dólares\nEnvíamelos como PDF o juntos en un .zip, en cualquier orden."
+        "Faltan por enviar (2):\nBanco A · soles\nBanco B · dólares\n"
+        "Envíamelos como PDF o juntos en un .zip, en cualquier orden."
     )
     assert _titles(payload) == ["Confirmar", "Más tarde", "Ver carpeta"]
     assert await _focus(db_pool) == ("bank", ids.WAITING)
