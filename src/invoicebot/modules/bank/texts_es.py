@@ -104,7 +104,7 @@ BANK = Catalog(
         ),
         "BA-040": "Nombre de estados",
         "BA-041": (
-            "Ese nombre no sirve. Usa {{año}}, {{mes}}, {{moneda}} y {{cuenta}} ({{banco}} es opcional), "
+            "Ese nombre no sirve. Usa entre llaves año, mes, moneda y cuenta (banco es opcional), "
             "una vez cada uno, en 60 caracteres como máximo. Solo letras, números, espacios y _ - . ( )."
         ),
         "BA-101": "Enviar estados",
