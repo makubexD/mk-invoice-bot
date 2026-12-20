@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -23,6 +25,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
 )
 from integration.test_purchases_prices import _draft, _rows
 from integration.test_purchases_supplier import _press, _seed, _titles
+from invoicebot.modules.purchases import payments
 from invoicebot.store.db import Pool
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("clean_paying")]
@@ -184,6 +187,31 @@ async def test_a_cancelled_expense_takes_no_payment(db_pool: Pool, tmp_path: Pat
     replies = await pay(chat, request, "5")
 
     assert "anulado" in replies[-1].text
+    assert len(await _rows(db_pool, _PAYMENTS)) == 1
+
+
+async def test_a_payment_losing_to_a_cancel_says_the_expense_is_cancelled(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-Q65: a cancel committed after the check makes the payment say CP-172, not K-001."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+    await pay(chat, request, "10")
+    await chat.press(f"com_pay_{request}")
+    replies = await chat.send("5")
+    await chat.press(_press(replies, "Banco A"))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = now()")
+
+    real_shown = payments.expenses_api.shown
+
+    async def stale_shown(conn: Any, expense_id: int, payment: Any = None) -> Any:
+        return replace(await real_shown(conn, expense_id, payment), cancelled=False)
+
+    monkeypatch.setattr(payments.expenses_api, "shown", stale_shown)
+    refused = await chat.send_file(*_PROOF)
+
+    assert refused[-1].rule_id == "CP-172"
     assert len(await _rows(db_pool, _PAYMENTS)) == 1
 
 

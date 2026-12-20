@@ -36,6 +36,7 @@ from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.book import Correction, NewIncome
 from invoicebot.modules.expenses.book_load import BookLoad, Difference
 from invoicebot.modules.expenses.book_load import load as load_book
+from invoicebot.modules.expenses.changes import ExpenseMoved
 from invoicebot.modules.expenses.copy import tab_refusal as refuse_copy_tab
 from invoicebot.modules.expenses.door import (
     PaymentShown,
@@ -78,6 +79,7 @@ __all__ = [
     "Correction",
     "Difference",
     "Expense",
+    "ExpenseMoved",
     "ExpensesDenied",
     "ExpensesEnv",
     "MailFiled",
@@ -343,11 +345,10 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     if expense.state == "cancelled":
         raise ValueError(f"expense {expense.number} is cancelled")
     fields = _invoice_fields(invoice) if kind == "invoice" else None
-    if fields is not None:
-        await expenses.lock_for_naming(conn, expense.id)  # a filing that commits later waits here
-        expense = await _require_change(conn, areas, person, expense_id)
-        if expense.state == "cancelled":
-            raise ValueError(f"expense {expense.number} is cancelled")
+    await expenses.lock_for_naming(conn, expense.id)  # a filing that commits later waits here
+    expense = await _require_change(conn, areas, person, expense_id)
+    if expense.state == "cancelled":
+        raise ValueError(f"expense {expense.number} is cancelled")
     if fields is not None and (
         expense.invoice_state == "filed" or await changes.number_taken(conn, expense.party_id, fields[1])
     ):

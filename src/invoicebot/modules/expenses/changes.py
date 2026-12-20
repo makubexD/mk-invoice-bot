@@ -36,18 +36,23 @@ _MISSING_LABELS = {"guia": "guía", "quote": "cotización"}
 _REWRITABLE_ROWS = "expense_id = %s AND state = 'pending' AND sheet_row IS NULL"
 
 
+class ExpenseMoved(ValueError):
+    """The expense changed while the person was answering and no longer takes the change."""
+
+
 async def _open(conn: Conn, expense_id: int) -> Expense:
     """Return the expense, locked until commit so what a change checked still holds when it writes.
 
     Raises:
-        ValueError: it does not exist or is cancelled.
+        ExpenseMoved: it is cancelled.
+        ValueError: it does not exist.
     """
     await expenses.lock_for_naming(conn, expense_id)
     expense = await expenses.get(conn, expense_id)
     if expense is None:
         raise ValueError(f"no expense {expense_id}")
     if expense.state == "cancelled":
-        raise ValueError(f"expense {expense.number} is cancelled")
+        raise ExpenseMoved(f"expense {expense.number} is cancelled")
     return expense
 
 
@@ -188,7 +193,7 @@ async def mark_no_invoice(conn: Conn, expense_id: int, *, actor: str, now: datet
     """Say no invoice will come; refused once an invoice is filed (R-G14)."""
     expense = await _open(conn, expense_id)
     if expense.invoice_state == "filed":
-        raise ValueError(f"expense {expense.number} already has its invoice")
+        raise ExpenseMoved(f"expense {expense.number} already has its invoice")
     await conn.execute(
         "UPDATE expenses_expenses SET invoice_state = 'not_applicable' WHERE id = %s", (expense.id,)
     )
@@ -217,7 +222,7 @@ async def cancel(conn: Conn, expense_id: int, *, actor: str, now: datetime) -> N
     """Cancel an expense that has no payment; its number and folder name stay used (R-G8, R-G12)."""
     expense = await _open(conn, expense_id)
     if await expenses.payments(conn, expense.id):
-        raise ValueError(f"expense {expense.number} has a payment")
+        raise ExpenseMoved(f"expense {expense.number} has a payment")
     await conn.execute(
         "UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = %s WHERE id = %s", (now, expense.id)
     )

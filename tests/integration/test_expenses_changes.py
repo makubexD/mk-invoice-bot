@@ -303,15 +303,22 @@ async def _race(pool: Pool, first: Change, second: Change) -> tuple[Expense, str
             async with two.transaction():
                 await second(two, expense.id)
 
-        async with one.transaction():
-            await first(one, expense.id)
-            task = asyncio.create_task(_second())
-            await _until_blocked_or_done(one, two, task)
+        task: asyncio.Task[None] | None = None
         try:
-            await task
-            refused = ""
-        except ValueError as err:
-            refused = str(err)
+            async with one.transaction():
+                await first(one, expense.id)
+                task = asyncio.create_task(_second())
+                await _until_blocked_or_done(one, two, task)
+            try:
+                await task
+                refused = ""
+            except ValueError as err:
+                refused = str(err)
+        finally:
+            if task is not None:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
     async with pool.connection() as check:
         stored = await expenses.get(check, expense.id)
     assert stored is not None

@@ -30,7 +30,7 @@ from invoicebot.kernel import store
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.expenses import changes, expenses
+from invoicebot.modules.expenses import changes, expenses, screens_actions
 from invoicebot.modules.expenses.records import Expense, InvoiceFile, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account
 
@@ -259,6 +259,27 @@ async def test_a_payment_between_the_question_and_the_answer_stops_the_cancel(
     replies = await chat.press(asked[0].buttons[0].id)
 
     assert [r.rule_id for r in replies] == ["GA-009"]
+    assert (await _stored(db_pool, expense)).state == "open"
+
+
+async def test_the_void_confirm_losing_to_a_payment_shows_the_card(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G12: when the cancelled check is stale, the confirm shows the current card, not K-001."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    asked = await chat.press(f"gas_void_{expense.id}")
+    async with db_pool.connection() as conn:
+        await changes.add_payment(conn, expense.id, PAID, actor=OWNER, now=OPENED)
+
+    async def stale_unpaid(ctx: Any, expense_id: int | None) -> Expense | None:
+        return await screens_actions.allowed_expense(ctx, expense_id, "cancel")
+
+    monkeypatch.setattr(screens_actions, "_unpaid", stale_unpaid)
+    replies = await chat.press(asked[0].buttons[0].id)
+
+    assert [r.rule_id for r in replies] == ["GA-009"]
+    assert "Anular" not in _titles(replies)
     assert (await _stored(db_pool, expense)).state == "open"
 
 
