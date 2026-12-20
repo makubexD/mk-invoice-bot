@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from pydantic import BaseModel, ConfigDict, Field
 
-from integration.admin_chat import OWNER, Pool, titles
+from integration.admin_chat import OWNER, Chat, Pool, titles
 from integration.settings_shop import Shop, start
 from integration.test_admin_settings_change import Owner
 from invoicebot.channels.base import OutboundMessage
@@ -198,6 +198,41 @@ async def test_a_text_is_saved_trimmed_even_when_it_is_a_command_word(owner: Own
     await _save(owner, "shop.prefix", "  gastos  ")
 
     assert await owner.rows() == {"shop.prefix": "gastos"}
+
+
+async def test_one_admin_saving_the_same_text_again_keeps_who_and_when(owner: Owner) -> None:
+    """R-G50: saving the same value keeps the first admin's row, yet audits the second admin."""
+    await _save(owner, "shop.prefix", "gastos")
+    async with owner.chat.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT changed_by, changed_at FROM k_settings WHERE key = %s", ("shop.prefix",)
+        )
+        stored = await cur.fetchone()
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES ('ana', 'admin', 'yo')"
+        )
+    assert stored is not None
+    ana = Owner(Chat(owner.chat.pool, owner.chat.front_door, "telegram", person="ana"), owner.shop)
+
+    await _save(ana, "shop.prefix", "gastos")
+
+    async with owner.chat.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT changed_by, changed_at FROM k_settings WHERE key = %s", ("shop.prefix",)
+        )
+        kept = await cur.fetchone()
+        cur = await conn.execute(
+            "SELECT actor_profile_id, action, subject, at FROM k_audit "
+            "WHERE action = 'setting_changed' ORDER BY id"
+        )
+        audits = await cur.fetchall()
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = 'ana'")
+    assert kept == stored
+    assert [(actor, action, subject) for actor, action, subject, _at in audits] == [
+        (OWNER, "setting_changed", "shop.prefix"),
+        ("ana", "setting_changed", "shop.prefix"),
+    ]
+    assert audits[1][3] > stored[1]
 
 
 @pytest.mark.parametrize("typed", ["7:05", "07:05"])
