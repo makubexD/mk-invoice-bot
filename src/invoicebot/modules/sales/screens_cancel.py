@@ -7,6 +7,7 @@ from typing import Final
 
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import api as purchases_api
 from invoicebot.modules.sales import drafts, mail_records, payments, records
@@ -19,7 +20,7 @@ _NOTE_MAX: Final = 500
 #: By the word a money button carries: its title and the note it keeps.
 _MONEY: Final = {"back": ("VE-169", "VE-514"), "favor": ("VE-163", "VE-515")}
 _OTHER: Final = "other"
-#: A list shows this many purchases beside "Dejarlas"; one of them gives way to "Más" (R-Q19).
+#: A list shows this many purchases beside "Dejarlas"; "Más" and "Volver" take rows from it (R-Q19, R-K45).
 _PURCHASE_ROWS: Final = 9
 
 
@@ -149,13 +150,20 @@ async def _offer_purchases(ctx: ModuleContext, quote: records.Quote, offset: int
         await ctx.reply("VE-099", record=quote.number, number=quote.number, n=others)
     # shortcut: the offset counts rows of a list read again, so after a cancellation "Más" can skip
     # one; it takes more than nine open purchases of one sale.
-    shown, room = mine[offset:], _PURCHASE_ROWS
-    more: tuple[Button, ...] = ()
-    if len(shown) > room:
+    shown = mine[offset:]
+    # "Volver" leaves one row fewer for the purchases while it shows; "Más" takes one more.
+    room = _PURCHASE_ROWS - (1 if offset else 0)
+    has_more = len(shown) > room
+    if has_more:
         room -= 1
-        more = (button("cbuys", ctx.texts["VE-177"], f"{quote.id}_{offset + room}"),)
     rows = [await _purchase_row(ctx, request) for request in shown[:room]]
-    buttons = (*rows, *more, button("open", ctx.texts["VE-172"], quote.id))
+    turns = page_turns(
+        offset,
+        has_more,
+        button("cbuys", ctx.texts["VE-177"], f"{quote.id}_{offset + room}"),
+        button("cbuys", ctx.texts["VE-139"], f"{quote.id}_0"),
+    )
+    buttons = (*rows, *turns, button("open", ctx.texts["VE-172"], quote.id))
     await ctx.reply("VE-085", record=quote.number, buttons=buttons, number=quote.number, n=len(mine))
 
 
