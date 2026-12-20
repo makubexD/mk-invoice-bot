@@ -113,7 +113,7 @@ async def test_the_accountants_copy_takes_only_an_empty_tab_or_its_own(db_pool: 
     sheet.seed("theirs", "Notas", 3, [None] * 25 + ["x"])
 
     assert await refusal(task.transaction, "theirs", "Vacia") is None
-    assert await refusal(task.transaction, "theirs", "Notas") == "GA-542"
+    assert await refusal(task.transaction, "theirs", "Notas") == "K-524"
 
     settings = live.current
     await copy.refresh(task.transaction, sheet, settings.book, settings.accountants_copy, NOW)
@@ -126,7 +126,7 @@ async def test_the_accountants_copy_takes_only_an_empty_tab_or_its_own(db_pool: 
     moved = written.model_copy(update={"tab": "Nueva"})
     await copy.refresh(task.transaction, sheet, settings.book, moved, NOW)
     # The old target is no longer the bot's: someone may have reused it.
-    assert await refusal(task.transaction, written.spreadsheet_id, written.tab) == "GA-542"
+    assert await refusal(task.transaction, written.spreadsheet_id, written.tab) == "K-524"
     assert await refusal(task.transaction, moved.spreadsheet_id, moved.tab) is None
     before = (dict(sheet.grid), list(sheet.writes), list(sheet.hidden))
     await refusal(task.transaction, "theirs", "Notas")

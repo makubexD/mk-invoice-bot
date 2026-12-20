@@ -28,6 +28,7 @@ from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin import module_accounts, texts_es
+from invoicebot.modules.expenses.api import refuse_copy_tab
 from invoicebot.queue.outbox import OutboxSender
 
 pytestmark = pytest.mark.usefixtures("empty_settings")
@@ -465,6 +466,34 @@ async def test_a_checked_sheet_stores_its_file_and_tab(switching: Chat, db_pool:
     stored = await _stored(db_pool)
     assert stored["setup/modules.expenses.book.spreadsheet_id"] == "sheet-1234567890"
     assert stored["setup/modules.expenses.book.tab"] == "Gastos"
+
+
+@_ASYNC
+async def test_a_copy_tab_holding_data_is_refused_while_the_module_is_off(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A20, R-A33: the refusal is sent although the expenses catalog is not loaded."""
+
+    class _Filled:
+        async def is_empty(self, _spreadsheet_id: str, _tab: str) -> bool:
+            return False
+
+    async def refuse(_account: str, tx: Any, spreadsheet_id: str, tab: str) -> str | None:
+        return await refuse_copy_tab(cast(Any, _Filled()), tx, spreadsheet_id, tab)
+
+    control.copy_tab_refusal = refuse  # type: ignore[method-assign]  # the real expenses check
+    await _pick_account(switching, "Gastos", "Cuenta Google")
+    await _field(switching, "Gastos", "Copia contable")
+    [tabs] = await _checked(switching, _SHEET_LINK)
+
+    before = len(switching.fake.sent)
+    await switching.press(tabs, "Gastos")
+    await switching.settle()
+    await OutboxSender(switching.pool, {switching.channel: switching.fake.transport()}).send_pending()
+    [refused] = switching.fake.sent[before:]
+
+    assert "La pestaña «Gastos» ya tiene datos" in refused.text
+    assert list(await _stored(db_pool)) == ["setup/modules.expenses.account"]
 
 
 @_ASYNC

@@ -121,8 +121,6 @@ EXPENSES = Catalog(
         "GA-548": "Escribe los días, de 0 a 90.",
         "GA-540": "La copia de los contadores no puede estar en el mismo archivo que el libro.",
         "GA-541": "La primera fila es un número desde 7.",
-        "GA-542": "La pestaña «{tab}» ya tiene datos y la copia los borraría. Crea una pestaña vacía "
-        "y pega el enlace otra vez.",
         "GA-532": "Del correo (revisa quién lo envió):",
         "GA-533": "{doc}: {sender} «{subject}»",
         "GA-534": "remitente desconocido",
