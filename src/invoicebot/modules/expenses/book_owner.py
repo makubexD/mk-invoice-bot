@@ -135,18 +135,22 @@ async def read_money(sheets: SheetValues, book: BookSettings) -> list[SheetMoney
     return found
 
 
-async def _append_unresolved(tx: Tx) -> bool:
-    """Tell whether a bot row waits on its append; a held row (written, then changed) does not block."""
-    async with tx() as conn:
-        cur = await conn.execute(
-            "SELECT EXISTS (SELECT 1 FROM expenses_book_rows r "
+async def _append_unresolved(tx: Tx, book: BookSettings) -> bool:
+    """Tell whether a bot row of ``book`` waits on its append.
+
+    A held row (written, then changed) does not block.
+    """
+    async with tx() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute(
+            "SELECT * FROM expenses_book_rows r "
             "WHERE r.origin = 'bot' AND r.state = 'pending' AND r.sheet_row IS NOT NULL "
             "AND NOT EXISTS (SELECT 1 FROM k_audit a WHERE a.module = 'expenses' AND a.action = %s "
-            "AND a.detail->>'book_row' = r.id::text))",
+            "AND a.detail->>'book_row' = r.id::text)",
             (LANDED,),
         )
-        found = await cur.fetchone()
-        return bool(found and found[0])
+        rows = await cur.fetchall()
+    # A row with no stored tab was appended to the configured book (book.book_of).
+    return any(row.tab is None or _held_in(row, book) for row in rows)
 
 
 def _held_in(row: BookRow, book: BookSettings) -> bool:
@@ -241,14 +245,18 @@ async def _claim_unfinished(
 
 
 def _unfinished_in_sheet(
-    row: BookRow, values: BookRow | None, free: dict[int, _SheetRow], concepts: set[str]
+    row: BookRow,
+    values: BookRow | None,
+    free: dict[int, _SheetRow],
+    concepts: set[str],
+    held: dict[str, int],
 ) -> tuple[BookRow, int | None] | None:
     """Return the unfinished values and the sheet row holding them, if the sync may take them.
 
     They are taken at the row's own place when the sheet holds them there. Else, when no free row
-    holds them, the normal own-values path applies; when a free row holds the row's own values that
-    is not one of those holding them, or several hold them, the place is ``None``: the bot row is
-    unsure.
+    holds them that no present owner row accounts for, the normal own-values path applies; when a
+    free row holds the row's own values that is not one of those holding them, or several hold them,
+    the place is ``None``: the bot row is unsure.
     """
     if values is None:
         return None
@@ -256,7 +264,11 @@ def _unfinished_in_sheet(
     place = row.sheet_row if row.sheet_row in free else None
     if place is not None and same_values(free[place].cells, values, unfinished_concepts):
         return values, place
-    found = [n for n, sheet in free.items() if same_values(sheet.cells, values, unfinished_concepts)]
+    found = [
+        n
+        for n, sheet in free.items()
+        if same_values(sheet.cells, values, unfinished_concepts) and _unheld(free, held, sheet.digest)
+    ]
     if not found:
         return None
     own = [n for n, sheet in free.items() if same_values(sheet.cells, row, concepts)]
@@ -322,7 +334,7 @@ async def _match_present(
             await _drop_correction(conn, now, row)
         await _claim_plain(conn, row, place, free)
         return "matched"
-    taken = _unfinished_in_sheet(row, correction, free, concepts)
+    taken = _unfinished_in_sheet(row, correction, free, concepts, held)
     if taken is not None:
         values, at = taken
         if at is None:
@@ -562,13 +574,13 @@ async def sync_owner_rows(
 ) -> OwnerSync:
     """Record the book's rows the bot does not hold and retire the ones that left it (R-G17).
 
-    It waits (``skipped``) while an append is unresolved, since the sheet then holds a row the bot is still
-    claiming. Identical rows are told apart by their occurrence; a row is never deleted. Rows of another
-    spreadsheet or tab, such as last year's, are neither matched nor retired (E-D092). New rows are
-    marked ``origin``.
+    It waits (``skipped``) while a pending append of the configured book is unresolved, since the sheet then
+    holds a row the bot is still claiming; a pending row of another spreadsheet or tab does not block.
+    Identical rows are told apart by their occurrence; a row is never deleted. Rows of another spreadsheet
+    or tab, such as last year's, are neither matched nor retired (E-D092). New rows are marked ``origin``.
     """
     async with BOOK_LOCK:
-        if await _append_unresolved(tx):
+        if await _append_unresolved(tx, book):
             return OwnerSync(0, [], skipped=True)
         free = {found.number: found for found in await _read_sheet(sheets, book)}
         read = len(free)

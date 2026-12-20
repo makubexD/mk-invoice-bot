@@ -49,7 +49,9 @@ async def run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = False) -> N
     """File what is staged, bring the book and its copy up to date and send the questions that follow.
 
     With ``itf_on`` and the owner sync done, the calculated ITF rows are also written or corrected
-    (R-G41). Unreachable storage leaves the rest for the next run; a refusal skips only what was refused.
+    (R-G41). Stale rows are rewritten only once the owner sync has run, since a rewrite writes at
+    stored places. Unreachable storage leaves the rest for the next run; a refusal skips only what was
+    refused.
 
     Raises:
         TaskDegraded: storage was unavailable or refused something, after everything else was done.
@@ -60,10 +62,11 @@ async def run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = False) -> N
         try:
             await _file_staged(env, task, refused)
             synced = await _sync_book(env, task, refused)
-            if itf_on and synced:
-                await _sync_itf(env, task, refused)
-                await _match_statements(env, task, refused)
-            await _rewrite_stale(env, task, refused)
+            if synced:
+                if itf_on:
+                    await _sync_itf(env, task, refused)
+                    await _match_statements(env, task, refused)
+                await _rewrite_stale(env, task, refused)
             await _copy_book(env, task, refused)
             await _generate_book(env, task, refused)
         except StorageUnavailable as err:

@@ -14,6 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import FakeSheet
+from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import book, book_owner, expenses
 from invoicebot.modules.expenses.records import BookRow, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account, BookSettings
@@ -357,3 +358,43 @@ async def test_a_held_book_row_does_not_stop_the_owner_sync(db_pool: Pool) -> No
     result = await _sync(db_pool, sheet)
     assert result.skipped is False
     assert result.added == 2
+
+
+async def test_a_pending_row_in_another_tab_does_not_stop_the_owner_sync(db_pool: Pool) -> None:
+    """R-G17: only a pending bot row of the configured book makes the owner sync wait."""
+    sheet = FakeSheet()
+    await _open_expense(db_pool, sheet)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET sheet_row = 30, spreadsheet_id = %s, tab = '2025'",
+            (BOOK.spreadsheet_id,),
+        )
+    _owner(sheet, 9, "ITF")
+
+    result = await _sync(db_pool, sheet)
+
+    assert (result.skipped, result.added) == (False, 1)
+
+
+async def test_an_unfinished_correction_on_an_owner_line_leaves_the_owner_row_present(
+    db_pool: Pool,
+) -> None:
+    """R-G17: an unfinished correction never claims a line a present owner row accounts for."""
+    sheet = FakeSheet()
+    _owner(sheet, 7, "Cliente COT-2", day="14/11/2026", amount="250.00")
+    await _sync(db_pool, sheet)
+    old = book.NewIncome(ACCOUNT, date(2026, 11, 14), Decimal("100.00"), "PEN", "Cliente COT-1")
+    new = book.NewIncome(ACCOUNT, date(2026, 11, 14), Decimal("250.00"), "PEN", "Cliente COT-2")
+    async with db_pool.connection() as conn:
+        row_id = await book.record_income(conn, old, ref="r1", actor="bot", now=NOW)
+    await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
+    sheet.after_write = lambda: sheet.fail("read")
+    with pytest.raises(StorageUnavailable):
+        await book.correct_income(db_pool.connection, sheet, BOOK, row_id, new, actor="bot", now=NOW)
+    sheet.after_write = None
+    del _grid(sheet)[8]
+
+    await _sync(db_pool, sheet)
+
+    owner = next(r for r in await _rows(db_pool) if r.origin == "owner")
+    assert (owner.state, owner.sheet_row) == ("present", 7)

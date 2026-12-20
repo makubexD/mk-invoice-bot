@@ -124,7 +124,8 @@ async def _retry_confirmations(
 ) -> StorageRefused | None:
     """Retry the ITF confirmation of each matched line whose row still reads calculated (R-G43).
 
-    A row whose tab is no longer in its spreadsheet is skipped: its stored place is stale.
+    A row whose tab is no longer in its spreadsheet is skipped: its stored place is stale. A refusal
+    reading the tabs is collected like a refused confirmation, so the run goes on.
     """
     async with task.transaction() as conn:
         links = await bank_api.linked_lines(conn)
@@ -139,9 +140,10 @@ async def _retry_confirmations(
             continue
         if not _needs_itf_retry(row, account.currency, amount):
             continue
-        if not await _tab_exists(env, row, tabs):
-            continue
         try:
+            if not await _tab_exists(env, row, tabs):
+                logger.warning("book row %s: tab missing; ITF retry skipped", row.id)
+                continue
             await _confirm_itf(env, task, account.currency, [row.id], {row.id: row})
         except StorageRefused as err:
             if refused is None:
