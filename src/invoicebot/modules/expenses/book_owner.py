@@ -6,9 +6,10 @@ The first load is the same read with the rows marked ``backfill`` (R-G36).
 from __future__ import annotations
 
 import hashlib
+import logging
 import unicodedata
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
@@ -18,18 +19,25 @@ from psycopg.rows import class_row
 
 from invoicebot.kernel import store
 from invoicebot.kernel.storage import Cell, SheetValues
-from invoicebot.modules.expenses import expenses, names
+from invoicebot.modules.expenses import expenses, matching, names
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.book import (
     BOOK_LOCK,
     ITF_CONCEPTS,
     LANDED,
+    Correction,
+    book_of,
     match_concepts,
+    row_values,
+    same_amount,
     same_values,
+    settle_earlier_attempt,
     target_concept,
 )
 from invoicebot.modules.expenses.records import BookRow, Expense, Tx
 from invoicebot.modules.expenses.settings import BookSettings
+
+logger = logging.getLogger(__name__)
 
 Conn = AsyncConnection[Any]
 
@@ -47,6 +55,9 @@ _IDEM_PREFIX = "own:"
 #: The amount columns hold numeric(12, 2).
 _AMOUNT_LIMIT = Decimal("1e10")
 _CENT = Decimal("0.01")
+#: Rows the owner sync matches by the digest of their cells A to G and K.
+_OWNER_ORIGINS = ("owner", "backfill")
+_CELL_INDEX = {"D": 3, "E": 4, "F": 5, "G": 6}
 
 #: How a row the bot did not write was first seen: by a sync, or by the first load.
 Origin = Literal["owner", "backfill"]
@@ -158,12 +169,14 @@ async def _book_rows(conn: Conn, *origins: str) -> list[BookRow]:
         return await cur.fetchall()
 
 
-async def _audit(conn: Conn, now: datetime, row: BookRow, action: str, detail: dict[str, Any]) -> None:
+async def _audit(
+    conn: Conn, now: datetime, row: BookRow, action: str, detail: dict[str, Any], *, actor: str
+) -> None:
     expense = await expenses.get(conn, row.expense_id) if row.expense_id is not None else None
     if expense is not None:
-        await audit_change(conn, now, _ACTOR, action, expense.number, detail)
+        await audit_change(conn, now, actor, action, expense.number, detail)
     else:
-        await store.audit(conn, now, store.AuditEntry(_ACTOR, "expenses", action, f"book:{row.id}", detail))
+        await store.audit(conn, now, store.AuditEntry(actor, "expenses", action, f"book:{row.id}", detail))
 
 
 async def _set_sheet_row(conn: Conn, row: BookRow, sheet_row: int) -> None:
@@ -173,7 +186,7 @@ async def _set_sheet_row(conn: Conn, row: BookRow, sheet_row: int) -> None:
 
 async def _mark_gone(conn: Conn, now: datetime, row: BookRow) -> None:
     await conn.execute("UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row.id,))
-    await _audit(conn, now, row, "book_row_gone", {"sheet_row": row.sheet_row})
+    await _audit(conn, now, row, "book_row_gone", {"sheet_row": row.sheet_row}, actor=_ACTOR)
 
 
 async def _held_digests(conn: Conn, book: BookSettings) -> dict[str, int]:
@@ -423,3 +436,208 @@ async def sync_owner_rows(
             gone = await _match_bot_rows(conn, now, book, free)
             added, owner_gone = await _match_owner_rows(conn, now, book, free, origin)
     return OwnerSync(added, [*gone, *owner_gone], skipped=False, read=read, unreadable=unreadable)
+
+
+@dataclass(frozen=True)
+class AmountCorrection:
+    """The amount one book row should hold in a direction and currency (R-G44)."""
+
+    row_id: int
+    direction: matching.Direction
+    currency: str
+    amount: Decimal
+
+
+@dataclass(frozen=True)
+class _Edit:
+    """One amount correction in flight: its stored row, new values and sheet column."""
+
+    row: BookRow
+    new: BookRow
+    letter: str
+    amount: Decimal
+    actor: str
+    now: datetime
+
+
+@dataclass(frozen=True)
+class _Location:
+    """Where a present book row sits on the sheet, or why it was not found."""
+
+    sheet_row: int | None
+    ambiguous: bool = False
+    already: bool = False
+
+
+async def correct_amount(
+    tx: Tx,
+    sheets: SheetValues,
+    book: BookSettings,
+    fix: AmountCorrection,
+    *,
+    actor: str,
+    now: datetime,
+) -> Correction:
+    """Write ``fix.amount`` into one book row's amount cell, on the sheet and in the database (R-G44).
+
+    Works for any origin and kind; the row's other amounts stay. A pending row changes only in the
+    database, settling an earlier attempt first. A present row is found as a rewrite finds it and is
+    never marked gone; a missing row or a row already gone is ``not_found``, and an ambiguous one
+    ``ambiguous``. A sheet row already holding the new amount is not written again. The owner sync's
+    key of an owner or backfill row is recomputed in the same database update so the next sync keeps
+    it. An empty target amount raises ``ValueError``.
+    """
+    async with BOOK_LOCK:
+        row = await _amount_row(tx, fix.row_id)
+        if row is not None and row.state == "pending" and row.sheet_row is not None:
+            _, held = await settle_earlier_attempt(tx, sheets, book, row, now)
+            row = None if held else await _amount_row(tx, fix.row_id)
+        if row is None or row.state == "gone":
+            return "not_found"
+        edit = _edit_for(row, fix, actor=actor, now=now)
+        if row.state == "pending":
+            await _store_amount(tx, edit, row.sheet_row, None)
+            return "corrected"
+        return await _correct_amount(tx, sheets, book, edit)
+
+
+async def _amount_row(tx: Tx, row_id: int) -> BookRow | None:
+    async with tx() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute("SELECT * FROM expenses_book_rows WHERE id = %s", (row_id,))
+        return await cur.fetchone()
+
+
+def _edit_for(row: BookRow, fix: AmountCorrection, *, actor: str, now: datetime) -> _Edit:
+    letter, current, new = _amount_change(row, fix)
+    if current is None:
+        raise ValueError(f"book row {row.id} has no {fix.direction} amount in {fix.currency}")
+    return _Edit(row=row, new=new, letter=letter, amount=fix.amount, actor=actor, now=now)
+
+
+def _amount_change(row: BookRow, fix: AmountCorrection) -> tuple[str, Decimal | None, BookRow]:
+    """Return the sheet column, the row's amount there and the row with ``fix.amount`` written."""
+    if fix.currency == "PEN":
+        if fix.direction == "in":
+            return "D", row.in_pen, replace(row, in_pen=fix.amount)
+        return "E", row.out_pen, replace(row, out_pen=fix.amount)
+    if fix.currency == "USD":
+        if fix.direction == "in":
+            return "F", row.in_usd, replace(row, in_usd=fix.amount)
+        return "G", row.out_usd, replace(row, out_usd=fix.amount)
+    raise ValueError(f"unknown currency {fix.currency!r}")
+
+
+async def _correct_amount(tx: Tx, sheets: SheetValues, book: BookSettings, edit: _Edit) -> Correction:
+    tab = book_of(edit.row, book)
+    location = await _locate(sheets, tab, edit)
+    if location.sheet_row is None:
+        return "ambiguous" if location.ambiguous else "not_found"
+    if not location.already:
+        await sheets.write(tab.spreadsheet_id, tab.tab, location.sheet_row, edit.letter, [edit.amount])
+    cells = await _row_cells(sheets, tab, location.sheet_row)
+    if not location.already and not same_amount(_cell_at(cells, edit.letter), edit.amount):
+        logger.warning("book row %s: sheet row %s amount was not written", edit.row.id, location.sheet_row)
+        return "not_written"
+    # shortcut: a crash after the cell write and before this database update leaves the old digest in
+    # the row; an owner sync before the retry would retire it and insert the new digest as another row.
+    rekey = await _owner_rekey(tx, edit.row, cells) if edit.row.origin in _OWNER_ORIGINS else None
+    await _store_amount(tx, edit, location.sheet_row, rekey)
+    return "corrected"
+
+
+async def _locate(sheets: SheetValues, book: BookSettings, edit: _Edit) -> _Location:
+    if edit.row.origin in _OWNER_ORIGINS:
+        return await _locate_owner(sheets, book, edit)
+    return await _locate_bot(sheets, book, edit)
+
+
+async def _locate_bot(sheets: SheetValues, book: BookSettings, edit: _Edit) -> _Location:
+    row, new = edit.row, edit.new
+    cells = await _row_cells(sheets, book, row.sheet_row) if row.sheet_row is not None else []
+    if row.sheet_row is not None and same_values(cells, new, {new.concept}):
+        return _Location(row.sheet_row, already=True)
+    concepts = match_concepts(row)
+    if row.sheet_row is not None and same_values(cells, row, concepts):
+        return _Location(row.sheet_row)
+    found = [
+        sheet.number for sheet in await _read_sheet(sheets, book) if same_values(sheet.cells, row, concepts)
+    ]
+    return _alone(found)
+
+
+async def _locate_owner(sheets: SheetValues, book: BookSettings, edit: _Edit) -> _Location:
+    row = edit.row
+    old_digest = _row_digest(row)
+    new_digest = _digest(_owner_cells(edit.new, row.tag))
+    sheet_rows = await _read_sheet(sheets, book)
+    own = next((found for found in sheet_rows if found.number == row.sheet_row), None)
+    if own is not None and own.digest == new_digest:
+        return _Location(own.number, already=True)
+    if own is not None and own.digest == old_digest:
+        return _Location(own.number)
+    return _alone([found.number for found in sheet_rows if found.digest == old_digest])
+
+
+def _alone(found: list[int]) -> _Location:
+    if not found:
+        return _Location(None)
+    if len(found) > 1:
+        return _Location(None, ambiguous=True)
+    return _Location(found[0])
+
+
+def _owner_cells(row: BookRow, tag: str | None) -> list[Cell]:
+    return [*row_values(row), None, None, None, tag]
+
+
+async def _owner_rekey(tx: Tx, row: BookRow, cells: list[Cell]) -> tuple[str, int]:
+    """Return the owner ``idem_key`` and occurrence of ``row`` once its cells read as ``cells``."""
+    digest = _digest(cells)
+    if digest == _row_digest(row):
+        return row.idem_key, row.occurrence
+    highest = 0
+    async with tx() as conn:
+        for other in await _book_rows(conn, "owner", "backfill"):
+            if _row_digest(other) == digest:
+                highest = max(highest, other.occurrence)
+    occurrence = highest + 1
+    return f"{_IDEM_PREFIX}{digest}#{occurrence}", occurrence
+
+
+async def _store_amount(tx: Tx, edit: _Edit, sheet_row: int | None, rekey: tuple[str, int] | None) -> None:
+    old, new = edit.row, edit.new
+    key, occurrence = rekey if rekey is not None else (old.idem_key, old.occurrence)
+    detail = {
+        "old": str(row_values(old)[_CELL_INDEX[edit.letter]]),
+        "new": str(edit.amount),
+        "row": sheet_row,
+    }
+    async with tx() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET in_pen = %s, out_pen = %s, in_usd = %s, out_usd = %s, "
+            "sheet_row = %s, synced_at = %s, idem_key = %s, occurrence = %s WHERE id = %s",
+            (
+                new.in_pen,
+                new.out_pen,
+                new.in_usd,
+                new.out_usd,
+                sheet_row,
+                edit.now,
+                key,
+                occurrence,
+                old.id,
+            ),
+        )
+        await _audit(conn, edit.now, old, "amount_corrected", detail, actor=edit.actor)
+
+
+async def _row_cells(sheets: SheetValues, book: BookSettings, sheet_row: int) -> list[Cell]:
+    rows = await sheets.read(
+        book.spreadsheet_id, book.tab, sheet_row, sheet_row, _FIRST_COL, _LAST_SCANNED_COL
+    )
+    return rows[0] if rows else []
+
+
+def _cell_at(cells: list[Cell], letter: str) -> Cell:
+    index = _CELL_INDEX[letter]
+    return cells[index] if len(cells) > index else None
