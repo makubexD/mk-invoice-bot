@@ -634,7 +634,7 @@ async def test_a_card_with_its_country_code_adds_the_person_and_offers_telegram(
     added = await _share(world, [f"+{ABROAD}"])
 
     assert added.rule_id == "AD-016"
-    assert [b.title for b in added.buttons] == ["Vincular Telegram"]
+    assert [b.title for b in added.buttons] == ["Vincular Telegram", "Volver"]
     assert await _numbers(world) == [ABROAD]
 
 
@@ -674,7 +674,7 @@ async def test_a_card_with_two_numbers_asks_which(world: _World) -> None:
     asked = await _share(world, [f"+{ABROAD}", f"+{ASSUMED}"])
 
     assert asked.rule_id == "AD-758"
-    assert [b.title for b in asked.buttons] == [f"+{ABROAD}", f"+{ASSUMED}"]
+    assert [b.title for b in asked.buttons] == [f"+{ABROAD}", f"+{ASSUMED}", "Volver"]
     assert (await world.press(asked, f"+{ASSUMED}")).rule_id == "AD-016"
     assert await _numbers(world) == [ASSUMED]
 

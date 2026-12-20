@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from typing import Literal
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -9,7 +10,7 @@ import pytest
 from integration.admin_chat import OWNER, Chat, titles
 from integration.test_admin_remove import _add, owner
 from integration.test_admin_settings_change import Owner
-from invoicebot.channels.base import OutboundMessage
+from invoicebot.channels.base import InboundMessage, OutboundMessage, SharedCard
 from invoicebot.kernel import store
 from invoicebot.kernel.people import DbPerson
 from invoicebot.modules.admin.handler import (
@@ -20,6 +21,7 @@ from invoicebot.modules.admin.handler import (
     tag_of,
 )
 from invoicebot.modules.admin.limits import LIST_ROWS, PAGE_ROWS
+from invoicebot.queue.outbox import OutboxSender
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
@@ -400,3 +402,146 @@ async def test_an_old_channel_volver_after_the_invite_is_saved_opens_the_menu(ow
     async with owner.chat.pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM k_invites")
         assert await cur.fetchone() == before
+
+
+async def _to_number_question(owner: Owner, name: str = "Luis Ejemplo") -> OutboundMessage:
+    """Choose WhatsApp at AD-011; return AD-013."""
+    channel = await _invite_channel(owner, name)
+    [number] = await owner.press(channel, "WhatsApp")
+    assert number.rule_id == "AD-013"
+    return number
+
+
+async def _share_card(owner: Owner, *phones: str) -> OutboundMessage:
+    """Send one contact card with ``phones`` as the admin's answer and return its reply."""
+    before = len(owner.chat.fake.sent)
+    msg = InboundMessage(
+        channel=owner.chat.channel,
+        external_id=f"card-{uuid4().hex}",
+        profile_id=owner.chat.person,
+        sender_role="owner",
+        received_at=datetime.now(UTC),
+        shared_card=SharedCard(phones=tuple(phones)),
+    )
+    async with owner.chat.pool.connection() as conn:
+        assert await owner.chat.front_door(conn, msg)
+    await OutboxSender(owner.chat.pool, {owner.chat.channel: owner.chat.fake.transport()}).send_pending()
+    [reply] = owner.chat.fake.sent[before:]
+    return reply
+
+
+async def _people_named(owner: Owner, name: str) -> int:
+    """Count the stored people named ``name``."""
+    async with owner.chat.pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_people WHERE display_name = %s", (name,))
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_volver_at_the_number_question_opens_the_channel_question(owner: Owner) -> None:
+    """R-K46: AD-013's "Volver" opens AD-011, and "No tengo el número" still gives AD-095's code."""
+    number = await _to_number_question(owner)
+    assert titles(number) == ["No tengo el número", _BACK]
+
+    [channel] = await owner.press(number, _BACK)
+    assert channel.rule_id == "AD-011"
+
+    [again] = await owner.press(channel, "WhatsApp")
+    assert again.rule_id == "AD-013"
+    [code] = await owner.press(again, "No tengo el número")
+    assert code.rule_id == "AD-095"
+
+
+async def test_volver_at_the_confirm_question_opens_the_channel_question(owner: Owner) -> None:
+    """R-K46: AD-764's "Volver" opens AD-011."""
+    await _to_number_question(owner)
+    [asked] = await owner.say("987654321")
+    assert asked.rule_id == "AD-764"
+    assert titles(asked)[-1] == _BACK
+
+    [back] = await owner.press(asked, _BACK)
+
+    assert back.rule_id == "AD-011"
+
+
+async def test_volver_at_the_choice_question_opens_the_channel_question(owner: Owner) -> None:
+    """R-K46: AD-758's "Volver" opens AD-011; an old AD-011 "Volver" asks AD-758 again."""
+    channel = await _invite_channel(owner, "Luis Ejemplo")
+    [old] = [b for b in channel.buttons if b.title == _BACK]
+    await owner.press(channel, "WhatsApp")
+    asked = await _share_card(owner, "+34612345678", "+51987654321")
+    assert asked.rule_id == "AD-758"
+    assert titles(asked)[-1] == _BACK
+
+    [again] = await owner.say(button_id=old.id)
+    assert again.rule_id == "AD-758"
+    assert titles(again) == titles(asked)
+    [back] = await owner.press(again, _BACK)
+
+    assert back.rule_id == "AD-011"
+
+
+async def test_a_number_typed_after_volver_to_the_channel_question_is_not_taken(owner: Owner) -> None:
+    """R-K46: after AD-013's "Volver" the focus is AD-011, so a typed number is not the answer."""
+    number = await _to_number_question(owner)
+    [channel] = await owner.press(number, _BACK)
+    assert channel.rule_id == "AD-011"
+
+    [answer] = await owner.say("987654321")
+
+    assert answer.rule_id == "AD-001"
+    assert await _people_named(owner, "Luis Ejemplo") == 0
+
+
+async def test_volver_on_the_saved_screen_opens_the_people_list(owner: Owner) -> None:
+    """R-K46: AD-016's "Volver" opens AD-002, which lists the new person."""
+    await _to_number_question(owner, "Eva Ejemplo")
+    [saved] = await owner.say("+51 987 654 321")
+    assert saved.rule_id == "AD-016"
+    assert titles(saved)[-1] == _BACK
+
+    [people] = await owner.press(saved, _BACK)
+
+    assert people.rule_id == "AD-002"
+    assert "Eva Ejemplo" in people.text
+
+
+async def test_an_old_number_volver_after_the_person_is_saved_opens_the_menu(owner: Owner) -> None:
+    """R-K46: an old AD-013 "Volver" after saving shows AD-001 and adds no second person."""
+    number = await _to_number_question(owner, "Eva Ejemplo")
+    [old] = [b for b in number.buttons if b.title == _BACK]
+    [saved] = await owner.say("+51 987 654 321")
+    assert saved.rule_id == "AD-016"
+    before = await _people_named(owner, "Eva Ejemplo")
+
+    [answer] = await owner.say(button_id=old.id)
+
+    assert answer.rule_id == "AD-001"
+    assert await _people_named(owner, "Eva Ejemplo") == before == 1
+
+
+async def test_an_old_channel_volver_at_the_number_question_asks_it_again(owner: Owner) -> None:
+    """R-K46: a stale "Volver" while AD-013 is open asks AD-013 again."""
+    channel = await _invite_channel(owner, "Luis Ejemplo")
+    [old] = [b for b in channel.buttons if b.title == _BACK]
+    [number] = await owner.press(channel, "WhatsApp")
+    assert number.rule_id == "AD-013"
+
+    [again] = await owner.say(button_id=old.id)
+
+    assert again.rule_id == "AD-013"
+    assert titles(again) == titles(number)
+
+
+async def test_an_old_number_volver_at_the_confirm_question_asks_it_again(owner: Owner) -> None:
+    """R-K46: a stale AD-013 "Volver" while AD-764 is open asks AD-764 again."""
+    number = await _to_number_question(owner)
+    [old] = [b for b in number.buttons if b.title == _BACK]
+    [asked] = await owner.say("987654321")
+    assert asked.rule_id == "AD-764"
+
+    [again] = await owner.say(button_id=old.id)
+
+    assert again.rule_id == "AD-764"
+    assert titles(again) == titles(asked)

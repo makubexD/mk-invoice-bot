@@ -283,7 +283,7 @@ class AdminHandler:
             await settings_change.press(ctx, button, msg)
             return
         if button.startswith(invite_number.PREFIX):
-            await invite_number.press(ctx, button, self._number_step())
+            await invite_number.press(ctx, button, self._number_step(ctx))
             return
         if (section := _section(ctx, msg, self._control)) is not None:
             await section(ctx, button)
@@ -342,6 +342,8 @@ class AdminHandler:
                 await _ask_name(ctx)
         elif step == INVITE_CHANNEL_STEP:
             await _ask_areas(ctx, state)
+        elif step in invite_number.STEPS:
+            await self._ask_channel(ctx, invite_number.asked(state))
 
     async def _ask_again(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> bool:
         """Ask the open admin question of ``step`` again for a stale press; False when not ours (R-K46)."""
@@ -364,6 +366,8 @@ class AdminHandler:
             await ctx.reply("AD-021", buttons=(_back_button(ctx, DATE_STEP),))
         elif step == CONFIRM_STEP:
             await _ask_confirm(ctx, state)
+        elif step in invite_number.STEPS:
+            await self._ask_number_again(ctx, step, state)
         else:
             return await self._ask_invite_again(ctx, step, state)
         return True
@@ -379,6 +383,13 @@ class AdminHandler:
         else:
             return False
         return True
+
+    async def _ask_number_again(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> None:
+        """Ask the open number question of ``step`` again for a stale press (R-K46)."""
+        if step == invite_number.NUMBER_STEP:
+            await _number_question(ctx, state)
+        else:
+            await invite_number.ask_again(ctx, step, state, self._number_step(ctx))
 
     async def _menu(self, ctx: ModuleContext) -> None:
         """Show the admin menu and keep the person in the area (AD-001)."""
@@ -404,7 +415,7 @@ class AdminHandler:
         if step == INVITE_NAME_STEP:
             await _take_name(ctx, text)
         elif step in invite_number.STEPS:
-            await invite_number.answer(ctx, msg, self._number_step())
+            await invite_number.answer(ctx, msg, self._number_step(ctx))
         elif step == DATE_STEP:
             await _take_date(ctx, text, menu=self._menu)
         elif step == person_email.STEP:
@@ -418,8 +429,15 @@ class AdminHandler:
         else:
             await self._menu(ctx)
 
-    def _number_step(self) -> invite_number.NumberStep:
-        return invite_number.NumberStep(self._roles, self._bot_username, self._menu, TELEGRAM_LINK_PREFIX)
+    def _number_step(self, ctx: ModuleContext) -> invite_number.NumberStep:
+        return invite_number.NumberStep(
+            self._roles,
+            self._bot_username,
+            self._menu,
+            TELEGRAM_LINK_PREFIX,
+            back=partial(_back_button, ctx),
+            people=Button(id=PEOPLE_BUTTON, title=ctx.texts["AD-104"]),
+        )
 
     async def _link_telegram(self, ctx: ModuleContext, tag: str) -> None:
         """Send the admin a one-use link that adds the person's Telegram (AD-752, R-K36, E-D684)."""
@@ -1042,8 +1060,14 @@ async def _ask_number(ctx: ModuleContext, *, menu: _Screen) -> None:
         await menu(ctx)
         return
     await ctx.set_focus(invite_number.NUMBER_STEP, state)
+    await _number_question(ctx, state)
+
+
+async def _number_question(ctx: ModuleContext, state: dict[str, Any]) -> None:
+    """Ask the number at AD-013 with "No tengo el número" first and "Volver" last (R-K46)."""
     no_number = Button(id=NO_NUMBER_BUTTON, title=ctx.texts[texts.NO_NUMBER])
-    await ctx.reply("AD-013", buttons=(no_number,), name=state["name"])
+    buttons = (no_number, _back_button(ctx, invite_number.NUMBER_STEP))
+    await ctx.reply("AD-013", buttons=buttons, name=state["name"])
 
 
 async def _store_invite(ctx: ModuleContext, state: dict[str, Any], channel: str) -> str:
