@@ -206,8 +206,8 @@ async def _to_closed(chat: CatalogChat, pool: Pool, op: int, files: dict[bytes, 
     _one(await _tap(chat, draft, "Conforme"), "EM-058")
 
     _one(await _tap(chat, await _card(chat, op), "Zarpó"), "EM-060")
-    today = datetime.now(UTC).date()  # dates ahead of today: a fixed one goes wrong part of the year
-    sail, arrival = (f"{today + timedelta(days=days):%d/%m}" for days in (5, 25))
+    today = datetime.now(UTC).date()  # dates around today: a fixed one goes wrong part of the year
+    sail, arrival = (f"{today + timedelta(days=days):%d/%m}" for days in (-5, 25))
     _one(await chat.send(f"{sail}\nNave Ejemplo\n{arrival}"), "EM-011")
     _one(await _tap(chat, await _card(chat, op), "Subir DAM"), "EM-017")
     asked = _one(await chat.send_file("dam.pdf", "application/pdf", _DAM), "EM-069")

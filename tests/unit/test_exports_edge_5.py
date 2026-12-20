@@ -131,13 +131,13 @@ def test_load_time_refuses_what_is_not_an_hour(text: str) -> None:
 )
 def test_sailing_needs_three_lines_in_order(text: str) -> None:
     """R-E7: date, vessel and arrival; an arrival before the sailing or a long vessel is refused."""
-    assert _sailing(text, date(2026, 12, 15)) is None
+    assert _sailing(text, date(2026, 12, 15)) == "EM-060"
 
 
 def test_sailing_ignores_blank_lines_and_crlf() -> None:
     """R-E7: blank lines between do not count as lines."""
     got = _sailing("15/12\r\n\r\nMSC 😀\r\n\r\n20/12\r\n", date(2026, 12, 15))
-    assert got is not None
+    assert isinstance(got, dict)
     assert got["vessel"] == "MSC 😀"
 
 
