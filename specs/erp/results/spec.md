@@ -106,7 +106,7 @@ Gastos asks and offers in its own texts (`GA-`, in the expenses spec's table). T
 | E-D465 | A mailed invoice enters capture as a message of the person who pressed, with its file already stored, so capture's pipeline is not changed.                                                             |
 | E-D466 | A container has one rate: the quotation's currency in soles, dollars for a quotation in soles. An amount in another foreign currency leaves it with no result; it is named, never converted.            |
 | E-D473 | 2026-12-08, owner. The gastos of a cancelled sale can be moved to another container. The old link stays until then, and the audit keeps it.                                                             |
-| E-D726 | The container question of R-W6 offers the 8 newest accepted quotations (`screens_container._OFFERED`); an older container is reached later through Resultados › Ver costos › Añadir gasto (owner only). |
+| E-D726 | The container question of R-W6 offers the 8 newest accepted quotations (`container_question._OFFERED`); an older container is reached later through Resultados › Ver costos › Añadir gasto (owner only). |
 | E-D727 | Every amount converted to soles (R-W11 and the month totals) is rounded to the cent half up, and a share in percent half up to its own step (`amounts.in_soles`, `_percent`).                           |
 
 ## 5. Known limits
