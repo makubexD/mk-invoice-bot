@@ -65,20 +65,20 @@ async def _rows(db_pool: Pool) -> list[BookRow]:
 
 
 async def _open_expense(
-    db_pool: Pool, sheet: FakeSheet, *, append: bool = False, name: str = "Grifo Sur"
+    db_pool: Pool, sheet: FakeSheet, *, append: bool = False, name: str = "Grifo Sur", month: int = 11
 ) -> int:
-    """Open G-2026-11-14 (``14_Grifo Sur``); with ``append`` its row goes to the sheet."""
+    """Open G-2026-<month>-14 (``14_Grifo Sur``); with ``append`` its row goes to the sheet."""
     async with db_pool.connection() as conn:
         party_id = await add_party(conn, name)
         new = NewExpense(
             year=2026,
-            month=11,
+            month=month,
             folder_nns=frozenset(range(1, 14)),
             party_id=party_id,
             short_name=name,
             category_id=await category_id(conn, "Combustible"),
             invoice_expected=True,
-            payment=NewPayment(Decimal("1200.00"), "PEN", date(2026, 11, 14), ACCOUNT, None),
+            payment=NewPayment(Decimal("1200.00"), "PEN", date(2026, month, 14), ACCOUNT, None),
         )
         expense_id = (await expenses.open_expense(conn, new, actor="ana", now=NOW)).id
     if append:
@@ -209,9 +209,50 @@ async def test_sync_leaves_equal_rows_alone_when_the_bot_row_cannot_be_told_apar
     await _sync(db_pool, sheet)
     await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
     _insert(sheet, 3, "COMISION")
-    await _sync(db_pool, sheet)
-    bot_after = next(r for r in await _rows(db_pool) if r.origin == "bot")
+    result = await _sync(db_pool, sheet)
+    rows = await _rows(db_pool)
+    bot_after = next(r for r in rows if r.origin == "bot")
     assert (bot_after.state, bot_after.sheet_row) == ("present", 9)
+    equal_owner = next(r for r in rows if r.origin == "owner" and r.concept == bot.concept)
+    assert equal_owner.state == "present"
+    assert result.gone == []
+
+
+async def test_sync_keeps_two_identical_bot_rows_when_the_owner_inserts_above(db_pool: Pool) -> None:
+    """R-G17: two equal bot rows shifted down are both kept, with no owner row or gone row for them."""
+    sheet = FakeSheet()
+    expense_id = await _open_expense(db_pool, sheet)
+    async with db_pool.connection() as conn:
+        expense = await expenses.get(conn, expense_id)
+        assert expense is not None
+        await expenses.record_payment(
+            conn,
+            expense,
+            NewPayment(Decimal("1200.00"), "PEN", date(2026, 11, 14), ACCOUNT, None),
+            actor="ana",
+            now=NOW,
+        )
+    await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
+    _insert(sheet, 3, "COMISION")
+    result = await _sync(db_pool, sheet)
+    rows = await _rows(db_pool)
+    bots = [r for r in rows if r.origin == "bot"]
+    assert len(bots) == 2
+    assert [r.state for r in bots] == ["present", "present"]
+    assert result.gone == []
+    assert not [r for r in rows if r.origin == "owner" and r.concept == bots[0].concept]
+
+
+async def test_sync_links_a_row_to_the_latest_matching_month(db_pool: Pool) -> None:
+    """R-G17: the same number and name in two months links to the one nearest the row's month."""
+    sheet = FakeSheet()
+    await _open_expense(db_pool, sheet, month=10)
+    newer = await _open_expense(db_pool, sheet, month=11)
+    _owner(sheet, 7, "(14_GRIFO SUR) -- F001-123", day="05/11/2026")
+    await _sync(db_pool, sheet)
+    owners = [r for r in await _rows(db_pool) if r.origin == "owner"]
+    assert len(owners) == 1
+    assert owners[0].expense_id == newer
 
 
 async def test_a_held_book_row_does_not_stop_the_owner_sync(db_pool: Pool) -> None:

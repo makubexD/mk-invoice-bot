@@ -223,6 +223,38 @@ async def test_only_older_months_missing_still_waits(db_pool: Pool, tmp_path: Pa
     assert _ids(await walk.send(october)) == ["BA-002"]
 
 
+async def test_screen_counts_an_account_whose_last_month_is_only_in_drive_with_older_gaps(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G31, E-D670: BA-003 names the older gap and says the last month is still to be registered."""
+    accounts = [{**SETTINGS["accounts"][0], "first_month": "2026-10"}, SETTINGS["accounts"][1]]
+    walk = _Walk(db_pool, tmp_path, channel, bank={**SETTINGS, "accounts": accounts})
+    await walk.statements()
+    await walk.send(PEN_PDF)
+    folder = walk.folders.mkdir("root/Banco B/Dolares/2026")
+    await walk.folders.put_file(folder, _USD_NAME, b"kept by hand", PDF)
+
+    opened = await walk.statements()
+
+    assert _ids(opened) == ["BA-003"]
+    assert "además de noviembre" in opened[0].text
+
+
+async def test_screen_lists_an_account_whose_last_month_is_only_in_drive_with_the_last_month_missing(
+    walk: _Walk,
+) -> None:
+    """R-G31, E-D670: BA-001 lists the account missing the last month and the one only in Drive."""
+    folder = walk.folders.mkdir("root/Banco B/Dolares/2026")
+    await walk.folders.put_file(folder, _USD_NAME, b"kept by hand", PDF)
+
+    opened = await walk.statements()
+
+    assert _ids(opened) == ["BA-001"]
+    assert "(2)" in opened[0].text
+    assert "Banco A · soles" in opened[0].text
+    assert "Banco B · dólares" in opened[0].text
+
+
 async def test_files_only_in_drive(walk: _Walk) -> None:
     """R-G31, R-G33: live-run #5, BA-018 lists them; sending one records it with BA-512."""
     for bank, currency, name in (("Banco A", "Soles", _PEN_NAME), ("Banco B", "Dolares", _USD_NAME)):

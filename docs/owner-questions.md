@@ -690,6 +690,18 @@ one with the same name, so invoices filed in the second never count.
 - **Recommended:** B: two folders usually mean a mistake the owner should fix by hand.
 - **Source:** edge review 7 (#446), `expenses/month_check.py`.
 
+### 73. Gastos: a book row you typed over before the bot confirmed it stays unreported
+
+The bot writes a payment's row, you change that row before the bot reads it back, and the row is "held". Nobody is told:
+every sync reads it again, the payment has no confirmed bot row, and the month check counts only your edited row.
+
+| Options                                                       | Recommended and why                                   |
+| ------------------------------------------------------------- | ----------------------------------------------------- |
+| A. One message naming the row, to fix or accept / B. As today | A: the payment would otherwise look unpaid in silence |
+
+- **Blocks:** a small brief in `expenses/book.py` (`AppendResult.held` has no reader).
+- **Source:** edge review of bank and expenses (12-19).
+
 ## C. Later or on hold
 
 ### 17. Impuestos (tax trail, lowest priority)
