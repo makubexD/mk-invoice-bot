@@ -39,6 +39,7 @@ PAID = "IM-516"
 AMOUNT_MISSING = "IM-517"
 
 TAX = Catalog(
+    "IM-",
     {
         "IM-001": "Impuestos {year}\n{lines}",
         "IM-002": "Impuestos {year}\nTodavía no hay ningún mes con datos.",
