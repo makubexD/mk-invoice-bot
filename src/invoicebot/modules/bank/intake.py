@@ -33,7 +33,7 @@ from invoicebot.kernel.registry import (
     ModuleContext,
     TaskContext,
 )
-from invoicebot.kernel.storage import DriveItem, Folders
+from invoicebot.kernel.storage import DriveItem, Folders, StorageRefused
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.bank import coverage, ids, lines, statement, store
 from invoicebot.modules.bank.names import (
@@ -55,8 +55,8 @@ from invoicebot.modules.bank.texts_es import (
 logger = logging.getLogger(__name__)
 
 _PDF_MIME = "application/pdf"
-#: The largest saved copy the backfill reads, the same size as the PDF unlocker cap
-#: (``pdfunlock/unlock.py`` ``DEFAULT_MAX_BYTES``); a longer file is refused as unreadable.
+#: The largest saved file the backfill reads or the copy comparison opens, the same size as the PDF
+#: unlocker cap (``pdfunlock/unlock.py`` ``DEFAULT_MAX_BYTES``); a longer file is refused as unreadable.
 MAX_PDF_BYTES = 20_000_000
 #: The extra time an upload cut by the shutdown gets to be recorded (E-D123).
 _FINISH_S = 10.0
@@ -189,6 +189,7 @@ class _Drive:
     uploading: bool = False
     save_row: Callable[[store.Conn], Awaitable[object]] | None = None
     row_kept: bool = False
+    has_row: bool = False
     read: lines.Read | lines.Mismatch | lines.Unreadable | None = field(default=None, repr=False)
 
 
@@ -407,7 +408,9 @@ async def _to_the_end(filing: Coroutine[Any, Any, None], drive: _Drive, found: s
         finally:
             running.cancel()  # no effect once it is done
             [outcome] = await asyncio.gather(running, return_exceptions=True)
-            if drive.uploading and isinstance(outcome, BaseException) and not drive.row_kept:
+            if drive.uploading and isinstance(outcome, BaseException) and drive.has_row:
+                logger.warning("statement copy may be in Drive unused; send it again", extra=_which(found))
+            elif drive.uploading and isinstance(outcome, BaseException) and not drive.row_kept:
                 _log_no_row(found, outcome)
             elif drive.uploading:
                 logger.info("statement saved in the shutdown's extra time", extra=_which(found))
@@ -434,7 +437,9 @@ async def _record(
         await store.lock_month(conn, account.code, year, month)
         row = await store.get_statement(conn, account.code, year, month)
         if row is not None:
-            copy = await _filed_copy(conn, found, unlocked, settings, drive)
+            drive.has_row = True
+            # shortcut: the row path downloads and opens copies under the month lock; it grows with each copy.
+            copy = await _filed_copy(conn, found, unlocked, settings, drive, row)
             ctx = await source.context(task, conn)
             await _already_filed(ctx, source, found, row, drive, copy)
             return
@@ -489,9 +494,9 @@ async def _store_file(
         file_id = await drive.folders.put_file(folder_id, name, unlocked.data, _PDF_MIME)
         return name, file_id, True
     if isinstance(drive.read, lines.Read):
-        copied = await _different_copy(folder_id, found, unlocked, settings, drive)
+        copied = await _different_copy(folder_id, found, unlocked, settings, drive, None)
         if copied is not None:
-            return copied[0], copied[1], True
+            return copied
     return kept.name, kept.id, False
 
 
@@ -501,6 +506,7 @@ async def _filed_copy(
     unlocked: UnlockedPdf,
     settings: BankSettings,
     drive: _Drive,
+    row: store.StatementRow,
 ) -> str | None:
     """Save a different PDF as a `` (n)`` copy of an unread filed month; return the copy's name (R-G55)."""
     if not isinstance(drive.read, lines.Read):
@@ -508,11 +514,9 @@ async def _filed_copy(
     account, year, month = found.account, found.year, found.month
     if await store.lines_read(conn, account.code, year, month):
         return None
-    folder_id = await coverage.year_folder(drive.folders, settings, account, year, create=False)
-    if folder_id is None:
-        return None
-    drive.row_kept = True
-    copied = await _different_copy(folder_id, found, unlocked, settings, drive)
+    folder_id = await coverage.year_folder(drive.folders, settings, account, year, create=True)
+    assert folder_id is not None  # noqa: S101  # nosec B101  # create=True always gives an id
+    copied = await _different_copy(folder_id, found, unlocked, settings, drive, row)
     return None if copied is None else copied[0]
 
 
@@ -522,28 +526,44 @@ async def _different_copy(
     unlocked: UnlockedPdf,
     settings: BankSettings,
     drive: _Drive,
-) -> tuple[str, str] | None:
-    """Upload ``unlocked`` as the first free `` (n)`` copy when every month file differs (R-G55)."""
+    row: store.StatementRow | None,
+) -> tuple[str, str, bool] | None:
+    """Compare originals then copies; return a matching copy or upload the next free `` (n)`` (R-G55)."""
     items = await drive.folders.children(folder_id)
-    candidates = [item for item in items if _is_month_file(item, found, settings)]
-    if not candidates:
-        return None
-    for item in candidates:
+    originals = [item for item in items if _is_month_original(item, found, settings)]
+    if row is not None and all(item.id != row.file_id for item in originals):
+        listed = next((item for item in items if item.id == row.file_id), None)
+        originals.append(listed or DriveItem(row.file_id, row.file_name, is_folder=False))
+    original_ids = {item.id for item in originals}
+    for item in originals:
         if await _same_text(item, unlocked.text, drive):
             return None
+    copies = [item for item in items if item.id not in original_ids and _is_month_copy(item, found, settings)]
+    for item in copies:
+        if await _same_text(item, unlocked.text, drive):
+            return item.name, item.id, False
     base = statement_file_name(found.account, found.year, found.month, settings.file_name)
     name = _free_copy_name(items, base)
     drive.uploading = True
     file_id = await drive.folders.put_file(folder_id, name, unlocked.data, _PDF_MIME)
-    return name, file_id
+    return name, file_id, True
 
 
-def _is_month_file(item: DriveItem, found: statement.Matched, settings: BankSettings) -> bool:
-    """Whether ``item`` is the month's statement file or one of its `` (n)`` copies (R-G55)."""
-    if item.is_folder:
+def _is_month_original(item: DriveItem, found: statement.Matched, settings: BankSettings) -> bool:
+    """Whether ``item``'s raw name reads as the month's statement file (R-G55)."""
+    return not item.is_folder and parse_file_name(item.name, [found.account], settings.file_name) == (
+        found.account.code,
+        found.year,
+        found.month,
+    )
+
+
+def _is_month_copy(item: DriveItem, found: statement.Matched, settings: BankSettings) -> bool:
+    """Whether only ``item``'s name with `` (n)`` stripped reads as the month's statement file (R-G55)."""
+    if item.is_folder or parse_file_name(item.name, [found.account], settings.file_name) is not None:
         return False
-    base = _COPY_SUFFIX.sub(_PDF_SUFFIX, item.name)
-    return parse_file_name(base, [found.account], settings.file_name) == (
+    stripped = _COPY_SUFFIX.sub(_PDF_SUFFIX, item.name)
+    return stripped != item.name and parse_file_name(stripped, [found.account], settings.file_name) == (
         found.account.code,
         found.year,
         found.month,
@@ -552,12 +572,15 @@ def _is_month_file(item: DriveItem, found: statement.Matched, settings: BankSett
 
 async def _same_text(item: DriveItem, text: str, drive: _Drive) -> bool:
     """Whether the file in Drive opens without a password and has the same text (R-G55)."""
-    data = await drive.folders.read_file(item.id, MAX_PDF_BYTES)
+    try:
+        data = await drive.folders.read_file(item.id, MAX_PDF_BYTES)
+    except StorageRefused:
+        return False
     if len(data) > MAX_PDF_BYTES:
         return False
     try:
         opened = await drive.unlocker.unlock(data, [])
-    except (PdfLocked, PdfUnreadable):
+    except (PdfLocked, PdfUnreadable, TimeoutError, RuntimeError):
         return False
     return opened.text == text
 
