@@ -261,7 +261,7 @@ async def test_rejected(db_pool: Pool, tmp_path: Path) -> None:
 
     [why] = await owner.press(f"rc_no_{claim_id}")
     assert why.rule_id == "RC-021"
-    assert [b.title for b in why.buttons] == ["Sin motivo"]
+    assert [b.title for b in why.buttons] == ["Sin motivo", "Volver"]
     mark = await _mark(world)
     assert _ids(await owner.send("No corresponde"))[0] == "RC-024"
 

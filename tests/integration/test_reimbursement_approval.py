@@ -272,8 +272,9 @@ async def test_more_categories_pages_the_list(db_pool: Pool, tmp_path: Path) -> 
     claim_id = await world.claim(1)
 
     [first] = await world.chat.press(f"rc_ok_{claim_id}")
-    assert len(first.buttons) == 9
-    [second] = await world.chat.press(first.buttons[-1].id)
+    assert len(first.buttons) == 10
+    more = next(b.id for b in first.buttons if b.title == "Más categorías")
+    [second] = await world.chat.press(more)
     answers = await world.chat.press(second.buttons[0].id)
 
     assert second.buttons[0].id not in [b.id for b in first.buttons]
@@ -345,7 +346,7 @@ async def test_a_reason_that_is_too_long_is_asked_again_and_may_still_be_skipped
     again = await world.chat.send("x" * (REASON_MAX + 1))
 
     assert [sent.rule_id for sent in again] == ["RC-021"]
-    assert [b.id for b in again[0].buttons] == [f"rc_noreason_{claim_id}"]
+    assert [b.id for b in again[0].buttons] == [f"rc_noreason_{claim_id}", f"rc_card_{claim_id}"]
     assert await world.rows("SELECT state FROM receipts_claims") == [("pending",)]
 
 

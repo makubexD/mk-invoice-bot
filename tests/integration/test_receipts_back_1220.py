@@ -143,3 +143,84 @@ async def test_volver_on_another_persons_claim_replies_settled(db_pool: Pool, tm
 
     assert _ids(await world.chat.press(f"rc_askpaid_{theirs}")) == ["RC-008"]
     assert await _state(world, theirs) == ("asking", None, None)
+
+
+async def test_back_at_the_rejection_reason_shows_the_card_and_drops_the_question(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" on RC-021 shows the card again and a later typed line rejects nothing."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    _person, claim_id = await _sender_and_claim(world)
+    await world.chat.press(f"rc_paid_{claim_id}")
+    await world.chat.send("Cinta")
+    owner = world.owner_chat("telegram")
+    asked = await owner.press(f"rc_no_{claim_id}")
+    assert _ids(asked) == ["RC-021"]
+    assert [(b.id, b.title) for b in asked[0].buttons] == [
+        (f"rc_noreason_{claim_id}", "Sin motivo"),
+        (f"rc_card_{claim_id}", "Volver"),
+    ]
+
+    card = await owner.press(f"rc_card_{claim_id}")
+
+    assert card[-1].rule_id == "RC-009"
+    assert [b.id for b in card[-1].buttons] == [f"rc_ok_{claim_id}", f"rc_no_{claim_id}", "rc_later"]
+    assert await _focus(world, OWNER) is None
+
+    await owner.send("No es de la empresa")
+    assert (await _state(world, claim_id))[0] == "pending"
+
+
+async def test_back_on_the_first_category_page_shows_the_card_and_approval_works_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-K46: "Volver" on RC-015 page 1 shows the card, then "Aprobar" works again."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    _person, claim_id = await _sender_and_claim(world)
+    await world.chat.press(f"rc_paid_{claim_id}")
+    await world.chat.send("Cinta")
+    owner = world.owner_chat("telegram")
+    first = await owner.press(f"rc_ok_{claim_id}")
+    assert _ids(first) == ["RC-015"]
+    assert [(b.id, b.title) for b in first[-1].buttons][-1] == (f"rc_card_{claim_id}", "Volver")
+
+    card = await owner.press(f"rc_card_{claim_id}")
+    assert card[-1].rule_id == "RC-009"
+    assert (await _state(world, claim_id))[0] == "pending"
+
+    approve = next(b.id for b in card[-1].buttons if b.title == "Aprobar")
+    offered = await owner.press(approve)
+    assert _ids(offered) == ["RC-015"]
+    category = next(b.id for b in offered[-1].buttons if b.id.startswith("rc_cat_"))
+    assert _ids(await owner.press(category))[0] == "RC-017"
+    assert (await _state(world, claim_id))[0] == "approved"
+
+
+async def test_a_later_category_page_has_no_card_button(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: RC-015 page 2 has only its "Volver" to page 1, never the card button."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    _person, claim_id = await _sender_and_claim(world)
+    await world.chat.press(f"rc_paid_{claim_id}")
+    await world.chat.send("Cinta")
+    owner = world.owner_chat("telegram")
+    first = await owner.press(f"rc_ok_{claim_id}")
+
+    later = await owner.press(next(b.id for b in first[-1].buttons if b.title == "Más categorías"))
+
+    assert _ids(later) == ["RC-015"]
+    assert not any(b.id.startswith("rc_card_") for b in later[-1].buttons)
+    assert [b.id for b in later[-1].buttons if b.title == "Volver"] == [f"rc_more_{claim_id}_0"]
+
+
+async def test_volver_to_the_card_on_a_decided_claim_replies_settled(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" to the card on a claim already decided replies SETTLED."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    _person, claim_id = await _sender_and_claim(world)
+    await world.chat.press(f"rc_paid_{claim_id}")
+    await world.chat.send("Cinta")
+    owner = world.owner_chat("telegram")
+    await owner.press(f"rc_no_{claim_id}")
+    await owner.press(f"rc_noreason_{claim_id}")
+
+    assert _ids(await owner.press(f"rc_card_{claim_id}")) == ["RC-008"]
+    assert await _focus(world, OWNER) is None

@@ -697,7 +697,7 @@ def _prove_turns(first: Replies, later: Replies, back: Replies) -> None:
     assert _ids(first) == ["RC-015"]
     assert len(later[-1].buttons) <= 10
     assert [b.title for b in later[-1].buttons][-1] == "Volver"
-    assert [b.title for b in first[-1].buttons][-1] == "Más categorías"
+    assert [b.title for b in first[-1].buttons][-2:] == ["Más categorías", "Volver"]
     assert all(b.id not in {other.id for other in first[-1].buttons} for b in later[-1].buttons[:-1])
     assert _ids(back) == ["RC-015"]
     assert [b.id for b in back[-1].buttons] == [b.id for b in first[-1].buttons]

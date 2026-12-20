@@ -147,7 +147,11 @@ async def test_claims_are_asked_one_at_a_time_and_keep_their_own_reason(
         await _ask(chat, db_pool)
         asked = await _sent(db_pool, "RC-003")
         assert len(asked) == count
-        assert [b.id for b in asked[-1].buttons] == [f"rc_paid_{claim_id}", f"rc_notpaid_{claim_id}", "rc_later"]
+        assert [b.id for b in asked[-1].buttons] == [
+            f"rc_paid_{claim_id}",
+            f"rc_notpaid_{claim_id}",
+            "rc_later",
+        ]
         assert (await chat.press(f"rc_paid_{claim_id}")).texts_with("RC-006")
         assert (await chat.send(f"motivo {count}")).texts_with("RC-007")
 
