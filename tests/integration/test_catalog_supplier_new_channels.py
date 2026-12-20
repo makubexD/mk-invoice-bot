@@ -98,7 +98,7 @@ async def test_known_ruc_is_saved_verified(chat: CatalogChat, db_pool: Pool) -> 
         "Catálogo\nCAJAS EJEMPLO S.A.C.\nSUNAT: activo, habido · AV. EJEMPLO 120, LIMA\n"
         "¿Con qué nombre corto lo llamamos?"
     )
-    assert [b.title for b in facts[0].buttons] == ["Cajas Ejemplo", "Escribir otro"]
+    assert [b.title for b in facts[0].buttons] == ["Cajas Ejemplo", "Escribir otro", "Volver"]
     # Close to the real clock: the focus times out on the gap between two messages.
     when = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=5)
     await chat.choose("cat_supname")
@@ -110,7 +110,7 @@ async def test_known_ruc_is_saved_verified(chat: CatalogChat, db_pool: Pool) -> 
     assert saved[0].text == (
         "Catálogo · Cajas Ejemplo\nGuardado en Embalaje. Falta: correo de cotizaciones, contactos."
     )
-    assert [b.title for b in saved[0].buttons] == ["Agregar contacto", "Ver ficha", "Listo"]
+    assert [b.title for b in saved[0].buttons] == ["Agregar contacto", "Ver ficha", "Listo", "Volver"]
     party = await _stored(db_pool, "20000000001")
     assert party is not None
     assert (party.verification, party.sunat_checked_at) == ("verified", when)
@@ -258,7 +258,7 @@ async def test_flagged_supplier_kept_is_marked(chat: CatalogChat, db_pool: Pool)
     warned = await _start(chat, "20000000044")
 
     assert _rules(warned) == ["CA-008"]
-    assert [b.title for b in warned[0].buttons] == ["Guardar igual", "No guardar"]
+    assert [b.title for b in warned[0].buttons] == ["Guardar igual", "No guardar", "Volver"]
     facts = await chat.choose("cat_supkeep")
     assert _rules(facts) == ["CA-010"]
     saved = await _mark_and_finish(chat, await chat.choose("cat_supname"), category)
@@ -322,7 +322,7 @@ async def test_finishing_without_a_category_asks_for_one(chat: CatalogChat, db_p
     replies = await chat.choose("cat_supcat_done")
 
     assert _rules(replies) == ["CA-114"]
-    assert [b.title for b in replies[0].buttons] == ["Embalaje", "Listo"]
+    assert [b.title for b in replies[0].buttons] == ["Embalaje", "Listo", "Volver"]
     assert await _stored(db_pool, "20000000001") is None
 
 
@@ -399,7 +399,7 @@ async def test_an_old_category_picker_changes_and_saves_nothing(chat: CatalogCha
     await _start(chat, "20000000001")
     [first] = await chat.choose("cat_supname")
     old_toggle = first.buttons[0].id
-    old_done = first.buttons[-1].id
+    old_done = next(b.id for b in first.buttons if b.title == "Listo")
     await _start(chat, "20000000044")
     await chat.choose("cat_supkeep")
     [second] = await chat.choose("cat_supname")
@@ -471,7 +471,7 @@ async def test_an_old_name_button_at_the_category_question_opens_the_list(
     after_suggestion = await chat.press(suggestion)
     # The list opened and ended that flow, so a second one goes on to the categories.
     [named] = await _start(chat, "20000000001")
-    other = named.buttons[-1].id
+    other = next(b.id for b in named.buttons if b.title == "Escribir otro")
     assert _rules(await chat.send("Mi nombre")) == ["CA-113"]
 
     after_other = await chat.press(other)

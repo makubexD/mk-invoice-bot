@@ -123,9 +123,10 @@ async def test_a_new_category_is_added_once(chat: CatalogChat, seeded: dict[str,
     other = await chat.send("Galletas")
 
     assert asked.rule_id == "CA-191"
-    assert [b.id.rpartition("_")[0] for b in asked.buttons] == [
+    assert [b.id.rpartition("_")[0] for b in asked.buttons][:-1] == [
         f"cat_catgroup_new{seeded[g]}" for g in (FOOD, PACKING)
     ]
+    assert asked.buttons[-1].title == "Volver"
     assert name.rule_id == "CA-131"
     assert added.rule_id == "CA-192"
     assert f"Snacks creada en {FOOD}." in added.text
@@ -204,7 +205,7 @@ async def test_an_expenses_group_is_not_offered_to_suppliers(
     toggles = await _supplier_toggles(chat)
 
     assert f"{EXPENSES} (solo Gastos): Útiles" in listed.text
-    assert [b.title for b in groups.buttons] == [FOOD, PACKING]
+    assert [b.title for b in groups.buttons] == [FOOD, PACKING, "Volver"]
     assert "Útiles" not in [b.title for b in which.buttons]
     assert "Útiles" not in toggles
     assert "Embalaje" in toggles
@@ -514,3 +515,103 @@ async def test_the_picker_names_the_group_of_two_equal_names(
     assert any(t.startswith(f"{other} · ") for t in titles)
     assert "Bebidas" not in titles
     assert "Panetones y dulces" in titles
+
+
+async def _category_names(pool: Pool) -> list[str]:
+    async with pool.connection() as conn:
+        return [category.name for category in await parties.categories(conn)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_new_category_name_volver_walks_back_to_the_menu(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-K46: CA-131's "Volver" asks CA-191 again and its "Volver" opens the categories menu."""
+    [group] = await chat.press("cat_catnew")
+    [name] = await chat.choose(f"cat_catgroup_new{seeded[FOOD]}")
+    back_group = await chat.press(name.buttons[-1].id)
+    menu = await chat.press(back_group[0].buttons[-1].id)
+    typed = await chat.send("Fantasma")
+
+    assert group.rule_id == "CA-191"
+    assert group.buttons[-1].title == "Volver"
+    assert name.rule_id == "CA-131"
+    assert name.buttons[-1].title == "Volver"
+    assert back_group[0].rule_id == "CA-191"
+    assert back_group[0].buttons[-1].title == "Volver"
+    assert [r.rule_id for r in menu] == ["CA-190"]
+    assert _rules(typed) == ["CA-001"]
+    assert "Fantasma" not in await _category_names(db_pool)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_category_rename_volver_opens_the_picker_and_changes_nothing(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-K46: CA-171's "Volver" opens the rename picker; a text typed afterwards renames nothing."""
+    await chat.press("cat_catact_rename")
+    [name] = await chat.choose(f"cat_catpick_rename{seeded['Embalaje']}")
+    picker = await chat.press(name.buttons[-1].id)
+    typed = await chat.send("Otro nombre")
+
+    assert name.rule_id == "CA-171"
+    assert name.buttons[-1].title == "Volver"
+    assert [r.rule_id for r in picker] == ["CA-194"]
+    assert picker[0].buttons[-1].title == "Volver"
+    assert _rules(typed) == ["CA-194"]
+    assert await _renames(db_pool) == 0
+    assert "Embalaje" in await _category_names(db_pool)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_category_move_volver_opens_the_picker(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-K46: CA-191's move "Volver" opens the category picker and moves nothing."""
+    before = await _groups_of(db_pool)
+    await chat.press("cat_catact_move")
+    [group] = await chat.choose(f"cat_catpick_move{seeded['Embalaje']}")
+    picker = await chat.press(group.buttons[-1].id)
+
+    assert group.rule_id == "CA-191"
+    assert group.buttons[-1].title == "Volver"
+    assert [r.rule_id for r in picker] == ["CA-194"]
+    assert await _groups_of(db_pool) == before
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_stale_category_volver_asks_the_open_question(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-K46: an old CA-171 "Volver" re-asks the category rename question now open."""
+    await chat.press("cat_catact_rename")
+    [first] = await chat.choose(f"cat_catpick_rename{seeded['Embalaje']}")
+    await chat.press("cat_catact_rename")
+    await chat.choose(f"cat_catpick_rename{seeded['Bebidas']}")
+
+    again = await chat.press(first.buttons[-1].id)
+
+    assert again[0].rule_id == "CA-171"
+    assert "Bebidas (Alimentos y bebidas)" in again[0].text
+    assert again[0].buttons[-1].title == "Volver"
+    assert await _renames(db_pool) == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_group_list_fits_the_row_cap_with_volver(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46, R-C22: with 10 groups, CA-191 lists 9 so "Volver" keeps the list at 10 rows."""
+    async with db_pool.connection() as conn:
+        for number in range(8):
+            await conn.execute(
+                "INSERT INTO catalog_groups (name, purpose) VALUES (%s, 'catalog')",
+                (f"Grupo {number}",),
+            )
+        groups = await parties.groups(conn, "catalog")
+    assert len(groups) == 10
+
+    [asked] = await chat.press("cat_catnew")
+
+    assert asked.rule_id == "CA-191"
+    assert len(asked.buttons) == 10
+    assert [b.title for b in asked.buttons[:9]] == [group.name for group in groups[:9]]
+    assert asked.buttons[-1].title == "Volver"

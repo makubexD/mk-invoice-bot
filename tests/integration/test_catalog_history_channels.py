@@ -23,7 +23,8 @@ from integration.catalog_db import COMPANY_RUC, SEEDED_GROUPS, catalog_fake_suna
 from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.catalog import api, parties
+from invoicebot.modules.catalog import api, parties, products
+from invoicebot.modules.catalog.normalize import load_dictionary, normalize
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -146,3 +147,54 @@ async def test_a_payees_history_is_not_listed_to_one_who_may_not_see_payees(
     [home] = await chat.press("cat_home")
     assert answer.rule_id == home.rule_id
     assert "Grifo Ejemplo" not in answer.text
+
+
+async def test_the_anexo_question_ends_in_volver_that_asks_the_services_again(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: CA-141 shows "Volver" last, and pressing it opens CA-140 without saving the branch."""
+    supplier = await _supplier(db_pool)
+    await chat.press(f"cat_newbranch_{supplier}")
+    await chat.send("Norte")
+    await chat.send("Av. Norte 1, Lima")
+    [asked] = await chat.choose("cat_brsvc_done")
+
+    [again] = await chat.press(asked.buttons[-1].id)
+
+    assert asked.rule_id == "CA-141"
+    assert asked.buttons[-1].title == "Volver"
+    assert again.rule_id == "CA-140"
+    assert again.buttons[-1].title == "Volver"
+    async with db_pool.connection() as conn:
+        assert await parties.branches(conn, supplier) == []
+
+
+async def test_alias_choices_volver_opens_the_names_list(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: CA-234 shows "Volver" last and it opens the product's names list without changing them."""
+    async with db_pool.connection() as conn:
+        group = next(g for g in await parties.groups(conn) if g.name == SEEDED_GROUPS[0])
+        category = await parties.add_category(conn, group.id, "Aguas", actor=OWNER, now=NOW)
+        name = "Agua Demo 1 L"
+        key = normalize(name, load_dictionary(None)).key
+        product = await products.add_product(
+            conn,
+            products.NewProduct(name, category.id, "caja", "caja", 1, key, "typed", None),
+            actor=OWNER,
+            now=NOW,
+        )
+        raw = "Agua de ejemplo 1 L"
+        await products.add_alias(
+            conn, product.id, products.NewAlias(raw, raw.lower(), "typed"), actor=OWNER, now=NOW
+        )
+        aliases = await products.aliases(conn, product.id)
+    alias_id = next(alias.id for alias in aliases if alias.raw == raw)
+    await chat.press(f"cat_prodnames_{product.id}")
+    [offered] = await chat.press(f"cat_prodalias_{product.id}_{alias_id}")
+
+    [again] = await chat.press(offered.buttons[-1].id)
+
+    assert offered.rule_id == "CA-234"
+    assert [b.title for b in offered.buttons] == ["Hacer producto", "Quitar", "Cancelar", "Volver"]
+    assert again.rule_id == "CA-231"
+    async with db_pool.connection() as conn:
+        assert raw in {alias.raw for alias in await products.aliases(conn, product.id)}

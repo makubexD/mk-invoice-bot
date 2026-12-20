@@ -9,9 +9,10 @@ from typing import Final
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.modules.catalog import parties, row_edit, texts_es
+from invoicebot.modules.catalog.choices import stamped
 from invoicebot.modules.catalog.handler import CatalogContext, screen, step
-from invoicebot.modules.catalog.screens_contacts import contact_line, show_contacts
-from invoicebot.modules.catalog.screens_suppliers import ask, contact_title
+from invoicebot.modules.catalog.screens_contacts import ask, contact_line, show_contacts
+from invoicebot.modules.catalog.screens_suppliers import contact_title
 
 _CONTACTS: Final[row_edit.RowKind[parties.Contact]] = row_edit.RowKind(
     sublist="contacts",
@@ -50,7 +51,8 @@ async def _edit(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
         reach = texts_es.FORMATS["detail_separator"].join(
             part for part in (contact.email, contact.phone) if part
         )
-        await ask(ctx, "con_name", "CA-131", party, {"contact_id": contact.id, "current": reach or None})
+        draft = stamped({"contact_id": contact.id, "current": reach or None})
+        await ask(ctx, "con_name", "CA-131", party, draft)
 
 
 @screen(_CONTACTS.remove, "hide")

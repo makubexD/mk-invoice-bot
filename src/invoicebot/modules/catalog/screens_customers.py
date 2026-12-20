@@ -7,7 +7,7 @@ customer in the draft; with one, the answer is saved on that customer straight a
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -15,8 +15,10 @@ from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMess
 from invoicebot.kernel.screens import page_turns
 from invoicebot.kernel.store import list_people
 from invoicebot.modules.catalog import ids, parties, texts_es
+from invoicebot.modules.catalog.back import REASK, ask_at, back_row
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.rights import Action, require
 from invoicebot.modules.catalog.screens_history import history_row
 from invoicebot.modules.catalog.screens_suppliers import email_of
 from invoicebot.modules.catalog.view import back, button, card_rows, clip, hide_row, show
@@ -29,6 +31,8 @@ _OTHER_COUNTRY: Final = "other"
 _COUNTRY_ARGS: Final = dict(zip(("es", "us"), texts_es.COUNTRIES, strict=True))
 _TOGGLE: Final = re.compile(r"toggle(\d+)x(\d+)")
 _PAGE: Final = re.compile(r"page(\d+)")
+#: The text id of the open question, for "Volver" to ask it again (R-K46).
+_PROMPT: Final = "prompt"
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,19 @@ def _field_rows(ctx: CatalogContext, name: str, draft: dict[str, Any]) -> list[B
     return []
 
 
+def _question_state(
+    party_id: int | None, draft: Mapping[str, Any], focus_step: str, text_id: str
+) -> dict[str, Any]:
+    """Return the state of one customer question, with its "Volver" target (R-K46)."""
+    target = ["customers", ""] if party_id is None else ["customer", party_id]
+    return {
+        **focus_state("customer", record=party_id, draft=dict(draft)),
+        "field": focus_step,
+        _PROMPT: text_id,
+        "target": target,
+    }
+
+
 async def _ask(
     ctx: CatalogContext,
     focus_step: str,
@@ -71,11 +88,11 @@ async def _ask(
     draft: dict[str, Any],
     rows: Sequence[Button] = (),
 ) -> None:
-    """Ask one answer, under the customer's name once there is one."""
+    """Ask one answer, with "Volver" last and the flow kept (R-K46)."""
+    await ask_at(ctx, focus_step, _question_state(party_id, draft, focus_step, text_id))
     party = None if party_id is None else await _customer(ctx, party_id)
-    await ctx.set_focus(focus_step, focus_state("customer", record=party_id, draft=draft))
     record = None if party is None else party.short_name
-    await show(ctx, text_id, rows, record=record)
+    await show(ctx, text_id, [*rows, back_row(ctx)], record=record)
 
 
 async def _ask_field(ctx: CatalogContext, name: str, party_id: int | None, draft: dict[str, Any]) -> None:
@@ -212,6 +229,7 @@ async def _add(ctx: CatalogContext, draft: dict[str, Any]) -> None:
         button(ids.button_id("cusaddemail", record=party.id), ctx.texts[texts_es.ADD_EMAIL]),
         button(ids.button_id("cusreps", record=party.id), ctx.texts[texts_es.REPRESENTATIVE]),
         button(ids.button_id("customers"), ctx.texts[texts_es.DONE]),
+        back(ctx, ids.button_id("customer", record=party.id)),
     ]
     missing = ctx.texts[texts_es.PIECES["new_customer_missing"]]
     await show(ctx, "CA-156", rows, record=party.short_name, missing=missing)
@@ -314,7 +332,8 @@ async def _edit_menu(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None
         for name, title in texts_es.CUSTOMER_FIELDS.items()
     ]
     rows.append(back(ctx, ids.button_id("customer", record=party.id)))
-    await _ask(ctx, "cus_edit", "CA-149", party.id, {}, rows)
+    await ctx.set_focus("cus_edit", focus_state("customer", record=party.id, draft={}))
+    await show(ctx, "CA-149", rows, record=party.short_name)
 
 
 @step("cus_edit", "edit_customer")
@@ -357,7 +376,7 @@ async def _emails(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
 async def _add_email(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await _pressed_customer(ctx, msg, arg)
     if party is not None:
-        await _ask(ctx, "cus_email", "CA-159", party.id, {})
+        await _ask(ctx, "cus_email", "CA-159", party.id, stamped({}))
 
 
 @step("cus_email", "add_customer")
@@ -371,7 +390,7 @@ async def _typed_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> N
         return
     email = email_of(text)
     if email is None:
-        await _ask(ctx, "cus_email", "CA-123", party.id, {})
+        await _ask(ctx, "cus_email", "CA-123", party.id, asked[1])
         return
     await parties.add_email(ctx.conn, party.id, email, actor=ctx.person, now=ctx.now)
     await _saved(ctx, party.id)
@@ -388,7 +407,8 @@ async def _ask_which_email(ctx: CatalogContext, party: parties.Party) -> None:
         for place, email in enumerate(draft["shown"])
     ]
     rows.append(back(ctx, ids.button_id("cusemails", record=party.id)))
-    await _ask(ctx, "cus_delete", "CA-576", party.id, draft, rows)
+    await ctx.set_focus("cus_delete", focus_state("customer", record=party.id, draft=draft))
+    await show(ctx, "CA-576", rows, record=party.short_name)
 
 
 @screen("cusdelpick", "edit_customer")
@@ -459,7 +479,9 @@ async def _show_people(ctx: CatalogContext, party_id: int, draft: dict[str, Any]
     )
     rows.extend(turns)
     rows.append(button(choice_id("cusrep", "done", draft), ctx.texts[texts_es.DONE]))
-    await _ask(ctx, "cus_reps", "CA-160", party_id, draft, rows)
+    await ask_at(ctx, "cus_reps", _question_state(party_id, draft, "cus_reps", "CA-160"))
+    party = await _customer(ctx, party_id)
+    await show(ctx, "CA-160", rows, record=None if party is None else party.short_name)
 
 
 @screen("cusrep", "edit_customer")
@@ -489,3 +511,107 @@ async def _person_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
 @step("cus_reps", "edit_customer")
 async def _typed_on_people(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _person_press(ctx, msg, "")
+
+
+def _reask_draft(state: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the draft of a re-asked customer question."""
+    draft = state.get("draft")
+    return dict(draft) if isinstance(draft, Mapping) else {}
+
+
+def _reask_record(state: Mapping[str, Any]) -> int | None:
+    """Return the customer id of a re-asked question, or None for a new customer's."""
+    record = state.get("record")
+    return record if isinstance(record, int) else None
+
+
+async def _reask_customer(
+    ctx: CatalogContext, msg: InboundMessage, state: Mapping[str, Any], action: Action
+) -> tuple[int | None, dict[str, Any]] | None:
+    """Re-check the right and re-read the edited customer for "Volver" (R-K46)."""
+    require(ctx.areas, action)
+    party_id = _reask_record(state)
+    if party_id is not None:
+        require(ctx.areas, "edit_customer")
+        if await _customer(ctx, party_id) is None:
+            await ctx.open("customers", msg)
+            return None
+    return party_id, _reask_draft(state)
+
+
+async def _reask_field(ctx: CatalogContext, msg: InboundMessage, state: Mapping[str, Any], name: str) -> None:
+    """Ask one of the customer's facts again for "Volver" (R-K46)."""
+    found = await _reask_customer(ctx, msg, state, "add_customer")
+    if found is not None:
+        await _ask_field(ctx, name, *found)
+
+
+async def _reask_name(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the customer's name again for "Volver" (R-K46)."""
+    await _reask_field(ctx, msg, state, "name")
+
+
+async def _reask_country(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the customer's country again for "Volver" (R-K46)."""
+    await _reask_field(ctx, msg, state, "country")
+
+
+async def _reask_country_typed(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the customer's typed country again for "Volver" (R-K46)."""
+    found = await _reask_customer(ctx, msg, state, "add_customer")
+    if found is not None:
+        await _ask(ctx, "cus_country_typed", "CA-152", *found)
+
+
+async def _reask_tax(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the customer's tax number again for "Volver" (R-K46)."""
+    await _reask_field(ctx, msg, state, "tax")
+
+
+async def _reask_address(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the customer's address again for "Volver" (R-K46)."""
+    await _reask_field(ctx, msg, state, "address")
+
+
+async def _reask_currency(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the customer's currency again for "Volver" (R-K46)."""
+    await _reask_field(ctx, msg, state, "currency")
+
+
+async def _reask_email(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the customer's email again for "Volver" (R-K46)."""
+    found = await _reask_customer(ctx, msg, state, "add_customer")
+    if found is None:
+        return
+    party_id, draft = found
+    if party_id is None:
+        await ctx.open("customers", msg)
+        return
+    text_id = "CA-123" if state.get(_PROMPT) == "CA-123" else "CA-159"
+    await _ask(ctx, "cus_email", text_id, party_id, draft)
+
+
+async def _reask_reps(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask who represents the customer again for "Volver" (R-K46)."""
+    found = await _reask_customer(ctx, msg, state, "edit_customer")
+    if found is None:
+        return
+    party_id, draft = found
+    if party_id is None:
+        await ctx.open("customers", msg)
+        return
+    if "marked" not in draft:
+        await ctx.open("customer", msg, str(party_id))
+        return
+    page = draft.get("page")
+    await _show_people(ctx, party_id, draft, page=page if isinstance(page, int) else 0)
+
+
+REASK["cus_name"] = _reask_name
+REASK["cus_country"] = _reask_country
+REASK["cus_country_typed"] = _reask_country_typed
+REASK["cus_tax"] = _reask_tax
+REASK["cus_address"] = _reask_address
+REASK["cus_currency"] = _reask_currency
+REASK["cus_email"] = _reask_email
+REASK["cus_reps"] = _reask_reps

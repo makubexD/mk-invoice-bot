@@ -476,7 +476,7 @@ async def test_supplier_category_page_has_volver_and_keeps_the_picks(
 
     assert first.rule_id == "CA-113"
     assert len(first.buttons) <= 10
-    assert [b.title for b in first.buttons] == [f"Cat {n:02d}" for n in range(7)] + ["Más", "Listo"]
+    assert [b.title for b in first.buttons] == [f"Cat {n:02d}" for n in range(7)] + ["Más", "Listo", "Volver"]
     [marked_first] = await chat.press(first.buttons[0].id)
     assert marked_first.buttons[0].title == "✓ Cat 00"
     [later] = await chat.press(_title_button(marked_first, "Más"))

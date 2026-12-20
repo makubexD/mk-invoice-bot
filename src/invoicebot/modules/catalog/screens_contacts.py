@@ -11,11 +11,11 @@ from typing import Any, Final
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, texts_es
+from invoicebot.modules.catalog.back import REASK, ask_at, back_row
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.rights import allowed, require
 from invoicebot.modules.catalog.screens_suppliers import (
-    ask,
     branch_title,
     contact_title,
     email_of,
@@ -38,6 +38,38 @@ _NO_ROLE: Final = "sincargo"
 #: What a role button's id carries instead of its shown title, in the order of ``texts_es.CONTACT_ROLES``.
 _ROLE_KEYS: Final = ("sales", "dispatch")
 _ROLES: Final = dict(zip(_ROLE_KEYS, texts_es.CONTACT_ROLES, strict=True))
+#: The text id of the open question, for "Volver" to ask it again (R-K46).
+_PROMPT: Final = "prompt"
+
+
+def _list_of(focus_step: str) -> str:
+    """Return the list screen a contact's or branch's first "Volver" opens (R-K46)."""
+    return "contacts" if focus_step.startswith("con_") else "branches"
+
+
+def _question_state(
+    party: parties.Party, draft: dict[str, Any] | None, focus_step: str, prompt: str
+) -> dict[str, Any]:
+    """Return the state of one contact or branch question, with its target (R-K46)."""
+    return {
+        **focus_state("supplier", record=party.id, draft=draft),
+        "field": focus_step,
+        _PROMPT: prompt,
+        "target": [_list_of(focus_step), party.id],
+    }
+
+
+async def ask(
+    ctx: CatalogContext,
+    focus_step: str,
+    text_id: str,
+    party: parties.Party,
+    draft: dict[str, Any] | None = None,
+    rows: Sequence[Button] = (),
+) -> None:
+    """Ask one contact or branch question, with "Volver" last and the flow kept (R-C9, R-K46)."""
+    await ask_at(ctx, focus_step, _question_state(party, draft, focus_step, text_id))
+    await show(ctx, text_id, [*rows, back_row(ctx)], record=party.short_name)
 
 
 def parse_reach(text: str) -> tuple[str | None, str | None] | None:
@@ -119,7 +151,7 @@ def contact_line(contact: parties.Contact) -> str:
 async def _new_contact(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await pressed_supplier(ctx, msg, arg)
     if party is not None:
-        await ask(ctx, "con_name", "CA-131", party)
+        await ask(ctx, "con_name", "CA-131", party, stamped({}))
 
 
 @step("con_name", "add_contact")
@@ -249,7 +281,7 @@ def branch_line(texts: Mapping[str, str], branch: parties.Branch) -> str:
 async def _new_branch(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await pressed_supplier(ctx, msg, arg)
     if party is not None:
-        await ask(ctx, "br_name", "CA-138", party)
+        await ask(ctx, "br_name", "CA-138", party, stamped({}))
 
 
 @step("br_name", "add_branch")
@@ -342,7 +374,8 @@ async def _show_anexos(ctx: CatalogContext, party: parties.Party, draft: dict[st
             button(choice_id("branexo", "keep", draft), ctx.texts[texts_es.KEEP_ANEXO].format(code=kept))
         )
     rows.append(button(choice_id("branexo", "none", draft), ctx.texts[texts_es.NO_BRANCH_ANEXO]))
-    await ctx.set_focus("br_anexo", focus_state("supplier", record=party.id, draft=draft))
+    await ask_at(ctx, "br_anexo", _question_state(party, draft, "br_anexo", "CA-141"))
+    rows.append(back_row(ctx))
     await show(ctx, "CA-141", rows, record=party.short_name, lines="\n".join(clip(line) for line in lines))
 
 
@@ -391,3 +424,142 @@ async def _save_branch_edit(
         await show(ctx, "CA-225", record=party.short_name)
         return
     await show(ctx, "CA-121", record=party.short_name)
+
+
+def _reask_draft(state: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the draft of a re-asked contact or branch question."""
+    draft = state.get("draft")
+    return dict(draft) if isinstance(draft, Mapping) else {}
+
+
+async def _reask_party(
+    ctx: CatalogContext, msg: InboundMessage, state: Mapping[str, Any]
+) -> tuple[parties.Party, dict[str, Any]] | None:
+    """Re-read the question's supplier; show the suppliers list when it is hidden or gone (R-K46)."""
+    record = state.get("record")
+    party = await supplier_of(ctx, record if isinstance(record, int) else None)
+    if party is None or party.hidden_at is not None:
+        await ctx.open("suppliers", msg)
+        return None
+    return party, _reask_draft(state)
+
+
+async def _reask_contact(
+    ctx: CatalogContext, msg: InboundMessage, state: Mapping[str, Any]
+) -> tuple[parties.Party, dict[str, Any]] | None:
+    """Re-check the right and re-read the supplier and contact for "Volver" (R-K46)."""
+    draft = state.get("draft")
+    require(ctx.areas, "add_contact")
+    if isinstance(draft, Mapping) and "contact_id" in draft:
+        require(ctx.areas, "edit_supplier")
+    found = await _reask_party(ctx, msg, state)
+    if found is None:
+        return None
+    party, asked = found
+    contact_id = asked.get("contact_id")
+    if contact_id is not None:
+        listed = await parties.contacts(ctx.conn, party.id)
+        if all(contact.id != contact_id for contact in listed):
+            await ctx.open("contacts", msg, str(party.id))
+            return None
+    return party, asked
+
+
+async def _reask_contact_name(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask the contact's name again for "Volver" (R-K46)."""
+    found = await _reask_contact(ctx, msg, state)
+    if found is not None:
+        party, draft = found
+        await ask(ctx, "con_name", "CA-131", party, draft)
+
+
+async def _reask_contact_role(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask the contact's role again for "Volver" (R-K46)."""
+    found = await _reask_contact(ctx, msg, state)
+    if found is not None:
+        party, draft = found
+        await _ask_role(ctx, party, draft)
+
+
+async def _reask_contact_role_typed(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the contact's typed role again for "Volver" (R-K46)."""
+    found = await _reask_contact(ctx, msg, state)
+    if found is not None:
+        party, draft = found
+        await ask(ctx, "con_role_typed", "CA-133", party, draft)
+
+
+async def _reask_contact_reach(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for the contact's email and phone again for "Volver" (R-K46)."""
+    found = await _reask_contact(ctx, msg, state)
+    if found is not None:
+        party, draft = found
+        text_id = "CA-135" if state.get(_PROMPT) == "CA-135" else "CA-134"
+        await _ask_reach(ctx, party, draft, text_id)
+
+
+async def _reask_branch(
+    ctx: CatalogContext, msg: InboundMessage, state: Mapping[str, Any]
+) -> tuple[parties.Party, dict[str, Any]] | None:
+    """Re-check the right and re-read the supplier and branch for "Volver" (R-K46)."""
+    draft = state.get("draft")
+    require(ctx.areas, "add_branch")
+    if isinstance(draft, Mapping) and "branch_id" in draft:
+        require(ctx.areas, "edit_supplier")
+    found = await _reask_party(ctx, msg, state)
+    if found is None:
+        return None
+    party, asked = found
+    branch_id = asked.get("branch_id")
+    if branch_id is not None:
+        listed = await parties.branches(ctx.conn, party.id)
+        if all(branch.id != branch_id for branch in listed):
+            await ctx.open("branches", msg, str(party.id))
+            return None
+    return party, asked
+
+
+async def _reask_branch_name(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask the branch's name again for "Volver" (R-K46)."""
+    found = await _reask_branch(ctx, msg, state)
+    if found is not None:
+        party, draft = found
+        await ask(ctx, "br_name", "CA-138", party, draft)
+
+
+async def _reask_branch_address(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask the branch's address again for "Volver" (R-K46)."""
+    found = await _reask_branch(ctx, msg, state)
+    if found is not None:
+        party, draft = found
+        await _ask_address(ctx, party, draft)
+
+
+async def _reask_branch_services(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask the branch's services again for "Volver" (R-K46)."""
+    found = await _reask_branch(ctx, msg, state)
+    if found is not None:
+        party, draft = found
+        await _ask_services(ctx, party, draft)
+
+
+async def _reask_branch_anexo(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask the branch's anexo again for "Volver" (R-K46)."""
+    found = await _reask_branch(ctx, msg, state)
+    if found is None:
+        return
+    party, draft = found
+    if "anexos" not in draft:
+        await ctx.open("branches", msg, str(party.id))
+        return
+    await _show_anexos(ctx, party, draft)
+
+
+REASK["con_name"] = _reask_contact_name
+REASK["con_role"] = _reask_contact_role
+REASK["con_role_typed"] = _reask_contact_role_typed
+REASK["con_reach"] = _reask_contact_reach
+REASK["br_name"] = _reask_branch_name
+REASK["br_address"] = _reask_branch_address
+REASK["br_services"] = _reask_branch_services
+REASK["br_anexo"] = _reask_branch_anexo

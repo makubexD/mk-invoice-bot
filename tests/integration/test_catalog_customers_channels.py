@@ -79,7 +79,7 @@ async def test_new_customer_says_what_it_lacks(chat: CatalogChat, db_pool: Pool)
     assert saved.rule_id == "CA-156"
     assert f"Catálogo · {NAME}" in saved.text
     assert "Guardado. Falta: correos y representante." in saved.text
-    assert [b.title for b in saved.buttons] == ["Agregar correo", "Representante", "Listo"]
+    assert [b.title for b in saved.buttons] == ["Agregar correo", "Representante", "Listo", "Volver"]
     assert (customer.country, customer.tax_id, customer.currency) == ("España", "B00000000", "USD")
     assert "HOSTELERÍA EJEMPLO SL · España · NIF B00000000\nCalle Ejemplo 10, Madrid\n" in card.text
     assert "Moneda: USD · Incoterm en cotizaciones: EXW" in card.text
@@ -343,7 +343,8 @@ async def test_quitar_removes_the_picked_email_only(chat: CatalogChat, db_pool: 
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_representative_page_has_volver_and_keeps_the_picks(chat: CatalogChat, db_pool: Pool) -> None:
-    """R-K45, R-C10: CA-160 page 2 has "Volver" to page 1 and keeps the picks; no page has over 10 rows."""
+    """R-K45, R-C10: CA-160's first page has no extra row; the next page's "Volver" goes back."""
+
     await _add_spanish(chat)
     customer = await _only_customer(db_pool)
     await _add_people(db_pool, 10)
@@ -354,6 +355,7 @@ async def test_representative_page_has_volver_and_keeps_the_picks(chat: CatalogC
     assert first.rule_id == "CA-160"
     assert len(first.buttons) <= 10
     assert [b.title for b in first.buttons] == [*people[:7], "Más", "Listo"]
+    assert "Volver" not in [b.title for b in first.buttons]
     [marked_first] = await chat.press(first.buttons[0].id)
     assert marked_first.buttons[0].title == f"✓ {people[0]}"
     [later] = await chat.press(_title_button(marked_first, "Más"))
@@ -372,3 +374,118 @@ async def test_representative_page_has_volver_and_keeps_the_picks(chat: CatalogC
     [again] = await chat.press(_title_button(back, "Más"))
 
     assert again.buttons[0].title == f"✓ {people[7]}"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_new_customer_volver_asks_the_field_before_and_drops_later_answers(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: a new customer's "Volver" walks the fields back, dropping the answers after."""
+    first = await chat.press("cat_newcustomer")
+    country = await chat.send(NAME)
+    tax = await chat.choose("cat_cuscountry_es")
+    address = await chat.send("B00000000")
+    back_tax = await chat.press(address[0].buttons[-1].id)
+    back_country = await chat.press(back_tax[0].buttons[-1].id)
+    await chat.choose("cat_cuscountry_es")
+    await chat.send("B11111111")
+    await chat.send("Calle Nueva 2")
+    saved = await chat.choose("cat_cuscur_usd")
+
+    assert first[0].rule_id == "CA-150"
+    assert first[0].buttons[-1].title == "Volver"
+    assert country[0].rule_id == "CA-151"
+    assert country[0].buttons[-1].title == "Volver"
+    assert tax[0].rule_id == "CA-153"
+    assert tax[0].buttons[-1].title == "Volver"
+    assert address[0].rule_id == "CA-154"
+    assert address[0].buttons[-1].title == "Volver"
+    assert _rules(back_tax) == ["CA-153"]
+    assert _rules(back_country) == ["CA-151"]
+    assert _rules(saved) == ["CA-156"]
+    customer = await _only_customer(db_pool)
+    assert (customer.short_name, customer.tax_id, customer.address) == (
+        NAME,
+        "B11111111",
+        "Calle Nueva 2",
+    )
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_typed_country_volver_asks_the_country_choice(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: CA-152's "Volver" asks the country choice and a new answer asks the typed question again."""
+    await chat.press("cat_newcustomer")
+    await chat.send("Importadora Ejemplo")
+    typed = await chat.choose("cat_cuscountry_other")
+    back = await chat.press(typed[0].buttons[-1].id)
+    asked_again = await chat.choose("cat_cuscountry_other")
+    after = await chat.send("Chile")
+
+    assert typed[0].rule_id == "CA-152"
+    assert typed[0].buttons[-1].title == "Volver"
+    assert back[0].rule_id == "CA-151"
+    assert back[0].buttons[-1].title == "Volver"
+    assert asked_again[0].rule_id == "CA-152"
+    assert asked_again[0].buttons[-1].title == "Volver"
+    assert after[0].rule_id == "CA-153"
+    assert await _customers(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_edit_first_field_volver_opens_the_customer_card(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: an edit's first question ends with "Volver" to the customer's card."""
+    await _add_spanish(chat)
+    customer = await _only_customer(db_pool)
+    asked = await chat.press(f"cat_cusfield_name_{customer.id}")
+    card = await chat.press(asked[0].buttons[-1].id)
+
+    assert asked[0].rule_id == "CA-150"
+    assert asked[0].buttons[-1].title == "Volver"
+    assert [r.rule_id for r in card] == ["CA-157"]
+    assert await _edit_rows(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_add_email_and_retry_volver_open_the_customer_card(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: CA-159 and its retry CA-123 end with "Volver" to the customer's card."""
+    await _add_spanish(chat)
+    customer = await _only_customer(db_pool)
+    asked = await chat.press(f"cat_cusaddemail_{customer.id}")
+    refused = await chat.send("no-es-correo")
+    card = await chat.press(refused[0].buttons[-1].id)
+
+    assert asked[0].rule_id == "CA-159"
+    assert asked[0].buttons[-1].title == "Volver"
+    assert _rules(refused) == ["CA-123"]
+    assert refused[0].buttons[-1].title == "Volver"
+    assert [r.rule_id for r in card] == ["CA-157"]
+    assert (await _only_customer(db_pool)).emails == ()
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_saved_customer_volver_opens_the_card_and_saves_nothing(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-K46: CA-156 ends with "Volver" to the customer's card; pressing it creates nothing."""
+    saved = await _add_spanish(chat)
+    card = await chat.press(saved[0].buttons[-1].id)
+
+    assert saved[0].rule_id == "CA-156"
+    assert saved[0].buttons[-1].title == "Volver"
+    assert [r.rule_id for r in card] == ["CA-157"]
+    assert len(await _customers(db_pool)) == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_stale_customer_volver_asks_the_open_question(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: a second press of a customer question's "Volver" asks the open question, not twice back."""
+    await chat.press("cat_newcustomer")
+    country = await chat.send(NAME)
+    pressed = country[0].buttons[-1].id
+    once = await chat.press(pressed)
+    twice = await chat.press(pressed)
+
+    assert once[0].rule_id == "CA-150"
+    assert twice[0].rule_id == "CA-150"
+    assert twice[0].buttons[-1].title == "Volver"
+    assert await _customers(db_pool) == []

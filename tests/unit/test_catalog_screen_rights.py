@@ -128,6 +128,9 @@ def test_only_the_search_screens_ask_for_no_right() -> None:
         ("step", ids.HOME),
         ("screen", "similar"),
         ("screen", "exit"),
+        # R-K46: "Volver" and the words typed at CA-104 check the right of the question they return to.
+        ("screen", "back"),
+        ("step", "search"),
     }
 
 

@@ -336,3 +336,139 @@ async def test_supplier_picker_marks_a_flagged_supplier(
 
     assert [b.title for b in offered.buttons if b.title.startswith("⚠ Panificadora")]
     assert found.buttons[0].title.startswith("⚠ Panificadora")
+
+
+async def _up_to_supplier_search(chat: CatalogChat, seeded: Seeded) -> Replies:
+    await chat.press(f"cat_prices_{seeded.product}")
+    await chat.press(f"cat_pricenew_{seeded.product}")
+    return await chat.press("cat_pricesearch")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_supplier_search_volver_opens_the_price_history(chat: CatalogChat, seeded: Seeded) -> None:
+    """R-K46: CA-183 shows "Volver" last and it opens the product's price history."""
+    [asked] = await _up_to_supplier_search(chat, seeded)
+
+    [history] = await chat.press(asked.buttons[-1].id)
+
+    assert asked.rule_id == "CA-183"
+    assert asked.buttons[-1].title == "Volver"
+    assert history.rule_id == "CA-181"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_price_volver_asks_the_supplier_search_then_opens_the_history(
+    chat: CatalogChat, seeded: Seeded
+) -> None:
+    """R-K46: CA-184's "Volver" asks CA-183 again; CA-183's next "Volver" opens the history."""
+    await _up_to_supplier_search(chat, seeded)
+    [found] = await chat.send("Dulces")
+    [amount] = await chat.press(found.buttons[0].id)
+
+    [search] = await chat.press(amount.buttons[-1].id)
+    [history] = await chat.press(search.buttons[-1].id)
+
+    assert amount.rule_id == "CA-184"
+    assert amount.buttons[-1].title == "Volver"
+    assert search.rule_id == "CA-183"
+    assert search.buttons[-1].title == "Volver"
+    assert history.rule_id == "CA-181"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_price_volver_with_no_question_before_opens_the_history(
+    chat: CatalogChat, seeded: Seeded
+) -> None:
+    """R-K46: CA-184 reached from the supplier list is the first question and "Volver" opens the history."""
+    [asked] = await _up_to_amount(chat, seeded)
+
+    [history] = await chat.press(asked.buttons[-1].id)
+
+    assert asked.rule_id == "CA-184"
+    assert asked.buttons[-1].title == "Volver"
+    assert history.rule_id == "CA-181"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_wrong_price_volver_asks_the_question_before(chat: CatalogChat, seeded: Seeded) -> None:
+    """R-K46: CA-185 keeps the trail, so its "Volver" asks CA-183 again."""
+    await _up_to_supplier_search(chat, seeded)
+    [found] = await chat.send("Dulces")
+    await chat.press(found.buttons[0].id)
+    [wrong] = await chat.send("abc")
+
+    [again] = await chat.press(wrong.buttons[-1].id)
+
+    assert wrong.rule_id == "CA-185"
+    assert wrong.buttons[-1].title == "Volver"
+    assert again.rule_id == "CA-183"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_wrong_price_keeps_its_supplier_answer(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-K46: CA-185 keeps the draft, so typing the price again stores it for the same supplier."""
+    await _up_to_amount(chat, seeded)
+    [wrong] = await chat.send("abc")
+
+    saved, shown = await chat.send("119.90")
+
+    assert wrong.rule_id == "CA-185"
+    assert "Guardado: Dulces Ejemplo · S/ 119.90" in saved.text
+    assert shown.rule_id == "CA-180"
+    assert [(p.party_id, p.amount) for p in await _stored(db_pool, seeded.product)] == [
+        (seeded.dulces, Decimal("119.9"))
+    ]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_correct_amount_volver_opens_the_price_history(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-K46: CA-187 shows "Volver" last and it opens the product's price history."""
+    await _up_to_amount(chat, seeded)
+    chat.at(SENT_AT)
+    await chat.send("119.90")
+    [wrong] = await _stored(db_pool, seeded.product)
+    await chat.press(f"cat_pricefix_{seeded.product}")
+    [asked] = await chat.press(f"cat_pricerow_{wrong.id}")
+
+    [history] = await chat.press(asked.buttons[-1].id)
+
+    assert asked.rule_id == "CA-187"
+    assert asked.buttons[-1].title == "Volver"
+    assert history.rule_id == "CA-180"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_wrong_correction_volver_opens_the_price_history(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-K46: CA-185 in a correction is the first question and "Volver" opens the price history."""
+    await _up_to_amount(chat, seeded)
+    await chat.send("119.90")
+    [wrong] = await _stored(db_pool, seeded.product)
+    await chat.press(f"cat_pricefix_{seeded.product}")
+    await chat.press(f"cat_pricerow_{wrong.id}")
+    [refused] = await chat.send("abc")
+
+    [history] = await chat.press(refused.buttons[-1].id)
+
+    assert refused.rule_id == "CA-185"
+    assert refused.buttons[-1].title == "Volver"
+    assert history.rule_id == "CA-180"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_stale_volver_on_the_price_question_asks_it_again(chat: CatalogChat, seeded: Seeded) -> None:
+    """R-K46: "Volver" of another token on CA-184 asks the price question again."""
+    await _up_to_supplier_search(chat, seeded)
+    [found] = await chat.send("Dulces")
+    [amount] = await chat.press(found.buttons[0].id)
+    step, _, token = amount.buttons[-1].id.removeprefix("cat_back_1.").rpartition("_")
+
+    [again] = await chat.press(f"cat_back_1.{step}_{int(token) + 1}")
+
+    assert again.rule_id == "CA-184"
+    assert again.buttons[-1].title == "Volver"

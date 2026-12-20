@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import doubts, ids, load, parties, products, texts_es
 from invoicebot.modules.catalog import search as catalog_search
+from invoicebot.modules.catalog.back import REASK, ask_at, back_row
 from invoicebot.modules.catalog.format import numbered, row_title
-from invoicebot.modules.catalog.handler import INSIDE, CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.handler import (
+    INSIDE,
+    NEEDS,
+    CatalogContext,
+    focus_state,
+    screen,
+    step,
+)
 from invoicebot.modules.catalog.match import similarity
 from invoicebot.modules.catalog.normalize import normalize
+from invoicebot.modules.catalog.rights import require
 from invoicebot.modules.catalog.ruc import is_valid_ruc
 from invoicebot.modules.catalog.screens_history import home_row
 from invoicebot.modules.catalog.suppliers import FLAG, marked_name, party_mark
@@ -27,6 +36,8 @@ _SIMILAR_ROWS: Final = 7
 _SIMILAR_MIN: Final = 0.5
 _MIN_TEXT: Final = 2
 _FOUND: Final = "found"
+#: The focus step of CA-104, the search-words question (R-K46).
+_SEARCH_WORDS: Final = "search"
 
 
 @dataclass(frozen=True)
@@ -223,9 +234,9 @@ async def _next_page(ctx: CatalogContext, name: str, arg: str) -> None:
 async def _search(
     ctx: CatalogContext, name: str, text: str, *, page: int, msg: InboundMessage | None = None
 ) -> None:
-    """Answer text typed on the home (every kind) or on a list (its kind only) (R-C4)."""
+    """Answer text typed on the home (every kind) or on a list (its kind only) (R-C4, R-K46)."""
     if len(text) < _MIN_TEXT:
-        await ctx.reply("CA-104")
+        await _ask_search_words(ctx, focus_state(name, page=page))
         return
     listed = _LISTS.get(name)
     kinds = _HOME_KINDS if listed is None else (listed.kind,)
@@ -240,6 +251,35 @@ async def _search(
         await ctx.take("sup_ruc", msg, text)
     else:
         await _show_nothing(ctx, listed, text)
+
+
+async def _ask_search_words(ctx: CatalogContext, state: Mapping[str, Any]) -> None:
+    """Ask for search words, with "Volver" to the catalog menu (R-K46)."""
+    await ask_at(ctx, _SEARCH_WORDS, {**state, "target": [ids.HOME, ""]})
+    await show(ctx, "CA-104", [back_row(ctx)])
+
+
+@step(_SEARCH_WORDS, INSIDE)
+async def _typed_at_search_words(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    """Search the screen whose CA-104 question was asked, with its right (R-K46, R-C4, R-C18)."""
+    state = ctx.focus.state if ctx.focus is not None else {}
+    name = str(state.get("screen", ids.HOME))
+    page = state.get("page", 0)
+    needs = NEEDS.get(("step", name))
+    if needs is not None:
+        require(ctx.areas, needs)
+    await _search(ctx, name, text, page=page if isinstance(page, int) else 0, msg=msg)
+
+
+async def _reask_search_words(ctx: CatalogContext, _msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Re-ask for search words, checking the right of the typed step it came from (R-K46, R-C18)."""
+    needs = NEEDS.get(("step", str(state.get("screen", ids.HOME))))
+    if needs is not None:
+        require(ctx.areas, needs)
+    await _ask_search_words(ctx, state)
+
+
+REASK[_SEARCH_WORDS] = _reask_search_words
 
 
 async def _show_hits(

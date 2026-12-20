@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -23,13 +24,16 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 )
 from integration.catalog_db import COMPANY_RUC, SEEDED_GROUPS, catalog_fake_sunat
 from invoicebot.config.loader import load_config
+from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.catalog import api, doubts, parties, products
+from invoicebot.modules.catalog.back import REASK
 from invoicebot.modules.catalog.match import DoubtCandidate
 from invoicebot.modules.catalog.normalize import load_dictionary, normalize
+from invoicebot.modules.catalog.rights import CatalogDenied
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -194,6 +198,70 @@ async def test_one_character_asks_for_more(chat: CatalogChat, seeded: None) -> N
     await chat.press("cat_open")
 
     assert _only(await chat.send("x"))[0] == "CA-104"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_search_words_question_shows_volver_to_the_menu(
+    chat: CatalogChat, seeded: None, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-K46: CA-104 ends with "Volver"; pressing it opens the catalog menu and ends the question."""
+    await chat.press("cat_open")
+    question = await chat.send("x")
+    rule_id, _, titles = _only(question)
+    assert (rule_id, titles) == ("CA-104", ["Volver"])
+
+    pressed = await chat.press(question[0].buttons[-1].id)
+    async with db_pool.connection() as conn:
+        focus = await kernel_store.get_focus(conn, OWNER)
+
+    assert _only(pressed)[0] == "CA-001"
+    assert focus is not None
+    assert focus.step == "home"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_word_typed_at_the_search_question_searches(chat: CatalogChat, seeded: None) -> None:
+    """R-K46, R-C4: a word typed at the CA-104 question searches the screen it came from."""
+    await chat.press("cat_open")
+    assert _only(await chat.send("x"))[0] == "CA-104"
+
+    rule_id, _, titles = _only(await chat.send("bebidas"))
+    assert rule_id == "CA-101"
+    assert titles == ["Bebidas Ejemplo", "Bebidas", "Nuevo proveedor", "Volver"]
+
+    await chat.press("cat_suppliers")
+    assert _only(await chat.send("x"))[0] == "CA-104"
+    rule_id, _, titles = _only(await chat.send("bebidas"))
+    assert (rule_id, titles) == ("CA-101", ["Bebidas Ejemplo", "Nuevo proveedor", "Volver"])
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_stale_volver_on_the_search_question_asks_it_again(chat: CatalogChat, seeded: None) -> None:
+    """R-K46: "Volver" of another token on CA-104 asks the search question again."""
+    await chat.press("cat_open")
+    asked = await chat.send("x")
+    pressed_id = asked[0].buttons[-1].id
+    step, _, token = pressed_id.removeprefix("cat_back_0.").rpartition("_")
+
+    replies = await chat.press(f"cat_back_0.{step}_{int(token) + 1}")
+
+    rule_id, _, titles = _only(replies)
+    assert (rule_id, titles) == ("CA-104", ["Volver"])
+
+
+async def test_the_search_words_reask_checks_the_typed_steps_right() -> None:
+    """R-K46, R-C18: re-asking CA-104 checks the right of the typed step it came from."""
+    step = "search"
+    state: dict[str, Any] = {
+        "screen": "suppliers",
+        "ask": 1,
+        "field": step,
+        "draft": {"ask": 1},
+    }
+    ctx: Any = SimpleNamespace(areas=frozenset())
+
+    with pytest.raises(CatalogDenied):
+        await REASK[step](ctx, SimpleNamespace(), state)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

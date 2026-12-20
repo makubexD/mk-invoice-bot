@@ -3,22 +3,24 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 from psycopg.errors import UniqueViolation
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, texts_es
+from invoicebot.modules.catalog.back import REASK, ask_at, back_row
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import row_title
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.rights import require
 from invoicebot.modules.catalog.view import back, button, clip, show
 
 _SCREEN: Final = "categories"
 #: With "Más" and "Volver" a page of categories fills the list's 10 rows.
 _CATEGORY_ROWS: Final = 8
-#: WhatsApp's and Telegram's list cap; no screen adds a group, so every one fits.
+#: WhatsApp's and Telegram's list cap; with "Volver" a page of groups fills it with at most 9.
 _GROUP_ROWS: Final = 10
 _NAME_MAX_CHARS: Final = 80
 #: A block of the list; with the heading it stays under the 1024 characters a text with buttons takes.
@@ -121,13 +123,16 @@ async def _ask_group(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     """Ask the group of a new category, or where a chosen one moves to."""
     focus_step = "cat_group" if draft["action"] == "new" else "cat_move"
     draft = stamped(draft)
-    await ctx.set_focus(focus_step, focus_state(_SCREEN, draft=draft))
+    target = ["categories", ""] if focus_step == "cat_group" else ["catact", "move"]
+    state = {**focus_state(_SCREEN, draft=draft), "field": focus_step, "target": target}
+    await ask_at(ctx, focus_step, state)
     groups = await parties.groups(ctx.conn, "catalog")
     # The action and the token are in the id, so an old list can't act for the one on screen.
     rows = [
         button(choice_id("catgroup", f"{draft['action']}{group.id}", draft), group.name)
-        for group in groups[:_GROUP_ROWS]
+        for group in groups[: _GROUP_ROWS - 1]
     ]
+    rows.append(back_row(ctx))
     await _show(ctx, "CA-191", rows, record=draft.get("picked"))
 
 
@@ -159,8 +164,10 @@ async def _typed_on_groups(ctx: CatalogContext, _msg: InboundMessage, _text: str
 
 
 async def _ask_name(ctx: CatalogContext, focus_step: str, text_id: str, draft: dict[str, Any]) -> None:
-    await ctx.set_focus(focus_step, focus_state(_SCREEN, draft=draft))
-    await _show(ctx, text_id, record=draft.get("picked"))
+    target = ["categories", ""] if focus_step == "cat_name" else ["catact", "rename"]
+    state = {**focus_state(_SCREEN, draft=draft), "field": focus_step, "target": target}
+    await ask_at(ctx, focus_step, state)
+    await _show(ctx, text_id, [back_row(ctx)], record=draft.get("picked"))
 
 
 @step("cat_name", "categories")
@@ -319,6 +326,79 @@ async def _move(ctx: CatalogContext, draft: dict[str, Any], group: parties.Group
 async def _saved(ctx: CatalogContext) -> None:
     await _show(ctx, "CA-121")
     await _show_categories(ctx)
+
+
+async def _reask_group(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask the group of a new category again for "Volver" (R-K46)."""
+    require(ctx.areas, "categories")
+    draft = state.get("draft")
+    if state.get("screen") != _SCREEN or not isinstance(draft, Mapping) or draft.get("action") != "new":
+        await ctx.open(_SCREEN, msg)
+        return
+    await _ask_group(ctx, dict(draft))
+
+
+async def _reask_move(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask where a category moves again for "Volver" (R-K46)."""
+    require(ctx.areas, "categories")
+    draft = state.get("draft")
+    if (
+        state.get("screen") != _SCREEN
+        or not isinstance(draft, Mapping)
+        or draft.get("action") != "move"
+        or "category_id" not in draft
+    ):
+        await ctx.open(_SCREEN, msg)
+        return
+    wanted = draft["category_id"]
+    if not any(category.id == wanted for category in await _all_categories(ctx)):
+        await ctx.open(_SCREEN, msg)
+        return
+    await _ask_group(ctx, dict(draft))
+
+
+async def _reask_new_name(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for a new category's name again for "Volver" (R-K46)."""
+    require(ctx.areas, "categories")
+    draft = state.get("draft")
+    if (
+        state.get("screen") != _SCREEN
+        or not isinstance(draft, Mapping)
+        or draft.get("action") != "new"
+        or "group_id" not in draft
+    ):
+        await ctx.open(_SCREEN, msg)
+        return
+    wanted = draft["group_id"]
+    if not any(group.id == wanted for group in await parties.groups(ctx.conn)):
+        await ctx.open(_SCREEN, msg)
+        return
+    await _ask_name(ctx, "cat_name", "CA-131", dict(draft))
+
+
+async def _reask_rename(ctx: CatalogContext, msg: InboundMessage, state: dict[str, Any]) -> None:
+    """Ask for a category's new name again for "Volver" (R-K46)."""
+    require(ctx.areas, "categories")
+    draft = state.get("draft")
+    if (
+        state.get("screen") != _SCREEN
+        or not isinstance(draft, Mapping)
+        or draft.get("action") != "rename"
+        or "category_id" not in draft
+    ):
+        await ctx.open(_SCREEN, msg)
+        return
+    wanted = draft["category_id"]
+    if not any(category.id == wanted for category in await _all_categories(ctx)):
+        await ctx.open(_SCREEN, msg)
+        return
+    await _ask_name(ctx, "cat_rename", "CA-171", dict(draft))
+
+
+REASK["cat_group"] = _reask_group
+REASK["cat_move"] = _reask_move
+REASK["cat_name"] = _reask_new_name
+REASK["cat_rename"] = _reask_rename
 
 
 # --- Hiding and showing again ------------------------------------------------------------
