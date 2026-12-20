@@ -258,6 +258,45 @@ async def test_a_mailed_pdf_is_a_note_only_by_its_own_title(text: str, offered: 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            f"BOLETA DE VENTA ELECTRÓNICA {RUC}\nB001-5\nNota de crédito: no aplica",
+            ["B001-5"],
+        ),
+        (
+            f"EMPRESA SAC   FACTURA  ELECTRÓNICA {RUC}\nF001-9\nNota de crédito: ninguna",
+            ["F001-9"],
+        ),
+        (
+            f"EMPRESA SAC {RUC} FACTURA\nELECTRÓNICA F001-9\nNota de débito por mora: 2% mensual",
+            ["F001-9"],
+        ),
+        (
+            f"{RUC}\nDocumento que modifica:\nFactura electrónica F001-9\n"
+            "NOTA DE CRÉDITO ELECTRÓNICA\nFC01-5",
+            [],
+        ),
+        (
+            f"FACTURA ELECTRÓNICA {RUC}\nDoc. relacionado: Nota de crédito FC01-12\nF001-9",
+            ["F001-9"],
+        ),
+    ],
+)
+async def test_a_mailed_invoice_title_spacing_and_note_phrases(text: str, expected: list[str]) -> None:
+    """R-G20: an invoice title of any spacing offers it; a note phrase with a note title hides it; a related
+    note's number is not read as the invoice's."""
+    pdf = _file("scan.pdf", PDF, "application/pdf")
+    message = MailMessage(date(2026, 12, 15), (pdf,))
+    reader = _Reader({"scan.pdf": FileText(text)})
+
+    found = await candidates.mailed([message], reader, RUC)  # type: ignore[arg-type]
+
+    assert [mailed.candidate.doc for mailed in found] == expected
+
+
+@pytest.mark.asyncio
 async def test_a_mailed_nota_pdf_naming_an_invoice_is_not_offered_as_it() -> None:
     """R-G20: a credit note PDF that names the factura it modifies is still no invoice."""
     nota = _file("nota.pdf", PDF, "application/pdf")
