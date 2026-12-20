@@ -64,6 +64,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 65    | Catálogo        | Renaming a product to another product's name           | A: refuse, name the other            |
 | 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
+| 76    | Recibos         | An approved receipt is never asked its container       | A: ask after "Aprobado"              |
 | **C** |                 | **Later or on hold**                                   |                                      |
 | 17    | Impuestos       | Tax trail, five points                                 | Parked                               |
 | 18    | Repo            | Make it private and rename it (O1 to O4)               | Decided: stay public                 |
@@ -713,6 +714,31 @@ twice a day until the statement is filed or confirmed as missing.
 
 - **Phases A to D released (2026-12-19/20); phase E not released.** Reviewed in
   [mockups-bank-movements.md](mockups-bank-movements.md), including its eight points to confirm.
+
+### 76. Recibos: an approved receipt is never asked its container
+
+A gasto registered in `/gastos` with a container category (Transporte, Pallets, Fumigación, Agencia de carga, or what
+`/admin` marks) is asked which container it belongs to (R-W6). A gasto opened by approving a receipt is not asked,
+whatever its category, so it counts as "sin embarque" until you link it from Resultados (R-W7). Purchases made in
+Compras are goods and belong to no container by design (R-W8), so they are not part of this.
+
+Mock-up of A: after approving a Transporte or Pallets receipt, the person who approved it also gets the question
+`/gastos` asks today, with numbers and no amounts:
+
+```text
+¿De qué embarque es?
+[EMB-2026-004] [EMB-2026-003] [De ninguno]
+```
+
+The answers stay "Listo: es del embarque EMB-2026-004." or "Listo: queda sin embarque.". As in `/gastos`, nothing is
+asked without Resultados and Embarques on, without an accepted quotation, or for another category.
+
+| Options                                                  | Recommended and why                                   |
+| -------------------------------------------------------- | ----------------------------------------------------- |
+| A. Ask the approver after approving / B. As today (R-W7) | A: the cost reaches its container while it is in mind |
+
+- **Blocks:** a small brief in `modules/receipts/approval.py` and the Gastos port; R-W6 gains the receipts case.
+- **Source:** spec check of Resultados (R-W6).
 
 ## C. Later or on hold
 
