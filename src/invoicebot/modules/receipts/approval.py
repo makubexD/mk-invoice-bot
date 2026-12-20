@@ -214,6 +214,7 @@ async def _category(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
     ctx.after_commit(expenses_api.sync(env, expense.id, person=ctx.person))
     paid = bool(claim.paid_by_sender)
     await ctx.reply(t.APPROVED_TO_REPAY if paid else t.APPROVED, gasto=expense.number, persona=persona)
+    await expenses_api.ask_container(ctx.hand_over("expenses"), seams.expenses, expense)
     await ctx.notify(
         claim.sender, t.YOURS_APPROVED_TO_REPAY if paid else t.YOURS_APPROVED, **values_of(claim)
     )
