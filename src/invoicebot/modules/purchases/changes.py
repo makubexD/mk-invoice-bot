@@ -44,7 +44,8 @@ async def _whom(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
     if not rows:
         await SCREENS["card"](ctx, seams, msg, arg)
         return
-    await ctx.reply("CP-041", record=request.number, buttons=tuple(rows[:ROWS]))
+    rows = [*rows[: ROWS - 1], button("card", ctx.texts["CP-112"], request.id)]
+    await ctx.reply("CP-041", record=request.number, buttons=tuple(rows))
 
 
 @screen("change")
@@ -79,7 +80,11 @@ async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
         return
     mail = confirm_send.Proposed(thread_mail.CHANGE, "CP-206", {"text": line})
     held = await confirm_send.hold(ctx, thread, mail)
-    buttons = (button("postmail", ctx.texts["CP-115"], held), button("seemail", ctx.texts["CP-114"], held))
+    buttons = (
+        button("postmail", ctx.texts["CP-115"], held),
+        button("seemail", ctx.texts["CP-114"], held),
+        button("card", ctx.texts["CP-112"], request.id),
+    )
     await ctx.reply(
         "CP-040", record=thread.heading, supplier=thread.supplier.short_name, text=line, buttons=buttons
     )
@@ -113,7 +118,11 @@ async def _from_sale(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg:
     changes, ordered = found
     values = {"changes": changes, "ordered": ordered}
     held = await confirm_send.hold(ctx, thread, confirm_send.Proposed(thread_mail.CHANGE, "CP-207", values))
-    buttons = (button("postmail", ctx.texts["CP-115"], held), button("seemail", ctx.texts["CP-114"], held))
+    buttons = (
+        button("postmail", ctx.texts["CP-115"], held),
+        button("seemail", ctx.texts["CP-114"], held),
+        button("card", ctx.texts["CP-112"], thread.request.id),
+    )
     await ctx.reply(
         "CP-048", record=thread.heading, supplier=thread.supplier.short_name, buttons=buttons, **values
     )

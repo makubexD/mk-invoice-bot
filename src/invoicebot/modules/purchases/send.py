@@ -138,7 +138,12 @@ async def _show_mail(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg:
     draft = await _compose(ctx, request, party)
     shown = f"{draft.subject}\n\n{draft.body}"
     record = f"{request.number} · {party.short_name}"
-    await ctx.reply("CP-010", record=record, mail=shown[:SHOWN_CHARS])
+    await ctx.reply(
+        "CP-010",
+        record=record,
+        mail=shown[:SHOWN_CHARS],
+        buttons=(button("card", ctx.texts["CP-112"], request.id),),
+    )
 
 
 @screen("send")

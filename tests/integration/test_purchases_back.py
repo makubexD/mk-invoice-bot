@@ -21,13 +21,15 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     Paying,
     clean_paying,
     clean_purchases,
+    mail_tick,
     purchases_chat,
 )
 from integration.test_catalog_api import NOW
 from integration.test_purchases_credit_notes import _NOTES, _overpaid
 from integration.test_purchases_credit_notes import _world as _credit_world
-from integration.test_purchases_invoice import _PDF, _mailed, _world
+from integration.test_purchases_invoice import _PDF, _invoiced_short, _mailed, _world
 from integration.test_purchases_new import _more_categories, _past
+from integration.test_purchases_order import _priced
 from integration.test_purchases_pay_ask import _accounts
 from integration.test_purchases_payments import ordered, pay
 from integration.test_purchases_place import _branch, _one_supplier, _to_place
@@ -1331,3 +1333,117 @@ async def test_cp_013_and_cp_014_carry_volver_to_the_card(
 
     assert back[-1].rule_id == "CP-168"
     assert await _focus(db_pool) is None
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_cp_040_carries_volver_to_the_card(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-K46: CP-040 carries "Volver" to the request card."""
+    chat, _mail, _request, _ = await asked_and_priced(db_pool, tmp_path, channel)
+    await chat.press(f"com_change_{_request}")
+    asked = await chat.send("entrega el viernes")
+
+    back = await chat.press(_press(asked, "Volver"))
+
+    assert asked[-1].rule_id == "CP-040"
+    assert back[-1].rule_id == "CP-169"
+
+
+async def test_cp_041_carries_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: CP-041 carries "Volver" to the request card."""
+    chat, _, _request, _ = await asked_and_priced(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        query = "SELECT r.supplier_id, l.product_id FROM purchases_requests r, purchases_lines l LIMIT 1"
+        supplier, soda = await (await conn.execute(query)).fetchone()
+    other = await _draft(db_pool, await chat.ready(), supplier, [soda])
+    compared = await _priced(chat, other, "5")
+    whom = await chat.press(_press(compared, "Pedir cambios"))
+
+    back = await chat.press(_press(whom, "Volver"))
+
+    assert whom[-1].rule_id == "CP-041"
+    assert back[-1].rule_id == "CP-169"
+
+
+async def test_cp_048_carries_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: CP-048 carries "Volver" to the request card."""
+    chat, _mail, request, _ = await asked_and_priced(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET state = 'accepted', final_version = 1")
+        await conn.execute(
+            "UPDATE purchases_requests SET sale_wanted = (SELECT jsonb_object_agg(l.asked_product_id, '99')"
+            " FROM purchases_lines l JOIN purchases_versions v ON v.id = l.version_id AND v.version = 1)"
+        )
+    asked = await chat.press(f"com_salechange_{request}")
+
+    back = await chat.press(_press(asked, "Volver"))
+
+    assert asked[-1].rule_id == "CP-048"
+    assert back[-1].rule_id == "CP-093"
+
+
+@pytest.mark.usefixtures("clean_paying")
+async def test_cp_063_carries_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: CP-063 carries "Volver" to the request card."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    buttons = await _invoiced_short(world, chat)
+    asked = await chat.press(buttons["Avisar en su hilo"])
+
+    back = await chat.press(_press(asked, "Volver"))
+
+    assert asked[-1].rule_id == "CP-063"
+    assert back[-1].rule_id == "CP-093"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_cp_010_from_mail_carries_volver_to_the_card(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: CP-010 from the request mail's "Ver correo" carries "Volver" to the card."""
+    chat, _mail, request, _ = await asking(db_pool, tmp_path, channel)
+    shown = await chat.press(f"com_mail_{request}")
+
+    back = await chat.press(_press(shown, "Volver"))
+
+    assert shown[-1].rule_id == "CP-010"
+    assert back[-1].rule_id == "CP-168"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_cp_010_from_seemail_carries_volver_to_the_card(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: CP-010 from "Ver correo" on CP-040 carries "Volver" to the card."""
+    chat, _mail, request, _ = await asked_and_priced(db_pool, tmp_path, channel)
+    await chat.press(f"com_change_{request}")
+    asked = await chat.send("entrega el viernes")
+    shown = await chat.press(_press(asked, "Ver correo"))
+
+    back = await chat.press(_press(shown, "Volver"))
+
+    assert shown[-1].rule_id == "CP-010"
+    assert back[-1].rule_id == "CP-169"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_cp_010_from_thread_view_carries_volver_to_the_card(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: CP-010 from "Ver hilo" carries "Volver" to the request card."""
+    chat, mail, request, _ = await asking(db_pool, tmp_path, channel)
+    await chat.press(f"com_send_{request}")
+    await mail_tick(chat)
+    thread = next(m.thread_id for m in mail.messages.values() if m.sent)
+    mail.add(thread, sender="ventas@example.com", body="Le envío mañana")
+    await chat.press(f"com_thread_{request}")
+    rows = await _rows(
+        db_pool,
+        "SELECT b->>'title', b->>'id' FROM outbox, jsonb_array_elements(payload_json->'buttons') b"
+        " WHERE payload_json->>'rule_id' = 'CP-010'",
+    )
+    buttons = {str(title): str(button) for title, button in rows}
+
+    back = await chat.press(buttons["Volver"])
+
+    assert "Volver" in buttons
+    assert back[-1].rule_id == "CP-168"

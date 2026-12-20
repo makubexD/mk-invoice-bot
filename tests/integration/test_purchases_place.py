@@ -94,7 +94,7 @@ async def test_the_place_and_date_save_a_draft(db_pool: Pool, tmp_path: Path, ch
 
     assert saved[-1].rule_id == "CP-009"
     assert "5 × Gaseosa A. Entrega 14/01." in saved[-1].text
-    assert _titles(saved) == ["Enviar", "Ver correo"]
+    assert _titles(saved) == ["Enviar", "Ver correo", "Volver"]
     [(number, supplier, state, placed, _, folder_id)] = await _requests(db_pool)
     assert (supplier, state, placed) == (alfa, "draft", True)
     assert number.startswith("COT-")

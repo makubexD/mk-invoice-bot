@@ -474,6 +474,7 @@ async def _tell_gap(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
     buttons = (
         button("postmail", ctx.texts["CP-115"], held),
         button("seemail", ctx.texts["CP-114"], held),
+        button("card", ctx.texts["CP-112"], thread.request.id),
     )
     await ctx.reply("CP-063", record=thread.heading, supplier=thread.supplier.short_name, buttons=buttons)
 

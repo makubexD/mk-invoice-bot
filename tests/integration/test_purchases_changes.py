@@ -31,7 +31,7 @@ async def test_a_typed_change_leaves_once_on_enviar(db_pool: Pool, tmp_path: Pat
     assert (await chat.press(f"com_change_{request}"))[-1].rule_id == "CP-039"
     asked = await chat.send("entrega el viernes")
     assert asked[-1].rule_id == "CP-040"
-    assert _titles(asked) == ["Enviar", "Ver correo"]
+    assert _titles(asked) == ["Enviar", "Ver correo", "Volver"]
     assert len(mail.sent) == 1
     shown = await chat.press(_press(asked, "Ver correo"))
     assert "Hola, entrega el viernes" in shown[-1].text
@@ -83,7 +83,7 @@ async def test_pedir_cambios_of_a_comparison_asks_whom(db_pool: Pool, tmp_path: 
     whom = await chat.press(_press(compared, "Pedir cambios"))
 
     assert whom[-1].rule_id == "CP-041"
-    assert _titles(whom) == ["Bebidas Alfa"]
+    assert _titles(whom) == ["Bebidas Alfa", "Volver"]
     assert (await chat.press(_press(whom, "Bebidas Alfa")))[-1].rule_id == "CP-039"
     assert request != other
 
