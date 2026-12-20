@@ -34,6 +34,7 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.tax import api as tax_api
+from invoicebot.modules.tax import records
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -284,11 +285,27 @@ async def test_filing_again_after_a_drive_failure_makes_no_copies() -> None:
         MediaFile(PDF + b" page two", "application/pdf", "anexo.pdf"),
     )
     with pytest.raises(StorageUnavailable):
-        await tax_api.upload_mail_files(seams, target, files)
+        await tax_api.upload_mail_files(seams, target, files, set())
 
-    uploaded = await tax_api.upload_mail_files(seams, target, files)
+    uploaded = await tax_api.upload_mail_files(seams, target, files, set())
 
     assert [one.name for one in uploaded] == ["Guia_11-2026.pdf", "Guia_11-2026_2.pdf"]
     assert len({one.drive_id for one in uploaded}) == 2
     folder_id = _puts(folders)[0][0]
     assert set(folders.files_in(folder_id)) == {"Guia_11-2026.pdf", "Guia_11-2026_2.pdf"}
+
+
+async def test_a_file_already_recorded_is_not_reused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX10, R-TX6: the same bytes filed before are saved again, never recorded twice."""
+    mail, folders = FakeMail(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, mail, folders)
+    year_folder = await folders.ensure_folder("root", "Impuestos 2026")
+    drive_id = await folders.put_file(year_folder, "Guia_11-2026.pdf", PDF, "application/pdf")
+    async with db_pool.connection() as conn:
+        month_id = await records.month_id(conn, 2026, 11)
+        await records.add_file(conn, "guide", drive_id, "Guia_11-2026.pdf", "admin", month_id=month_id)
+    card = await _open_card(chat, mail, (MediaFile(PDF, "application/pdf", "guia.pdf"),))
+
+    await _press(chat, buttons(await _ask_kind(chat, card))["Guía"])
+
+    assert await _files(db_pool) == [("guide", "Guia_11-2026.pdf"), ("guide", "Guia_11-2026_2.pdf")]
