@@ -22,7 +22,7 @@ from invoicebot.kernel import notices
 from invoicebot.kernel.files import MediaFile, MediaRefused, kind_of
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.report_format import shown_date
-from invoicebot.kernel.screens import today
+from invoicebot.kernel.screens import step_back, today, with_trail
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
@@ -102,14 +102,41 @@ def restart(draft: Draft) -> Draft:
     return {**kept, "ask": new_ask()}
 
 
+async def ask_at(ctx: ModuleContext, step_name: str, draft: Draft, *, same_flow: bool = False) -> None:
+    """Open ``step_name`` with ``draft``, keeping the payment flow's trail (R-K46)."""
+    current: tuple[str, dict[str, Any]] | None = None
+    if ctx.focus is not None and ctx.focus.module == ctx.module.name:
+        current = (ctx.focus.step, ctx.focus.state)
+    if same_flow and current is not None:
+        current = (current[0], {**current[1], "ask": draft["ask"]})
+    await ctx.set_focus(step_name, with_trail(current, step_name, draft))
+
+
+def back_row(ctx: ModuleContext, quote_id: int) -> Button:
+    """The "Volver" button of the question just opened at ``ctx.focus`` (R-K46)."""
+    focus = ctx.focus
+    if focus is None:
+        raise RuntimeError("back_row needs the focus ask_at just opened")
+    trail = focus.state.get("trail") or []
+    if not trail:
+        return button("open", ctx.texts["VE-139"], quote_id)
+    arg = f"{quote_id}_{len(trail)}.{focus.step}_{focus.state['ask']}"
+    return button("pback", ctx.texts["VE-139"], arg)
+
+
 async def open_draft(
     ctx: ModuleContext, seams: Seams, msg: InboundMessage
 ) -> tuple[Draft, records.Quote] | None:
     """The open payment and its quotation; else say where it stands and return None."""
-    if ctx.focus is None or not ctx.focus.step.startswith(_STEP_PREFIX) or "quote" not in ctx.focus.state:
+    if (
+        ctx.focus is None
+        or ctx.focus.module != ctx.module.name
+        or not ctx.focus.step.startswith(_STEP_PREFIX)
+        or "quote" not in ctx.focus.state
+    ):
         await SCREENS["home"](ctx, seams, msg, "")
         return None
-    draft = dict(ctx.focus.state)
+    draft = {key: value for key, value in ctx.focus.state.items() if key not in ("trail", "field")}
     quote = await _quote(ctx, draft["quote"], draft.get("fix"))
     if quote is None:
         await ctx.close_focus()
@@ -146,9 +173,10 @@ async def _paid_reply(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg
 
 async def ask_amount(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> None:
     """Ask how much arrived, in the quotation's currency: VE-054, or VE-075 for a correction."""
-    await ctx.set_focus(AMOUNT, draft)
+    await ask_at(ctx, AMOUNT, draft)
+    back = back_row(ctx, quote.id)
     if "fix" not in draft:
-        await ctx.reply("VE-054", record=quote.number, currency=quote.currency)
+        await ctx.reply("VE-054", record=quote.number, currency=quote.currency, buttons=(back,))
         return
     amount, day = draft["was"]
     await ctx.reply(
@@ -157,6 +185,7 @@ async def ask_amount(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> 
         amount=drafts.money(quote.currency, Decimal(amount)),
         date=shown_date(ctx.settings, date.fromisoformat(day)),
         currency=quote.currency,
+        buttons=(back,),
     )
 
 
@@ -192,8 +221,10 @@ async def _typed_amount(ctx: ModuleContext, seams: Seams, msg: InboundMessage, t
 
 
 async def _ask_account(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Draft) -> None:
-    await ctx.set_focus(ACCOUNT, draft)
+    await ask_at(ctx, ACCOUNT, draft)
     usual = seams.settings.current.usual_account()
+    # shortcut: the tenth account is not listed; it would leave no room for "Volver".
+    listed = accounts(ctx, seams, quote.currency)[: _ACCOUNT_ROWS - 1]
     rows = tuple(
         button(
             "pacct",
@@ -201,9 +232,9 @@ async def _ask_account(ctx: ModuleContext, seams: Seams, quote: records.Quote, d
             f"{draft['ask']}_{account.code}",
             ctx.texts["VE-157"] if account == usual else None,
         )
-        for account in accounts(ctx, seams, quote.currency)
+        for account in listed
     )
-    await ctx.reply("VE-055", buttons=rows, record=quote.number)
+    await ctx.reply("VE-055", buttons=(*rows, back_row(ctx, quote.id)), record=quote.number)
 
 
 @step(ACCOUNT)
@@ -234,8 +265,14 @@ async def _ask_account_amount(
     ctx: ModuleContext, quote: records.Quote, draft: Draft, account: bank_api.AccountFacts
 ) -> None:
     """VE-056: what arrived in an account of another currency."""
-    await ctx.set_focus(ACCOUNT_AMOUNT, draft)
-    await ctx.reply("VE-056", record=quote.number, account=account.name, account_currency=account.currency)
+    await ask_at(ctx, ACCOUNT_AMOUNT, draft)
+    await ctx.reply(
+        "VE-056",
+        record=quote.number,
+        account=account.name,
+        account_currency=account.currency,
+        buttons=(back_row(ctx, quote.id),),
+    )
 
 
 @step(ACCOUNT_AMOUNT)
@@ -253,7 +290,7 @@ async def _typed_account_amount(ctx: ModuleContext, seams: Seams, msg: InboundMe
 
 
 async def _ask_proof(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> None:
-    await ctx.set_focus(PROOF, draft)
+    await ask_at(ctx, PROOF, draft)
     text_id = "VE-058" if draft["account"] == expenses_api.CASH_CODE else "VE-057"
     await ctx.reply(text_id, record=quote.number)
 
@@ -267,7 +304,7 @@ async def _after_account(ctx: ModuleContext, seams: Seams, quote: records.Quote,
     if len(reply.attachments) == 1:
         await _with_reply_file(ctx, seams, quote, draft, reply, reply.attachments[0])
         return
-    await ctx.set_focus(PROOF, draft)
+    await ask_at(ctx, PROOF, draft)
     rows = tuple(
         button(
             "pfile", file["name"][:BUTTONS_LABEL_MAX_CHARS], f"{draft['ask']}_{file['part']}", file["name"]
@@ -348,7 +385,7 @@ async def _sent_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
     if msg.attachments:
         file, ext = await evidence_of(seams, msg.channel, msg.attachments[0])
     if file is None or ext is None:
-        await ctx.set_focus(PROOF, draft)
+        await ask_at(ctx, PROOF, draft)
         await ctx.reply("VE-078", record=quote.number, kind=ctx.texts["VE-526"])
         return
     proof = {
@@ -365,7 +402,7 @@ async def show(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Dr
     if (account := account_of(ctx, seams, draft, quote.currency)) is None:
         await _ask_account(ctx, seams, quote, draft)
         return
-    await ctx.set_focus(CONFIRM, draft)
+    await ask_at(ctx, CONFIRM, draft)
     amount = drafts.money(quote.currency, Decimal(draft["amount"]))
     if account.currency != quote.currency:
         amount += f" ({drafts.money(account.currency, Decimal(draft['account_amount']))})"
@@ -415,8 +452,40 @@ async def ask_again(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> No
         await _ask_proof(ctx, quote, draft)
     elif ctx.focus.step == AMOUNT:
         await ask_amount(ctx, quote, draft)
+    elif ctx.focus.step == ACCOUNT_AMOUNT:
+        account = account_of(ctx, seams, draft, quote.currency)
+        if account is None:
+            await _ask_account(ctx, seams, quote, draft)
+        else:
+            await _ask_account_amount(ctx, quote, draft, account)
     else:
         await _ask_account(ctx, seams, quote, draft)
+
+
+@screen("pback")
+async def _payment_back(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Volver" in the payment flow: the previous question, its card, or the open one (R-K46)."""
+    quote_arg, _, rest = arg.partition("_")
+    focus = ctx.focus
+    if (
+        focus is None
+        or focus.module != ctx.module.name
+        or not focus.step.startswith(_STEP_PREFIX)
+        or focus.state.get("ask") is None
+        or str(focus.state.get("quote")) != quote_arg
+    ):
+        await SCREENS["open"](ctx, seams, msg, quote_arg)
+        return
+    trail = focus.state.get("trail") or []
+    if rest != f"{len(trail)}.{focus.step}_{focus.state['ask']}":
+        await ask_again(ctx, seams, msg)
+        return
+    previous = step_back(focus.state)
+    if previous is None:
+        await SCREENS["open"](ctx, seams, msg, quote_arg)
+        return
+    await ctx.set_focus(*previous)
+    await ask_again(ctx, seams, msg)
 
 
 @step(CONFIRM)
@@ -431,7 +500,7 @@ async def _change_date(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
 
 
 async def _ask_date(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> None:
-    await ctx.set_focus(DATE, draft)
+    await ask_at(ctx, DATE, draft)
     await ctx.reply("VE-060", record=quote.number)
 
 
