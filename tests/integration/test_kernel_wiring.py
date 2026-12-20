@@ -244,7 +244,8 @@ async def test_without_expenses_or_a_notice_template_nothing_of_the_notices_is_o
     )
 
     assert erp is not None
-    assert (erp.notice, erp.periodic) == (None, ())
+    assert erp.notice is None
+    assert len(erp.periodic) == 1  # only the held files' release loop (R-G54)
     assert erp.front_door.registry.settings.section(SUMMARY_AT) is None
 
 

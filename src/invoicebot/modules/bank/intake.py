@@ -172,6 +172,7 @@ class _Upload:
 
     msg: InboundMessage
     outcomes: Outcomes = _UPLOADED
+    held: bool = False
 
     @property
     def received_at(self) -> datetime:
@@ -185,6 +186,9 @@ class _Upload:
         return await task.message_context(conn, self.msg)
 
     async def not_statement(self, ctx: Answers) -> None:
+        if self.held:
+            await cast(ModuleContext, ctx).capture_file(self.msg)
+            return
         # ``ctx`` is what :meth:`context` or the handler gave: only it can offer "Es una factura".
         await _not_a_statement(cast(ModuleContext, ctx), self.msg)
 
@@ -203,22 +207,68 @@ class _Drive:
     read: lines.Read | lines.Mismatch | lines.Unreadable | None = field(default=None, repr=False)
 
 
+async def recognise(
+    task: TaskContext,
+    msg: InboundMessage,
+    settings: BankSettings,
+    seams: Seams,
+    reading: asyncio.Lock,
+) -> Mapping[str, object] | None:
+    """Return the values of a held-file question when ``msg`` is a closed month's statement (R-G54).
+
+    None when there is no active account, the media or PDF cannot be read, or the PDF is not one
+    whole month of an active account. The caller's reading lock is held while the PDF is read.
+    """
+    accounts = settings.active_accounts
+    if not accounts:
+        return None
+    async with reading:
+        try:
+            file = await seams.media.read(msg.channel, msg.attachments[0])
+            names = [account.password_secret for account in accounts if account.password_secret]
+            unlocked = await seams.unlocker.unlock(file.data, names)
+        except (MediaRefused, PdfLocked, PdfUnreadable):
+            return None
+        found = await asyncio.to_thread(statement.match, unlocked.text, accounts)
+    if not isinstance(found, statement.Matched):
+        return None
+    if (found.year, found.month) > coverage.last_closed(msg.received_at, task.timezone):
+        return None
+    return {
+        "account": account_label(task.texts, found.account),
+        "month": month_name(found.month),
+        "year": found.year,
+    }
+
+
 async def take_statement(
-    ctx: ModuleContext, msg: InboundMessage, settings: BankSettings, seams: Seams, reading: asyncio.Lock
+    ctx: ModuleContext,
+    msg: InboundMessage,
+    settings: BankSettings,
+    seams: Seams,
+    reading: asyncio.Lock,
+    held: bool = False,
 ) -> None:
     """Take the file in ``msg``: read a PDF or a .zip after the commit, refuse the rest now (R-G33, R-G55).
 
-    ``reading`` is shared by every call, so one statement is read at a time.
+    ``reading`` is shared by every call, so one statement is read at a time. ``held`` is a file
+    sent with no step open, so a second read that is no longer a statement goes to capture (R-G54).
     """
     if msg.attachments[0].kind not in ("pdf", "zip"):
         await _not_a_statement(ctx, msg)
         return
     # shortcut: the job lives in memory, so a restart loses it and the person sends the file again.
-    ctx.after_commit(partial(_read_and_file, msg, settings, seams, reading))
+    ctx.after_commit(partial(_read_and_file, msg, settings, seams, reading, held=held))
 
 
 async def _read_and_file(
-    msg: InboundMessage, settings: BankSettings, seams: Seams, reading: asyncio.Lock, task: TaskContext
+    msg: InboundMessage,
+    settings: BankSettings,
+    seams: Seams,
+    reading: asyncio.Lock,
+    task: TaskContext,
+    *,
+    held: bool = False,
 ) -> None:
     """Answer the file in ``msg``: file its statements, or say why one is not filed (R-G33, R-G55, D13).
 
@@ -228,7 +278,7 @@ async def _read_and_file(
         TimeoutError: the unlock helper ran out of time.
         RuntimeError: the unlock helper failed.
     """
-    source = _Upload(msg)
+    source = _Upload(msg, held=held)
     async with reading:
         try:
             if msg.attachments[0].kind == "zip":

@@ -91,7 +91,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 80    | Estados by mail | A mailed statement that was already filed              | Decided 2026-12-20: A                |
 | 81    | Estados by mail | Statements that arrived before it was turned on        | Decided 2026-12-20: A                |
 | 82    | Estados         | A different PDF for a filed month is read, not saved   | Decided 2026-12-20: B, built         |
-| 83    | Estados         | A statement sent with no step open goes to capture     | A: recognise it and ask first        |
+| 83    | Estados         | A statement sent with no step open goes to capture     | Decided: A, built                    |
 | 84    | Operation       | A bot that started with nothing running looks healthy  | Decided 2026-12-20: A, built         |
 | **C** |                 | **Later or on hold**                                   |                                      |
 | 17    | Impuestos       | Tax trail, five points                                 | Parked                               |
@@ -1290,7 +1290,7 @@ statement is captured as an invoice. Mock-ups: [mockups-bank-any-time.md](mockup
 | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | A. Recognise it and ask first; unanswered goes to capture / B. File it without asking / C. As today: open the step | A: B can file one of your own invoices, which print your account numbers, as a statement |
 
-- **Not built:** A needs a timed release of an unanswered file. Today an unanswered file question is never captured, so
-  asking without that release can lose an invoice. A also opens each of your PDFs once before capture.
-- **Blocks:** a plan for R-G54.
+- **Decided 2026-12-20: A, built (E-D750).** A PDF that reads as a statement is asked about first. No answer in 15
+  minutes, a failed check or a restart sends it to capture. Not deployed.
+- **Blocks:** nothing.
 - **Source:** owner, live turn-on 2026-12-20.

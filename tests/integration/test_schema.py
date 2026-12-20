@@ -91,6 +91,7 @@ EXPECTED_TABLES = {
     "files",
     "gaps",
     "google_signin",
+    "held_files",
     "invoice_gaps",
     "invoices",
     "jobs",

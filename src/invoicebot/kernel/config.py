@@ -103,6 +103,10 @@ class ErpConfig(BaseModel):
 
     enabled: tuple[str, ...] = ()
     focus_timeout_minutes: int = Field(default=120, ge=1, le=1440)
+    #: How long a held file waits for an answer before capture takes it (R-G54).
+    held_file_minutes: int = Field(default=15, ge=1, le=1440)
+    #: How long after holding a file the module is asked what it is.
+    held_file_check_minutes: int = Field(default=5, ge=2, le=60)
     telegram_bot_username: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_]{5,32}$")
     whatsapp_bot_number: str | None = Field(default=None, pattern=r"^[1-9][0-9]{7,14}$")
     join_requests: JoinLimits = Field(default_factory=JoinLimits)
