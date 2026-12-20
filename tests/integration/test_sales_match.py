@@ -12,12 +12,14 @@ import pytest_asyncio
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
+    OWNER,
     CatalogChat,
     Channel,
     clean_catalog_chat,
 )
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.sales_chat import OPERATIONS, add_category, add_product, sales_chat, sales_deps
+from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel import typed_lines
 from invoicebot.modules.sales import proforma
 from invoicebot.store.db import Pool
@@ -400,3 +402,21 @@ async def test_only_unreadable_lines_give_a_ve_008_with_volver(
     assert [r.rule_id for r in mixed] == ["VE-008", "VE-009"]
     assert mixed[0].buttons == ()
     assert [b.title for b in mixed[-1].buttons][-1] == "Volver"
+
+
+async def test_ask_next_keeps_another_modules_focus_with_no_lines(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: with no lines left, a sales line press does not take another module's focus."""
+    chat = await _draft(db_pool, tmp_path, CHANNELS[0], FakeSheet())
+    drop = _button(await chat.send("10 arroz"), "Quitar línea")
+    assert (await chat.press(drop))[-1].rule_id == "VE-006"
+    async with db_pool.connection() as conn:
+        await kernel_store.set_focus(conn, OWNER, "catalog", "buscar", {}, await kernel_store.db_now(conn))
+
+    left = await chat.press(drop)
+
+    assert [reply.rule_id for reply in left] == ["VE-006"]
+    async with db_pool.connection() as conn:
+        focus = await kernel_store.get_focus(conn, OWNER)
+    assert focus is not None
+    assert (focus.module, focus.step) == ("catalog", "buscar")
+    assert await _lines(db_pool) == []

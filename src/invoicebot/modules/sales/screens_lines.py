@@ -25,6 +25,7 @@ NAME, CATEGORY = "product_name", "product_category"
 #: A list shows this many categories, then "Más" (R-Q19, R-K45).
 _PAGE = 8
 #: Candidates in VE-013, with "Crear", "Quitar" and "Volver" still under a list's 10 rows (R-K46).
+# shortcut: an 8th candidate is not listed; typing its exact name still matches it.
 _OFFER_ROWS = 7
 
 
@@ -264,7 +265,10 @@ async def ask_next(ctx: ModuleContext, seams: Seams, quote: records.Quote) -> No
         await ctx.reply("VE-009", buttons=buttons, text=open_line.text)
         return
     if not kept:
-        await ask_lines(ctx, quote)
+        if ctx.focus is None or ctx.focus.module == ctx.module.name:
+            await ask_lines(ctx, quote)
+        else:
+            await ctx.reply("VE-006", record=quote.number)
         return
     ready = (
         button("price", ctx.texts["VE-113"], quote.id),

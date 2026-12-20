@@ -747,6 +747,8 @@ async def _answer_after_commit(
         buttons: tuple[Button, ...] = (_fix_button(ctx, receipt_id, quote),)
         if text_id == "VE-061":
             buttons = (*_owing_buttons(ctx, quote), *buttons)
+        else:
+            buttons = (*buttons, button("open", ctx.texts["VE-139"], quote.id))
         if extra > 0:
             text_id = "VE-067"
             values |= {"extra": drafts.money(quote.currency, extra), "number": quote.number}
@@ -797,7 +799,7 @@ async def _close_with_note(ctx: ModuleContext, seams: Seams, msg: InboundMessage
 
 async def _ask_note(ctx: ModuleContext, quote: records.Quote) -> None:
     await ctx.set_focus(CLOSE_NOTE, {"quote": quote.id})
-    await ctx.reply("VE-069", record=quote.number)
+    await ctx.reply("VE-069", record=quote.number, buttons=(button("open", ctx.texts["VE-139"], quote.id),))
 
 
 @step(CLOSE_NOTE)

@@ -107,6 +107,84 @@ async def test_part_then_the_rest(db_pool: Pool, tmp_path: Path, channel: Channe
     assert not _staged(tmp_path)
 
 
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_a_settling_payment_shows_the_card_and_keeps_it(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-062 carries "Volver"; the card opens and the payment stays."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    chat = _chat(db_pool, tmp_path, _drive(), channel)
+    answered = await chat.press(_confirm(await ask_payment(chat, quote, "1000")))
+    assert answered[-1].rule_id == "VE-062"
+    assert [b.title for b in answered[-1].buttons] == ["Corregir monto", "Volver"]
+
+    card = await chat.press(next(b.id for b in answered[-1].buttons if b.title == "Volver"))
+
+    assert card[-1].rule_id == "VE-051"
+    assert await rows(db_pool, "SELECT count(*) FROM sales_receipts") == [(1,)]
+    assert await rows(db_pool, _STATE_SQL, (quote,)) == [("paid", "sent")]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_money_in_favour_shows_the_card_and_keeps_it(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K46: VE-067 carries "Volver"; the card opens and the payment stays."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    chat = _chat(db_pool, tmp_path, _drive(), channel)
+    over = await chat.press(_confirm(await ask_payment(chat, quote, "1200")))
+    assert over[-1].rule_id == "VE-063"
+    answered = await chat.press(next(b.id for b in over[-1].buttons if b.title == "Queda a favor"))
+    assert answered[-1].rule_id == "VE-067"
+    assert [b.title for b in answered[-1].buttons] == ["Corregir monto", "Volver"]
+
+    card = await chat.press(next(b.id for b in answered[-1].buttons if b.title == "Volver"))
+
+    assert card[-1].rule_id == "VE-051"
+    assert await rows(db_pool, "SELECT count(*) FROM sales_receipts") == [(1,)]
+    assert await rows(db_pool, _STATE_SQL, (quote,)) == [("paid", "sent")]
+
+
+@pytest.mark.parametrize(("amount", "rule_id"), [("1000", "VE-100"), ("1200", "VE-096")])
+async def test_volver_on_a_drive_down_answer_shows_the_card_and_keeps_the_payment(
+    db_pool: Pool, tmp_path: Path, amount: str, rule_id: str
+) -> None:
+    """R-K46: VE-100 and VE-096 carry "Volver"; the card opens and the payment stays."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    folders = _drive()
+    chat = _chat(db_pool, tmp_path, folders)
+    shown = await ask_payment(chat, quote, amount)
+    folders.fail("put_file")
+    answered = await chat.press(_confirm(shown))
+    if answered[-1].rule_id == "VE-063":
+        answered = await chat.press(next(b.id for b in answered[-1].buttons if b.title == "Queda a favor"))
+    assert answered[-1].rule_id == rule_id
+    assert [b.title for b in answered[-1].buttons] == ["Corregir monto", "Volver"]
+
+    card = await chat.press(next(b.id for b in answered[-1].buttons if b.title == "Volver"))
+
+    assert card[-1].rule_id == "VE-051"
+    assert await rows(db_pool, "SELECT count(*) FROM sales_receipts") == [(1,)]
+
+
+@pytest.mark.parametrize("drive_down", [False, True], ids=["VE-061", "VE-095"])
+async def test_a_part_payment_keeps_its_buttons_without_volver(
+    db_pool: Pool, tmp_path: Path, drive_down: bool
+) -> None:
+    """R-K46: VE-061 and its Drive-down VE-095 keep "Sigue debiendo", "Cerrar con nota" and the fix."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    folders = _drive()
+    chat = _chat(db_pool, tmp_path, folders)
+    shown = await ask_payment(chat, quote, "600")
+    if drive_down:
+        folders.fail("put_file")
+
+    answered = await chat.press(_confirm(shown))
+
+    assert answered[-1].rule_id == ("VE-095" if drive_down else "VE-061")
+    assert [b.title for b in answered[-1].buttons] == ["Sigue debiendo", "Cerrar con nota", "Corregir monto"]
+
+
 async def test_soles_for_a_dollar_quotation(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q41: the share is in the quotation's currency, the row in the account's."""
     quote = await add_quote(db_pool, "COT-2027-007")
@@ -201,7 +279,7 @@ async def test_what_one_unfiled_evidence_holds_back(
 
 
 async def test_drive_down_on_a_settling_payment_says_nothing_is_owed(db_pool: Pool, tmp_path: Path) -> None:
-    """R-Q41, E-D356: VE-100, never "faltan 0.00", with "Corregir monto" alone."""
+    """R-Q41, E-D356, R-K46: VE-100, never "faltan 0.00", with "Corregir monto" and "Volver"."""
     quote = await add_quote(db_pool, "COT-2027-007")
     folders = _drive()
     chat = _chat(db_pool, tmp_path, folders)
@@ -212,11 +290,11 @@ async def test_drive_down_on_a_settling_payment_says_nothing_is_owed(db_pool: Po
 
     assert replies[-1].rule_id == "VE-100"
     assert "faltan" not in replies[-1].text
-    assert [b.title for b in replies[-1].buttons] == ["Corregir monto"]
+    assert [b.title for b in replies[-1].buttons] == ["Corregir monto", "Volver"]
 
 
 async def test_drive_down_with_money_in_favour_names_it(db_pool: Pool, tmp_path: Path) -> None:
-    """R-Q42, E-D342: VE-096 keeps the favour and "Corregir monto"."""
+    """R-Q42, E-D342, R-K46: VE-096 keeps the favour, "Corregir monto" and "Volver"."""
     quote = await add_quote(db_pool, "COT-2027-007")
     folders = _drive()
     chat = _chat(db_pool, tmp_path, folders)
@@ -227,7 +305,7 @@ async def test_drive_down_with_money_in_favour_names_it(db_pool: Pool, tmp_path:
 
     assert replies[-1].rule_id == "VE-096"
     assert "200.00 a favor en COT-2027-007" in replies[-1].text
-    assert [b.title for b in replies[-1].buttons] == ["Corregir monto"]
+    assert [b.title for b in replies[-1].buttons] == ["Corregir monto", "Volver"]
 
 
 async def test_a_ventas_holder_registers_and_the_owner_is_told(db_pool: Pool, tmp_path: Path) -> None:
