@@ -25,6 +25,10 @@ _ACCOUNT_TOKEN = re.compile(r"[\d*][\d*\- ]*")
 _RANGE = re.compile(
     r"(\d{2})/(\d{2})/(\d{4})\s*(?:al|a|-|–|—|hasta)\s*(\d{2})/(\d{2})/(\d{4})", re.IGNORECASE
 )
+#: "del" starts a period even when a date follows directly ("DEL01/06/2026AL30/06/2026").
+_DEL_WORD = re.compile(r"\bdel(?![a-z])")
+#: A currency word right before a full, bounded account number, without a "cuenta" label.
+_CURRENCY_ACCOUNT = re.compile(r"\b(?:soles|dolares)\s+(\d{3}-\d{7,10}-\d-\d{2})(?![\d-])")
 #: A 20xx year, as ``first_month``: 0206 or 1999 is not a statement year.
 _YEAR = re.compile(r"\b(20\d{2})\b")
 _YEAR_FROM, _YEAR_TO = 2000, 2099
@@ -116,18 +120,54 @@ def _is_account_alone(part: str) -> bool:
     return "*" in part or len(part.replace("-", "")) >= _MIN_UNMASKED_CHARS
 
 
-def _account_tokens(lines: Sequence[str]) -> list[str]:
-    """Each run of digits, joined, and each of its parts that is an account alone (D14)."""
+_INTERBANK = re.compile(r"interbancari|\bcci\b")
+
+
+def _is_interbank(folded: str) -> bool:
+    return _INTERBANK.search(folded) is not None
+
+
+def _names_account(run: str) -> bool:
+    """True when a digit run names an account: masked, or long enough without spaces and dashes."""
+    return "*" in run or len(re.sub(r"[\s-]", "", run)) >= _MIN_UNMASKED_CHARS
+
+
+def _account_runs(found: str) -> list[str]:
+    """The tokens one digit run gives: the run joined and each part that is an account alone."""
     tokens: list[str] = []
+    parts = [part for part in found.split() if _is_account_alone(part)]
+    for run in (found, *parts):
+        token = re.sub(r"[\s-]", "", run)
+        if len(token) >= _MIN_ACCOUNT_CHARS:
+            tokens.append(token)
+    return tokens
+
+
+def _account_tokens(lines: Sequence[str]) -> list[str]:
+    """Account numbers of ``cuenta`` lines, plus the first header match after a currency word (D14, R-G33).
+
+    A ``cuenta`` line gives each run of digits, joined, and each of its parts that is an account alone.
+    A currency word followed by a full account number is a fallback, taken from the header lines only, and
+    only its first match. It is skipped when a ``cuenta`` line that is not interbank (or CCI) names an
+    account: a run masked with ``*`` or of at least ``_MIN_UNMASKED_CHARS`` without spaces and dashes.
+    """
+    tokens: list[str] = []
+    named = False
     for line in lines:
-        if "cuenta" not in line.casefold():
+        folded = fold(line)
+        if "cuenta" not in folded:
             continue
-        for found in _ACCOUNT_TOKEN.findall(line):
-            parts = [part for part in found.split() if _is_account_alone(part)]
-            for run in (found, *parts):
-                token = re.sub(r"[\s-]", "", run)
-                if len(token) >= _MIN_ACCOUNT_CHARS:
-                    tokens.append(token)
+        runs = _ACCOUNT_TOKEN.findall(line)
+        for run in runs:
+            tokens.extend(_account_runs(run))
+        if not _is_interbank(folded) and any(_names_account(run) for run in runs):
+            named = True
+    if named:
+        return tokens
+    for line in _header(lines):
+        found = _CURRENCY_ACCOUNT.search(fold(line))
+        if found is not None:
+            return [*tokens, found.group(1).replace("-", "")]
     return tokens
 
 
@@ -158,8 +198,10 @@ def _range_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
     """``(year, month, text)`` for one calendar month, ``(None, None, text)`` for another range."""
     for line in lines:
         folded = fold(line)
+        if folded.startswith("saldo") and "periodo" not in folded:
+            continue
         found = _RANGE.search(line)
-        if found is None or not ("periodo" in folded or re.search(r"\bdel\b", folded)):
+        if found is None or not ("periodo" in folded or _DEL_WORD.search(folded)):
             continue
         d1, m1, y1, d2, m2, y2 = (int(part) for part in found.groups())
         if not _YEAR_FROM <= y1 <= _YEAR_TO:

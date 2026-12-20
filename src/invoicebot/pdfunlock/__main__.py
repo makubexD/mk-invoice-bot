@@ -31,7 +31,7 @@ import sys
 from typing import Any
 
 import pypdfium2.raw as pdfium_raw
-from pypdfium2 import PdfDocument, PdfiumError
+from pypdfium2 import PdfDocument, PdfiumError, PdfPage, PdfTextPage
 
 from invoicebot.pdfunlock import MAX_TEXT_CHARS
 
@@ -103,6 +103,58 @@ def _open(pdf: bytes, passwords: list[str]) -> tuple[PdfDocument, bool] | str:
     return LOCKED if locked else UNREADABLE
 
 
+#: One line in reading order: its text, left edge, vertical centre and height.
+_Line = tuple[str, float, float, float]
+
+
+def _line_boxes(textpage: PdfTextPage, text: str) -> list[_Line]:
+    """The non-blank lines of ``text`` with the box of their first visible character."""
+    lines: list[_Line] = []
+    offset = 0
+    for raw in text.splitlines(keepends=True):
+        start = offset
+        offset += len(raw)
+        content = raw.rstrip("\r\n")
+        visible = next((i for i, char in enumerate(content) if not char.isspace()), None)
+        if visible is None:
+            continue
+        left, bottom, _right, top = textpage.get_charbox(start + visible, loose=True)
+        lines.append((content, left, (bottom + top) / 2, top - bottom))
+    return lines
+
+
+def _rows(lines: list[_Line]) -> list[list[_Line]]:
+    """Lines from top to bottom, grouped into rows by vertical centre."""
+    rows: list[list[_Line]] = []
+    for line in sorted(lines, key=lambda placed: placed[2], reverse=True):
+        first = rows[-1][0] if rows else None
+        if first is not None and first[2] - line[2] < first[3] / 2:
+            rows[-1].append(line)
+        else:
+            rows.append([line])
+    return rows
+
+
+def _page_text(page: PdfPage, max_chars: int) -> str | None:
+    """The page's lines in reading order: top to bottom, left to right within a row.
+
+    ``None`` when the raw page text is longer than ``max_chars``. A rotated page, or text whose offsets
+    do not match its characters, keeps the drawing order.
+    """
+    textpage = page.get_textpage()
+    text: str = textpage.get_text_range()
+    if len(text) > max_chars:
+        return None
+    # Character boxes ignore /Rotate, so their top and left are not the reader's.
+    # shortcut: only /Rotate is detected; text rotated by its own matrix is still sorted by page position.
+    if page.get_rotation() or len(text) != textpage.count_chars():
+        return text
+    rows = _rows(_line_boxes(textpage, text))
+    return "\r\n".join(
+        " ".join(line[0] for line in sorted(row, key=lambda placed: placed[1])) for row in rows
+    )
+
+
 def _text_of(document: PdfDocument, max_pages: int) -> str | None:
     """Every page's text joined by newlines; ``None`` for no pages, too many, or too much text."""
     try:
@@ -111,8 +163,11 @@ def _text_of(document: PdfDocument, max_pages: int) -> str | None:
         pages: list[str] = []
         size = 0
         for page in document:
-            pages.append(page.get_textpage().get_text_range())
-            size += len(pages[-1])
+            page_text = _page_text(page, MAX_TEXT_CHARS - size)
+            if page_text is None:
+                return None
+            pages.append(page_text)
+            size += len(page_text)
             if size > MAX_TEXT_CHARS:
                 return None
         return "\n".join(pages)
