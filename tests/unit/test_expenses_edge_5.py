@@ -183,6 +183,21 @@ async def test_mailed_pdf_with_a_foreign_word_for_number_makes_no_candidate() ->
 
 
 @pytest.mark.asyncio
+async def test_a_mailed_credit_note_is_not_offered_as_an_invoice() -> None:
+    """R-G20: the credit note's XML names no number, so its PDF must not be read as a factura."""
+    pdf = _file("FC01-5.pdf", PDF, "application/pdf")
+    xml = _file("nota.xml", b"<CreditNote/>", "text/xml")
+    reader = _Reader(
+        {
+            "FC01-5.pdf": FileText(f"NOTA DE CREDITO FC01-5 RUC {RUC}"),
+            "nota.xml": FileText("", kind="nota_credito"),
+        }
+    )
+
+    assert await candidates._of_message([pdf, xml], reader, RUC) == []  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
 async def test_mailed_pdf_of_another_ruc_is_ignored() -> None:
     """R-G20: a mail's PDF that does not hold the vendor's RUC is nobody's candidate."""
     pdf = _file("F001-12.pdf", PDF, "application/pdf")

@@ -107,6 +107,8 @@ async def _of_message(files: Sequence[MediaFile], reader: FileReader | None, ruc
         own = reading.doc_from_name(file.name) or reading.doc_from_text(read.text)
         number = None if own is None else own[1]
         xml = _xml_of(number, xmls, only_pair=len(pdfs) == 1 and len(xmls) == 1)
+        if xml is None and any(x.kind == "nota_credito" for x in xmls):
+            continue  # its XML names no number to pair by, and a credit note is no invoice
         candidate = _from_pdf(file, number) if xml is None else _from_xml(file, xml, ruc)
         if candidate is not None:
             found.append(candidate)

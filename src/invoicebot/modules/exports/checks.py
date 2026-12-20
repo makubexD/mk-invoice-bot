@@ -26,7 +26,9 @@ def doc_number(text: str) -> str | None:
     if DOC_NUMBER.fullmatch(spaced) is None or not any(ch.isdigit() for ch in spaced):
         return None
     found = _SERIE_NUMBER.fullmatch(spaced)
-    return f"{found[1]}-{found[2]}" if found else spaced
+    if found:
+        return f"{found[1]}-{found[2]}"
+    return None if " " in spaced else spaced  # words around a number are not the number
 
 
 _PLATE = r"(?=[0-9]{0,2}[A-Z])[A-Z0-9]{3}-[0-9]{3}"

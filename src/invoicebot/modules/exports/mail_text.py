@@ -61,7 +61,10 @@ _HOUR = re.compile(
 _INSPECTION = re.compile(r"\b(?:inspeccion\w*|aforo fisico|canal rojo)\b")
 #: A denial stops at the clause: "sin novedad, hay inspeccion" announces one.
 _CLAUSE = re.compile(r"[,;]")
-_NO_INSPECTION = re.compile(r"\b(?:sin|no|ni)\b[^.;]{0,30}\b(?:inspeccion\w*|aforo|canal rojo)\b")
+_NO_INSPECTION = re.compile(
+    r"\b(?:sin|no|ni)\b[^.;]{0,30}\b(?:inspeccion\w*|aforo|canal rojo)\b"
+    r"|\b(?:inspeccion\w*|aforo fisico|canal rojo)\s*:\s*no\b"  # a form's answer: "Inspección: NO"
+)
 
 #: A document's own words, in the order they are tried: a BL names its booking, a DAM its BL.
 _DOCUMENTS = (
