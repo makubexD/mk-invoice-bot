@@ -50,8 +50,10 @@ async def show_list(ctx: ModuleContext, back: Button) -> None:
     await ctx.reply(_LIST, buttons=(*rows, back), more=more)
 
 
-async def later(ctx: ModuleContext) -> None:
-    """Answer "Después" on a request's card, leaving the request waiting (AD-883, R-K46)."""
+async def later(ctx: ModuleContext, raw_id: str) -> None:
+    """Answer "Después" on an open request's card (AD-883), or AD-142 when it is gone (R-K46)."""
+    if await open_request(ctx, raw_id) is None:
+        return
     await ctx.reply(join_requests.LATER_ANSWER)
 
 

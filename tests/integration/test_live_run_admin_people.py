@@ -244,7 +244,7 @@ async def test_a_guest_asks_to_join_and_is_approved(bot: _Bot) -> None:
     await bot.telegram(GUEST)
     assert len(bot.answers()) == answered
     notice = _one(await bot.queued(), "AD-140")
-    assert _titles(notice) == ["Aprobar", "Rechazar"]
+    assert _titles(notice) == ["Aprobar", "Rechazar", "Después"]
     people = _one(await _menu(bot, "Personas"), "AD-002")
     assert "Solicitudes (1)" in _titles(people)
     _one(await _tap(bot, people, "Solicitudes (1)"), "AD-169")

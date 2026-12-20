@@ -247,7 +247,6 @@ class AdminHandler:
             HOLDER_BACK_BUTTON: self._first_holder_page,
             HOME_BUTTON: self._menu,
             join.LIST_BUTTON: self._show_join_list,
-            join_requests.LATER_BUTTON: join.later,
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
             (PICK_PREFIX, self._pick),
@@ -270,6 +269,7 @@ class AdminHandler:
             (remove.YES_PREFIX, self._remove),
             (join_requests.APPROVE_PREFIX, _approve),
             (join_requests.REJECT_PREFIX, join.reject),
+            (join_requests.LATER_PREFIX, join.later),
             (join.ROW_PREFIX, join.show_card),
             (PREV_PREFIX, self._previous),
         )
@@ -318,8 +318,9 @@ class AdminHandler:
     async def _back_from(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> None:
         """Open the question before ``step`` with the state it already holds (R-K46).
 
-        shortcut: an invite started from a join request that already had a name skips AD-008,
-        so "Volver" from AD-009 returns to the Solicitudes list, not to a question it never asked.
+        shortcut: a join request that already had a name skips AD-008, so "Volver" from
+        AD-009 returns to the Solicitudes list, not to a question it never asked; when the admin
+        typed the name at AD-008 (``named``), "Volver" from AD-009 asks AD-008 again.
         """
         if step in (PERMISSIONS_STEP, COVERED_STEP):
             await _permissions(ctx)
@@ -328,23 +329,31 @@ class AdminHandler:
         elif step == DATE_STEP:
             before = {key: value for key, value in state.items() if key not in _AFTER_HOLDER}
             await self._holder_page(ctx, before, 0)
-        elif step == INVITE_NAME_STEP:
-            if "request" in state:
-                await ctx.close_focus()
-                await self._show_join_list(ctx)
-            else:
-                await ctx.set_focus(MENU_STEP, {})
-                await self._people(ctx)
-        elif step == INVITE_AREAS_STEP:
-            if "request" in state:
-                await ctx.close_focus()
-                await self._show_join_list(ctx)
-            else:
-                await _ask_name(ctx)
+        elif step in (INVITE_NAME_STEP, INVITE_AREAS_STEP):
+            await self._back_from_invite(ctx, step, state)
         elif step == INVITE_CHANNEL_STEP:
             await _ask_areas(ctx, state)
         elif step in invite_number.STEPS:
             await self._ask_channel(ctx, invite_number.asked(state))
+        elif not await self._ask_again(ctx, step, state):
+            await self._menu(ctx)
+
+    async def _back_from_invite(self, ctx: ModuleContext, step: str, state: dict[str, Any]) -> None:
+        """The "Volver" from the invite's name or area question, for an invite or a join request (R-K46)."""
+        if step == INVITE_NAME_STEP:
+            await ctx.set_focus(MENU_STEP, {})
+            if "request" in state:
+                await self._show_join_list(ctx)
+            else:
+                await self._people(ctx)
+        elif "request" not in state:
+            await _ask_name(ctx)
+        elif state.get("named"):
+            await ctx.set_focus(INVITE_NAME_STEP, {"request": state["request"]})
+            await ctx.reply("AD-008", buttons=(_back_button(ctx, INVITE_NAME_STEP),))
+        else:
+            await ctx.set_focus(MENU_STEP, {})
+            await self._show_join_list(ctx)
 
     async def _show_join_list(self, ctx: ModuleContext) -> None:
         """Show the waiting requests with "Volver" to the people list (AD-169, R-K46)."""
@@ -1023,7 +1032,7 @@ async def _take_name(ctx: ModuleContext, text: str) -> None:
     if not name or len(" ".join(text.split())) > NAME_MAX_CHARS:
         await ctx.reply("AD-008", buttons=(_back_button(ctx, INVITE_NAME_STEP),))
         return
-    state: dict[str, Any] = {"name": name, "areas": []}
+    state: dict[str, Any] = {"name": name, "areas": [], "named": True}
     asked = _step_state(ctx, INVITE_NAME_STEP)
     if asked is not None and "request" in asked:
         state["request"] = asked["request"]

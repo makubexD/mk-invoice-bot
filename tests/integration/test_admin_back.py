@@ -16,7 +16,9 @@ from invoicebot.kernel.people import DbPerson
 from invoicebot.modules.admin.handler import (
     AREA_TITLES,
     AREAS,
+    MENU_STEP,
     PICK_PREFIX,
+    PREV_PREFIX,
     VIEW_BUTTON,
     tag_of,
 )
@@ -383,6 +385,33 @@ async def test_the_pushed_join_card_ends_with_despues_and_keeps_the_request_wait
     assert await _waiting_requests(owner) == 1
 
 
+async def test_despues_on_a_rejected_request_answers_ad_142(owner: Owner) -> None:
+    """R-K46: "Después" on a request already rejected answers AD-142, not AD-883."""
+    notice = await _pushed_notice(owner, "Eva Ejemplo", "Eva", 900291)
+    buttons = {button["title"]: button["id"] for button in notice["buttons"]}
+    [rejected] = await owner.say(button_id=buttons["Rechazar"])
+    assert rejected.rule_id == "AD-141"
+
+    [answer] = await owner.say(button_id=buttons[_LATER])
+
+    assert answer.rule_id == "AD-142"
+
+
+async def test_despues_on_an_approved_request_answers_ad_142(owner: Owner) -> None:
+    """R-K46: "Después" on a request already approved answers AD-142, not AD-883."""
+    notice = await _pushed_notice(owner, "Eva Ejemplo", "Eva", 900292)
+    buttons = {button["title"]: button["id"] for button in notice["buttons"]}
+    [areas] = await owner.say(button_id=buttons["Aprobar"])
+    assert areas.rule_id == "AD-009"
+    [chosen] = await owner.press(areas, "Ventas")
+    approved = await owner.press(chosen, "Listo")
+    assert "AD-017" in [message.rule_id for message in approved]
+
+    [answer] = await owner.say(button_id=buttons[_LATER])
+
+    assert answer.rule_id == "AD-142"
+
+
 async def test_the_requests_list_sends_ten_rows_at_most(owner: Owner) -> None:
     """R-K46: with 10 requests the list sends 9 request rows plus "Volver", 10 at most."""
     await _pending_requests(owner, 10)
@@ -477,6 +506,35 @@ async def test_volver_from_a_nameless_join_request_returns_to_the_list(owner: Ow
 
     assert back.rule_id == "AD-169"
     assert await _waiting_requests(owner) == 1
+
+
+async def test_volver_from_the_areas_of_a_nameless_join_request_asks_the_name_again(owner: Owner) -> None:
+    """R-K46: AD-009 of a nameless join request whose name was typed goes back to AD-008."""
+    await _pending_request(owner, None, "Sin nombre")
+    [menu] = await owner.say(text="/admin")
+    [people] = await owner.press(menu, "Personas")
+    [requests] = await owner.press(people, "Solicitudes (1)")
+    [card] = await owner.press(requests, "Sin nombre")
+    [asked] = await owner.press(card, "Aprobar")
+    assert asked.rule_id == "AD-008"
+    [areas] = await owner.say("Eva Ejemplo")
+    assert areas.rule_id == "AD-009"
+
+    [back] = await owner.press(areas, _BACK)
+
+    assert back.rule_id == "AD-008"
+    assert titles(back) == [_BACK]
+    assert await _waiting_requests(owner) == 1
+
+
+async def test_prev_menu_on_the_menu_step_shows_the_menu(owner: Owner) -> None:
+    """R-K46: "Volver" for the menu step while the menu is open answers AD-001."""
+    [menu] = await owner.say(text="/admin")
+    assert menu.rule_id == "AD-001"
+
+    [again] = await owner.say(button_id=f"{PREV_PREFIX}{MENU_STEP}")
+
+    assert again.rule_id == "AD-001"
 
 
 async def test_an_old_channel_volver_after_the_invite_is_saved_opens_the_menu(owner: Owner) -> None:

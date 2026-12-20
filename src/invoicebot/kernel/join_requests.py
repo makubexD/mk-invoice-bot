@@ -27,7 +27,7 @@ from invoicebot.store.whatsapp_ids import Binding, bind, binding_of
 _ADMIN_MODULE = "admin"
 APPROVE_PREFIX = "ad_joinok_"
 REJECT_PREFIX = "ad_joinno_"
-LATER_BUTTON = "ad_jlater"
+LATER_PREFIX = "ad_jlater_"
 LATER_ANSWER = "AD-883"
 _ANSWER = "K-017"
 _NO_ACCESS = "K-020"
@@ -203,7 +203,7 @@ def card(
     buttons = (
         Button(id=f"{APPROVE_PREFIX}{request_id}", title=texts[_APPROVE_TITLE]),
         Button(id=f"{REJECT_PREFIX}{request_id}", title=texts[_REJECT_TITLE]),
-        Button(id=LATER_BUTTON, title=texts[_LATER_TITLE]),
+        Button(id=f"{LATER_PREFIX}{request_id}", title=texts[_LATER_TITLE]),
     )
     return values, buttons
 
@@ -296,7 +296,9 @@ async def _number_taken(conn: AsyncConnection[Any], number: str, taken: Callable
 async def _tell_owner(
     conn: AsyncConnection[Any], ask: JoinAsk, request_id: int, services: KernelServices, owner: str
 ) -> None:
-    """Queue the owner's notice with "Aprobar" and "Rechazar"; the outbox keeps it free (E-D224)."""
+    """Queue the owner's notice with "Aprobar", "Rechazar" and "Después"; the outbox keeps it free
+    (E-D224).
+    """
     texts = services.registry.texts
     values, buttons = card(texts, request_id, ask)
     news = texts[_NOTICE].format(**values)
