@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
+import msal
 import pyrage
 import pytest
 import pytest_asyncio
@@ -276,6 +277,18 @@ async def test_backup_retries_upload_after_a_token_fetch_timeout(
     assert drive.calls == 3
 
 
+async def test_backup_retries_upload_after_a_token_fetch_service_error(
+    job: BackupJob, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.11: an MsalServiceError 503 from the token fetch is retried too."""
+    monkeypatch.setattr(backup_module, "UPLOAD_RETRY_PAUSES_S", (0, 0))
+    error = msal.exceptions.MsalServiceError("HTTP Error: 503", error=None, error_description=None)
+    drive = RetryingFakeDrive((error,))
+    await run_backup(job, drive, TODAY)
+
+    assert drive.calls == 3
+
+
 async def test_backup_upload_gives_up_after_three_timeouts(
     job: BackupJob, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -289,6 +302,19 @@ async def test_backup_upload_gives_up_after_three_timeouts(
     assert raised.value.reason == "upload"
     assert drive.calls == 3
     assert drive.uploads == {}
+
+
+async def test_backup_upload_does_not_retry_a_value_error(
+    job: BackupJob, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.11: a ValueError is final, failing as upload on the first attempt."""
+    monkeypatch.setattr(backup_module, "UPLOAD_RETRY_PAUSES_S", (0, 0))
+    drive = RetryingFakeDrive((ValueError("synthetic 429 at tenant discovery"),))
+    with pytest.raises(BackupError) as raised:
+        await run_backup(job, drive, TODAY)
+
+    assert raised.value.reason == "upload"
+    assert drive.calls == 1
 
 
 async def test_backup_upload_does_not_retry_a_graph_400(

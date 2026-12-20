@@ -22,6 +22,7 @@ from typing import Literal
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import httpx
+import msal
 import pyrage  # type: ignore[import-untyped]  # pyrage ships no type information
 
 from invoicebot.logging import error_where
@@ -133,9 +134,11 @@ async def _upload(drive: Drive, path: str, data: bytes) -> None:
         try:
             await drive.upload(path, data)
             return
-        # OSError: the token fetch goes through MSAL's ``requests``, whose network errors are OSErrors.
-        # shortcut: a 5xx at MSAL's tenant discovery is a bare ValueError, too broad to retry.
-        except (httpx.TransportError, GraphTransient, OSError) as err:
+        # OSError covers network errors of the token fetch through MSAL's requests, and
+        # MsalServiceError is its 5xx answer (tenant discovery or token endpoint).
+        # shortcut: a 429 at tenant discovery is the same ValueError as a wrong tenant,
+        # so it is not retried.
+        except (httpx.TransportError, GraphTransient, OSError, msal.exceptions.MsalServiceError) as err:
             logger.warning(
                 "backup upload retried",
                 extra={

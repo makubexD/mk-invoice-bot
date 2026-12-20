@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import msal
 import pyrage
 import pytest
 
@@ -547,3 +548,62 @@ async def test_check_sorts_a_refusal_from_another_error(
 
     with pytest.raises(raised):
         await provider.check()
+
+
+class FakeDiscoveryResponse:
+    """The minimal response shape MSAL's discovery reads, with a close for the session."""
+
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+        self.text = "{}"
+        self.headers = {"content-type": "application/json"}
+
+    def close(self) -> None:
+        """Release the response, as a real HTTP client does."""
+
+
+class FakeDiscoveryClient:
+    """An identity-provider client answering every call with one status, never dialing out."""
+
+    def __init__(self, status_code: int) -> None:
+        self._status_code = status_code
+
+    def get(self, url: str, **kwargs: Any) -> FakeDiscoveryResponse:
+        """Answer a discovery GET with the configured status."""
+        return FakeDiscoveryResponse(self._status_code)
+
+    def post(self, url: str, **kwargs: Any) -> FakeDiscoveryResponse:
+        """Answer a token POST with the configured status."""
+        return FakeDiscoveryResponse(self._status_code)
+
+    def close(self) -> None:
+        """Close the client, as a real session does."""
+
+
+@pytest.mark.parametrize(
+    ("status_code", "raised"),
+    [
+        (503, msal.exceptions.MsalServiceError),
+        (404, ValueError),
+    ],
+    ids=["server_error", "missing_tenant"],
+)
+async def test_token_propagates_what_msal_raises_at_tenant_discovery(
+    tmp_path: Path, status_code: int, raised: type[Exception]
+) -> None:
+    """R-9.11: tenant discovery raises MsalServiceError on 5xx and ValueError on a 4xx answer."""
+    provider, identity, cache_path = _provider(tmp_path, FakeHttpClient(ACCOUNT))
+    _login(provider)
+    failing = TokenProvider(
+        CLIENT_ID,
+        PinnedAccount(ACCOUNT, MAILBOX),
+        SCOPES,
+        cache_path,
+        identity,
+        MsalHttp(FakeDiscoveryClient(status_code)),
+    )
+
+    with pytest.raises(raised) as err:
+        await failing.token()
+
+    assert type(err.value) is raised
