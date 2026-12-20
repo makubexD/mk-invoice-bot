@@ -354,8 +354,8 @@ async def test_a_forged_message_leaves_the_address_marked_and_warns(reply: Reply
     await reply.rig.chat.press(reply.open_button)
 
     text, _ = await reply.screen()
-    assert f"⚠ {added}" in text
-    assert "spam@mal.example" not in text
+    assert f"⚠ {added.replace('.', '․')}" in text
+    assert "spam@mal" not in text
     assert await sent(reply.rig.pool, "EM-081")
 
 
@@ -368,7 +368,7 @@ async def test_a_verified_mail_alone_does_not_make_an_address_known(reply: Reply
     await reply.rig.chat.press(reply.open_button)
 
     text, _ = await reply.screen()
-    assert f"⚠ {added}" in text
+    assert f"⚠ {added.replace('.', '․')}" in text
 
 
 async def test_the_first_outside_mail_does_not_make_its_addresses_known(reply: Reply) -> None:

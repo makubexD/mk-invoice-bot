@@ -13,6 +13,8 @@ _ACTIVE = str.maketrans({**dict.fromkeys("*~`_@", " "), "/": "∕", **dict.fromk
 #: An address keeps its ``_`` and ``@``, and its dots as look-alikes; it is matched raw, only shown changed.
 _ADDRESS = str.maketrans({**dict.fromkeys("*~`#$&'{|}^", " "), "/": "∕", **dict.fromkeys(".。．｡", "․")})
 _ADDRESS_MAX = 64
+#: The longest address mail accepts: a screen that shows where mail goes cuts nothing.
+ADDRESS_WHOLE = 254
 #: A domain (``evil.com``, ``a.pe/x``) with no scheme, which a client may link all the same.
 _DOMAIN = re.compile(
     r"\w[\w-]*(?:[.。．｡][\w-]+)*[.。．｡](?:com|net|org|edu|gov|info|biz|app|dev|xyz|top|site|online|shop|link|me|tv|"
@@ -47,9 +49,13 @@ def has_link(text: str) -> bool:
     return bool(_LINK.search(head) or _DOMAIN.search(head) or "@" in head)
 
 
-def address(text: str) -> str:
-    """Return a mail address as a chat may show it."""
-    return _cut(text.translate(_ADDRESS), _ADDRESS_MAX)
+def address(text: str, limit: int = _ADDRESS_MAX) -> str:
+    """Return a mail address as a chat may show it; a long one loses its local part, never its domain."""
+    shown = text.translate(_ADDRESS)
+    local, at, domain = shown.rpartition("@")
+    if len(shown) <= limit or not at:
+        return _cut(shown, limit)
+    return f"{local[: max(limit - len(domain) - 2, 1)]}…@{domain}"
 
 
 def _cut(text: str, limit: int) -> str:

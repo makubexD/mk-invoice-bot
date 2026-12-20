@@ -65,3 +65,11 @@ def test_a_file_name_keeps_link_like_text_with_look_alike_dots() -> None:
 def test_a_comma_in_a_file_name_cannot_pass_for_the_list_separator() -> None:
     """R-I12: names are stored joined by ", "; a comma inside one is a look-alike, so it splits back whole."""
     assert file_name("Factura F001-1, ACME.pdf", 60) == "Factura F001-1‚ ACME․pdf"
+
+
+def test_a_long_address_loses_its_local_part_and_keeps_its_domain() -> None:
+    """R-E35: a long local part cannot push the real domain out of sight."""
+    shown = address("pagos.cliente.com.pe." + "a" * 80 + "@evil.io")
+
+    assert len(shown) == 64
+    assert shown.endswith("…@evil․io")

@@ -217,5 +217,5 @@ async def test_a_press_with_a_longer_argument_is_not_read_by_its_last_part(
 
     replies = await chat.press(f"emb_ok_{quote_id + 1}_{quote_id}")
 
-    assert not replies.texts_with("EM-007")
+    assert [r.rule_id for r in replies] == ["K-006"]
     assert await _operations(db_pool) == []

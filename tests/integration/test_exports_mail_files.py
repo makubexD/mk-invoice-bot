@@ -227,6 +227,7 @@ async def test_a_mail_too_big_to_read_is_told_once(files: Files, sender: str) ->
 
     [told] = await sent(files.rig.pool, "EM-087")
     assert address(sender) in told.text
+    assert sender not in told.text
     assert await files.saved() == []
 
 
