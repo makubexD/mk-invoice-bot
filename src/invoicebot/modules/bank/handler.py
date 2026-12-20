@@ -1,4 +1,4 @@
-"""The bank module's chat screens: what is missing, the folder and the step that waits for statements."""
+"""The bank module's chat screens: what is missing, the folder, closing a month and the step that waits."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import asyncio
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.bank import coverage, ids, intake
+from invoicebot.modules.bank import closing, coverage, ids, intake
 from invoicebot.modules.bank.reminder import status_message
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.bank.texts_es import FOLDER
@@ -38,8 +38,23 @@ class BankHandler:
             await ctx.reply("BA-010", record=ids.RECORD, link=link)
         elif msg.button_id is None and msg.attachments:
             await intake.take_statement(ctx, msg, settings, self._seams, self._reading)
+        elif msg.button_id is not None and await self._closing(ctx, settings, msg.button_id):
+            return
         else:
             await self._status(ctx, settings)
+
+    async def _closing(self, ctx: ModuleContext, settings: BankSettings, button_id: str) -> bool:
+        """Handle a closing-screen button; return ``False`` when the status is wanted."""
+        folders = self._seams.folders
+        if button_id == ids.CONFIRM:
+            return await closing.confirm(ctx, settings, folders)
+        if button_id == ids.BACK:
+            return False
+        if button_id.startswith(ids.PICK):
+            return await closing.pick(ctx, settings, folders, button_id.removeprefix(ids.PICK))
+        if button_id.startswith(ids.YES):
+            return await closing.yes(ctx, settings, folders, button_id)
+        return False
 
     async def _status(self, ctx: ModuleContext, settings: BankSettings) -> None:
         """Say what is missing and, if anything is missing or unrecorded, wait for the PDFs (D8)."""
