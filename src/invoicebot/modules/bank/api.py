@@ -30,7 +30,7 @@ from invoicebot.kernel.notices import admins
 from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module, ModuleOff
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.bank import ids, intake, store
+from invoicebot.modules.bank import backfill, ids, intake, store
 from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
 from invoicebot.modules.bank.handler import BankHandler
 from invoicebot.modules.bank.names import month_name
@@ -138,7 +138,8 @@ def _account_settings(settings: BankSettings) -> tuple[Setting, ...]:
 
 
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
-    """Return the bank module: no command, one file step and the daily reminder (R-G29, R-G32).
+    """Return the bank module: no command, one file step, the daily reminder and, with Gastos on,
+    the lines backfill (R-G29, R-G32, R-G42).
 
     Raises:
         ValueError: a seam the module needs is not wired, or ``modules.bank`` is missing or bad.
@@ -154,24 +155,27 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         *_account_settings(BankSettings.from_erp(erp)),
     )
     settings = LiveSection(erp.modules["bank"], BankSettings.model_validate, items)
+    seams = intake.Seams(
+        deps.folders,
+        deps.pdf_unlocker,
+        deps.media,
+        lines_on="expenses" in erp.enabled,
+        admins=admins(roles.owner_profile, roles.admin_profiles),
+    )
+    handler = BankHandler(settings, seams)
+    periodic = (
+        (backfill.backfill_task(settings, seams, handler.reading),) if "expenses" in erp.enabled else ()
+    )
     return Module(
         name=NAME,
         area=ids.AREA,
         title=AREA_TITLES[ids.AREA],
         commands=(),
         button_prefix=ids.PREFIX,
-        handle=BankHandler(
-            settings,
-            intake.Seams(
-                deps.folders,
-                deps.pdf_unlocker,
-                deps.media,
-                lines_on="expenses" in erp.enabled,
-                admins=admins(roles.owner_profile, roles.admin_profiles),
-            ),
-        ),
+        handle=handler,
         catalog=BANK,
         daily=reminder_tasks(settings, deps.folders),
+        periodic=periodic,
         files=FileSteps(frozenset({ids.WAITING}), _no_record, ids.WAITING),
         settings=settings,
     )

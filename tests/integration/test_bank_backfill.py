@@ -7,7 +7,7 @@ import calendar
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import pytest_asyncio
@@ -19,10 +19,14 @@ from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import FakeFolders, FakeMedia
 from integration.task_context import CFG, task_context
 from invoicebot.channels.base import InboundMessage, OutboundMessage
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.pdf_unlock import PdfLocked, PdfUnreadable, UnlockedPdf
 from invoicebot.kernel.registry import Module, ModuleContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import backfill, ids
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.intake import Seams
@@ -411,3 +415,27 @@ async def test_a_permanent_failure_does_not_stop_the_next_statement(db_pool: Poo
     assert await _flags(db_pool, month=11) == (False, True)
     assert await _flags(db_pool, month=12) == (True, False)
     assert [notice.rule_id for notice in await _notices(db_pool)] == ["BA-029"]
+
+
+def _built(*enabled: str) -> Module:
+    """Build the bank module with a fake Drive, unlocker and media and the modules named on."""
+    erp = ErpConfig(
+        enabled=enabled,
+        modules={"bank": {"statements_folder_id": "root", "accounts": [dict(BA_PEN)]}},
+    )
+    deps = ModuleDeps(
+        cast(Any, object()),
+        "20000000001",
+        folders=FakeFolders("root"),
+        pdf_unlocker=_Unlocker(),
+        media=FakeMedia(),
+    )
+    return bank_api.build(erp, Roles(OWNER, frozenset()), deps)
+
+
+@pytest.mark.parametrize(("enabled", "tasks"), [(("bank", "expenses"), 1), (("bank",), 0)])
+async def test_the_backfill_is_a_periodic_task_only_with_expenses(
+    enabled: tuple[str, ...], tasks: int
+) -> None:
+    """R-G42: with Gastos on the module has the one periodic backfill; with it off, none."""
+    assert len(_built(*enabled).periodic) == tasks
