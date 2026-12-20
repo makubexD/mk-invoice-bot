@@ -66,6 +66,7 @@ Answer with the number and the letter, for example "1C, 2 yes".
 | 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
 | 76    | Recibos         | An approved receipt is never asked its container       | A: ask after "Aprobado"              |
 | 77    | Embarques       | "Zarpó" accepts a sailing date in the future           | A: refuse a date after today         |
+| 79    | Estados         | A different PDF for a filed month is read, not saved   | B: save it next to the first         |
 | **C** |                 | **Later or on hold**                                   |                                      |
 | 17    | Impuestos       | Tax trail, five points                                 | Parked                               |
 | 18    | Repo            | Make it private and rename it (O1 to O4)               | Decided: stay public                 |
@@ -1182,3 +1183,23 @@ in the book.
 
 - **Blocks:** nothing.
 - **Source:** E-D739 (R-G45).
+
+### 79. Estados de cuenta: a different PDF for a filed month is read, not saved
+
+A month was filed but its movements were never read. Later someone sends a different PDF of the same account and month,
+and the bot can read it. Today the bot writes that PDF's movements and totals, but Drive keeps only the first file.
+
+```
+Today                                   B
+Persona: [PDF]                          Persona: [PDF]
+Bot: Ya tenía Estado BCP 03-2026.pdf.   Bot: Ya tenía Estado BCP 03-2026.pdf y este es distinto.
+     Ahora leí sus movimientos: 42.          Guardé este como Estado BCP 03-2026 (2).pdf
+                                             y leí sus movimientos: 42.
+```
+
+| Options                                                                                  | Recommended and why                                      |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| A. As today / B. Save the second PDF next to the first / C. Keep the first, read nothing | B: the numbers in the book come from a file you can open |
+
+- **Blocks:** nothing.
+- **Source:** brief 1220-0257 (from PR #598).
