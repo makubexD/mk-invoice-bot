@@ -206,6 +206,13 @@ def test_summary_figure_of_13_digits_is_unreadable() -> None:
     assert read(text, 2026, 11) == Unreadable()
 
 
+def test_summary_columns_adding_up_to_13_digits_are_unreadable() -> None:
+    """R-G42: figures that each fit but add up to more than numeric(14,2) make the text unreadable."""
+    figure = "400000000000.00"
+    text = f"0.00 {figure} {figure} 0.00 0.00 {figure} 0.00 0.00 0.00\n"
+    assert read(text, 2026, 11) == Unreadable()
+
+
 def test_long_space_runs_in_a_non_movement_line_are_read_fast() -> None:
     """R-G42: the movement patterns stay linear on lines with long space runs that do not match."""
     slow = "01-11" + " " * 240 + "x" + " " * 240 + "x"
