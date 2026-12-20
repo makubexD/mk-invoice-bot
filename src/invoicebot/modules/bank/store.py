@@ -278,6 +278,165 @@ async def answer_difference(
     return cur.rowcount == 1
 
 
+#: What identifies one bank line across functions: account code, year, month and line number (R-G45).
+type LineKey = tuple[str, int, int, int]
+#: The answers a person can give an unknown line (R-G45).
+type Answer = Literal["exchange", "exchange_own", "loan", "other", "expense", "sale", "later"]
+
+_OPEN_ANSWERS = ("later", "expense", "sale", "gone")
+_REMEMBERED = ("exchange", "exchange_own", "loan", "other")
+_OPEN = "l.book_row_id IS NULL AND (l.answer IS NULL OR l.answer = ANY(%s))"
+_ANSWERABLE = _OPEN + " AND (l.answer IS NOT NULL OR l.asked_row_id IS NULL)"
+_OPEN_COLUMNS = (
+    "l.account_code, l.year, l.month, l.nn, l.day, l.description, l.direction, l.amount, "
+    "l.answer, l.asked_at IS NOT NULL, l.asked_row_id"
+)
+_MATCHED_FROM = (
+    "FROM bank_lines AS l JOIN bank_statements AS s "
+    "ON s.account_code = l.account_code AND s.year = l.year AND s.month = l.month"
+)
+_OPEN_SELECT = (
+    "SELECT "
+    + _OPEN_COLUMNS
+    + " "
+    + _MATCHED_FROM
+    + " WHERE s.matched_at IS NOT NULL AND "
+    + _OPEN
+    + " ORDER BY l.year, l.month, l.account_code, l.nn"
+)
+_ONE_SELECT = (
+    "SELECT "
+    + _OPEN_COLUMNS
+    + " "
+    + _MATCHED_FROM
+    + " WHERE s.matched_at IS NOT NULL AND "
+    + _ANSWERABLE
+    + " AND l.account_code = %s AND l.year = %s AND l.month = %s AND l.nn = %s"
+)
+_ANSWER_LINE_SQL = (
+    "UPDATE bank_lines AS l SET answer = %s, counterpart = %s, book_row_id = %s "  # noqa: S608  # nosec B608  # fixed text above
+    "WHERE l.account_code = %s AND l.year = %s AND l.month = %s AND l.nn = %s AND " + _ANSWERABLE
+)
+_LINK_LINE_SQL = (
+    "UPDATE bank_lines AS l SET book_row_id = %s "  # noqa: S608  # nosec B608  # fixed text above
+    "WHERE l.account_code = %s AND l.year = %s AND l.month = %s AND l.nn = %s AND " + _ANSWERABLE
+)
+
+
+@dataclass(frozen=True)
+class OpenLine:
+    """One line awaiting an unknown-line answer, with its open difference question if any (R-G45)."""
+
+    code: str
+    year: int
+    month: int
+    line: StatementLine
+    answer: str | None
+    asked: bool
+    difference_row: int | None
+
+
+def _open_line(values: tuple[Any, ...]) -> OpenLine:
+    code, year, month, nn, day, description, direction, amount, answer, asked, asked_row_id = values
+    difference_row = asked_row_id if answer is None else None
+    return OpenLine(
+        code,
+        year,
+        month,
+        StatementLine(nn, day, description, direction, amount),
+        answer,
+        asked,
+        difference_row,
+    )
+
+
+async def open_lines(conn: Conn) -> list[OpenLine]:
+    """The open lines of matched statements, oldest statement first (R-G45)."""
+    cur = await conn.execute(_OPEN_SELECT, (list(_OPEN_ANSWERS),))
+    return [_open_line(values) for values in await cur.fetchall()]
+
+
+async def open_line(conn: Conn, key: LineKey) -> OpenLine | None:
+    """The line of ``key`` when it can be answered, or ``None`` (R-G45).
+
+    An unanswered difference question is not open here.
+    """
+    code, year, month, nn = key
+    cur = await conn.execute(_ONE_SELECT, (list(_OPEN_ANSWERS), code, year, month, nn))
+    found = await cur.fetchone()
+    return None if found is None else _open_line(found)
+
+
+async def skip_lines(conn: Conn, keys: Iterable[LineKey]) -> None:
+    """Mark unanswered lines as ``skip``; a line already answered keeps its answer (R-G45)."""
+    async with conn.cursor() as cur:
+        await cur.executemany(
+            """
+            UPDATE bank_lines AS l SET answer = 'skip'
+            WHERE l.account_code = %s AND l.year = %s AND l.month = %s AND l.nn = %s
+              AND l.book_row_id IS NULL
+              AND ((l.answer IS NULL AND l.asked_row_id IS NULL) OR l.answer = 'gone')
+            """,
+            list(keys),
+        )
+
+
+async def mark_asked(conn: Conn, key: LineKey) -> None:
+    """Stamp when the line's unknown-line question was sent (R-G45)."""
+    code, year, month, nn = key
+    await conn.execute(
+        "UPDATE bank_lines SET asked_at = now() "
+        "WHERE account_code = %s AND year = %s AND month = %s AND nn = %s",
+        (code, year, month, nn),
+    )
+
+
+async def answer_line(
+    conn: Conn,
+    key: LineKey,
+    answer: Answer,
+    counterpart: str | None = None,
+    row_id: int | None = None,
+) -> bool:
+    """Store an unknown-line answer, its counterpart and linked row (R-G45).
+
+    Returns False and changes nothing when the line is linked or its difference question is unanswered.
+    Never commits.
+    """
+    code, year, month, nn = key
+    cur = await conn.execute(
+        _ANSWER_LINE_SQL,
+        (answer, counterpart, row_id, code, year, month, nn, list(_OPEN_ANSWERS)),
+    )
+    return cur.rowcount == 1
+
+
+async def link_line(conn: Conn, key: LineKey, row_id: int) -> bool:
+    """Link an open line to a book row found later (R-G45); False changes nothing."""
+    code, year, month, nn = key
+    cur = await conn.execute(
+        _LINK_LINE_SQL,
+        (row_id, code, year, month, nn, list(_OPEN_ANSWERS)),
+    )
+    return cur.rowcount == 1
+
+
+async def answered_lines(conn: Conn) -> list[tuple[str, str, str, str | None]]:
+    """The remembered answers, latest statement and line first (R-G45)."""
+    cur = await conn.execute(
+        """
+        SELECT direction, description, answer, counterpart FROM bank_lines
+        WHERE answer = ANY(%s)
+        ORDER BY year DESC, month DESC, account_code DESC, nn DESC
+        """,
+        (list(_REMEMBERED),),
+    )
+    return [
+        (direction, description, answer, counterpart)
+        for direction, description, answer, counterpart in await cur.fetchall()
+    ]
+
+
 async def matched_months(conn: Conn) -> set[tuple[str, int, int]]:
     """The statements already matched, as ``(account_code, year, month)``."""
     cur = await conn.execute(

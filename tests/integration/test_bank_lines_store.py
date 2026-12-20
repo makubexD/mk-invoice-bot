@@ -253,3 +253,237 @@ async def test_bank_api_exports_the_difference_question(conn: Conn) -> None:
     assert found.row_id == 202
     assert await bank_api.answer_difference(conn, "BA-PEN", 2026, 11, 2, "fix") is True
     assert await bank_api.open_difference(conn, "BA-PEN", 2026, 11, 2) is None
+
+
+def _key(nn: int, *, code: str = "BA-PEN", month: int = 11) -> store.LineKey:
+    return (code, 2026, month, nn)
+
+
+async def _matched(
+    conn: Conn,
+    *,
+    code: str = "BA-PEN",
+    month: int = 11,
+    links: dict[int, int] | None = None,
+    asks: dict[int, int] | None = None,
+) -> None:
+    await store.record_statement(
+        conn,
+        account_code=code,
+        year=2026,
+        month=month,
+        file_id="f1",
+        file_name="nov.pdf",
+        total_in=Decimal("999.99"),
+        total_out=Decimal("888.88"),
+        closing_balance=Decimal("777.77"),
+        filed_by="owner",
+    )
+    await store.save_lines(conn, code, 2026, month, READ)
+    await store.save_matches(conn, code, 2026, month, links or {}, asks=asks)
+
+
+async def test_open_lines_lists_open_lines_of_matched_statements(conn: Conn) -> None:
+    """R-G45: open_lines skips unmatched statements, linked lines, skipped lines and answered loans."""
+    await _file(conn)
+    await store.save_lines(conn, "BA-PEN", 2026, 11, READ)
+    assert await store.open_lines(conn) == []
+
+    assert await store.save_matches(conn, "BA-PEN", 2026, 11, {1: 101}) is True
+    assert await store.open_lines(conn) == [
+        store.OpenLine(
+            "BA-PEN",
+            2026,
+            11,
+            store.StatementLine(2, date(2026, 11, 4), "invented second", "out", Decimal("40.25")),
+            None,
+            False,
+            None,
+        )
+    ]
+
+    await store.mark_asked(conn, _key(2))
+    assert [line.asked for line in await store.open_lines(conn)] == [True]
+
+    await store.skip_lines(conn, [_key(2)])
+    assert await store.open_lines(conn) == []
+
+
+async def test_open_lines_excludes_a_line_answered_loan(conn: Conn) -> None:
+    """R-G45: a line answered loan is linked and no longer open."""
+    await _matched(conn)
+
+    assert await store.answer_line(conn, _key(1), "loan", counterpart="Ana", row_id=701) is True
+
+    assert [line.line.nn for line in await store.open_lines(conn)] == [2]
+
+
+async def test_open_lines_orders_by_year_month_code_and_nn(conn: Conn) -> None:
+    """R-G45: open_lines returns oldest year and month first, then account code and line number."""
+    await _matched(conn, code="BA-PEN", month=12)
+    await _matched(conn, code="BA-Z", month=11)
+    await _matched(conn, code="BA-A", month=11)
+
+    found = await store.open_lines(conn)
+
+    assert [(line.code, line.month, line.line.nn) for line in found] == [
+        ("BA-A", 11, 1),
+        ("BA-A", 11, 2),
+        ("BA-Z", 11, 1),
+        ("BA-Z", 11, 2),
+        ("BA-PEN", 12, 1),
+        ("BA-PEN", 12, 2),
+    ]
+
+
+async def test_open_line_refuses_an_unanswered_difference(conn: Conn) -> None:
+    """R-G45: an unanswered difference is listed with its row but is not an answerable open line."""
+    await _matched(conn, asks={2: 202})
+
+    assert await store.open_line(conn, _key(2)) is None
+    assert await store.open_line(conn, _key(1)) is not None
+    assert await store.open_line(conn, _key(99)) is None
+    found = await store.open_lines(conn)
+    assert [(line.line.nn, line.answer, line.asked, line.difference_row) for line in found] == [
+        (1, None, False, None),
+        (2, None, False, 202),
+    ]
+
+
+async def test_answer_line_refuses_linked_and_difference_lines_and_changes_nothing(conn: Conn) -> None:
+    """R-G45: answering a linked line or an unanswered difference returns False and stores nothing."""
+    await _matched(conn, links={1: 101}, asks={2: 202})
+
+    assert await store.answer_line(conn, _key(1), "loan", counterpart="Ana", row_id=301) is False
+    assert await store.answer_line(conn, _key(2), "other", counterpart="X", row_id=302) is False
+    assert await store.link_line(conn, _key(2), 303) is False
+    assert await _stored_links(conn) == [(1, 101, None, None), (2, None, 202, None)]
+    cur = await conn.execute(
+        "SELECT counterpart FROM bank_lines WHERE account_code = 'BA-PEN' AND year = 2026 "
+        "AND month = 11 ORDER BY nn"
+    )
+    assert await cur.fetchall() == [(None,), (None,)]
+
+
+async def test_answer_line_stores_the_answer_counterpart_and_row(conn: Conn) -> None:
+    """R-G45: answer_line stores the answer, counterpart and row and refuses an answered line again."""
+    await _matched(conn)
+
+    assert await store.answer_line(conn, _key(1), "other", counterpart="short name", row_id=555) is True
+
+    assert await _stored_links(conn) == [(1, 555, None, "other"), (2, None, None, None)]
+    cur = await conn.execute(
+        "SELECT counterpart FROM bank_lines WHERE account_code = 'BA-PEN' AND year = 2026 "
+        "AND month = 11 AND nn = 1"
+    )
+    assert await cur.fetchone() == ("short name",)
+    assert [line.line.nn for line in await store.open_lines(conn)] == [2]
+    assert await store.answer_line(conn, _key(1), "loan", row_id=556) is False
+
+
+async def test_a_line_answered_later_can_be_answered_again(conn: Conn) -> None:
+    """R-G45: a line answered later stays open and accepts a second answer."""
+    await _matched(conn)
+
+    assert await store.answer_line(conn, _key(2), "later") is True
+    assert await store.answer_line(conn, _key(2), "loan", counterpart="Ana", row_id=901) is True
+
+    assert (await _stored_links(conn))[1] == (2, 901, None, "loan")
+
+
+async def test_link_line_links_an_open_line_once(conn: Conn) -> None:
+    """R-G45: link_line links an open line once and changes nothing on a second call."""
+    await _matched(conn)
+
+    assert await store.link_line(conn, _key(1), 801) is True
+    assert await store.link_line(conn, _key(1), 802) is False
+    assert await store.link_line(conn, _key(99), 803) is False
+
+    assert (await _stored_links(conn))[0] == (1, 801, None, None)
+    assert [line.line.nn for line in await store.open_lines(conn)] == [2]
+
+
+async def test_skip_lines_skips_unanswered_lines_only(conn: Conn) -> None:
+    """R-G45: skip_lines marks unanswered lines skip and leaves a difference question untouched."""
+    await _matched(conn, asks={1: 101})
+
+    await store.skip_lines(conn, [_key(1), _key(2)])
+
+    assert await _stored_links(conn) == [(1, None, 101, None), (2, None, None, "skip")]
+
+
+async def test_skip_lines_marks_a_gone_line_skip(conn: Conn) -> None:
+    """R-G45: a gone line is unanswered and skip_lines can mark it skip."""
+    await _matched(conn, month=12, asks={1: 101})
+    assert await store.answer_difference(conn, "BA-PEN", 2026, 12, 1, "gone") is True
+
+    await store.skip_lines(conn, [_key(1, month=12)])
+
+    cur = await conn.execute(
+        "SELECT answer FROM bank_lines WHERE account_code = 'BA-PEN' AND year = 2026 "
+        "AND month = 12 AND nn = 1"
+    )
+    assert await cur.fetchone() == ("skip",)
+
+
+async def test_a_gone_line_is_open_and_answered_later_then_loan(conn: Conn) -> None:
+    """R-G45: a gone line is open with no difference row, then can be answered later and loan."""
+    await _matched(conn, asks={2: 202})
+    assert await store.answer_difference(conn, "BA-PEN", 2026, 11, 2, "gone") is True
+
+    listed = await store.open_lines(conn)
+    assert [(line.line.nn, line.answer, line.difference_row) for line in listed] == [
+        (1, None, None),
+        (2, "gone", None),
+    ]
+    found = await store.open_line(conn, _key(2))
+    assert found is not None
+    assert (found.answer, found.difference_row) == ("gone", None)
+
+    assert await store.answer_line(conn, _key(2), "later") is True
+    later = await store.open_line(conn, _key(2))
+    assert later is not None
+    assert (later.answer, later.difference_row) == ("later", None)
+    assert await store.answer_line(conn, _key(2), "loan", counterpart="Ana", row_id=402) is True
+
+    assert (await _stored_links(conn))[1] == (2, 402, 202, "loan")
+    assert await store.open_line(conn, _key(2)) is None
+
+
+async def test_answered_lines_returns_remembered_answers_latest_first(conn: Conn) -> None:
+    """R-G45: answered_lines lists exchange, exchange_own, loan and other, latest first."""
+    await _matched(conn, month=10)
+    await _matched(conn, month=11)
+    await _matched(conn, month=12)
+    assert await store.answer_line(conn, _key(1, month=10), "exchange_own") is True
+    assert await store.answer_line(conn, _key(2, month=10), "sale") is True
+    assert await store.answer_line(conn, _key(1, month=11), "other", counterpart="old", row_id=11) is True
+    assert await store.answer_line(conn, _key(2, month=11), "later") is True
+    assert await store.answer_line(conn, _key(1, month=12), "exchange", row_id=21) is True
+    assert await store.answer_line(conn, _key(2, month=12), "loan", counterpart="Ana", row_id=22) is True
+
+    assert await store.answered_lines(conn) == [
+        ("out", "invented second", "loan", "Ana"),
+        ("in", "invented first", "exchange", None),
+        ("in", "invented first", "other", "old"),
+        ("in", "invented first", "exchange_own", None),
+    ]
+
+
+async def test_bank_api_exposes_the_unknown_line_functions(conn: Conn) -> None:
+    """R-G45: the bank module's public surface exposes the unknown-line functions and types."""
+    await _matched(conn)
+    first: bank_api.LineKey = ("BA-PEN", 2026, 11, 1)
+    second: bank_api.LineKey = ("BA-PEN", 2026, 11, 2)
+
+    found = await bank_api.open_line(conn, first)
+    assert isinstance(found, bank_api.OpenLine)
+    await bank_api.mark_asked(conn, first)
+    asked = await bank_api.open_line(conn, first)
+    assert asked is not None
+    assert asked.asked is True
+    assert await bank_api.link_line(conn, first, 601) is True
+    assert await bank_api.answer_line(conn, second, "other", "Nombre", 602) is True
+    assert await bank_api.answered_lines(conn) == [("out", "invented second", "other", "Nombre")]
+    assert await bank_api.skip_lines(conn, [first, second]) is None
+    assert await bank_api.open_lines(conn) == []
