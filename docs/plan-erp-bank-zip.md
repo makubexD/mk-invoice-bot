@@ -94,10 +94,10 @@ Test: `uv run pytest -q tests/unit/test_kernel_zip_files.py`
 
 ## Step 5: the media limits reach the bank `[worker]`
 
-Files: `src/invoicebot/kernel/registry.py`, `src/invoicebot/app.py`, `src/invoicebot/modules/bank/api.py`,
+Files: `src/invoicebot/kernel/wiring.py`, `src/invoicebot/app.py`, `src/invoicebot/modules/bank/api.py`,
 `src/invoicebot/modules/bank/intake.py`.
 
-`ModuleDeps.media_limits: MediaLimits | None = None`, set from `cfg.limits.media` where `app.py` builds the deps
+`ModuleDeps.media_limits: MediaLimits | None = None` (`kernel/wiring.py`), set from `cfg.limits.media` where `app.py` builds the deps
 with `media=late.media`. `intake.Seams` gets a last field
 `unzip: Callable[[bytes], list[Entry] | Unopened] | None = None` (from `kernel.zip_files`); `api.build` fills it
 with `partial(zip_files.unpack, limits=deps.media_limits)` when `media_limits` is set, and the bank's `FileSteps`
