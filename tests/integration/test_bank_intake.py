@@ -885,6 +885,31 @@ async def test_zip_names_locked_pdf_in_ba051_and_files_the_good_one(bank: _Bank)
     assert list(await bank.rows()) == ["BA-PEN"]
 
 
+async def test_zip_with_wrong_currency_statement_answers_ba009_and_files_the_other(bank: _Bank) -> None:
+    """R-G55: a wrong-currency statement in a zip answers BA-009, the good one is filed and no BA-050."""
+    data = _zip(("soles-en-dolares.pdf", _pen("DOLARES")), ("dolares.pdf", _usd()))
+
+    replies = await bank.send(data, ZIP, "estados.zip")
+
+    rule_ids = [r.rule_id for r in replies]
+    assert len(rule_ids) == 2
+    assert rule_ids[0] == "BA-009"
+    assert rule_ids[1] in {"BA-002", "BA-011"}
+    assert "BA-050" not in rule_ids
+    assert [args[1] for args in bank.uploads()] == [NAME_USD]
+    assert set(await bank.rows()) == {"BB-USD"}
+
+
+async def test_zip_whose_download_is_refused_answers_ba052(bank: _Bank) -> None:
+    """R-G55: a zip the channel refuses to hand over (over its cap) answers BA-052 and files nothing."""
+    bank.media.fail(refused=True)
+
+    replies = await bank.send(_zip(("soles.pdf", _pen())), ZIP, "estados.zip")
+
+    assert [r.rule_id for r in replies] == ["BA-052"]
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
 async def test_broken_zip_answers_ba052(bank: _Bank) -> None:
     """R-G55: a .zip that cannot be opened answers BA-052 and files nothing."""
     replies = await bank.send(b"not a zip", ZIP, "estados.zip")
