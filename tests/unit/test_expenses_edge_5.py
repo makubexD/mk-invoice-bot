@@ -308,6 +308,59 @@ async def test_a_mailed_nota_pdf_naming_an_invoice_is_not_offered_as_it() -> Non
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"{RUC}\nBoleta de venta B001-3\nNOTA DE CRÉDITO ELECTRÓNICA BC01-5", []),
+        (f"Factura F001-9 {RUC}\nNOTA DE CRÉDITO ELECTRÓNICA FC01-5", []),
+        (f"NOTA DE CRÉDITO   RUC {RUC}\nFC01-5", []),
+        (f"NOTA DE CRÉDITO ELECTRÓNICA  R.U.C.: {RUC}\nFC01-5", []),
+        (f"FACTURA ELECTRÓNICA {RUC}\nNota de crédito FC01–12\nF001-9", ["F001-9"]),
+        (f"FACTURA ELECTRÓNICA {RUC}\nNota de crédito FC01  -  12\nF001-9", ["F001-9"]),
+        (
+            f"FACTURA ELECTRÓNICA {RUC}\nNota de crédito electrónica relacionada: FC01-12\nF001-9",
+            ["F001-9"],
+        ),
+        (f"FACTURA ELECTRÓNICA {RUC}\nF001-9\nNota de crédito electrónica: no aplica", ["F001-9"]),
+        (
+            f"FACTURA ELECTRÓNICA {RUC}\nF001-9\nMotivo de emisión: venta\nNota de crédito: no aplica",
+            ["F001-9"],
+        ),
+    ],
+)
+async def test_a_mailed_note_title_and_number_are_told_apart(text: str, expected: list[str]) -> None:
+    """R-G20: a note's own title hides it; a related note's number is not read as the invoice's."""
+    pdf = _file("scan.pdf", PDF, "application/pdf")
+    message = MailMessage(date(2026, 12, 15), (pdf,))
+    reader = _Reader({"scan.pdf": FileText(text)})
+
+    found = await candidates.mailed([message], reader, RUC)  # type: ignore[arg-type]
+
+    assert [mailed.candidate.doc for mailed in found] == expected
+
+
+@pytest.mark.asyncio
+async def test_a_mailed_note_beside_its_invoice_and_xml_offers_only_the_invoice() -> None:
+    """R-G20: a note keeps its number and is not paired with the invoice XML it modifies."""
+    factura = _file("a.pdf", PDF, "application/pdf")
+    xml = _file("a.xml", b"<Invoice/>", "text/xml")
+    nota = _file("b.pdf", PDF, "application/pdf")
+    reader = _Reader(
+        {
+            "a.pdf": FileText(f"FACTURA ELECTRÓNICA {RUC}\nF001-9"),
+            "a.xml": FileText("", doc="F001-9", issuer=RUC, kind="factura"),
+            "b.pdf": FileText(
+                f"{RUC}\nNOTA DE CRÉDITO ELECTRÓNICA FC01-5\nDocumento que modifica: Factura F001-9"
+            ),
+        }
+    )
+
+    found = await candidates._of_message([factura, xml, nota], reader, RUC)  # type: ignore[arg-type]
+
+    assert [candidate.doc for candidate in found] == ["F001-9"]
+
+
+@pytest.mark.asyncio
 async def test_mailed_pdf_of_another_ruc_is_ignored() -> None:
     """R-G20: a mail's PDF that does not hold the vendor's RUC is nobody's candidate."""
     pdf = _file("F001-12.pdf", PDF, "application/pdf")

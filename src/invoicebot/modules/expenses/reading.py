@@ -70,7 +70,7 @@ _TYPED_AMOUNT: Final = re.compile(
 _DAY_MONTH: Final = re.compile(r"[0-9]{1,2}/[0-9]{1,2}")
 # A guía series (EG01, EV01) is no invoice. A series holds a digit ("F001"), so "fact - 5" or "BANK-2024" is
 # no document; a number is never all zeros.
-_DOC: Final = re.compile(
+DOC: Final = re.compile(
     r"(?<![^\W_])(?!E[GV])([FBE](?=[A-Z0-9]{0,2}[0-9])[A-Z0-9]{3})\s*[-‐‑–—−]\s*(?!0+(?![^\W_]))0*([0-9]{1,8})(?![^\W_])"
 )
 
@@ -222,7 +222,7 @@ def typed_date(text: str, today: date) -> date | None:
 
 def _doc_in(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
     """Return the kind and number of the first series-number pair in a text."""
-    found = _DOC.search(text.upper())
+    found = DOC.search(text.upper())
     if found is None:
         return None
     kind: Literal["factura", "boleta"] = "boleta" if found.group(1).startswith(("B", "EB")) else "factura"
