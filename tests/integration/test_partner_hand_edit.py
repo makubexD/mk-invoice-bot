@@ -23,7 +23,7 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import numbers
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.partner import ids, store, texts_es
+from invoicebot.modules.partner import ids, margin, store, texts_es
 from invoicebot.modules.partner import module as partner_module
 from invoicebot.modules.sales import api as sales_api
 from invoicebot.modules.sales import approval, proforma
@@ -41,6 +41,7 @@ CUSTOMER_EMAIL = "compras@example.com"
 OPERATIONS_FOLDER = "example-operations-folder-id"
 EXCHANGE_RATE = Decimal("3.75")
 MANTEL = sales_api.Line("Mantel ejemplo", Decimal("3"), cost_pen=Decimal("3100"))
+SERVILLETA = sales_api.Line("Servilleta ejemplo", Decimal("1"), cost_pen=Decimal("20"))
 _TABLES = (
     "outbox",
     "k_grants",
@@ -181,6 +182,31 @@ async def _approved(pool: Pool, chat: CatalogChat, company_id: int, customer_id:
             prices=[(lines[0].id, Decimal("950.67"))],
             total=Decimal("2852.01"),
         )
+        await conn.commit()
+    return _Quote(quote.id, quote.number, version.id)
+
+
+async def _approved_per_line(pool: Pool, chat: CatalogChat, company_id: int, customer_id: int) -> _Quote:
+    """Grant ``ana`` colaborador, make a two-line per_line USD quotation and submit it."""
+    ana = await chat.ready()
+    async with pool.connection() as conn:
+        await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (ana,))
+        await kernel_store.grant(conn, ana, ids.AREA, OWNER, NOW)
+        await store.set_person_company(conn, ana, company_id)
+        operation_id, _ = await store.create_operation(conn, company_id, customer_id)
+        quote = await sales_api.start_quote(
+            conn,
+            ana,
+            NOW,
+            SERIES,
+            customer_id=customer_id,
+            operation_id=operation_id,
+            lines=[MANTEL, SERVILLETA],
+        )
+        version = await sales_api.current_version(conn, quote.id)
+        assert version is not None
+        await sales_api.set_markup(conn, version.id, "per_line", None, [Decimal("15"), Decimal("20")])
+        assert await sales_api.move(conn, version.id, "draft", "pending_approval")
         await conn.commit()
     return _Quote(quote.id, quote.number, version.id)
 
@@ -459,3 +485,43 @@ async def test_sales_mirrors_of_the_partner_notice_match_the_partner_ids() -> No
         ("return", texts_es.RETURN_BUTTON),
         ("reject", texts_es.REJECT_BUTTON),
     )
+
+
+async def test_reapproval_keeps_each_line_markup(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD7: a hand-edited per_line quotation keeps both markups and re-approves at cost/rate."""
+    company_id, customer_id = await _seed(db_pool)
+    fakes = _Fakes(FakeMail(), FakeFolders(OPERATIONS), FakeSheet(), FakeSunat({}, {}))
+    fakes.folders.add_top_folder(OPERATIONS_FOLDER)
+    owner = _open_chat(db_pool, tmp_path / "owner", OWNER, fakes)
+    ana_chat = _open_chat(db_pool, tmp_path / "ana", "ana", fakes)
+    quote = await _approved_per_line(db_pool, ana_chat, company_id, customer_id)
+
+    approved = await _press(owner, f"{ids.OWNER_PREFIX}approve_{quote.version_id}")
+    assert texts_es.APPROVED_OWNER in [reply.rule_id for reply in approved]
+
+    file_id, _ = await _write_file(db_pool, owner, quote.id)
+    _edit_file(fakes.sheet, file_id)
+    split = await _press(owner, f"ven_send_{quote.id}")
+    assert texts_es.ASK_APPROVAL in [reply.rule_id for reply in split]
+
+    versions = await _versions(db_pool, quote.id)
+    assert len(versions) == 2
+    new_id = versions[1][0]
+    assert await _sql(
+        db_pool, "SELECT markup_pct FROM sales_lines WHERE version_id = %s ORDER BY position", (new_id,)
+    ) == [(Decimal("15.0"),), (Decimal("20.0"),)]
+
+    reapproved = await _press(owner, f"{ids.OWNER_PREFIX}approve_{new_id}")
+    assert texts_es.APPROVED_OWNER in [reply.rule_id for reply in reapproved]
+
+    assert await _sql(
+        db_pool, "SELECT markup_pct FROM sales_lines WHERE version_id = %s ORDER BY position", (new_id,)
+    ) == [(Decimal("15.0"),), (Decimal("20.0"),)]
+    expected = [
+        margin.unit_price_usd(Decimal("3100"), Decimal("15"), EXCHANGE_RATE),
+        margin.unit_price_usd(Decimal("20"), Decimal("20"), EXCHANGE_RATE),
+    ]
+    assert await _sql(
+        db_pool, "SELECT price FROM sales_lines WHERE version_id = %s ORDER BY position", (new_id,)
+    ) == [(price,) for price in expected]
+    assert await _sql(db_pool, "SELECT state FROM sales_versions WHERE id = %s", (new_id,)) == [("approved",)]

@@ -197,7 +197,10 @@ def _edited(found: Content, last_written: str, about_to_write: Content) -> list[
 
 
 def hand_edit(found: Content, record: Sequence[Line], last_written: str, about_to_write: Content) -> HandEdit:
-    """The file's lines, total and terms; a line keeps its product when its text is unchanged.
+    """The file's lines, total and terms.
+
+    A line keeps its product when its text is unchanged, and its cost and markup if its position
+    matches a record line; a line added by hand has none.
 
     The total cell holds no formula, so an unedited one may be stale: it follows edited lines, and
     otherwise stays the record's.
@@ -209,7 +212,10 @@ def hand_edit(found: Content, record: Sequence[Line], last_written: str, about_t
     if len(rows) > LINE_ROWS:
         raise ProformaUnreadable("rows")
     known = {line.text.strip(): line for line in record}
-    lines = tuple(_line(row, known) for row in rows if row)
+    filled = [row for row in rows if row]
+    lines = tuple(
+        _line(row, known, record[index] if index < len(record) else None) for index, row in enumerate(filled)
+    )
     lines_edited, total_edited, _ = _edited(found, last_written, about_to_write)
     if total_edited:
         total = _number(_single(found.total), _TOTAL)
@@ -228,7 +234,7 @@ def _without_rate(cell: Cell, rate_line: str | None) -> Cell:
     return text[: -len(suffix)] if text.endswith(suffix) else cell
 
 
-def _line(row: Sequence[Cell], known: dict[str, Line]) -> Line:
+def _line(row: Sequence[Cell], known: dict[str, Line], kept: Line | None) -> Line:
     if len(row) > _LINE_COLUMNS:
         raise ProformaUnreadable("columns")
     cells = [*row, *[None] * (_LINE_COLUMNS - len(row))]
@@ -244,9 +250,11 @@ def _line(row: Sequence[Cell], known: dict[str, Line]) -> Line:
         price=None if _empty(price) else _number(price, _PRICE),
     )
     before = known.get(text)
-    if before is None:
+    if before is not None:
+        line = replace(line, product_id=before.product_id)
+    if kept is None:
         return line
-    return replace(line, product_id=before.product_id, cost_pen=before.cost_pen)
+    return replace(line, cost_pen=kept.cost_pen, markup_pct=kept.markup_pct, cost_old=kept.cost_old)
 
 
 def _empty(cell: Cell) -> bool:
