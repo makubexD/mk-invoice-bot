@@ -1,8 +1,9 @@
 """Read-only inventory of the old Drive tree for the reconciliation (R-9.16).
 
-The command is a one-off ops task: it walks ``Empresa/Facturas``, ``Empresa/EECC`` and
-``Empresa/Exportaciones``, records each file in ``reconcile_inventory`` and optionally writes
-``reconcile_inventory.csv`` to a Drive folder. It never moves, renames or changes an old file.
+The command is a one-off ops task: it walks the year folders of ``Empresa/Facturas``, and
+``Empresa/EECC`` and ``Empresa/Exportaciones``, records each file in ``reconcile_inventory`` and
+optionally writes ``reconcile_inventory.csv`` to a Drive folder. It never moves, renames or changes
+an old file.
 """
 
 from __future__ import annotations
@@ -93,9 +94,8 @@ class InventoryRow:
     serie_numero: str | None
 
 
-def _row(walked: WalkedFile, top_folder: str) -> InventoryRow:
-    """Return the inventory row of one walked file under ``top_folder``."""
-    prefix = f"{COMPANY_FOLDER}/{top_folder}"
+def _row(walked: WalkedFile, prefix: str) -> InventoryRow:
+    """Return the inventory row of one walked file under the folder path ``prefix``."""
     folder_path = f"{prefix}/{walked.folder_path}" if walked.folder_path else prefix
     parsed = parse_name(walked.name)
     return InventoryRow(
@@ -107,6 +107,22 @@ def _row(walked: WalkedFile, top_folder: str) -> InventoryRow:
         supplier_ruc=parsed.ruc,
         serie_numero=parsed.serie_numero,
     )
+
+
+async def _rows_under(walker: Walker, root_id: str, prefix: str) -> list[InventoryRow]:
+    """Return the inventory rows of every file the walk of ``root_id`` yields under ``prefix``."""
+    return [_row(walked, prefix) async for walked in walker(root_id)]
+
+
+async def _facturas_rows(folders: InventoryFolders, walker: Walker, facturas_id: str) -> list[InventoryRow]:
+    """Return the rows of the ``FACTURAS_YEARS`` folders under ``Facturas``, skipping missing years."""
+    rows: list[InventoryRow] = []
+    for year in FACTURAS_YEARS:
+        found = await folders.child(facturas_id, year)
+        if found is None:
+            continue
+        rows.extend(await _rows_under(walker, found.id, f"{COMPANY_FOLDER}/{FACTURAS_FOLDER}/{year}"))
+    return rows
 
 
 async def collect_inventory(folders: InventoryFolders, walker: Walker) -> list[InventoryRow]:
@@ -123,8 +139,10 @@ async def collect_inventory(folders: InventoryFolders, walker: Walker) -> list[I
         found = await folders.child(empresa.id, top_folder)
         if found is None:
             raise ValueError(f"{COMPANY_FOLDER}/{top_folder} folder not found")
-        async for walked in walker(found.id):
-            rows.append(_row(walked, top_folder))
+        if top_folder == FACTURAS_FOLDER:
+            rows.extend(await _facturas_rows(folders, walker, found.id))
+        else:
+            rows.extend(await _rows_under(walker, found.id, f"{COMPANY_FOLDER}/{top_folder}"))
     return rows
 
 

@@ -22,35 +22,38 @@ from invoicebot.ops.reconcile_inventory import (
     inventory_csv,
 )
 from invoicebot.settings import Settings
-from invoicebot.sinks.google_drive import FOLDER_MIME
 
 ROOT = Path(__file__).resolve().parents[2]
 
 TREE = {
     ("root", "Empresa"): "empresa",
     ("empresa", "Facturas"): "facturas",
+    ("facturas", "2023"): "facturas-2023",
+    ("facturas", "2024"): "facturas-2024",
+    ("facturas", "2025"): "facturas-2025",
     ("empresa", "EECC"): "eecc",
     ("empresa", "Exportaciones"): "exportaciones",
 }
 
 FILES: dict[str, tuple[WalkedFile, ...]] = {
-    "facturas": (
+    "facturas-2023": (WalkedFile("synthetic-6", "FACTURA_F001-00001.pdf", "", None, None),),
+    "facturas-2024": (
         WalkedFile(
             "synthetic-1",
             "Factura_F005-3500.pdf",
-            "2024",
+            "",
             "2024-01-02T03:04:05.000Z",
             1234,
         ),
         WalkedFile(
             "synthetic-2",
             "20506151547_01_F066-00111061.PDF",
-            "2024/Lotes",
+            "Lotes",
             "2024-02-03T04:05:06.000Z",
             2345,
         ),
-        WalkedFile("synthetic-3", "FACTURA_E001-828.pdf", "2025", None, None),
     ),
+    "facturas-2025": (WalkedFile("synthetic-3", "FACTURA_E001-828.pdf", "", None, None),),
     "eecc": (
         WalkedFile(
             "synthetic-4",
@@ -142,6 +145,9 @@ async def test_inventory_collects_parses_and_counts_the_three_trees() -> None:
     assert folders.calls == [
         ("child", "root", "Empresa"),
         ("child", "empresa", "Facturas"),
+        ("child", "facturas", "2024"),
+        ("child", "facturas", "2025"),
+        ("child", "facturas", "2026"),
         ("child", "empresa", "EECC"),
         ("child", "empresa", "Exportaciones"),
     ]
@@ -185,11 +191,8 @@ async def test_inventory_walks_with_get_requests_only() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         methods.append(request.method)
         parent = request.url.params["q"].split("'")[1]
-        if parent == "facturas":
-            return httpx.Response(
-                200,
-                json={"files": [{"id": "facturas-2024", "name": "2024", "mimeType": FOLDER_MIME}]},
-            )
+        if parent == "facturas-2025":
+            return httpx.Response(200, json={"files": []})
         if parent == "facturas-2024":
             return httpx.Response(
                 200,

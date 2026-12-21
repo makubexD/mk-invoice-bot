@@ -35,29 +35,31 @@ async def test_reconcile_inventory_upserts_once_and_writes_one_line_per_file(db_
     """R-9.16: a second run upserts by drive_id without duplicating rows and writes one CSV line per file."""
     folders = FakeFolders("root")
     folders.mkdir("root/Empresa")
-    facturas = folders.mkdir("root/Empresa/Facturas")
+    folders.mkdir("root/Empresa/Facturas")
+    facturas_2024 = folders.mkdir("root/Empresa/Facturas/2024")
+    facturas_2025 = folders.mkdir("root/Empresa/Facturas/2025")
     eecc = folders.mkdir("root/Empresa/EECC")
     exportaciones = folders.mkdir("root/Empresa/Exportaciones")
     csv_folder = folders.mkdir("root/Privada")
     walker = _walker(
         {
-            facturas: (
+            facturas_2024: (
                 WalkedFile(
                     "reconcile-test-1",
                     "Factura_F005-3500.pdf",
-                    "2024",
+                    "",
                     "2024-01-02T03:04:05.000Z",
                     1234,
                 ),
                 WalkedFile(
                     "reconcile-test-2",
                     "20506151547_01_F066-00111061.PDF",
-                    "2024/Lotes",
+                    "Lotes",
                     "2024-02-03T04:05:06.000Z",
                     2345,
                 ),
-                WalkedFile("reconcile-test-3", "FACTURA_E001-828.pdf", "2025", None, None),
             ),
+            facturas_2025: (WalkedFile("reconcile-test-3", "FACTURA_E001-828.pdf", "", None, None),),
             eecc: (
                 WalkedFile(
                     "reconcile-test-4",
