@@ -105,7 +105,7 @@ rate, an approval state, thread choice, filing of partner mail, a read-only cata
   (R-I2; sales skips mail whose sender is in `partner_emails`, which goes to the partner path), then exports (R-E31),
   then customer cards (R-Q24), then partner mail. It is matched to an operation by a registered thread id or by the
   operation number in the subject (never by guess), else held for the owner (PD-061). Attachments are PDFs and images
-  within `sale_folder.MAX_BYTES`, saved to `5_Correos` of the operation's folder; other files are left out and the
+  within `sale_folder.MAX_BYTES`, saved to `5_Correos` of the operation's own folder (`folder_id`, named `<OP number>_<customer>`, created with the operation; each quotation's folder stays separate, R-Q30); other files are left out and the
   reply says so. A draft reply is made for the owner (PD-060); the bot sends nothing itself.
 - **R-PD12** Partner screens and notices go through the outbox and the kernel menus; sender, subject and file names
   are untrusted (R-I5). A deactivated person or company is answered as any person with no area (K-006). `Quitar
