@@ -202,6 +202,7 @@ _RUN_TIME_IDS = frozenset(
         # The text the caller read (exports' EM-565, "Resultado").
         "modules.results.api: title",
         "modules.sales.screens_attach: ctx.texts[label]",
+        "modules.sales.approval: texts[text_id]",
         "modules.sales.screens_send: ctx.texts[title]",
     }
 )
@@ -293,6 +294,7 @@ _DATA_TITLES = frozenset(
         "modules.tax.summary: _title(one)",
         # The button label the caller hands to the shared button helper.
         "modules.partner.screens_owner: title",
+        "modules.partner.screens_build: one.number",
         "modules.purchases.api: title",
         "modules.purchases.changes: await supplier_name(ctx, other.supplier_id)",
         "modules.purchases.compare: name",
