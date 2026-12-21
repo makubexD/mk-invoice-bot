@@ -63,7 +63,7 @@ Test: `uv run pytest -q tests/unit/test_sheet_compare.py tests/unit/test_sheet_c
 
 ## Step 5: table `[worker]`
 
-Files: `migrations/versions/0080_reconcile_compare.py`, `tests/integration/test_schema.py` (list the table if that file
+Files: `migrations/versions/0081_reconcile_compare.py`, `tests/integration/test_schema.py` (list the table if that file
 lists tables).
 
 Plain SQL through `op.execute`, expand only, same style as `0078_reconcile_inventory.py`: table

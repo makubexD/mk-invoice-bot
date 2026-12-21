@@ -2,16 +2,16 @@
 
 Expand-only: the previous image never reads or writes this table.
 
-Revision ID: 0080
-Revises: 0079
+Revision ID: 0081
+Revises: 0080
 Create Date: 2026-12-21
 """
 
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "0080"
-down_revision: str | None = "0079"
+revision: str = "0081"
+down_revision: str | None = "0080"
 branch_labels: str | None = None
 depends_on: str | None = None
 
