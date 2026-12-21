@@ -104,8 +104,9 @@ async def test_a_partner_mail_in_a_sales_thread_reaches_the_slot(
     await _partner_address(desk, _PARTNER)
     calls: list[tuple[TaskContext, AsyncConnection[Any], int, ReadMail]] = []
 
-    async def incoming(task: TaskContext, conn: AsyncConnection[Any], quote_id: int, mail: ReadMail) -> None:
+    async def incoming(task: TaskContext, conn: AsyncConnection[Any], quote_id: int, mail: ReadMail) -> bool:
         calls.append((task, conn, quote_id, mail))
+        return True
 
     _slot(desk).held = incoming
     mail = desk.mail.add(await _thread(desk), sender="Despacho@Ejemplo.Test", verified=True)
@@ -149,8 +150,9 @@ async def test_an_unverified_partner_mail_is_not_claimed_and_goes_to_replies(
 
     async def incoming(
         _task: TaskContext, _conn: AsyncConnection[Any], _quote_id: int, mail: ReadMail
-    ) -> None:
+    ) -> bool:
         calls.append(mail)
+        return True
 
     _slot(desk).held = incoming
     loose = desk.mail.add("new-partner", sender=_PARTNER, verified=False)
@@ -184,8 +186,70 @@ async def test_any_other_sender_in_a_sales_thread_still_reaches_replies(
 
     async def incoming(
         _task: TaskContext, _conn: AsyncConnection[Any], _quote_id: int, mail: ReadMail
-    ) -> None:
+    ) -> bool:
         calls.append(mail)
+        return True
+
+    _slot(desk).held = incoming
+    desk.mail.add(await _thread(desk), sender="compras@example.com", verified=True, snippet="Conforme")
+
+    told = await _told(desk, watch)
+
+    assert calls == []
+    assert "VE-044" in [m.rule_id for m in told]
+
+
+async def test_a_partner_mail_the_partner_declines_reaches_replies(
+    watched_fixture: tuple[Desk, MailWatch],
+) -> None:
+    """R-PD11: when partner declines the mail, sales lets it reach replies.arrived as before."""
+    desk, watch = watched_fixture
+    await _partner_address(desk, "compras@example.com")
+    calls: list[ReadMail] = []
+
+    async def incoming(
+        _task: TaskContext, _conn: AsyncConnection[Any], _quote_id: int, mail: ReadMail
+    ) -> bool:
+        calls.append(mail)
+        return False
+
+    _slot(desk).held = incoming
+    mail = desk.mail.add(await _thread(desk), sender="compras@example.com", verified=True, snippet="Conforme")
+
+    told = await _told(desk, watch)
+
+    assert calls == [mail]
+    assert "VE-044" in [m.rule_id for m in told]
+
+
+async def test_an_inactive_partner_address_is_claimed_as_a_customer(
+    watched_fixture: tuple[Desk, MailWatch],
+) -> None:
+    """R-PD11: an inactive partner company's address is not treated as a partner by sales claim."""
+    desk, watch = watched_fixture
+    await _partner_address(desk, "compras@example.com")
+    await desk.sql("UPDATE partner_companies SET active = false")
+    mail = desk.mail.add("new-inactive", sender="compras@example.com", verified=True)
+
+    await watch.tick()
+
+    assert await desk.sql("SELECT routed_to FROM k_mail_seen WHERE message_id = %s", mail.id) == [("sales",)]
+
+
+async def test_an_inactive_partner_address_in_a_sales_thread_reaches_replies(
+    watched_fixture: tuple[Desk, MailWatch],
+) -> None:
+    """R-PD11: an inactive partner company's address is not handed to partner in a sales thread."""
+    desk, watch = watched_fixture
+    await _partner_address(desk, "compras@example.com")
+    await desk.sql("UPDATE partner_companies SET active = false")
+    calls: list[ReadMail] = []
+
+    async def incoming(
+        _task: TaskContext, _conn: AsyncConnection[Any], _quote_id: int, mail: ReadMail
+    ) -> bool:
+        calls.append(mail)
+        return True
 
     _slot(desk).held = incoming
     desk.mail.add(await _thread(desk), sender="compras@example.com", verified=True, snippet="Conforme")

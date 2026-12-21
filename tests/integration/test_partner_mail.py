@@ -137,7 +137,7 @@ async def _operation(
     return operation_id, number
 
 
-async def _quote(pool: Pool, operation_id: int) -> int:
+async def _quote(pool: Pool, operation_id: int | None) -> int:
     async with pool.connection() as conn:
         cur = await conn.execute(
             "INSERT INTO sales_quotes (number, customer_id, currency, created_by, operation_id) "
@@ -320,6 +320,26 @@ async def test_closed_operation_number_does_not_match(db_pool: Pool) -> None:
     assert len(await _outbox(db_pool, texts_es.INCOMING_QUOTE_UNKNOWN_OPERATION)) == 1
 
 
+async def test_closed_operation_thread_is_held_and_notifies_the_owner(db_pool: Pool) -> None:
+    """R-PD11: a verified mail in a closed operation's thread is held and PD-061 is sent."""
+    handler, task = _built(db_pool)
+    company = await _company(db_pool, COMPANY, CONTACT)
+    await _operation(db_pool, company, thread_id="t-closed", closed=True)
+    mail = _mail("m-closed-thread", CONTACT, thread_id="t-closed")
+
+    claimed = await _claim(db_pool, task, handler, mail)
+
+    assert claimed is True
+    assert await _mail_row(db_pool, "m-closed-thread") == {
+        "thread_id": "t-closed",
+        "company_id": company,
+        "operation_id": None,
+        "state": "held",
+        "done_at": None,
+    }
+    assert len(await _outbox(db_pool, texts_es.INCOMING_QUOTE_UNKNOWN_OPERATION)) == 1
+
+
 async def test_subject_with_two_numbers_does_not_match(db_pool: Pool) -> None:
     """R-PD11: a subject naming two distinct operations is held, not matched."""
     handler, task = _built(db_pool)
@@ -349,8 +369,9 @@ async def test_incoming_slot_files_a_quote_of_an_operation(db_pool: Pool) -> Non
     assert slot is not None
 
     async with db_pool.connection() as conn, conn.transaction():
-        await slot(task, conn, quote_id, mail)
+        took = await slot(task, conn, quote_id, mail)
 
+    assert took is True
     assert await _mail_row(db_pool, "m-slot") == {
         "thread_id": "t-sales",
         "company_id": company,
@@ -376,10 +397,51 @@ async def test_incoming_ignores_a_sender_of_another_company(db_pool: Pool) -> No
     assert other != company
 
     async with db_pool.connection() as conn, conn.transaction():
-        await slot(task, conn, quote_id, mail)
+        took = await slot(task, conn, quote_id, mail)
 
+    assert took is False
     assert await _mail_row(db_pool, "m-slot-other") is None
     assert await _outbox(db_pool, texts_es.INCOMING_QUOTE_UNKNOWN_OPERATION) == []
+
+
+async def test_incoming_declines_a_quote_with_no_operation(db_pool: Pool) -> None:
+    """R-PD11: the slot returns False when the quotation belongs to no operation."""
+    deps = _deps()
+    module = _build(deps)
+    task = task_context(db_pool, module, NOW)
+    await _company(db_pool, COMPANY, CONTACT)
+    quote_id = await _quote(db_pool, None)
+    mail = _mail("m-slot-no-op", CONTACT, thread_id="t-sales")
+    slot = deps.partner_mail.held
+    assert slot is not None
+
+    async with db_pool.connection() as conn, conn.transaction():
+        took = await slot(task, conn, quote_id, mail)
+
+    assert took is False
+    assert await _mail_row(db_pool, "m-slot-no-op") is None
+
+
+async def test_incoming_declines_an_inactive_company(db_pool: Pool) -> None:
+    """R-PD11: the slot returns False when the sender's partner company is inactive."""
+    deps = _deps()
+    module = _build(deps)
+    task = task_context(db_pool, module, NOW)
+    company = await _company(db_pool, COMPANY, CONTACT)
+    operation_id, _ = await _operation(db_pool, company)
+    quote_id = await _quote(db_pool, operation_id)
+    async with db_pool.connection() as conn:
+        await store.deactivate_company(conn, company)
+        await conn.commit()
+    mail = _mail("m-slot-inactive", CONTACT, thread_id="t-sales")
+    slot = deps.partner_mail.held
+    assert slot is not None
+
+    async with db_pool.connection() as conn, conn.transaction():
+        took = await slot(task, conn, quote_id, mail)
+
+    assert took is False
+    assert await _mail_row(db_pool, "m-slot-inactive") is None
 
 
 async def test_build_fills_the_partner_mail_slot() -> None:

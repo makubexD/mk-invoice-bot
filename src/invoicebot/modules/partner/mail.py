@@ -18,24 +18,20 @@ from invoicebot.modules.sales import api as sales_api
 
 Conn = AsyncConnection[Any]
 
-#: An operation number as a whole subject word (R-PD11).
-_OPERATION_NUMBER = re.compile(r"OP-[0-9]{4}-[0-9]{3}")
 #: Splits a subject into word-like candidates so a number inside a longer token never matches.
 _SUBJECT_WORD = re.compile(r"[A-Za-z0-9-]+")
 
 
 async def mail_known(conn: Conn, message_id: str) -> bool:
     """Whether ``message_id`` is already a row of ``partner_mail`` (R-PD11)."""
-    cur = await conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM partner_mail WHERE message_id = %s)", (message_id,)
-    )
-    row = await cur.fetchone()
-    return bool(row is not None and row[0])
+    return await store.mail_row(conn, message_id) is not None
 
 
 def _subject_number(subject: str) -> str | None:
     """The single distinct ``OP-YYYY-NNN`` in ``subject``, or None (R-PD11)."""
-    found = {word for word in _SUBJECT_WORD.findall(subject) if _OPERATION_NUMBER.fullmatch(word) is not None}
+    found = {
+        word for word in _SUBJECT_WORD.findall(subject) if store.OPERATION_NUMBER.fullmatch(word) is not None
+    }
     return found.pop() if len(found) == 1 else None
 
 
@@ -49,9 +45,9 @@ def _held_buttons(task: TaskContext, message_id: str) -> tuple[Button, ...]:
 
 
 async def _match_operation(conn: Conn, company: store.Company, mail: ReadMail) -> store.Operation | None:
-    """The sender company's operation named by the mail's thread or subject, else None (R-PD11)."""
+    """The sender company's open operation named by the mail's thread or subject, else None (R-PD11)."""
     operation = await store.operation_by_thread(conn, mail.thread_id)
-    if operation is None:
+    if operation is None or operation.closed:
         number = _subject_number(mail.subject)
         operation = None if number is None else await store.operation_by_number(conn, number)
     if operation is None or operation.company_id != company.id:
@@ -75,16 +71,21 @@ class PartnerMail:
         await self._intake(task, conn, company, mail)
         return True
 
-    async def incoming(self, task: TaskContext, conn: Conn, quote_id: int, mail: ReadMail) -> None:
-        """File a partner mail of a sales thread onto its quotation's operation (R-PD11)."""
+    async def incoming(self, task: TaskContext, conn: Conn, quote_id: int, mail: ReadMail) -> bool:
+        """File a partner mail of a sales thread onto its quotation's operation (R-PD11).
+
+        Returns False when it declines: no operation for the quotation, inactive company, or the
+        sender is not the operation's company.
+        """
         operation_id = await sales_api.quote_operation(conn, quote_id)
         operation = None if operation_id is None else await store.get_operation(conn, operation_id)
         if operation is None:
-            return
+            return False
         company = await store.company_by_address(conn, mail.sender)
         if company is None or company.id != operation.company_id:
-            return
+            return False
         await self._intake(task, conn, company, mail, operation)
+        return True
 
     async def _intake(
         self,

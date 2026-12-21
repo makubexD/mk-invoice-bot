@@ -80,12 +80,6 @@ _CLEAR_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = NULL WHERE version
 _LOCK_VERSION_STATE_SQL = "SELECT state FROM sales_versions WHERE id = %s FOR UPDATE"
 _REQUEST_THREAD_SQL = "SELECT thread_id FROM sales_mail_requests WHERE quote_id = %s"
 _QUOTE_OPERATION_SQL = "SELECT operation_id FROM sales_quotes WHERE id = %s"
-_CUSTOMER_THREADS_SQL = """
-    SELECT thread_id FROM sales_mail_requests
-    WHERE customer_id = %s
-    ORDER BY created_at DESC, message_id DESC
-    LIMIT 8
-"""
 _CUSTOMER_THREAD_LINES_SQL = """
     SELECT thread_id, contact, created_at
     FROM (
@@ -127,7 +121,6 @@ __all__ = [
     "close_versions",
     "containers",
     "current_version",
-    "customer_threads",
     "discard",
     "figures",
     "filed_documents",
@@ -193,8 +186,8 @@ class IncomingMail(Protocol):
 
     def __call__(
         self, task: TaskContext, conn: AsyncConnection[Any], quote_id: int, mail: ReadMail
-    ) -> Awaitable[None]:
-        """Record the mail for the quotation on the caller's connection, without committing."""
+    ) -> Awaitable[bool]:
+        """Record the mail on the caller's connection; True when taken (filed or held), False declined."""
         ...
 
 
@@ -266,12 +259,6 @@ async def request_thread(conn: AsyncConnection[Any], quote_id: int) -> str | Non
     """The thread of the customer's mail request the quotation answered; None without one (R-PD10)."""
     row = await (await conn.execute(_REQUEST_THREAD_SQL, (quote_id,))).fetchone()
     return None if row is None else str(row[0])
-
-
-async def customer_threads(conn: AsyncConnection[Any], customer_id: int) -> list[str]:
-    """The threads of the customer's mail requests, newest first, at most eight (R-PD10)."""
-    cur = await conn.execute(_CUSTOMER_THREADS_SQL, (customer_id,))
-    return [str(row[0]) for row in await cur.fetchall()]
 
 
 async def customer_thread_lines(conn: AsyncConnection[Any], customer_id: int) -> list[CustomerThread]:

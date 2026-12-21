@@ -296,6 +296,47 @@ async def test_no_thread_saves_a_draft_in_a_fresh_thread(db_pool: Pool, tmp_path
     assert result.file_name.endswith(".pdf")
 
 
+async def test_new_mail_after_an_earlier_thread_draft_uses_a_fresh_thread(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-PD10: Correo nuevo (no thread) after a draft in T1 still saves in a fresh thread."""
+    rig = _rig(db_pool, tmp_path)
+    quote_id, _version_id, _customer = await _seed(db_pool, rig, pre_write=False)
+    rig.mail.add("t-first", "INBOX", subject="Primer hilo")
+    first = await partner_draft.write_approved_draft(rig.task, rig.seams, quote_id, "t-first", By("o", NOW))
+    assert isinstance(first, partner_draft.ApprovedDraft)
+    assert first.thread_id == "t-first"
+
+    second = await partner_draft.write_approved_draft(rig.task, rig.seams, quote_id, None, By("o", NOW))
+
+    assert isinstance(second, partner_draft.ApprovedDraft)
+    assert second.thread_id != "t-first"
+    draft_id, thread_id, record = await _state(db_pool, quote_id)
+    assert draft_id is not None
+    assert thread_id == second.thread_id
+    assert thread_id != "t-first"
+    assert record == str(quote_id)
+    draft_message = rig.mail.messages[rig.mail.drafts[draft_id][2]]
+    assert draft_message.thread_id != "t-first"
+
+
+async def test_unavailable_thread_read_still_returns_the_approved_draft(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-PD10: a mailbox failure reading the thread still returns the written draft's notice data."""
+    rig = _rig(db_pool, tmp_path)
+    quote_id, _version_id, _customer = await _seed(db_pool, rig, pre_write=False)
+    rig.mail.fail["thread_messages"] = [StorageUnavailable("down")]
+
+    result = await partner_draft.write_approved_draft(rig.task, rig.seams, quote_id, None, By("o", NOW))
+
+    assert isinstance(result, partner_draft.ApprovedDraft)
+    assert result.count == 0
+    draft_id, _thread_id, _record = await _state(db_pool, quote_id)
+    assert draft_id is not None
+    assert result.subject == rig.mail.drafts[draft_id][0].subject
+
+
 async def test_request_thread_returns_the_requests_thread(db_pool: Pool, tmp_path: Path) -> None:
     """R-PD10: the fallback reader returns the thread of the mail request the quotation answered."""
     rig = _rig(db_pool, tmp_path)
@@ -308,23 +349,6 @@ async def test_request_thread_returns_the_requests_thread(db_pool: Pool, tmp_pat
             (customer_id, quote_id),
         )
         assert await sales_api.request_thread(conn, quote_id) == "t-request"
-
-
-async def test_customer_threads_lists_the_customers_request_threads_newest_first(
-    db_pool: Pool, tmp_path: Path
-) -> None:
-    """R-PD10: the customer's request threads come newest first, at most eight."""
-    rig = _rig(db_pool, tmp_path)
-    _quote_id, _version_id, customer_id = await _seed(db_pool, rig, pre_write=False)
-    async with db_pool.connection() as conn:
-        for index, thread in enumerate(("t-old", "t-new")):
-            await conn.execute(
-                "INSERT INTO sales_mail_requests"
-                " (message_id, thread_id, customer_id, contact, lines, asked_to)"
-                " VALUES (%s, %s, %s, 'Contacto', '[]', 'o')",
-                (f"m{index}", thread, customer_id),
-            )
-        assert await sales_api.customer_threads(conn, customer_id) == ["t-new", "t-old"]
 
 
 async def test_customer_thread_lines_carry_the_newest_contact_and_date_per_thread(

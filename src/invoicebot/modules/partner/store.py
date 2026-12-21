@@ -203,7 +203,7 @@ _OPERATION_SELECT = """
     FROM partner_operations
 """
 
-_OPERATION_NUMBER = re.compile(r"OP-[0-9]{4}-[0-9]{3}")
+OPERATION_NUMBER = re.compile(r"OP-[0-9]{4}-[0-9]{3}")
 
 
 def _operation(row: tuple[Any, ...]) -> Operation:
@@ -250,7 +250,7 @@ async def set_folder(conn: Conn, operation_id: int, folder_id: str) -> None:
 
 async def operation_by_number(conn: Conn, number: str) -> Operation | None:
     """The open operation with exactly that ``OP-YYYY-NNN`` number, else None (R-PD11)."""
-    if _OPERATION_NUMBER.fullmatch(number) is None:
+    if OPERATION_NUMBER.fullmatch(number) is None:
         return None
     cur = await conn.execute(f"{_OPERATION_SELECT} WHERE number = %s AND NOT closed", (number,))
     row = await cur.fetchone()

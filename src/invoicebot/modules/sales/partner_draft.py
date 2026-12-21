@@ -64,15 +64,23 @@ async def write_approved_draft(
                 return None  # a hand edit is taken and asked of the owner by the existing flow (R-PD10)
             pdf = await drive.save_pdf(files, quote_id)
             draft = await mail_draft.compose(task, quote_id, letter)
-            draft = replace(draft, files=(MediaFile(pdf.data, _PDF_MIME, pdf.name),))
+            # Compose treats None as "the quotation's stored thread"; Correo nuevo means a fresh one.
+            draft = replace(draft, files=(MediaFile(pdf.data, _PDF_MIME, pdf.name),), thread_id=thread_id)
             saved = await mail_draft.save(task, seams.mail, quote_id, draft)
     except (StorageUnavailable, LookupError, ValueError) as err:
         logger.warning("the approved draft was not written", extra={"error_type": type(err).__name__})
         return None
     if isinstance(saved, ReadMail):
         return None
-    messages = await seams.mail.thread_messages(saved.thread_id)
-    subject = await thread_subject(seams, saved.thread_id) or draft.subject
+    try:
+        messages = await seams.mail.thread_messages(saved.thread_id)
+        subject = await thread_subject(seams, saved.thread_id) or draft.subject
+    except StorageUnavailable as err:
+        logger.warning(
+            "the approved draft's thread could not be read", extra={"error_type": type(err).__name__}
+        )
+        messages = ()
+        subject = draft.subject
     return ApprovedDraft(
         saved.thread_id,
         subject,

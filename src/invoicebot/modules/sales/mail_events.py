@@ -29,7 +29,13 @@ _AREAS = frozenset({"admin"})
 _SUBJECT_MAX = 150
 #: Who the audit names for what was done in Gmail itself.
 _GMAIL = "gmail"
-_PARTNER_ADDRESS_SQL = "SELECT EXISTS (SELECT 1 FROM partner_emails WHERE lower(address) = lower(%s))"
+_PARTNER_ADDRESS_SQL = (
+    "SELECT EXISTS ("
+    " SELECT 1 FROM partner_emails e"
+    " JOIN partner_companies c ON c.id = e.company_id"
+    " WHERE c.active AND lower(e.address) = lower(%s)"
+    ")"
+)
 
 
 @dataclass(frozen=True)
@@ -38,7 +44,7 @@ class SalesMail:
 
     roles: Roles
     account: str
-    partner_mail: CallableSlot[Callable[..., Awaitable[None]]]
+    partner_mail: CallableSlot[Callable[..., Awaitable[bool]]]
 
     def _admins(self) -> tuple[str, ...]:
         return notices.admins(self.roles.owner_profile, self.roles.admin_profiles)
@@ -122,19 +128,26 @@ class SalesMail:
             await sent_from_gmail(task, conn, quote_id, mail)
         elif mail.verified and await _is_partner_address(conn, mail.sender):
             await self._partner_message(task, conn, quote_id, mail)
-        elif await _is_staff(conn, mail.sender):
-            await mail_records.add_event(conn, quote_id, "gmail_sent", mail.id)
         else:
-            await replies.arrived(task, conn, self._admins(), quote_id, mail)
+            await self._reply(task, conn, quote_id, mail)
 
     async def _partner_message(
         self, task: TaskContext, conn: AsyncConnection[Any], quote_id: int, mail: ReadMail
     ) -> None:
-        """Hand a verified partner mail to partner; with no slot, only note it and notify nobody (R-PD11)."""
-        if self.partner_mail.held is not None:
-            await self.partner_mail.held(task, conn, quote_id, mail)
-        else:
+        """Hand a verified partner mail to partner; empty slot notes it, a decline takes the normal path."""
+        if self.partner_mail.held is None:
             await mail_records.add_event(conn, quote_id, "gmail_sent", mail.id)
+        elif not await self.partner_mail.held(task, conn, quote_id, mail):
+            await self._reply(task, conn, quote_id, mail)
+
+    async def _reply(
+        self, task: TaskContext, conn: AsyncConnection[Any], quote_id: int, mail: ReadMail
+    ) -> None:
+        """Note our people's own mail; a customer's reply is handed to replies.arrived (E-D692)."""
+        if await _is_staff(conn, mail.sender):
+            await mail_records.add_event(conn, quote_id, "gmail_sent", mail.id)
+        else:
+            await replies.arrived(task, conn, self._admins(), quote_id, mail)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Unsend the version, and tell the sender and the creator the way to fix it (R-Q46).

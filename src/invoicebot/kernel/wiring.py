@@ -128,8 +128,8 @@ class ModuleDeps:
     mail_sender: MailSenderSlot = field(default_factory=MailSenderSlot)
     #: Writes the approved partner version's draft in a thread; sales fills it (R-PD10).
     partner_draft: CallableSlot[Callable[..., Awaitable[Any]]] = field(default_factory=CallableSlot)
-    #: Takes a verified partner mail in a sales thread; partner fills it (R-PD11).
-    partner_mail: CallableSlot[Callable[..., Awaitable[None]]] = field(default_factory=CallableSlot)
+    #: Takes a verified partner mail in a sales thread, True when taken; partner fills it (R-PD11).
+    partner_mail: CallableSlot[Callable[..., Awaitable[bool]]] = field(default_factory=CallableSlot)
     pdf_unlocker: PdfUnlocker | None = None
     invoices: InvoiceRegistrar | None = None
     #: Cancels the capture invoice behind a rejected claim, so it can be sent again (E-D495).
