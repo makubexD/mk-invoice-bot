@@ -133,10 +133,15 @@ mock-up review; they are editable in /admin.
 ## Data (expand-only)
 
 - `partner_companies(id, name, active)`, `partner_emails(company_id, address)`,
-  `partner_operations(id, number, company_id, customer_id, thread_id, closed)`.
+  `partner_operations(id, number, company_id, customer_id, thread_id, closed)`, with `folder_id` also on the
+  operation (set at the first filed mail, see Deviations).
+- `partner_mail(message_id, thread_id, company_id, operation_id, state, done_at, created_at)`: `state` is `held`,
+  `filed` or `ignored`; one row per message, idempotent by `message_id`.
 - `people.partner_company_id`; `sales_quotes.operation_id`.
 - `sales_versions`: `state`, `markup_method`, `markup_pct` (on_total), `rate_date`, `rate_source`, `approved_by`,
   `approved_at`, `returned_note`; `sales_lines.markup_pct` (per_line). `margin_pct` and `rate` keep their meaning.
+- `kernel/wiring.py` `ModuleDeps` slots: `partner_draft` (sales fills it with the approved-draft writer, R-PD10) and
+  `partner_mail` (partner fills it with the incoming-mail handler, R-PD11).
 
 ## Decisions
 
@@ -191,6 +196,11 @@ mock-up review; they are editable in /admin.
 | R-PD13 | Module off, existing collaborator quotation | `Enviar` gate still holds |
 | R-PD14 | Create, rename, add address, deactivate a company | works; deactivation ends access |
 
+Test files: `tests/integration/test_sales_partner_draft.py`, `test_partner_draft_slot.py` (R-PD10, R-PD13),
+`test_partner_thread_reply.py`, `test_partner_thread_pick.py`, `test_partner_send_flow.py` (R-PD10, R-Q38),
+`test_partner_mail.py`, `test_partner_mail_files.py`, `test_partner_mail_reply.py`, `test_partner_mail_pick.py`,
+`test_sales_partner_mail.py` (R-PD11).
+
 ## Open questions for the owner
 
 1. Menu name: "Colaborador" or another word?
@@ -199,3 +209,10 @@ mock-up review; they are editable in /admin.
 4. Print the markup %: it lets the customer compute the supplier cost. Print the method only?
 5. A price typed by hand into the sheet is replaced at re-approval by cost / rate x (1 + markup); only text,
    quantity and terms survive. Is that acceptable?
+
+## Deviations to settle with the owner
+
+- The operation folder is created at the first filed mail, not with the operation (R-PD11 and R-PD2 said it is
+  created with the operation). No decision ID is taken here.
+- PD-060 has no send button: the owner sends the reply draft from Gmail through the link, as with the sales
+  approved draft, because the kernel send is built for quotations only. No decision ID is taken here.
