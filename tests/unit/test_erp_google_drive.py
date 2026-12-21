@@ -263,6 +263,37 @@ async def test_rename_folder_changes_only_the_name() -> None:
     assert json.loads(body) == {"name": "01_grifo"}
 
 
+async def test_trash_file_sends_one_patch_with_trashed_true() -> None:
+    """R-G10: undo trashes a file the tool made, never deletes it."""
+    sent: list[tuple[str, str, bytes]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, request.url.path, request.content))
+        return httpx.Response(200, json={"id": "synthetic-file"})
+
+    await _folders(respond).trash_file("synthetic-file")
+
+    [(method, path, body)] = sent
+    assert (method, path) == ("PATCH", "/drive/v3/files/synthetic-file")
+    assert json.loads(body) == {"trashed": True}
+
+
+async def test_trash_file_raises_unavailable_on_a_server_error() -> None:
+    """R-G9: a 500 is worth a retry."""
+    with pytest.raises(StorageUnavailable) as raised:
+        await _folders(lambda _: httpx.Response(500)).trash_file("synthetic-file")
+
+    assert type(raised.value) is StorageUnavailable
+
+
+async def test_trash_file_on_an_unknown_id_is_refused() -> None:
+    """R-G9: a 404 is refused, as ``rename_folder`` refuses it."""
+    with pytest.raises(StorageRefused) as raised:
+        await _folders(lambda _: httpx.Response(404)).trash_file("synthetic-file")
+
+    assert type(raised.value) is StorageRefused
+
+
 @pytest.mark.parametrize(("status", "error"), [(404, StorageRefused), (503, StorageUnavailable)])
 @pytest.mark.parametrize("method", ["copy_file", "rename_folder"])
 async def test_new_drive_calls_map_a_failure(method: str, status: int, error: type[Exception]) -> None:
