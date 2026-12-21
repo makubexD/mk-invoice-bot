@@ -106,13 +106,23 @@ async def _list(http: httpx.AsyncClient, tokens: TokenSource, account: str, pare
 
 
 async def _walk_folder(
-    http: httpx.AsyncClient, tokens: TokenSource, account: str, folder_id: str, folder_path: str
+    http: httpx.AsyncClient,
+    tokens: TokenSource,
+    account: str,
+    folder_id: str,
+    folder_path: str,
+    *,
+    entered: set[str] | None = None,
 ) -> AsyncIterator[WalkedFile]:
-    """Yield the files of ``folder_id`` and of its subfolders, depth first."""
+    """Yield the files of ``folder_id`` and its subfolders, depth first; records entered ids."""
     for entry in await _list(http, tokens, account, folder_id):
         if entry.is_folder:
+            if entered is not None:
+                entered.add(entry.drive_id)
             child_path = f"{folder_path}/{entry.name}" if folder_path else entry.name
-            async for found in _walk_folder(http, tokens, account, entry.drive_id, child_path):
+            async for found in _walk_folder(
+                http, tokens, account, entry.drive_id, child_path, entered=entered
+            ):
                 yield found
         else:
             yield WalkedFile(
@@ -125,13 +135,20 @@ async def _walk_folder(
 
 
 async def walk(
-    http: httpx.AsyncClient, tokens: TokenSource, account: str, root_id: str
+    http: httpx.AsyncClient,
+    tokens: TokenSource,
+    account: str,
+    root_id: str,
+    *,
+    entered: set[str] | None = None,
 ) -> AsyncIterator[WalkedFile]:
-    """Yield every non-trashed file under ``root_id``, recursing into its folders (R-G2).
+    """Yield every non-trashed file under ``root_id``, recursing into folders (R-G2), recording entered ids.
 
     ``folder_path`` is the containing folder's path relative to ``root_id``, segments joined with
     ``/`` and empty for the root itself. A missing ``modifiedTime`` or ``size`` is None. Only
     GET requests are sent (R-G10).
     """
-    async for found in _walk_folder(http, tokens, account, root_id, ""):
+    if entered is not None:
+        entered.add(root_id)
+    async for found in _walk_folder(http, tokens, account, root_id, "", entered=entered):
         yield found

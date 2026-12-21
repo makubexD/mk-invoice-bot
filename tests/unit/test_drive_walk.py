@@ -168,6 +168,30 @@ async def test_walk_sends_only_get_requests() -> None:
     assert methods == ["GET", "GET"]
 
 
+async def test_walk_records_every_entered_folder() -> None:
+    """R-G2: the entered set holds the root and every folder the walk descends into."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        parent = request.url.params["q"].split("'")[1]
+        if parent == "root":
+            return httpx.Response(
+                200,
+                json={"files": [{"id": "synthetic-sub", "name": "2024", "mimeType": FOLDER_MIME}]},
+            )
+        if parent == "synthetic-sub":
+            return httpx.Response(
+                200,
+                json={"files": [{"id": "synthetic-subsub", "name": "enero", "mimeType": FOLDER_MIME}]},
+            )
+        assert parent == "synthetic-subsub"
+        return httpx.Response(200, json={"files": []})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    entered: set[str] = set()
+    assert [found async for found in walk(http, _Tokens(), "synthetic-google", "root", entered=entered)] == []
+    assert entered == {"root", "synthetic-sub", "synthetic-subsub"}
+
+
 async def test_walk_stops_on_a_repeated_next_page_token() -> None:
     """R-G2: a nextPageToken seen before is a GoogleError, not an endless loop."""
 
