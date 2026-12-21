@@ -1,7 +1,8 @@
-"""Pure planner for importing old quotations and shipments as history (brief 1221-1410).
+"""Pure planner and applier for importing old quotations and shipments as history (brief 1221-1410).
 
 Decides from the historic rows of ``reconcile_inventory`` which quotations and shipment folders to
-create and which files are conflicts. No I/O: the command reads the rows and applies the plan.
+create and which files are conflicts. The loader reads only historic export rows that carry a
+``modified_at``, so ``HistoricRow.modified_at`` is always a datetime.
 """
 
 from __future__ import annotations
@@ -16,22 +17,26 @@ from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
-from invoicebot.ops.reconcile_inventory import EXPORTACIONES_FOLDER
+from invoicebot.ops.reconcile_inventory import COMPANY_FOLDER, EXPORTACIONES_FOLDER
 
 LIMA_TIMEZONE = "America/Lima"
 LIMA = ZoneInfo(LIMA_TIMEZONE)
+#: Top of the old export tree as ``reconcile_inventory`` stores it.
+HISTORY_PREFIX = f"{COMPANY_FOLDER}/{EXPORTACIONES_FOLDER}"
 # shortcut: the old proforma naming is private, so a ``Prof`` file name is guessed as a quotation.
 QUOTE_PATTERN = re.compile(r"^Prof[\s_-]*(\d+)", re.IGNORECASE)
 QUOTE_PREFIX = "Prof"
 # shortcut: a shipment is guessed as the folder two levels under ``Exportaciones``.
-SHIPMENT_PATH_PARTS = 3
+SHIPMENT_PATH_PARTS = 4
 DUPLICATE_NUMBER = "duplicate number"
 NO_SHIPMENT_FOLDER = "no shipment folder"
 
 _SELECT_HISTORIC_SQL = """
 SELECT drive_id, folder_path, name, modified_at, historic
 FROM reconcile_inventory
-WHERE historic AND folder_path LIKE 'Exportaciones%'
+WHERE historic
+  AND (folder_path = %s OR folder_path LIKE %s)
+  AND modified_at IS NOT NULL
 ORDER BY drive_id
 """
 _INSERT_QUOTE_SQL = """
@@ -42,15 +47,18 @@ ON CONFLICT (number) DO NOTHING
 _INSERT_SHIPMENT_SQL = """
 INSERT INTO history_shipments (source_folder, year, file_count, first_date, last_date)
 VALUES (%s, %s, %s, %s, %s)
-ON CONFLICT (source_folder) DO NOTHING
+ON CONFLICT (source_folder) DO UPDATE SET
+    file_count = EXCLUDED.file_count,
+    first_date = EXCLUDED.first_date,
+    last_date = EXCLUDED.last_date
 """
 _COUNT_QUOTES_SQL = "SELECT count(*) FROM history_quotes WHERE number = ANY(%s::text[])"
 _COUNT_SHIPMENTS_SQL = "SELECT count(*) FROM history_shipments WHERE source_folder = ANY(%s::text[])"
 
 
 @dataclass(frozen=True)
-class InventoryRow:
-    """One ``reconcile_inventory`` row the planner reads."""
+class HistoricRow:
+    """One historic ``reconcile_inventory`` row with a modified date."""
 
     drive_id: str
     folder_path: str
@@ -132,17 +140,19 @@ def shipment_folder(folder_path: str) -> tuple[str, str] | None:
     parts = [part for part in folder_path.split("/") if part]
     if len(parts) < SHIPMENT_PATH_PARTS:
         return None
-    return "/".join(parts[:SHIPMENT_PATH_PARTS]), parts[1]
+    return "/".join(parts[:SHIPMENT_PATH_PARTS]), parts[2]
 
 
-def _readable(rows: Sequence[InventoryRow]) -> list[InventoryRow]:
-    """Return the historic rows under ``Exportaciones``, ordered by drive id."""
-    selected = [row for row in rows if row.historic and row.folder_path.split("/")[0] == EXPORTACIONES_FOLDER]
+def _readable(rows: Sequence[HistoricRow]) -> list[HistoricRow]:
+    """Return the historic rows under ``Empresa/Exportaciones``, ordered by drive id."""
+    selected = [
+        row for row in rows if row.historic and "/".join(row.folder_path.split("/")[:2]) == HISTORY_PREFIX
+    ]
     return sorted(selected, key=lambda row: row.drive_id)
 
 
 def _plan(
-    rows: Sequence[InventoryRow],
+    rows: Sequence[HistoricRow],
 ) -> tuple[list[QuoteRecord], list[Conflict], dict[str, _ShipmentBuilder]]:
     """Walk the rows once, producing quotes, conflicts and shipment accumulators."""
     quotes: list[QuoteRecord] = []
@@ -154,17 +164,17 @@ def _plan(
         if number is not None:
             if number in seen_numbers:
                 conflicts.append(Conflict(row.drive_id, DUPLICATE_NUMBER))
-                continue
-            seen_numbers.add(number)
-            quotes.append(
-                QuoteRecord(
-                    number=number,
-                    source_drive_id=row.drive_id,
-                    folder_path=row.folder_path,
-                    file_name=row.name,
-                    document_date=lima_date(row.modified_at),
+            else:
+                seen_numbers.add(number)
+                quotes.append(
+                    QuoteRecord(
+                        number=number,
+                        source_drive_id=row.drive_id,
+                        folder_path=row.folder_path,
+                        file_name=row.name,
+                        document_date=lima_date(row.modified_at),
+                    )
                 )
-            )
         folder = shipment_folder(row.folder_path)
         if folder is None:
             if number is None:
@@ -176,7 +186,7 @@ def _plan(
     return quotes, conflicts, shipments
 
 
-def plan_history(rows: Sequence[InventoryRow]) -> HistoryPlan:
+def plan_history(rows: Sequence[HistoricRow]) -> HistoryPlan:
     """Plan the history import from inventory rows; pure, no I/O (brief 1221-1410)."""
     quotes, conflicts, shipments = _plan(_readable(rows))
     records = tuple(
@@ -192,14 +202,11 @@ def plan_history(rows: Sequence[InventoryRow]) -> HistoryPlan:
     return HistoryPlan(quotes=tuple(quotes), shipments=records, conflicts=tuple(conflicts))
 
 
-async def run_history(conn: AsyncConnection[Any], *, apply: bool) -> HistoryPlan:
-    """Read the historic inventory, plan the import and insert it only when ``apply`` is true.
-
-    The caller owns the transaction; this function never commits.
-    """
-    cur = await conn.execute(_SELECT_HISTORIC_SQL)
-    rows = [
-        InventoryRow(
+async def load_rows(conn: AsyncConnection[Any]) -> list[HistoricRow]:
+    """Read the historic export inventory rows that carry a modified date."""
+    cur = await conn.execute(_SELECT_HISTORIC_SQL, (HISTORY_PREFIX, f"{HISTORY_PREFIX}/%"))
+    return [
+        HistoricRow(
             drive_id=drive_id,
             folder_path=folder_path,
             name=name,
@@ -208,31 +215,32 @@ async def run_history(conn: AsyncConnection[Any], *, apply: bool) -> HistoryPlan
         )
         for drive_id, folder_path, name, modified_at, historic in await cur.fetchall()
     ]
-    plan = plan_history(rows)
-    if apply:
-        for quote in plan.quotes:
-            await conn.execute(
-                _INSERT_QUOTE_SQL,
-                (
-                    quote.number,
-                    quote.source_drive_id,
-                    quote.folder_path,
-                    quote.file_name,
-                    quote.document_date,
-                ),
-            )
-        for shipment in plan.shipments:
-            await conn.execute(
-                _INSERT_SHIPMENT_SQL,
-                (
-                    shipment.source_folder,
-                    shipment.year,
-                    shipment.file_count,
-                    shipment.first_date,
-                    shipment.last_date,
-                ),
-            )
-    return plan
+
+
+async def apply_plan(conn: AsyncConnection[Any], plan: HistoryPlan) -> None:
+    """Insert the planned history; the caller owns the transaction and commits."""
+    for quote in plan.quotes:
+        await conn.execute(
+            _INSERT_QUOTE_SQL,
+            (
+                quote.number,
+                quote.source_drive_id,
+                quote.folder_path,
+                quote.file_name,
+                quote.document_date,
+            ),
+        )
+    for shipment in plan.shipments:
+        await conn.execute(
+            _INSERT_SHIPMENT_SQL,
+            (
+                shipment.source_folder,
+                shipment.year,
+                shipment.file_count,
+                shipment.first_date,
+                shipment.last_date,
+            ),
+        )
 
 
 async def _count(conn: AsyncConnection[Any], query: str, values: list[str]) -> int:

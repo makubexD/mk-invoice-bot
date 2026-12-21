@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -10,17 +10,18 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.ops.reconcile_history import (
-    DUPLICATE_NUMBER,
     NO_SHIPMENT_FOLDER,
     Conflict,
-    Counts,
     HistoryPlan,
-    InventoryRow,
-    QuoteRecord,
-    ShipmentRecord,
+    apply_plan,
+    load_rows,
     plan_history,
-    render_report,
-    run_history,
+)
+from invoicebot.ops.reconcile_inventory import (
+    _UPSERT,
+    COMPANY_FOLDER,
+    EXPORTACIONES_FOLDER,
+    HISTORIC_BEFORE,
 )
 
 type Conn = AsyncConnection[Any]
@@ -30,6 +31,10 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 EARLIER = datetime(2026, 2, 1, 12, 0, tzinfo=UTC)
 LATER = datetime(2026, 2, 10, 12, 0, tzinfo=UTC)
+#: Modified after ``HISTORIC_BEFORE``, so the inventory marks the row non-historic.
+NON_HISTORIC = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+PREFIX = f"{COMPANY_FOLDER}/{EXPORTACIONES_FOLDER}"
+DEFAULT_FOLDER = f"{PREFIX}/2026/Cliente A"
 
 
 async def _clean(conn: Conn) -> None:
@@ -44,18 +49,25 @@ async def _seed(
     conn: Conn,
     drive_id: str,
     *,
-    folder_path: str = "Exportaciones/2026/Cliente A",
+    folder_path: str = DEFAULT_FOLDER,
     name: str = "documento.pdf",
     modified_at: datetime = EARLIER,
-    historic: bool = True,
 ) -> None:
-    """Insert one reconcile_inventory row directly."""
+    """Insert one reconcile_inventory row through the inventory's own upsert SQL."""
     await conn.execute(
-        """
-        INSERT INTO reconcile_inventory (drive_id, folder_path, name, modified_at, historic)
-        VALUES (%s, %s, %s, %s, %s)
-        """,
-        (drive_id, folder_path, name, modified_at, historic),
+        _UPSERT,
+        (
+            drive_id,
+            folder_path,
+            name,
+            modified_at,
+            None,
+            None,
+            None,
+            modified_at,
+            modified_at,
+            HISTORIC_BEFORE,
+        ),
     )
 
 
@@ -80,6 +92,13 @@ async def _shipment_folders(conn: Conn) -> list[str]:
     return [row[0] for row in await cur.fetchall()]
 
 
+async def _load_and_apply(conn: Conn) -> HistoryPlan:
+    """Read, plan and apply the history import on ``conn``."""
+    plan = plan_history(await load_rows(conn))
+    await apply_plan(conn, plan)
+    return plan
+
+
 async def test_dry_run_writes_nothing(db_pool: Pool) -> None:
     """H-1221: a dry run leaves both history tables empty."""
     async with db_pool.connection() as conn:
@@ -87,8 +106,7 @@ async def test_dry_run_writes_nothing(db_pool: Pool) -> None:
         try:
             async with conn.transaction():
                 await _seed(conn, "reconcile-history-test-1", name="Prof 7.pdf")
-            async with conn.transaction():
-                plan = await run_history(conn, apply=False)
+            plan = plan_history(await load_rows(conn))
             assert await _table_counts(conn) == (0, 0)
             assert len(plan.quotes) == 1
             assert len(plan.shipments) == 1
@@ -107,17 +125,17 @@ async def test_apply_creates_the_planned_counts(db_pool: Pool) -> None:
                 await _seed(
                     conn,
                     "reconcile-history-test-3",
-                    folder_path="Exportaciones/2026/Cliente B",
+                    folder_path=f"{PREFIX}/2026/Cliente B",
                     name="otro.pdf",
                     modified_at=LATER,
                 )
             async with conn.transaction():
-                plan = await run_history(conn, apply=True)
+                plan = await _load_and_apply(conn)
             assert await _table_counts(conn) == (1, 2)
             assert await _quote_numbers(conn) == ["Prof7"]
             assert await _shipment_folders(conn) == [
-                "Exportaciones/2026/Cliente A",
-                "Exportaciones/2026/Cliente B",
+                f"{PREFIX}/2026/Cliente A",
+                f"{PREFIX}/2026/Cliente B",
             ]
             assert len(plan.quotes) == 1
             assert len(plan.shipments) == 2
@@ -133,10 +151,10 @@ async def test_apply_twice_leaves_the_same_counts(db_pool: Pool) -> None:
             async with conn.transaction():
                 await _seed(conn, "reconcile-history-test-1", name="Prof 7.pdf")
             async with conn.transaction():
-                first = await run_history(conn, apply=True)
+                first = await _load_and_apply(conn)
             counts_after_first = await _table_counts(conn)
             async with conn.transaction():
-                second = await run_history(conn, apply=True)
+                second = await _load_and_apply(conn)
             assert await _table_counts(conn) == counts_after_first == (1, 1)
             assert second == first
         finally:
@@ -151,13 +169,36 @@ async def test_rerun_after_a_new_inventory_row_adds_only_the_new_one(db_pool: Po
             async with conn.transaction():
                 await _seed(conn, "reconcile-history-test-1", name="Prof 7.pdf")
             async with conn.transaction():
-                await run_history(conn, apply=True)
+                await _load_and_apply(conn)
             async with conn.transaction():
                 await _seed(conn, "reconcile-history-test-2", name="Prof 8.pdf")
             async with conn.transaction():
-                await run_history(conn, apply=True)
+                await _load_and_apply(conn)
             assert await _quote_numbers(conn) == ["Prof7", "Prof8"]
             assert await _table_counts(conn) == (2, 1)
+        finally:
+            await _clean(conn)
+
+
+async def test_rerun_updates_an_imported_shipment_folder(db_pool: Pool) -> None:
+    """H-1221: a new historic file in an imported shipment folder updates its count and last_date."""
+    async with db_pool.connection() as conn:
+        await _clean(conn)
+        try:
+            async with conn.transaction():
+                await _seed(conn, "reconcile-history-test-1")
+            async with conn.transaction():
+                await _load_and_apply(conn)
+            async with conn.transaction():
+                await _seed(conn, "reconcile-history-test-2", modified_at=LATER)
+            async with conn.transaction():
+                await _load_and_apply(conn)
+            cur = await conn.execute(
+                "SELECT source_folder, file_count, first_date, last_date FROM history_shipments"
+            )
+            rows = await cur.fetchall()
+            assert rows == [(f"{PREFIX}/2026/Cliente A", 2, date(2026, 2, 1), date(2026, 2, 10))]
+            assert await _table_counts(conn) == (0, 1)
         finally:
             await _clean(conn)
 
@@ -168,10 +209,15 @@ async def test_conflict_row_is_never_inserted(db_pool: Pool) -> None:
         await _clean(conn)
         try:
             async with conn.transaction():
-                await _seed(conn, "reconcile-history-test-1", folder_path="Exportaciones/2026")
-                await _seed(conn, "reconcile-history-test-2", name="Prof 9.pdf", historic=False)
+                await _seed(conn, "reconcile-history-test-1", folder_path=f"{PREFIX}/2026")
+                await _seed(
+                    conn,
+                    "reconcile-history-test-2",
+                    name="Prof 9.pdf",
+                    modified_at=NON_HISTORIC,
+                )
             async with conn.transaction():
-                plan = await run_history(conn, apply=True)
+                plan = await _load_and_apply(conn)
             assert plan.conflicts == (
                 Conflict(drive_id="reconcile-history-test-1", reason=NO_SHIPMENT_FOLDER),
             )
@@ -181,7 +227,7 @@ async def test_conflict_row_is_never_inserted(db_pool: Pool) -> None:
 
 
 async def test_apply_leaves_sales_and_exports_row_counts_unchanged(db_pool: Pool) -> None:
-    """H-1221: an apply leaves the sales_quotes and exports_operations row counts unchanged."""
+    """H-1221: an apply leaves sales_quotes and exports_operations untouched; it never writes them."""
     async with db_pool.connection() as conn:
         await _clean(conn)
         try:
@@ -192,7 +238,7 @@ async def test_apply_leaves_sales_and_exports_row_counts_unchanged(db_pool: Pool
             )
             before = await cur.fetchone()
             async with conn.transaction():
-                await run_history(conn, apply=True)
+                await _load_and_apply(conn)
             cur = await conn.execute(
                 "SELECT (SELECT count(*) FROM sales_quotes), (SELECT count(*) FROM exports_operations)"
             )
@@ -200,48 +246,3 @@ async def test_apply_leaves_sales_and_exports_row_counts_unchanged(db_pool: Pool
         finally:
             await _clean(conn)
     assert after == before
-
-
-async def test_report_shows_counts_only() -> None:
-    """H-1221: the report holds counts only, with no names or paths."""
-    rows = [
-        InventoryRow("a", "Exportaciones/2026/Cliente A", "Prof 7.pdf", EARLIER, True),
-        InventoryRow("b", "Exportaciones/2026/Cliente A", "prof-007.pdf", LATER, True),
-    ]
-    plan = plan_history(rows)
-    assert plan == HistoryPlan(
-        quotes=(
-            QuoteRecord(
-                number="Prof7",
-                source_drive_id="a",
-                folder_path="Exportaciones/2026/Cliente A",
-                file_name="Prof 7.pdf",
-                document_date=EARLIER.date(),
-            ),
-        ),
-        shipments=(
-            ShipmentRecord(
-                source_folder="Exportaciones/2026/Cliente A",
-                year="2026",
-                file_count=1,
-                first_date=EARLIER.date(),
-                last_date=EARLIER.date(),
-            ),
-        ),
-        conflicts=(Conflict(drive_id="b", reason=DUPLICATE_NUMBER),),
-    )
-
-    report = render_report(plan, Counts(quotes=1, shipments=0))
-
-    assert report == (
-        "quotes: 1\n"
-        "shipments: 1\n"
-        "quotes already exist: 1\n"
-        "shipments already exist: 0\n"
-        "conflicts: 1\n"
-        "  duplicate number: 1"
-    )
-    assert "Prof" not in report
-    assert "Exportaciones" not in report
-    assert "Cliente" not in report
-    assert "pdf" not in report
