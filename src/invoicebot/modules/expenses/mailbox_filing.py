@@ -1,4 +1,4 @@
-"""Files the approved mail of a gap-window run: the apply half of the filing tool (R-9.16).
+"""Files and undoes the approved mail of a gap-window run: the apply and undo halves (R-9.16).
 
 Every log write commits on its own connection from the pool, so an ``intent`` row is stored
 before the Drive or Sheets write it announces and a crash leaves it visible to the next run.
@@ -11,7 +11,7 @@ import uuid
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, Protocol
 
 from psycopg import AsyncConnection
@@ -75,6 +75,17 @@ UPDATE mailbox_filing_log
 SET state = 'done', sheet_row = %s, done_at = now()
 WHERE id = %s
 """
+_SELECT_BATCH_SQL = """
+SELECT id, message_id, kind, drive_file_id, spreadsheet_id, tab, sheet_row, cells, state
+FROM mailbox_filing_log
+WHERE batch_id = %s AND state IN ('done', 'intent')
+ORDER BY id DESC
+"""
+_MARK_UNDONE_SQL = """
+UPDATE mailbox_filing_log
+SET state = 'undone', undone_at = now()
+WHERE id = %s
+"""
 
 
 class Filer(Protocol):
@@ -93,6 +104,14 @@ class Filer(Protocol):
         ...
 
 
+class Remover(Protocol):
+    """Drive removal for undo: trash a file the filing tool created (R-9.16)."""
+
+    async def trash_file(self, file_id: str) -> None:
+        """Move ``file_id`` to the trash; never delete it, and only ever a file in the log."""
+        ...
+
+
 @dataclass(frozen=True)
 class FilingTarget:
     """Where a batch files its files and book rows, and the accounts that pick the sheet code."""
@@ -105,6 +124,33 @@ class FilingTarget:
 
 
 @dataclass(frozen=True)
+class UndoTarget:
+    """Where undo trashes files and blanks book rows (R-9.16)."""
+
+    trasher: Remover
+    sheets: SheetValues
+
+
+@dataclass(frozen=True)
+class MailSource:
+    """Where filing reads the mail, its attachments and the statement names (R-9.16)."""
+
+    mailbox: DryRunMailbox
+    reader: FileReader
+    statement_rule: StatementRule
+
+
+@dataclass(frozen=True)
+class FilingRun:
+    """Which run and batch one filing call works on, the approved messages and whether to act (R-9.16)."""
+
+    run_id: uuid.UUID
+    batch_id: uuid.UUID
+    message_ids: Sequence[str]
+    apply: bool
+
+
+@dataclass(frozen=True)
 class Outcome:
     """What filing did with one message: the action taken and why (R-9.16)."""
 
@@ -114,19 +160,40 @@ class Outcome:
 
 
 @dataclass(frozen=True)
+class UndoOutcome:
+    """What undo did with one log row: the action taken and why (R-9.16)."""
+
+    message_id: str
+    kind: Literal["file", "book"]
+    action: Literal["undone", "would-undo", "skipped"]
+    reason: str
+
+
+@dataclass(frozen=True)
 class _Batch:
-    """What every message of one batch shares: the ports, run rows, inventory and log ids."""
+    """What every message of one batch shares: the ports, run rows and inventory."""
 
     pool: AsyncConnectionPool[AsyncConnection[Any]]
-    mailbox: DryRunMailbox
-    reader: FileReader
-    statement_rule: StatementRule
+    source: MailSource
     target: FilingTarget
-    run_id: uuid.UUID
-    batch_id: uuid.UUID
+    run: FilingRun
     stored: Sequence[Row]
     inventory: Sequence[InventoryEntry]
-    apply: bool
+
+
+@dataclass(frozen=True)
+class _LogRow:
+    """One live row of a batch's filing log, as undo reads it (R-9.16)."""
+
+    id: int
+    message_id: str
+    kind: Literal["file", "book"]
+    drive_file_id: str | None
+    spreadsheet_id: str | None
+    tab: str | None
+    sheet_row: int | None
+    cells: list[Any] | None
+    state: str
 
 
 def _segments(folder: str | None) -> list[str]:
@@ -176,7 +243,7 @@ async def _insert_file_intent(batch: _Batch, plan: FilePlan) -> int:
     async with batch.pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
             _INSERT_FILE_INTENT_SQL,
-            (batch.batch_id, batch.run_id, plan.message_id, plan.folder, plan.name),
+            (batch.run.batch_id, batch.run.run_id, plan.message_id, plan.folder, plan.name),
         )
         found = await cur.fetchone()
         if found is None:
@@ -189,8 +256,8 @@ async def _insert_book_intent(batch: _Batch, plan: FilePlan, cells: BookCells) -
         cur = await conn.execute(
             _INSERT_BOOK_INTENT_SQL,
             (
-                batch.batch_id,
-                batch.run_id,
+                batch.run.batch_id,
+                batch.run.run_id,
                 plan.message_id,
                 plan.name,
                 batch.target.book.spreadsheet_id,
@@ -240,7 +307,7 @@ async def _file_one(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachmen
     folder_id = await _existing_folder(batch.target.filer, batch.target.root_folder_id, plan.folder)
     if folder_id is not None and await batch.target.filer.child(folder_id, plan.name) is not None:
         return Outcome(plan.message_id, "skipped", "exists")
-    if not batch.apply:
+    if not batch.run.apply:
         reason = "file and book row" if plan.book is not None else "file"
         return Outcome(plan.message_id, "would-file", reason)
     await _file_drive(batch, plan, files)
@@ -254,11 +321,11 @@ async def _file_message(batch: _Batch, message_id: str, head: MailboxHead | None
         return [Outcome(message_id, "refused", "gone")]
     try:
         mail = await read_mail(
-            batch.mailbox,
+            batch.source.mailbox,
             head,
             head.received_at.date(),
-            batch.reader,
-            batch.statement_rule,
+            batch.source.reader,
+            batch.source.statement_rule,
             batch.inventory,
         )
     except MessageUnreadable:
@@ -281,31 +348,149 @@ def _log_batch(outcomes: Sequence[Outcome]) -> None:
     )
 
 
-async def file_batch(  # noqa: PLR0913  # the ports, the run and batch ids, the message ids and apply mode
+async def file_batch(
     pool: AsyncConnectionPool[AsyncConnection[Any]],
-    mailbox: DryRunMailbox,
-    reader: FileReader,
-    statement_rule: StatementRule,
+    source: MailSource,
     target: FilingTarget,
-    *,
-    run_id: uuid.UUID,
-    batch_id: uuid.UUID,
-    message_ids: Sequence[str],
-    apply: bool,
+    run: FilingRun,
 ) -> list[Outcome]:
-    """File the approved messages of ``run_id``, or report what would happen when ``apply`` is false (R-9.16).
+    """File the approved messages of ``run.run_id``, or report what would happen when ``run.apply`` is false.
 
     Reads the run's stored rows and the inventory once, re-reads each message and files only the rows
     that still match the stored ``ok`` rows. Every log write commits in its own transaction on
-    ``pool``, so an intent row survives a crash before the Drive or Sheets write it announces.
+    ``pool``, so an intent row survives a crash before the Drive or Sheets write it announces (R-9.16).
     """
     async with pool.connection() as conn:
-        stored = await _load_stored(conn, run_id)
+        stored = await _load_stored(conn, run.run_id)
         inventory = await load_inventory(conn)
-    heads = {head.id: head for head in await mailbox.search("", SEARCH_TOP)}
-    batch = _Batch(pool, mailbox, reader, statement_rule, target, run_id, batch_id, stored, inventory, apply)
+    heads = {head.id: head for head in await source.mailbox.search("", SEARCH_TOP)}
+    batch = _Batch(pool, source, target, run, stored, inventory)
     outcomes: list[Outcome] = []
-    for message_id in message_ids:
+    for message_id in run.message_ids:
         outcomes.extend(await _file_message(batch, message_id, heads.get(message_id)))
     _log_batch(outcomes)
+    return outcomes
+
+
+async def _load_batch_rows(conn: AsyncConnection[Any], batch_id: uuid.UUID) -> list[_LogRow]:
+    cur = await conn.execute(_SELECT_BATCH_SQL, (batch_id,))
+    return [
+        _LogRow(
+            id=int(found[0]),
+            message_id=found[1],
+            kind=found[2],
+            drive_file_id=found[3],
+            spreadsheet_id=found[4],
+            tab=found[5],
+            sheet_row=found[6],
+            cells=found[7],
+            state=found[8],
+        )
+        for found in await cur.fetchall()
+    ]
+
+
+def _same_cell(logged: Any, cell: Cell) -> bool:
+    """Return whether ``cell`` read from the book still equals the value recorded in the log."""
+    if cell is None or cell == "":
+        return logged is None or logged == ""
+    if logged is None or logged == "":
+        return False
+    if isinstance(cell, Decimal):
+        try:
+            return Decimal(str(logged)) == cell
+        except InvalidOperation:
+            return False
+    return str(logged) == str(cell)
+
+
+def _same_cells(logged: Sequence[Any], current: Sequence[Cell]) -> bool:
+    """Return whether every cell of the book row still equals the logged value, compared as text (R-9.16)."""
+    return len(logged) == len(current) and all(
+        _same_cell(old, new) for old, new in zip(logged, current, strict=True)
+    )
+
+
+async def _mark_undone(pool: AsyncConnectionPool[AsyncConnection[Any]], log_id: int) -> None:
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute(_MARK_UNDONE_SQL, (log_id,))
+
+
+async def _undo_file(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    target: UndoTarget,
+    row: _LogRow,
+    apply: bool,
+) -> UndoOutcome:
+    if not apply:
+        return UndoOutcome(row.message_id, "file", "would-undo", "ok")
+    if row.drive_file_id is None:
+        return UndoOutcome(row.message_id, "file", "skipped", "interrupted")
+    await target.trasher.trash_file(row.drive_file_id)
+    await _mark_undone(pool, row.id)
+    return UndoOutcome(row.message_id, "file", "undone", "ok")
+
+
+async def _undo_book(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    target: UndoTarget,
+    row: _LogRow,
+    apply: bool,
+) -> UndoOutcome:
+    if row.spreadsheet_id is None or row.tab is None or row.sheet_row is None or row.cells is None:
+        return UndoOutcome(row.message_id, "book", "skipped", "edited")
+    rows = await target.sheets.read(row.spreadsheet_id, row.tab, row.sheet_row, row.sheet_row, "A", "G")
+    current = list(rows[0]) if rows else []
+    if not _same_cells(row.cells, current):
+        return UndoOutcome(row.message_id, "book", "skipped", "edited")
+    if not apply:
+        return UndoOutcome(row.message_id, "book", "would-undo", "ok")
+    async with book.BOOK_LOCK:
+        await target.sheets.write(row.spreadsheet_id, row.tab, row.sheet_row, "A", [None] * 7)
+        await _mark_undone(pool, row.id)
+    return UndoOutcome(row.message_id, "book", "undone", "ok")
+
+
+async def _undo_row(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    target: UndoTarget,
+    row: _LogRow,
+    apply: bool,
+) -> UndoOutcome:
+    if row.state == "intent":
+        return UndoOutcome(row.message_id, row.kind, "skipped", "interrupted")
+    if row.kind == "file":
+        return await _undo_file(pool, target, row, apply)
+    return await _undo_book(pool, target, row, apply)
+
+
+def _log_undo(outcomes: Sequence[UndoOutcome]) -> None:
+    counts = Counter(outcome.action for outcome in outcomes)
+    logger.info(
+        "mailbox undo batch: undone=%d would-undo=%d skipped=%d",
+        counts["undone"],
+        counts["would-undo"],
+        counts["skipped"],
+    )
+
+
+async def undo_batch(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    target: UndoTarget,
+    *,
+    batch_id: uuid.UUID,
+    apply: bool,
+) -> list[UndoOutcome]:
+    """Undo the live log rows of ``batch_id`` newest first, or report what ``apply`` false would do.
+
+    A Drive file is trashed and a book row is blanked only when its seven cells still equal the logged
+    values; an intent row or an edited book row is skipped and left untouched. Every log write commits
+    in its own transaction on ``pool`` (R-9.16).
+    """
+    async with pool.connection() as conn:
+        rows = await _load_batch_rows(conn, batch_id)
+    outcomes: list[UndoOutcome] = []
+    for row in rows:
+        outcomes.append(await _undo_row(pool, target, row, apply))
+    _log_undo(outcomes)
     return outcomes
