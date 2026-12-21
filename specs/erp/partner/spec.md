@@ -35,13 +35,16 @@ rate, an approval state, thread choice, filing of partner mail, a read-only cata
   the rate with its date are printed. Supplier cost and PEN amounts are still never printed. The owner's own
   quotations keep today's rule.
 - R-Q32 (no approval step, #28, #29): a collaborator's quotation needs `Aprobar`; the owner's own do not.
-- R-Q32 and R-Q33 (creator or admin may send): `Enviar` on a collaborator's quotation is for the owner only and only
+- R-Q32 and R-Q33 (creator or admin may send): ``Enviar` on a collaborator's quotation, for the owner and the admin alike, works only
   in state `approved`, for every caller, the admin included.
 - R-Q49 and decision #26 (scope by creator; supplier costs only inside own quotations): a collaborator is scoped by
   company and may read supplier costs in the catalog list.
 - R-Q24 and the creator-routed notices (VE-014, `reply`, `quote_sent`, `payment`): never go to a collaborator; they
   go to the owner.
-- R-K11 and R-E5: `colaborador` is a guest area (see R-PD1).
+- R-K11 and R-E5: `colaborador` is a guest area (see R-PD1). `kernel/registry.py` `GUEST_AREAS` is amended: the
+  `partner` module opens its own desk through `GuestAccess`, and `areas_for` leaves `colaborador` out for the owner
+  and config admins (unlike `contenedor`).
+- R-Q31 ("Enviar así"): never offered after approval of a collaborator's quotation (R-PD10).
 
 ## Requirements
 
@@ -52,7 +55,7 @@ rate, an approval state, thread choice, filing of partner mail, a read-only cata
   company (`people.partner_company_id`). Only the owner and config admins give or remove it (R-K18, audited R-K13).
   An address already on a customer card, in `exports.forwarder_emails` or on another company is refused.
 - **R-PD2** An operation is a new row `partner_operations(id, number OP-YYYY-NNN, company_id, customer_id,
-  thread_id nullable, closed)`, created by the owner (`Asignar operación`: pick company and customer) and numbered by
+  thread_id nullable, folder_id, closed)`, created by the owner (`Asignar operación`: pick company and customer) and numbered by
   the database. Quotations of an operation carry `operation_id`; a collaborator's quotation has no existence outside
   one. A collaborator sees and touches only operations, quotations and files of their company; every screen, button,
   notice and download checks it; a stale button on a foreign record answers PD-070.
@@ -78,15 +81,19 @@ rate, an approval state, thread choice, filing of partner mail, a read-only cata
   only when that version is `pending_approval`, so a stale or double tap changes nothing. `Aprobar` reads
   `exchange_rate(approval day)` once, stores `rate`, `rate_date`, `rate_source='sunat'`, `approved_by`,
   `approved_at`, recomputes the figures and makes the version read-only; a change makes a new version needing a new
-  approval. With `SunatUnavailable`, nothing is approved and PD-046 offers `Reintentar` or `Escribir T.C.`; a typed
-  rate is checked by the same bounds as R-Q27's `Escribir T.C.` and stored with `rate_source='typed'`.
+  approval (and a new rate, E-D792). State model: `sales_versions.state` (`draft`, `pending_approval`, `approved`,
+  `rejected`) is the approval state; `sales_quotes.state` keeps its meaning (draft, sent, accepted, lapsed,
+  cancelled). `Enviar` reads the version state; a send moves the quote to `sent`; `rejected` closes the quotation
+  as `cancelled`; the quote stays `draft` until sent. With `SunatUnavailable`, nothing is approved and PD-046 offers `Reintentar` or `Escribir T.C.`; a typed
+  rate must satisfy `0 < rate < 1000` (as the code of `Escribir T.C.`) and is stored with `rate_source='typed'`.
 - **R-PD9** The PDF prints the method and the %, the USD prices, the rate and its date. A `sunat` rate is worded "T.C.
   venta SUNAT {rate} del {date}"; a typed rate is worded "T.C. aplicado {rate} del {date}". It never prints supplier
   cost or PEN amounts. Owner question Q4: the printed markup lets the customer work back to the supplier cost; the
   owner may choose to print the method only.
 - **R-PD10** `Enviar` on any quotation of a collaborator, by any caller, requires state `approved` and sends the
   approved version only. A hand edit of the Google proforma detected after approval (R-Q31) drops the approval back
-  to `pending_approval` and PD-041 goes to the owner again; it is never taken in by "Enviar así". After approval the
+  to a new version in `pending_approval` (the file's edits are read into it) and PD-041 goes to the owner again;
+  it is never taken in by "Enviar así". After approval the
   bot writes a Gmail draft reply with the PDF attached, in the operation's thread: `partner_operations.thread_id`
   if set, else the thread registered for the customer's request (R-Q24), else none (PD-051 offers `Elegir hilo`,
   listing the customer's registered threads, or a new mail). The draft is saved with the send id first (R-Q9) and
@@ -94,8 +101,9 @@ rate, an approval state, thread choice, filing of partner mail, a read-only cata
   send policy. A send from Gmail itself is not tracked. The thread, the quotation and payments that arrive on the
   thread (R-Q38) stay linked; the payer is the customer.
 - **R-PD11** Mail from a registered partner address is acted on only when the sender is verified (the same rule as
-  R-Q24 and R-E31); unverified mail goes to the inbox (R-I2). The claim order is fixed: exports (R-E31), then
-  customer cards (R-Q24), then partner mail. It is matched to an operation by a registered thread id or by the
+  R-Q24 and R-E31); unverified mail goes to the inbox (R-I2). The claim order is fixed: mail in a module's registered thread first
+  (R-I2; sales skips mail whose sender is in `partner_emails`, which goes to the partner path), then exports (R-E31),
+  then customer cards (R-Q24), then partner mail. It is matched to an operation by a registered thread id or by the
   operation number in the subject (never by guess), else held for the owner (PD-061). Attachments are PDFs and images
   within `sale_folder.MAX_BYTES`, saved to `5_Correos` of the operation's folder; other files are left out and the
   reply says so. A draft reply is made for the owner (PD-060); the bot sends nothing itself.
@@ -111,7 +119,7 @@ rate, an approval state, thread choice, filing of partner mail, a read-only cata
 
 ## Texts
 
-PD-010..PD-090 as in `docs/mockups-partner-desk.md`; PD-001 is the area label. Final Spanish copy is settled at the
+PD-010..PD-092 as in `docs/mockups-partner-desk.md`; PD-001 is the area label. Final Spanish copy is settled at the
 mock-up review; they are editable in /admin.
 
 ## Data (expand-only)
@@ -156,7 +164,9 @@ mock-up review; they are editable in /admin.
 | R-PD8 | Double `Aprobar`, `Aprobar` after `Devolver`, `Rechazar` | second tap and stale tap change nothing |
 | R-PD8 | `Devolver con nota` | draft with note, collaborator notified |
 | R-PD9 | PDF of sunat and typed rate versions | the right wording; no PEN, no supplier cost |
-| R-PD10 | Admin presses `Enviar` on unapproved or returned quotation | refused |
+| R-PD10 | Admin presses `Enviar` on unapproved or returned quotation / on an approved one | refused / sent |
+| R-PD11 | Verified partner mail in the operation's registered thread | partner path, not a customer reply (R-Q38) |
+| R-PD11 | PD-061 `Elegir operación`, PD-060 `No es de esta operación` | files to the chosen operation / filed nowhere |
 | R-PD10 | Hand edit of the proforma after approval | approval dropped, owner asked again |
 | R-PD10 | Thread set / registered / none; `Elegir hilo`; `No es este hilo` | draft in that thread / PD-051 |
 | R-PD10 | Owner `Enviar` twice; switch off | one mail; draft with SEND_OFF text |
