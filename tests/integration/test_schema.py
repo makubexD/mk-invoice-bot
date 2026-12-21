@@ -138,6 +138,7 @@ EXPECTED_TABLES = {
     "sales_versions",
     "partner_companies",
     "partner_emails",
+    "partner_mail",
     "partner_operation_counters",
     "partner_operations",
 }
