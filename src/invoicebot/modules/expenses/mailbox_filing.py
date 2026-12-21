@@ -43,9 +43,9 @@ from invoicebot.modules.expenses.settings import Account, BookSettings
 
 logger = logging.getLogger(__name__)
 
-_FILE_STATE_SQL = """
+_STATE_SQL = """
 SELECT state FROM mailbox_filing_log
-WHERE message_id = %s AND kind = 'file' AND name = %s AND state <> 'undone'
+WHERE message_id = %s AND kind = %s AND name = %s AND state <> 'undone'
 """
 _SELECT_ROWS_SQL = """
 SELECT message_id, received, sender_domain, attachment_kind,
@@ -57,12 +57,14 @@ ORDER BY row_no
 _INSERT_FILE_INTENT_SQL = """
 INSERT INTO mailbox_filing_log (batch_id, run_id, message_id, kind, folder, name, state)
 VALUES (%s, %s, %s, 'file', %s, %s, 'intent')
+ON CONFLICT (message_id, kind, name) WHERE state <> 'undone' DO NOTHING
 RETURNING id
 """
 _INSERT_BOOK_INTENT_SQL = """
 INSERT INTO mailbox_filing_log
     (batch_id, run_id, message_id, kind, name, spreadsheet_id, tab, cells, state)
 VALUES (%s, %s, %s, 'book', %s, %s, %s, %s, 'intent')
+ON CONFLICT (message_id, kind, name) WHERE state <> 'undone' DO NOTHING
 RETURNING id
 """
 _MARK_FILE_DONE_SQL = """
@@ -217,9 +219,11 @@ async def _load_stored(conn: AsyncConnection[Any], run_id: uuid.UUID) -> list[Ro
     ]
 
 
-async def _file_log_state(pool: AsyncConnectionPool[AsyncConnection[Any]], plan: FilePlan) -> str | None:
+async def _log_state(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], plan: FilePlan, kind: str
+) -> str | None:
     async with pool.connection() as conn:
-        cur = await conn.execute(_FILE_STATE_SQL, (plan.message_id, plan.name))
+        cur = await conn.execute(_STATE_SQL, (plan.message_id, kind, plan.name))
         found = await cur.fetchone()
     return None if found is None else str(found[0])
 
@@ -239,19 +243,17 @@ def _cells_json(cells: Sequence[Cell]) -> list[Any]:
     return [str(cell) if isinstance(cell, Decimal) else cell for cell in cells]
 
 
-async def _insert_file_intent(batch: _Batch, plan: FilePlan) -> int:
+async def _insert_file_intent(batch: _Batch, plan: FilePlan) -> int | None:
     async with batch.pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
             _INSERT_FILE_INTENT_SQL,
             (batch.run.batch_id, batch.run.run_id, plan.message_id, plan.folder, plan.name),
         )
         found = await cur.fetchone()
-        if found is None:
-            raise RuntimeError("the file intent row was not stored")
-        return int(found[0])
+    return None if found is None else int(found[0])
 
 
-async def _insert_book_intent(batch: _Batch, plan: FilePlan, cells: BookCells) -> int:
+async def _insert_book_intent(batch: _Batch, plan: FilePlan, cells: BookCells) -> int | None:
     async with batch.pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
             _INSERT_BOOK_INTENT_SQL,
@@ -266,14 +268,14 @@ async def _insert_book_intent(batch: _Batch, plan: FilePlan, cells: BookCells) -
             ),
         )
         found = await cur.fetchone()
-        if found is None:
-            raise RuntimeError("the book intent row was not stored")
-        return int(found[0])
+    return None if found is None else int(found[0])
 
 
-async def _file_drive(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> None:
+async def _file_drive(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> bool:
     """Store the intent row, then create the folder path, put the PDF and mark it done (R-9.16)."""
     log_id = await _insert_file_intent(batch, plan)
+    if log_id is None:
+        return False
     folder_id = batch.target.root_folder_id
     for name in _segments(plan.folder):
         folder_id = await batch.target.filer.ensure_folder(folder_id, name)
@@ -283,11 +285,14 @@ async def _file_drive(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachm
     )
     async with batch.pool.connection() as conn, conn.transaction():
         await conn.execute(_MARK_FILE_DONE_SQL, (drive_file_id, log_id))
+    return True
 
 
-async def _file_book(batch: _Batch, plan: FilePlan, cells: BookCells) -> None:
+async def _file_book(batch: _Batch, plan: FilePlan, cells: BookCells) -> bool:
     """Store the intent row, append the row to the book under ``BOOK_LOCK`` and mark it done."""
     log_id = await _insert_book_intent(batch, plan, cells)
+    if log_id is None:
+        return False
     async with book.BOOK_LOCK:
         row = await book.next_free_row(batch.target.sheets, batch.target.book)
         await batch.target.sheets.write(
@@ -295,25 +300,53 @@ async def _file_book(batch: _Batch, plan: FilePlan, cells: BookCells) -> None:
         )
         async with batch.pool.connection() as conn, conn.transaction():
             await conn.execute(_MARK_BOOK_DONE_SQL, (row, log_id))
+    return True
 
 
-async def _file_one(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> Outcome:
-    """Skip an already logged or existing file, or file ``plan`` and its book row (R-9.16)."""
-    state = await _file_log_state(batch.pool, plan)
-    if state == "done":
-        return Outcome(plan.message_id, "skipped", "already filed")
-    if state == "intent":
+async def _file_book_only(batch: _Batch, plan: FilePlan, cells: BookCells) -> Outcome:
+    """Finish a message whose file is logged done, filing only the missing book row (R-9.16)."""
+    book_state = await _log_state(batch.pool, plan, "book")
+    if book_state == "intent":
         return Outcome(plan.message_id, "skipped", "interrupted")
+    if book_state == "done":
+        return Outcome(plan.message_id, "skipped", "already filed")
+    if not batch.run.apply:
+        return Outcome(plan.message_id, "would-file", "book row")
+    if not await _file_book(batch, plan, cells):
+        return Outcome(plan.message_id, "skipped", "already filed")
+    return Outcome(plan.message_id, "filed", plan.book_skip or "ok")
+
+
+async def _after_file_done(batch: _Batch, plan: FilePlan) -> Outcome:
+    """Skip a message whose file is logged done, or finish only its missing book row (R-9.16)."""
+    if plan.book is None:
+        return Outcome(plan.message_id, "skipped", "already filed")
+    return await _file_book_only(batch, plan, plan.book)
+
+
+async def _file_new(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> Outcome:
+    """File a message with no live file log row: check existence, then write file and book (R-9.16)."""
     folder_id = await _existing_folder(batch.target.filer, batch.target.root_folder_id, plan.folder)
     if folder_id is not None and await batch.target.filer.child(folder_id, plan.name) is not None:
         return Outcome(plan.message_id, "skipped", "exists")
     if not batch.run.apply:
         reason = "file and book row" if plan.book is not None else "file"
         return Outcome(plan.message_id, "would-file", reason)
-    await _file_drive(batch, plan, files)
-    if plan.book is not None:
-        await _file_book(batch, plan, plan.book)
+    if not await _file_drive(batch, plan, files):
+        return Outcome(plan.message_id, "skipped", "already filed")
+    if plan.book is not None and not await _file_book(batch, plan, plan.book):
+        return Outcome(plan.message_id, "skipped", "already filed")
     return Outcome(plan.message_id, "filed", plan.book_skip or "ok")
+
+
+async def _file_one(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> Outcome:
+    """Skip an already logged or existing file, or file ``plan`` and its book row (R-9.16)."""
+    state = await _log_state(batch.pool, plan, "file")
+    if state == "intent":
+        return Outcome(plan.message_id, "skipped", "interrupted")
+    if state == "done":
+        return await _after_file_done(batch, plan)
+    return await _file_new(batch, plan, files)
 
 
 async def _file_message(batch: _Batch, message_id: str, head: MailboxHead | None) -> list[Outcome]:

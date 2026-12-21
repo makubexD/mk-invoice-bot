@@ -16,6 +16,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from invoicebot.kernel.files import FileText, MediaFile
+from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses.mailbox_dry_run import ReportTarget, Run, scan
 from invoicebot.modules.expenses.mailbox_filing import (
     FilingRun,
@@ -726,3 +727,109 @@ async def test_reapplying_a_batch_after_undo_files_it_again(db_pool: Pool) -> No
         ("file", "done"),
         ("book", "done"),
     ]
+
+
+async def test_failed_put_file_leaves_file_intent_and_rerun_skips_interrupted(db_pool: Pool) -> None:
+    """R-9.16: a failed Drive put_file leaves the file row intent and a rerun reports interrupted."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    folders.fail("put_file")
+
+    with pytest.raises(StorageUnavailable):
+        await file_batch(
+            db_pool,
+            _source(mailbox, reader),
+            _target(folders, sheet),
+            _run(run_id, batch_id, ["m-file"], apply=True),
+        )
+
+    rows = await _log_rows(db_pool, batch_id)
+    assert [(row[1], row[9]) for row in rows] == [("file", "intent")]
+    assert sheet.writes == []
+
+    rerun = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert rerun == [Outcome("m-file", "skipped", "interrupted")]
+    assert len([call for call in folders.calls if call[0] == "put_file"]) == 1
+    assert sheet.writes == []
+    assert [(row[1], row[9]) for row in await _log_rows(db_pool, batch_id)] == [("file", "intent")]
+
+
+async def test_failed_sheet_write_leaves_book_intent_and_rerun_skips_interrupted(db_pool: Pool) -> None:
+    """R-9.16: a failed Sheets write leaves the book row intent and a rerun reports interrupted."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.fail("write")
+
+    with pytest.raises(StorageUnavailable):
+        await file_batch(
+            db_pool,
+            _source(mailbox, reader),
+            _target(folders, sheet),
+            _run(run_id, batch_id, ["m-file"], apply=True),
+        )
+
+    rows = await _log_rows(db_pool, batch_id)
+    assert [(row[1], row[9]) for row in rows] == [("file", "done"), ("book", "intent")]
+    assert sheet.writes == []
+
+    rerun = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert rerun == [Outcome("m-file", "skipped", "interrupted")]
+    assert len([call for call in folders.calls if call[0] == "put_file"]) == 1
+    assert sheet.writes == []
+    assert [(row[1], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
+        ("file", "done"),
+        ("book", "intent"),
+    ]
+
+
+async def test_file_done_without_book_row_is_completed_by_rerun(db_pool: Pool) -> None:
+    """R-9.16: a file logged done with no book row is completed by a rerun that files only the book row."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "INSERT INTO mailbox_filing_log "
+            "(batch_id, run_id, message_id, kind, folder, name, drive_file_id, state, done_at) "
+            "VALUES (%s, %s, %s, 'file', %s, %s, 'drive-id', 'done', now())",
+            (batch_id, run_id, "m-file", "Empresa/Facturas/2026", _FILE_NAME),
+        )
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "filed", "ok")]
+    assert [call for call in folders.calls if call[0] == "put_file"] == []
+    assert len(sheet.writes) == 1
+    rows = await _log_rows(db_pool, batch_id)
+    assert [(row[1], row[9]) for row in rows] == [("file", "done"), ("book", "done")]
