@@ -81,17 +81,19 @@ Output format:
 
 - Without `--apply`, the first line is `dry run: nothing was written`.
 - One line per outcome: `<message_id> <action> <reason>`.
-- A summary line with counts per action (`filed`, `would-file`, `skipped`, `refused`).
+- A summary line with counts per action (`filed`, `would-file`, `skipped`, `refused`, `failed`).
 
 Exit codes: 0 done, 2 for bad arguments, settings or batch file, 1 when Drive, Mail or the database failed or any
 outcome is `failed` (the failure line prints the exception class name only). A failed outcome does not stop the batch:
-the other messages still run. Rerunning the same command is safe — done rows are skipped as `already filed` and the
-failed ones are attempted again. Process logs and the terminal carry ids, actions and counts only; never RUCs, names
-or amounts.
+the other messages still run. Rerunning the same command is safe only for rows that failed before the `intent` row was
+committed: done rows are skipped as `already filed`, and those failed ones are attempted again. A row that failed
+after its `intent` row was committed stays in state `intent`: later runs report it as `skipped interrupted`, and undo
+skips it too. Recover it by hand first (Recovery in section 4). Process logs and the terminal carry ids, actions and
+counts only; never RUCs, names or amounts.
 
 ## 4. What the statuses mean
 
-Each outcome's action is `filed`, `would-file` (dry run), `skipped` or `refused`, with a reason:
+Each outcome's action is `filed`, `would-file` (dry run), `skipped`, `refused` or `failed`, with a reason:
 
 | Reason          | Action    | Meaning                                                                                                           |
 | --------------- | --------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -106,6 +108,29 @@ Each outcome's action is `filed`, `would-file` (dry run), `skipped` or `refused`
 | `unreadable`    | `refused` | The message could not be read.                                                                                    |
 | `failed`        | `failed`  | A Drive, Sheets or Mail call failed for that item; the batch goes on and the command exits 1.                     |
 | `edited`        | `skipped` | Undo only: the book row was changed after filing, so it is not cleared.                                           |
+| `other folder`  | `skipped` | Undo only: the row's folder differs from the configured folder in the run; the file is not trashed.                |
+| `other book`    | `skipped` | Undo only: the row's book or tab differs from the configured ones; the book row is not cleared.                    |
+
+### Recovery after a crash or a `failed` outcome
+
+A row whose write failed after its `intent` row was committed stays in state `intent`. List the live intent rows
+of the batch:
+
+```sql
+SELECT id, message_id, kind, name, folder
+FROM mailbox_filing_log
+WHERE batch_id = <batch> AND state = 'intent';
+```
+
+For each row, check Drive for the file at `folder`/`name`, or the book for the row. Then do one of two things:
+
+- **The write did not happen:** trash the file by hand (or clear the book row by hand), then set the log row to
+  undone:
+  `UPDATE mailbox_filing_log SET state = 'undone', undone_at = now() WHERE id = <id>;`
+- **The write did happen:** set the log row to done by hand:
+  `UPDATE mailbox_filing_log SET state = 'done', done_at = now() WHERE id = <id>;`
+
+Only then rerun the command. Until the row leaves state `intent`, later runs skip it as `interrupted`.
 
 ## 5. Undo a batch (`mailbox-unfile`)
 
@@ -116,7 +141,9 @@ invoicebot mailbox-unfile --batch-id 00000000-0000-4000-8000-000000000002
 ```
 
 Then apply it. Stop the bot (or at least the expenses module) while `--apply` runs, for the same reason as
-`mailbox-file`: the book lock is in-process and `put_file` reuses a same-named file.
+`mailbox-file`: the book lock is in-process and `put_file` reuses a same-named file. Run undo before the next book
+sync: the daily sync reads the rows this tool wrote as the owner's rows (R-G17), so an undo after it blanks a row
+that was already imported.
 
 ```sh
 invoicebot mailbox-unfile --batch-id 00000000-0000-4000-8000-000000000002 --apply
@@ -125,12 +152,16 @@ invoicebot mailbox-unfile --batch-id 00000000-0000-4000-8000-000000000002 --appl
 Undo works through the `mailbox_filing_log` rows of that batch, newest first:
 
 - **Drive file:** trashed through `trash_file` (moved to the trash, never permanently deleted) using only the
-  `drive_file_id` the log recorded. The log holds only files this tool created, so undo trashes only what the log says
-  it created; a file that was already in the folder (`exists`) was never adopted and is never touched. A trash of a
-  file that was already deleted from Drive shows as `gone` and the log row is stamped `undone`.
+  `drive_file_id` the log recorded. The log holds only files this tool created only while the bot is stopped during
+  a run: a file the bot creates in the same moment would be logged too. Undo trashes only what the log says it
+  created; a file that was already in the folder (`exists`) was never adopted and is never touched. A trash of a
+  file that was already deleted from Drive shows as `gone` and the log row is stamped `undone`. A row whose folder
+  differs from the configured one is skipped with reason `other folder`, and its file is not trashed.
 - **Book row:** columns A to K are read. Columns A to G are cleared only when every cell still equals the value the
   log recorded, and columns H to K (notes) must all be empty. A row edited meanwhile or carrying a note is skipped
-  with reason `edited` and left as it is.
+  with reason `edited` and left as it is. A row whose book or tab differs from the configured ones is skipped with
+  reason `other book`. The file and book rows of one message are undone separately: when a book row is kept as
+  edited, the file of the same message is still trashed.
 - Each undone log row is stamped `undone`. A second undo finds no live row and does nothing.
 - An `intent` row from a crash is skipped with reason `interrupted`.
 
