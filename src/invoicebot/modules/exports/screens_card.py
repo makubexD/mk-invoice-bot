@@ -188,7 +188,9 @@ async def _back(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 
     A stale "Volver" of another operation leaves the question now open untouched.
     """
-    asked = ctx.focus.state.get("operation") if ctx.focus is not None else None
+    state = ctx.focus.state if ctx.focus is not None else {}
+    # the mail steps keep "<operation>_<kind>" under "arg"; the others keep "operation"
+    asked = state.get("operation") or str(state.get("arg", "")).partition("_")[0] or None
     if asked is None or str(asked) == arg:
         await ctx.close_focus()
     await _open(ctx, seams, _msg, arg)
