@@ -62,7 +62,10 @@ invoicebot mailbox-file --run-id 00000000-0000-4000-8000-000000000001 --batch ap
 ```
 
 Then apply it. Stop the bot (or at least the expenses module) while `--apply` runs: the book lock is in-process and
-`put_file` reuses a same-named file, so a concurrent run could interleave writes.
+`put_file` reuses a same-named file, so a concurrent run could interleave writes. `--apply` takes a Postgres advisory
+lock, so while another tool run holds it the command refuses to start (exit 1,
+`mailbox-file: another run holds the book lock`) before any Drive, Mail or Sheets call. Only tool runs take the lock,
+so stopping the bot is still needed. A dry run does not take the lock.
 
 ```sh
 invoicebot mailbox-file --run-id 00000000-0000-4000-8000-000000000001 --batch approved.txt --apply
@@ -89,13 +92,15 @@ Output format:
 - One line per outcome: `<message_id> <action> <reason>`.
 - A summary line with counts per action (`filed`, `would-file`, `skipped`, `refused`, `failed`).
 
-Exit codes: 0 done, 2 for bad arguments, settings or batch file, 1 when Drive, Mail or the database failed or any
-outcome is `failed` (the failure line prints the exception class name only). A failed outcome does not stop the batch:
-the other messages still run. Rerunning the same command is safe only for rows that failed before the `intent` row was
-committed: done rows are skipped as `already filed`, and those failed ones are attempted again. A row that failed
-after its `intent` row was committed stays in state `intent`: later runs report it as `skipped interrupted`, and undo
-skips it too. Recover it by hand first (Recovery in section 4). Process logs and the terminal carry ids, actions and
-counts only; never RUCs, names or amounts.
+Exit codes: 0 done, 2 for bad arguments, settings or batch file, 1 when Drive, Mail or the database failed, another
+run holds the book lock, or any outcome is `failed` (the failure line prints the exception class name only). A failed
+outcome does not stop the batch: the other messages still run. Rerunning the same command is safe only for rows that
+failed before the `intent` row was committed: done rows are skipped as `already filed`, and those failed ones are
+attempted again. A failed Drive upload ends its file log row `undone` (file absent) or `done` with its
+`drive_file_id` (file found); it stays `intent` only when the Drive lookup also failed or the process was killed, and
+a failed book row write also stays `intent`. A row that stays in state `intent` is reported by later runs as
+`skipped interrupted`, and undo skips it too. Recover it by hand first (Recovery in section 4). Process logs and the
+terminal carry ids, actions and counts only; never RUCs, names or amounts.
 
 ## 4. What the statuses mean
 
@@ -119,8 +124,10 @@ Each outcome's action is `filed`, `would-file` (dry run), `skipped`, `refused` o
 
 ### Recovery after a crash or a `failed` outcome
 
-A row whose write failed after its `intent` row was committed stays in state `intent`. List the live intent rows
-of the batch:
+A failed Drive upload ends its file log row `undone` (the file is absent) or `done` with its `drive_file_id` (the
+file is found); Drive may briefly miss a file it just created, so check before deciding. A row stays in state
+`intent` only when that Drive lookup also failed, when a failed book row write left it so, or when the process was
+killed. List the live intent rows of the batch:
 
 ```sql
 SELECT id, message_id, kind, name, folder
@@ -152,9 +159,11 @@ invoicebot mailbox-unfile --batch-id 00000000-0000-4000-8000-000000000002
 ```
 
 Then apply it. Stop the bot (or at least the expenses module) while `--apply` runs, for the same reason as
-`mailbox-file`: the book lock is in-process and `put_file` reuses a same-named file. Run undo before the next book
-sync: the daily sync reads the rows this tool wrote as the owner's rows (R-G17), so an undo after it blanks a row
-that was already imported.
+`mailbox-file`: the book lock is in-process and `put_file` reuses a same-named file. `--apply` takes the same
+Postgres advisory lock and refuses to start while another tool run holds it (exit 1,
+`mailbox-unfile: another run holds the book lock`); only tool runs take the lock, so stopping the bot is still
+needed. Run undo before the next book sync: the daily sync reads the rows this tool wrote as the owner's rows
+(R-G17), so an undo after it blanks a row that was already imported.
 
 ```sh
 invoicebot mailbox-unfile --batch-id 00000000-0000-4000-8000-000000000002 --apply
@@ -181,8 +190,8 @@ folder` and nothing is trashed, so keep dry-run rows until undo is done.
 Output: without `--apply` the first line is `dry run: nothing was written`; then one line per log row
 `<message_id> <action> <reason>` with actions `undone`, `would-undo`, `skipped` or `failed`; then the counts. Exit
 codes are the same as `mailbox-file`: 0 done, 2 for bad arguments or settings, 1 when Drive, Mail or the database
-failed or any outcome is `failed`. A failed outcome does not stop the undo; rerunning the same command is safe, as
-undone rows are no longer live and failed rows are attempted again.
+failed, another run holds the book lock, or any outcome is `failed`. A failed outcome does not stop the undo;
+rerunning the same command is safe, as undone rows are no longer live and failed rows are attempted again.
 
 ## 6. What it never does
 
