@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
+import psycopg
 import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
@@ -16,7 +17,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from invoicebot.kernel.files import FileText, MediaFile
-from invoicebot.kernel.storage import StorageRefused
+from invoicebot.kernel.storage import DriveItem, StorageRefused, StorageUnavailable
 from invoicebot.modules.expenses import mailbox_filing
 from invoicebot.modules.expenses.mailbox_dry_run import MessageUnreadable, ReportTarget, Run, scan
 from invoicebot.modules.expenses.mailbox_filing import (
@@ -228,6 +229,49 @@ class _RefusedFolders(FakeFolders):
             self.calls.append(("trash_file", (file_id,)))
             raise StorageRefused("GoogleError") from GoogleError(500)
         await super().trash_file(file_id)
+
+
+class _PutFailsButWritesFolders(FakeFolders):
+    """A FakeFolders whose put_file creates the file and then raises, as a flaky Drive write."""
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        await super().put_file(folder_id, name, data, mime)
+        raise StorageUnavailable("put_file")
+
+
+class _PutRefusedLookupFailsFolders(FakeFolders):
+    """A FakeFolders whose put_file refuses and whose child raises while the intent is recovered."""
+
+    def __init__(self, root_id: str) -> None:
+        super().__init__(root_id)
+        self.failed = False
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        self.calls.append(("put_file", (folder_id, name, data, mime)))
+        self.failed = True
+        raise StorageRefused("put_file")
+
+    async def child(self, parent_id: str, name: str) -> DriveItem | None:
+        if self.failed:
+            raise StorageUnavailable("child")
+        return await super().child(parent_id, name)
+
+
+class _EnsureFolderFailsLookupFailsFolders(FakeFolders):
+    """A FakeFolders whose ensure_folder fails and whose later child lookup raises StorageUnavailable."""
+
+    def __init__(self, root_id: str) -> None:
+        super().__init__(root_id)
+        self.failed = False
+
+    async def ensure_folder(self, parent_id: str, name: str) -> str:
+        self.failed = True
+        return await super().ensure_folder(parent_id, name)
+
+    async def child(self, parent_id: str, name: str) -> DriveItem | None:
+        if self.failed:
+            raise StorageUnavailable("child")
+        return await super().child(parent_id, name)
 
 
 class _BrokenMailbox(_FakeMailbox):
@@ -837,8 +881,8 @@ async def test_reapplying_a_batch_after_undo_files_it_again(db_pool: Pool) -> No
     ]
 
 
-async def test_failed_put_file_leaves_file_intent_and_rerun_skips_interrupted(db_pool: Pool) -> None:
-    """R-9.16: a failed Drive put_file leaves the file row intent and a rerun reports interrupted."""
+async def test_failed_put_file_absent_file_marks_undone_and_rerun_files(db_pool: Pool) -> None:
+    """R-9.16: a failed put_file with no file in Drive marks the row undone and a rerun files it."""
     run_id = uuid.uuid4()
     batch_id = uuid.uuid4()
     mailbox = _mailbox([_invoice_message()])
@@ -856,8 +900,7 @@ async def test_failed_put_file_leaves_file_intent_and_rerun_skips_interrupted(db
     )
 
     assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
-    rows = await _log_rows(db_pool, batch_id)
-    assert [(row[1], row[9]) for row in rows] == [("file", "intent")]
+    assert [(row[1], row[9]) for row in await _log_rows(db_pool, batch_id)] == [("file", "undone")]
     assert sheet.writes == []
 
     rerun = await file_batch(
@@ -867,10 +910,176 @@ async def test_failed_put_file_leaves_file_intent_and_rerun_skips_interrupted(db
         _run(run_id, batch_id, ["m-file"], apply=True),
     )
 
-    assert rerun == [Outcome("m-file", "skipped", "interrupted")]
-    assert len([call for call in folders.calls if call[0] == "put_file"]) == 1
+    assert rerun == [Outcome("m-file", "filed", "ok")]
+    folder_id = await _drive_folder_id(folders, "Empresa/Facturas/2026")
+    assert folders.files_in(folder_id) == {_FILE_NAME: _pdf("m-file")}
+    assert len([call for call in folders.calls if call[0] == "put_file"]) == 2
+    assert len(sheet.writes) == 1
+    assert [(row[1], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
+        ("file", "undone"),
+        ("file", "done"),
+        ("book", "done"),
+    ]
+
+
+async def test_failed_put_file_with_file_present_marks_done_with_its_id(db_pool: Pool) -> None:
+    """R-9.16: a failed put_file that still created the file marks the row done with the file's id."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = _PutFailsButWritesFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
+    folder_id = await _drive_folder_id(folders, "Empresa/Facturas/2026")
+    item = await folders.child(folder_id, _FILE_NAME)
+    assert item is not None
+    rows = await _log_rows(db_pool, batch_id)
+    assert [(row[1], row[4], row[9]) for row in rows] == [("file", item.id, "done")]
+    assert folders.files_in(folder_id) == {_FILE_NAME: _pdf("m-file")}
     assert sheet.writes == []
-    assert [(row[1], row[9]) for row in await _log_rows(db_pool, batch_id)] == [("file", "intent")]
+
+
+async def test_failed_put_file_with_failed_lookup_leaves_intent_and_raises_original(db_pool: Pool) -> None:
+    """R-9.16: a failed put_file whose recovery lookup also fails keeps the row intent."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = _PutRefusedLookupFailsFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "failed", "StorageRefused")]
+    assert [(row[1], row[4], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
+        ("file", None, "intent")
+    ]
+    assert sheet.writes == []
+
+
+async def test_failed_ensure_folder_resolves_existing_folder_and_marks_undone(db_pool: Pool) -> None:
+    """R-9.16: a failed ensure_folder resolves the existing folder path and marks the absent file undone."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    folders.mkdir("root/Empresa/Facturas/2026")
+    folders.calls.clear()
+    folders.fail("ensure_folder")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
+    assert [(row[1], row[4], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
+        ("file", None, "undone")
+    ]
+    assert sheet.writes == []
+
+
+async def test_failed_ensure_folder_without_folder_marks_undone(db_pool: Pool) -> None:
+    """R-9.16: a failed ensure_folder with no existing target folder marks the absent file undone."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    folders.fail("ensure_folder")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
+    assert [(row[1], row[4], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
+        ("file", None, "undone")
+    ]
+    assert sheet.writes == []
+
+
+async def test_failed_ensure_folder_with_failed_lookup_leaves_intent(db_pool: Pool) -> None:
+    """R-9.16: a failed ensure_folder whose recovery lookup also fails keeps the row intent."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = _EnsureFolderFailsLookupFailsFolders("root")
+    folders.fail("ensure_folder")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
+    assert [(row[1], row[4], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
+        ("file", None, "intent")
+    ]
+    assert sheet.writes == []
+
+
+async def test_failed_put_file_with_failed_recovery_update_reports_original_error(
+    db_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.16: a database error marking the intent undone still reports the original StorageUnavailable."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    folders.fail("put_file")
+    sheet = FakeSheet()
+
+    async def broken_mark_undone(pool: Any, log_id: int) -> None:
+        raise psycopg.OperationalError("database down")
+
+    monkeypatch.setattr(mailbox_filing, "_mark_undone", broken_mark_undone)
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
+    assert [(row[1], row[4], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
+        ("file", None, "intent")
+    ]
+    assert sheet.writes == []
 
 
 async def test_failed_sheet_write_leaves_book_intent_and_rerun_skips_interrupted(db_pool: Pool) -> None:
@@ -1009,7 +1218,7 @@ async def test_failing_put_file_for_one_message_does_not_stop_the_second(db_pool
     ]
     rows = await _log_rows(db_pool, batch_id)
     assert [(row[0], row[1], row[9]) for row in rows] == [
-        ("m-one", "file", "intent"),
+        ("m-one", "file", "undone"),
         ("m-two", "file", "done"),
         ("m-two", "book", "done"),
     ]

@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from invoicebot.kernel.files import FileReader
-from invoicebot.kernel.storage import Cell, DriveItem, SheetValues, StorageRefused
+from invoicebot.kernel.storage import Cell, DriveItem, SheetValues, StorageRefused, StorageUnavailable
 from invoicebot.modules.expenses import book
 from invoicebot.modules.expenses.mailbox_dry_run import (
     SEARCH_TOP,
@@ -289,6 +289,35 @@ async def _insert_book_intent(batch: _Batch, plan: FilePlan, cells: BookCells) -
     return None if found is None else int(found[0])
 
 
+async def _recover_file_intent(batch: _Batch, plan: FilePlan, log_id: int, target_folder: str | None) -> None:
+    """Settle a file ``intent`` after a Drive write failed: done when the file exists, else undone (R-9.16).
+
+    When the failed write was ``ensure_folder``, ``target_folder`` is ``None`` and the target folder
+    is resolved again; a lookup that also fails leaves the row ``intent`` for a person to check. The
+    caller re-raises the original Drive error.
+    """
+    folder_id = target_folder
+    if folder_id is None:
+        try:
+            folder_id = await _existing_folder(batch.target.filer, batch.target.root_folder_id, plan.folder)
+        except StorageUnavailable:
+            return
+    if folder_id is None:
+        await _mark_undone(batch.pool, log_id)
+        return
+    try:
+        item = await batch.target.filer.child(folder_id, plan.name)
+    except StorageUnavailable:
+        return
+    if item is None:
+        # shortcut: Drive may briefly not list a file it just created, so undone can leave an
+        # untracked file; see docs/filing-advisory-lock.md.
+        await _mark_undone(batch.pool, log_id)
+        return
+    async with batch.pool.connection() as conn, conn.transaction():
+        await conn.execute(_MARK_FILE_DONE_SQL, (item.id, log_id))
+
+
 async def _file_drive(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> bool | Outcome:
     """Create the folder path, put the PDF and mark it done, refusing a missing attachment (R-9.16)."""
     attachment = next((item for item in files if item.position == plan.file_position), None)
@@ -298,11 +327,20 @@ async def _file_drive(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachm
     if log_id is None:
         return False
     folder_id = batch.target.root_folder_id
-    for name in _segments(plan.folder):
-        folder_id = await batch.target.filer.ensure_folder(folder_id, name)
-    drive_file_id = await batch.target.filer.put_file(
-        folder_id, plan.name, attachment.file.data, attachment.file.mime
-    )
+    target_folder: str | None = None
+    try:
+        for name in _segments(plan.folder):
+            folder_id = await batch.target.filer.ensure_folder(folder_id, name)
+        target_folder = folder_id
+        drive_file_id = await batch.target.filer.put_file(
+            target_folder, plan.name, attachment.file.data, attachment.file.mime
+        )
+    except StorageUnavailable as err:
+        try:
+            await _recover_file_intent(batch, plan, log_id, target_folder)
+        except _ABORT_ERRORS:
+            raise err from None
+        raise err
     async with batch.pool.connection() as conn, conn.transaction():
         await conn.execute(_MARK_FILE_DONE_SQL, (drive_file_id, log_id))
     return True

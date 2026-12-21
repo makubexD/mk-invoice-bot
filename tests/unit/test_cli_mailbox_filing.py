@@ -220,6 +220,18 @@ def _use_pool(monkeypatch: pytest.MonkeyPatch) -> _Pool:
     return pool
 
 
+def _use_lock(monkeypatch: pytest.MonkeyPatch, *, acquired: bool = True) -> list[tuple[object, str]]:
+    calls: list[tuple[object, str]] = []
+
+    @asynccontextmanager
+    async def fake_hold(pool: object, name: str) -> AsyncIterator[bool]:
+        calls.append((pool, name))
+        yield acquired
+
+    monkeypatch.setattr(filing_cli, "hold", fake_hold)
+    return calls
+
+
 def _batch(tmp_path: Path, text: str = MESSAGE_ID) -> Path:
     path = tmp_path / "batch.txt"
     path.write_text(text, encoding="utf-8")
@@ -383,6 +395,7 @@ def test_mailbox_file_apply_refuses_a_missing_book_tab(
     clients = _Clients(sheets=_Sheets(tabs=("2025",)))
     shown: list[str] = []
     pool = _use_pool(monkeypatch)
+    _use_lock(monkeypatch)
     called: list[str] = []
 
     async def fake_file_batch(pool: object, source: object, target: object, run: object) -> list[Outcome]:
@@ -409,6 +422,7 @@ def test_mailbox_file_apply_calls_file_batch_and_prints_the_counts(
     clients = _Clients(sheets=_Sheets(tabs=("2026",)))
     shown: list[str] = []
     _use_pool(monkeypatch)
+    _use_lock(monkeypatch)
     calls: list[tuple[MailSource, FilingTarget, FilingRun]] = []
     outcomes = [
         Outcome(MESSAGE_ID, "filed", "ok"),
@@ -473,6 +487,7 @@ def test_mailbox_file_google_failure_prints_the_class_name_and_exits_1(
     clients = _Clients(sheets=_Sheets(tabs=("2026",)))
     shown: list[str] = []
     pool = _use_pool(monkeypatch)
+    _use_lock(monkeypatch)
 
     async def fake_file_batch(pool: object, source: object, target: object, run: object) -> list[Outcome]:
         raise GoogleError(500)
@@ -529,6 +544,7 @@ def test_mailbox_unfile_apply_passes_apply_true(monkeypatch: pytest.MonkeyPatch)
     clients = _Clients()
     shown: list[str] = []
     _use_pool(monkeypatch)
+    _use_lock(monkeypatch)
     captured: list[bool] = []
 
     async def fake_undo_batch(
@@ -554,6 +570,7 @@ def test_mailbox_unfile_google_failure_prints_the_class_name_and_exits_1(
     clients = _Clients()
     shown: list[str] = []
     pool = _use_pool(monkeypatch)
+    _use_lock(monkeypatch)
 
     async def fake_undo_batch(
         pool: object, target: object, *, batch_id: uuid.UUID, apply: bool
@@ -577,6 +594,7 @@ def test_mailbox_file_failed_outcome_counts_it_and_exits_1(
     clients = _Clients(sheets=_Sheets(tabs=("2026",)))
     shown: list[str] = []
     _use_pool(monkeypatch)
+    _use_lock(monkeypatch)
 
     async def fake_file_batch(pool: object, source: object, target: object, run: object) -> list[Outcome]:
         return [Outcome(MESSAGE_ID, "failed", "StorageUnavailable")]
@@ -601,6 +619,7 @@ def test_mailbox_unfile_failed_outcome_counts_it_and_exits_1(
     clients = _Clients()
     shown: list[str] = []
     _use_pool(monkeypatch)
+    _use_lock(monkeypatch)
 
     async def fake_undo_batch(
         pool: object, target: object, *, batch_id: uuid.UUID, apply: bool
@@ -616,6 +635,118 @@ def test_mailbox_unfile_failed_outcome_counts_it_and_exits_1(
     assert shown == [
         f"{MESSAGE_ID} failed StorageUnavailable",
         "undone: 0, would-undo: 0, skipped: 0, failed: 1",
+    ]
+
+
+def test_mailbox_file_apply_refused_lock_prints_the_line_exits_1_and_never_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.16: --apply with the book lock held elsewhere prints the lock line, exits 1 and calls nothing."""
+    clients = _Clients(sheets=_Sheets(tabs=("2026",)))
+    shown: list[str] = []
+    pool = _use_pool(monkeypatch)
+    lock_calls = _use_lock(monkeypatch, acquired=False)
+    called: list[str] = []
+
+    async def fake_file_batch(pool: object, source: object, target: object, run: object) -> list[Outcome]:
+        called.append("file_batch")
+        return []
+
+    monkeypatch.setattr(filing_cli, "file_batch", fake_file_batch)
+    context = _context(clients, shown)
+
+    code = filing_cli.mailbox_file(context, _file_args(_batch(tmp_path), apply=True))
+
+    assert code == 1
+    assert shown == ["mailbox-file: another run holds the book lock"]
+    assert not called
+    assert lock_calls == [(pool, filing_cli.BOOK_FILING_LOCK)]
+    assert clients.opened == []
+    assert clients.sheets.calls == []
+    assert clients.folders.calls == []
+    assert pool.closed
+
+
+def test_mailbox_unfile_apply_refused_lock_prints_the_line_exits_1_and_never_undoes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-9.16: unfile --apply with the book lock held prints the lock line, exits 1 and calls nothing."""
+    clients = _Clients()
+    shown: list[str] = []
+    pool = _use_pool(monkeypatch)
+    lock_calls = _use_lock(monkeypatch, acquired=False)
+    called: list[str] = []
+
+    async def fake_undo_batch(
+        pool: object, target: object, *, batch_id: uuid.UUID, apply: bool
+    ) -> list[UndoOutcome]:
+        called.append("undo_batch")
+        return []
+
+    monkeypatch.setattr(filing_cli, "undo_batch", fake_undo_batch)
+    context = _context(clients, shown)
+
+    code = filing_cli.mailbox_unfile(context, argparse.Namespace(batch_id=BATCH_ID, apply=True))
+
+    assert code == 1
+    assert shown == ["mailbox-unfile: another run holds the book lock"]
+    assert not called
+    assert lock_calls == [(pool, filing_cli.BOOK_FILING_LOCK)]
+    assert clients.opened == []
+    assert clients.sheets.calls == []
+    assert clients.folders.calls == []
+    assert pool.closed
+
+
+def test_mailbox_file_dry_run_ignores_a_held_book_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.16: a dry run does not take the book lock and still runs while another run holds it."""
+    clients = _Clients(sheets=_Sheets(tabs=("2026",)))
+    shown: list[str] = []
+    _use_pool(monkeypatch)
+    lock_calls = _use_lock(monkeypatch, acquired=False)
+
+    async def fake_file_batch(pool: object, source: object, target: object, run: object) -> list[Outcome]:
+        return [Outcome(MESSAGE_ID, "would-file", "file and book row")]
+
+    monkeypatch.setattr(filing_cli, "file_batch", fake_file_batch)
+    context = _context(clients, shown)
+
+    code = filing_cli.mailbox_file(context, _file_args(_batch(tmp_path)))
+
+    assert code == 0
+    assert not lock_calls
+    assert shown == [
+        "dry run: nothing was written",
+        f"{MESSAGE_ID} would-file file and book row",
+        "filed: 0, would-file: 1, skipped: 0, refused: 0, failed: 0",
+    ]
+
+
+def test_mailbox_unfile_dry_run_ignores_a_held_book_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-9.16: an unfile dry run does not take the book lock and still runs while another run holds it."""
+    clients = _Clients()
+    shown: list[str] = []
+    _use_pool(monkeypatch)
+    lock_calls = _use_lock(monkeypatch, acquired=False)
+
+    async def fake_undo_batch(
+        pool: object, target: object, *, batch_id: uuid.UUID, apply: bool
+    ) -> list[UndoOutcome]:
+        return [UndoOutcome(MESSAGE_ID, "file", "would-undo", "ok")]
+
+    monkeypatch.setattr(filing_cli, "undo_batch", fake_undo_batch)
+    context = _context(clients, shown)
+
+    code = filing_cli.mailbox_unfile(context, argparse.Namespace(batch_id=BATCH_ID, apply=False))
+
+    assert code == 0
+    assert not lock_calls
+    assert shown == [
+        "dry run: nothing was written",
+        f"{MESSAGE_ID} would-undo ok",
+        "undone: 0, would-undo: 1, skipped: 0, failed: 0",
     ]
 
 
