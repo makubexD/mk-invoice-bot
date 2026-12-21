@@ -489,7 +489,7 @@ SALES = Catalog(
     samples={
         "name": ("nombre de la persona", "Daniel"),
         "VE-091.n": ("cuántas caben", "30"),
-        "VE-540.last": ("último precio de venta", "12.50"),
+        "VE-540.last": ("último precio de venta", "S/ 12.50"),
         "VE-537.n": ("cuántos quedan sin nombrar", "3"),
         "VE-094.source": ("la cotización copiada", "COT-2027-0001"),
         "VE-523.name": ("nombre del archivo", "pedido.pdf"),

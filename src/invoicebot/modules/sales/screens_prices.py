@@ -240,6 +240,10 @@ async def _typed_one(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text
     name = str(ctx.focus.state.get("line"))
     price = typed_lines.number(text)
     if not price:
+        focused = next((line for line in kept if line.text == name), None)
+        if focused is not None:
+            await _ask_price(ctx, quote, focused)
+            return
         await ctx.reply(
             "VE-028",
             product=name,

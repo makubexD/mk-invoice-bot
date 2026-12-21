@@ -336,7 +336,7 @@ _LAST_SALE_SQL = """
     JOIN sales_versions v ON v.id = l.version_id
     JOIN sales_quotes q ON q.id = v.quote_id
     WHERE l.product_id = %(product)s AND q.currency = %(currency)s
-      AND q.id <> %(quote)s AND l.price > 0
+      AND q.id <> %(quote)s AND round(l.price, 2) > 0
       AND q.state IN ('sent', 'accepted', 'lapsed')
       AND v.discarded_at IS NULL AND v.sent_at IS NOT NULL
     ORDER BY q.customer_id = %(customer)s DESC, v.sent_at DESC, q.id DESC

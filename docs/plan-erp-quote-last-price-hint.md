@@ -40,6 +40,6 @@ the line (not its name): with a hint it replies VE-540 with `last` as `drafts.mo
 buttons "Usar último" (screen `hint`, arg `<quote>_<token>` as the screen `one` uses) and `_reprice_button`; without
 one it replies VE-028 as today. New `@screen("hint")` finds the line by token, re-reads the hint and saves it through
 `_save`; no hint now: ask VE-028. Tests, both channels: (a) a product sold before at 8 to the same customer: the price
-question is VE-539 with "8.00", pressing "Usar último" prices the line at 8 and goes on (VE-026 then VE-029); (b) typing
+question is VE-540 with "8.00", pressing "Usar último" prices the line at 8 and goes on (VE-026 then VE-029); (b) typing
 another price still works; (c) no earlier sale: VE-028 and no "Usar último"; (d) "Volver" still goes to the price
 summary. Run: `uv run pytest -q tests/integration/test_sales_prices.py`, then ruff, mypy, lint-imports.

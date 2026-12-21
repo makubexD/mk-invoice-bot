@@ -532,6 +532,20 @@ async def test_typing_another_price_at_the_hint_still_works(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_bad_amount_at_the_hint_keeps_the_hint(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q27: text that is not a price at VE-540 asks again with "Usar último" still there."""
+    chat, replies = await _hinted(db_pool, tmp_path, channel)
+    assert replies[-1].rule_id == "VE-540"
+
+    replies = await chat.send("abc")
+
+    assert replies[-1].rule_id == "VE-540"
+    assert [b.title for b in replies[-1].buttons] == ["Usar último", "Volver"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_an_old_hint_button_does_not_overwrite_a_typed_price(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
@@ -701,6 +715,17 @@ async def test_last_sale_ignores_a_zero_price(db_pool: Pool) -> None:
     """R-Q27: a past line with no positive price is not a hint."""
     await _sold_quote(db_pool, Decimal("6"), sent_at=NOW)
     await _sold_quote(db_pool, Decimal("0"), sent_at=NOW + timedelta(days=1))
+
+    async with db_pool.connection() as conn:
+        price = await records.last_sale_price(conn, PRODUCT, "PEN", CUSTOMER, 0)
+
+    assert price == Decimal("6")
+
+
+async def test_last_sale_ignores_a_price_that_rounds_to_zero(db_pool: Pool) -> None:
+    """R-Q27: a past price under half a cent would show and save as 0.00, so the older one wins."""
+    await _sold_quote(db_pool, Decimal("6"), sent_at=NOW)
+    await _sold_quote(db_pool, Decimal("0.004"), sent_at=NOW + timedelta(days=1))
 
     async with db_pool.connection() as conn:
         price = await records.last_sale_price(conn, PRODUCT, "PEN", CUSTOMER, 0)
