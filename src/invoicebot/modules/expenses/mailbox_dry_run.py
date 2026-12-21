@@ -294,6 +294,23 @@ class ReportSink(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Run:
+    """One dry run: the first day read and the id its rows are stored under."""
+
+    since: date
+    run_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class ReportTarget:
+    """Where the dry-run CSV goes and how its cells are escaped."""
+
+    sink: ReportSink
+    csv_folder: str
+    escape: CellEscape
+
+
 async def load_inventory(conn: AsyncConnection[Any]) -> list[InventoryEntry]:
     """Return the files of the old Drive tree recorded by ``reconcile_inventory`` (R-9.16)."""
     cur = await conn.execute("SELECT supplier_ruc, serie_numero, name, size_bytes FROM reconcile_inventory")
@@ -378,17 +395,14 @@ ON CONFLICT DO NOTHING
 """
 
 
-async def scan(  # noqa: PLR0913  # the plan fixes this signature (R-9.16)
+async def scan(
     mailbox: DryRunMailbox,
     reader: FileReader,
     conn: AsyncConnection[Any],
-    sink: ReportSink,
+    target: ReportTarget,
     *,
-    since: date,
-    run_id: uuid.UUID,
+    run: Run,
     statement_rule: StatementRule,
-    csv_folder: str,
-    escape: CellEscape,
 ) -> list[Row]:
     """Report what filing would do with the mailbox since ``since``, writing the table and one CSV (R-9.16).
 
@@ -400,7 +414,7 @@ async def scan(  # noqa: PLR0913  # the plan fixes this signature (R-9.16)
     rows: list[Row] = []
     for message in messages:
         received = message.received_at.date()
-        if received < since:
+        if received < run.since:
             continue
         rows.extend(await _mail_rows(mailbox, message, received, reader, statement_rule, inventory))
     if len(messages) == SEARCH_TOP:
@@ -420,7 +434,7 @@ async def scan(  # noqa: PLR0913  # the plan fixes this signature (R-9.16)
         await conn.execute(
             _INSERT_ROW,
             (
-                run_id,
+                run.run_id,
                 row.message_id,
                 row.received,
                 row.sender_domain,
@@ -431,5 +445,5 @@ async def scan(  # noqa: PLR0913  # the plan fixes this signature (R-9.16)
                 row.reason,
             ),
         )
-    await sink.put_file(csv_folder, CSV_NAME, csv_bytes(rows, escape), CSV_MIME)
+    await target.sink.put_file(target.csv_folder, CSV_NAME, csv_bytes(rows, target.escape), CSV_MIME)
     return rows
