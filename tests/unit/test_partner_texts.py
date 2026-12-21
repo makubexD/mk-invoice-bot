@@ -13,6 +13,7 @@ from invoicebot.modules.partner import texts_es
 MESSAGE_IDS = [
     "PD-050",
     "PD-051",
+    "PD-059",
     "PD-060",
     "PD-061",
     "PD-062",

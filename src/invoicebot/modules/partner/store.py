@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -54,6 +55,18 @@ class Mail:
     thread_id: str | None
     company_id: int
     operation_id: int | None
+
+
+@dataclass(frozen=True)
+class MailRow:
+    """A partner mail row with its state and the operation it was filed to, if any."""
+
+    message_id: str
+    thread_id: str | None
+    company_id: int
+    operation_id: int | None
+    state: str
+    done_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -362,6 +375,29 @@ async def quote_in_company(conn: Conn, quote_id: int, company_id: int) -> bool:
     )
     row = await cur.fetchone()
     return bool(row is not None and row[0])
+
+
+async def mail_row(conn: Conn, message_id: str) -> MailRow | None:
+    """The partner mail row with its state, or None when the message is unknown (R-PD11)."""
+    cur = await conn.execute(
+        """
+        SELECT message_id, thread_id, company_id, operation_id, state, done_at
+        FROM partner_mail
+        WHERE message_id = %s
+        """,
+        (message_id,),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        return None
+    return MailRow(
+        str(row[0]),
+        None if row[1] is None else str(row[1]),
+        int(row[2]),
+        None if row[3] is None else int(row[3]),
+        str(row[4]),
+        row[5],
+    )
 
 
 async def hold_mail(conn: Conn, message_id: str, thread_id: str | None, company_id: int) -> None:

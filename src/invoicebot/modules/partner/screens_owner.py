@@ -23,7 +23,7 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import ScreenTable
 from invoicebot.kernel.wiring import CallableSlot
 from invoicebot.modules.partner import approve as approve_mod
-from invoicebot.modules.partner import ids, store, texts_es, thread_pick
+from invoicebot.modules.partner import ids, mail_pick, store, texts_es, thread_pick
 from invoicebot.modules.partner.store import EmailChecker
 from invoicebot.modules.sales import api as sales_api
 from invoicebot.sunat.port import SunatPort
@@ -183,6 +183,10 @@ class _OwnerScreens:
         table.screen("pickthread")(self.pickthread)
         table.screen("setthread")(self.setthread)
         table.screen("newmail")(self.newmail)
+        table.screen("pickop")(self.pickop)
+        table.screen("setop")(self.setop)
+        table.screen("ignore")(self.ignore)
+        table.screen("notop")(self.notop)
         table.step(STEP_NEW_NAME)(self.typed_new_name)
         table.step(STEP_ADD_EMAIL)(self.typed_email)
         table.step(STEP_RENAME)(self.typed_rename)
@@ -563,6 +567,34 @@ class _OwnerScreens:
             await self._refuse(ctx, ctx.texts[texts_es.NEW_MAIL])
             return
         await thread_pick.newmail(ctx, seams.draft_writer, quote_id)
+
+    async def pickop(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Elegir operación: list the mail company's open operations (R-PD11)."""
+        if ctx.role != "owner":
+            await self._refuse(ctx, ctx.texts[texts_es.PICK_OPERATION_MAIL])
+            return
+        await mail_pick.pickop(ctx, arg)
+
+    async def setop(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Elegir operación: file the held mail onto the picked operation (R-PD11)."""
+        if ctx.role != "owner":
+            await self._refuse(ctx, ctx.texts[texts_es.PICK_OPERATION_MAIL])
+            return
+        await mail_pick.setop(ctx, arg)
+
+    async def ignore(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Ignorar: mark a held mail ignored (R-PD11)."""
+        if ctx.role != "owner":
+            await self._refuse(ctx, ctx.texts[texts_es.IGNORE])
+            return
+        await mail_pick.ignore(ctx, arg)
+
+    async def notop(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """No es de esta operación: ignore a filed mail (R-PD11)."""
+        if ctx.role != "owner":
+            await self._refuse(ctx, ctx.texts[texts_es.NOT_THIS_OPERATION])
+            return
+        await mail_pick.notop(ctx, arg)
 
     async def typed_note(
         self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, text: str

@@ -99,6 +99,7 @@ NEW_MAIL = "PD-055"
 PICK_OPERATION_MAIL = "PD-056"
 IGNORE = "PD-057"
 NOT_THIS_OPERATION = "PD-058"
+MAIL_DECIDED = "PD-059"
 OPEN_BUTTON = "PD-131"
 STATE_DRAFT = "PD-132"
 STATE_PENDING = "PD-133"
@@ -170,6 +171,7 @@ PARTNER = Catalog(
         "PD-056": "Elegir operación",
         "PD-057": "Ignorar",
         "PD-058": "No es esta operación",
+        "PD-059": "Listo: guardé tu decisión.",
         "PD-060": (
             "Llegó una cotización de {company} para {operation}.\nDejé un borrador de respuesta: {link}"
         ),
