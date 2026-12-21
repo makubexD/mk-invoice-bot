@@ -64,9 +64,10 @@ ADMIN_ANSWERS: Final = frozenset(
         "GA-560",
     }
     | {"VE-534", "VE-535", "VE-536"}
-    | {"PD-070"}  # the partner refusal: the owner, admins and collaborators read it
 )
 #: The partner module's owner screens (R-PD14): the owner and config admins never hold ``colaborador``.
+#: The partner refusal (PD-070): the owner, admins and collaborators all read it.
+PARTNER_REFUSAL: Final = "PD-070"
 PARTNER_OWNER_TEXTS: Final = frozenset(f"PD-{n:03d}" for n in range(90, 115))
 
 
@@ -91,7 +92,7 @@ class Reader:
             return True
         if rule_id in _OWN_OUTCOMES and not button_ids:  # a button would open the area again
             return self.active
-        if rule_id in ADMIN_ANSWERS or rule_id in PARTNER_OWNER_TEXTS:
+        if rule_id in ADMIN_ANSWERS or rule_id in PARTNER_OWNER_TEXTS or rule_id == PARTNER_REFUSAL:
             return "admin" in self.areas or (
                 rule_id not in PARTNER_OWNER_TEXTS and self._holds(rule_id, self.areas_by_prefix)
             )
