@@ -124,6 +124,7 @@ EXPECTED_TABLES = {
     "purchases_requests",
     "purchases_versions",
     "reconcile_inventory",
+    "mailbox_dry_run",
     "sales_events",
     "sales_lines",
     "sales_mail_requests",

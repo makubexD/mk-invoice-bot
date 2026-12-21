@@ -8,7 +8,7 @@ E4a part 3's monthly check (R-G19) calls ``month_lines`` and appends each line's
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from decimal import Decimal
 from functools import partial
@@ -51,10 +51,10 @@ from invoicebot.modules.bank import backfill, ids, intake, store
 from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
 from invoicebot.modules.bank.handler import BankHandler
 from invoicebot.modules.bank.mail import BankMail, file_mails
-from invoicebot.modules.bank.names import fold, month_name
+from invoicebot.modules.bank.names import fold, month_name, parse_file_name, statement_file_name
 from invoicebot.modules.bank.new_account import bank_name_fits, example_file_name, new_account
 from invoicebot.modules.bank.reminder import reminder_tasks
-from invoicebot.modules.bank.settings import BankAccount, BankSettings
+from invoicebot.modules.bank.settings import DEFAULT_FILE_NAME, BankAccount, BankSettings
 from invoicebot.modules.bank.texts_es import (
     BANK,
     OFFER_QUESTION,
@@ -102,6 +102,7 @@ __all__ = [
     "save_matches",
     "skip_lines",
     "statement_lines",
+    "statement_rule",
     "statements_unread",
     "unmatched_statements",
 ]
@@ -274,6 +275,27 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         mail=mail,
         offer=offer,
     )
+
+
+def statement_rule(
+    accounts: Sequence[BankAccount], pattern: str = DEFAULT_FILE_NAME
+) -> Callable[[str], tuple[int, str] | None]:
+    """Return the rule that names a statement from its file name for the dry-run report (R-9.16).
+
+    A name matching no account, or no account shape, gives ``None``.
+    """
+
+    def rule(file_name: str) -> tuple[int, str] | None:
+        parsed = parse_file_name(file_name, accounts, pattern)
+        if parsed is None:
+            return None
+        code, year, month = parsed
+        account = next((account for account in accounts if account.code == code), None)
+        if account is None:
+            return None
+        return year, statement_file_name(account, year, month, pattern)
+
+    return rule
 
 
 async def closed_months(conn: store.Conn) -> set[tuple[str, int, int]]:
