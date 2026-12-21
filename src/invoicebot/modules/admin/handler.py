@@ -30,6 +30,7 @@ from invoicebot.kernel.registry import (
     AREAS,
     COVER_AREAS,
     INVITE_AREAS,
+    PARTNER_AREA,
     ModuleContext,
     area_list,
     command_word,
@@ -51,6 +52,7 @@ from invoicebot.modules.admin import (
     settings_screens,
     sunat_screen,
 )
+from invoicebot.modules.admin import store as admin_store
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.limits import INVITE_TTL, LIST_ROWS, TITLE_MAX_CHARS, tag_of
 from invoicebot.modules.admin.settings_step import MARK, is_open, marked
@@ -77,6 +79,10 @@ LATER_AREAS_PREFIX = f"{PREFIX}areas_"
 BACK_PREFIX = f"{PREFIX}back_"
 GIVE_PREFIX = f"{PREFIX}give_"
 TAKE_PREFIX = f"{PREFIX}take_"
+#: The company buttons after "Dar Colaborador" end in the person's tag and the company id (R-PD1).
+PARTNER_COMPANY_PREFIX = f"{PREFIX}pcg_"
+#: More digits than this overflows the database's bigint for a company id.
+_COMPANY_ID_DIGITS = 18
 INVITE_BUTTON = f"{PREFIX}invite"
 CHOOSE_PREFIX = f"{PREFIX}choose_"
 DONE_BUTTON = f"{PREFIX}done"
@@ -254,6 +260,7 @@ class AdminHandler:
             (LATER_AREAS_PREFIX, partial(self._pick, later=True)),
             (GIVE_PREFIX, partial(self._change, giving=True)),
             (TAKE_PREFIX, partial(self._change, giving=False)),
+            (PARTNER_COMPANY_PREFIX, self._give_partner),
             (CHOOSE_PREFIX, partial(_choose_area, menu=self._menu)),
             (COVERED_PREFIX, self._pick_covered),
             (HOLDER_PREFIX, self._pick_holder),
@@ -615,15 +622,93 @@ class AdminHandler:
         if not giving and not may_revoke(self._roles.of(person.profile_id), area):
             await self._show_person(ctx, "AD-007", person)
             return
+        if giving and area == PARTNER_AREA:
+            if not await self._refuse_partner_grant(ctx, person, tag):
+                await self._ask_partner_company(ctx, person, tag)
+            return
+        if area == PARTNER_AREA and self._roles.of(ctx.person) not in {"owner", "admin"}:
+            await ctx.reply(texts.PARTNER_ADMIN_ONLY, buttons=(_back_to_person(ctx, tag),))
+            return
+        if giving and PARTNER_AREA in await self._held(ctx, person.profile_id):
+            await ctx.reply(
+                texts.PARTNER_ONLY_AREA,
+                buttons=(_back_to_person(ctx, tag),),
+                name=person.display_name,
+            )
+            return
+        await self._store_area_change(ctx, person, area, giving=giving)
+
+    async def _store_area_change(
+        self, ctx: ModuleContext, person: store.Person, area: str, *, giving: bool
+    ) -> None:
+        """Store one own area change, audit it and show the person's card (R-K13)."""
         if giving:
             changed = await store.grant_if_new(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
         else:
             changed = await store.revoke(ctx.conn, person.profile_id, area)
         if changed:
+            if not giving and area == PARTNER_AREA:
+                await admin_store.set_person_company(ctx.conn, person.profile_id, None)
             detail = {"area": area} if giving else {"before": area}
             await history.record(ctx, "grant" if giving else "revoke", person.profile_id, detail)
             ctx.refresh_menu(person.profile_id)
         await self._show_person(ctx, "AD-005" if giving else "AD-006", person, area=AREA_TITLES[area])
+
+    async def _refuse_partner_grant(self, ctx: ModuleContext, person: store.Person, tag: str) -> bool:
+        """Say why ``person`` cannot be given colaborador; True when refused (R-PD1)."""
+        if self._roles.of(ctx.person) not in {"owner", "admin"}:
+            await ctx.reply(texts.PARTNER_ADMIN_ONLY, buttons=(_back_to_person(ctx, tag),))
+            return True
+        if self._roles.of(person.profile_id) in {"owner", "admin"}:
+            await ctx.reply(texts.PARTNER_OWNER_REFUSED, buttons=(_back_to_person(ctx, tag),))
+            return True
+        if await self._held(ctx, person.profile_id) - {PARTNER_AREA}:
+            await ctx.reply(
+                texts.PARTNER_HAS_AREAS,
+                buttons=(_back_to_person(ctx, tag),),
+                name=person.display_name,
+            )
+            return True
+        return False
+
+    async def _ask_partner_company(self, ctx: ModuleContext, person: store.Person, tag: str) -> None:
+        """Show one button per active partner company for a new collaborator (R-PD1)."""
+        back = _back_to_person(ctx, tag)
+        companies = await admin_store.active_companies(ctx.conn)
+        if not companies:
+            await ctx.reply(texts.PARTNER_NO_COMPANIES, buttons=(back,))
+            return
+        buttons = tuple(
+            Button(id=f"{PARTNER_COMPANY_PREFIX}{tag}_{company_id}", title=name)
+            for company_id, name in companies
+        )
+        await ctx.reply(texts.PARTNER_COMPANY, buttons=(*buttons, back), name=person.display_name)
+
+    async def _give_partner(self, ctx: ModuleContext, rest: str) -> None:
+        """Grant colaborador for the chosen active company and audit it (R-PD1, AD-005)."""
+        tag, _sep, company_text = rest.rpartition("_")
+        person = await _person_by_tag(ctx, tag)
+        if person is None:
+            await self._menu(ctx)
+            return
+        await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
+        if not company_text.isdecimal() or len(company_text) > _COMPANY_ID_DIGITS:
+            await self._ask_partner_company(ctx, person, tag)
+            return
+        company_id = int(company_text)
+        if not await admin_store.is_active_company(ctx.conn, company_id):
+            await self._ask_partner_company(ctx, person, tag)
+            return
+        if await self._refuse_partner_grant(ctx, person, tag):
+            return
+        changed = await store.grant_if_new(ctx.conn, person.profile_id, PARTNER_AREA, ctx.person, ctx.now)
+        if changed:
+            await admin_store.set_person_company(ctx.conn, person.profile_id, company_id)
+            await history.record(
+                ctx, "grant", person.profile_id, {"area": PARTNER_AREA, "company": company_id}
+            )
+            ctx.refresh_menu(person.profile_id)
+        await self._show_person(ctx, "AD-005", person, area=AREA_TITLES[PARTNER_AREA])
 
     async def _show_person(
         self, ctx: ModuleContext, text_id: str, person: store.Person, *, turn: int = 0, **values: str
