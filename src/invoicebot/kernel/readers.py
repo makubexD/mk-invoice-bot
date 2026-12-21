@@ -68,8 +68,10 @@ ADMIN_ANSWERS: Final = frozenset(
 #: The partner module's owner screens (R-PD14): the owner and config admins never hold ``colaborador``.
 #: The approval texts are the owner's too (R-PD8), so a collaborator does not read them.
 PARTNER_REFUSAL: Final = "PD-070"
-PARTNER_OWNER_TEXTS: Final = frozenset(f"PD-{n:03d}" for n in range(90, 115)) | frozenset(
-    {"PD-035", "PD-036", "PD-041", "PD-042", "PD-044"}
+PARTNER_OWNER_TEXTS: Final = (
+    frozenset(f"PD-{n:03d}" for n in range(90, 115))
+    | frozenset(f"PD-{n:03d}" for n in range(50, 64))
+    | frozenset({"PD-035", "PD-036", "PD-041", "PD-042", "PD-044"})
 )
 #: The partner texts both the collaborator and the owner read (R-PD8): missing rate and stale tap.
 PARTNER_SHARED_TEXTS: Final = frozenset({"PD-046", "PD-049"})
