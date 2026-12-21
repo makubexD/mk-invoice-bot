@@ -6,7 +6,7 @@ import argparse
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -20,7 +20,7 @@ from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.modules.bank.settings import BankSettings
-from invoicebot.modules.expenses.mailbox_dry_run import MessageUnreadable
+from invoicebot.modules.expenses.mailbox_dry_run import MessageUnreadable, Run
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
 
@@ -32,6 +32,7 @@ RECEIVED = datetime(2025, 12, 30, 12, 0, tzinfo=UTC)
 STATEMENT_NAME = "2026-01_banco-a_sol_1234.pdf"
 PROPOSED_NAME = "2026-01_BANCO-A_SOL_1234.pdf"
 MESSAGE_ID = "synthetic-message-id"
+OWNER_RUC = "20XXXXXXXXX"
 SENDER = '"Proveedor Uno" <facturas@proveedor.example>'
 DOMAIN = "proveedor.example"
 PDF = b"%PDF-1.4 synthetic"
@@ -175,8 +176,14 @@ class _Pool:
 
 
 @dataclass(frozen=True)
+class _Owner:
+    ruc: str = OWNER_RUC
+
+
+@dataclass(frozen=True)
 class _Cfg:
     google: object | None
+    owner: _Owner = field(default_factory=_Owner)
 
 
 def _settings(**overrides: object) -> Settings:
@@ -247,7 +254,7 @@ def test_mailbox_dry_run_refuses_a_bad_date(since: str, capsys: pytest.CaptureFi
         cli._mailbox_dry_run(
             parser,
             Settings(),
-            cast(Config, object()),
+            cast(Config, _Cfg(object())),
             args,
             show=lambda line: None,
             transport=None,
@@ -270,7 +277,7 @@ def test_mailbox_dry_run_refuses_a_malformed_csv_folder(
         cli._mailbox_dry_run(
             parser,
             Settings(),
-            cast(Config, object()),
+            cast(Config, _Cfg(object())),
             args,
             show=lambda line: None,
             transport=None,
@@ -362,7 +369,7 @@ async def test_mailbox_dry_run_commits_rows_and_prints_only_the_summary(
 
     code = await cli._run_mailbox_dry_run(
         _settings(),
-        cast(Config, object()),
+        cast(Config, _Cfg(object())),
         _request(),
         show=shown.append,
         transport=None,
@@ -398,6 +405,40 @@ async def test_mailbox_dry_run_commits_rows_and_prints_only_the_summary(
         assert hidden not in shown[0]
 
 
+async def test_mailbox_dry_run_passes_the_owner_ruc_to_the_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-9.16: the dry-run command builds the scan's Run with the config's owner RUC."""
+    pool, _opened = _use(monkeypatch, _Mailbox(), _Sink())
+    runs: list[Run] = []
+
+    async def fake_scan(
+        mailbox: object,
+        reader: object,
+        conn: object,
+        target: object,
+        *,
+        run: Run,
+        statement_rule: object,
+    ) -> list[object]:
+        runs.append(run)
+        return []
+
+    monkeypatch.setattr(cli, "scan_mailbox", fake_scan)
+
+    code = await cli._run_mailbox_dry_run(
+        _settings(),
+        cast(Config, _Cfg(object())),
+        _request(),
+        show=lambda line: None,
+        transport=None,
+    )
+
+    assert code == 0
+    assert runs[0].buyer_ruc == OWNER_RUC
+    assert pool.closed
+
+
 async def test_mailbox_dry_run_prints_when_the_report_is_capped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -409,7 +450,7 @@ async def test_mailbox_dry_run_prints_when_the_report_is_capped(
 
     code = await cli._run_mailbox_dry_run(
         _settings(),
-        cast(Config, object()),
+        cast(Config, _Cfg(object())),
         _request(),
         show=shown.append,
         transport=None,
@@ -431,7 +472,7 @@ async def test_mailbox_dry_run_drive_failure_exits_1_and_rolls_back(
 
     code = await cli._run_mailbox_dry_run(
         _settings(),
-        cast(Config, object()),
+        cast(Config, _Cfg(object())),
         _request(),
         show=shown.append,
         transport=None,
@@ -455,7 +496,7 @@ async def test_mailbox_dry_run_mail_failure_exits_1(monkeypatch: pytest.MonkeyPa
 
     code = await cli._run_mailbox_dry_run(
         _settings(),
-        cast(Config, object()),
+        cast(Config, _Cfg(object())),
         _request(),
         show=shown.append,
         transport=None,
