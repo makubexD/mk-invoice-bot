@@ -226,6 +226,33 @@ async def test_conflict_row_is_never_inserted(db_pool: Pool) -> None:
             await _clean(conn)
 
 
+async def test_load_rows_prefix_filter_excludes_lookalike_folders(db_pool: Pool) -> None:
+    """H-1221: load_rows returns only the rows under the exact Empresa/Exportaciones prefix."""
+    async with db_pool.connection() as conn:
+        await _clean(conn)
+        try:
+            async with conn.transaction():
+                await _seed(
+                    conn,
+                    "reconcile-history-test-1",
+                    folder_path=f"{COMPANY_FOLDER}/Facturas/2026",
+                )
+                await _seed(
+                    conn,
+                    "reconcile-history-test-2",
+                    folder_path=f"{COMPANY_FOLDER}/{EXPORTACIONES_FOLDER}X/2026/A",
+                )
+                await _seed(
+                    conn,
+                    "reconcile-history-test-3",
+                    folder_path=f"{COMPANY_FOLDER}/{EXPORTACIONES_FOLDER}/2026/Cliente A",
+                )
+            rows = await load_rows(conn)
+            assert [row.drive_id for row in rows] == ["reconcile-history-test-3"]
+        finally:
+            await _clean(conn)
+
+
 async def test_apply_leaves_sales_and_exports_row_counts_unchanged(db_pool: Pool) -> None:
     """H-1221: an apply leaves sales_quotes and exports_operations untouched; it never writes them."""
     async with db_pool.connection() as conn:

@@ -21,11 +21,12 @@ from invoicebot.ops.reconcile_history import (
     ShipmentRecord,
     render_report,
 )
+from invoicebot.ops.reconcile_inventory import COMPANY_FOLDER, EXPORTACIONES_FOLDER
 from invoicebot.settings import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_CONFIG = REPO_ROOT / "config" / "example.yaml"
-FOLDER_PATH = "Exportaciones/2026/Cliente A"
+FOLDER_PATH = f"{COMPANY_FOLDER}/{EXPORTACIONES_FOLDER}/2026/Cliente A"
 FILE_NAME = "Prof 7.pdf"
 DAY = date(2026, 2, 1)
 PLAN = HistoryPlan(
