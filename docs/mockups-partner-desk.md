@@ -266,5 +266,28 @@ Rules added: a collaborator's quotation is locked while it waits for approval; `
 version, for the owner and the admin alike; a hand edit of the proforma file after approval sends it back to the
 owner. Notices about customers' mail never go to a collaborator.
 
+Texts added in the builder build (2026-12-21), as built:
+
+```text
+PD-023   (blank quotation: add a line)
+Escribe una línea: descripción; cantidad; costo en S/. Ejemplo: Mantel ejemplo; 3; 3100
+
+PD-024   (line saved)
+Línea {n} guardada: {text}. Escribe otra línea o toca Listo.
+
+PD-025   (line not understood)
+No entendí esa línea. Escríbela así: descripción; cantidad; costo en S/. Ejemplo: Mantel ejemplo; 3; 3100
+
+PD-026   (copy: costs kept from the past quotation)
+Estas líneas conservan el costo anterior porque no encontré uno nuevo:
+{lines}
+
+PD-027   (nothing to copy)
+No hay nada que copiar todavía.
+
+PD-049   (stale or repeated Aprobar / Devolver / Rechazar)
+Esa cotización ya fue decidida o no está esperando aprobación.
+```
+
 Open question 4 for the owner: printing the markup % lets the customer work back to the supplier cost. Print the
 method only, or the method and the %?
