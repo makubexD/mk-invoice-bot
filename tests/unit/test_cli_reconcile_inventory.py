@@ -107,7 +107,10 @@ def _settings() -> Settings:
 
 
 def _use(
-    monkeypatch: pytest.MonkeyPatch, folders: _Folders, files: dict[str, tuple[WalkedFile, ...]] = FILES
+    monkeypatch: pytest.MonkeyPatch,
+    folders: _Folders,
+    files: dict[str, tuple[WalkedFile, ...]] = FILES,
+    entered_ids: frozenset[str] = frozenset(),
 ) -> _Pool:
     pool = _Pool()
     walker = _walker(files)
@@ -121,6 +124,8 @@ def _use(
         transport: Any = None,
         entered: set[str] | None = None,
     ) -> AsyncIterator[tuple[_Folders, Callable[[str], AsyncIterator[WalkedFile]]]]:
+        if entered is not None:
+            entered.update(entered_ids)
         yield folders, walker
 
     monkeypatch.setattr(cli, "_open_reconcile_drive", open_drive)
@@ -141,6 +146,28 @@ async def test_reconcile_inventory_run_prints_only_count_lines(monkeypatch: pyte
     assert shown == COUNTS
     assert pool.opened
     assert pool.closed
+
+
+async def test_reconcile_inventory_run_refuses_a_csv_folder_the_walk_entered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-9.16: the folder ids the walk enters reach run_inventory, so a walked subfolder is refused."""
+    folders = _Folders(TREE)
+    _use(monkeypatch, folders, entered_ids=frozenset({"deep-subfolder"}))
+    shown: list[str] = []
+
+    code = await cli._run_reconcile_inventory(
+        _settings(),
+        cast(Config, object()),
+        "synthetic-google",
+        "deep-subfolder",
+        show=shown.append,
+        transport=None,
+    )
+
+    assert code == 1
+    assert shown
+    assert not [call for call in folders.calls if call[0] == "put_file"]
 
 
 async def test_reconcile_inventory_run_google_error_prints_class_name_only(

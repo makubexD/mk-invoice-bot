@@ -186,7 +186,7 @@ async def test_inventory_csv_has_a_header_and_one_line_per_file() -> None:
     rows = await collect_inventory(_Folders(TREE), _walker(FILES))
 
     data = inventory_csv(rows)
-    parsed = list(csv.reader(io.StringIO(data.decode("utf-8"))))
+    parsed = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
 
     assert parsed[0] == list(CSV_COLUMNS)
     assert len(data.splitlines()) == len(rows) + 1
@@ -297,7 +297,7 @@ def test_inventory_csv_escapes_formula_names() -> None:
         InventoryRow("synthetic-at", "Empresa/Facturas/2024", "@cmd", None, None, None, None),
     ]
 
-    parsed = list(csv.reader(io.StringIO(inventory_csv(rows).decode("utf-8"))))
+    parsed = list(csv.reader(io.StringIO(inventory_csv(rows).decode("utf-8-sig"))))
 
     assert [line[2] for line in parsed[1:]] == ["'=SUM(A1)", "'@cmd"]
 
@@ -350,7 +350,7 @@ async def test_inventory_dedupes_a_file_listed_twice() -> None:
 
     assert counts == {("Facturas", "2024"): 1}
     assert conn.executed == 1
-    parsed = list(csv.reader(io.StringIO(folders.uploaded_data.decode("utf-8"))))
+    parsed = list(csv.reader(io.StringIO(folders.uploaded_data.decode("utf-8-sig"))))
     assert [line[0] for line in parsed[1:]] == ["synthetic-1"]
 
 
@@ -358,7 +358,7 @@ def test_inventory_csv_escapes_formula_drive_ids() -> None:
     """R-9.16: a drive_id starting with '-' gets a leading apostrophe in the CSV."""
     row = InventoryRow("-synthetic-id", "Empresa/Facturas/2024", "scan.pdf", None, None, None, None)
 
-    parsed = list(csv.reader(io.StringIO(inventory_csv([row]).decode("utf-8"))))
+    parsed = list(csv.reader(io.StringIO(inventory_csv([row]).decode("utf-8-sig"))))
 
     assert parsed[1][0] == "'-synthetic-id"
 

@@ -229,7 +229,7 @@ def inventory_csv(rows: Sequence[InventoryRow]) -> bytes:
                 row.serie_numero or "",
             )
         )
-    return buffer.getvalue().encode("utf-8")
+    return buffer.getvalue().encode("utf-8-sig")
 
 
 async def run_inventory(
