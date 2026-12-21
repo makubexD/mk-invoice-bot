@@ -1,6 +1,7 @@
 """Drive folders and files for the ERP modules, over flow A's Drive client (R-G2, R-G9, R-G10).
 
 Nothing here deletes or moves; the one rename is for a folder the bot created (R-G10, R-Q13).
+``trash_file`` exists for the mailbox filing tool's undo and only for files that tool made.
 """
 
 from __future__ import annotations
@@ -133,6 +134,11 @@ class GoogleFolders:
         """Rename a folder. The caller passes only a folder the bot created (R-G10, R-Q13)."""
         async with storage_errors():
             await self._drive.rename(folder_id, name)
+
+    async def trash_file(self, file_id: str) -> None:
+        """Move a file to the bin. Only for files the mailbox filing tool made (R-G10)."""
+        async with storage_errors():
+            await self._drive.trash(file_id)
 
     async def look(self, file_id: str) -> FileFacts | None:
         """Return the facts of the folder or file, or None when it is in the bin.

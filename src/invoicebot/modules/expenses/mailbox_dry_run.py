@@ -7,8 +7,9 @@ import io
 import re
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import PurePath
 from typing import Any, Literal, Protocol
 
@@ -60,6 +61,10 @@ _HEADER_MAX = 512
 _PLAIN_ADDRESS = re.compile(r"[A-Za-z0-9._%+=-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
 _QUOTED = re.compile(r'"(?:\\.|[^"\\])*"')
 _ANGLE = re.compile(r"<([^<>]*)>\s*$")
+#: A document number read from an invoice XML: up to four letters or digits, a dash, up to eight digits.
+_DOC = re.compile(r"[A-Z0-9]{1,4}-[0-9]{1,8}")
+#: An issuer RUC read from an invoice XML: exactly eleven digits.
+_ISSUER = re.compile(r"[0-9]{11}")
 
 
 @dataclass(frozen=True)
@@ -74,6 +79,11 @@ class Row:
     proposed_name: str
     status: Status
     reason: str
+    issuer: str | None = field(default=None, compare=False)
+    file_position: int | None = field(default=None, compare=False)
+    doc: str | None = field(default=None, compare=False)
+    total: Decimal | None = field(default=None, compare=False)
+    currency: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -195,18 +205,24 @@ def _in_inventory_document(
 
 
 def _statement_row(
-    mail: _Mail, pdf: MediaFile, statement_rule: StatementRule, inventory: Sequence[InventoryEntry]
+    mail: _Mail,
+    pdf: MailAttachment,
+    statement_rule: StatementRule,
+    inventory: Sequence[InventoryEntry],
 ) -> Row | None:
-    found = statement_rule(pdf.name)
+    found = statement_rule(pdf.file.name)
     if found is None:
         return None
     year, proposed_name = found
     status, reason = (
         (_DUPLICATE, "inventory")
-        if _in_inventory_file(inventory, proposed_name, len(pdf.data))
+        if _in_inventory_file(inventory, proposed_name, len(pdf.file.data))
         else (_OK, "")
     )
-    return _row(mail, _STATEMENT, f"{_COMPANY}/{_EECC}/{year}", proposed_name, status, reason)
+    return replace(
+        _row(mail, _STATEMENT, f"{_COMPANY}/{_EECC}/{year}", proposed_name, status, reason),
+        file_position=pdf.position,
+    )
 
 
 async def _invoice_rows(
@@ -234,7 +250,7 @@ async def _invoice_rows(
             )
             continue
         doc, ruc = text.doc, text.issuer
-        if doc is None:
+        if doc is None or ruc is None or _DOC.fullmatch(doc) is None or _ISSUER.fullmatch(ruc) is None:
             rows.append(
                 _row(
                     mail,
@@ -267,7 +283,16 @@ async def _invoice_rows(
         else:
             status, reason = _OK, ""
         seen.add(key)
-        rows.append(_row(mail, _INVOICE, folder, name, status, reason))
+        rows.append(
+            replace(
+                _row(mail, _INVOICE, folder, name, status, reason),
+                issuer=text.issuer,
+                file_position=partner.position,
+                doc=doc,
+                total=text.total,
+                currency=text.currency,
+            )
+        )
     for pdf in unpaired:
         rows.append(
             _row(mail, _INVOICE, None, _anonymous_name(pdf.position, pdf.file.name), _NEEDS_HUMAN, "no xml")
@@ -301,7 +326,7 @@ async def classify(
     xmls = [item for item in taken if item.file.mime == _XML_MIME]
     invoice_pdfs: list[MailAttachment] = []
     for pdf in pdfs:
-        statement = _statement_row(mail, pdf.file, statement_rule, inventory)
+        statement = _statement_row(mail, pdf, statement_rule, inventory)
         if statement is not None:
             rows.append(statement)
         elif _STATEMENT_NAME.fullmatch(pdf.file.name):
@@ -447,15 +472,26 @@ async def _attachment_file(
     return MediaFile(data, drive.EXTENSIONS.get(ext, _OTHER_MIME), attachment.name)
 
 
-async def _mail_rows(
+@dataclass(frozen=True)
+class MailRead:
+    """One message's dry-run rows and the downloaded attachments that went into ``classify``."""
+
+    rows: list[Row]
+    files: list[MailAttachment]
+
+
+async def read_mail(
     mailbox: DryRunMailbox,
     message: MailboxHead,
     received: date,
     reader: FileReader,
     statement_rule: StatementRule,
     inventory: Sequence[InventoryEntry],
-) -> list[Row]:
-    """Return one message's rows, skipping non-PDF/XML files and reporting over-cap or extra files."""
+) -> MailRead:
+    """Return one message's rows and downloaded files, reporting over-cap or extra files.
+
+    ``rows`` skips non-PDF/XML files; ``files`` holds the downloaded attachments that went into ``classify``.
+    """
     mail = _Mail(message.id, received, _sender_domain(message.sender))
     attachments = await mailbox.attachments(message.id)
     eligible = [
@@ -483,7 +519,7 @@ async def _mail_rows(
         rows.append(
             _row(mail, None, None, _anonymous_name(position, attachment.name), _NEEDS_HUMAN, "too many")
         )
-    return rows
+    return MailRead(rows, files)
 
 
 def _is_capped(count: int, oldest: date | None, since: date) -> bool:
@@ -521,7 +557,7 @@ async def scan(
         if received < run.since:
             break
         try:
-            rows.extend(await _mail_rows(mailbox, message, received, reader, statement_rule, inventory))
+            rows.extend((await read_mail(mailbox, message, received, reader, statement_rule, inventory)).rows)
         except MessageUnreadable:
             mail = _Mail(message.id, received, _sender_domain(message.sender))
             rows.append(_row(mail, None, None, "", _NEEDS_HUMAN, "unreadable"))

@@ -30,7 +30,7 @@ BOOK_LOCK = asyncio.Lock()
 _FIRST_COL = "A"
 _LAST_BOT_COL = "G"
 #: The columns scanned for the last used row: the bot's A to G and the owner's notes up to K.
-_LAST_SCANNED_COL = "K"
+LAST_SCANNED_COL = "K"
 _CONCEPT_INDEX = 2
 _BOT_COLUMNS = 7
 _ACTOR = "bot"
@@ -156,10 +156,10 @@ async def _read_row(sheets: SheetValues, book: BookSettings, sheet_row: int) -> 
     return rows[0] if rows else []
 
 
-async def _next_free_row(sheets: SheetValues, book: BookSettings) -> int:
+async def next_free_row(sheets: SheetValues, book: BookSettings) -> int:
     """Return one past the last row with anything in columns A to K, never before the first data row."""
     rows = await sheets.read(
-        book.spreadsheet_id, book.tab, book.first_row, None, _FIRST_COL, _LAST_SCANNED_COL
+        book.spreadsheet_id, book.tab, book.first_row, None, _FIRST_COL, LAST_SCANNED_COL
     )
     used = [index for index, cells in enumerate(rows) if any(cell not in (None, "") for cell in cells)]
     return book.first_row + (used[-1] + 1 if used else 0)
@@ -270,7 +270,7 @@ async def _append_one(
         return None, False, True
     if settled is None:
         return None, False, False
-    chosen_row = await _choose_row(tx, row.id, await _next_free_row(sheets, book), book, now)
+    chosen_row = await _choose_row(tx, row.id, await next_free_row(sheets, book), book, now)
     if chosen_row is None or chosen_row.sheet_row is None:
         return None, False, False
     target = chosen_row.sheet_row

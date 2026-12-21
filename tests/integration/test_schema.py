@@ -128,6 +128,7 @@ EXPECTED_TABLES = {
     "history_quotes",
     "history_shipments",
     "mailbox_dry_run",
+    "mailbox_filing_log",
     "sales_events",
     "sales_lines",
     "sales_mail_requests",
@@ -209,6 +210,31 @@ async def test_schema_has_every_section_3_table(
 ) -> None:
     """R-9.4: every table of specs/03-design.md section 3 exists after upgrade head."""
     assert await _tables(db_pool) == EXPECTED_TABLES
+
+
+async def test_mailbox_filing_log_holds_one_live_row_per_file(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-9.16: a live row blocks a duplicate; an undone one allows a new row, and checks hold."""
+    insert = (
+        "INSERT INTO mailbox_filing_log "
+        "(batch_id, run_id, message_id, kind, name, state) "
+        "VALUES (%s, %s, %s, %s, %s, %s)"
+    )
+    batch = "00000000-0000-0000-0000-000000000082"
+    run = "00000000-0000-0000-0000-000000000083"
+    async with db_pool.connection() as conn:
+        await conn.execute(insert, (batch, run, "msg-1", "file", "a.pdf", "intent"))
+        with pytest.raises(UniqueViolation):
+            async with conn.transaction():
+                await conn.execute(insert, (batch, run, "msg-1", "file", "a.pdf", "done"))
+        for kind, state in (("bogus", "done"), ("file", "bogus")):
+            with pytest.raises(CheckViolation):
+                async with conn.transaction():
+                    await conn.execute(insert, (batch, run, "msg-2", kind, "b.pdf", state))
+        await conn.execute("UPDATE mailbox_filing_log SET state = 'undone' WHERE message_id = 'msg-1'")
+        await conn.execute(insert, (batch, run, "msg-1", "file", "a.pdf", "done"))
+        await conn.rollback()
 
 
 async def test_second_upgrade_head_is_a_noop(

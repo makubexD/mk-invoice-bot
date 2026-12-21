@@ -188,6 +188,17 @@ class GoogleDrive:
         )
         raise_google_error(response, self._account)
 
+    async def trash(self, file_id: str) -> None:
+        """Move the file ``file_id`` to the bin; it can still be restored."""
+        response = await self._http.patch(
+            f"{DRIVE_URL}/files/{quote(file_id, safe='')}",
+            params={"fields": "id"},
+            json={"trashed": True},
+            headers=await self._headers(),
+            timeout=self._timeout_s,
+        )
+        raise_google_error(response, self._account)
+
     def folder_link(self, folder_id: str) -> str:
         """Return the browser link of a Drive folder (R-6.1)."""
         return f"https://drive.google.com/drive/folders/{folder_id}"

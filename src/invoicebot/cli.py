@@ -46,7 +46,7 @@ import psycopg_pool
 import yaml
 from pydantic import TypeAdapter, ValidationError
 
-from invoicebot import rehearse
+from invoicebot import cli_mailbox_filing, rehearse
 from invoicebot.auth.google_consent import (
     STATE_PARAM,
     ConsentError,
@@ -115,6 +115,7 @@ from invoicebot.config.models import (
 )
 from invoicebot.erp_google.drive import GoogleFolders
 from invoicebot.erp_google.drive_walk import walk
+from invoicebot.erp_google.sheets import GoogleSheetRows
 from invoicebot.erp_seams import (
     dry_deps,
 )
@@ -277,6 +278,8 @@ def main(
         "reconcile-compare",
         "reconcile-exceptions",
         "mailbox-dry-run",
+        "mailbox-file",
+        "mailbox-unfile",
     }:
         return _google_command(parser, resolved, cfg, args, show, http_transport)
     if args.command in {"telegram", "whatsapp"}:
@@ -337,6 +340,7 @@ def _add_load_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
     _add_reconcile_exceptions_parser(subparsers)
     _add_reconcile_history_parser(subparsers)
     _add_mailbox_dry_run_parser(subparsers)
+    _add_mailbox_filing_parsers(subparsers)
 
 
 def _add_telegram_alert_parser(
@@ -422,6 +426,17 @@ def _add_mailbox_dry_run_parser(subparsers: argparse._SubParsersAction[argparse.
     dry_run.add_argument(
         "--csv-folder", required=True, help="private Drive folder id where mailbox_dry_run.csv is written"
     )
+
+
+def _add_mailbox_filing_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add ``mailbox-file`` and ``mailbox-unfile`` (R-9.16)."""
+    file = subparsers.add_parser("mailbox-file", help="file an approved dry-run batch (R-9.16)")
+    file.add_argument("--run-id", required=True, help="the approved dry-run run (uuid)")
+    file.add_argument("--batch", required=True, type=Path, help="approved message ids, one per line")
+    file.add_argument("--apply", action="store_true", help="write to Drive and the book; default dry run")
+    unfile = subparsers.add_parser("mailbox-unfile", help="undo an applied filing batch (R-9.16)")
+    unfile.add_argument("--batch-id", required=True, help="the filing batch to undo (uuid)")
+    unfile.add_argument("--apply", action="store_true", help="trash files and clear rows; default dry run")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -773,6 +788,8 @@ def _google_command(
         "reconcile-compare": _reconcile_compare,
         "reconcile-exceptions": _reconcile_exceptions,
         "mailbox-dry-run": _mailbox_dry_run,
+        "mailbox-file": _mailbox_filing,
+        "mailbox-unfile": _mailbox_filing,
     }
     handler = handlers.get(args.command)
     if handler is not None:
@@ -1030,6 +1047,32 @@ class _DryRunRequest:
     csv_folder: str
 
 
+def _mailbox_filing(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Run ``mailbox-file`` or ``mailbox-unfile`` with the real clients (R-9.16)."""
+    context = cli_mailbox_filing.FilingContext(
+        parser=parser,
+        settings=settings,
+        cfg=cfg,
+        show=show,
+        transport=transport,
+        erp_in_use=partial(_erp_in_use, settings),
+        open_clients=_open_mailbox_filing,
+    )
+    command = (
+        cli_mailbox_filing.mailbox_file
+        if args.command == "mailbox-file"
+        else cli_mailbox_filing.mailbox_unfile
+    )
+    return command(context, args)
+
+
 def _mailbox_dry_run(
     parser: argparse.ArgumentParser,
     settings: Settings,
@@ -1103,18 +1146,19 @@ class _GmailDryRunMailbox:
 
 
 @asynccontextmanager
-async def _open_mailbox_dry_run(
+async def _open_mailbox_clients(
     settings: Settings,
     cfg: Config,
     drive_account: str,
     mailbox_account: str,
     *,
+    command: str,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> AsyncIterator[tuple[DryRunMailbox, ReportSink, FileReader]]:
-    """Yield the read-only mailbox, the Drive CSV sink and the expenses file reader (R-9.16)."""
+) -> AsyncIterator[tuple[_GmailDryRunMailbox, GoogleFolders, GoogleSheetRows, FileReader]]:
+    """Yield the mailbox, the account's Drive and Sheets and the file reader (R-9.16)."""
     google = cfg.google
     if google is None or settings.secrets_path is None or settings.age_identity_path is None:
-        raise ValueError("mailbox-dry-run needs google settings and the age store")
+        raise ValueError(f"{command} needs google settings and the age store")
     store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
     clients = oauth_clients(store, google.client_id, google.web_client_id)
     prefixes = helper_prefixes(
@@ -1154,8 +1198,41 @@ async def _open_mailbox_dry_run(
                 )
             ),
             GoogleFolders(http, tokens[drive_account], account=drive_account),
+            GoogleSheetRows(http, tokens[drive_account], account=drive_account),
             HelperReader(cfg.extraction, cfg.limits.media, prefixes.image, HEAVY),
         )
+
+
+@asynccontextmanager
+async def _open_mailbox_dry_run(
+    settings: Settings,
+    cfg: Config,
+    drive_account: str,
+    mailbox_account: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncIterator[tuple[DryRunMailbox, ReportSink, FileReader]]:
+    """Yield the read-only mailbox, the Drive CSV sink and the expenses file reader (R-9.16)."""
+    async with _open_mailbox_clients(
+        settings, cfg, drive_account, mailbox_account, command="mailbox-dry-run", transport=transport
+    ) as (mailbox, folders, _sheets, reader):
+        yield mailbox, folders, reader
+
+
+@asynccontextmanager
+async def _open_mailbox_filing(
+    settings: Settings,
+    cfg: Config,
+    drive_account: str,
+    mailbox_account: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncIterator[tuple[DryRunMailbox, GoogleFolders, GoogleSheetRows, FileReader]]:
+    """Yield the mailbox, the Drive, the Sheets and the reader for the filing commands (R-9.16)."""
+    async with _open_mailbox_clients(
+        settings, cfg, drive_account, mailbox_account, command="mailbox filing", transport=transport
+    ) as clients:
+        yield clients
 
 
 async def _run_mailbox_dry_run(

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import date
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from decimal import Decimal
 
 import pytest
 
@@ -23,6 +25,7 @@ from invoicebot.modules.expenses.mailbox_dry_run import (
     _is_capped,
     classify,
     csv_bytes,
+    read_mail,
 )
 from invoicebot.text import escape_formula
 
@@ -55,6 +58,36 @@ def _rule(name: str) -> tuple[int, str] | None:
     return (2026, name) if name == _STATEMENT_NAME else None
 
 
+@dataclass(frozen=True)
+class _Message:
+    id: str
+    received_at: datetime
+    sender: str
+
+
+@dataclass(frozen=True)
+class _Attachment:
+    id: str
+    name: str
+    size: int
+
+
+class _Mailbox:
+    """A DryRunMailbox over one message's attachments and their bytes."""
+
+    def __init__(self, attachments: dict[str, tuple[str, bytes]]) -> None:
+        self._attachments = attachments
+
+    async def attachments(self, message_id: str) -> list[_Attachment]:
+        return [
+            _Attachment(attachment_id, name, len(data))
+            for attachment_id, (name, data) in self._attachments.items()
+        ]
+
+    async def download(self, message_id: str, attachment_id: str, max_bytes: int) -> bytes:
+        return self._attachments[attachment_id][1]
+
+
 async def _classify(
     files: list[MediaFile],
     inventory: list[InventoryEntry] | None = None,
@@ -66,6 +99,22 @@ async def _classify(
     return await classify(
         Mail("m-1", _RECEIVED, sender), positioned, reader or _Reader(), rule, inventory or []
     )
+
+
+async def test_read_mail_returns_rows_and_downloaded_files() -> None:
+    """R-9.16: read_mail returns the message's rows and the downloaded attachments that went into classify."""
+    pdf = _pdf()
+    xml = _xml()
+    mailbox = _Mailbox({"a1": ("factura.pdf", pdf.data), "a2": ("factura.xml", xml.data)})
+    message = _Message("m-1", datetime(2025, 12, 30, 12, 0, tzinfo=UTC), _SENDER)
+
+    read = await read_mail(mailbox, message, _RECEIVED, _Reader(), _rule, [])
+
+    assert read.files == [
+        MailAttachment(0, MediaFile(pdf.data, "application/pdf", "factura.pdf")),
+        MailAttachment(1, MediaFile(xml.data, "application/xml", "factura.xml")),
+    ]
+    assert [(row.status, row.proposed_name) for row in read.rows] == [("ok", "Factura_F001-123.pdf")]
 
 
 async def test_invoice_with_xml_proposes_factura_name_in_mail_year() -> None:
@@ -84,6 +133,55 @@ async def test_invoice_with_xml_proposes_factura_name_in_mail_year() -> None:
             reason="",
         )
     ]
+
+
+async def test_ok_invoice_row_carries_pdf_position_doc_total_currency_and_issuer() -> None:
+    """R-9.16: an ok invoice row carries the paired PDF position and the XML doc, total, currency, issuer."""
+    read = FileText(
+        "",
+        doc="F001-123",
+        issuer=_RUC,
+        kind="factura",
+        total=Decimal("118.00"),
+        currency="PEN",
+    )
+    reader = _Reader({"factura.xml": read})
+
+    rows = await _classify([_pdf("escaneo.pdf"), _xml()], reader=reader)
+
+    row = rows[0]
+    assert (row.status, row.file_position) == ("ok", 0)
+    assert (row.doc, row.total, row.currency, row.issuer) == (
+        "F001-123",
+        Decimal("118.00"),
+        "PEN",
+        _RUC,
+    )
+
+
+async def test_statement_row_carries_its_pdf_position() -> None:
+    """R-9.16: a statement row carries the mail position of its PDF."""
+    image = MediaFile(data=b"\xff\xd8\xff\xe0foto", mime="image/jpeg", name="foto.jpg")
+
+    rows = await _classify([image, _pdf(_STATEMENT_NAME)])
+
+    assert len(rows) == 1
+    assert rows[0].file_position == 1
+
+
+async def test_needs_human_row_carries_none_of_the_filing_fields() -> None:
+    """R-9.16: a needs-human row keeps the default issuer, position, doc, total and currency."""
+    rows = await _classify([_pdf()])
+
+    assert len(rows) == 1
+    assert rows[0].status == "needs-human"
+    assert (
+        rows[0].issuer,
+        rows[0].file_position,
+        rows[0].doc,
+        rows[0].total,
+        rows[0].currency,
+    ) == (None, None, None, None, None)
 
 
 async def test_invoice_number_in_inventory_is_duplicate() -> None:
@@ -148,6 +246,28 @@ async def test_unreadable_xml_needs_human() -> None:
     broken = MediaFile(data=b"<roto", mime="application/xml", name="roto.xml")
 
     rows = await _classify([_pdf(), broken], reader=_Reader({"roto.xml": FileText("")}))
+
+    assert len(rows) == 1
+    assert (rows[0].status, rows[0].reason) == ("needs-human", "xml unreadable")
+    assert rows[0].proposed_name == "att-1.xml"
+
+
+@pytest.mark.parametrize(
+    ("doc", "issuer"),
+    [
+        ("F001-123\n", _RUC),
+        ("F001/123", _RUC),
+        ("F001-123", "200000000012"),
+        ("F001-123456789", _RUC),
+    ],
+    ids=["newline", "slash", "twelve-digit-issuer", "over-long-number"],
+)
+async def test_invalid_doc_or_issuer_needs_human_not_a_file_name(doc: str, issuer: str) -> None:
+    """R-9.16: a malformed document number or issuer needs a human, reason xml unreadable, anonymous name."""
+    invalid = MediaFile(data=b"<xml/>", mime="application/xml", name="factura.xml")
+    reader = _Reader({"factura.xml": FileText("", doc=doc, issuer=issuer, kind="factura")})
+
+    rows = await _classify([_pdf(), invalid], reader=reader)
 
     assert len(rows) == 1
     assert (rows[0].status, rows[0].reason) == ("needs-human", "xml unreadable")

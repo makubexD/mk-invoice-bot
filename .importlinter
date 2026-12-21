@@ -556,6 +556,7 @@ allowed_importers =
     invoicebot.expenses_load
     invoicebot.google_scopes
     invoicebot.module_switch
+    invoicebot.cli_mailbox_filing
 
 [importlinter:contract:composition-imported-by-composition-only]
 # The contract above sees direct imports only: without this one a chain through composition code would pass.
@@ -569,6 +570,7 @@ protected_modules =
     invoicebot.expenses_load
     invoicebot.google_scopes
     invoicebot.module_switch
+    invoicebot.cli_mailbox_filing
 allowed_importers =
     invoicebot.app
     invoicebot.cli
@@ -577,6 +579,7 @@ allowed_importers =
     invoicebot.expenses_load
     invoicebot.google_scopes
     invoicebot.module_switch
+    invoicebot.cli_mailbox_filing
 
 [importlinter:contract:mk-sunat-one-door]
 name = Only the adapter imports mk_sunat (R-S2)
