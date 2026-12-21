@@ -98,6 +98,7 @@ class _Folders:
     def __init__(self, tree: dict[tuple[str, str], str]) -> None:
         self._tree = tree
         self.calls: list[tuple[str, ...]] = []
+        self.uploaded_data = b""
 
     async def child(self, parent_id: str, name: str) -> _Entry | None:
         """Return the entry called ``name`` in ``parent_id``, or None."""
@@ -108,6 +109,7 @@ class _Folders:
     async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
         """Record the CSV write and return a synthetic id."""
         self.calls.append(("put_file", folder_id, name, mime))
+        self.uploaded_data = data
         return "synthetic-csv-id"
 
 
@@ -300,17 +302,65 @@ def test_inventory_csv_escapes_formula_names() -> None:
     assert [line[2] for line in parsed[1:]] == ["'=SUM(A1)", "'@cmd"]
 
 
-async def test_inventory_csv_refuses_a_folder_inside_the_old_tree() -> None:
+@pytest.mark.parametrize("csv_folder", ["empresa", "facturas", "facturas-2024", "eecc", "exportaciones"])
+async def test_inventory_csv_refuses_a_folder_inside_the_old_tree(csv_folder: str) -> None:
     """R-9.16: a csv_folder that is Empresa, a top folder or a Facturas year is refused unwritten."""
-    for csv_folder in ("empresa", "facturas", "facturas-2024", "eecc", "exportaciones"):
-        folders = _Folders(TREE)
-        conn = _Conn()
+    folders = _Folders(TREE)
+    conn = _Conn()
 
-        with pytest.raises(CsvFolderRefused, match="outside Empresa"):
-            await run_inventory(conn, folders, _walker(FILES), csv_folder=csv_folder)
+    with pytest.raises(CsvFolderRefused, match="outside Empresa"):
+        await run_inventory(conn, folders, _walker(FILES), csv_folder=csv_folder)
 
-        assert conn.executed == 0
-        assert not any(call[0] == "put_file" for call in folders.calls)
+    assert conn.executed == 0
+    assert not any(call[0] == "put_file" for call in folders.calls)
+
+
+async def test_inventory_csv_refuses_a_folder_the_walk_entered() -> None:
+    """R-9.16: a csv_folder that is only a walked deep subfolder is refused unwritten."""
+    folders = _Folders(TREE)
+    conn = _Conn()
+
+    with pytest.raises(CsvFolderRefused, match="outside Empresa"):
+        await run_inventory(
+            conn,
+            folders,
+            _walker(FILES),
+            csv_folder="facturas-2024-lotes",
+            walked_folder_ids=frozenset({"facturas-2024-lotes"}),
+        )
+
+    assert conn.executed == 0
+    assert not any(call[0] == "put_file" for call in folders.calls)
+
+
+async def test_inventory_dedupes_a_file_listed_twice() -> None:
+    """R-9.16: a file listed twice by the walker yields one DB row, one CSV line and one count."""
+    repeated = WalkedFile("synthetic-1", "Factura_F005-3500.pdf", "", None, None)
+    files = {
+        **FILES,
+        "facturas-2024": (repeated, repeated),
+        "facturas-2025": (),
+        "eecc": (),
+        "exportaciones": (),
+    }
+    folders = _Folders(TREE)
+    conn = _Conn()
+
+    counts = await run_inventory(conn, folders, _walker(files), csv_folder="csv-folder")
+
+    assert counts == {("Facturas", "2024"): 1}
+    assert conn.executed == 1
+    parsed = list(csv.reader(io.StringIO(folders.uploaded_data.decode("utf-8"))))
+    assert [line[0] for line in parsed[1:]] == ["synthetic-1"]
+
+
+def test_inventory_csv_escapes_formula_drive_ids() -> None:
+    """R-9.16: a drive_id starting with '-' gets a leading apostrophe in the CSV."""
+    row = InventoryRow("-synthetic-id", "Empresa/Facturas/2024", "scan.pdf", None, None, None, None)
+
+    parsed = list(csv.reader(io.StringIO(inventory_csv([row]).decode("utf-8"))))
+
+    assert parsed[1][0] == "'-synthetic-id"
 
 
 async def test_inventory_refuses_an_existing_csv_before_writing() -> None:

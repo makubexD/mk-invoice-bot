@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import io
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -122,6 +123,17 @@ def _row(walked: WalkedFile, prefix: str) -> InventoryRow:
     )
 
 
+def _unique_rows(rows: Sequence[InventoryRow]) -> list[InventoryRow]:
+    """Return the rows once per ``drive_id``, keeping the first of each and their order (R-9.16)."""
+    seen: set[str] = set()
+    unique: list[InventoryRow] = []
+    for row in rows:
+        if row.drive_id not in seen:
+            seen.add(row.drive_id)
+            unique.append(row)
+    return unique
+
+
 async def _rows_under(walker: Walker, root_id: str, prefix: str) -> list[InventoryRow]:
     """Return the inventory rows of every file the walk of ``root_id`` yields under ``prefix``."""
     return [_row(walked, prefix) async for walked in walker(root_id)]
@@ -208,7 +220,7 @@ def inventory_csv(rows: Sequence[InventoryRow]) -> bytes:
     for row in rows:
         writer.writerow(
             (
-                row.drive_id,
+                escape_formula(row.drive_id),
                 escape_formula(row.folder_path),
                 escape_formula(row.name),
                 row.modified_at or "",
@@ -226,16 +238,20 @@ async def run_inventory(
     walker: Walker,
     *,
     csv_folder: str | None = None,
+    walked_folder_ids: AbstractSet[str] = frozenset(),
 ) -> dict[tuple[str, str | None], int]:
     """Record the inventory of the old Drive tree and return counts per top folder and year (R-9.16).
 
     Rows of files deleted from Drive stay in the table; ``seen_at`` tells them apart.
     Rows are upserted in one transaction by ``drive_id``; the CSV goes to ``csv_folder`` when
-    given. Drive is only read, apart from creating that CSV file (R-G10).
+    given, refusing a folder in the old tree (including any folder the walk entered).
+    Drive is only read, apart from creating that CSV file (R-G10).
     """
     rows, folder_ids = await _collect_inventory(folders, walker)
+    rows = _unique_rows(rows)
     if csv_folder is not None:
-        if csv_folder in folder_ids:
+        # shortcut: folders of years not walked (e.g. Facturas/2023) are not covered
+        if csv_folder in folder_ids or csv_folder in walked_folder_ids:
             raise CsvFolderRefused("the CSV folder must be a private folder outside Empresa")
         if await folders.child(csv_folder, CSV_NAME) is not None:
             raise CsvExists(f"{CSV_NAME} already exists in that folder; remove it first")

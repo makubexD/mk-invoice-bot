@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -118,6 +119,7 @@ def _use(
         account: str,
         *,
         transport: Any = None,
+        entered: set[str] | None = None,
     ) -> AsyncIterator[tuple[_Folders, Callable[[str], AsyncIterator[WalkedFile]]]]:
         yield folders, walker
 
@@ -192,3 +194,26 @@ async def test_reconcile_inventory_run_refuses_an_existing_csv(monkeypatch: pyte
 
     assert code == 1
     assert shown == [f"{CSV_NAME} already exists in that folder; remove it first"]
+
+
+def test_reconcile_inventory_cli_refuses_a_malformed_csv_folder(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """R-9.16: a malformed --csv-folder exits 2 with a parser error that does not echo the value."""
+    parser = argparse.ArgumentParser(prog="invoicebot")
+    args = argparse.Namespace(csv_folder="bad value!")
+
+    with pytest.raises(SystemExit) as exited:
+        cli._reconcile_inventory(
+            parser,
+            Settings(),
+            cast(Config, object()),
+            args,
+            show=lambda line: None,
+            transport=None,
+        )
+
+    assert exited.value.code == 2
+    err = capsys.readouterr().err
+    assert "--csv-folder must be a Drive folder id" in err
+    assert "bad value!" not in err

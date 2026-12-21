@@ -98,6 +98,7 @@ from invoicebot.channels.whatsapp.client import WhatsAppError, whatsapp_secrets
 from invoicebot.channels.whatsapp.setup import CallbackApi, is_callback_url
 from invoicebot.config.loader import load_config, load_directory
 from invoicebot.config.models import (
+    GOOGLE_ID_PATTERN,
     SHEETS_KEY_COLUMN,
     Config,
     Flow,
@@ -678,6 +679,8 @@ def _reconcile_inventory(
     transport: httpx.AsyncBaseTransport | None,
 ) -> int:
     """Run the old Drive tree's inventory (R-9.16); exit 2 when it is not configured."""
+    if args.csv_folder is not None and GOOGLE_ID_PATTERN.fullmatch(args.csv_folder) is None:
+        parser.error("--csv-folder must be a Drive folder id")
     try:
         erp = _erp_in_use(settings)
         account = ExpenseSettings.from_erp(erp).account
@@ -701,6 +704,7 @@ async def _open_reconcile_drive(
     account: str,
     *,
     transport: httpx.AsyncBaseTransport | None = None,
+    entered: set[str] | None = None,
 ) -> AsyncIterator[tuple[GoogleFolders, Walker]]:
     """Yield the account's Drive and its read-only walker, wired as ``expenses_load.google_seams``."""
     google = cfg.google
@@ -717,7 +721,10 @@ async def _open_reconcile_drive(
             load_identity(settings.age_identity_path),
             google.timeout_s,
         )
-        yield GoogleFolders(http, tokens, account=account), partial(walk, http, tokens, account)
+        yield (
+            GoogleFolders(http, tokens, account=account),
+            partial(walk, http, tokens, account, entered=entered),
+        )
 
 
 async def _run_reconcile_inventory(
@@ -733,13 +740,19 @@ async def _run_reconcile_inventory(
     if settings.database_url is None:
         raise ValueError("reconcile-inventory needs DATABASE_URL")
     pool = create_pool(settings.database_url)
+    entered: set[str] = set()
     try:
         await pool.open(wait=True)
         async with (
-            _open_reconcile_drive(settings, cfg, account, transport=transport) as (folders, walker),
+            _open_reconcile_drive(settings, cfg, account, transport=transport, entered=entered) as (
+                folders,
+                walker,
+            ),
             pool.connection() as conn,
         ):
-            counts = await run_inventory(conn, folders, walker, csv_folder=csv_folder)
+            counts = await run_inventory(
+                conn, folders, walker, csv_folder=csv_folder, walked_folder_ids=entered
+            )
     except (MissingFolder, CsvExists, CsvFolderRefused) as err:
         show(str(err))
         return 1
