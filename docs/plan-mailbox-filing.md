@@ -48,7 +48,7 @@ Two CLI commands, built like `mailbox-dry-run` (`cli.py`), logic in `modules/exp
 
 ## Step 1: log table `[worker]`
 
-Files: `migrations/versions/0082_mailbox_filing_log.py` (head on origin/main is 0081), `tests/integration/test_schema.py`.
+Files: `migrations/versions/0083_mailbox_filing_log.py` (head on origin/main is 0082), `tests/integration/test_schema.py`.
 Table `mailbox_filing_log`: `id bigserial primary key`, `batch_id uuid not null`, `run_id uuid not null`, `message_id text
 not null`, `kind text not null check (kind in ('file','book'))`, `folder text`, `name text not null`, `drive_file_id
 text`, `spreadsheet_id text`, `tab text`, `sheet_row integer`, `cells jsonb`, `state text not null check (state in
