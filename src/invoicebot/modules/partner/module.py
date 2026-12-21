@@ -13,15 +13,17 @@ from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, ModuleO
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.partner import ids, screens, texts_es
 from invoicebot.modules.partner.mail import PartnerMail
+from invoicebot.modules.partner.mail_files import FilesSeams
 
 NAME = ids.NAME
 
 
 @dataclass(frozen=True)
 class Handler:
-    """The partner module's handler, holding the seams its screens need (R-PD13)."""
+    """The partner module's handler, holding the seams its screens and mail filing need (R-PD13)."""
 
     seams: screens.Seams
+    files: FilesSeams | None = None
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
         """Open the pressed screen, the command or the home (R-PD13)."""
@@ -36,6 +38,13 @@ def _series(erp: ErpConfig) -> Callable[[str], numbers.Series]:
         return numbers.Series(prefix, timezone, ())
 
     return build
+
+
+def _files_seams(erp: ErpConfig, deps: ModuleDeps) -> FilesSeams | None:
+    """The Drive and mailbox seams for filing mail attachments, or None when one is missing (R-PD11)."""
+    if deps.folders is None or deps.company_mail is None or erp.operations_folder_id is None:
+        return None
+    return FilesSeams(deps.folders, deps.company_mail, erp.operations_folder_id)
 
 
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
@@ -57,7 +66,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         title=texts_es.PARTNER.title,
         commands=(MenuEntry(ids.COMMAND, texts_es.MENU),),
         button_prefix=ids.PREFIX,
-        handle=Handler(seams),
+        handle=Handler(seams, _files_seams(erp, deps)),
         catalog=texts_es.PARTNER,
         text_steps=frozenset(screens.TABLE.steps),
         mail=partner_mail,
