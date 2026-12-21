@@ -91,20 +91,23 @@ text; an approved guarded one passes the gate (use the existing send test's fake
 Test: `uv run pytest -q tests/integration/test_sales_send_gate.py tests/integration/test_sales_send.py` (second file:
 whatever the existing send test is called, `ls tests/integration | grep sales_send`).
 
-## Step 5: Edit lock while pending or approved `[worker]`
+## Step 5: Edit lock while pending, approved or rejected `[worker]`
 
-Files: `src/invoicebot/modules/sales/records.py` (the `editable` helper), `src/invoicebot/modules/sales/drafts.py`
-only if the lock is read there, `tests/integration/test_sales_edit_lock.py` (new).
+Files: `src/invoicebot/modules/sales/drafts.py`, `src/invoicebot/modules/sales/records.py` (the version copy SQL only),
+`src/invoicebot/modules/sales/texts_es.py` and `specs/erp/mvp2b/spec.md` (one new VE text and its row),
+`tests/integration/test_sales_edit_lock.py` (new).
 
-A guarded quotation whose current version is `pending_approval`, `approved` or `rejected` is not editable: `editable`
-(and whatever `drafts.py` uses to refuse editing, `refused_closed`) says no, so line and price screens refuse. A new
-version (`new_version`) starts in `draft` and is editable again; make `new_version` leave the new row at
-`state='draft'` with `approved_by`, `approved_at`, `rate`, `rate_date`, `rate_source`, `returned_note` NULL (a change
-needs a new approval and a new rate, E-D792) and copy `markup_method`, `markup_pct` and each line's `markup_pct`.
-Tests (`R-PD4`, `R-PD8`): editing lines of a pending version is refused; of an approved one refused; of a draft
-allowed; of an unguarded quotation allowed in every state; `new_version` of an approved guarded quotation gives a
-draft with no rate and no approver and the markup kept.
-Test: `uv run pytest -q tests/integration/test_sales_edit_lock.py tests/integration/test_sales_versions.py`.
+Do NOT change `records.EDITABLE` or `records.editable`: `drive._bring_up_to_date` needs them true for an approved
+version at send time. Instead `drafts.draft` (the entry every sales edit screen uses) refuses, after its existing
+checks, a guarded quotation whose current version state is `pending_approval`, `approved` or `rejected`
+(`approval.guarded`, `approval.current_state`): reply the new text and return None. `_NEW_VERSION_SQL` also copies
+`markup_method` and `markup_pct`, `_COPY_LINES_SQL` copies `markup_pct` and `cost_old`; the new version's `state`
+is the default `draft` (the approval fields stay NULL, and its `rate` is overwritten by the next approval, E-D792).
+Known gap (PR note): a change to an approved, unsent quotation has no screen yet (`newver` is for sent quotations).
+Tests (`R-PD4`, `R-PD8`): editing a pending, an approved and a rejected guarded quotation is refused with the text and
+nothing changes; a draft guarded one and an unguarded one in every state are editable as before; `new_version` of a
+guarded version copies the markup fields and leaves `state='draft'`, `approved_by` NULL.
+Test: `uv run pytest -q tests/integration/test_sales_edit_lock.py tests/integration/test_sales_versions.py tests/unit/test_sales_texts.py`.
 
 ## Step 6: Partner texts PD-020 to PD-048 `[inline: user-facing copy]`
 
