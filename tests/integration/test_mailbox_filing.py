@@ -1,0 +1,562 @@
+"""R-9.16: the apply half of the mailbox filing tool against Postgres: files, book rows, skips, refusals."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.expenses_fakes import FakeFolders, FakeSheet
+from invoicebot.kernel.files import FileText, MediaFile
+from invoicebot.modules.expenses.mailbox_dry_run import ReportTarget, Run, scan
+from invoicebot.modules.expenses.mailbox_filing import FilingTarget, Outcome, file_batch
+from invoicebot.modules.expenses.settings import Account, BookSettings
+
+type Conn = AsyncConnection[Any]
+type Pool = AsyncConnectionPool[Conn]
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+_RUC = "20000000001"
+_SENDER = '"Proveedor Uno" <facturas@proveedor.example>'
+_DOMAIN = "proveedor.example"
+_RECEIVED = datetime(2026, 11, 4, 12, 0, tzinfo=UTC)
+_SINCE = date(2026, 1, 1)
+_DOC = "F001-123"
+_FILE_NAME = "Factura_F001-123.pdf"
+_STATEMENT_NAME = "2026-11_BANCO-A_SOL_1234.pdf"
+_BOOK = BookSettings(spreadsheet_id="book-sheet-id", tab="2026", first_row=7)
+_PEN = Account(code="BA-PEN", name="Banco soles", currency="PEN", sheet_code="BCP S/")
+_USD = Account(code="BA-USD", name="Banco dolares", currency="USD", sheet_code="BCP $")
+_ACCOUNTS = (_PEN, _USD)
+
+
+@dataclass(frozen=True)
+class _Message:
+    id: str
+    received_at: datetime
+    sender: str
+
+
+@dataclass(frozen=True)
+class _Attachment:
+    id: str
+    name: str
+    size: int
+
+
+@dataclass(frozen=True)
+class _SentFile:
+    id: str
+    name: str
+    data: bytes
+
+
+class _FakeMailbox:
+    """A DryRunMailbox over synthetic messages that records every call it receives."""
+
+    def __init__(
+        self,
+        messages: Sequence[_Message],
+        attachments: dict[str, list[_Attachment]],
+        blobs: dict[tuple[str, str], bytes],
+    ) -> None:
+        self.calls: list[tuple[str, ...]] = []
+        self._messages = list(messages)
+        self._attachments = attachments
+        self._blobs = blobs
+
+    async def search(self, term: str, top: int) -> list[_Message]:
+        self.calls.append(("search", term, str(top)))
+        return sorted(self._messages, key=lambda message: message.received_at, reverse=True)[:top]
+
+    async def attachments(self, message_id: str) -> list[_Attachment]:
+        self.calls.append(("attachments", message_id))
+        return self._attachments.get(message_id, [])
+
+    async def download(self, message_id: str, attachment_id: str, max_bytes: int) -> bytes:
+        self.calls.append(("download", message_id, attachment_id))
+        return self._blobs[(message_id, attachment_id)]
+
+
+class _FakeReader:
+    """A FileReader returning the FileText mapped to each XML's bytes."""
+
+    def __init__(self, texts: dict[bytes, FileText]) -> None:
+        self._texts = texts
+
+    async def read(self, file: MediaFile) -> FileText:
+        return self._texts[file.data]
+
+
+class _Sink:
+    """A ReportSink that records nothing: the dry-run scan only needs somewhere to put its CSV."""
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        return "csv-file-id"
+
+
+def _pdf(label: str) -> bytes:
+    return b"%PDF-1.4\n" + label.encode()
+
+
+def _xml(label: str = "uno") -> bytes:
+    return f'<Invoice id="{label}"/>'.encode()
+
+
+def _invoice_text(doc: str = _DOC, total: str = "120.00", currency: str = "PEN") -> FileText:
+    return FileText("", doc=doc, issuer=_RUC, kind="factura", total=Decimal(total), currency=currency)
+
+
+def _reader(
+    doc: str = _DOC, total: str = "120.00", currency: str = "PEN", xml: bytes | None = None
+) -> _FakeReader:
+    return _FakeReader({xml if xml is not None else _xml(): _invoice_text(doc, total, currency)})
+
+
+def _statement_rule(name: str) -> tuple[int, str] | None:
+    return (2026, name) if name == _STATEMENT_NAME else None
+
+
+def _mailbox(messages: Sequence[tuple[_Message, Sequence[_SentFile]]]) -> _FakeMailbox:
+    heads = [message for message, _ in messages]
+    attachments = {
+        message.id: [_Attachment(sent.id, sent.name, len(sent.data)) for sent in files]
+        for message, files in messages
+    }
+    blobs = {(message.id, sent.id): sent.data for message, files in messages for sent in files}
+    return _FakeMailbox(heads, attachments, blobs)
+
+
+def _invoice_message(
+    message_id: str = "m-file", *, xml_data: bytes | None = None
+) -> tuple[_Message, tuple[_SentFile, ...]]:
+    return (
+        _Message(message_id, _RECEIVED, _SENDER),
+        (
+            _SentFile("a1", "factura.pdf", _pdf(message_id)),
+            _SentFile("a2", "factura.xml", xml_data if xml_data is not None else _xml()),
+        ),
+    )
+
+
+def _statement_message(
+    message_id: str = "m-statement",
+) -> tuple[_Message, tuple[_SentFile, ...]]:
+    return (
+        _Message(message_id, _RECEIVED, _SENDER),
+        (_SentFile("s1", _STATEMENT_NAME, _pdf(message_id)),),
+    )
+
+
+def _target(folders: FakeFolders, sheet: FakeSheet) -> FilingTarget:
+    return FilingTarget(
+        filer=folders,
+        root_folder_id=folders.root_id,
+        sheets=sheet,
+        book=_BOOK,
+        accounts=_ACCOUNTS,
+    )
+
+
+async def _scan(pool: Pool, run_id: uuid.UUID, mailbox: _FakeMailbox, reader: _FakeReader) -> None:
+    async with pool.connection() as conn, conn.transaction():
+        await scan(
+            mailbox,
+            reader,
+            conn,
+            ReportTarget(sink=_Sink(), csv_folder="csv-folder", escape=lambda cell: cell),
+            run=Run(since=_SINCE, run_id=run_id),
+            statement_rule=_statement_rule,
+        )
+
+
+async def _log_rows(pool: Pool, batch_id: uuid.UUID) -> list[tuple[Any, ...]]:
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT message_id, kind, folder, name, drive_file_id, spreadsheet_id, tab, "
+            "sheet_row, cells, state FROM mailbox_filing_log WHERE batch_id = %s ORDER BY id",
+            (batch_id,),
+        )
+        return list(await cur.fetchall())
+
+
+async def _drive_folder_id(folders: FakeFolders, path: str) -> str:
+    parent = folders.root_id
+    for name in path.split("/"):
+        item = await folders.child(parent, name)
+        assert item is not None, path
+        parent = item.id
+    return parent
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _clean(db_pool: Pool) -> None:
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute("DELETE FROM mailbox_filing_log")
+        await conn.execute("DELETE FROM mailbox_dry_run")
+
+
+async def test_dry_run_only_calls_child_and_reports_would_file(db_pool: Pool) -> None:
+    """R-9.16: apply=False calls only child, writes no sheet or log row and reports would-file."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        mailbox,
+        reader,
+        _statement_rule,
+        _target(folders, sheet),
+        run_id=run_id,
+        batch_id=batch_id,
+        message_ids=["m-file"],
+        apply=False,
+    )
+
+    assert outcomes == [Outcome("m-file", "would-file", "file and book row")]
+    assert folders.calls
+    assert {call[0] for call in folders.calls} == {"child"}
+    assert sheet.writes == []
+    assert await _log_rows(db_pool, batch_id) == []
+
+
+async def test_apply_files_pdf_under_invoices_and_appends_one_book_row(db_pool: Pool) -> None:
+    """R-9.16: apply files the PDF under Empresa/Facturas/2026 and writes one PEN book row."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, ["existing row"])
+
+    outcomes = await file_batch(
+        db_pool,
+        mailbox,
+        reader,
+        _statement_rule,
+        _target(folders, sheet),
+        run_id=run_id,
+        batch_id=batch_id,
+        message_ids=["m-file"],
+        apply=True,
+    )
+
+    assert outcomes == [Outcome("m-file", "filed", "ok")]
+    folder_id = await _drive_folder_id(folders, "Empresa/Facturas/2026")
+    assert folders.files_in(folder_id) == {_FILE_NAME: _pdf("m-file")}
+    puts = [call[1] for call in folders.calls if call[0] == "put_file"]
+    assert len(puts) == 1
+    assert puts[0][1:] == (_FILE_NAME, _pdf("m-file"), "application/pdf")
+    assert len(sheet.writes) == 1
+    spreadsheet_id, tab, row, first_col, values = sheet.writes[0]
+    assert (spreadsheet_id, tab, first_col) == (_BOOK.spreadsheet_id, _BOOK.tab, "A")
+    assert row == 8
+    expected_cells = [
+        "BCP S/",
+        "04/11/2026",
+        "(20000000001) -- F001-123",
+        None,
+        Decimal("120.00"),
+        None,
+        None,
+    ]
+    assert list(values) == expected_cells
+    rows = await _log_rows(db_pool, batch_id)
+    assert len(rows) == 2
+    by_kind = {log_row[1]: log_row for log_row in rows}
+    file_row = by_kind["file"]
+    assert (file_row[0], file_row[2], file_row[3], file_row[9]) == (
+        "m-file",
+        "Empresa/Facturas/2026",
+        _FILE_NAME,
+        "done",
+    )
+    assert file_row[4]
+    book_row = by_kind["book"]
+    assert (book_row[0], book_row[3], book_row[5], book_row[6], book_row[7], book_row[9]) == (
+        "m-file",
+        _FILE_NAME,
+        _BOOK.spreadsheet_id,
+        _BOOK.tab,
+        8,
+        "done",
+    )
+    assert book_row[8] == [
+        "BCP S/",
+        "04/11/2026",
+        "(20000000001) -- F001-123",
+        None,
+        "120.00",
+        None,
+        None,
+    ]
+    items = await folders.children(folder_id)
+    assert [(item.name, item.id) for item in items] == [(_FILE_NAME, file_row[4])]
+
+
+async def test_apply_twice_files_once_books_once_and_skips_already_filed(db_pool: Pool) -> None:
+    """R-9.16: applying the same batch twice files and books once; the second run skips already filed."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    first = await file_batch(
+        db_pool,
+        mailbox,
+        reader,
+        _statement_rule,
+        _target(folders, sheet),
+        run_id=run_id,
+        batch_id=batch_id,
+        message_ids=["m-file"],
+        apply=True,
+    )
+    second = await file_batch(
+        db_pool,
+        mailbox,
+        reader,
+        _statement_rule,
+        _target(folders, sheet),
+        run_id=run_id,
+        batch_id=batch_id,
+        message_ids=["m-file"],
+        apply=True,
+    )
+
+    assert first == [Outcome("m-file", "filed", "ok")]
+    assert second == [Outcome("m-file", "skipped", "already filed")]
+    puts = [call for call in folders.calls if call[0] == "put_file"]
+    assert len(puts) == 1
+    assert len(sheet.writes) == 1
+    assert len(await _log_rows(db_pool, batch_id)) == 2
+
+
+async def test_unknown_changed_and_gone_messages_are_refused(db_pool: Pool) -> None:
+    """R-9.16: an id the run never stored, a changed message and a missing head are refused."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    original = _invoice_message("m-changed", xml_data=_xml("original"))
+    scan_reader = _FakeReader({_xml("original"): _invoice_text()})
+    await _scan(db_pool, run_id, _mailbox([original]), scan_reader)
+    changed = _invoice_message("m-changed", xml_data=_xml("changed"))
+    unknown = _invoice_message("m-unknown", xml_data=_xml("changed"))
+    apply_mailbox = _mailbox([changed, unknown])
+    apply_reader = _FakeReader({_xml("changed"): _invoice_text(doc="F001-999")})
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        apply_mailbox,
+        apply_reader,
+        _statement_rule,
+        _target(folders, sheet),
+        run_id=run_id,
+        batch_id=batch_id,
+        message_ids=["m-unknown", "m-changed", "m-gone"],
+        apply=True,
+    )
+
+    assert outcomes == [
+        Outcome("m-unknown", "refused", "unknown"),
+        Outcome("m-changed", "refused", "changed"),
+        Outcome("m-gone", "refused", "gone"),
+    ]
+    assert folders.calls == []
+    assert sheet.writes == []
+    assert await _log_rows(db_pool, batch_id) == []
+
+
+async def test_existing_file_not_in_log_is_skipped_exists_and_never_written(db_pool: Pool) -> None:
+    """R-9.16: a file of the same name already in Drive and not in the log is skipped exists."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    folder_id = folders.mkdir("root/Empresa/Facturas/2026")
+    await folders.put_file(folder_id, _FILE_NAME, b"another file", "application/pdf")
+    folders.calls.clear()
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        mailbox,
+        reader,
+        _statement_rule,
+        _target(folders, sheet),
+        run_id=run_id,
+        batch_id=batch_id,
+        message_ids=["m-file"],
+        apply=True,
+    )
+
+    assert outcomes == [Outcome("m-file", "skipped", "exists")]
+    assert [call[0] for call in folders.calls if call[0] != "child"] == []
+    assert sheet.writes == []
+    assert await _log_rows(db_pool, batch_id) == []
+    assert folders.files_in(folder_id) == {_FILE_NAME: b"another file"}
+
+
+async def test_leftover_intent_row_skips_interrupted_and_writes_nothing(db_pool: Pool) -> None:
+    """R-9.16: a leftover intent log row makes apply skip interrupted without any write."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "INSERT INTO mailbox_filing_log (batch_id, run_id, message_id, kind, folder, name, state) "
+            "VALUES (%s, %s, %s, 'file', %s, %s, 'intent')",
+            (batch_id, run_id, "m-file", "Empresa/Facturas/2026", _FILE_NAME),
+        )
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        mailbox,
+        reader,
+        _statement_rule,
+        _target(folders, sheet),
+        run_id=run_id,
+        batch_id=batch_id,
+        message_ids=["m-file"],
+        apply=True,
+    )
+
+    assert outcomes == [Outcome("m-file", "skipped", "interrupted")]
+    assert folders.calls == []
+    assert sheet.writes == []
+    rows = await _log_rows(db_pool, batch_id)
+    assert len(rows) == 1
+    assert rows[0][9] == "intent"
+
+
+async def test_statement_pdf_is_filed_under_ecc_with_no_book_row(db_pool: Pool) -> None:
+    """R-9.16: a statement PDF is filed under Empresa/EECC/<year> and writes no book row."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_statement_message()])
+    reader = _FakeReader({})
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        mailbox,
+        reader,
+        _statement_rule,
+        _target(folders, sheet),
+        run_id=run_id,
+        batch_id=batch_id,
+        message_ids=["m-statement"],
+        apply=True,
+    )
+
+    assert outcomes == [Outcome("m-statement", "filed", "ok")]
+    folder_id = await _drive_folder_id(folders, "Empresa/EECC/2026")
+    assert folders.files_in(folder_id) == {_STATEMENT_NAME: _pdf("m-statement")}
+    assert sheet.writes == []
+    rows = await _log_rows(db_pool, batch_id)
+    assert len(rows) == 1
+    assert (rows[0][1], rows[0][2], rows[0][3], rows[0][9]) == (
+        "file",
+        "Empresa/EECC/2026",
+        _STATEMENT_NAME,
+        "done",
+    )
+
+
+async def test_invoice_without_account_for_currency_is_filed_with_no_book_row(db_pool: Pool) -> None:
+    """R-9.16: an invoice in a currency with no active account is filed with reason no book row."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader(currency="EUR", total="100.00")
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        mailbox,
+        reader,
+        _statement_rule,
+        _target(folders, sheet),
+        run_id=run_id,
+        batch_id=batch_id,
+        message_ids=["m-file"],
+        apply=True,
+    )
+
+    assert outcomes == [Outcome("m-file", "filed", "no book row")]
+    folder_id = await _drive_folder_id(folders, "Empresa/Facturas/2026")
+    assert folders.files_in(folder_id) == {_FILE_NAME: _pdf("m-file")}
+    assert sheet.writes == []
+    rows = await _log_rows(db_pool, batch_id)
+    assert len(rows) == 1
+    assert (rows[0][1], rows[0][9]) == ("file", "done")
+
+
+async def test_usd_invoice_puts_total_in_column_g_not_e(db_pool: Pool) -> None:
+    """R-9.16: a USD invoice writes its total in column G of the book and leaves column E empty."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader(currency="USD", total="200.00")
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        mailbox,
+        reader,
+        _statement_rule,
+        _target(folders, sheet),
+        run_id=run_id,
+        batch_id=batch_id,
+        message_ids=["m-file"],
+        apply=True,
+    )
+
+    assert outcomes == [Outcome("m-file", "filed", "ok")]
+    assert len(sheet.writes) == 1
+    _, _, _, _, values = sheet.writes[0]
+    cells = list(values)
+    assert len(cells) == 7
+    assert cells == [
+        "BCP $",
+        "04/11/2026",
+        "(20000000001) -- F001-123",
+        None,
+        None,
+        None,
+        Decimal("200.00"),
+    ]
+    assert cells[4] is None
+    assert cells[6] == Decimal("200.00")
