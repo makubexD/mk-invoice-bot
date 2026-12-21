@@ -184,8 +184,13 @@ async def _open(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 
 @screen("back")
 async def _back(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """ "Volver": the card, and the question left behind no longer takes what is typed (R-K46)."""
-    await ctx.close_focus()
+    """ "Volver": the card, and the question left behind no longer takes what is typed (R-K46).
+
+    A stale "Volver" of another operation leaves the question now open untouched.
+    """
+    asked = ctx.focus.state.get("operation") if ctx.focus is not None else None
+    if asked is None or str(asked) == arg:
+        await ctx.close_focus()
     await _open(ctx, seams, _msg, arg)
 
 
