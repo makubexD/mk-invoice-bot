@@ -293,6 +293,17 @@ Precondition: `sales` on with a quotation that can be accepted (Ventas flow, end
 13. Check Drive: folder `<number>_<customer>` has `3_Carga`, `4_Documentos`, `5_Correos`; files named `<number>_<kind>[_<doc>].<ext>` (R-E9); the packing list Sheet and PDF; mail in the booking thread via "Más" → "Correos" (EM-542; shown only once the booking has a mail, and not after closing, when the card has only "Archivos"; Drive, Sheet and mail are **[manual]**). Check /admin: "Permisos" → "Ver permisos" shows the forwarder with only "Contenedor".
 14. Clean up, on a shipment that is not closed: in Ventas "Anular" the quotation ("Solo anular"); the shipment card then shows EM-033 "Venta anulada en Ventas." and "Anular embarque" (admin; EM-012 "¿Anular este embarque? Los archivos se conservan.").
 
+## Impuestos (`/impuestos`, module `tax`): pending walk
+
+**Pending:** the module is off; walk this only after the owner turns it on ([turn-on.md, "11. `tax`"](turn-on.md#11-tax-impuestos)). Record the result here once done. Only the admin sees these screens; the bot never pays, declares or works out a tax.
+
+1. **[manual]** Drive. Make the folder, share it with the bot's Google account, send its link in /admin "Módulos" > "Impuestos" > "Datos"; expect the bot to check the folder before saving. "Encender" > "Confirmar"; the bot restarts and the card says "encendido".
+2. [admin] `/impuestos`; pick last month (months before "Primer mes de impuestos" are not offered). Attach the accountants' guide and type its amount; the month shows that amount.
+3. [admin] "Marcar pago": tap the bank-book row that paid it. A month with an amount and no payment is named in the 08:00 summary (check the next morning).
+4. [admin] "Devoluciones" lists the export IGV refund requests until a bank inflow is marked.
+5. [admin] Edge: from `/correo`, a mail with those files > "Un mes de impuestos" files them to a month.
+6. [check /admin] A non-admin typing `/impuestos` gets no screen.
+
 ## Captura (invoice photo on WhatsApp)
 
 Precondition: capture is always on; the sender has a profile allowed to use a flow (R-3.8, else BR-R05 "No tienes permiso para registrar comprobantes de {flow}…"). Role: any registered sender (owner or user). Use a synthetic or your own real invoice photo, never a shared one.
