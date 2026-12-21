@@ -29,6 +29,7 @@ from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.partner import api, ids, store, texts_es
 from invoicebot.modules.partner import module as partner_module
 from invoicebot.modules.sales import api as sales_api
+from invoicebot.modules.sales import records
 from invoicebot.sunat.fake import FakeSunat
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -89,8 +90,10 @@ async def _quote(
     *,
     lines: list[sales_api.Line],
     markup: bool = True,
+    method: str = "on_total",
+    line_pcts: tuple[Decimal | None, ...] = (),
 ) -> tuple[int, int, str]:
-    """Grant ``ana`` colaborador for a company, start the quotation and optionally set on_total 15 %."""
+    """Grant ``ana`` colaborador for a company, start the quotation and optionally set its markup."""
     ana = await chat.ready()
     async with pool.connection() as conn:
         await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (ana,))
@@ -103,7 +106,9 @@ async def _quote(
         )
         version = await sales_api.current_version(conn, quote.id)
         assert version is not None
-        if markup:
+        if markup and method == "per_line":
+            await sales_api.set_markup(conn, version.id, "per_line", None, list(line_pcts))
+        elif markup:
             await sales_api.set_markup(conn, version.id, "on_total", Decimal("15"), [])
         await conn.commit()
     return quote.id, version.id, quote.number
@@ -209,6 +214,107 @@ async def test_submit_without_lines_or_markup_answers_pd028(
     assert refused.rule_id == texts_es.NOTHING_TO_SUBMIT
     assert await _owner_messages(db_pool, texts_es.ASK_APPROVAL) == []
     assert await _state(db_pool, version_id) == "draft"
+
+
+@pytest.mark.parametrize(
+    ("lines", "line_pcts"),
+    [
+        (
+            [MANTEL, sales_api.Line("Sin costo ejemplo", Decimal("1"))],
+            (Decimal("15"), Decimal("20")),
+        ),
+        (
+            [MANTEL, sales_api.Line("Sin margen ejemplo", Decimal("1"), cost_pen=Decimal("10"))],
+            (Decimal("15"), None),
+        ),
+    ],
+    ids=["no-cost", "no-markup"],
+)
+async def test_submit_per_line_with_a_gap_answers_pd028(
+    db_pool: Pool,
+    tmp_path: Path,
+    lines: list[sales_api.Line],
+    line_pcts: tuple[Decimal | None, ...],
+) -> None:
+    """R-PD4: Enviar al dueño with a per_line line missing markup or cost answers PD-028."""
+    chat = _chat(db_pool, tmp_path, "ana")
+    quote_id, version_id, _ = await _quote(db_pool, chat, lines=lines, method="per_line", line_pcts=line_pcts)
+
+    [refused] = await chat.press(f"{ids.PREFIX}submit_{quote_id}")
+
+    assert refused.rule_id == texts_es.NOTHING_TO_SUBMIT
+    assert await _owner_messages(db_pool, texts_es.ASK_APPROVAL) == []
+    assert await _state(db_pool, version_id) == "draft"
+
+
+async def test_a_typed_line_after_submit_answers_pd049_and_leaves_the_version_unchanged(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-PD4: a line typed after the quotation was submitted answers PD-049 and adds nothing."""
+    chat = _chat(db_pool, tmp_path, "ana")
+    ana = await chat.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (ana,))
+        await kernel_store.grant(conn, ana, ids.AREA, OWNER, NOW)
+        company = await store.create_company(conn, COMPANY)
+        await store.set_person_company(conn, ana, company)
+        operation_id, _ = await store.create_operation(conn, company, 401)
+        await conn.commit()
+    [asked] = await chat.press(f"{ids.PREFIX}blank_{operation_id}")
+    assert asked.rule_id == texts_es.ASK_LINE
+    [first] = await chat.send("Mantel ejemplo; 3; 3100")
+    assert first.rule_id == texts_es.LINE_ADDED
+    async with db_pool.connection() as conn:
+        row = await (
+            await conn.execute(
+                """
+                SELECT q.id, v.id
+                FROM sales_quotes q
+                JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
+                """
+            )
+        ).fetchone()
+        assert row is not None
+        quote_id, version_id = int(row[0]), int(row[1])
+        assert await sales_api.move(conn, version_id, "draft", "pending_approval")
+        await conn.commit()
+
+    [refused] = await chat.send("Servilleta ejemplo; 1; 10")
+
+    assert refused.rule_id == texts_es.ALREADY_DECIDED
+    async with db_pool.connection() as conn:
+        focus = await (
+            await conn.execute("SELECT count(*) FROM k_focus WHERE profile_id = %s", (ana,))
+        ).fetchone()
+        assert focus is not None
+        assert focus[0] == 0
+        cur = await conn.execute(
+            "SELECT text FROM sales_lines WHERE version_id = %s ORDER BY position", (version_id,)
+        )
+        assert [row[0] for row in await cur.fetchall()] == ["Mantel ejemplo"]
+    assert await _state(db_pool, version_id) == "pending_approval"
+    assert quote_id > 0
+
+
+async def test_a_stale_version_id_on_aprobar_answers_pd049_and_approves_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-PD4: Aprobar with a version id that is no longer current answers PD-049 and approves nothing."""
+    chat = _chat(db_pool, tmp_path, "ana")
+    quote_id, version_id, _ = await _quote(db_pool, chat, lines=[MANTEL])
+    assert (await chat.press(f"{ids.PREFIX}submit_{quote_id}"))[0].rule_id == texts_es.SUBMITTED
+    async with db_pool.connection() as conn:
+        quote = await sales_api.get_quote(conn, quote_id)
+        assert quote is not None
+        await records.new_version(conn, sales_api.By("ana", NOW), quote)
+        await conn.commit()
+    owner = _chat(db_pool, tmp_path, OWNER)
+
+    owner.at(NOW)
+    [refused] = await owner.press(f"{ids.OWNER_PREFIX}approve_{version_id}")
+
+    assert refused.rule_id == texts_es.ALREADY_DECIDED
+    assert await _state(db_pool, version_id) == "pending_approval"
 
 
 async def test_detail_lists_the_lines_for_the_owner(db_pool: Pool, tmp_path: Path) -> None:

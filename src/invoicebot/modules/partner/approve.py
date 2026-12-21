@@ -74,7 +74,7 @@ async def approve_with_rate(ctx: ModuleContext, version_id: int, rate: Rate) -> 
     quote_id = await store.quote_of_version(ctx.conn, version_id)
     quote = None if quote_id is None else await sales_api.get_quote(ctx.conn, quote_id)
     version = None if quote is None else await sales_api.current_version(ctx.conn, quote.id)
-    if quote is None or version is None:
+    if quote is None or version is None or version.id != version_id:
         await ctx.reply(texts_es.ALREADY_DECIDED)
         return
     lines = await sales_api.quote_lines(ctx.conn, quote.id)

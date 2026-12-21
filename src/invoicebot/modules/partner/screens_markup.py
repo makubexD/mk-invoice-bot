@@ -238,6 +238,11 @@ async def _submit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
     if not lines or version.markup_method is None:
         await ctx.reply(texts_es.NOTHING_TO_SUBMIT)
         return
+    if version.markup_method == "per_line" and any(
+        line.markup_pct is None or line.cost_pen is None for line in lines
+    ):
+        await ctx.reply(texts_es.NOTHING_TO_SUBMIT)
+        return
     try:
         rate = await seams.sunat.exchange_rate(kernel_screens.today(ctx))
     except SunatPortError:
@@ -247,6 +252,7 @@ async def _submit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
         )
         return
     if not await sales_api.move(ctx.conn, version.id, "draft", "pending_approval"):
+        await ctx.close_focus()
         await ctx.reply(texts_es.ALREADY_DECIDED)
         return
     priced = _priced(lines)
@@ -275,7 +281,10 @@ async def _typed_total(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, t
     if pct is None:
         await ctx.reply(texts_es.BAD_MARKUP)
         return
-    await sales_api.set_markup(ctx.conn, version.id, "on_total", pct, [])
+    if not await sales_api.set_markup(ctx.conn, version.id, "on_total", pct, []):
+        await ctx.close_focus()
+        await ctx.reply(texts_es.ALREADY_DECIDED)
+        return
     await ctx.close_focus()
     await _show_preview(ctx, seams, quote)
 
@@ -300,7 +309,13 @@ async def _typed_line(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, te
         await ctx.reply(texts_es.BAD_MARKUP)
         return
     answered = [*pcts, str(pct)]
-    await sales_api.set_markup(ctx.conn, version.id, "per_line", None, [Decimal(one) for one in answered])
+    stored = await sales_api.set_markup(
+        ctx.conn, version.id, "per_line", None, [Decimal(one) for one in answered]
+    )
+    if not stored:
+        await ctx.close_focus()
+        await ctx.reply(texts_es.ALREADY_DECIDED)
+        return
     if index + 1 < len(lines):
         await _ask_line(ctx, quote.id, lines, index + 1, answered)
         return

@@ -74,6 +74,7 @@ _QUOTE_LINES_SQL = """
 _SET_MARKUP_SQL = "UPDATE sales_versions SET markup_method = %s, markup_pct = %s WHERE id = %s"
 _SET_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = %s WHERE version_id = %s AND position = %s"
 _CLEAR_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = NULL WHERE version_id = %s"
+_LOCK_VERSION_STATE_SQL = "SELECT state FROM sales_versions WHERE id = %s FOR UPDATE"
 _CURRENT_VERSION_SQL = """
     SELECT v.id, v.state, v.markup_method, v.markup_pct
     FROM sales_quotes q
@@ -258,18 +259,27 @@ async def start_quote(  # noqa: PLR0913  # the plan fixes this signature (step 7
     return quote
 
 
+async def _draft_for_update(conn: AsyncConnection[Any], version_id: int) -> bool:
+    """Lock the version row and say whether it is still a draft (R-PD4)."""
+    row = await (await conn.execute(_LOCK_VERSION_STATE_SQL, (version_id,))).fetchone()
+    return row is not None and str(row[0]) == "draft"
+
+
 async def append_line(
     conn: AsyncConnection[Any], by_person: str, now: datetime, quote_id: int, line: Line
-) -> None:
-    """Append one unpriced line to the quotation's current version (R-PD5)."""
+) -> bool:
+    """Append one unpriced line to the current version; False unless it is a draft (R-PD4, R-PD5)."""
     if line.price is not None:
         raise ValueError("a collaborator's quotation keeps unpriced lines")
     quote = await records.get_quote(conn, quote_id, lock=True)
     if quote is None:
         raise LookupError(f"no quotation {quote_id}")
     version = await records.current_version(conn, quote)
+    if not await _draft_for_update(conn, version.id):
+        return False
     kept = await records.version_lines(conn, version.id)
     await records.replace_lines(conn, By(by_person, now), quote, [*kept, line])
+    return True
 
 
 async def quote_lines(conn: AsyncConnection[Any], quote_id: int) -> list[QuoteLine]:
@@ -304,17 +314,21 @@ async def set_markup(
     method: str,
     pct: Decimal | None,
     line_pcts: Sequence[Decimal | None],
-) -> None:
-    """Store the version's markup method and percent and, for ``per_line``, each line's percent (R-PD6).
+) -> bool:
+    """Store the markup method and percent and, for ``per_line``, each line's percent (R-PD4, R-PD6).
 
     ``pct`` is the single percent of ``on_total``; ``line_pcts`` are the per-line percents in line
-    order. ``on_total`` clears any line percent left by an earlier choice.
+    order. ``on_total`` clears any line percent left by an earlier choice. Returns False and changes
+    nothing when the version is not a draft.
     """
     if method not in _MARKUP_METHODS:
         raise ValueError(f"unknown markup method: {method!r}")
+    if not await _draft_for_update(conn, version_id):
+        return False
     await conn.execute(_SET_MARKUP_SQL, (method, pct, version_id))
     if method == "on_total":
         await conn.execute(_CLEAR_LINE_MARKUP_SQL, (version_id,))
-        return
+        return True
     for position, line_pct in enumerate(line_pcts, start=1):
         await conn.execute(_SET_LINE_MARKUP_SQL, (line_pct, version_id, position))
+    return True

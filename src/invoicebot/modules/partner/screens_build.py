@@ -422,7 +422,10 @@ async def _typed_line(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, te
         )
         quote_id = quote.id
     else:
-        await sales_api.append_line(ctx.conn, ctx.person, ctx.now, quote_id, line)
+        if not await sales_api.append_line(ctx.conn, ctx.person, ctx.now, quote_id, line):
+            await ctx.close_focus()
+            await ctx.reply(texts_es.ALREADY_DECIDED)
+            return
     lines = (_state_int(state, "lines") or 0) + 1
     await ctx.set_focus(LINE_STEP, {"operation_id": operation_id, "quote_id": quote_id, "lines": lines})
     await ctx.reply(
