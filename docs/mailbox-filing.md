@@ -17,8 +17,11 @@ invoicebot mailbox-dry-run --since 2026-11-01 --csv-folder <drive-folder-id>
 
 It reads the mailbox since that date, classifies each attachment and records one row per attachment in the
 `mailbox_dry_run` table under a new run id. It also writes `mailbox_dry_run.csv` to the Drive folder (`message_id`,
-`date`, `sender_domain`, `attachment_kind`, `proposed_folder`, `proposed_name`, `status`, `reason`). Each row is `ok`,
-`needs-human` or `duplicate`; only `ok` rows are ever filed. The dry run writes no Drive files and no book rows.
+`date`, `sender_domain`, `attachment_kind`, `proposed_folder`, `proposed_name`, `status`, `reason`, `issuer`, `doc`,
+`total`, `currency`). Each row is `ok`, `needs-human` or `duplicate`; only `ok` rows are ever filed. An invoice whose
+XML buyer is not the company RUC (`owner.ruc`) is `needs-human` with reason `buyer mismatch` and is never filed;
+`--apply` runs the same check, so a buyer change after approval is refused as `changed`. The dry run writes no Drive
+files and no book rows.
 
 Find the run id you are about to approve in the database (each run has its own `created_at`):
 
@@ -30,6 +33,8 @@ ORDER BY created_at DESC;
 
 Review the CSV, pick the messages whose `ok` rows you approve, and note the run id. Approve a message id only after
 checking its sender: the sender header can be forged, so a domain match alone is not proof the mail is genuine.
+Before approving, also check the row's issuer, total and currency: the book row is built from them, and the mail may
+be forged.
 
 ## 2. Batch file shape
 
@@ -95,19 +100,19 @@ counts only; never RUCs, names or amounts.
 
 Each outcome's action is `filed`, `would-file` (dry run), `skipped`, `refused` or `failed`, with a reason:
 
-| Reason          | Action    | Meaning                                                                                                           |
-| --------------- | --------- | ----------------------------------------------------------------------------------------------------------------- |
-| `ok`            | `filed`   | The file (and its book row when planned) was written.                                                             |
-| `no book row`   | `filed`   | The PDF was written; the invoice's book row was skipped for lack of data or account.                              |
-| `already filed` | `skipped` | A done log row already exists for that message, kind and name; filing is idempotent.                              |
-| `exists`        | `skipped` | A file of that name is already in the target folder and is not in the log; it is never adopted.                   |
-| `interrupted`   | `skipped` | An `intent` row from a crash is still live for that file; it stays blocked until a person looks.                  |
-| `changed`       | `refused` | The fresh `ok` rows differ in (kind, folder, name) from the run's stored `ok` rows; the message is refused whole. |
-| `unknown`       | `refused` | The run has no stored `ok` row for that message; it is not what the owner approved.                               |
-| `gone`          | `refused` | The message is no longer found in the mailbox, including one older than the search window.                        |
-| `unreadable`    | `refused` | The message could not be read.                                                                                    |
-| `failed`        | `failed`  | A Drive, Sheets or Mail call failed for that item; the batch goes on and the command exits 1.                     |
-| `edited`        | `skipped` | Undo only: the book row was changed after filing, so it is not cleared.                                           |
+| Reason          | Action    | Meaning                                                                                                            |
+| --------------- | --------- | ------------------------------------------------------------------------------------------------------------------ |
+| `ok`            | `filed`   | The file (and its book row when planned) was written.                                                              |
+| `no book row`   | `filed`   | The PDF was written; the invoice's book row was skipped for lack of data or account.                               |
+| `already filed` | `skipped` | A done log row already exists for that message, kind and name; filing is idempotent.                               |
+| `exists`        | `skipped` | A file of that name is already in the target folder and is not in the log; it is never adopted.                    |
+| `interrupted`   | `skipped` | An `intent` row from a crash is still live for that file; it stays blocked until a person looks.                   |
+| `changed`       | `refused` | The fresh `ok` rows differ in (kind, folder, name) from the run's stored `ok` rows; the message is refused whole.  |
+| `unknown`       | `refused` | The run has no stored `ok` row for that message; it is not what the owner approved.                                |
+| `gone`          | `refused` | The message is no longer found in the mailbox, including one older than the search window.                         |
+| `unreadable`    | `refused` | The message could not be read.                                                                                     |
+| `failed`        | `failed`  | A Drive, Sheets or Mail call failed for that item; the batch goes on and the command exits 1.                      |
+| `edited`        | `skipped` | Undo only: the book row was changed after filing, so it is not cleared.                                            |
 | `other folder`  | `skipped` | Undo only: the row's folder differs from the folder the dry run planned for that message; the file is not trashed. |
 | `other book`    | `skipped` | Undo only: the row's book or tab differs from the configured ones; the book row is not cleared.                    |
 
@@ -163,7 +168,7 @@ Undo works through the `mailbox_filing_log` rows of that batch, newest first:
   file that was already deleted from Drive shows as `gone` and the log row is stamped `undone`. A row whose folder
   differs from the folder the dry run planned for that message is skipped with reason `other folder`, and its file
   is not trashed. If the dry-run row of the run was deleted, undo skips every file row with a folder as `other
-  folder` and nothing is trashed, so keep dry-run rows until undo is done.
+folder` and nothing is trashed, so keep dry-run rows until undo is done.
 - **Book row:** columns A to K are read. Columns A to G are cleared only when every cell still equals the value the
   log recorded, and columns H to K (notes) must all be empty. A row edited meanwhile or carrying a note is skipped
   with reason `edited` and left as it is. A row whose book or tab differs from the configured ones is skipped with
