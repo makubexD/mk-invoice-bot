@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 
 _RUC = re.compile(r"(?<!\d)((?:10|15|17|20)\d{9})(?!\d)")
-_SERIE_NUMERO = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]+\d+-\d+)(?![A-Za-z0-9])")
+_SERIE_NUMERO = re.compile(r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{3}-\d{1,8})(?!\d)")
 
 
 @dataclass(frozen=True)
