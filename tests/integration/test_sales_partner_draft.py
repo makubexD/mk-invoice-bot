@@ -273,6 +273,7 @@ async def test_a_given_thread_saves_the_draft_in_it_with_the_pdf_and_registers_i
     (pdf,) = rig.mail.drafts[draft_id][0].files
     assert pdf.mime == "application/pdf"
     assert pdf.name.endswith(".pdf")
+    assert result.file_name == pdf.name
 
 
 async def test_no_thread_saves_a_draft_in_a_fresh_thread(db_pool: Pool, tmp_path: Path) -> None:
@@ -283,12 +284,16 @@ async def test_no_thread_saves_a_draft_in_a_fresh_thread(db_pool: Pool, tmp_path
     result = await partner_draft.write_approved_draft(rig.task, rig.seams, quote_id, None, By("o", NOW))
 
     assert isinstance(result, partner_draft.ApprovedDraft)
-    assert result.subject is None
     assert result.count == 0
     draft_id, thread_id, record = await _state(db_pool, quote_id)
     assert draft_id is not None
     assert thread_id is not None
     assert record == str(quote_id)
+    draft = rig.mail.drafts[draft_id][0]
+    assert result.subject == draft.subject
+    assert "Cotización" in result.subject
+    assert result.file_name == draft.files[0].name
+    assert result.file_name.endswith(".pdf")
 
 
 async def test_request_thread_returns_the_requests_thread(db_pool: Pool, tmp_path: Path) -> None:

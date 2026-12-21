@@ -79,6 +79,7 @@ _SET_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = %s WHERE version_id 
 _CLEAR_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = NULL WHERE version_id = %s"
 _LOCK_VERSION_STATE_SQL = "SELECT state FROM sales_versions WHERE id = %s FOR UPDATE"
 _REQUEST_THREAD_SQL = "SELECT thread_id FROM sales_mail_requests WHERE quote_id = %s"
+_QUOTE_OPERATION_SQL = "SELECT operation_id FROM sales_quotes WHERE id = %s"
 _CUSTOMER_THREADS_SQL = """
     SELECT thread_id FROM sales_mail_requests
     WHERE customer_id = %s
@@ -130,6 +131,7 @@ __all__ = [
     "payment_button",
     "pdf_link",
     "quote_lines",
+    "quote_operation",
     "rate_line",
     "reject",
     "release",
@@ -231,6 +233,12 @@ async def filed_documents(conn: AsyncConnection[Any], number: str) -> list[Docum
 async def containers(conn: AsyncConnection[Any]) -> list[tuple[int, str]]:
     """The accepted quotations as (id, number), newest first: what a gasto may belong to (R-W6)."""
     return [(found.id, found.number) for found in reversed(await records.accepted_sales(conn))]
+
+
+async def quote_operation(conn: AsyncConnection[Any], quote_id: int) -> int | None:
+    """The partner operation the quotation belongs to, or None when it has none (R-PD10)."""
+    row = await (await conn.execute(_QUOTE_OPERATION_SQL, (quote_id,))).fetchone()
+    return None if row is None or row[0] is None else int(row[0])
 
 
 async def request_thread(conn: AsyncConnection[Any], quote_id: int) -> str | None:

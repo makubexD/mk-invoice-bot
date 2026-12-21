@@ -30,9 +30,10 @@ class ApprovedDraft:
     """What writing the approved version's draft came to, for the owner's notice (R-PD10)."""
 
     thread_id: str
-    subject: str | None
+    subject: str
     count: int
     link: str
+    file_name: str
 
 
 async def write_approved_draft(
@@ -71,7 +72,11 @@ async def write_approved_draft(
     if isinstance(saved, ReadMail):
         return None
     messages = await seams.mail.thread_messages(saved.thread_id)
-    subject = await thread_subject(seams, saved.thread_id)
+    subject = await thread_subject(seams, saved.thread_id) or draft.subject
     return ApprovedDraft(
-        saved.thread_id, subject, len(messages), replies.thread_link(seams.account, saved.thread_id)
+        saved.thread_id,
+        subject,
+        len(messages),
+        replies.thread_link(seams.account, saved.thread_id),
+        pdf.name,
     )

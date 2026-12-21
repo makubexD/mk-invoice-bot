@@ -478,6 +478,7 @@ class _OwnerScreens:
                 msg=msg,
                 version_id=version_id,
                 today=kernel_screens.today(ctx),
+                draft_writer=seams.draft_writer,
             )
         )
 
@@ -554,7 +555,7 @@ class _OwnerScreens:
         )
 
     async def typed_rate(
-        self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, text: str
+        self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, text: str
     ) -> None:
         """Read the typed rate and approve with it; a bad rate keeps the step (R-PD8)."""
         version_id = _state_int(None if ctx.focus is None else ctx.focus.state, "version_id")
@@ -568,7 +569,10 @@ class _OwnerScreens:
             return
         await ctx.close_focus()
         await approve_mod.approve_with_rate(
-            ctx, version_id, sales_api.Rate(value, kernel_screens.today(ctx), "typed")
+            ctx,
+            version_id,
+            sales_api.Rate(value, kernel_screens.today(ctx), "typed"),
+            seams.draft_writer,
         )
 
 
