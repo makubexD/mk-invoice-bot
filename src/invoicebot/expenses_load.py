@@ -27,6 +27,7 @@ from invoicebot.modules.expenses.reconcile_compare import (
     SheetSpec,
     run_compare,
 )
+from invoicebot.modules.expenses.reconcile_exceptions import run_exceptions
 from invoicebot.secrets import SecretStore, load_identity
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
@@ -194,6 +195,52 @@ async def run_compare_command(
         return 1
     except (AuthRequired, GoogleError, StorageUnavailable, httpx.HTTPError, psycopg.Error) as err:
         show(_COMPARE_FAILED.format(kind=type(err).__name__))
+        return 1
+    finally:
+        await pool.close()
+    for kind, count in counts.items():
+        show(f"{kind}: {count}")
+    return 0
+
+
+_EXCEPTIONS_FAILED = "reconcile-exceptions: the report could not run ({kind})"
+
+
+@dataclass(frozen=True)
+class ExceptionsRun:
+    """What one ``reconcile-exceptions`` run was asked to do."""
+
+    first: str
+    last: str
+    csv_folder: str
+
+
+async def run_exceptions_command(
+    settings: Settings,
+    cfg: Config,
+    erp: ErpConfig,
+    run: ExceptionsRun,
+    *,
+    opener: Opener,
+    show: Callable[[str], None],
+) -> int:
+    """List the stored exceptions and statement gaps for ``run.first``..``run.last`` (R-9.16).
+
+    Returns 0 done, 1 when the report could not run; the counts print one ``kind: count`` line each.
+    """
+    if settings.database_url is None:
+        raise ValueError("reconcile-exceptions needs DATABASE_URL")
+    account = api.account_of_erp(erp)
+    pool = create_pool(settings.database_url)
+    await pool.open(wait=True)
+    try:
+        async with opener(settings, cfg, account) as (folders, _sheets), pool.connection() as conn:
+            counts = await run_exceptions(conn, folders, run.csv_folder, escape_formula, run.first, run.last)
+    except CsvExists as err:
+        show(str(err))
+        return 1
+    except (AuthRequired, GoogleError, StorageUnavailable, httpx.HTTPError, psycopg.Error) as err:
+        show(_EXCEPTIONS_FAILED.format(kind=type(err).__name__))
         return 1
     finally:
         await pool.close()
