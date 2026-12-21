@@ -130,6 +130,24 @@ async def test_cancelling_inside_hold_releases_the_lock(db_pool: Pool, lock_name
         assert again is True
 
 
+async def test_cancelling_inside_held_shared_releases_the_lock(db_pool: Pool, tx: Tx) -> None:
+    """R-9.16: cancelling a task inside held_shared releases the shared lock."""
+    entered = asyncio.Event()
+
+    async def worker() -> None:
+        async with held_shared(tx, BOOK_FILING_LOCK):
+            entered.set()
+            await asyncio.sleep(60)
+
+    task = asyncio.create_task(worker())
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    async with hold(db_pool, BOOK_FILING_LOCK) as exclusive:
+        assert exclusive is True
+
+
 async def test_broken_connection_keeps_body_error_and_releases_the_lock(
     db_pool: Pool, lock_name: str
 ) -> None:

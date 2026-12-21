@@ -65,8 +65,10 @@ Then apply it. `--apply` takes a Postgres advisory lock, so while another tool r
 start (exit 1, `mailbox-file: another run holds the book lock`) before any Drive, Mail or Sheets call. It also
 refuses to start while a bot book writer holds the lock shared (exit 1); rerun it a moment later. While a `--apply`
 run holds the lock, a bot book write raises `BookLocked` (a retryable `StorageUnavailable`): nothing is written and
-the owner may see the usual "try again" failure. Stopping the bot is no longer needed. A dry run does not take the
-lock.
+the owner may see the usual "try again" failure. Stopping the bot is no longer needed. While `--apply` runs, the
+bot's book reads that need the lock fail with a retryable error; the daily run and the book sync may then alert
+admins (a storage-unavailable alert) and the daily month check waits until the next day, so avoid starting `--apply`
+near the daily run or the sync. A dry run does not take the lock.
 
 ```sh
 invoicebot mailbox-file --run-id 00000000-0000-4000-8000-000000000001 --batch approved.txt --apply
@@ -163,7 +165,8 @@ Then apply it. `--apply` takes the same Postgres advisory lock as `mailbox-file`
 tool run holds it (exit 1, `mailbox-unfile: another run holds the book lock`) or while a bot book writer holds it
 shared (exit 1); rerun it a moment later. While a `--apply` run holds the lock, a bot book write raises `BookLocked`
 (a retryable `StorageUnavailable`): nothing is written and the owner may see the usual "try again" failure.
-Stopping the bot is no longer needed. Run undo before the next book sync: the daily sync reads the rows this tool wrote as the owner's rows
+Stopping the bot is no longer needed (see the caveat about the daily run and the book sync in section 3). Run undo
+before the next book sync: the daily sync reads the rows this tool wrote as the owner's rows
 (R-G17), so an undo after it blanks a row that was already imported.
 
 ```sh

@@ -57,16 +57,21 @@ async def held_shared(tx: Tx, name: str) -> AsyncIterator[None]:
     Raises ``BookLocked`` when an exclusive holder has the lock, so the caller writes nothing.
     """
     async with tx() as conn:
-        if not await _try_lock(conn, name, shared=True, commit=False):
-            raise BookLocked("the book is being filed")
+        may_hold = True
         body_failed = False
+        # shortcut: the held connection sits idle inside an open transaction for the whole BOOK_LOCK
+        # section, so an idle_in_transaction_session_timeout added later would drop the lock mid-write.
         try:
+            may_hold = await _try_lock(conn, name, shared=True, commit=False)
+            if not may_hold:
+                raise BookLocked("the book is being filed")
             yield
         except BaseException:
             body_failed = True
             raise
         finally:
-            await _release(conn, name, shared=True, suppress_error=body_failed, commit=False)
+            if may_hold:
+                await _release(conn, name, shared=True, suppress_error=body_failed, commit=False)
 
 
 async def _release(
@@ -75,6 +80,8 @@ async def _release(
     """Release the lock, closing the connection if Postgres can no longer answer (R-9.16).
 
     ``commit`` is False when ``conn`` is inside the caller's transaction, whose context owns the commit.
+    If the unlock fails after a successful write the caller still gets the psycopg error although the write
+    is committed.
     """
     if conn.closed or conn.broken:
         # shortcut: a connection lost mid-run loses the lock without telling the holder.
