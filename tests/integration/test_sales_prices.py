@@ -532,6 +532,36 @@ async def test_typing_another_price_at_the_hint_still_works(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_hint_button_does_not_overwrite_a_typed_price(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q27: an old "Usar último" only re-asks; it never overwrites a price already typed."""
+    chat, replies = await _hinted(db_pool, tmp_path, channel)
+    assert replies[-1].rule_id == "VE-540"
+    old_hint = _button(replies, "Usar último")
+
+    await chat.send("12")
+    replies = await chat.press(old_hint)
+
+    assert replies[-1].rule_id == "VE-540"
+    assert await _draft_prices(db_pool) == [("Agua Ejemplo 1 L", Decimal("12"))]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_hint_rounds_the_last_price_to_cents(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q27: the hint shows the price rounded half up to cents and saves what it showed."""
+    chat, replies = await _hinted(db_pool, tmp_path, channel, price=Decimal("1.2345"))
+    assert replies[-1].rule_id == "VE-540"
+    assert "S/ 1.23" in replies[-1].text
+
+    replies = await chat.press(_button(replies, "Usar último"))
+
+    assert await _draft_prices(db_pool) == [("Agua Ejemplo 1 L", Decimal("1.23"))]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_using_the_hint_without_its_sale_now_replies_ve_028(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
@@ -660,6 +690,17 @@ async def test_last_sale_ignores_discarded_and_unsent_versions(db_pool: Pool) ->
             "UPDATE sales_versions SET discarded_at = %s WHERE quote_id = %s", (later, discarded)
         )
     await _sold_quote(db_pool, Decimal("4"), sent_at=None)
+
+    async with db_pool.connection() as conn:
+        price = await records.last_sale_price(conn, PRODUCT, "PEN", CUSTOMER, 0)
+
+    assert price == Decimal("6")
+
+
+async def test_last_sale_ignores_a_zero_price(db_pool: Pool) -> None:
+    """R-Q27: a past line with no positive price is not a hint."""
+    await _sold_quote(db_pool, Decimal("6"), sent_at=NOW)
+    await _sold_quote(db_pool, Decimal("0"), sent_at=NOW + timedelta(days=1))
 
     async with db_pool.connection() as conn:
         price = await records.last_sale_price(conn, PRODUCT, "PEN", CUSTOMER, 0)

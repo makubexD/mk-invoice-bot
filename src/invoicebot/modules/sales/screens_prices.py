@@ -191,6 +191,10 @@ async def _use_hint(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
     line = next((one for one in kept if str(drafts.token(one)) == token), None)
     if line is None:
         return
+    focus = ctx.focus
+    if focus is None or focus.step != ONE or focus.state.get("line") != line.text:
+        await _ask_price(ctx, quote, line)
+        return
     last = await _last_price(ctx, quote, line)
     if last is None:
         await _ask_price(ctx, quote, line)

@@ -336,7 +336,7 @@ _LAST_SALE_SQL = """
     JOIN sales_versions v ON v.id = l.version_id
     JOIN sales_quotes q ON q.id = v.quote_id
     WHERE l.product_id = %(product)s AND q.currency = %(currency)s
-      AND q.id <> %(quote)s AND l.price IS NOT NULL
+      AND q.id <> %(quote)s AND l.price > 0
       AND q.state IN ('sent', 'accepted', 'lapsed')
       AND v.discarded_at IS NULL AND v.sent_at IS NOT NULL
     ORDER BY q.customer_id = %(customer)s DESC, v.sent_at DESC, q.id DESC
@@ -379,10 +379,10 @@ async def last_sale_price(
     customer_id: int,
     quote_id: int,
 ) -> Decimal | None:
-    """The last price a product sold at in this currency, to this customer first (R-Q27)."""
+    """The last price a product sold at in this currency, to this customer first, rounded to cents (R-Q27)."""
     params = {"product": product_id, "currency": currency, "customer": customer_id, "quote": quote_id}
     row = await (await conn.execute(_LAST_SALE_SQL, params)).fetchone()
-    return None if row is None else Decimal(row[0])
+    return None if row is None else Decimal(row[0]).quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 async def next_version(conn: AsyncConnection[Any], quote_id: int) -> int:
