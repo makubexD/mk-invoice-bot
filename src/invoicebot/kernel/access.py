@@ -4,15 +4,15 @@ from dataclasses import dataclass
 
 from invoicebot.channels.base import SenderRole
 from invoicebot.channels.profiles import sender_role
-from invoicebot.kernel.registry import AREAS
+from invoicebot.kernel.registry import AREAS, PARTNER_AREA
 
 _ALWAYS_ALL_AREAS: frozenset[SenderRole] = frozenset({"owner", "admin"})
 
 
 def areas_for(role: SenderRole, granted: frozenset[str]) -> frozenset[str]:
-    """The owner and config admins hold every area; anyone else holds what was granted."""
+    """The owner and config admins hold every area but colaborador; anyone else holds what was granted."""
     if role in _ALWAYS_ALL_AREAS:
-        return frozenset(AREAS)
+        return frozenset(AREAS) - {PARTNER_AREA}
     return granted
 
 

@@ -7,7 +7,9 @@ import pytest
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import (
     AREA_TITLES,
+    AREAS,
     COVER_AREAS,
+    GUEST_AREAS,
     INVITE_AREAS,
     NOTICE_AREAS,
     FileSteps,
@@ -121,6 +123,15 @@ def test_contenedor_is_given_like_receipts_but_never_covered() -> None:
     assert AREA_TITLES["contenedor"] == "Contenedor"
     assert "contenedor" not in COVER_AREAS
     assert "contenedor" not in NOTICE_AREAS
+
+
+def test_colaborador_is_a_guest_area_never_covered_or_invited() -> None:
+    """R-PD1: colaborador is a guest area, never passed by a cover nor offered in an invite."""
+    assert "colaborador" in AREAS
+    assert "colaborador" in GUEST_AREAS
+    assert AREA_TITLES["colaborador"] == "Colaborador"
+    assert "colaborador" not in COVER_AREAS
+    assert "colaborador" not in INVITE_AREAS
 
 
 @pytest.mark.parametrize(

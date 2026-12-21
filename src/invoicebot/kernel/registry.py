@@ -28,23 +28,36 @@ from invoicebot.ops.daily import DailyTime as DailyTime  # modules name it from 
 if TYPE_CHECKING:
     from invoicebot.kernel.store import DbPerson
 
-AREAS = ("admin", "ventas", "compras", "embarques", "catalogo", "gastos", "recibos", "contenedor")
+AREAS = (
+    "admin",
+    "ventas",
+    "compras",
+    "embarques",
+    "catalogo",
+    "gastos",
+    "recibos",
+    "contenedor",
+    "colaborador",
+)
 #: The areas of the business, without ``admin``: what K-009 names.
 BUSINESS_AREAS = tuple(area for area in AREAS if area != "admin")
 #: A person who holds this sends receipts to capture (R-U1).
 RECEIPTS_AREA = "recibos"
 #: The customer's representative: an outsider who only answers about their containers (R-E5).
 CONTAINER_AREA = "contenedor"
+#: The partner's collaborator: an outsider who works in the partner desk (R-PD1).
+PARTNER_AREA = "colaborador"
 #: Areas that open no module of their own, only what a module names in its ``GuestAccess``. K-009
 #: never names them, and alone they are answered as a person with no area (R-E5).
-GUEST_AREAS = frozenset({CONTAINER_AREA})
+GUEST_AREAS = frozenset({CONTAINER_AREA, PARTNER_AREA})
 #: What a cover passes on (R-K23). Never receipts, filed under the sender's name (R-U1), nor a
 #: guest area, which is a person's own link to a customer (R-E5).
 COVER_AREAS = tuple(area for area in BUSINESS_AREAS if area not in GUEST_AREAS | {RECEIPTS_AREA})
 #: The areas whose modules send notices and have lines in the daily summary (R-Q5), in its order.
 NOTICE_AREAS = ("ventas", "compras", "gastos")
-#: What an invite grants (R-K22). Not ``catalogo``: an invite link works for whoever opens it (R-C1).
-INVITE_AREAS = tuple(area for area in BUSINESS_AREAS if area != "catalogo")
+#: What an invite grants (R-K22). Not ``catalogo``: an invite link works for whoever opens it (R-C1);
+#: never ``colaborador``: it is given by the owner, an invite is not offered (R-PD1).
+INVITE_AREAS = tuple(area for area in BUSINESS_AREAS if area != "catalogo" and area != PARTNER_AREA)
 AREA_TITLES = {
     "admin": "Admin",
     "ventas": "Ventas",
@@ -54,6 +67,7 @@ AREA_TITLES = {
     "gastos": "Gastos",
     "recibos": "Recibos",
     "contenedor": "Contenedor",
+    "colaborador": "Colaborador",
 }
 
 
