@@ -1,0 +1,105 @@
+# Plan: reconciliation of the old Drive, mail and sheet history with the new ERP
+
+Single roadmap for phases 0 to 6. Status facts are taken from
+[recon-readiness-1221.md](recon-readiness-1221.md) (audit, 2026-12-21); nothing is invented here. No amounts, names or
+RUCs appear. Live deployment is unproven (last deploy tag `live-2026-11-29-*`; main is "not deployed yet" per
+[impuestos-turn-on-1221.md](impuestos-turn-on-1221.md)), so every row below is **not live** until the owner deploys.
+
+The existing plan files number their own steps differently (step 1, 3, 4, 6, 7). This table is the one numbering for
+the phases.
+
+## Phases
+
+| Phase | What                                                                                 | Plan file                                                          | PRs              | Status                                                                                                                                                                                                                                                                                                                    |
+| ----- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0    | Drive inventory (step 1, `reconcile-inventory`) including the historic flag (step 3) | [plan-reconcile-inventory.md](plan-reconcile-inventory.md)         | #655, #658       | Built: yes. Merged: #655, #658. Live: no. Missing: deploy (migration for `reconcile_inventory`); a real run over the old tree (never done); the owner's Drive account signed in on the host; owner decision on the cut-off that makes a file "historic" (the first-batch page assumes the gap window starts 25 Oct 2026). |
+| P1    | Mailbox gap-window dry run (`mailbox-dry-run`)                                       | [plan-mailbox-dry-run.md](plan-mailbox-dry-run.md)                 | #656             | Built: yes. Merged: #656. Live: no. Run once on an older build (counts only: attachments, `ok` and `needs-human` rows); code missing: none; data: re-run with the current build (amounts, #665).                                                                                                                          |
+| P2    | Sheet vs database compare (step 4, `reconcile-compare`)                              | [plan-reconcile-sheet-compare.md](plan-reconcile-sheet-compare.md) | #654             | Built: yes. Merged: #654. Live: no. Missing: a real run for more than October; the report shows many old loose files and rows (Aug 2024 to Sep 2026) with no owner rule for them; owner decision: treat as history or file.                                                                                               |
+| P3    | Exceptions list and missing statement months (`reconcile-exceptions`)                | [plan-reconcile-exceptions.md](plan-reconcile-exceptions.md)       | #660             | Built: yes. Merged: #660. Live: no. Not run live; no count of missing `EECC` months exists; needs the inventory run first (it reads `reconcile_inventory`).                                                                                                                                                               |
+| P4    | Live filing tool: `mailbox-file` / `mailbox-unfile` (step 7)                         | [plan-mailbox-filing.md](plan-mailbox-filing.md)                   | #663, #665, #668 | Built: yes. Merged: #663, #665, #668. Live: no. Dry run first, then `--apply` after the owner approves; decision page #668 waits for the owner's A/B/C; only mail with a readable XML is filed (35 PDF-only mails have no path).                                                                                          |
+| P5    | Old quotations and shipments loaded as history tables (step 6, tooling only)         | [plan-reconcile-history.md](plan-reconcile-history.md)             | #661             | Built: tooling only. Merged: #661. Live: no. #661 loads into history tables (dry run default), not into Ventas / Embarques; nothing maps history rows to live quotations or shipments, and no screen shows them; needs an owner decision on the target and a build.                                                       |
+| P6    | Parallel month-end report and read-only archive switch                               | this file, Phase 6 plan below                                      | none             | Built: no. Merged: none. Live: no. Only the spec line R-G38 (GA-030: old book vs new, in the monthly check); no comparison report for a month-end, no read-only archive switch, no runbook.                                                                                                                               |
+
+## Order and gates
+
+From the missing pieces in [recon-readiness-1221.md](recon-readiness-1221.md), in order. `[owner action]` marks a
+step only the owner can do.
+
+| #   | Item                                                                                                                                                 | Blocks                                                                                                                     | Type                                                                |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| 1   | Deploy main (migrations for inventory, history, filing log, plus 0076/0077)                                                                          | First live filing                                                                                                          | [owner action]                                                      |
+| 2   | Re-run `mailbox-dry-run` with the current build so the report carries issuer, total and currency (#665)                                              | First live filing                                                                                                          | Read-only, minutes                                                  |
+| 3   | Answer decision page #668 (A, B or C; A recommended: the October batch is 2 invoices)                                                                | First live filing                                                                                                          | [owner action]                                                      |
+| 4   | Run `reconcile-inventory`, then `reconcile-compare` and `reconcile-exceptions` live (read-only)                                                      | First live filing: they are the "check afterwards" of the first batch, and the stop threshold in #668 reads the exceptions | Read-only runs; needs #1 and the inventory run before the other two |
+| 5   | A route for the 35 PDF-only mails (ask senders for the XML, enter by hand, or ignore); no tool will file them                                        | Bulk (not the first batch of 2)                                                                                            | [owner action] decision                                             |
+| 6   | Two unreadable XML files that travel with the two `ok` invoices: check whether the parser needs a small fix                                          | Later, unless the 2 invoices need them                                                                                     | Small follow-up if a parser gap; files are private mail             |
+| 7   | Missing `EECC` months and the November BCP row 20/11: run the exceptions report live, then load statements through the existing intake (R-G54/R-G55) | Bulk                                                                                                                       | [owner action] data; needs #4 (inventory + exceptions)              |
+| 8   | Owner rule for the old loose files and rows (Aug 2024 to Sep 2026): history only, or file                                                            | Bulk                                                                                                                       | [owner action] decision; needs P2 live run                          |
+| 9   | Phase 5 target: decide whether history rows become real Ventas / Embarques rows and build the mapping and a read-only view                           | Old-quotation part of the bulk load only                                                                                   | [owner action] decision, then a build                               |
+| 10  | Phase 6: build the parallel month-end report and the read-only archive switch (plan below)                                                           | Before the old book is retired                                                                                             | Later                                                               |
+| 11  | Roadmap file `docs/plan-reconciliation.md` so phases 0 to 6 have one source                                                                          | Nothing                                                                                                                    | Done by this file                                                   |
+
+Gates in one line: #1 -> #2, #3, #4 -> first live filing (P4 `--apply`); #4 (inventory first) -> P3 live run; #4 and
+#5, #7, #8 -> bulk; #9 -> old quotations/shipments into Ventas / Embarques; #10 -> old book retired.
+
+## Phase 6 plan
+
+Spec: `specs/erp/mvp4a/spec.md` R-G38 (parallel run: each monthly check adds GA-030 comparing old and generated totals
+per bank and currency), GA-030, E-D265, R-G39 (the switch: after it the bot stops writing to the old book and renames it
+" (archivo)"; the accountants' copy is generated from the database), E-D266 (nothing of R-G39 is built) and E-D041
+(closed: the switch ships after R-G41 to R-G48). No real values; fixtures synthetic.
+
+Steps 1 and 2 settle the spec and the design before any code. Any step whose design the specs do not fix is marked
+`[inline: design decision]`.
+
+### Step 1: spec re-read and current monthly check `[inline: spec re-read of R-G38 and the monthly check's report]`
+
+Files: none changed. Read `specs/erp/mvp4a/spec.md` rows R-G38, GA-030, R-G39, E-D265, E-D266 and the monthly check
+code (`src/invoicebot/modules/expenses/books_check.py`, `month_message.py`, `sync.py`, `totals.py`) and record what the
+monthly check reports today (the GA-030 line, only when `generated_book` is set; old book read fresh, new side the
+database) and what the week/month-end comparison addition must report beyond it. Test:
+`uv run pytest -q tests/integration/test_expenses_month_message.py` (baseline before any change).
+
+### Step 2: report shape and archive-switch semantics `[inline: design decision]`
+
+Files: none changed. Decide and record in the PR (R-G38 fixes the comparison per bank and currency but not the
+month-end report's shape or who receives it; R-G39 describes the final switch, not a standalone read-only archive
+switch):
+
+- The monthly comparison report: read-only, an addition to the monthly check, totals per bank and currency from the
+  old book vs the generated book; where it is shown/saved and how a difference is named.
+- The read-only archive switch for the old book (R-G39): what it flips (the bot stops writing to the old book; whether
+  the old book is renamed with " (archivo)" here or in the later switch), and what stays writable (the database, the
+  generated "Libro de bancos", the accountants' copy; the old book stays readable and is never rewritten).
+
+No test command (decision only).
+
+### Step 3: read-only monthly comparison report `[worker]`
+
+Files: `src/invoicebot/modules/expenses/books_check.py`, `src/invoicebot/modules/expenses/month_message.py`,
+`tests/integration/test_expenses_month_message.py`, `tests/unit/test_books_check.py` (new, pure totals/difference
+cases). Add the month-end comparison addition settled in step 2 on top of `books_check.compare` and
+`totals.by_bank`: old book totals vs generated totals per bank and currency, read-only (no sheet, Drive or database
+write beyond the existing monthly check result). Reuse `book_guard` and the fresh old-book read; no duplicated
+totals logic. Tests (docstrings start with the requirement/rule ID): matching books; a differing pair per bank and
+currency; no `generated_book`, no report; no writes to either book. Test:
+`uv run pytest -q tests/integration/test_expenses_month_message.py tests/unit/test_books_check.py`.
+
+### Step 4: read-only archive switch for the old book `[worker]`
+
+Files: `src/invoicebot/modules/expenses/settings.py`, `src/invoicebot/modules/expenses/sync.py`,
+`src/invoicebot/modules/expenses/copy.py`, `tests/integration/test_expenses_sync.py` (extend the existing book tests).
+Implement the archived-old-book state settled in step 2: when flipped, the bot stops writing to the old book
+(`sync.py` skips the old-book append/rename paths), the generated book and the accountants' copy generated from the
+database keep working, and the old book is only renamed with " (archivo)" if step 2 chose that here (R-G39; follow
+the file-rename support that exists, do not add delete/move). Nothing of the R-G39 menu (GA-026, GA-031, GA-032) is
+built unless step 2 decided it (E-D266). Tests: flag off keeps today's behavior; flag on writes nothing to the old
+book; generated book still refreshes; old book read still works; config validation rejects unsafe combinations.
+Test: `uv run pytest -q tests/integration/test_expenses_sync.py`.
+
+### Step 5: owner runbook `[worker]`
+
+Files: `docs/reconciliation-runbook.md` (new; or the section chosen in step 2). For the owner: what the parallel
+month-end comparison report shows, how to read a per-bank-and-currency difference, when to flip the read-only archive
+switch, what it flips, what stays writable and how to flip it back; no real RUCs, names, amounts or Drive ids. Test:
+`npx prettier --check docs/reconciliation-runbook.md` (load nvm first with `source ~/.nvm/nvm.sh`).
