@@ -24,3 +24,17 @@ with `PARTNER_ONLY_AREA` instead of AD-005.
 Tests: a collaborator is not in the holder list; a person holding a cover is refused colaborador; giving colaborador
 again to a collaborator keeps the company and shows PARTNER_ONLY_AREA.
 Test: `uv run pytest -q tests/integration/test_admin_partner.py`.
+
+## Step 3: Owner screens stop stale and repeated presses `[worker]`
+
+Files: `src/invoicebot/modules/partner/screens_owner.py`, `tests/integration/test_partner_owner.py`.
+
+(a) `customer`: act only when the focus is `STEP_SEARCH`, its `company_id` equals the button's company and the customer
+id is a key of `state["customers"]`; otherwise `_refuse` and create nothing (a repeated press after the focus closed
+creates no second operation). (b) `_show_card` of an inactive company shows only the addresses and the back button (no
+add, remove, rename, assign, deactivate). (c) The remove-address button carries a short hash of the address
+(`sha1(address)` first 10 hex chars) instead of the list index; `remove_email` removes the address whose hash matches
+and shows the picker when none does.
+Tests: second press of one customer button makes one operation; a customer not in the search results is refused;
+an inactive company card has no assign button; removing by a stale button after the list changed removes nothing wrong.
+Test: `uv run pytest -q tests/integration/test_partner_owner.py`.
