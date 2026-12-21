@@ -7,7 +7,10 @@ from decimal import Decimal
 
 from invoicebot.modules.expenses.sheet_compare import (
     DbLine,
+    DocRow,
+    InventoryFile,
     SheetLine,
+    compare_files,
     compare_lines,
 )
 
@@ -110,3 +113,55 @@ def test_compare_different_currency_does_not_match() -> None:
     assert result.only_in_sheet == [sheet_line]
     assert result.only_in_db == [db_line]
     assert result.amount_differs == []
+
+
+def _file(
+    drive_id: str = "drive-1",
+    ruc: str = "20123456789",
+    serie_numero: str | None = "F001-123",
+    year: int = 2026,
+    month: int = 11,
+) -> InventoryFile:
+    return InventoryFile(drive_id, ruc, serie_numero, year, month)
+
+
+def _row(row_id: int = 1, parsed_doc: str | None = "20123456789-F001-123") -> DocRow:
+    return DocRow(row_id, parsed_doc)
+
+
+def test_compare_files_matching_row_gives_no_orphans() -> None:
+    """E-D074: a file whose document key is on a row leaves no orphans."""
+    result = compare_files([_file()], [_row()])
+    assert result.files_without_row == []
+    assert result.rows_without_file == []
+
+
+def test_compare_files_file_with_no_row_is_orphan_invoice() -> None:
+    """E-D074: a file whose document key is on no row goes to files_without_row."""
+    orphan = _file(drive_id="drive-2", serie_numero="F001-999")
+    result = compare_files([_file(), orphan], [_row()])
+    assert result.files_without_row == [orphan]
+    assert result.rows_without_file == []
+
+
+def test_compare_files_row_with_doc_and_no_file_is_orphan_row() -> None:
+    """E-D074: a row with a parsed_doc and no matching file goes to rows_without_file."""
+    row = _row(row_id=2, parsed_doc="20123456789-F001-999")
+    result = compare_files([_file()], [_row(), row])
+    assert result.files_without_row == []
+    assert result.rows_without_file == [row]
+
+
+def test_compare_files_row_with_parsed_doc_none_is_ignored() -> None:
+    """E-D074: a row without a parsed_doc is not an orphan."""
+    result = compare_files([], [_row(row_id=2, parsed_doc=None)])
+    assert result.files_without_row == []
+    assert result.rows_without_file == []
+
+
+def test_compare_files_file_without_serie_numero_is_ignored() -> None:
+    """E-D074: a file with no parsed serie_numero is ignored, not an orphan."""
+    file = _file(serie_numero=None)
+    result = compare_files([file], [_row(parsed_doc=None)])
+    assert result.files_without_row == []
+    assert result.rows_without_file == []

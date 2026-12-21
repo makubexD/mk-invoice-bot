@@ -41,6 +41,52 @@ class Comparison:
     amount_differs: list[tuple[SheetLine, DbLine]]
 
 
+@dataclass(frozen=True)
+class InventoryFile:
+    """One inventory file whose document key can be matched against a row."""
+
+    drive_id: str
+    ruc: str
+    serie_numero: str | None
+    year: int
+    month: int
+
+
+@dataclass(frozen=True)
+class DocRow:
+    """One database row that may cite a file's document key."""
+
+    id: int
+    parsed_doc: str | None
+
+
+@dataclass(frozen=True)
+class Orphans:
+    """Files with no matching row, and rows with no matching file."""
+
+    files_without_row: list[InventoryFile]
+    rows_without_file: list[DocRow]
+
+
+def _doc_key(file: InventoryFile) -> str | None:
+    if file.serie_numero is None:
+        return None
+    return f"{file.ruc}-{file.serie_numero}"
+
+
+def compare_files(files: Sequence[InventoryFile], rows: Sequence[DocRow]) -> Orphans:
+    """Match files to rows by ``{ruc}-{serie_numero}``; files without one are ignored."""
+    keyed_files = [(file, key) for file in files if (key := _doc_key(file)) is not None]
+    row_docs = {row.parsed_doc for row in rows if row.parsed_doc is not None}
+    file_docs = {key for _, key in keyed_files}
+
+    files_without_row = [file for file, key in keyed_files if key not in row_docs]
+    rows_without_file = [
+        row for row in rows if row.parsed_doc is not None and row.parsed_doc not in file_docs
+    ]
+    return Orphans(files_without_row, rows_without_file)
+
+
 def _normalize_concept(concept: str) -> str:
     return " ".join(concept.casefold().split())
 
