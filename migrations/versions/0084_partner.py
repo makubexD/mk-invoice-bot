@@ -4,15 +4,15 @@ Expand-only: new tables, nullable columns on people and sales' tables and one wi
 CHECK for grants. No foreign key to another module's table. The previous image never
 reads or writes any of them.
 
-Revision ID: 0083
-Revises: 0082
+Revision ID: 0084
+Revises: 0083
 Create Date: 2026-12-21
 """
 
 from alembic import op
 
-revision: str = "0083"
-down_revision: str | None = "0082"
+revision: str = "0084"
+down_revision: str | None = "0083"
 branch_labels: str | None = None
 depends_on: str | None = None
 
