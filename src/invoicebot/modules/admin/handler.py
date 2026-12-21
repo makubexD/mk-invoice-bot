@@ -84,7 +84,7 @@ TAKE_PREFIX = f"{PREFIX}take_"
 #: The company buttons after "Dar Colaborador" end in the person's tag and the company id (R-PD1).
 PARTNER_COMPANY_PREFIX = f"{PREFIX}pcg_"
 #: The owner's partner company screens the admin hosts, after "Empresas colaboradoras" (R-PD14).
-PARTNER_OWNER_PREFIX = f"{PREFIX}pco_"
+PARTNER_OWNER_PREFIX = partner_api.OWNER_PREFIX
 PARTNER_COMPANIES_BUTTON = f"{PARTNER_OWNER_PREFIX}companies"
 _PARTNER_OWNER_TABLE = partner_api.owner_table(PARTNER_OWNER_PREFIX)
 #: More digits than this overflows the database's bigint for a company id.
