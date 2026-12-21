@@ -12,6 +12,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.partner import ids, screens, texts_es
+from invoicebot.modules.partner.mail import PartnerMail
 
 NAME = ids.NAME
 
@@ -48,6 +49,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     if deps is None:
         raise ModuleOff("SUNAT is not wired")
     seams = screens.Seams(sunat=deps.sunat, series=_series(erp), roles=roles)
+    partner_mail = PartnerMail(roles)
+    deps.partner_mail.held = partner_mail.incoming
     return Module(
         name=NAME,
         area=ids.AREA,
@@ -57,4 +60,5 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         handle=Handler(seams),
         catalog=texts_es.PARTNER,
         text_steps=frozenset(screens.TABLE.steps),
+        mail=partner_mail,
     )
