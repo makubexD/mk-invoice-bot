@@ -330,6 +330,7 @@ SALES = Catalog(
         "VE-541": "Usar último",
         "VE-542": "Margen aplicado: {method}\nT.C. venta SUNAT {rate} del {date}",
         "VE-543": "Margen aplicado: {method}\nT.C. aplicado {rate} del {date}",
+        "VE-544": "Esta cotización necesita la aprobación del dueño antes de enviarse.",
     },
     title="Ventas",
     kinds={

@@ -66,6 +66,9 @@ async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
     await ctx.close_focus()
     if await screens_send.blocked(ctx, quote):
         return
+    if await screens_send.awaiting_owner(ctx, quote):
+        await ctx.reply("VE-544")
+        return
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
     if customer is None:
         return

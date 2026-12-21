@@ -19,6 +19,11 @@ _RATE_QUANTUM = Decimal("0.0001")
 
 _SET_OPERATION_SQL = "UPDATE sales_quotes SET operation_id = %s WHERE id = %s"
 _GUARDED_SQL = "SELECT 1 FROM sales_quotes WHERE id = %s AND operation_id IS NOT NULL"
+_CURRENT_STATE_SQL = """
+    SELECT v.state FROM sales_quotes q
+    JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
+    WHERE q.id = %s
+"""
 _MOVE_SQL = "UPDATE sales_versions SET state = %s WHERE id = %s AND state = %s"
 _APPROVE_SQL = """
     UPDATE sales_versions
@@ -59,6 +64,12 @@ async def guarded(conn: AsyncConnection[Any], quote_id: int) -> bool:
     """Whether the quotation belongs to an operation and so waits for the owner's approval."""
     row = await (await conn.execute(_GUARDED_SQL, (quote_id,))).fetchone()
     return row is not None
+
+
+async def current_state(conn: AsyncConnection[Any], quote_id: int) -> str | None:
+    """The approval state of the quotation's current version, or None when there is none."""
+    row = await (await conn.execute(_CURRENT_STATE_SQL, (quote_id,))).fetchone()
+    return None if row is None else str(row[0])
 
 
 async def move(conn: AsyncConnection[Any], version_id: int, from_state: str, to_state: str) -> bool:

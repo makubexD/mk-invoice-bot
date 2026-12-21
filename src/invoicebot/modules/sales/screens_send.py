@@ -14,7 +14,7 @@ from invoicebot.kernel.report_format import shown_date
 from invoicebot.kernel.screens import today
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, drive, records, screens_lines
+from invoicebot.modules.sales import approval, drafts, drive, records, screens_lines
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import Seams, button, buy_buttons, files_of, screen, step
 from invoicebot.modules.sales.screens_new import LINES
@@ -306,6 +306,13 @@ async def blocked(ctx: ModuleContext, quote: records.Quote) -> bool:
     return True
 
 
+async def awaiting_owner(ctx: ModuleContext, quote: records.Quote) -> bool:
+    """Whether the quotation is guarded and its current version is not approved (R-PD10)."""
+    if not await approval.guarded(ctx.conn, quote.id):
+        return False
+    return await approval.current_state(ctx.conn, quote.id) != "approved"
+
+
 async def _ready(ctx: ModuleContext, quote: records.Quote, preview: _Preview) -> None:
     version = await records.current_version(ctx.conn, quote)
     await ctx.reply("VE-031", total=drafts.money(quote.currency, version.total))
@@ -316,15 +323,16 @@ async def _card(ctx: ModuleContext, quote: records.Quote, preview: _Preview) -> 
     """VE-032, with the validity date as it would be if sent today (R-Q34)."""
     version = await records.current_version(ctx.conn, quote)
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
-    buttons = (
-        button("send", ctx.texts["VE-131"], quote.id),
+    buttons = [
         button("edit", ctx.texts["VE-132"], quote.id),
         button("pdf", ctx.texts["VE-133"], quote.id),
         button("list", ctx.texts["VE-139"]),
-    )
+    ]
+    if not await awaiting_owner(ctx, quote):
+        buttons.insert(0, button("send", ctx.texts["VE-131"], quote.id))
     await ctx.reply(
         "VE-032",
-        buttons=buttons,
+        buttons=tuple(buttons),
         customer="" if customer is None else customer.short_name[:_NAME_MAX],
         total=drafts.money(quote.currency, version.total),
         terms=drafts.cut(version.terms, _TERMS_MAX),
