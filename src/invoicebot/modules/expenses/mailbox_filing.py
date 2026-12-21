@@ -155,6 +155,7 @@ class MailSource:
     mailbox: DryRunMailbox
     reader: FileReader
     statement_rule: StatementRule
+    buyer_ruc: str
 
 
 @dataclass(frozen=True)
@@ -388,10 +389,10 @@ async def _file_message(batch: _Batch, message_id: str, head: MailboxHead | None
         mail = await read_mail(
             batch.source.mailbox,
             head,
-            head.received_at.date(),
             batch.source.reader,
             batch.source.statement_rule,
             batch.inventory,
+            batch.source.buyer_ruc,
         )
     except MessageUnreadable:
         return [Outcome(message_id, "refused", "unreadable")]

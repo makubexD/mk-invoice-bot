@@ -1261,7 +1261,7 @@ async def _run_mailbox_dry_run(
                 reader,
                 conn,
                 ReportTarget(sink=sink, csv_folder=request.csv_folder, escape=escape_formula),
-                run=Run(request.since, uuid.uuid4()),
+                run=Run(request.since, uuid.uuid4(), cfg.owner.ruc),
                 statement_rule=statement_rule(request.accounts, request.statement_pattern),
             )
     except (

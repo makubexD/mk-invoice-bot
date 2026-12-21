@@ -37,6 +37,10 @@ CSV_COLUMNS: tuple[str, ...] = (
     "proposed_name",
     "status",
     "reason",
+    "issuer",
+    "doc",
+    "total",
+    "currency",
 )
 _OTHER_MIME = "application/octet-stream"
 _MAIL_EXTENSIONS = frozenset({".pdf", ".xml"})
@@ -231,6 +235,7 @@ async def _invoice_rows(
     pdfs: Sequence[MailAttachment],
     reader: FileReader,
     inventory: Sequence[InventoryEntry],
+    buyer_ruc: str,
 ) -> list[Row]:
     partners, unpaired = _pair_by_stem(xmls, pdfs)
     rows: list[Row] = []
@@ -259,6 +264,18 @@ async def _invoice_rows(
                     _anonymous_name(xml.position, xml.file.name),
                     _NEEDS_HUMAN,
                     "xml unreadable",
+                )
+            )
+            continue
+        if text.buyer != buyer_ruc:
+            rows.append(
+                _row(
+                    mail,
+                    _INVOICE,
+                    None,
+                    _anonymous_name(xml.position, xml.file.name),
+                    _NEEDS_HUMAN,
+                    "buyer mismatch",
                 )
             )
             continue
@@ -306,10 +323,12 @@ async def classify(
     reader: FileReader,
     statement_rule: StatementRule,
     inventory: Sequence[InventoryEntry],
+    buyer_ruc: str,
 ) -> list[Row]:
     """Return the dry-run rows for one mail: what filing each attachment would propose (R-9.16).
 
     XMLs pair with PDFs by stem first, then by position among the unpaired; a mail carries few invoices.
+    An invoice XML whose buyer is not ``buyer_ruc`` (the company RUC) is ``needs-human``, "buyer mismatch".
     """
     mail = _Mail(mail_in.message_id, mail_in.received, _sender_domain(mail_in.sender))
     taken: list[MailAttachment] = []
@@ -342,7 +361,7 @@ async def classify(
             )
         else:
             invoice_pdfs.append(pdf)
-    rows.extend(await _invoice_rows(mail, xmls, invoice_pdfs, reader, inventory))
+    rows.extend(await _invoice_rows(mail, xmls, invoice_pdfs, reader, inventory, buyer_ruc))
     return rows
 
 
@@ -414,10 +433,11 @@ class ReportSink(Protocol):
 
 @dataclass(frozen=True)
 class Run:
-    """One dry run: the first day read and the id its rows are stored under."""
+    """One dry run: the first day read, the buyer to check and the id its rows are stored under."""
 
     since: date
     run_id: uuid.UUID
+    buyer_ruc: str
 
 
 @dataclass(frozen=True)
@@ -445,6 +465,10 @@ def _csv_cells(row: Row) -> tuple[str, ...]:
         row.proposed_name,
         row.status,
         row.reason,
+        row.issuer or "",
+        row.doc or "",
+        "" if row.total is None else format(row.total, "f"),
+        row.currency or "",
     )
 
 
@@ -483,15 +507,17 @@ class MailRead:
 async def read_mail(
     mailbox: DryRunMailbox,
     message: MailboxHead,
-    received: date,
     reader: FileReader,
     statement_rule: StatementRule,
     inventory: Sequence[InventoryEntry],
+    buyer_ruc: str,
 ) -> MailRead:
     """Return one message's rows and downloaded files, reporting over-cap or extra files.
 
-    ``rows`` skips non-PDF/XML files; ``files`` holds the downloaded attachments that went into ``classify``.
+    ``rows`` skips non-PDF/XML files; ``files`` holds the downloaded attachments that went into ``classify``,
+    which checks every invoice's buyer against ``buyer_ruc``.
     """
+    received = message.received_at.date()
     mail = _Mail(message.id, received, _sender_domain(message.sender))
     attachments = await mailbox.attachments(message.id)
     eligible = [
@@ -511,7 +537,9 @@ async def read_mail(
         else:
             files.append(MailAttachment(position, file))
     rows = [
-        *await classify(Mail(message.id, received, message.sender), files, reader, statement_rule, inventory),
+        *await classify(
+            Mail(message.id, received, message.sender), files, reader, statement_rule, inventory, buyer_ruc
+        ),
         *too_big,
     ]
     if extra:
@@ -557,7 +585,9 @@ async def scan(
         if received < run.since:
             break
         try:
-            rows.extend((await read_mail(mailbox, message, received, reader, statement_rule, inventory)).rows)
+            rows.extend(
+                (await read_mail(mailbox, message, reader, statement_rule, inventory, run.buyer_ruc)).rows
+            )
         except MessageUnreadable:
             mail = _Mail(message.id, received, _sender_domain(message.sender))
             rows.append(_row(mail, None, None, "", _NEEDS_HUMAN, "unreadable"))

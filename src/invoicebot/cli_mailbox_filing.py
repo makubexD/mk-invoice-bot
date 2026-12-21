@@ -177,12 +177,15 @@ def _read_settings(context: FilingContext) -> tuple[ExpenseSettings, BankSetting
     return expenses, bank
 
 
-def _mail_source(bank: BankSettings, mailbox: DryRunMailbox, reader: FileReader) -> MailSource:
-    """Return where filing reads the mail, its attachments and the statement rule (R-9.16)."""
+def _mail_source(
+    bank: BankSettings, mailbox: DryRunMailbox, reader: FileReader, buyer_ruc: str
+) -> MailSource:
+    """Return where filing reads the mail, its attachments, the statement rule and buyer RUC (R-9.16)."""
     return MailSource(
         mailbox=mailbox,
         reader=reader,
         statement_rule=statement_rule(bank.accounts, bank.file_name),
+        buyer_ruc=buyer_ruc,
     )
 
 
@@ -244,7 +247,7 @@ async def _run_file(context: FilingContext, request: _FileRequest) -> int:
                 context.show(f"batch id: {request.batch_id}")
             outcomes = await file_batch(
                 pool,
-                _mail_source(request.bank, mailbox, reader),
+                _mail_source(request.bank, mailbox, reader, context.cfg.owner.ruc),
                 _filing_target(request.expenses, folders, sheets),
                 FilingRun(
                     run_id=request.run_id,

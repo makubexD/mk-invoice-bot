@@ -32,6 +32,7 @@ RUN_ID = "00000000-0000-4000-8000-000000000001"
 BATCH_ID = "00000000-0000-4000-8000-000000000002"
 MESSAGE_ID = "synthetic-message-id"
 BOOK_ID = "synthetic-book-id"
+OWNER_RUC = "20XXXXXXXXX"
 
 ERP: dict[str, Any] = {
     "enabled": ["expenses", "bank"],
@@ -158,8 +159,14 @@ class _Pool:
 
 
 @dataclass(frozen=True)
+class _Owner:
+    ruc: str = OWNER_RUC
+
+
+@dataclass(frozen=True)
 class _Cfg:
     google: object | None
+    owner: _Owner = field(default_factory=_Owner)
 
 
 def _settings(
@@ -435,6 +442,28 @@ def test_mailbox_file_apply_calls_file_batch_and_prints_the_counts(
     assert target.book.tab == "2026"
     assert callable(source.statement_rule)
     assert clients.sheets.calls[0] == ("tabs", BOOK_ID)
+
+
+def test_mailbox_file_builds_the_mail_source_with_the_owner_ruc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.16: the filing command builds its MailSource with the config's owner RUC."""
+    clients = _Clients(sheets=_Sheets(tabs=("2026",)))
+    shown: list[str] = []
+    _use_pool(monkeypatch)
+    sources: list[MailSource] = []
+
+    async def fake_file_batch(pool: object, source: MailSource, target: object, run: object) -> list[Outcome]:
+        sources.append(source)
+        return []
+
+    monkeypatch.setattr(filing_cli, "file_batch", fake_file_batch)
+    context = _context(clients, shown)
+
+    code = filing_cli.mailbox_file(context, _file_args(_batch(tmp_path)))
+
+    assert code == 0
+    assert sources[0].buyer_ruc == OWNER_RUC
 
 
 def test_mailbox_file_google_failure_prints_the_class_name_and_exits_1(
