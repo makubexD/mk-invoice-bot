@@ -15,7 +15,7 @@ from datetime import datetime
 from invoicebot.kernel import store
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.kernel.texts_es import COPY_TAB_HELD
-from invoicebot.modules.expenses.book import BOOK_LOCK
+from invoicebot.modules.expenses.book import book_guard
 from invoicebot.modules.expenses.records import Tx
 from invoicebot.modules.expenses.settings import BookSettings, CopySettings
 
@@ -72,7 +72,7 @@ async def refresh(
         StorageUnavailable: the book or the copy could not be reached; nothing is recorded, so a later call
             writes again.
     """
-    async with BOOK_LOCK:
+    async with book_guard(tx):
         rows = await sheets.read(book.spreadsheet_id, book.tab, 1, None, "A", "M")
     digest = _digest(rows)
     # The target is part of the subject, so a newly configured copy is written even if the book is unchanged.

@@ -14,6 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import FakeSheet
+from invoicebot.kernel.advisory import BOOK_FILING_LOCK, BookLocked, hold
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import book, changes, expenses
 from invoicebot.modules.expenses.records import (
@@ -307,3 +308,16 @@ async def test_append_marks_each_attempt_in_the_audit(db_pool: Pool, sheet: Fake
         cur = await conn.execute("SELECT action FROM k_audit WHERE action LIKE 'book_row_%%' ORDER BY id")
         actions = [row[0] for row in await cur.fetchall()]
     assert actions == ["book_row_append_started", "book_row_append_landed", "book_row_written"]
+
+
+async def test_append_is_refused_while_the_book_is_being_filed(db_pool: Pool, sheet: FakeSheet) -> None:
+    """R-9.16: with the exclusive filing lock held, append writes nothing and leaves the row pending."""
+    await _open(db_pool)
+    async with hold(db_pool, BOOK_FILING_LOCK) as acquired:
+        assert acquired
+        with pytest.raises(BookLocked):
+            await _append(db_pool, sheet)
+        assert not sheet.writes
+        (row,) = await _rows(db_pool)
+        assert (row.state, row.sheet_row) == ("pending", None)
+    assert (await _append(db_pool, sheet)).written == [7]

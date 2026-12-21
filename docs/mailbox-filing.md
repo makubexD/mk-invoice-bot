@@ -61,11 +61,14 @@ Dry run first (the default; prints what it would do and writes nothing):
 invoicebot mailbox-file --run-id 00000000-0000-4000-8000-000000000001 --batch approved.txt
 ```
 
-Then apply it. Stop the bot (or at least the expenses module) while `--apply` runs: the book lock is in-process and
-`put_file` reuses a same-named file, so a concurrent run could interleave writes. `--apply` takes a Postgres advisory
-lock, so while another tool run holds it the command refuses to start (exit 1,
-`mailbox-file: another run holds the book lock`) before any Drive, Mail or Sheets call. Only tool runs take the lock,
-so stopping the bot is still needed. A dry run does not take the lock.
+Then apply it. `--apply` takes a Postgres advisory lock, so while another tool run holds it the command refuses to
+start (exit 1, `mailbox-file: another run holds the book lock`) before any Drive, Mail or Sheets call. It also
+refuses to start while a bot book writer holds the lock shared (exit 1); rerun it a moment later. While a `--apply`
+run holds the lock, a bot book write raises `BookLocked` (a retryable `StorageUnavailable`): nothing is written and
+the owner may see the usual "try again" failure. Stopping the bot is no longer needed. While `--apply` runs, the
+bot's book reads that need the lock fail with a retryable error; the daily run and the book sync may then alert
+admins (a storage-unavailable alert) and the daily month check waits until the next day, so avoid starting `--apply`
+near the daily run or the sync. A dry run does not take the lock.
 
 ```sh
 invoicebot mailbox-file --run-id 00000000-0000-4000-8000-000000000001 --batch approved.txt --apply
@@ -158,11 +161,12 @@ Dry run first (the default):
 invoicebot mailbox-unfile --batch-id 00000000-0000-4000-8000-000000000002
 ```
 
-Then apply it. Stop the bot (or at least the expenses module) while `--apply` runs, for the same reason as
-`mailbox-file`: the book lock is in-process and `put_file` reuses a same-named file. `--apply` takes the same
-Postgres advisory lock and refuses to start while another tool run holds it (exit 1,
-`mailbox-unfile: another run holds the book lock`); only tool runs take the lock, so stopping the bot is still
-needed. Run undo before the next book sync: the daily sync reads the rows this tool wrote as the owner's rows
+Then apply it. `--apply` takes the same Postgres advisory lock as `mailbox-file` and refuses to start while another
+tool run holds it (exit 1, `mailbox-unfile: another run holds the book lock`) or while a bot book writer holds it
+shared (exit 1); rerun it a moment later. While a `--apply` run holds the lock, a bot book write raises `BookLocked`
+(a retryable `StorageUnavailable`): nothing is written and the owner may see the usual "try again" failure.
+Stopping the bot is no longer needed (see the caveat about the daily run and the book sync in section 3). Run undo
+before the next book sync: the daily sync reads the rows this tool wrote as the owner's rows
 (R-G17), so an undo after it blanks a row that was already imported.
 
 ```sh
@@ -172,9 +176,8 @@ invoicebot mailbox-unfile --batch-id 00000000-0000-4000-8000-000000000002 --appl
 Undo works through the `mailbox_filing_log` rows of that batch, newest first:
 
 - **Drive file:** trashed through `trash_file` (moved to the trash, never permanently deleted) using only the
-  `drive_file_id` the log recorded. The log holds only files this tool created only while the bot is stopped during
-  a run: a file the bot creates in the same moment would be logged too. Undo trashes only what the log says it
-  created; a file that was already in the folder (`exists`) was never adopted and is never touched. A trash of a
+  `drive_file_id` the log recorded. The log holds only files this tool created. Undo trashes only what the log says
+  it created; a file that was already in the folder (`exists`) was never adopted and is never touched. A trash of a
   file that was already deleted from Drive shows as `gone` and the log row is stamped `undone`. A row whose folder
   differs from the folder the dry run planned for that message is skipped with reason `other folder`, and its file
   is not trashed. If the dry-run row of the run was deleted, undo skips every file row with a folder as `other
