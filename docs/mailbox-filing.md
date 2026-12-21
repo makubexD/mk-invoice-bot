@@ -34,7 +34,8 @@ ORDER BY created_at DESC;
 Review the CSV, pick the messages whose `ok` rows you approve, and note the run id. Approve a message id only after
 checking its sender: the sender header can be forged, so a domain match alone is not proof the mail is genuine.
 Before approving, also check the row's issuer, total and currency: the book row is built from them, and the mail may
-be forged.
+be forged. `--apply` re-reads the same message and binds only the kind, folder and name, so the amounts you approved
+are the ones in the unchanged mail.
 
 ## 2. Batch file shape
 
