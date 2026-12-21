@@ -23,6 +23,8 @@ type CellEscape = Callable[[str], str]
 
 #: The newest messages asked from the mailbox; hitting it marks the report ``capped``.
 SEARCH_TOP = 500
+#: How many attachments of one message the scan downloads; the rest are one ``too many`` row.
+MAX_ATTACHMENTS = 8
 CSV_NAME = "mailbox_dry_run.csv"
 CSV_MIME = "text/csv"
 CSV_COLUMNS: tuple[str, ...] = (
@@ -36,6 +38,9 @@ CSV_COLUMNS: tuple[str, ...] = (
     "reason",
 )
 _OTHER_MIME = "application/octet-stream"
+_MAIL_EXTENSIONS = frozenset({".pdf", ".xml"})
+#: An extension kept in an anonymous name: lower-case letters and digits, at most five.
+_SAFE_EXTENSION = re.compile(r"[a-z0-9]{1,5}")
 
 _COMPANY = "Empresa"
 _FACTURAS = "Facturas"
@@ -91,6 +96,14 @@ class Mail:
 
 
 @dataclass(frozen=True)
+class MailAttachment:
+    """One downloaded mail attachment and its 0-based position in the mail."""
+
+    position: int
+    file: MediaFile
+
+
+@dataclass(frozen=True)
 class _Mail:
     """The fields every row of one mail shares."""
 
@@ -108,6 +121,37 @@ def _sender_domain(header: str) -> str:
     if len(header) > _HEADER_MAX or unquoted.count("<") > 1 or found is None:
         return ""
     return found[1].lower()
+
+
+def _anonymous_name(position: int, original: str) -> str:
+    """Return ``att-<position><ext>`` for a row from a mail file name, never the name itself (R-9.16)."""
+    suffix = PurePath(original).suffix.lower().lstrip(".")
+    ext = f".{suffix}" if _SAFE_EXTENSION.fullmatch(suffix) else ""
+    return f"att-{position}{ext}"
+
+
+def _stem(file: MediaFile) -> str:
+    return PurePath(file.name).stem.lower()
+
+
+def _pair_by_stem(
+    xmls: Sequence[MailAttachment], pdfs: Sequence[MailAttachment]
+) -> tuple[list[MailAttachment | None], list[MailAttachment]]:
+    """Pair each XML with an unpaired PDF: same stem first, else the first unpaired PDF by position.
+
+    Both sequences are in mail order. A mail is assumed to carry few invoices, so the linear scan is fine.
+    """
+    unpaired = list(pdfs)
+    partners: list[MailAttachment | None] = []
+    for xml in xmls:
+        stem = _stem(xml.file)
+        match = next((pdf for pdf in unpaired if _stem(pdf.file) == stem), None)
+        if match is None and unpaired:
+            match = unpaired[0]
+        if match is not None:
+            unpaired.remove(match)
+        partners.append(match)
+    return partners, unpaired
 
 
 def _row(
@@ -167,27 +211,54 @@ def _statement_row(
 
 async def _invoice_rows(
     mail: _Mail,
-    xmls: Sequence[MediaFile],
-    pdfs: Sequence[MediaFile],
+    xmls: Sequence[MailAttachment],
+    pdfs: Sequence[MailAttachment],
     reader: FileReader,
     inventory: Sequence[InventoryEntry],
 ) -> list[Row]:
+    partners, unpaired = _pair_by_stem(xmls, pdfs)
     rows: list[Row] = []
     seen: set[tuple[str | None, str]] = set()
-    for index, xml in enumerate(xmls):
-        text = await reader.read(xml)
+    for xml, partner in zip(xmls, partners, strict=True):
+        text = await reader.read(xml.file)
         if text.kind == _CREDIT_NOTE:
-            rows.append(_row(mail, _INVOICE, None, xml.name, _NEEDS_HUMAN, "credit note"))
+            rows.append(
+                _row(
+                    mail,
+                    _INVOICE,
+                    None,
+                    _anonymous_name(xml.position, xml.file.name),
+                    _NEEDS_HUMAN,
+                    "credit note",
+                )
+            )
             continue
         doc, ruc = text.doc, text.issuer
         if doc is None:
-            rows.append(_row(mail, _INVOICE, None, xml.name, _NEEDS_HUMAN, "xml unreadable"))
+            rows.append(
+                _row(
+                    mail,
+                    _INVOICE,
+                    None,
+                    _anonymous_name(xml.position, xml.file.name),
+                    _NEEDS_HUMAN,
+                    "xml unreadable",
+                )
+            )
+            continue
+        if partner is None:
+            rows.append(
+                _row(
+                    mail, _INVOICE, None, _anonymous_name(xml.position, xml.file.name), _NEEDS_HUMAN, "no pdf"
+                )
+            )
             continue
         # shortcut: FileText has no XML issue date, so the folder takes the mail's year.
         year = mail.received.year if mail.received else None
         folder = None if year is None else f"{_COMPANY}/{_FACTURAS}/{year}"
-        name = names.invoice_file_name("Factura", doc)
-        size = len(pdfs[index].data) if index < len(pdfs) else None
+        kind = text.kind.capitalize() if text.kind else "Factura"
+        name = names.invoice_file_name(kind, doc)
+        size = len(partner.file.data)
         key = (ruc, doc.upper())
         if key in seen:
             status, reason = _DUPLICATE, "same mail"
@@ -197,38 +268,56 @@ async def _invoice_rows(
             status, reason = _OK, ""
         seen.add(key)
         rows.append(_row(mail, _INVOICE, folder, name, status, reason))
+    for pdf in unpaired:
+        rows.append(
+            _row(mail, _INVOICE, None, _anonymous_name(pdf.position, pdf.file.name), _NEEDS_HUMAN, "no xml")
+        )
     return rows
 
 
 async def classify(
     mail_in: Mail,
-    files: Sequence[MediaFile],
+    files: Sequence[MailAttachment],
     reader: FileReader,
     statement_rule: StatementRule,
     inventory: Sequence[InventoryEntry],
 ) -> list[Row]:
-    """Return the dry-run rows for one mail: what filing each attachment would propose (R-9.16)."""
+    """Return the dry-run rows for one mail: what filing each attachment would propose (R-9.16).
+
+    XMLs pair with PDFs by stem first, then by position among the unpaired; a mail carries few invoices.
+    """
     mail = _Mail(mail_in.message_id, mail_in.received, _sender_domain(mail_in.sender))
-    taken, _ = mail_filing.accepted(files)
+    taken: list[MailAttachment] = []
+    for item in files:
+        kept, _ = mail_filing.accepted([item.file])
+        if kept:
+            taken.append(MailAttachment(item.position, kept[0]))
     rows = [
-        _row(mail, None, None, file.name, _NEEDS_HUMAN, "too big")
-        for file in files
-        if len(file.data) > mail_filing.MAX_BYTES
+        _row(mail, None, None, _anonymous_name(item.position, item.file.name), _NEEDS_HUMAN, "too big")
+        for item in files
+        if len(item.file.data) > mail_filing.MAX_BYTES
     ]
-    pdfs = [file for file in taken if file.mime == _PDF_MIME]
-    xmls = [file for file in taken if file.mime == _XML_MIME]
-    invoice_pdfs: list[MediaFile] = []
+    pdfs = [item for item in taken if item.file.mime == _PDF_MIME]
+    xmls = [item for item in taken if item.file.mime == _XML_MIME]
+    invoice_pdfs: list[MailAttachment] = []
     for pdf in pdfs:
-        statement = _statement_row(mail, pdf, statement_rule, inventory)
+        statement = _statement_row(mail, pdf.file, statement_rule, inventory)
         if statement is not None:
             rows.append(statement)
-        elif _STATEMENT_NAME.fullmatch(pdf.name):
-            rows.append(_row(mail, _STATEMENT, None, pdf.name, _NEEDS_HUMAN, "unknown account"))
+        elif _STATEMENT_NAME.fullmatch(pdf.file.name):
+            rows.append(
+                _row(
+                    mail,
+                    _STATEMENT,
+                    None,
+                    _anonymous_name(pdf.position, pdf.file.name),
+                    _NEEDS_HUMAN,
+                    "unknown account",
+                )
+            )
         else:
             invoice_pdfs.append(pdf)
     rows.extend(await _invoice_rows(mail, xmls, invoice_pdfs, reader, inventory))
-    for pdf in invoice_pdfs[len(xmls) :]:
-        rows.append(_row(mail, _INVOICE, None, pdf.name, _NEEDS_HUMAN, "no xml"))
     return rows
 
 
@@ -270,6 +359,10 @@ class AttachmentHead(Protocol):
         ...
 
 
+class MessageUnreadable(Exception):
+    """One message cannot be read (for example it is too big); the scan reports it and goes on."""
+
+
 class DryRunMailbox(Protocol):
     """The read-only mailbox operations the scan uses: search, list attachments and download."""
 
@@ -278,7 +371,7 @@ class DryRunMailbox(Protocol):
         ...
 
     async def attachments(self, message_id: str) -> Sequence[AttachmentHead]:
-        """Return the file attachments of ``message_id``."""
+        """Return the attachments of ``message_id``; raise ``MessageUnreadable`` when it cannot be read."""
         ...
 
     async def download(self, message_id: str, attachment_id: str, max_bytes: int) -> bytes:
@@ -362,36 +455,47 @@ async def _mail_rows(
     statement_rule: StatementRule,
     inventory: Sequence[InventoryEntry],
 ) -> list[Row]:
-    """Return the dry-run rows of one message, reporting over-cap files without downloading them."""
-    mail = Mail(message.id, received, message.sender)
-    files: list[MediaFile] = []
+    """Return one message's rows, skipping non-PDF/XML files and reporting over-cap or extra files."""
+    mail = _Mail(message.id, received, _sender_domain(message.sender))
+    attachments = await mailbox.attachments(message.id)
+    eligible = [
+        (position, attachment)
+        for position, attachment in enumerate(attachments)
+        if PurePath(attachment.name).suffix.lower() in _MAIL_EXTENSIONS
+    ]
+    kept, extra = eligible[:MAX_ATTACHMENTS], eligible[MAX_ATTACHMENTS:]
+    files: list[MailAttachment] = []
     too_big: list[Row] = []
-    for attachment in await mailbox.attachments(message.id):
+    for position, attachment in kept:
         file = await _attachment_file(mailbox, message.id, attachment)
         if file is None:
             too_big.append(
-                Row(
-                    message_id=message.id,
-                    received=received,
-                    sender_domain=_sender_domain(message.sender),
-                    attachment_kind=None,
-                    proposed_folder=None,
-                    proposed_name=attachment.name,
-                    status=_NEEDS_HUMAN,
-                    reason="too big",
-                )
+                _row(mail, None, None, _anonymous_name(position, attachment.name), _NEEDS_HUMAN, "too big")
             )
         else:
-            files.append(file)
-    return [*await classify(mail, files, reader, statement_rule, inventory), *too_big]
+            files.append(MailAttachment(position, file))
+    rows = [
+        *await classify(Mail(message.id, received, message.sender), files, reader, statement_rule, inventory),
+        *too_big,
+    ]
+    if extra:
+        position, attachment = extra[0]
+        rows.append(
+            _row(mail, None, None, _anonymous_name(position, attachment.name), _NEEDS_HUMAN, "too many")
+        )
+    return rows
+
+
+def _is_capped(count: int, oldest: date | None, since: date) -> bool:
+    """Say whether SEARCH_TOP came back inside the window: oldest is on or after since."""
+    return count == SEARCH_TOP and oldest is not None and oldest >= since
 
 
 _INSERT_ROW = """
 INSERT INTO mailbox_dry_run
-    (run_id, message_id, received, sender_domain, attachment_kind,
+    (run_id, row_no, message_id, received, sender_domain, attachment_kind,
      proposed_folder, proposed_name, status, reason)
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-ON CONFLICT DO NOTHING
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 
@@ -415,9 +519,14 @@ async def scan(
     for message in messages:
         received = message.received_at.date()
         if received < run.since:
-            continue
-        rows.extend(await _mail_rows(mailbox, message, received, reader, statement_rule, inventory))
-    if len(messages) == SEARCH_TOP:
+            break
+        try:
+            rows.extend(await _mail_rows(mailbox, message, received, reader, statement_rule, inventory))
+        except MessageUnreadable:
+            mail = _Mail(message.id, received, _sender_domain(message.sender))
+            rows.append(_row(mail, None, None, "", _NEEDS_HUMAN, "unreadable"))
+    oldest = messages[-1].received_at.date() if messages else None
+    if _is_capped(len(messages), oldest, run.since):
         rows.append(
             Row(
                 message_id="",
@@ -430,11 +539,12 @@ async def scan(
                 reason="capped",
             )
         )
-    for row in rows:
+    for row_no, row in enumerate(rows):
         await conn.execute(
             _INSERT_ROW,
             (
                 run.run_id,
+                row_no,
                 row.message_id,
                 row.received,
                 row.sender_domain,

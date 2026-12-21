@@ -22,6 +22,7 @@ def upgrade() -> None:
         """
         CREATE TABLE mailbox_dry_run (
             run_id uuid NOT NULL,
+            row_no integer NOT NULL,
             message_id text NOT NULL,
             received date,
             sender_domain text,
@@ -31,7 +32,7 @@ def upgrade() -> None:
             status text NOT NULL CHECK (status IN ('ok', 'needs-human', 'duplicate')),
             reason text NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now(),
-            PRIMARY KEY (run_id, message_id, proposed_name, reason)
+            PRIMARY KEY (run_id, row_no)
         )
         """
     )

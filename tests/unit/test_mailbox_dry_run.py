@@ -14,10 +14,13 @@ from invoicebot.modules.bank.settings import BankAccount
 from invoicebot.modules.expenses.mail_filing import MAX_BYTES
 from invoicebot.modules.expenses.mailbox_dry_run import (
     CSV_COLUMNS,
+    SEARCH_TOP,
     InventoryEntry,
     Mail,
+    MailAttachment,
     Row,
     StatementRule,
+    _is_capped,
     classify,
     csv_bytes,
 )
@@ -59,7 +62,10 @@ async def _classify(
     rule: StatementRule = _rule,
     reader: FileReader | None = None,
 ) -> list[Row]:
-    return await classify(Mail("m-1", _RECEIVED, sender), files, reader or _Reader(), rule, inventory or [])
+    positioned = [MailAttachment(position, file) for position, file in enumerate(files)]
+    return await classify(
+        Mail("m-1", _RECEIVED, sender), positioned, reader or _Reader(), rule, inventory or []
+    )
 
 
 async def test_invoice_with_xml_proposes_factura_name_in_mail_year() -> None:
@@ -100,41 +106,90 @@ async def test_invoice_with_same_name_and_size_in_inventory_is_duplicate() -> No
 
 
 async def test_pdf_without_xml_needs_human() -> None:
-    """R-9.16: a PDF with no XML beside it needs a human, reason no xml."""
+    """R-9.16: a PDF with no XML beside it needs a human, reason no xml, with an anonymous name."""
     rows = await _classify([_pdf()])
 
     assert len(rows) == 1
     assert (rows[0].status, rows[0].reason) == ("needs-human", "no xml")
     assert (rows[0].attachment_kind, rows[0].proposed_folder) == ("invoice", None)
+    assert rows[0].proposed_name == "att-0.pdf"
+
+
+async def test_xml_without_pdf_needs_human_not_ok() -> None:
+    """R-9.16: an invoice XML with no PDF beside it needs a human, reason no pdf, with an anonymous name."""
+    rows = await _classify([_xml()])
+
+    assert len(rows) == 1
+    assert (rows[0].status, rows[0].reason) == ("needs-human", "no pdf")
+    assert (rows[0].attachment_kind, rows[0].proposed_folder) == ("invoice", None)
+    assert rows[0].proposed_name == "att-0.xml"
+
+
+async def test_boleta_xml_proposes_boleta_name() -> None:
+    """R-9.16: a boleta XML gives a Boleta_ invoice file name."""
+    reader = _Reader({"boleta.xml": FileText("", doc="F001-123", issuer=_RUC, kind="boleta")})
+
+    rows = await _classify([_pdf(), _xml("boleta.xml")], reader=reader)
+
+    assert rows[0].proposed_name == "Boleta_F001-123.pdf"
+
+
+async def test_invoice_xml_without_kind_falls_back_to_factura_name() -> None:
+    """R-9.16: an invoice XML whose FileText has no kind proposes the Factura name."""
+    reader = _Reader({"factura.xml": FileText("", doc="F001-123", issuer=_RUC, kind=None)})
+
+    rows = await _classify([_pdf(), _xml()], reader=reader)
+
+    assert rows[0].proposed_name == "Factura_F001-123.pdf"
 
 
 async def test_unreadable_xml_needs_human() -> None:
-    """R-9.16: an XML whose FileText has no doc needs a human, reason xml unreadable."""
+    """R-9.16: an XML with no doc needs a human, reason xml unreadable, with an anonymous name."""
     broken = MediaFile(data=b"<roto", mime="application/xml", name="roto.xml")
 
     rows = await _classify([_pdf(), broken], reader=_Reader({"roto.xml": FileText("")}))
 
     assert len(rows) == 1
     assert (rows[0].status, rows[0].reason) == ("needs-human", "xml unreadable")
+    assert rows[0].proposed_name == "att-1.xml"
 
 
 async def test_credit_note_xml_needs_human() -> None:
-    """R-9.16: a credit note XML is not an invoice and needs a human, reason credit note."""
+    """R-9.16: a credit note XML needs a human, reason credit note, with an anonymous name."""
     reader = _Reader({"nota.xml": FileText("", kind="nota_credito")})
 
     rows = await _classify([_pdf(), _xml("nota.xml")], reader=reader)
 
     assert len(rows) == 1
     assert (rows[0].status, rows[0].reason) == ("needs-human", "credit note")
+    assert rows[0].proposed_name == "att-1.xml"
 
 
 async def test_second_xml_with_same_number_in_one_mail_is_duplicate() -> None:
     """R-9.16: the second XML with the same number in one mail is a duplicate, reason same mail."""
-    rows = await _classify([_pdf(), _xml("uno.xml"), _xml("dos.xml")])
+    rows = await _classify([_pdf(), _xml("uno.xml"), _pdf("dos.pdf"), _xml("dos.xml")])
 
     assert len(rows) == 2
     assert (rows[0].status, rows[0].reason) == ("ok", "")
     assert (rows[1].status, rows[1].reason) == ("duplicate", "same mail")
+
+
+async def test_xml_pairs_pdf_by_stem_before_position() -> None:
+    """R-9.16: an XML pairs with the PDF of the same stem, not the PDF listed first."""
+    first = _pdf("otro.pdf", extra=1)
+    second = _pdf("factura.pdf", extra=6)
+    inventory = [InventoryEntry(None, None, "Factura_F001-123.pdf", len(second.data))]
+
+    rows = await _classify([first, _xml("factura.xml"), second], inventory)
+
+    assert (rows[0].status, rows[0].reason) == ("duplicate", "inventory")
+
+
+async def test_xml_without_matching_stem_pairs_next_pdf_by_position() -> None:
+    """R-9.16: an XML with no PDF of the same stem pairs the next unpaired PDF."""
+    rows = await _classify([_pdf("escaneo.pdf"), _xml("factura.xml")])
+
+    assert [(row.status, row.reason) for row in rows] == [("ok", "")]
 
 
 async def test_statement_of_known_account_is_proposed_under_eecc() -> None:
@@ -155,6 +210,7 @@ async def test_statement_name_of_unknown_account_needs_human() -> None:
     assert len(rows) == 1
     assert rows[0].attachment_kind == "statement"
     assert rows[0].proposed_folder is None
+    assert rows[0].proposed_name == "att-0.pdf"
     assert (rows[0].status, rows[0].reason) == ("needs-human", "unknown account")
 
 
@@ -177,7 +233,7 @@ async def test_file_of_another_type_has_no_row() -> None:
 
 
 async def test_file_over_the_cap_needs_human() -> None:
-    """R-9.16: a file over MAX_BYTES needs a human, reason too big."""
+    """R-9.16: a file over MAX_BYTES needs a human, reason too big, with an anonymous name."""
     big = MediaFile(data=b"%PDF-1.4" + b"x" * MAX_BYTES, mime="application/pdf", name="enorme.pdf")
 
     rows = await _classify([big])
@@ -187,8 +243,36 @@ async def test_file_over_the_cap_needs_human() -> None:
     assert (rows[0].attachment_kind, rows[0].proposed_folder, rows[0].proposed_name) == (
         None,
         None,
-        "enorme.pdf",
+        "att-0.pdf",
     )
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("enorme.PDF", "att-0.pdf"),
+        ("sin_extension", "att-0"),
+        ("raro.p$df", "att-0"),
+        ("largo.abcdef", "att-0"),
+        ("foto.JPEG", "att-0.jpeg"),
+    ],
+)
+async def test_anonymous_name_keeps_only_a_safe_lower_case_extension(name: str, expected: str) -> None:
+    """R-9.16: an anonymous name keeps only a lower-case extension of 1 to 5 alphanumerics."""
+    big = MediaFile(data=b"%PDF-1.4" + b"x" * MAX_BYTES, mime="application/pdf", name=name)
+
+    rows = await _classify([big])
+
+    assert rows[0].proposed_name == expected
+
+
+async def test_anonymous_name_uses_the_attachment_position_in_the_mail() -> None:
+    """R-9.16: an anonymous name carries the 0-based attachment position in the mail."""
+    files = [MailAttachment(5, _pdf("enorme.pdf"))]
+
+    rows = await classify(Mail("m-1", _RECEIVED, _SENDER), files, _Reader(), _rule, [])
+
+    assert rows[0].proposed_name == "att-5.pdf"
 
 
 async def test_sender_domain_is_the_domain_of_the_from_address() -> None:
@@ -236,6 +320,25 @@ def test_bank_statement_rule_returns_year_and_proposed_name_for_known_account() 
 
 def _csv_lines(data: bytes) -> list[list[str]]:
     return list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
+
+
+@pytest.mark.parametrize(
+    ("count", "oldest", "expected"),
+    [
+        (SEARCH_TOP, date(2025, 12, 1), True),
+        (SEARCH_TOP, date(2025, 12, 2), True),
+        (SEARCH_TOP, date(2025, 11, 30), False),
+        (SEARCH_TOP - 1, date(2025, 12, 2), False),
+        (0, None, False),
+        (SEARCH_TOP, None, False),
+    ],
+    ids=["oldest-on-since", "oldest-after-since", "oldest-before-since", "below-top", "empty", "no-date"],
+)
+def test_is_capped_only_when_search_top_and_oldest_is_on_or_after_since(
+    count: int, oldest: date | None, expected: bool
+) -> None:
+    """R-9.16: capped only when SEARCH_TOP came back and the oldest is on or after since."""
+    assert _is_capped(count, oldest, date(2025, 12, 1)) is expected
 
 
 def test_csv_bytes_writes_the_header_row() -> None:
