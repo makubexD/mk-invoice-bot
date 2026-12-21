@@ -69,6 +69,14 @@ async def test_file_modified_before_cutoff_is_historic(db_pool: Pool) -> None:
                     "2026-10-22T12:00:00.000Z",
                     1234,
                 ),
+                # 04:59:59Z is still 23:59:59 on the 22nd in Lima: historic only if the cutoff is Lima midnight
+                WalkedFile(
+                    "reconcile-historic-test-2",
+                    "Factura_F005-3501.pdf",
+                    "",
+                    "2026-10-23T04:59:59.000Z",
+                    1234,
+                ),
             ),
         }
     )
@@ -76,7 +84,10 @@ async def test_file_modified_before_cutoff_is_historic(db_pool: Pool) -> None:
         await _cleanup(conn)
         try:
             await run_inventory(conn, folders, walker)
-            assert await _historic_of(conn, ("reconcile-historic-test-1",)) == [True]
+            assert await _historic_of(conn, ("reconcile-historic-test-1", "reconcile-historic-test-2")) == [
+                True,
+                True,
+            ]
         finally:
             await _cleanup(conn)
 

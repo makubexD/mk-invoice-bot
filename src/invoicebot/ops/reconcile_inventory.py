@@ -61,7 +61,7 @@ ON CONFLICT (drive_id) DO UPDATE SET
     size_bytes = EXCLUDED.size_bytes,
     supplier_ruc = EXCLUDED.supplier_ruc,
     serie_numero = EXCLUDED.serie_numero,
-    historic = (EXCLUDED.modified_at IS NOT NULL AND EXCLUDED.modified_at < %s::timestamptz),
+    historic = EXCLUDED.historic,
     seen_at = now()
 """
 
@@ -277,7 +277,6 @@ async def run_inventory(
                     row.serie_numero,
                     row.modified_at,
                     row.modified_at,
-                    HISTORIC_BEFORE,
                     HISTORIC_BEFORE,
                 ),
             )
