@@ -37,7 +37,7 @@ def _series(erp: ErpConfig) -> Callable[[str], numbers.Series]:
     return build
 
 
-def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the partner module.
 
     Raises:
@@ -47,7 +47,7 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("catalog is not enabled", "needs", ("catalog",))
     if deps is None:
         raise ModuleOff("SUNAT is not wired")
-    seams = screens.Seams(sunat=deps.sunat, series=_series(erp))
+    seams = screens.Seams(sunat=deps.sunat, series=_series(erp), roles=roles)
     return Module(
         name=NAME,
         area=ids.AREA,

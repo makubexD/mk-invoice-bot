@@ -258,7 +258,10 @@ async def test_on_total_refuses_bad_input_keeps_the_step_and_previews_the_total(
     assert "15 % sobre el total" in preview.text
     assert "T.C. 3,75" in preview.text
     assert money(Decimal("2852.01"), "USD") in preview.text
-    assert [b.title for b in preview.buttons] == [texts_es.PARTNER.text(texts_es.CHANGE_MARKUP_BUTTON)]
+    assert [b.title for b in preview.buttons] == [
+        texts_es.PARTNER.text(texts_es.CHANGE_MARKUP_BUTTON),
+        texts_es.PARTNER.text(texts_es.SUBMIT_BUTTON),
+    ]
     assert await _focus(db_pool) is None
     _version_id, _state, method, pct = await _version_markup(db_pool, quote_id)
     assert (method, pct) == ("on_total", Decimal("15.0"))

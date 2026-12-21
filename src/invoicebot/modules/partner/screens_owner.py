@@ -16,11 +16,13 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
+from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import ScreenTable
 from invoicebot.modules.partner import store, texts_es
 from invoicebot.modules.partner.store import EmailChecker
+from invoicebot.modules.sales import api as sales_api
 
 Conn = AsyncConnection[Any]
 
@@ -35,6 +37,15 @@ _SEARCH_MAX = 60
 _DIGITS_MAX = 18
 #: What the owner screens refuse as the owner's work (PD-070).
 _VIEW_ACTION: Final = "ver eso"
+#: What a line without a cost or markup shows.
+_NO_VALUE: Final = "—"
+#: The words for each approval state.
+_STATE_TEXTS: Final[Mapping[str, str]] = {
+    "draft": texts_es.STATE_DRAFT,
+    "pending_approval": texts_es.STATE_PENDING,
+    "approved": texts_es.STATE_APPROVED,
+    "rejected": texts_es.STATE_REJECTED,
+}
 
 STEP_NEW_NAME = "partner_owner_new_name"
 STEP_ADD_EMAIL = "partner_owner_add_email"
@@ -98,6 +109,18 @@ def _customer_name(state: Mapping[str, Any] | None, customer_id: int) -> str:
     return f"Cliente {customer_id}"
 
 
+def _line_markup(line: sales_api.QuoteLine, version: sales_api.CurrentVersion) -> str:
+    """The markup percent of one line: the version's on_total percent or the line's own (R-PD6)."""
+    pct = version.markup_pct if version.markup_method == "on_total" else line.markup_pct
+    return _NO_VALUE if pct is None else f"{plain(pct)} %"
+
+
+def _detail_line(line: sales_api.QuoteLine, version: sales_api.CurrentVersion) -> str:
+    """One line of the owner's detail: text, quantity, PEN cost and markup %."""
+    cost = _NO_VALUE if line.cost_pen is None else money(line.cost_pen, "PEN")
+    return f"{line.text} · {plain(line.quantity)} · {cost} · {_line_markup(line, version)}"
+
+
 class _OwnerScreens:
     """The company screens of one host table, with its prefix and shared helpers."""
 
@@ -115,6 +138,7 @@ class _OwnerScreens:
         table.screen("deactivate")(self.deactivate)
         table.screen("assign")(self.assign)
         table.screen("customer")(self.customer)
+        table.screen("detail")(self.detail)
         table.step(STEP_NEW_NAME)(self.typed_new_name)
         table.step(STEP_ADD_EMAIL)(self.typed_email)
         table.step(STEP_RENAME)(self.typed_rename)
@@ -373,6 +397,28 @@ class _OwnerScreens:
         customer = _customer_name(state, customer_id)
         _, number = await store.create_operation(ctx.conn, found.id, customer_id)
         await ctx.reply(texts_es.OPERATION_CREATED, number=number, customer=customer)
+
+    async def detail(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Ver detalle: the owner sees the quotation's lines (R-PD8)."""
+        version_id = _number(arg)
+        if ctx.role not in {"owner", "admin"} or version_id is None:
+            await self._refuse(ctx)
+            return
+        quote_id = await store.quote_of_version(ctx.conn, version_id)
+        quote = None if quote_id is None else await sales_api.get_quote(ctx.conn, quote_id)
+        version = None if quote is None else await sales_api.current_version(ctx.conn, quote.id)
+        if quote is None or version is None:
+            await self._refuse(ctx)
+            return
+        lines = await sales_api.quote_lines(ctx.conn, quote.id)
+        listed = "\n".join(_detail_line(line, version) for line in lines)
+        await ctx.reply(
+            texts_es.QUOTE_CARD,
+            number=quote.number,
+            customer=f"Cliente {quote.customer_id}",
+            state=ctx.texts.get(_STATE_TEXTS.get(version.state, ""), version.state),
+            note=f"\n{listed}" if listed else "",
+        )
 
 
 def owner_table(prefix: str) -> ScreenTable[OwnerSeams]:

@@ -6,12 +6,18 @@ from collections.abc import Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Final
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.partner import margin, store, texts_es
-from invoicebot.modules.partner.screens import TABLE, Seams, button
+from invoicebot.modules.partner import ids, margin, store, texts_es
+from invoicebot.modules.partner.screens import (
+    TABLE,
+    Seams,
+    button,
+    company_name,
+    person_name,
+)
 from invoicebot.modules.sales import api as sales_api
 from invoicebot.sunat.port import SunatPortError
 
@@ -184,7 +190,10 @@ async def _show_preview(ctx: ModuleContext, seams: Seams, quote: sales_api.Quote
     total = _preview_total(lines, version, rate)
     await ctx.reply(
         texts_es.PREVIEW,
-        buttons=(button("method", ctx.texts[texts_es.CHANGE_MARKUP_BUTTON], quote.id),),
+        buttons=(
+            button("method", ctx.texts[texts_es.CHANGE_MARKUP_BUTTON], quote.id),
+            button("submit", ctx.texts[texts_es.SUBMIT_BUTTON], quote.id),
+        ),
         number=quote.number,
         cost=money(_supplier_cost(lines), "PEN"),
         margin=_margin_text(version),
@@ -240,6 +249,59 @@ async def _preview(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
     quote, _version = checked
     await ctx.close_focus()
     await _show_preview(ctx, seams, quote)
+
+
+def _owner_button(ctx: ModuleContext, screen: str, text_id: str, version_id: int) -> Button:
+    """One owner-table button carrying the version id (R-PD8)."""
+    return Button(id=f"{ids.OWNER_PREFIX}{screen}_{version_id}", title=ctx.texts[text_id])
+
+
+@screen("submit")
+async def _submit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Enviar al dueño: lock the draft as pending and notify the owner (R-PD4)."""
+    checked = await _checked(ctx, _number(arg))
+    if checked is None:
+        return
+    quote, version = checked
+    company = await _company(ctx)
+    if company is None:
+        return
+    lines = await sales_api.quote_lines(ctx.conn, quote.id)
+    if not lines or version.markup_method is None:
+        await ctx.reply(texts_es.NOTHING_TO_SUBMIT)
+        return
+    try:
+        rate = await seams.sunat.exchange_rate(kernel_screens.today(ctx))
+    except SunatPortError:
+        await ctx.reply(
+            texts_es.RATE_MISSING,
+            buttons=(button("preview", ctx.texts[texts_es.RETRY_BUTTON], quote.id),),
+        )
+        return
+    if not await sales_api.move(ctx.conn, version.id, "draft", "pending_approval"):
+        await ctx.reply(texts_es.ALREADY_DECIDED)
+        return
+    buttons = tuple(
+        _owner_button(ctx, screen, text_id, version.id)
+        for screen, text_id in (
+            ("detail", texts_es.DETAIL_BUTTON),
+            ("approve", texts_es.APPROVE_BUTTON),
+            ("return", texts_es.RETURN_BUTTON),
+            ("reject", texts_es.REJECT_BUTTON),
+        )
+    )
+    await ctx.reply(texts_es.SUBMITTED, number=quote.number)
+    await ctx.notify(
+        seams.roles.owner_profile,
+        texts_es.ASK_APPROVAL,
+        buttons=buttons,
+        person=await person_name(ctx),
+        company=await company_name(ctx, company),
+        number=quote.number,
+        cost=money(_supplier_cost(lines), "PEN"),
+        margin=_margin_text(version),
+        total=money(_preview_total(lines, version, rate), "USD"),
+    )
 
 
 @step(TOTAL_STEP)

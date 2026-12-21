@@ -224,6 +224,21 @@ async def past_quotes(conn: Conn, company_id: int, limit: int, offset: int) -> l
     ]
 
 
+async def quote_of_version(conn: Conn, version_id: int) -> int | None:
+    """The quotation whose current version is ``version_id``, or None when stale or unknown (R-PD4)."""
+    cur = await conn.execute(
+        """
+        SELECT q.id
+        FROM sales_versions v
+        JOIN sales_quotes q ON q.id = v.quote_id AND q.current_version = v.version
+        WHERE v.id = %s
+        """,
+        (version_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
+
+
 async def quote_in_company(conn: Conn, quote_id: int, company_id: int) -> bool:
     """Whether the quotation hangs off an operation of the company (R-PD2)."""
     cur = await conn.execute(
