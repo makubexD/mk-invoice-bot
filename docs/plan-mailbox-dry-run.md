@@ -2,7 +2,9 @@
 
 Brief: `backlog/claimed/1220-2207-...-mailbox-dry-run-selfcontained.md`. Branch `feat/mailbox-dry-run-1220`.
 
-A one-off ops command, built like `ops/reconcile_inventory.py` (#655): it reads the mailbox from a date, says per
+A one-off command, built like `ops/reconcile_inventory.py` (#655) but living in `modules/expenses/mailbox_dry_run.py`
+(import-linter: `ops` may not import the kernel or a module, and the kernel and modules are what the rules live in; only
+`cli.py` composes them): it reads the mailbox from a date, says per
 attachment what filing _would_ do, and writes the report to the `mailbox_dry_run` table and to a CSV in a private
 Drive folder. It files nothing: no label, send, sheet or book write, no Drive folder created.
 
@@ -15,7 +17,9 @@ Drive folder. It files nothing: no label, send, sheet or book write, no Drive fo
   needs the id and the whole window. The scan asks for `SEARCH_TOP_DRY_RUN = 500` newest messages from `since`, and
   when it gets that many the report's last row says `capped`, so a silent cut is visible.
 - **Kinds and rules reused, not copied:** type by bytes `expenses/mail_filing.accepted`; invoice XML `extract/ubl`;
-  statement name `modules/bank/names.parse_file_name` + `statement_file_name`; invoice name
+  statement name through an injected `StatementRule` callable `(file name) -> (year, proposed name) | None`, built in
+  `cli.py` from a new `bank.api.statement_rule(accounts)` over `bank/names.parse_file_name` + `statement_file_name` (expenses
+  reaches the bank only through its api, R-G2); invoice name
   `expenses/names.invoice_file_name`. Folder is the old tree's shape: `Empresa/Facturas/<year>` for an invoice and
   `Empresa/EECC/<year>` for a statement (the tree `reconcile_inventory` walks).
 - **Status:** `ok` (kind known, name proposed, nothing like it filed), `duplicate` (the same `(supplier_ruc,
@@ -35,7 +39,7 @@ Test: `uv run pytest -q tests/integration/test_schema.py`.
 
 ## Step 2: classifier `[worker]`
 
-File: `src/invoicebot/ops/mailbox_dry_run.py` (pure part: `Row`, `classify(files, accounts, inventory)`), tests in
+File: `src/invoicebot/modules/expenses/mailbox_dry_run.py` and `src/invoicebot/modules/bank/api.py` (`statement_rule`) (pure part: `Row`, `classify(files, statement_rule, inventory)`), tests in
 `tests/unit/test_mailbox_dry_run.py`. Cases and results:
 
 1. PDF + matching UBL XML, number not in inventory: row kind `invoice`, folder `Empresa/Facturas/<issue year>`, name `Factura_F001-123.pdf`, `ok`.
@@ -53,7 +57,7 @@ File: `src/invoicebot/ops/mailbox_dry_run.py` (pure part: `Row`, `classify(files
 
 ## Step 3: scan, sink and CSV `[worker]`
 
-Same module: `async def scan(mailbox, conn, sink, *, since, run_id, accounts)`; `CSV_COLUMNS = (message_id, date,
+Same module: `async def scan(mailbox, conn, sink, *, since, run_id, statement_rule)`; `CSV_COLUMNS = (message_id, date,
 sender_domain, attachment_kind, proposed_folder, proposed_name, status, reason)`; rows into `mailbox_dry_run`; CSV
 through `escape_formula` (as 0078's), put once with `sink.put_file`. Loads `reconcile_inventory` rows with a read query.
 Test: step 5.
