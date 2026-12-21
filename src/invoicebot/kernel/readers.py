@@ -64,9 +64,10 @@ ADMIN_ANSWERS: Final = frozenset(
         "GA-560",
     }
     | {"VE-534", "VE-535", "VE-536"}
+    | {"PD-070"}  # the partner refusal: the owner, admins and collaborators read it
 )
 #: The partner module's owner screens (R-PD14): the owner and config admins never hold ``colaborador``.
-PARTNER_OWNER_TEXTS: Final = frozenset({"PD-070"} | {f"PD-{n:03d}" for n in range(90, 115)})
+PARTNER_OWNER_TEXTS: Final = frozenset(f"PD-{n:03d}" for n in range(90, 115))
 
 
 @dataclass(frozen=True)

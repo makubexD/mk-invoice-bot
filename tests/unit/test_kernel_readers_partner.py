@@ -36,3 +36,9 @@ def test_colaborador_only_does_not_read_the_partner_owner_texts() -> None:
     """R-PD1 a reader holding only colaborador may not read PD-090."""
     reader = _reader("sender", frozenset({"colaborador"}))
     assert reader.may_read("PD-090", []) is False
+
+
+def test_colaborador_only_reads_the_owner_only_refusal() -> None:
+    """R-PD2 a collaborator who pressed a foreign record still gets PD-070."""
+    reader = _reader("sender", frozenset({"colaborador"}))
+    assert reader.may_read("PD-070", []) is True
