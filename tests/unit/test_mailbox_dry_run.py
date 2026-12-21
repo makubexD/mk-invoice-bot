@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
@@ -84,6 +85,55 @@ async def test_invoice_with_xml_proposes_factura_name_in_mail_year() -> None:
             reason="",
         )
     ]
+
+
+async def test_ok_invoice_row_carries_pdf_position_doc_total_currency_and_issuer() -> None:
+    """R-9.16: an ok invoice row carries the paired PDF position and the XML doc, total, currency, issuer."""
+    read = FileText(
+        "",
+        doc="F001-123",
+        issuer=_RUC,
+        kind="factura",
+        total=Decimal("118.00"),
+        currency="PEN",
+    )
+    reader = _Reader({"factura.xml": read})
+
+    rows = await _classify([_pdf("escaneo.pdf"), _xml()], reader=reader)
+
+    row = rows[0]
+    assert (row.status, row.file_position) == ("ok", 0)
+    assert (row.doc, row.total, row.currency, row.issuer) == (
+        "F001-123",
+        Decimal("118.00"),
+        "PEN",
+        _RUC,
+    )
+
+
+async def test_statement_row_carries_its_pdf_position() -> None:
+    """R-9.16: a statement row carries the mail position of its PDF."""
+    image = MediaFile(data=b"\xff\xd8\xff\xe0foto", mime="image/jpeg", name="foto.jpg")
+
+    rows = await _classify([image, _pdf(_STATEMENT_NAME)])
+
+    assert len(rows) == 1
+    assert rows[0].file_position == 1
+
+
+async def test_needs_human_row_carries_none_of_the_filing_fields() -> None:
+    """R-9.16: a needs-human row keeps the default issuer, position, doc, total and currency."""
+    rows = await _classify([_pdf()])
+
+    assert len(rows) == 1
+    assert rows[0].status == "needs-human"
+    assert (
+        rows[0].issuer,
+        rows[0].file_position,
+        rows[0].doc,
+        rows[0].total,
+        rows[0].currency,
+    ) == (None, None, None, None, None)
 
 
 async def test_invoice_number_in_inventory_is_duplicate() -> None:

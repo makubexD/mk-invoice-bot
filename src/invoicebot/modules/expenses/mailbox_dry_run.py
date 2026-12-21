@@ -7,8 +7,9 @@ import io
 import re
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import PurePath
 from typing import Any, Literal, Protocol
 
@@ -74,6 +75,11 @@ class Row:
     proposed_name: str
     status: Status
     reason: str
+    issuer: str | None = field(default=None, compare=False)
+    file_position: int | None = field(default=None, compare=False)
+    doc: str | None = field(default=None, compare=False)
+    total: Decimal | None = field(default=None, compare=False)
+    currency: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -195,18 +201,24 @@ def _in_inventory_document(
 
 
 def _statement_row(
-    mail: _Mail, pdf: MediaFile, statement_rule: StatementRule, inventory: Sequence[InventoryEntry]
+    mail: _Mail,
+    pdf: MailAttachment,
+    statement_rule: StatementRule,
+    inventory: Sequence[InventoryEntry],
 ) -> Row | None:
-    found = statement_rule(pdf.name)
+    found = statement_rule(pdf.file.name)
     if found is None:
         return None
     year, proposed_name = found
     status, reason = (
         (_DUPLICATE, "inventory")
-        if _in_inventory_file(inventory, proposed_name, len(pdf.data))
+        if _in_inventory_file(inventory, proposed_name, len(pdf.file.data))
         else (_OK, "")
     )
-    return _row(mail, _STATEMENT, f"{_COMPANY}/{_EECC}/{year}", proposed_name, status, reason)
+    return replace(
+        _row(mail, _STATEMENT, f"{_COMPANY}/{_EECC}/{year}", proposed_name, status, reason),
+        file_position=pdf.position,
+    )
 
 
 async def _invoice_rows(
@@ -267,7 +279,16 @@ async def _invoice_rows(
         else:
             status, reason = _OK, ""
         seen.add(key)
-        rows.append(_row(mail, _INVOICE, folder, name, status, reason))
+        rows.append(
+            replace(
+                _row(mail, _INVOICE, folder, name, status, reason),
+                issuer=text.issuer,
+                file_position=partner.position,
+                doc=doc,
+                total=text.total,
+                currency=text.currency,
+            )
+        )
     for pdf in unpaired:
         rows.append(
             _row(mail, _INVOICE, None, _anonymous_name(pdf.position, pdf.file.name), _NEEDS_HUMAN, "no xml")
@@ -301,7 +322,7 @@ async def classify(
     xmls = [item for item in taken if item.file.mime == _XML_MIME]
     invoice_pdfs: list[MailAttachment] = []
     for pdf in pdfs:
-        statement = _statement_row(mail, pdf.file, statement_rule, inventory)
+        statement = _statement_row(mail, pdf, statement_rule, inventory)
         if statement is not None:
             rows.append(statement)
         elif _STATEMENT_NAME.fullmatch(pdf.file.name):
