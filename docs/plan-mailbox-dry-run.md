@@ -16,11 +16,11 @@ Drive folder. It files nothing: no label, send, sheet or book write, no Drive fo
 - **Why `Mailbox` and not `MailSearch`:** `MailSearch` returns no message id and is capped at 20 messages. The scan
   needs the id and the whole window. The scan asks for `SEARCH_TOP_DRY_RUN = 500` newest messages from `since`, and
   when it gets that many the report's last row says `capped`, so a silent cut is visible.
-- **Kinds and rules reused, not copied:** type by bytes `expenses/mail_filing.accepted`; invoice XML `extract/ubl`;
+- **Kinds and rules reused, not copied:** type by bytes `expenses/mail_filing.accepted`; invoice XML read through the kernel `FileReader` seam (a module may not import `extract`);
   statement name through an injected `StatementRule` callable `(file name) -> (year, proposed name) | None`, built in
   `cli.py` from a new `bank.api.statement_rule(accounts)` over `bank/names.parse_file_name` + `statement_file_name` (expenses
   reaches the bank only through its api, R-G2); invoice name
-  `expenses/names.invoice_file_name`. Folder is the old tree's shape: `Empresa/Facturas/<year>` for an invoice and
+  `expenses/names.invoice_file_name`. Folder is the old tree's shape: `Empresa/Facturas/<year of the mail>` for an invoice and
   `Empresa/EECC/<year>` for a statement (the tree `reconcile_inventory` walks).
 - **Status:** `ok` (kind known, name proposed, nothing like it filed), `duplicate` (the same `(supplier_ruc,
 serie_numero)`, else the same `(name, size_bytes)`, is in `reconcile_inventory`; there is no hash column and the
@@ -42,7 +42,7 @@ Test: `uv run pytest -q tests/integration/test_schema.py`.
 File: `src/invoicebot/modules/expenses/mailbox_dry_run.py` and `src/invoicebot/modules/bank/api.py` (`statement_rule`) (pure part: `Row`, `classify(files, statement_rule, inventory)`), tests in
 `tests/unit/test_mailbox_dry_run.py`. Cases and results:
 
-1. PDF + matching UBL XML, number not in inventory: row kind `invoice`, folder `Empresa/Facturas/<issue year>`, name `Factura_F001-123.pdf`, `ok`.
+1. PDF + matching UBL XML, number not in inventory: row kind `invoice`, folder `Empresa/Facturas/<year of the mail>`, name `Factura_F001-123.pdf`, `ok`.
 2. Same, number in inventory by `(ruc, serie_numero)`: `duplicate`, reason `inventory`.
 3. Same, no ruc match but same `(name, size_bytes)`: `duplicate`.
 4. PDF with no XML beside it: `needs-human`, reason `no xml`.
