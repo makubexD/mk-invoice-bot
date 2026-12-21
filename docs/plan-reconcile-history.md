@@ -99,7 +99,46 @@ path or file name; `test_readme_lists_every_cli_command` still passes.
 
 Test: `uv run pytest -q tests/unit/test_cli_reconcile_history.py tests/unit/test_docs.py`
 
-## Step 5: finish `[inline: review and PR]`
+## Step 5: real path shape, duplicates, updates, one read `[worker]`
+
+Review findings on steps 2 to 4 (Opus review of PR #661). Files: `src/invoicebot/ops/reconcile_history.py`,
+`tests/unit/test_reconcile_history.py`, `tests/integration/test_reconcile_history_db.py`.
+
+The inventory stores `folder_path` as `Empresa/Exportaciones/<year>/<folder>` (`COMPANY_FOLDER` and
+`EXPORTACIONES_FOLDER` in `reconcile_inventory.py`), so steps 2 and 3 matched nothing real. Fix: the prefix is
+`f"{COMPANY_FOLDER}/{EXPORTACIONES_FOLDER}"`, built from those constants, used by `_readable` (first two parts) and passed
+as a SQL parameter (`folder_path = %s OR folder_path LIKE %s`, with the prefix and `prefix + '/%'`). A shipment is
+`Empresa/Exportaciones/<year>/<folder>` (four parts, year is part 3); fewer parts is the `no shipment folder` conflict.
+Also: (a) a duplicate-number file still counts for its shipment (no `continue` before the shipment accumulator); (b) the
+shipment insert is `ON CONFLICT (source_folder) DO UPDATE SET file_count, first_date, last_date = EXCLUDED` (still
+idempotent) and the quote insert stays `DO NOTHING`; (c) the SELECT adds `AND modified_at IS NOT NULL` and the planner's row
+class is renamed `HistoricRow` (the module docstring says why); (d) split `run_history` into `load_rows(conn)`,
+`plan_history(rows)` (already pure) and `apply_plan(conn, plan)`: no `apply` flag; (e) `render_report` and its test move
+to the unit file (no database).
+
+Update every fixture to the real `Empresa/Exportaciones/...` shape. Cases to add or change: a quote file directly in a
+year folder is a quote with no conflict and no shipment; three files in one folder, two of them with the same quote number,
+give one quote, one duplicate conflict and `file_count` 3; a re-run after a new historic file landed in an imported shipment
+folder updates its `file_count` and `last_date` and adds no row; one integration test seeds `reconcile_inventory` through
+the inventory module's own `_UPSERT` (or its public insert) with a path built from `COMPANY_FOLDER` and
+`EXPORTACIONES_FOLDER`, so the shape cannot drift again. The COT counter test of step 3 stays dropped: nothing in this
+module touches the sales tables, and the row-count test says so.
+
+Test: `uv run pytest -q tests/unit/test_reconcile_history.py tests/integration/test_reconcile_history_db.py`
+
+## Step 6: command reads once `[worker]`
+
+Files: `src/invoicebot/cli.py`, `tests/unit/test_cli_reconcile_history.py`.
+
+`_run_reconcile_history` does `rows = await load_rows(conn)`, `plan = plan_history(rows)`, `existing = await
+count_existing(conn, plan)`, then `apply_plan(conn, plan)` and `commit` only with `--apply`, else `rollback`. Tests: the
+fake connection records `commit` and `rollback`, and the apply test asserts the full order (load, count, apply, commit);
+the dry-run test asserts no apply and a rollback; delete `test_reconcile_history_report_holds_no_path_or_file_name` (it
+cannot fail: its plan is a fixed object; the report test in the unit file drives `render_report` from a real plan).
+
+Test: `uv run pytest -q tests/unit/test_cli_reconcile_history.py tests/unit/test_docs.py`
+
+## Step 7: finish `[inline: review and PR]`
 
 Run the lint, type and import commands, push, open the PR (no real names, RUCs or paths; mention the two design points:
 separate tables, and the missing requirement id), `py-code-reviewer` (and no security auditor: no webhook, secret,
