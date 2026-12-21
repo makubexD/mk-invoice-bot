@@ -69,7 +69,7 @@ Test: `uv run pytest -q tests/unit/test_reconcile_history.py`
 
 ## Step 3: read, apply and report `[worker]`
 
-Files: `src/invoicebot/ops/reconcile_history.py`, `tests/integration/test_reconcile_history.py`.
+Files: `src/invoicebot/ops/reconcile_history.py`, `tests/integration/test_reconcile_history_db.py`.
 
 `async def run_history(conn: AsyncConnection, *, apply: bool) -> HistoryPlan`: selects the historic inventory rows
 (`WHERE historic AND folder_path LIKE 'Exportaciones%'`, ordered by `drive_id`), calls `plan_history`, and only when
@@ -83,7 +83,7 @@ creates the planned counts; apply twice leaves the same counts; a re-run after a
 one; a conflict row is never inserted; `sales_quotes` and `exports_operations` stay empty and the next `COT` number is
 unchanged (create one quote with the sales API before and after, compare the sequence part).
 
-Test: `uv run pytest -q tests/integration/test_reconcile_history.py`
+Test: `uv run pytest -q tests/integration/test_reconcile_history_db.py`
 
 ## Step 4: command `[worker]`
 

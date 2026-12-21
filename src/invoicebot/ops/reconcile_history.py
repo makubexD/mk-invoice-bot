@@ -7,10 +7,14 @@ create and which files are conflicts. No I/O: the command reads the rows and app
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Any
 from zoneinfo import ZoneInfo
+
+from psycopg import AsyncConnection
 
 from invoicebot.ops.reconcile_inventory import EXPORTACIONES_FOLDER
 
@@ -23,6 +27,25 @@ QUOTE_PREFIX = "Prof"
 SHIPMENT_PATH_PARTS = 3
 DUPLICATE_NUMBER = "duplicate number"
 NO_SHIPMENT_FOLDER = "no shipment folder"
+
+_SELECT_HISTORIC_SQL = """
+SELECT drive_id, folder_path, name, modified_at, historic
+FROM reconcile_inventory
+WHERE historic AND folder_path LIKE 'Exportaciones%'
+ORDER BY drive_id
+"""
+_INSERT_QUOTE_SQL = """
+INSERT INTO history_quotes (number, source_drive_id, folder_path, file_name, document_date)
+VALUES (%s, %s, %s, %s, %s)
+ON CONFLICT (number) DO NOTHING
+"""
+_INSERT_SHIPMENT_SQL = """
+INSERT INTO history_shipments (source_folder, year, file_count, first_date, last_date)
+VALUES (%s, %s, %s, %s, %s)
+ON CONFLICT (source_folder) DO NOTHING
+"""
+_COUNT_QUOTES_SQL = "SELECT count(*) FROM history_quotes WHERE number = ANY(%s::text[])"
+_COUNT_SHIPMENTS_SQL = "SELECT count(*) FROM history_shipments WHERE source_folder = ANY(%s::text[])"
 
 
 @dataclass(frozen=True)
@@ -73,6 +96,14 @@ class HistoryPlan:
     quotes: tuple[QuoteRecord, ...]
     shipments: tuple[ShipmentRecord, ...]
     conflicts: tuple[Conflict, ...]
+
+
+@dataclass(frozen=True)
+class Counts:
+    """How many planned quotations and shipments already exist in the history tables."""
+
+    quotes: int
+    shipments: int
 
 
 @dataclass
@@ -159,3 +190,76 @@ def plan_history(rows: Sequence[InventoryRow]) -> HistoryPlan:
         for source_folder, builder in sorted(shipments.items())
     )
     return HistoryPlan(quotes=tuple(quotes), shipments=records, conflicts=tuple(conflicts))
+
+
+async def run_history(conn: AsyncConnection[Any], *, apply: bool) -> HistoryPlan:
+    """Read the historic inventory, plan the import and insert it only when ``apply`` is true.
+
+    The caller owns the transaction; this function never commits.
+    """
+    cur = await conn.execute(_SELECT_HISTORIC_SQL)
+    rows = [
+        InventoryRow(
+            drive_id=drive_id,
+            folder_path=folder_path,
+            name=name,
+            modified_at=modified_at,
+            historic=historic,
+        )
+        for drive_id, folder_path, name, modified_at, historic in await cur.fetchall()
+    ]
+    plan = plan_history(rows)
+    if apply:
+        for quote in plan.quotes:
+            await conn.execute(
+                _INSERT_QUOTE_SQL,
+                (
+                    quote.number,
+                    quote.source_drive_id,
+                    quote.folder_path,
+                    quote.file_name,
+                    quote.document_date,
+                ),
+            )
+        for shipment in plan.shipments:
+            await conn.execute(
+                _INSERT_SHIPMENT_SQL,
+                (
+                    shipment.source_folder,
+                    shipment.year,
+                    shipment.file_count,
+                    shipment.first_date,
+                    shipment.last_date,
+                ),
+            )
+    return plan
+
+
+async def _count(conn: AsyncConnection[Any], query: str, values: list[str]) -> int:
+    """Return the integer scalar of a count query over ``values``."""
+    cur = await conn.execute(query, (values,))
+    row = await cur.fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def count_existing(conn: AsyncConnection[Any], plan: HistoryPlan) -> Counts:
+    """Count how many planned quotations and shipments are already in the history tables."""
+    quotes = await _count(conn, _COUNT_QUOTES_SQL, [quote.number for quote in plan.quotes])
+    shipments = await _count(
+        conn, _COUNT_SHIPMENTS_SQL, [shipment.source_folder for shipment in plan.shipments]
+    )
+    return Counts(quotes=quotes, shipments=shipments)
+
+
+def render_report(plan: HistoryPlan, existing: Counts) -> str:
+    """Render the history import counts; no names, paths or other file data appear."""
+    reasons = Counter(conflict.reason for conflict in plan.conflicts)
+    lines = [
+        f"quotes: {len(plan.quotes)}",
+        f"shipments: {len(plan.shipments)}",
+        f"quotes already exist: {existing.quotes}",
+        f"shipments already exist: {existing.shipments}",
+        f"conflicts: {len(plan.conflicts)}",
+    ]
+    lines.extend(f"  {reason}: {count}" for reason, count in sorted(reasons.items()))
+    return "\n".join(lines)
