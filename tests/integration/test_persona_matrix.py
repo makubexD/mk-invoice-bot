@@ -2,25 +2,54 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
+import pytest_asyncio
 
-from integration import test_erp_join_requests as rig
+from integration.sales_chat import SALES_SECTION, sales_deps, with_data_dir
 from integration.test_erp_join_requests import (
     OWNER,
     OWNER_TELEGRAM,
     STRANGER,
+    Pool,
     _Bot,
-    erp_yaml,  # noqa: F401 - pytest fixture
-    owner_prefers,  # noqa: F401 - pytest fixture
+    build_bot,
 )
+from integration.test_erp_join_requests import erp_yaml as _erp_yaml_fixture
+from integration.test_erp_join_requests import owner_prefers as _owner_prefers_fixture
 from invoicebot.kernel import store
 from invoicebot.kernel.registry import AREA_TITLES
+from invoicebot.modules import AVAILABLE
 
-bot = rig.bot  # a fixture; bound by name so the tests' ``bot`` arguments are not a redefinition
+# Re-exported under their own names so pytest registers the parametrized fixtures here.
+erp_yaml = _erp_yaml_fixture
+owner_prefers = _owner_prefers_fixture
+
+_PERSONA_KEYS: dict[str, Any] = {
+    "operations_folder_id": "example-operations-folder-id",
+    "mail": {"account": "ejemplo", "send_enabled": True},
+    "modules": {"sales": SALES_SECTION},
+}
+_PERSONA_MODULES = ("admin", "catalog", "sales", "purchases")
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str, owner_prefers: str) -> AsyncIterator[_Bot]:
+    """A bot with the persona areas' modules wired over the fakes sales and purchases need."""
+    extra = "".join(f"{key}: {json.dumps(value)}\n" for key, value in _PERSONA_KEYS.items())
+    deps = with_data_dir(sales_deps(), tmp_path)
+    available = {name: AVAILABLE[name] for name in _PERSONA_MODULES}
+    async for built in build_bot(
+        db_pool, tmp_path, f"{erp_yaml.rstrip()}\n{extra}", owner_prefers, deps=deps, available=available
+    ):
+        yield built
+
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),
