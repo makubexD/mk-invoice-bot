@@ -74,7 +74,7 @@ Test: `uv run pytest -q tests/integration/test_schema.py`
 
 ## Step 6: run module `[worker]`
 
-Files: `src/invoicebot/ops/reconcile_compare.py`, `tests/unit/test_reconcile_compare.py`,
+Files: `src/invoicebot/modules/expenses/reconcile_compare.py`, `tests/unit/test_reconcile_compare.py`,
 `tests/integration/test_ops_reconcile_compare.py`.
 
 `SheetSpec(spreadsheet_id, tab, first_row)`; `sheet_lines(cells, tab, first_row)` turns rows of columns A to G (the
