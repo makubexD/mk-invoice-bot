@@ -4,18 +4,23 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
+from functools import partial
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import numbers
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, ModuleOff
+from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, ModuleOff, PeriodicTask
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.partner import ids, screens, texts_es
 from invoicebot.modules.partner.mail import PartnerMail
 from invoicebot.modules.partner.mail_files import FilesSeams
+from invoicebot.modules.partner.mail_reply import run_mail_job
 
 NAME = ids.NAME
+#: How often waiting partner mail is filed and drafted (R-PD11).
+_MAIL_EVERY = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -47,6 +52,20 @@ def _files_seams(erp: ErpConfig, deps: ModuleDeps) -> FilesSeams | None:
     return FilesSeams(deps.folders, deps.company_mail, erp.operations_folder_id)
 
 
+def _mail_tasks(files: FilesSeams | None, roles: Roles, erp: ErpConfig) -> tuple[PeriodicTask, ...]:
+    """The partner mail job when Drive and the mailbox are wired; nothing otherwise (R-PD11)."""
+    if files is None:
+        return ()
+    account = "" if erp.mail is None else erp.mail.account
+    return (
+        PeriodicTask(
+            "partner_mail",
+            _MAIL_EVERY,
+            partial(run_mail_job, seams=files, roles=roles, account=account),
+        ),
+    )
+
+
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the partner module.
 
@@ -58,6 +77,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     if deps is None:
         raise ModuleOff("SUNAT is not wired")
     seams = screens.Seams(sunat=deps.sunat, series=_series(erp), roles=roles)
+    files = _files_seams(erp, deps)
     partner_mail = PartnerMail(roles)
     deps.partner_mail.held = partner_mail.incoming
     return Module(
@@ -66,8 +86,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         title=texts_es.PARTNER.title,
         commands=(MenuEntry(ids.COMMAND, texts_es.MENU),),
         button_prefix=ids.PREFIX,
-        handle=Handler(seams, _files_seams(erp, deps)),
+        handle=Handler(seams, files),
         catalog=texts_es.PARTNER,
         text_steps=frozenset(screens.TABLE.steps),
         mail=partner_mail,
+        periodic=_mail_tasks(files, roles, erp),
     )
