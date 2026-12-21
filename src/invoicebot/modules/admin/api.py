@@ -30,6 +30,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
                 bank_enabled="bank" in erp.enabled,
                 control=None if deps is None else deps.control,
                 sunat=None if deps is None else deps.sunat,
+                draft_writer=None if deps is None else deps.partner_draft,
             ),
             guides.ADMIN,
         ),

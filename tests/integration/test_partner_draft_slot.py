@@ -10,6 +10,7 @@ from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_fakes import FakeFolders, FakeMedia, FakeSheet
 from integration.mail_rig import FakeMail
 from invoicebot.config.loader import load_config
+from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE
 
@@ -31,35 +32,58 @@ def _deps(tmp_path: Path) -> ModuleDeps:
     )
 
 
-def _build(tmp_path: Path, document: dict[str, Any]) -> tuple[ModuleDeps, bool]:
-    """Build the modules of ``document`` and return the deps and whether they were accepted."""
+def _build(tmp_path: Path, document: dict[str, Any]) -> tuple[ModuleDeps, Registry | None]:
+    """Build the modules of ``document`` and return the deps and their registry, or None."""
     (tmp_path / "erp.yaml").write_text(json.dumps(document), encoding="utf-8")
     deps = _deps(tmp_path)
     built = erp_registry(tmp_path, load_config(_EXAMPLE_CONFIG), AVAILABLE, deps=deps)
-    return deps, built is not None
+    return deps, None if built is None else built[0]
 
 
-def test_building_with_sales_on_fills_the_draft_slot(tmp_path: Path) -> None:
-    """R-PD13: with sales built, partner finds the approved-draft writer in its slot."""
-    document = {
-        "enabled": ["sales"],
+def _sales_document(*enabled: str) -> dict[str, Any]:
+    """An ``erp.yaml`` that builds the given modules with everything sales needs."""
+    return {
+        "enabled": list(enabled),
         "mail": {"account": "ejemplo"},
         "operations_folder_id": _OPERATIONS,
         "modules": {"sales": _SALES},
     }
 
-    deps, built = _build(tmp_path, document)
 
-    assert built
+def test_building_with_sales_on_fills_the_draft_slot(tmp_path: Path) -> None:
+    """R-PD13: with sales built, partner finds the approved-draft writer in its slot."""
+    deps, registry = _build(tmp_path, _sales_document("sales"))
+
+    assert registry is not None
     assert callable(deps.partner_draft.held)
 
 
 def test_building_with_sales_off_leaves_the_draft_slot_none(tmp_path: Path) -> None:
     """R-PD13: with sales off, the approved-draft slot stays empty."""
-    deps, built = _build(tmp_path, {"enabled": ["admin"]})
+    deps, registry = _build(tmp_path, {"enabled": ["admin"]})
 
-    assert built
+    assert registry is not None
     assert deps.partner_draft.held is None
+
+
+def test_admin_handler_built_by_the_module_build_holds_the_draft_slot(tmp_path: Path) -> None:
+    """R-PD10: the admin handler built through the real build holds the same slot object as ModuleDeps."""
+    deps, registry = _build(tmp_path, {"enabled": ["admin"]})
+
+    assert registry is not None
+    handler = registry.by_name("admin").handle._handle
+    assert handler._draft_writer is deps.partner_draft
+    assert deps.partner_draft.held is None
+
+
+def test_admin_built_before_sales_sees_the_draft_slot_filled(tmp_path: Path) -> None:
+    """R-PD10: admin built before sales keeps the slot, so reading it after the build finds the writer."""
+    deps, registry = _build(tmp_path, _sales_document("admin", "sales"))
+
+    assert registry is not None
+    handler = registry.by_name("admin").handle._handle
+    assert handler._draft_writer is deps.partner_draft
+    assert callable(handler._draft_writer.held)
 
 
 def test_the_partner_mail_slot_is_empty_by_default(tmp_path: Path) -> None:

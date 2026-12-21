@@ -21,6 +21,7 @@ from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import ScreenTable
+from invoicebot.kernel.wiring import CallableSlot
 from invoicebot.modules.partner import approve as approve_mod
 from invoicebot.modules.partner import ids, store, texts_es
 from invoicebot.modules.partner.store import EmailChecker
@@ -69,6 +70,8 @@ class OwnerSeams:
     find_customers: Callable[[Conn, str], Awaitable[list[tuple[int, str]]]]
     #: Reads the SUNAT selling rate the owner's approval freezes (R-PD8).
     sunat: SunatPort
+    #: Whose slot sales fills with the approved-draft writer after the host is built (R-PD10).
+    draft_writer: CallableSlot[Callable[..., Awaitable[Any]]] | None = None
 
 
 def _number(arg: str) -> int | None:
