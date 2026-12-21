@@ -117,8 +117,8 @@ from invoicebot.erp_google.drive_walk import walk
 from invoicebot.erp_seams import (
     dry_deps,
 )
+from invoicebot.expenses_load import CompareRun, google_seams, run_compare_command
 from invoicebot.expenses_load import LoadRun as BookLoadRun
-from invoicebot.expenses_load import google_seams
 from invoicebot.expenses_load import run_load as run_book_load
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult, MailboxError
 from invoicebot.fetchers.gmail import GmailMailbox
@@ -152,6 +152,7 @@ from invoicebot.modules.expenses.mailbox_dry_run import (
     Run,
 )
 from invoicebot.modules.expenses.mailbox_dry_run import scan as scan_mailbox
+from invoicebot.modules.expenses.reconcile_compare import SheetSpec
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reconcile_inventory import (
@@ -259,6 +260,7 @@ def main(
         "catalog-load",
         "expenses-book-load",
         "reconcile-inventory",
+        "reconcile-compare",
         "mailbox-dry-run",
     }:
         return _google_command(parser, resolved, cfg, args, show, http_transport)
@@ -309,6 +311,7 @@ def _add_load_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
         "--dry-run", action="store_true", help="count everything, but save nothing and tell no one"
     )
     _add_reconcile_parser(subparsers)
+    _add_reconcile_compare_parser(subparsers)
     _add_mailbox_dry_run_parser(subparsers)
 
 
@@ -331,6 +334,27 @@ def _add_reconcile_parser(subparsers: argparse._SubParsersAction[argparse.Argume
             "Drive folder id where reconcile_inventory.csv is written; must be a private folder "
             "outside Empresa; none, no CSV is written"
         ),
+    )
+
+
+def _add_reconcile_compare_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add ``reconcile-compare`` (R-9.16)."""
+    compare = subparsers.add_parser(
+        "reconcile-compare",
+        help="compare the old Gastos and Movimientos sheets with the database for one month (R-9.16)",
+    )
+    compare.add_argument("--month", required=True, help="month to compare, YYYY-MM")
+    compare.add_argument(
+        "--sheet",
+        action="append",
+        required=True,
+        metavar="SPREADSHEET_ID:TAB:FIRST_ROW",
+        help="an old sheet tab, read only; repeat for each tab",
+    )
+    compare.add_argument(
+        "--csv-folder",
+        required=True,
+        help="private Drive folder id where reconcile_compare_<month>.csv is written",
     )
 
 
@@ -648,6 +672,8 @@ def _google_command(
         return _book_load(parser, settings, cfg, args, show, transport)
     if args.command == "reconcile-inventory":
         return _reconcile_inventory(parser, settings, cfg, args, show, transport)
+    if args.command == "reconcile-compare":
+        return _reconcile_compare(parser, settings, cfg, args, show, transport)
     if args.command == "mailbox-dry-run":
         return _mailbox_dry_run(parser, settings, cfg, args, show, transport)
     return _google_setup(parser, settings, cfg, args, transport)
@@ -813,6 +839,41 @@ async def _run_reconcile_inventory(
     for line in count_lines(counts):
         show(line)
     return 0
+
+
+def _sheet_spec(parser: argparse.ArgumentParser, text: str) -> SheetSpec:
+    """Read one ``--sheet SPREADSHEET_ID:TAB:FIRST_ROW`` value; a bad one ends the command with exit 2."""
+    spreadsheet_id, _, rest = text.partition(":")
+    tab, _, first_row = rest.rpartition(":")
+    if GOOGLE_ID_PATTERN.fullmatch(spreadsheet_id) is None or not tab or not first_row.isdecimal():
+        parser.error("--sheet must be SPREADSHEET_ID:TAB:FIRST_ROW")
+    return SheetSpec(spreadsheet_id, tab, int(first_row))
+
+
+def _reconcile_compare(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Run the read-only sheet comparison (R-9.16); exit 2 when it is not configured."""
+    if GOOGLE_ID_PATTERN.fullmatch(args.csv_folder) is None:
+        parser.error("--csv-folder must be a Drive folder id")
+    specs = [_sheet_spec(parser, text) for text in args.sheet]
+    try:
+        erp = _erp_in_use(settings)
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(f"erp.yaml cannot be read for the comparison ({type(error).__name__})")
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set for the comparison")
+    run = CompareRun(args.month, specs, args.csv_folder)
+    opener = partial(google_seams, transport=transport)
+    try:
+        return asyncio.run(run_compare_command(settings, cfg, erp, run, opener=opener, show=show))
+    except ValueError as error:
+        parser.error(str(error))
 
 
 #: What the terminal shows when the mailbox dry run fails; the failure's class name only.
