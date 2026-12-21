@@ -10,7 +10,19 @@ from invoicebot.kernel.readers import PARTNER_OWNER_TEXTS, PARTNER_SHARED_TEXTS,
 from invoicebot.kernel.text_check import LABEL, check_edit, fields
 from invoicebot.modules.partner import texts_es
 
-MESSAGE_IDS = ["PD-050", "PD-051", "PD-060", "PD-061", "PD-062", "PD-063"]
+MESSAGE_IDS = [
+    "PD-050",
+    "PD-051",
+    "PD-060",
+    "PD-061",
+    "PD-062",
+    "PD-063",
+    "PD-064",
+    "PD-065",
+    "PD-066",
+    "PD-067",
+    "PD-068",
+]
 LABEL_IDS = ["PD-053", "PD-054", "PD-055", "PD-056", "PD-057", "PD-058"]
 NEW_IDS = MESSAGE_IDS + LABEL_IDS
 
@@ -33,7 +45,6 @@ def _reader(role: SenderRole, areas: frozenset[str]) -> Reader:
 def test_each_message_formats_with_its_placeholders(text_id: str) -> None:
     """R-PD10, R-PD11: each new message fills its placeholders with the catalog samples."""
     names = fields(texts_es.PARTNER.entries[text_id])
-    assert names
     for name in names:
         meaning, example = texts_es.PARTNER.samples.get(
             f"{text_id}.{name}", texts_es.PARTNER.samples.get(name, ("", ""))

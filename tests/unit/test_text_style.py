@@ -294,6 +294,7 @@ _DATA_TITLES = frozenset(
         "modules.tax.summary: _title(one)",
         # The button label the caller hands to the shared button helper.
         "modules.partner.screens_owner: title",
+        "modules.partner.approve: title",
         "modules.partner.screens_build: one.number",
         "modules.purchases.api: title",
         "modules.purchases.changes: await supplier_name(ctx, other.supplier_id)",

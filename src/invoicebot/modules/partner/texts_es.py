@@ -46,6 +46,11 @@ INCOMING_QUOTE = "PD-060"
 INCOMING_QUOTE_UNKNOWN_OPERATION = "PD-061"
 FILES_FILED = "PD-062"
 FILES_LEFT_OUT = "PD-063"
+PICK_MAIL_THREAD = "PD-064"
+NO_CUSTOMER_THREADS = "PD-065"
+THREAD_LINE = "PD-066"
+THREAD_SET = "PD-067"
+THREAD_REFUSED = "PD-068"
 OWNER_ONLY = "PD-070"
 COMPANIES = "PD-090"
 COMPANY_CARD = "PD-091"
@@ -171,6 +176,11 @@ PARTNER = Catalog(
         "PD-061": "Llegó una cotización de {company} que no sé a qué operación pertenece.",
         "PD-062": "Guardé en la carpeta de la operación: {files}.",
         "PD-063": "No guardé (solo PDF e imágenes de hasta {mb} MB): {files}.",
+        "PD-064": "Elige el hilo de correo para {operation}:\n{threads}",
+        "PD-065": "No hay hilos de este cliente para elegir. Puedes enviarlo como correo nuevo.",
+        "PD-066": "{n}. {contact} · {date}",
+        "PD-067": "Listo, {operation} quedó con ese hilo y el borrador está en él.",
+        "PD-068": "Ese hilo no es de este cliente o ya no está.",
         "PD-070": "Eso lo hace el dueño: {action}.",
         "PD-090": "Empresas colaboradoras:\n{lines}",
         "PD-091": "{name}\nCorreos: {list}",
@@ -259,6 +269,10 @@ PARTNER = Catalog(
         "subject": ("el asunto del hilo", "Cotización OP-2026-007"),
         "link": ("el enlace al borrador", "https://mail.google.com/mail/#drafts/1"),
         "PD-050.count": ("cuántos correos hay en el hilo", "3"),
+        "PD-064.threads": ("los hilos de correo del cliente", "1. pablo@ejemplo.test · 12/12/2026"),
+        "PD-066.n": ("el número del hilo", "1"),
+        "PD-066.date": ("la fecha del correo", "12/12/2026"),
+        "contact": ("el contacto del hilo", "pablo@ejemplo.test"),
         "file": ("el nombre del PDF adjunto", "proforma.pdf"),
         "files": ("los nombres de los archivos", "cotizacion.pdf"),
         "mb": ("el tamaño máximo en MB", "20"),
