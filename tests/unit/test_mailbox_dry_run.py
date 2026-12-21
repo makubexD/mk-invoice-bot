@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from datetime import date
 
 import pytest
@@ -11,12 +13,15 @@ from invoicebot.modules.bank.api import statement_rule
 from invoicebot.modules.bank.settings import BankAccount
 from invoicebot.modules.expenses.mail_filing import MAX_BYTES
 from invoicebot.modules.expenses.mailbox_dry_run import (
+    CSV_COLUMNS,
     InventoryEntry,
     Mail,
     Row,
     StatementRule,
     classify,
+    csv_bytes,
 )
+from invoicebot.text import escape_formula
 
 _RUC = "20000000001"
 _RECEIVED = date(2025, 12, 30)
@@ -227,3 +232,57 @@ def test_bank_statement_rule_returns_year_and_proposed_name_for_known_account() 
 
     assert rule("2026-01_banco-a_sol_1234.pdf") == (2026, "2026-01_BANCO-A_SOL_1234.pdf")
     assert rule("2026-01_OTRO_SOL_9999.pdf") is None
+
+
+def _csv_lines(data: bytes) -> list[list[str]]:
+    return list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
+
+
+def test_csv_bytes_writes_the_header_row() -> None:
+    """R-9.16: the dry-run CSV starts with the report columns."""
+    assert _csv_lines(csv_bytes([], escape_formula)) == [list(CSV_COLUMNS)]
+
+
+def test_csv_bytes_escapes_a_formula_cell() -> None:
+    """R-9.16: a cell starting with "=" goes through the injected escape."""
+    row = Row(
+        message_id="m-1",
+        received=_RECEIVED,
+        sender_domain="proveedor.example",
+        attachment_kind="invoice",
+        proposed_folder="Empresa/Facturas/2025",
+        proposed_name='=HYPERLINK("http://x")',
+        status="ok",
+        reason="",
+    )
+
+    lines = _csv_lines(csv_bytes([row], escape_formula))
+
+    assert lines[1][5] == '\'=HYPERLINK("http://x")'
+
+
+def test_csv_bytes_escapes_every_cell_through_the_injected_escape() -> None:
+    """R-9.16: every cell of a row goes through the injected escape."""
+    row = Row(
+        message_id="m-1",
+        received=_RECEIVED,
+        sender_domain="proveedor.example",
+        attachment_kind="invoice",
+        proposed_folder="Empresa/Facturas/2025",
+        proposed_name="Factura_F001-123.pdf",
+        status="ok",
+        reason="",
+    )
+
+    lines = _csv_lines(csv_bytes([row], lambda value: "x" + value))
+
+    assert lines[1] == [
+        "xm-1",
+        "x2025-12-30",
+        "xproveedor.example",
+        "xinvoice",
+        "xEmpresa/Facturas/2025",
+        "xFactura_F001-123.pdf",
+        "xok",
+        "x",
+    ]

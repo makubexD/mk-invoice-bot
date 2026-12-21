@@ -2,17 +2,40 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import re
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date
-from typing import Literal
+from datetime import date, datetime
+from pathlib import PurePath
+from typing import Any, Literal, Protocol
+
+from psycopg import AsyncConnection
 
 from invoicebot.kernel.files import FileReader, MediaFile
 from invoicebot.modules.expenses import drive, mail_filing, names
 
 type Status = Literal["ok", "duplicate", "needs-human"]
 type StatementRule = Callable[[str], tuple[int, str] | None]
+type CellEscape = Callable[[str], str]
+
+#: The newest messages asked from the mailbox; hitting it marks the report ``capped``.
+SEARCH_TOP = 500
+CSV_NAME = "mailbox_dry_run.csv"
+CSV_MIME = "text/csv"
+CSV_COLUMNS: tuple[str, ...] = (
+    "message_id",
+    "date",
+    "sender_domain",
+    "attachment_kind",
+    "proposed_folder",
+    "proposed_name",
+    "status",
+    "reason",
+)
+_OTHER_MIME = "application/octet-stream"
 
 _COMPANY = "Empresa"
 _FACTURAS = "Facturas"
@@ -206,4 +229,207 @@ async def classify(
     rows.extend(await _invoice_rows(mail, xmls, invoice_pdfs, reader, inventory))
     for pdf in invoice_pdfs[len(xmls) :]:
         rows.append(_row(mail, _INVOICE, None, pdf.name, _NEEDS_HUMAN, "no xml"))
+    return rows
+
+
+class MailboxHead(Protocol):
+    """A message returned by the mailbox search: its identity, arrival time and raw From header."""
+
+    @property
+    def id(self) -> str:
+        """Return the mailbox's message id."""
+        ...
+
+    @property
+    def received_at(self) -> datetime:
+        """Return when the message arrived."""
+        ...
+
+    @property
+    def sender(self) -> str:
+        """Return the From header as the sender wrote it."""
+        ...
+
+
+class AttachmentHead(Protocol):
+    """A file listed on a message: its identity, listed name and size in bytes."""
+
+    @property
+    def id(self) -> str:
+        """Return the mailbox's attachment id."""
+        ...
+
+    @property
+    def name(self) -> str:
+        """Return the attachment's name as the mailbox lists it."""
+        ...
+
+    @property
+    def size(self) -> int:
+        """Return the attachment's size in bytes."""
+        ...
+
+
+class DryRunMailbox(Protocol):
+    """The read-only mailbox operations the scan uses: search, list attachments and download."""
+
+    async def search(self, term: str, top: int) -> Sequence[MailboxHead]:
+        """Return up to ``top`` recent messages matching ``term``, newest first."""
+        ...
+
+    async def attachments(self, message_id: str) -> Sequence[AttachmentHead]:
+        """Return the file attachments of ``message_id``."""
+        ...
+
+    async def download(self, message_id: str, attachment_id: str, max_bytes: int) -> bytes:
+        """Return one attachment's bytes; raise ``ValueError`` when it is larger than ``max_bytes``."""
+        ...
+
+
+class ReportSink(Protocol):
+    """Where the dry-run CSV goes: one file into the caller's private folder."""
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        """Create the file ``name`` in ``folder_id`` and return its id."""
+        ...
+
+
+async def load_inventory(conn: AsyncConnection[Any]) -> list[InventoryEntry]:
+    """Return the files of the old Drive tree recorded by ``reconcile_inventory`` (R-9.16)."""
+    cur = await conn.execute("SELECT supplier_ruc, serie_numero, name, size_bytes FROM reconcile_inventory")
+    return [InventoryEntry(*row) for row in await cur.fetchall()]
+
+
+def _csv_cells(row: Row) -> tuple[str, ...]:
+    return (
+        row.message_id,
+        "" if row.received is None else row.received.isoformat(),
+        row.sender_domain,
+        row.attachment_kind or "",
+        row.proposed_folder or "",
+        row.proposed_name,
+        row.status,
+        row.reason,
+    )
+
+
+def csv_bytes(rows: Sequence[Row], escape: CellEscape) -> bytes:
+    """Return the dry-run report CSV, with a header and every cell through ``escape`` (R-9.16)."""
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(CSV_COLUMNS)
+    for row in rows:
+        writer.writerow([escape(cell) for cell in _csv_cells(row)])
+    return buffer.getvalue().encode("utf-8-sig")
+
+
+async def _attachment_file(
+    mailbox: DryRunMailbox, message_id: str, attachment: AttachmentHead
+) -> MediaFile | None:
+    """Download one attachment when its listed size fits; None means it is too big (R-9.16)."""
+    if attachment.size > mail_filing.MAX_BYTES:
+        return None
+    try:
+        data = await mailbox.download(message_id, attachment.id, mail_filing.MAX_BYTES)
+    except ValueError:
+        return None
+    ext = PurePath(attachment.name).suffix.lower().lstrip(".")
+    return MediaFile(data, drive.EXTENSIONS.get(ext, _OTHER_MIME), attachment.name)
+
+
+async def _mail_rows(
+    mailbox: DryRunMailbox,
+    message: MailboxHead,
+    received: date,
+    reader: FileReader,
+    statement_rule: StatementRule,
+    inventory: Sequence[InventoryEntry],
+) -> list[Row]:
+    """Return the dry-run rows of one message, reporting over-cap files without downloading them."""
+    mail = Mail(message.id, received, message.sender)
+    files: list[MediaFile] = []
+    too_big: list[Row] = []
+    for attachment in await mailbox.attachments(message.id):
+        file = await _attachment_file(mailbox, message.id, attachment)
+        if file is None:
+            too_big.append(
+                Row(
+                    message_id=message.id,
+                    received=received,
+                    sender_domain=_sender_domain(message.sender),
+                    attachment_kind=None,
+                    proposed_folder=None,
+                    proposed_name=attachment.name,
+                    status=_NEEDS_HUMAN,
+                    reason="too big",
+                )
+            )
+        else:
+            files.append(file)
+    return [*await classify(mail, files, reader, statement_rule, inventory), *too_big]
+
+
+_INSERT_ROW = """
+INSERT INTO mailbox_dry_run
+    (run_id, message_id, received, sender_domain, attachment_kind,
+     proposed_folder, proposed_name, status, reason)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+ON CONFLICT DO NOTHING
+"""
+
+
+async def scan(  # noqa: PLR0913  # the plan fixes this signature (R-9.16)
+    mailbox: DryRunMailbox,
+    reader: FileReader,
+    conn: AsyncConnection[Any],
+    sink: ReportSink,
+    *,
+    since: date,
+    run_id: uuid.UUID,
+    statement_rule: StatementRule,
+    csv_folder: str,
+    escape: CellEscape,
+) -> list[Row]:
+    """Report what filing would do with the mailbox since ``since``, writing the table and one CSV (R-9.16).
+
+    Only ``search``, ``attachments``, ``download`` and one ``put_file`` are called. The rows are
+    inserted on the caller's connection without committing.
+    """
+    inventory = await load_inventory(conn)
+    messages = await mailbox.search("", SEARCH_TOP)
+    rows: list[Row] = []
+    for message in messages:
+        received = message.received_at.date()
+        if received < since:
+            continue
+        rows.extend(await _mail_rows(mailbox, message, received, reader, statement_rule, inventory))
+    if len(messages) == SEARCH_TOP:
+        rows.append(
+            Row(
+                message_id="",
+                received=None,
+                sender_domain="",
+                attachment_kind=None,
+                proposed_folder=None,
+                proposed_name="",
+                status=_NEEDS_HUMAN,
+                reason="capped",
+            )
+        )
+    for row in rows:
+        await conn.execute(
+            _INSERT_ROW,
+            (
+                run_id,
+                row.message_id,
+                row.received,
+                row.sender_domain,
+                row.attachment_kind,
+                row.proposed_folder,
+                row.proposed_name,
+                row.status,
+                row.reason,
+            ),
+        )
+    await sink.put_file(csv_folder, CSV_NAME, csv_bytes(rows, escape), CSV_MIME)
     return rows
