@@ -1,7 +1,8 @@
 # Design: filing tool and bot share a Postgres advisory lock (R-9.16 follow-up of #663)
 
-Today only "stop the bot" protects the book rows and the `put_file` reuse while `mailbox-file --apply` or
-`mailbox-unfile --apply` runs. `BOOK_LOCK` is an `asyncio.Lock`, so it only serialises coroutines of one process.
+`BOOK_LOCK` is an `asyncio.Lock`, so it only serialises coroutines of one process. The filing tool and the bot's
+book writers therefore share a Postgres advisory lock while `mailbox-file --apply` or `mailbox-unfile --apply`
+runs.
 
 ## The lock
 
@@ -13,11 +14,12 @@ Today only "stop the bot" protects the book rows and the `put_file` reuse while 
 - **Non-blocking:** `pg_try_advisory_lock`. When another holder has it, the tool prints
   `mailbox-file: another run holds the book lock` (or `mailbox-unfile: ...`) and exits 1 before any write. The
   dry run takes no lock: it writes nothing.
-- **Taken by whom:** the tool takes it **exclusive**; the bot's book writers take it **shared**, both through the
-  same helper (`mode` argument). Bot writers do not exclude each other (the in-process `BOOK_LOCK` still orders
-  them), but a held exclusive lock refuses them, and the tool refuses to start while any bot writer holds a shared
-  one. Both are **session** locks on a held connection: the bot's Sheets write runs outside any database
-  transaction, so a transaction-scoped lock would not cover it.
+- **Taken by whom:** the tool takes it **exclusive** through `hold`; the bot's book writers take it **shared**
+  through `held_shared` (wrapped by `book_guard`). Bot writers do not exclude each other (the in-process
+  `BOOK_LOCK` still orders them), but a held exclusive lock refuses them with `BookLocked` (a retryable
+  `StorageUnavailable`, nothing written), and the tool refuses to start while any bot writer holds a shared one.
+  Both are **session** locks on a held connection: the bot's Sheets write runs outside any database transaction, so
+  a transaction-scoped lock would not cover it.
 - **Pool capacity:** the held connection is one of the pool's five; the run's own writes use others. A test proves a
   second `pool.connection()` still works while the lock is held.
 
@@ -25,10 +27,11 @@ Today only "stop the bot" protects the book rows and the `put_file` reuse while 
 
 1. **Phase 1:** `kernel/advisory.py` (exclusive and shared); the tool takes the exclusive lock around `--apply` of
    both commands; orphan `intent` fix; runbook. Its own PR.
-2. **Phase 2:** the bot side. The book writers are in `book.py` (4 sites), `book_owner.py` (2), `books_check.py`,
-   `copy.py`; none holds a pool today, so the pool is passed in. More than 3 files, hence its own PR. The bot
-   skips and retries (a refused write is already retryable); it never blocks on the tool. The runbook's "stop the
-   bot" advice goes only in phase 2. The brief closes only when phase 2 is merged.
+2. **Phase 2 (built):** the bot side. The book writers in `book.py` (4 sites), `book_owner.py` (2),
+   `books_check.py` and `copy.py` take the shared lock through `book_guard(tx)` in `book.py`, which wraps
+   `BOOK_LOCK` and `held_shared(tx, BOOK_FILING_LOCK)` on a connection from the writer's `tx`. A refused lock
+   raises `BookLocked`, a retryable `StorageUnavailable`; nothing is written. The bot skips and retries, and never
+   blocks on the tool. The runbook's "stop the bot" advice is gone.
 
 ## Orphan `intent` rows
 
