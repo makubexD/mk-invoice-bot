@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from uuid import uuid4
 
@@ -92,3 +93,49 @@ async def test_second_pool_connection_works_while_lock_is_held(db_pool: Pool, lo
             cursor = await conn.execute("SELECT 1")
             row = await cursor.fetchone()
         assert row == (1,)
+
+
+async def test_cancelling_inside_hold_releases_the_lock(db_pool: Pool, lock_name: str) -> None:
+    """R-9.16: cancelling a task inside hold releases the lock."""
+    entered = asyncio.Event()
+
+    async def worker() -> None:
+        async with hold(db_pool, lock_name) as acquired:
+            assert acquired is True
+            entered.set()
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(worker())
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    async with hold(db_pool, lock_name) as again:
+        assert again is True
+
+
+async def test_broken_connection_keeps_body_error_and_releases_the_lock(
+    db_pool: Pool, lock_name: str
+) -> None:
+    """R-9.16: a connection broken mid-body keeps the body error and still frees the lock."""
+    with pytest.raises(RuntimeError, match="boom"):
+        async with hold(db_pool, lock_name) as acquired:
+            assert acquired is True
+            async with db_pool.connection() as other:
+                cursor = await other.execute(
+                    """
+                    SELECT pg_terminate_backend(pid, 5000)
+                    FROM pg_locks
+                    WHERE locktype = 'advisory'
+                      AND objsubid = 1
+                      AND classid = ((hashtext(%s)::bigint >> 32) & 4294967295)::oid
+                      AND objid = (hashtext(%s)::bigint & 4294967295)::oid
+                    """,
+                    (lock_name, lock_name),
+                )
+                row = await cursor.fetchone()
+                await other.commit()
+            assert row == (True,)
+            raise RuntimeError("boom")
+    async with hold(db_pool, lock_name) as again:
+        assert again is True
