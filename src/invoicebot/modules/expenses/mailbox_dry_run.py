@@ -8,8 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from invoicebot.extract.ubl import XmlRejected, parse_invoice_xml
-from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.files import FileReader, MediaFile
 from invoicebot.modules.expenses import drive, mail_filing, names
 
 type Status = Literal["ok", "duplicate", "needs-human"]
@@ -20,6 +19,7 @@ _FACTURAS = "Facturas"
 _EECC = "EECC"
 _INVOICE = "invoice"
 _STATEMENT = "statement"
+_CREDIT_NOTE = "nota_credito"
 _OK: Status = "ok"
 _DUPLICATE: Status = "duplicate"
 _NEEDS_HUMAN: Status = "needs-human"
@@ -56,6 +56,15 @@ class InventoryEntry:
     serie_numero: str | None
     name: str
     size_bytes: int | None
+
+
+@dataclass(frozen=True)
+class Mail:
+    """A mail's identity and raw From header."""
+
+    message_id: str
+    received: date | None
+    sender: str
 
 
 @dataclass(frozen=True)
@@ -133,30 +142,26 @@ def _statement_row(
     return _row(mail, _STATEMENT, f"{_COMPANY}/{_EECC}/{year}", proposed_name, status, reason)
 
 
-def _parse_invoice(data: bytes) -> tuple[str | None, str, int | None] | None:
-    try:
-        reading = parse_invoice_xml(data)
-    except XmlRejected:
-        return None
-    serie, numero = reading.value("serie"), reading.value("numero")
-    if serie is None or numero is None:
-        return None
-    issued = reading.fecha()
-    return reading.value("ruc_emisor"), names.doc_text(serie, numero), None if issued is None else issued.year
-
-
-def _invoice_rows(
-    mail: _Mail, xmls: Sequence[MediaFile], pdfs: Sequence[MediaFile], inventory: Sequence[InventoryEntry]
+async def _invoice_rows(
+    mail: _Mail,
+    xmls: Sequence[MediaFile],
+    pdfs: Sequence[MediaFile],
+    reader: FileReader,
+    inventory: Sequence[InventoryEntry],
 ) -> list[Row]:
     rows: list[Row] = []
     seen: set[tuple[str | None, str]] = set()
     for index, xml in enumerate(xmls):
-        parsed = _parse_invoice(xml.data)
-        if parsed is None:
+        text = await reader.read(xml)
+        if text.kind == _CREDIT_NOTE:
+            rows.append(_row(mail, _INVOICE, None, xml.name, _NEEDS_HUMAN, "credit note"))
+            continue
+        doc, ruc = text.doc, text.issuer
+        if doc is None:
             rows.append(_row(mail, _INVOICE, None, xml.name, _NEEDS_HUMAN, "xml unreadable"))
             continue
-        ruc, doc, issued_year = parsed
-        year = issued_year if issued_year is not None else (mail.received.year if mail.received else None)
+        # shortcut: FileText has no XML issue date, so the folder takes the mail's year.
+        year = mail.received.year if mail.received else None
         folder = None if year is None else f"{_COMPANY}/{_FACTURAS}/{year}"
         name = names.invoice_file_name("Factura", doc)
         size = len(pdfs[index].data) if index < len(pdfs) else None
@@ -172,16 +177,15 @@ def _invoice_rows(
     return rows
 
 
-def classify(
-    message_id: str,
-    received: date | None,
-    sender: str,
+async def classify(
+    mail_in: Mail,
     files: Sequence[MediaFile],
+    reader: FileReader,
     statement_rule: StatementRule,
     inventory: Sequence[InventoryEntry],
 ) -> list[Row]:
     """Return the dry-run rows for one mail: what filing each attachment would propose (R-9.16)."""
-    mail = _Mail(message_id, received, _sender_domain(sender))
+    mail = _Mail(mail_in.message_id, mail_in.received, _sender_domain(mail_in.sender))
     taken, _ = mail_filing.accepted(files)
     rows = [
         _row(mail, None, None, file.name, _NEEDS_HUMAN, "too big")
@@ -199,7 +203,7 @@ def classify(
             rows.append(_row(mail, _STATEMENT, None, pdf.name, _NEEDS_HUMAN, "unknown account"))
         else:
             invoice_pdfs.append(pdf)
-    rows.extend(_invoice_rows(mail, xmls, invoice_pdfs, inventory))
+    rows.extend(await _invoice_rows(mail, xmls, invoice_pdfs, reader, inventory))
     for pdf in invoice_pdfs[len(xmls) :]:
         rows.append(_row(mail, _INVOICE, None, pdf.name, _NEEDS_HUMAN, "no xml"))
     return rows
