@@ -125,14 +125,22 @@ def _xml(label: str = "uno") -> bytes:
     return f'<Invoice id="{label}"/>'.encode()
 
 
-def _invoice_text(doc: str = _DOC, total: str = "120.00", currency: str = "PEN") -> FileText:
-    return FileText("", doc=doc, issuer=_RUC, kind="factura", total=Decimal(total), currency=currency)
+def _invoice_text(
+    doc: str = _DOC, total: str = "120.00", currency: str = "PEN", buyer: str | None = _RUC
+) -> FileText:
+    return FileText(
+        "", doc=doc, issuer=_RUC, kind="factura", total=Decimal(total), currency=currency, buyer=buyer
+    )
 
 
 def _reader(
-    doc: str = _DOC, total: str = "120.00", currency: str = "PEN", xml: bytes | None = None
+    doc: str = _DOC,
+    total: str = "120.00",
+    currency: str = "PEN",
+    xml: bytes | None = None,
+    buyer: str | None = _RUC,
 ) -> _FakeReader:
-    return _FakeReader({xml if xml is not None else _xml(): _invoice_text(doc, total, currency)})
+    return _FakeReader({xml if xml is not None else _xml(): _invoice_text(doc, total, currency, buyer)})
 
 
 def _statement_rule(name: str) -> tuple[int, str] | None:
@@ -181,7 +189,7 @@ def _target(folders: FakeFolders, sheet: FakeSheet) -> FilingTarget:
 
 
 def _source(mailbox: _FakeMailbox, reader: _FakeReader) -> MailSource:
-    return MailSource(mailbox=mailbox, reader=reader, statement_rule=_statement_rule)
+    return MailSource(mailbox=mailbox, reader=reader, statement_rule=_statement_rule, buyer_ruc=_RUC)
 
 
 def _run(run_id: uuid.UUID, batch_id: uuid.UUID, message_ids: Sequence[str], *, apply: bool) -> FilingRun:
@@ -251,7 +259,7 @@ async def _scan(pool: Pool, run_id: uuid.UUID, mailbox: _FakeMailbox, reader: _F
             reader,
             conn,
             ReportTarget(sink=_Sink(), csv_folder="csv-folder", escape=lambda cell: cell),
-            run=Run(since=_SINCE, run_id=run_id),
+            run=Run(since=_SINCE, run_id=run_id, buyer_ruc=_RUC),
             statement_rule=_statement_rule,
         )
 
@@ -461,6 +469,51 @@ async def test_unknown_changed_and_gone_messages_are_refused(db_pool: Pool) -> N
     assert folders.calls == []
     assert sheet.writes == []
     assert await _log_rows(db_pool, batch_id) == []
+
+
+async def test_apply_with_fresh_buyer_mismatch_is_refused_changed_and_writes_nothing(db_pool: Pool) -> None:
+    """R-9.16: a fresh XML with another buyer than the stored ok row is refused changed, nothing written."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    await _scan(db_pool, run_id, mailbox, _reader(buyer=_RUC))
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, _reader(buyer="20000000002")),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "refused", "changed")]
+    assert folders.calls == []
+    assert sheet.writes == []
+    assert await _log_rows(db_pool, batch_id) == []
+
+
+async def test_apply_with_matching_buyer_files_as_before(db_pool: Pool) -> None:
+    """R-9.16: a fresh XML whose buyer equals the company RUC still files the PDF and book row."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader(buyer=_RUC)
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "filed", "ok")]
+    folder_id = await _drive_folder_id(folders, "Empresa/Facturas/2026")
+    assert folders.files_in(folder_id) == {_FILE_NAME: _pdf("m-file")}
+    assert len(sheet.writes) == 1
 
 
 async def test_existing_file_not_in_log_is_skipped_exists_and_never_written(db_pool: Pool) -> None:
