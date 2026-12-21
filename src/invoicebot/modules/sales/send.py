@@ -10,7 +10,6 @@ import asyncio
 import logging
 from dataclasses import dataclass, replace
 from datetime import datetime
-from decimal import Decimal
 from functools import partial
 from zoneinfo import ZoneInfo
 
@@ -36,7 +35,6 @@ from invoicebot.modules.sales import (
 )
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import SCREENS, Seams, button, files_of, screen, step
-from invoicebot.sunat.port import SunatPortError
 
 logger = logging.getLogger(__name__)
 
@@ -189,31 +187,14 @@ async def _show_edit(
 ) -> None:
     """VE-040: the record took the file's edit; a guarded approval split to a pending version (R-PD10)."""
     quote = claim.quote
-    partner = task.as_module("partner") if split else None
-    rate = None if partner is None else await _today_rate(seams, task)
+    stop = await drafts.notify_owner_split(task, seams, msg, quote, split)
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
-        locked = await records.get_quote(conn, quote.id, lock=True)
+        await records.get_quote(conn, quote.id, lock=True)
         await mail_records.release(conn, quote.id, quote.current_version)
-        if split and partner is None:
-            await ctx.reply("VE-545")
+        if stop:
             return
         guarded = await approval.guarded(conn, quote.id)
-        if split and partner is not None and locked is not None:
-            version = await records.current_version(conn, locked)
-            notice = await approval.owner_notice(conn, quote.id, rate)
-            await partner.notify(
-                conn,
-                seams.roles.owner_profile,
-                approval.APPROVAL_TEXT,
-                buttons=approval.owner_buttons(partner.texts, version.id),
-                person=notice.person,
-                company=notice.company,
-                number=notice.number,
-                cost=notice.cost,
-                margin=notice.margin,
-                total=notice.total,
-            )
         offer: tuple[Button, ...] = (
             button("pdf", ctx.texts["VE-133"], quote.id),
             button("card", ctx.texts["VE-143"], quote.id),
@@ -225,15 +206,6 @@ async def _show_edit(
             )
         total = drafts.money(quote.currency, edit.total)
         await ctx.reply("VE-040", buttons=offer, lines=drafts.listing(edit.lines), total=total)
-
-
-async def _today_rate(seams: Seams, task: TaskContext) -> Decimal | None:
-    """Today's SUNAT rate for the owner's notice; None when it cannot be read (R-PD10)."""
-    today = task.now().astimezone(ZoneInfo(task.timezone)).date()
-    try:
-        return await seams.sunat.exchange_rate(today)
-    except SunatPortError:
-        return None
 
 
 async def _hand_over(task: TaskContext, seams: Seams, claim: _Claim, pdf: MediaFile) -> ReadMail | None:

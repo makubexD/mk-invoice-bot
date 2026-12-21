@@ -18,6 +18,7 @@ from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.sales import approval, drive, mail_draft, mail_records, proforma, records, rights
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import SCREENS, Seams, files_of
+from invoicebot.sunat.port import SunatPortError
 
 logger = logging.getLogger(__name__)
 
@@ -153,9 +154,8 @@ async def write(task: TaskContext, seams: Seams, msg: InboundMessage, quote: rec
     if customer is None:
         return None
     names = drive.Customer(customer.short_name, customer.legal_name or customer.short_name)
-    edit = None
     try:
-        edit = await drive.write_file(files_of(task, seams), quote.id, by, names)
+        brought = await drive.write(files_of(task, seams), quote.id, by, names)
     except proforma.ProformaUnreadable:
         async with task.transaction() as conn:
             ctx = await task.message_context(conn, msg)
@@ -164,14 +164,65 @@ async def write(task: TaskContext, seams: Seams, msg: InboundMessage, quote: rec
     except StorageUnavailable as err:
         logger.warning("the proforma was not written", extra={"error_type": type(err).__name__})
         return "failed"
+    edit = brought.edit
     if edit is None:
         await keep_draft(task, seams, quote.id, customer, by)
         return "written"
+    if await notify_owner_split(task, seams, msg, quote, brought.split):
+        return "edited"
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         total = money(quote.currency, edit.total)
         await ctx.reply("VE-090", lines=listing(edit.lines), total=total)
     return "edited"
+
+
+async def notify_owner_split(
+    task: TaskContext, seams: Seams, msg: InboundMessage, quote: records.Quote, split: bool
+) -> bool:
+    """Ask the owner about a split approval, or tell the person the version waits (R-PD10).
+
+    ``drive.write`` reports ``split`` when a hand edit on an approved guarded version made a new
+    pending one. The owner gets PD-041 once; without the partner module there is no owner to ask,
+    and the person is told VE-545. True means that happened and the caller must not answer further.
+    """
+    if not split:
+        return False
+    partner = task.as_module("partner")
+    if partner is None:
+        async with task.transaction() as conn:
+            ctx = await task.message_context(conn, msg)
+            await ctx.reply("VE-545")
+        return True
+    rate = await _today_rate(seams, task)
+    async with task.transaction() as conn:
+        locked = await records.get_quote(conn, quote.id, lock=True)
+        if locked is None:
+            return False
+        version = await records.current_version(conn, locked)
+        notice = await approval.owner_notice(conn, quote.id, rate)
+        await partner.notify(
+            conn,
+            seams.roles.owner_profile,
+            approval.APPROVAL_TEXT,
+            buttons=approval.owner_buttons(partner.texts, version.id),
+            person=notice.person,
+            company=notice.company,
+            number=notice.number,
+            cost=notice.cost,
+            margin=notice.margin,
+            total=notice.total,
+        )
+    return False
+
+
+async def _today_rate(seams: Seams, task: TaskContext) -> Decimal | None:
+    """Today's SUNAT rate for the owner's notice; None when it cannot be read (R-PD10)."""
+    today = task.now().astimezone(ZoneInfo(task.timezone)).date()
+    try:
+        return await seams.sunat.exchange_rate(today)
+    except SunatPortError:
+        return None
 
 
 async def keep_draft(

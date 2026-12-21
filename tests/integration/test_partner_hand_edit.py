@@ -297,21 +297,8 @@ async def _assert_split(pool: Pool, quote: _Quote, file_id: str, old_digest: str
     ]
 
 
-async def test_hand_edit_after_approval_drops_the_approval(db_pool: Pool, tmp_path: Path) -> None:
-    """R-PD10: a hand edit after approval makes a pending version, notifies the owner and sends nothing."""
-    assert approval.OWNER_PREFIX == ids.OWNER_PREFIX
-    edited = await _edited_setup(db_pool, tmp_path)
-    quote = edited.quote
-
-    replies = await _press(edited.owner, f"ven_send_{quote.id}")
-
-    ve040 = next(reply for reply in replies if reply.rule_id == "VE-040")
-    assert "Enviar así" not in [button.title for button in ve040.buttons]
-    assert edited.fakes.mail.sent == []
-    await _assert_split(db_pool, quote, edited.file_id, edited.old_digest, edited.old_terms)
-
-    new_id = (await _versions(db_pool, quote.id))[1][0]
-    [note] = await _outbox(db_pool, OWNER, texts_es.ASK_APPROVAL)
+def _assert_owner_notice(note: OutboundMessage, quote: _Quote, new_id: int) -> None:
+    """R-PD10: the owner got one PD-041 for ``quote``'s new pending version."""
     assert "Ana" in note.text
     assert COMPANY in note.text
     assert quote.number in note.text
@@ -328,26 +315,44 @@ async def test_hand_edit_after_approval_drops_the_approval(db_pool: Pool, tmp_pa
     assert all(button.id.endswith(f"_{new_id}") for button in note.buttons)
 
 
-@pytest.mark.parametrize(
-    ("button_id", "reply"),
-    [
-        ("pdf", "VE-090"),
-        ("card", "VE-090"),
-        ("keep", "VE-090"),
-    ],
-)
-async def test_hand_edit_then_other_writes_split(
-    db_pool: Pool, tmp_path: Path, button_id: str, reply: str
-) -> None:
-    """R-PD10: Ver PDF, the card and keep after a hand edit each split the approval and send no mail."""
+async def test_hand_edit_after_approval_drops_the_approval(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD10: a hand edit after approval makes a pending version, notifies the owner and sends nothing."""
+    assert approval.OWNER_PREFIX == ids.OWNER_PREFIX
+    edited = await _edited_setup(db_pool, tmp_path)
+    quote = edited.quote
+
+    replies = await _press(edited.owner, f"ven_send_{quote.id}")
+
+    ve040 = next(reply for reply in replies if reply.rule_id == "VE-040")
+    assert "Enviar así" not in [button.title for button in ve040.buttons]
+    assert edited.fakes.mail.sent == []
+    await _assert_split(db_pool, quote, edited.file_id, edited.old_digest, edited.old_terms)
+
+    new_id = (await _versions(db_pool, quote.id))[1][0]
+    [note] = await _outbox(db_pool, OWNER, texts_es.ASK_APPROVAL)
+    _assert_owner_notice(note, quote, new_id)
+
+
+@pytest.mark.parametrize("button_id", ["pdf", "card", "keep"])
+async def test_hand_edit_then_other_writes_split(db_pool: Pool, tmp_path: Path, button_id: str) -> None:
+    """R-PD10: Ver PDF, the card and keep after a hand edit each split and send the owner one PD-041."""
     edited = await _edited_setup(db_pool, tmp_path)
 
     replies = await _press(edited.owner, f"ven_{button_id}_{edited.quote.id}")
 
-    assert [one.rule_id for one in replies] == [reply]
+    assert [one.rule_id for one in replies] == ["PD-041", "VE-090"]
     assert edited.fakes.mail.sent == []
-    assert await _outbox(db_pool, OWNER, texts_es.ASK_APPROVAL) == []
     await _assert_split(db_pool, edited.quote, edited.file_id, edited.old_digest, edited.old_terms)
+
+    new_id = (await _versions(db_pool, edited.quote.id))[1][0]
+    [note] = await _outbox(db_pool, OWNER, texts_es.ASK_APPROVAL)
+    _assert_owner_notice(note, edited.quote, new_id)
+
+    await _press(edited.owner, f"ven_{button_id}_{edited.quote.id}")
+
+    assert len(await _outbox(db_pool, OWNER, texts_es.ASK_APPROVAL)) == 1
+    assert len(await _versions(db_pool, edited.quote.id)) == 2
+    assert edited.fakes.mail.sent == []
 
 
 async def test_a_second_press_makes_no_third_version(db_pool: Pool, tmp_path: Path) -> None:
