@@ -65,22 +65,23 @@ The app reads these environment variables (names only; see
 
 The `invoicebot` command (inside the container, or `uv run invoicebot`):
 
-| Command                                      | What it does                                                                                                    |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `invoicebot portal-test <key> --sample <f>`  | Runs one portal fetch on a sample invoice                                                                       |
-| `invoicebot auth-microsoft --account <a>`    | Signs a Microsoft account in and resumes the invoices it holds                                                  |
-| `invoicebot auth-google --account <a>`       | Signs a Google account in and resumes the invoices it holds                                                     |
-| `invoicebot google-setup --flow <f>`         | Creates or checks a flow's Drive folder and spreadsheet                                                         |
-| `invoicebot catalog-load --drive <id>`       | Loads the catalog from the configured Drive folders and mailbox; `--dry-run` saves nothing                      |
-| `invoicebot catalog-import --file <f>`       | Loads the catalog from a reviewed seed file, reading nothing else; `--dry-run` saves nothing                    |
-| `invoicebot expenses-book-load`              | Loads the bank book into the database and compares its totals; `--dry-run` saves nothing                        |
-| `invoicebot reconcile-inventory`             | Lists the old Drive tree read-only into `reconcile_inventory`; `--csv-folder <id>` also writes a CSV            |
-| `invoicebot rehearse send\|replies`          | Runs the dev-only console channel and prints its replies (D165)                                                 |
-| `invoicebot invoice forget <id>`             | Forgets a finished invoice; changes nothing without `--yes` (D196)                                              |
-| `invoicebot reset`                           | Wipes every invoice, its drive folders and host files; changes nothing without `--yes` (D229)                   |
-| `invoicebot module on\|off\|original <name>` | Turns an ERP module on, off or back to erp.yaml's choice for the next start, audited; a dry run without `--yes` |
-| `invoicebot telegram ids\|webhook\|commands` | Lists sender ids; manages the webhook and menu (D186, D187)                                                     |
-| `invoicebot whatsapp webhook`                | Reads or sets the WhatsApp callback (D237)                                                                      |
+| Command                                      | What it does                                                                                                     |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `invoicebot portal-test <key> --sample <f>`  | Runs one portal fetch on a sample invoice                                                                        |
+| `invoicebot auth-microsoft --account <a>`    | Signs a Microsoft account in and resumes the invoices it holds                                                   |
+| `invoicebot auth-google --account <a>`       | Signs a Google account in and resumes the invoices it holds                                                      |
+| `invoicebot google-setup --flow <f>`         | Creates or checks a flow's Drive folder and spreadsheet                                                          |
+| `invoicebot catalog-load --drive <id>`       | Loads the catalog from the configured Drive folders and mailbox; `--dry-run` saves nothing                       |
+| `invoicebot catalog-import --file <f>`       | Loads the catalog from a reviewed seed file, reading nothing else; `--dry-run` saves nothing                     |
+| `invoicebot expenses-book-load`              | Loads the bank book into the database and compares its totals; `--dry-run` saves nothing                         |
+| `invoicebot reconcile-inventory`             | Lists the old Drive tree read-only into `reconcile_inventory`; `--csv-folder <id>` also writes a CSV             |
+| `invoicebot mailbox-dry-run`                 | Reports read-only what expenses filing would do with mail since `--since`; CSV to `--csv-folder <id>`, no writes |
+| `invoicebot rehearse send\|replies`          | Runs the dev-only console channel and prints its replies (D165)                                                  |
+| `invoicebot invoice forget <id>`             | Forgets a finished invoice; changes nothing without `--yes` (D196)                                               |
+| `invoicebot reset`                           | Wipes every invoice, its drive folders and host files; changes nothing without `--yes` (D229)                    |
+| `invoicebot module on\|off\|original <name>` | Turns an ERP module on, off or back to erp.yaml's choice for the next start, audited; a dry run without `--yes`  |
+| `invoicebot telegram ids\|webhook\|commands` | Lists sender ids; manages the webhook and menu (D186, D187)                                                      |
+| `invoicebot whatsapp webhook`                | Reads or sets the WhatsApp callback (D237)                                                                       |
 
 Scripts in `scripts/`. The Python ones run with `uv run python scripts/<name>`;
 `restore_drill.sh` runs with bash on the host and `laptop_agent.ps1` with
