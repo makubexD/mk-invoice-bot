@@ -225,4 +225,4 @@ def _number(arg: str) -> int | None:
     return int(arg)
 
 
-from invoicebot.modules.partner import screens_build  # noqa: E402, F401  registers its screens
+from invoicebot.modules.partner import screens_build, screens_markup  # noqa: E402, F401  registers screens

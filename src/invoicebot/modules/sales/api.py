@@ -74,11 +74,19 @@ _QUOTE_LINES_SQL = """
 _SET_MARKUP_SQL = "UPDATE sales_versions SET markup_method = %s, markup_pct = %s WHERE id = %s"
 _SET_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = %s WHERE version_id = %s AND position = %s"
 _CLEAR_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = NULL WHERE version_id = %s"
+_CURRENT_VERSION_SQL = """
+    SELECT v.id, v.state, v.markup_method, v.markup_pct
+    FROM sales_quotes q
+    JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
+    WHERE q.id = %s
+"""
 
 __all__ = [
     "By",
+    "CurrentVersion",
     "Document",
     "Line",
+    "Quote",
     "QuoteLine",
     "Rate",
     "Sale",
@@ -91,9 +99,11 @@ __all__ = [
     "card_button",
     "close_versions",
     "containers",
+    "current_version",
     "discard",
     "figures",
     "filed_documents",
+    "get_quote",
     "guarded",
     "hold",
     "is_cancelled",
@@ -135,6 +145,31 @@ class QuoteLine:
     cost_pen: Decimal | None
     cost_old: bool
     markup_pct: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class CurrentVersion:
+    """The quotation's current version: its id, approval state and markup (R-PD6, R-PD8)."""
+
+    id: int
+    state: str
+    markup_method: str | None
+    markup_pct: Decimal | None
+
+
+async def get_quote(conn: AsyncConnection[Any], quote_id: int) -> Quote | None:
+    """The quotation, or None when it does not exist."""
+    return await records.get_quote(conn, quote_id)
+
+
+async def current_version(conn: AsyncConnection[Any], quote_id: int) -> CurrentVersion | None:
+    """The current version of the quotation, or None when it has none (R-PD6, R-PD8)."""
+    row = await (await conn.execute(_CURRENT_VERSION_SQL, (quote_id,))).fetchone()
+    if row is None:
+        return None
+    method = None if row[2] is None else str(row[2])
+    pct = None if row[3] is None else Decimal(row[3])
+    return CurrentVersion(int(row[0]), str(row[1]), method, pct)
 
 
 async def sending(conn: AsyncConnection[Any], quote_id: int) -> bool:

@@ -165,7 +165,7 @@ async def _product_with_cost(pool: Pool, name: str, cost: str) -> int:
 
 
 async def test_the_command_opens_the_partner_menu_without_other_areas(db_pool: Pool) -> None:
-    """R-PD3: a collaborator's PD-010 has Nueva cotización, Operaciones and Catálogo only, no bank, settings or inbox."""
+    """R-PD3: PD-010 has Nueva cotización, Operaciones and Catálogo only, no bank, settings or inbox."""
     await _person_with_company(db_pool, "Empresa Pantalla Menú S.A.C.")
     module = _module()
     door = _door(module)

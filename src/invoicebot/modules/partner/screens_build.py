@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Any, Final
 
 from invoicebot.channels.base import Button, InboundMessage
@@ -12,7 +12,7 @@ from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.partner import ids, store, texts_es
+from invoicebot.modules.partner import ids, screens_markup, store, texts_es
 from invoicebot.modules.partner.screens import TABLE, Seams, button
 from invoicebot.modules.sales import api as sales_api
 
@@ -265,11 +265,7 @@ async def _pastpick(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
     )
     if kept:
         await ctx.reply(texts_es.KEPT_COSTS, lines="\n".join(kept))
-    supplier_cost = sum(
-        (line.quantity * line.cost_pen for line in lines if line.cost_pen is not None),
-        Decimal("0"),
-    ).quantize(_CENT, rounding=ROUND_HALF_UP)
-    await ctx.reply(texts_es.ASK_METHOD, number=quote.number, cost=money(supplier_cost, "PEN"))
+    await screens_markup.ask_method(ctx, quote)
 
 
 @screen("supplier")
@@ -295,7 +291,7 @@ async def _blank(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: s
 
 @screen("done")
 async def _done(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """Listo: close the step, or answer PD-028 when no line was added yet (R-PD5)."""
+    """Listo: close the step and go to markup, or answer PD-028 when no line was added yet (R-PD5)."""
     checked = await _checked_operation(ctx, _number(arg))
     if checked is None:
         return
@@ -306,6 +302,12 @@ async def _done(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
     await ctx.close_focus()
     if not same_operation or quote_id is None:
         await ctx.reply(texts_es.NOTHING_TO_SUBMIT)
+        return
+    quote = await sales_api.get_quote(ctx.conn, quote_id)
+    if quote is None:
+        await ctx.reply(texts_es.NOTHING_TO_SUBMIT)
+        return
+    await screens_markup.ask_method(ctx, quote)
 
 
 @step(LINE_STEP)

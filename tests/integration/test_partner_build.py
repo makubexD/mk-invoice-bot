@@ -327,7 +327,14 @@ async def test_blank_lines_create_one_quote_then_append_and_listo_closes_the_foc
 
     done_id = _button_id(third, texts_es.PARTNER.text(texts_es.DONE_BUTTON))
     done_replies = await _send(db_pool, door, _msg(button_id=done_id))
-    assert done_replies == []
+    [ask] = done_replies
+    assert ask.rule_id == texts_es.ASK_METHOD
+    assert "COT-2027-001" in ask.text
+    assert [b.title for b in ask.buttons] == [
+        texts_es.PARTNER.text(texts_es.PER_LINE_BUTTON),
+        texts_es.PARTNER.text(texts_es.ON_TOTAL_BUTTON),
+    ]
+    assert all(b.id.endswith(f"_{quote_id}") for b in ask.buttons)
     assert await _focus(db_pool) is None
     assert await _counts(db_pool) == (1, 1)
 
