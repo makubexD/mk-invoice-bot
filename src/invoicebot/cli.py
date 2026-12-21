@@ -142,7 +142,10 @@ from invoicebot.modules.bank.api import statement_rule
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
 from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.mailbox_dry_run import (
+    AttachmentHead,
     DryRunMailbox,
+    MailboxHead,
+    MessageUnreadable,
     ReportSink,
     ReportTarget,
     Row,
@@ -823,6 +826,7 @@ class _DryRunRequest:
     account: str
     mailbox_account: str
     accounts: tuple[BankAccount, ...]
+    statement_pattern: str
     since: date
     csv_folder: str
 
@@ -855,6 +859,7 @@ def _mailbox_dry_run(
         account=expenses.account,
         mailbox_account=expenses.mailbox_account,
         accounts=bank.accounts,
+        statement_pattern=bank.file_name,
         since=since,
         csv_folder=args.csv_folder,
     )
@@ -870,6 +875,32 @@ def _since_date(parser: argparse.ArgumentParser, value: str) -> date:
     if parsed.isoformat() != value:
         parser.error("--since must be a date (YYYY-MM-DD)")
     return parsed
+
+
+class _GmailDryRunMailbox:
+    """Adapts ``GmailMailbox`` to ``DryRunMailbox``: one unreadable mail does not stop the scan (R-9.16)."""
+
+    def __init__(self, inner: GmailMailbox) -> None:
+        self._inner = inner
+
+    async def search(self, term: str, top: int) -> Sequence[MailboxHead]:
+        """Return up to ``top`` matching messages, newest first."""
+        return await self._inner.search(term, top)
+
+    async def attachments(self, message_id: str) -> Sequence[AttachmentHead]:
+        """Return the message's attachments; an oversized message raises ``MessageUnreadable``."""
+        try:
+            return await self._inner.attachments(message_id)
+        except MailboxError as err:
+            # With no Google failure behind it, this one message is over the mailbox's size cap:
+            # report it unreadable and go on, so one large mail does not fail the whole scan.
+            if isinstance(err.__cause__, GoogleError):
+                raise
+            raise MessageUnreadable(str(err)) from err
+
+    async def download(self, message_id: str, attachment_id: str, max_bytes: int) -> bytes:
+        """Return one attachment's bytes, refusing more than ``max_bytes``."""
+        return await self._inner.download(message_id, attachment_id, max_bytes)
 
 
 @asynccontextmanager
@@ -914,12 +945,14 @@ async def _open_mailbox_dry_run(
             for account in {drive_account, mailbox_account}
         }
         yield (
-            GmailMailbox(
-                http,
-                tokens[mailbox_account],
-                mailbox_account,
-                google.timeout_s,
-                google.max_message_bytes,
+            _GmailDryRunMailbox(
+                GmailMailbox(
+                    http,
+                    tokens[mailbox_account],
+                    mailbox_account,
+                    google.timeout_s,
+                    google.max_message_bytes,
+                )
             ),
             GoogleFolders(http, tokens[drive_account], account=drive_account),
             HelperReader(cfg.extraction, cfg.limits.media, prefixes.image, HEAVY),
@@ -953,7 +986,7 @@ async def _run_mailbox_dry_run(
                 conn,
                 ReportTarget(sink=sink, csv_folder=request.csv_folder, escape=escape_formula),
                 run=Run(request.since, uuid.uuid4()),
-                statement_rule=statement_rule(request.accounts),
+                statement_rule=statement_rule(request.accounts, request.statement_pattern),
             )
     except (
         AuthRequired,

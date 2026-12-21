@@ -16,9 +16,11 @@ import pytest
 import invoicebot.cli as cli
 from invoicebot.config.models import Config
 from invoicebot.fetchers.base import MailboxError
+from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.modules.bank.settings import BankSettings
+from invoicebot.modules.expenses.mailbox_dry_run import MessageUnreadable
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
 
@@ -212,10 +214,12 @@ def _use(
 
 
 def _request() -> cli._DryRunRequest:
+    bank = BankSettings.from_erp(_erp_config())
     return cli._DryRunRequest(
         account="drive-account",
         mailbox_account="mailbox-account",
-        accounts=BankSettings.from_erp(_erp_config()).accounts,
+        accounts=bank.accounts,
+        statement_pattern=bank.file_name,
         since=SINCE,
         csv_folder=FOLDER_ID,
     )
@@ -373,8 +377,9 @@ async def test_mailbox_dry_run_commits_rows_and_prints_only_the_summary(
     assert [call[0] for call in mailbox.calls] == ["search", "attachments", "download"]
     assert mailbox.calls[0] == ("search", "", 500)
     assert len(pool.conn.inserts) == 1
-    run_id, *row = pool.conn.inserts[0]
+    run_id, row_no, *row = pool.conn.inserts[0]
     assert isinstance(run_id, uuid.UUID)
+    assert row_no == 0
     assert row == [
         MESSAGE_ID,
         date(2025, 12, 30),
@@ -466,3 +471,72 @@ def test_mailbox_dry_run_parser_accepts_the_command() -> None:
     args = cli._parser().parse_args(["mailbox-dry-run", "--since", "2025-12-01", "--csv-folder", FOLDER_ID])
 
     assert (args.command, args.since, args.csv_folder) == ("mailbox-dry-run", "2025-12-01", FOLDER_ID)
+
+
+class _AttachmentsFailing(_Mailbox):
+    """A GmailMailbox stand-in whose attachments raises MailboxError, with an optional Google cause."""
+
+    def __init__(self, cause: Exception | None) -> None:
+        super().__init__()
+        self._cause = cause
+
+    async def attachments(self, message_id: str) -> list[_Attachment]:
+        if self._cause is None:
+            raise MailboxError("synthetic")
+        raise MailboxError("synthetic") from self._cause
+
+
+async def test_dry_run_mailbox_adapter_turns_an_oversized_message_into_message_unreadable() -> None:
+    """R-9.16: a MailboxError with no GoogleError cause becomes MessageUnreadable."""
+    adapter = cli._GmailDryRunMailbox(cast(GmailMailbox, _AttachmentsFailing(None)))
+
+    with pytest.raises(MessageUnreadable):
+        await adapter.attachments(MESSAGE_ID)
+
+
+async def test_dry_run_mailbox_adapter_lets_a_google_failure_pass_through() -> None:
+    """R-9.16: a MailboxError caused by a GoogleError passes through unchanged."""
+    adapter = cli._GmailDryRunMailbox(cast(GmailMailbox, _AttachmentsFailing(GoogleError(500))))
+
+    with pytest.raises(MailboxError) as raised:
+        await adapter.attachments(MESSAGE_ID)
+    assert isinstance(raised.value.__cause__, GoogleError)
+
+
+def test_mailbox_dry_run_request_carries_the_configured_statement_pattern(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-9.16: the request carries bank.file_name so statement_rule uses the configured pattern."""
+    pattern = "Estado_{año}-{mes}_{banco}_{moneda}_{cuenta}"
+    erp = ErpConfig.model_validate(
+        {**ERP, "modules": {**ERP["modules"], "bank": {**ERP["modules"]["bank"], "file_name": pattern}}}
+    )
+    captured: list[cli._DryRunRequest] = []
+
+    async def fake_run(
+        settings: object,
+        cfg: object,
+        request: cli._DryRunRequest,
+        *,
+        show: object,
+        transport: object,
+    ) -> int:
+        captured.append(request)
+        return 0
+
+    monkeypatch.setattr(cli, "_erp_in_use", lambda settings: erp)
+    monkeypatch.setattr(cli, "_run_mailbox_dry_run", fake_run)
+    parser = argparse.ArgumentParser(prog="invoicebot")
+    args = argparse.Namespace(since="2025-12-01", csv_folder=FOLDER_ID)
+
+    code = cli._mailbox_dry_run(
+        parser,
+        _settings(secrets_path=Path("synthetic-secrets.age"), age_identity_path=Path("synthetic-age")),
+        cast(Config, _Cfg(object())),
+        args,
+        show=lambda line: None,
+        transport=None,
+    )
+
+    assert code == 0
+    assert captured[0].statement_pattern == pattern
