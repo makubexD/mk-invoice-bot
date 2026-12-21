@@ -129,11 +129,14 @@ class _OwnerScreens:
     async def _refuse(self, ctx: ModuleContext) -> None:
         await ctx.reply(texts_es.OWNER_ONLY, action=_VIEW_ACTION)
 
-    async def _company_or_refuse(self, ctx: ModuleContext, company_id: int | None) -> store.Company | None:
+    async def _company_or_refuse(
+        self, ctx: ModuleContext, company_id: int | None, *, active_only: bool = True
+    ) -> store.Company | None:
         company = None if company_id is None else await store.get_company(ctx.conn, company_id)
-        if company is None:
+        if company is None or (active_only and not company.active):
             await ctx.close_focus()
             await self._refuse(ctx)
+            return None
         return company
 
     async def _show_companies(self, ctx: ModuleContext, seams: OwnerSeams, offset: int) -> None:
@@ -204,7 +207,7 @@ class _OwnerScreens:
     async def company(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
         """One company's card with its addresses (PD-091, R-PD14)."""
         await ctx.close_focus()
-        found = await self._company_or_refuse(ctx, _number(arg))
+        found = await self._company_or_refuse(ctx, _number(arg), active_only=False)
         if found is not None:
             await self._show_card(ctx, found)
 

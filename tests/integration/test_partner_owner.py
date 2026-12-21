@@ -348,6 +348,49 @@ async def test_missing_company_answers_pd070(db_pool: Pool, screen: str, arg: ob
     assert texts_es.PARTNER.text(texts_es.OWNER_ONLY, action="ver eso") in refused.text
 
 
+@pytest.mark.parametrize("screen", ["assign", "addemail", "rename", "deactivate"])
+async def test_deactivated_company_stale_press_answers_pd070(db_pool: Pool, screen: str) -> None:
+    """R-PD14: a stale press on a deactivated company creates nothing, changes nothing and answers PD-070."""
+    company_id = await _company(db_pool, "Empresa Desactivada S.A.C.")
+    async with db_pool.connection() as conn:
+        assert await store.add_email(conn, company_id, "uno@ejemplo.test", _never_taken) is None
+        await store.deactivate_company(conn, company_id)
+        await conn.commit()
+    door = _door(_module(_seams()))
+
+    [refused] = await _send(db_pool, door, _msg(button_id=_press(screen, company_id)))
+
+    assert refused.rule_id == texts_es.OWNER_ONLY
+    assert texts_es.PARTNER.text(texts_es.OWNER_ONLY, action="ver eso") in refused.text
+    async with db_pool.connection() as conn:
+        company = await store.get_company(conn, company_id)
+        assert await store.company_emails(conn, company_id) == ["uno@ejemplo.test"]
+        assert await store.operations_of(conn, company_id, 5, 0) == []
+        assert await kernel_store.get_focus(conn, PERSON) is None
+    assert company is not None
+    assert company.name == "Empresa Desactivada S.A.C."
+    assert not company.active
+
+
+async def test_deactivated_company_stale_customer_press_answers_pd070(db_pool: Pool) -> None:
+    """R-PD14: a stale customer press on a deactivated company creates no operation and answers PD-070."""
+    company_id = await _company(db_pool, "Empresa Cliente Tarde S.A.C.")
+    seams = _seams(customers=((501, "Cliente Ejemplo S.A.C."),))
+    door = _door(_module(seams))
+
+    await _send(db_pool, door, _msg(button_id=_press("assign", company_id)))
+    [results] = await _send(db_pool, door, _msg("Cliente"))
+    async with db_pool.connection() as conn:
+        await store.deactivate_company(conn, company_id)
+        await conn.commit()
+    [refused] = await _send(db_pool, door, _msg(button_id=results.buttons[0].id))
+
+    assert refused.rule_id == texts_es.OWNER_ONLY
+    async with db_pool.connection() as conn:
+        assert await store.operations_of(conn, company_id, 5, 0) == []
+        assert await kernel_store.get_focus(conn, PERSON) is None
+
+
 async def test_bad_typed_values_answer_their_pd_text(db_pool: Pool) -> None:
     """R-PD14: an invalid name, address or search answers a clear PD text."""
     company_id = await _company(db_pool, "Empresa Validación S.A.C.")
