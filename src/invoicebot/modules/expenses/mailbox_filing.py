@@ -310,6 +310,8 @@ async def _recover_file_intent(batch: _Batch, plan: FilePlan, log_id: int, targe
     except StorageUnavailable:
         return
     if item is None:
+        # shortcut: Drive may briefly not list a file it just created, so undone can leave an
+        # untracked file; see docs/filing-advisory-lock.md.
         await _mark_undone(batch.pool, log_id)
         return
     async with batch.pool.connection() as conn, conn.transaction():
@@ -333,9 +335,12 @@ async def _file_drive(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachm
         drive_file_id = await batch.target.filer.put_file(
             target_folder, plan.name, attachment.file.data, attachment.file.mime
         )
-    except StorageUnavailable:
-        await _recover_file_intent(batch, plan, log_id, target_folder)
-        raise
+    except StorageUnavailable as err:
+        try:
+            await _recover_file_intent(batch, plan, log_id, target_folder)
+        except _ABORT_ERRORS:
+            raise err from None
+        raise err
     async with batch.pool.connection() as conn, conn.transaction():
         await conn.execute(_MARK_FILE_DONE_SQL, (drive_file_id, log_id))
     return True

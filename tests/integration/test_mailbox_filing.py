@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
+import psycopg
 import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
@@ -249,6 +250,23 @@ class _PutRefusedLookupFailsFolders(FakeFolders):
         self.calls.append(("put_file", (folder_id, name, data, mime)))
         self.failed = True
         raise StorageRefused("put_file")
+
+    async def child(self, parent_id: str, name: str) -> DriveItem | None:
+        if self.failed:
+            raise StorageUnavailable("child")
+        return await super().child(parent_id, name)
+
+
+class _EnsureFolderFailsLookupFailsFolders(FakeFolders):
+    """A FakeFolders whose ensure_folder fails and whose later child lookup raises StorageUnavailable."""
+
+    def __init__(self, root_id: str) -> None:
+        super().__init__(root_id)
+        self.failed = False
+
+    async def ensure_folder(self, parent_id: str, name: str) -> str:
+        self.failed = True
+        return await super().ensure_folder(parent_id, name)
 
     async def child(self, parent_id: str, name: str) -> DriveItem | None:
         if self.failed:
@@ -1003,6 +1021,63 @@ async def test_failed_ensure_folder_without_folder_marks_undone(db_pool: Pool) -
     assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
     assert [(row[1], row[4], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
         ("file", None, "undone")
+    ]
+    assert sheet.writes == []
+
+
+async def test_failed_ensure_folder_with_failed_lookup_leaves_intent(db_pool: Pool) -> None:
+    """R-9.16: a failed ensure_folder whose recovery lookup also fails keeps the row intent."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = _EnsureFolderFailsLookupFailsFolders("root")
+    folders.fail("ensure_folder")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
+    assert [(row[1], row[4], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
+        ("file", None, "intent")
+    ]
+    assert sheet.writes == []
+
+
+async def test_failed_put_file_with_failed_recovery_update_reports_original_error(
+    db_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.16: a database error marking the intent undone still reports the original StorageUnavailable."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    folders.fail("put_file")
+    sheet = FakeSheet()
+
+    async def broken_mark_undone(pool: Any, log_id: int) -> None:
+        raise psycopg.OperationalError("database down")
+
+    monkeypatch.setattr(mailbox_filing, "_mark_undone", broken_mark_undone)
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
+    assert [(row[1], row[4], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
+        ("file", None, "intent")
     ]
     assert sheet.writes == []
 
