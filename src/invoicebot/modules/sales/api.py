@@ -75,6 +75,13 @@ _SET_MARKUP_SQL = "UPDATE sales_versions SET markup_method = %s, markup_pct = %s
 _SET_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = %s WHERE version_id = %s AND position = %s"
 _CLEAR_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = NULL WHERE version_id = %s"
 _LOCK_VERSION_STATE_SQL = "SELECT state FROM sales_versions WHERE id = %s FOR UPDATE"
+_REQUEST_THREAD_SQL = "SELECT thread_id FROM sales_mail_requests WHERE quote_id = %s"
+_CUSTOMER_THREADS_SQL = """
+    SELECT thread_id FROM sales_mail_requests
+    WHERE customer_id = %s
+    ORDER BY created_at DESC, message_id DESC
+    LIMIT 8
+"""
 _CURRENT_VERSION_SQL = """
     SELECT v.id, v.state, v.markup_method, v.markup_pct
     FROM sales_quotes q
@@ -101,6 +108,7 @@ __all__ = [
     "close_versions",
     "containers",
     "current_version",
+    "customer_threads",
     "discard",
     "figures",
     "filed_documents",
@@ -119,11 +127,13 @@ __all__ = [
     "rate_line",
     "reject",
     "release",
+    "request_thread",
     "reread_cost",
     "return_to_draft",
     "sale",
     "sale_lines",
     "sale_versions",
+    "send_button",
     "sending",
     "set_markup",
     "set_operation",
@@ -197,6 +207,18 @@ async def containers(conn: AsyncConnection[Any]) -> list[tuple[int, str]]:
     return [(found.id, found.number) for found in reversed(await records.accepted_sales(conn))]
 
 
+async def request_thread(conn: AsyncConnection[Any], quote_id: int) -> str | None:
+    """The thread of the customer's mail request the quotation answered; None without one (R-PD10)."""
+    row = await (await conn.execute(_REQUEST_THREAD_SQL, (quote_id,))).fetchone()
+    return None if row is None else str(row[0])
+
+
+async def customer_threads(conn: AsyncConnection[Any], customer_id: int) -> list[str]:
+    """The threads of the customer's mail requests, newest first, at most eight (R-PD10)."""
+    cur = await conn.execute(_CUSTOMER_THREADS_SQL, (customer_id,))
+    return [str(row[0]) for row in await cur.fetchall()]
+
+
 async def is_cancelled(conn: AsyncConnection[Any], number: str) -> bool:
     """Whether the sale ``number`` is cancelled, keeping that true until the transaction ends.
 
@@ -231,6 +253,11 @@ def new_version_button(quote_id: int, title: str) -> Button:
 def payment_button(quote_id: int, title: str) -> Button:
     """The button that starts registering a payment of the quotation."""
     return button("pay", title, quote_id)
+
+
+def send_button(quote_id: int, title: str) -> Button:
+    """The quotation's "Enviar" button: the existing ``ven_send`` screen (R-PD10)."""
+    return button("send", title, quote_id)
 
 
 async def start_quote(  # noqa: PLR0913  # the plan fixes this signature (step 7)

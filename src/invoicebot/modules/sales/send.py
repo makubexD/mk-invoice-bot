@@ -225,7 +225,7 @@ async def _hand_over(task: TaskContext, seams: Seams, claim: _Claim, pdf: MediaF
     saved = await mail_draft.save(task, seams.mail, quote.id, draft)
     if isinstance(saved, ReadMail):
         return saved
-    subject = await _thread_subject(seams, saved.thread_id)
+    subject = await thread_subject(seams, saved.thread_id)
     async with task.transaction() as conn:
         await records.get_quote(conn, quote.id, lock=True)
         if not await mail_records.stamp_is_current(conn, quote.id, claim.stamped):
@@ -237,7 +237,7 @@ async def _hand_over(task: TaskContext, seams: Seams, claim: _Claim, pdf: MediaF
     return None
 
 
-async def _thread_subject(seams: Seams, thread_id: str) -> str | None:
+async def thread_subject(seams: Seams, thread_id: str) -> str | None:
     """The subject of the customer's thread, or None when the thread is one the company started."""
     held = await seams.mail.thread_messages(thread_id)
     first = await seams.mail.read(held[0]) if held else None
