@@ -320,6 +320,25 @@ async def test_double_aprobar_writes_one_draft_and_one_notice(db_pool: Pool, tmp
     assert len(await _outbox(db_pool, OWNER, texts_es.THREAD_FOUND)) == 1
 
 
+async def test_pd050_subject_is_cut_and_stripped_of_links(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD10: the untrusted thread subject in PD-050 loses its links and is capped at 150 chars."""
+    fakes = _fakes()
+    seed = await _pending(db_pool, thread="t-operacion")
+    subject = f"Propuesta https://evil.example/{'a' * 20} {'b' * 300}"
+    fakes.mail.add("t-operacion", "INBOX", subject=subject)
+    owner = _open_chat(db_pool, tmp_path / "owner", OWNER, fakes)
+
+    replies = await _approve(owner, seed.version_id)
+
+    notice = _rule(replies, texts_es.THREAD_FOUND)
+    assert "Propuesta" in notice.text
+    assert "https://evil" not in notice.text
+    assert "evil.example" not in notice.text
+    assert "b" * 160 not in notice.text
+    assert "…" in notice.text
+    assert sales_api.thread_link("ejemplo", "t-operacion") in notice.text
+
+
 async def test_typed_rate_approval_also_writes_the_draft(db_pool: Pool, tmp_path: Path) -> None:
     """R-PD10: approving with a typed rate writes the draft in the operation thread and sends PD-050."""
     sunat = FakeSunat({}, {})

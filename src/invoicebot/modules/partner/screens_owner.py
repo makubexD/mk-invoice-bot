@@ -553,12 +553,12 @@ class _OwnerScreens:
         if ctx.role != "owner":
             await self._refuse(ctx, ctx.texts[texts_es.PICK_THREAD])
             return
-        quote_part, _, index_part = arg.partition("-")
+        quote_part, _, thread_part = arg.partition("-")
         quote_id = _number(quote_part)
         if quote_id is None:
             await ctx.reply(texts_es.THREAD_REFUSED)
             return
-        await thread_pick.setthread(ctx, seams.draft_writer, quote_id, _number(index_part))
+        await thread_pick.setthread(ctx, seams.draft_writer, quote_id, thread_part or None)
 
     async def newmail(self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
         """Correo nuevo: rewrite the draft with no thread (R-PD10)."""

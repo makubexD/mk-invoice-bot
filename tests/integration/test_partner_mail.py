@@ -12,6 +12,8 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_fakes import FakeFolders
+from integration.mail_rig import FakeMail
 from integration.task_context import task_context
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.access import Roles
@@ -31,6 +33,7 @@ OWNER = "yo"
 CONTACT = "despacho@ejemplo.test"
 COMPANY = "Empresa Correo Socio Inventada S.A.C."
 OTHER_COMPANY = "Empresa Correo Ajena Inventada S.A.C."
+OPERATIONS_FOLDER = "example-operations-folder-id"
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 _TABLES = (
@@ -75,12 +78,20 @@ def _roles() -> Roles:
     return Roles(OWNER, frozenset())
 
 
-def _deps() -> ModuleDeps:
-    return ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
+def _deps(*, with_files: bool = True) -> ModuleDeps:
+    if not with_files:
+        return ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
+    return ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders(),
+        company_mail=FakeMail(),
+    )
 
 
 def _build(deps: ModuleDeps) -> Module:
-    return partner_module.build(ErpConfig(enabled=("catalog", "partner")), _roles(), deps)
+    erp = ErpConfig(enabled=("catalog", "partner"), operations_folder_id=OPERATIONS_FOLDER)
+    return partner_module.build(erp, _roles(), deps)
 
 
 def _built(pool: Pool) -> tuple[PartnerMail, KernelTaskContext]:
@@ -444,6 +455,50 @@ async def test_incoming_declines_an_inactive_company(db_pool: Pool) -> None:
     assert await _mail_row(db_pool, "m-slot-inactive") is None
 
 
+async def test_claim_returns_false_when_the_filing_job_is_absent(db_pool: Pool) -> None:
+    """R-PD11: without Drive and mailbox seams, claim declines so the mail follows the inbox."""
+    deps = _deps(with_files=False)
+    module = _build(deps)
+    handler = module.mail
+    assert isinstance(handler, PartnerMail)
+    assert handler.files_enabled is False
+    task = task_context(db_pool, module, NOW)
+    company = await _company(db_pool, COMPANY, CONTACT)
+    await _operation(db_pool, company, thread_id="t-registered")
+    mail = _mail("m-no-files", CONTACT, thread_id="t-registered")
+
+    claimed = await _claim(db_pool, task, handler, mail)
+
+    assert claimed is False
+    assert await _mail_row(db_pool, "m-no-files") is None
+    assert await _outbox(db_pool, texts_es.INCOMING_QUOTE_UNKNOWN_OPERATION) == []
+
+
+async def test_incoming_files_a_quote_of_an_operation_without_file_seams(db_pool: Pool) -> None:
+    """R-PD11: the sales-thread incoming slot still files the row without Drive or mailbox."""
+    deps = _deps(with_files=False)
+    module = _build(deps)
+    task = task_context(db_pool, module, NOW)
+    company = await _company(db_pool, COMPANY, CONTACT)
+    operation_id, _ = await _operation(db_pool, company)
+    quote_id = await _quote(db_pool, operation_id)
+    mail = _mail("m-slot-no-files", CONTACT, thread_id="t-sales")
+    slot = deps.partner_mail.held
+    assert slot is not None
+
+    async with db_pool.connection() as conn, conn.transaction():
+        took = await slot(task, conn, quote_id, mail)
+
+    assert took is True
+    assert await _mail_row(db_pool, "m-slot-no-files") == {
+        "thread_id": "t-sales",
+        "company_id": company,
+        "operation_id": operation_id,
+        "state": "filed",
+        "done_at": None,
+    }
+
+
 async def test_build_fills_the_partner_mail_slot() -> None:
     """R-PD11: building partner fills ``deps.partner_mail`` with its incoming handler."""
     deps = _deps()
@@ -452,6 +507,7 @@ async def test_build_fills_the_partner_mail_slot() -> None:
     module = _build(deps)
 
     assert isinstance(module.mail, PartnerMail)
+    assert module.mail.files_enabled is True
     assert deps.partner_mail.held == module.mail.incoming
 
 

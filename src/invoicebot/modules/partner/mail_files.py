@@ -16,9 +16,9 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel import numbers, sale_folder
 from invoicebot.kernel.files import MediaFile, agrees
-from invoicebot.kernel.mail import CompanyMail
+from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.kernel.storage import Folders, StorageUnavailable
+from invoicebot.kernel.storage import Folders, SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.partner import store
 
@@ -34,6 +34,12 @@ _EXTENSIONS: Final[Mapping[str, str]] = {
 }
 #: The MIME type each kept extension is stored as.
 _MIMES: Final[Mapping[str, str]] = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
+#: The bytes a kept image must start with (R-PD11).
+_IMAGE_MAGIC: Final[Mapping[str, bytes]] = {
+    "jpg": b"\xff\xd8\xff",
+    "jpeg": b"\xff\xd8\xff",
+    "png": b"\x89PNG\r\n\x1a\n",
+}
 #: The word a mailed file is named with, as exports mail uses.
 _WORD: Final = "correo"
 
@@ -42,10 +48,11 @@ Conn = AsyncConnection[Any]
 
 @dataclass(frozen=True)
 class Filed:
-    """The Drive names a mail saved and the names of the files left out (R-PD11)."""
+    """The Drive names a mail saved, the names left out, and whether it was too big to read (R-PD11)."""
 
     saved: tuple[str, ...]
     left_out: tuple[str, ...]
+    unread: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,10 +87,16 @@ def _folder_name(operation: store.Operation, customer: str) -> str:
     return numbers.folder_name(operation.number, customer) if customer else operation.number
 
 
+def _agrees(data: bytes, ext: str) -> bool:
+    """Whether the bytes agree with the type: image magic here, and ``agrees`` for PDFs (R-PD11)."""
+    magic = _IMAGE_MAGIC.get(ext)
+    return agrees(data, ext) if magic is None else data.startswith(magic)
+
+
 def _extension(file: MediaFile) -> str | None:
     """The saved extension of a kept file, or None for another type, too big, or bytes that disagree."""
     ext = _EXTENSIONS.get(file.mime)
-    if ext is None or len(file.data) > sale_folder.MAX_BYTES or not agrees(file.data, ext):
+    if ext is None or len(file.data) > sale_folder.MAX_BYTES or not _agrees(file.data, ext):
         return None
     return ext
 
@@ -124,11 +137,14 @@ async def file_mail_attachments(
     company_mail: CompanyMail,
     operations_folder_id: str,
     row: store.Mail,
+    mail: ReadMail,
 ) -> Filed | None:
     """Save a filed mail's PDFs and images in the operation's ``5_Correos`` (R-PD11).
 
-    Returns the saved and left-out file names, or None when the row has no operation, the message is gone,
-    or Drive or the mailbox cannot be reached; the row is then left for the next run.
+    ``mail`` is the row's message, already read by the caller. Returns the saved and left-out file
+    names and whether the mail was too big to read, or None when the row has no operation or Drive or
+    the mailbox cannot be reached; the row is then left for the next run. ``StorageRefused`` and
+    ``SignInNeeded`` propagate so the job can mark the run degraded.
     """
     if row.operation_id is None:
         return None
@@ -136,14 +152,16 @@ async def file_mail_attachments(
     if loaded is None:
         return None
     operation, customer = loaded
+    if mail.oversized:
+        return Filed((), (), True)
     try:
         folder_id = operation.folder_id or await folders.ensure_folder(
             operations_folder_id, _folder_name(operation, customer)
         )
-        if await company_mail.read(row.message_id) is None:
-            return None
         attachments = await company_mail.attachments(row.message_id)
         filed = await _file_all(folders, operations_folder_id, operation, folder_id, customer, attachments)
+    except (SignInNeeded, StorageRefused):
+        raise
     except StorageUnavailable as err:
         logger.warning("partner mail %s: attachments not filed: %s", row.message_id, type(err).__name__)
         return None

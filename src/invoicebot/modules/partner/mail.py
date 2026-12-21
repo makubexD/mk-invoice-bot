@@ -60,10 +60,11 @@ class PartnerMail:
     """Claims verified partner mail, files it on its operation or holds it for the owner (R-PD11)."""
 
     roles: Roles
+    files_enabled: bool
 
     async def claim(self, task: TaskContext, conn: Conn, mail: ReadMail) -> bool:
         """Take a verified mail from an active company's address once, else leave it (R-PD11)."""
-        if not mail.verified:
+        if not self.files_enabled or not mail.verified:
             return False
         company = await store.company_by_address(conn, mail.sender)
         if company is None or await mail_known(conn, mail.id):

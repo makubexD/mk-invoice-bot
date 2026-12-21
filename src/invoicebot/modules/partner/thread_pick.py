@@ -6,6 +6,7 @@ stores the owner's choice and rewrites the approved draft through the draft slot
 
 from __future__ import annotations
 
+import hashlib
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button
@@ -15,10 +16,15 @@ from invoicebot.modules.partner.approve import DraftWriterSlot, owner_button, wr
 from invoicebot.modules.sales import api as sales_api
 
 
-def _setthread_button(quote_id: int, index: int) -> Button:
-    """One customer thread's button: titled with its number, carrying quote and index (R-PD10)."""
+def _thread_hash(thread_id: str) -> str:
+    """A short stable id of a thread for its button, so a moved list cannot pick another (R-PD10)."""
+    return hashlib.sha1(thread_id.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
+
+
+def _setthread_button(quote_id: int, index: int, thread_id: str) -> Button:
+    """One customer thread's button: titled with its number, carrying quote and thread hash (R-PD10)."""
     base = owner_button("setthread", quote_id, str(index))
-    return base.model_copy(update={"id": f"{ids.OWNER_PREFIX}setthread_{quote_id}-{index}"})
+    return base.model_copy(update={"id": f"{ids.OWNER_PREFIX}setthread_{quote_id}-{_thread_hash(thread_id)}"})
 
 
 async def _live_quote(ctx: ModuleContext, quote_id: int) -> tuple[sales_api.Quote, store.Operation] | None:
@@ -74,7 +80,7 @@ async def pickthread(ctx: ModuleContext, _slot: DraftWriterSlot, quote_id: int) 
     for index, thread in enumerate(threads, start=1):
         date = thread.created_at.astimezone(zone).strftime("%d/%m/%Y")
         lines.append(ctx.texts[texts_es.THREAD_LINE].format(n=index, contact=thread.contact, date=date))
-        buttons.append(_setthread_button(quote_id, index))
+        buttons.append(_setthread_button(quote_id, index, thread.thread_id))
     await ctx.reply(
         texts_es.PICK_MAIL_THREAD,
         buttons=(*buttons, new_mail),
@@ -83,18 +89,18 @@ async def pickthread(ctx: ModuleContext, _slot: DraftWriterSlot, quote_id: int) 
     )
 
 
-async def setthread(ctx: ModuleContext, slot: DraftWriterSlot, quote_id: int, index: int | None) -> None:
-    """Set the operation's thread to the picked one and rewrite the draft there (R-PD10)."""
+async def setthread(ctx: ModuleContext, slot: DraftWriterSlot, quote_id: int, thread_ref: str | None) -> None:
+    """Set the operation's thread to the one whose hash is ``thread_ref`` and rewrite there (R-PD10)."""
     live = await _live_quote(ctx, quote_id)
     if live is None:
         await ctx.reply(texts_es.ALREADY_DECIDED)
         return
     quote, operation = live
     threads = await sales_api.customer_thread_lines(ctx.conn, quote.customer_id)
-    if index is None or not 1 <= index <= len(threads):
+    chosen = next((one.thread_id for one in threads if _thread_hash(one.thread_id) == thread_ref), None)
+    if chosen is None:
         await ctx.reply(texts_es.THREAD_REFUSED)
         return
-    chosen = threads[index - 1].thread_id
     if operation.thread_id != chosen:
         await store.set_thread(ctx.conn, operation.id, chosen)
         _after_rewrite(ctx, slot, quote_id, chosen)

@@ -11,7 +11,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, Final
 
 from psycopg import AsyncConnection
 
@@ -19,6 +19,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.screens import ScreenTable
+from invoicebot.kernel.shown import line as shown_line
 from invoicebot.kernel.wiring import CallableSlot
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.partner import ids, margin, store, texts_es
@@ -42,6 +43,8 @@ _RATE_STORAGE_QUANTUM = Decimal("0.000001")
 _RATE_QUANTUM = Decimal("0.0001")
 #: The ``{source}`` of PD-042 for each frozen source (R-PD8).
 _SOURCE_TEXTS = {"sunat": "venta SUNAT", "typed": "aplicado"}
+#: How much of the untrusted thread subject PD-050 shows (R-PD10).
+_SUBJECT_MAX: Final = 150
 
 
 def _six_decimals(value: Decimal) -> Decimal:
@@ -133,7 +136,7 @@ async def write_draft_and_notify(
     values: dict[str, Any] = {"operation": operation.number, "link": result.link}
     if thread is not None:
         values.update(
-            subject=result.subject,
+            subject=shown_line(result.subject, _SUBJECT_MAX),
             customer=customer,
             count=result.count,
             file=result.file_name,

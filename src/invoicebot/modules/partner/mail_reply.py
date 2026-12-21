@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.access import Roles
-from invoicebot.kernel.mail import MailDraft
+from invoicebot.kernel.mail import DraftGone, MailDraft, ReadMail, SavedDraft
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.sale_folder import MAX_BYTES
 from invoicebot.kernel.screens import ScreenTable
@@ -46,6 +46,10 @@ async def run_mail_job(task: TaskContext, seams: FilesSeams, roles: Roles, accou
     for row in rows:
         try:
             await _reply_to(task, seams, roles, account, row)
+        except ValueError as err:
+            logger.warning("partner mail %s: ignored: %s", row.message_id, type(err).__name__)
+            async with task.transaction() as conn:
+                await store.ignore_mail(conn, row.message_id)
         except (SignInNeeded, StorageRefused) as err:
             logger.warning("partner mail %s: skipped: %s", row.message_id, type(err).__name__)
             degraded = True
@@ -59,19 +63,29 @@ async def _reply_to(
     task: TaskContext, seams: FilesSeams, roles: Roles, account: str, row: store.Mail
 ) -> None:
     """File one mail's attachments, save its draft reply and tell the owner (R-PD11)."""
-    filed = await file_mail_attachments(
-        task, seams.folders, seams.company_mail, seams.operations_folder_id, row
-    )
-    if filed is None:
-        return
     mail = await seams.company_mail.read(row.message_id)
     if mail is None:
         return
-    saved = await seams.company_mail.save_draft(
-        MailDraft(to=(mail.sender,), body="", thread_id=row.thread_id or mail.thread_id),
-        send_id=uuid.uuid4().hex,
+    filed = await file_mail_attachments(
+        task, seams.folders, seams.company_mail, seams.operations_folder_id, row, mail
     )
+    if filed is None:
+        return
+    saved = await _save_draft(task, seams, row, mail)
     await _finish(task, roles, account, row, filed, saved.thread_id)
+
+
+async def _save_draft(task: TaskContext, seams: FilesSeams, row: store.Mail, mail: ReadMail) -> SavedDraft:
+    """Save the reply draft, replacing the stored one, and record its id at once (R-PD11)."""
+    draft = MailDraft(to=(mail.sender,), body="", thread_id=row.thread_id or mail.thread_id)
+    send_id = uuid.uuid5(uuid.NAMESPACE_URL, row.message_id).hex
+    try:
+        saved = await seams.company_mail.save_draft(draft, send_id, draft_id=row.draft_id)
+    except DraftGone:
+        saved = await seams.company_mail.save_draft(draft, send_id)
+    async with task.transaction() as conn:
+        await store.set_mail_draft(conn, row.message_id, saved.id)
+    return saved
 
 
 async def _operation(conn: Conn, row: store.Mail) -> store.Operation | None:
@@ -89,9 +103,10 @@ async def _finish(
     filed: Filed,
     thread_id: str,
 ) -> None:
-    """Mark the mail done and queue PD-060, PD-062 and PD-063 in one transaction (R-PD11)."""
+    """Mark the mail done and queue PD-060, PD-062, PD-063 or PD-069 in one transaction (R-PD11)."""
     async with task.transaction() as conn:
-        await store.mark_done(conn, row.message_id)
+        if not await store.mark_done(conn, row.message_id):
+            return
         operation = await _operation(conn, row)
         if operation is None:
             return
@@ -105,6 +120,8 @@ async def _finish(
             operation=operation.number,
             link=replies.thread_link(account, thread_id),
         )
+        if filed.unread:
+            await task.notify(conn, roles.owner_profile, texts_es.MAIL_UNREAD)
         if filed.saved:
             await task.notify(conn, roles.owner_profile, texts_es.FILES_FILED, files=_shown(filed.saved))
         if filed.left_out:

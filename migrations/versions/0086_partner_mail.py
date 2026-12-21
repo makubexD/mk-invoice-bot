@@ -23,6 +23,7 @@ def upgrade() -> None:
         CREATE TABLE partner_mail (
             message_id text PRIMARY KEY,
             thread_id text,
+            draft_id text,
             company_id bigint NOT NULL,
             operation_id bigint,
             state text NOT NULL CHECK (state IN ('held', 'filed', 'ignored')),

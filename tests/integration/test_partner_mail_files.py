@@ -20,7 +20,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.registry import Module
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.partner import module as partner_module
 from invoicebot.modules.partner import store
@@ -35,6 +35,8 @@ COMPANY = "Empresa Adjuntos Socio Inventada S.A.C."
 CUSTOMER = "Cliente Adjuntos SL"
 OPERATIONS_FOLDER = "example-operations-folder-id"
 PDF = b"%PDF-1.7 factura"
+PNG = b"\x89PNG\r\n\x1a\nimagen"
+JPG = b"\xff\xd8\xff\xe0imagen"
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 
@@ -135,6 +137,13 @@ async def _filed(pool: Pool, company_id: int, operation_id: int, message_id: str
     return next(row for row in rows if row.message_id == message_id)
 
 
+async def _file(task: Any, folders: FakeFolders, mail: FakeMail, row: store.Mail) -> Filed | None:
+    """Read the row's mail once and file its attachments."""
+    message = await mail.read(row.message_id)
+    assert message is not None
+    return await file_mail_attachments(task, folders, mail, OPERATIONS_FOLDER, row, message)
+
+
 async def _operation_folder(pool: Pool, operation_id: int) -> str | None:
     async with pool.connection() as conn:
         operation = await store.get_operation(conn, operation_id)
@@ -165,7 +174,7 @@ async def test_a_pdf_is_saved_in_correos_of_the_operation_folder(db_pool: Pool) 
     row = await _filed(db_pool, company_id, operation_id, message_id)
     task = task_context(db_pool, _build(folders, mail), NOW)
 
-    filed = await file_mail_attachments(task, folders, mail, OPERATIONS_FOLDER, row)
+    filed = await _file(task, folders, mail, row)
 
     assert filed == Filed((f"{number}_correo.pdf",), ())
     folder_id = await _operation_folder(db_pool, operation_id)
@@ -189,7 +198,7 @@ async def test_oversized_and_wrong_type_files_are_left_out(db_pool: Pool) -> Non
     row = await _filed(db_pool, company_id, operation_id, message_id)
     task = task_context(db_pool, _build(folders, mail), NOW)
 
-    filed = await file_mail_attachments(task, folders, mail, OPERATIONS_FOLDER, row)
+    filed = await _file(task, folders, mail, row)
 
     assert filed == Filed((f"{number}_correo.pdf",), ("grande.pdf", "nota.txt"))
     folder_id = await _operation_folder(db_pool, operation_id)
@@ -205,12 +214,93 @@ async def test_a_pdf_whose_bytes_do_not_agree_is_left_out(db_pool: Pool) -> None
     row = await _filed(db_pool, company_id, operation_id, message_id)
     task = task_context(db_pool, _build(folders, mail), NOW)
 
-    filed = await file_mail_attachments(task, folders, mail, OPERATIONS_FOLDER, row)
+    filed = await _file(task, folders, mail, row)
 
     assert filed == Filed((), ("falso.pdf",))
     folder_id = await _operation_folder(db_pool, operation_id)
     assert folder_id is not None
     assert await folders.children(folder_id) == []
+
+
+async def test_png_and_jpg_whose_bytes_do_not_agree_are_left_out(db_pool: Pool) -> None:
+    """R-PD11: images declared PNG or JPEG whose bytes lack the magic are left out."""
+    folders, mail = _folders(), FakeMail()
+    company_id, operation_id, _ = await _seed(db_pool)
+    message_id = _arrive(
+        mail,
+        MediaFile(b"not-png", "image/png", "falso.png"),
+        MediaFile(b"not-jpg", "image/jpeg", "falso.jpg"),
+    )
+    row = await _filed(db_pool, company_id, operation_id, message_id)
+    task = task_context(db_pool, _build(folders, mail), NOW)
+
+    filed = await _file(task, folders, mail, row)
+
+    assert filed == Filed((), ("falso.png", "falso.jpg"))
+    folder_id = await _operation_folder(db_pool, operation_id)
+    assert folder_id is not None
+    assert await folders.children(folder_id) == []
+
+
+async def test_png_and_jpg_with_magic_are_saved(db_pool: Pool) -> None:
+    """R-PD11: PNG and JPEG bytes with the right magic are saved under their extension."""
+    folders, mail = _folders(), FakeMail()
+    company_id, operation_id, number = await _seed(db_pool)
+    message_id = _arrive(
+        mail,
+        MediaFile(PNG, "image/png", "foto.png"),
+        MediaFile(JPG, "image/jpeg", "foto.jpg"),
+    )
+    row = await _filed(db_pool, company_id, operation_id, message_id)
+    task = task_context(db_pool, _build(folders, mail), NOW)
+
+    filed = await _file(task, folders, mail, row)
+
+    assert filed == Filed((f"{number}_correo.png", f"{number}_correo.jpg"), ())
+    folder_id = await _operation_folder(db_pool, operation_id)
+    assert folder_id is not None
+    assert await _correos(folders, folder_id) == {
+        f"{number}_correo.png": PNG,
+        f"{number}_correo.jpg": JPG,
+    }
+
+
+async def test_an_oversized_mail_is_unread_and_saves_nothing(db_pool: Pool) -> None:
+    """R-PD11: an oversized mail is marked unread without reading attachments or touching Drive."""
+    folders, mail = _folders(), FakeMail()
+    company_id, operation_id, _ = await _seed(db_pool)
+    message = mail.add(
+        "t-mail",
+        subject="Cotización",
+        sender=CONTACT,
+        verified=True,
+        attachment_names=("factura.pdf",),
+        oversized=True,
+    )
+    mail.files[message.id] = (MediaFile(PDF, "application/pdf", "factura.pdf"),)
+    mail.fail["attachments"] = [StorageUnavailable("attachments must not be read")]
+    row = await _filed(db_pool, company_id, operation_id, message.id)
+    task = task_context(db_pool, _build(folders, mail), NOW)
+
+    filed = await _file(task, folders, mail, row)
+
+    assert filed == Filed((), (), True)
+    assert await _operation_folder(db_pool, operation_id) is None
+    assert await folders.children(OPERATIONS_FOLDER) == []
+
+
+@pytest.mark.parametrize("error", [SignInNeeded("sign in"), StorageRefused("refused")])
+async def test_refused_or_signed_out_failures_are_re_raised(db_pool: Pool, error: Exception) -> None:
+    """R-PD11: SignInNeeded and StorageRefused are not swallowed, so the job can degrade."""
+    folders, mail = _folders(), FakeMail()
+    company_id, operation_id, _ = await _seed(db_pool)
+    message_id = _arrive(mail, MediaFile(PDF, "application/pdf", "factura.pdf"))
+    row = await _filed(db_pool, company_id, operation_id, message_id)
+    mail.fail["attachments"] = [error]
+    task = task_context(db_pool, _build(folders, mail), NOW)
+
+    with pytest.raises(type(error)):
+        await _file(task, folders, mail, row)
 
 
 class _LostPutFolders(FakeFolders):
@@ -237,12 +327,12 @@ async def test_a_retry_after_a_drive_failure_saves_once_without_a_copy(db_pool: 
     row = await _filed(db_pool, company_id, operation_id, message_id)
     task = task_context(db_pool, _build(folders, mail), NOW)
 
-    first = await file_mail_attachments(task, folders, mail, OPERATIONS_FOLDER, row)
+    first = await _file(task, folders, mail, row)
     assert first is None
     assert await _operation_folder(db_pool, operation_id) is None
     assert await _done_at(db_pool, message_id) is None
 
-    second = await file_mail_attachments(task, folders, mail, OPERATIONS_FOLDER, row)
+    second = await _file(task, folders, mail, row)
 
     assert second == Filed((f"{number}_correo.pdf",), ())
     folder_id = await _operation_folder(db_pool, operation_id)

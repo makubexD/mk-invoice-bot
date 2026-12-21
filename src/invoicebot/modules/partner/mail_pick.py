@@ -107,8 +107,6 @@ async def setop(ctx: ModuleContext, arg: str) -> None:
         return
     row, operation = valid
     await store.file_mail(ctx.conn, row.message_id, row.thread_id, row.company_id, operation.id)
-    if row.thread_id is not None and operation.thread_id is None:
-        await store.set_thread(ctx.conn, operation.id, row.thread_id)
     await ctx.reply(texts_es.MAIL_DECIDED)
 
 

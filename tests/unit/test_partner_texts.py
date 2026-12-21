@@ -23,6 +23,7 @@ MESSAGE_IDS = [
     "PD-066",
     "PD-067",
     "PD-068",
+    "PD-069",
 ]
 LABEL_IDS = ["PD-053", "PD-054", "PD-055", "PD-056", "PD-057", "PD-058"]
 NEW_IDS = MESSAGE_IDS + LABEL_IDS

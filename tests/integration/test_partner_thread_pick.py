@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
@@ -219,6 +220,14 @@ async def _outbox(pool: Pool, profile_id: str, rule_id: str) -> list[OutboundMes
     return [message for message in messages if message.rule_id == rule_id]
 
 
+def _thread_digest(thread_id: str) -> str:
+    return hashlib.sha1(thread_id.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
+
+
+def _setthread(quote_id: int, thread_id: str) -> str:
+    return f"{ids.OWNER_PREFIX}setthread_{quote_id}-{_thread_digest(thread_id)}"
+
+
 async def _operation_thread(pool: Pool, operation_id: int) -> str | None:
     async with pool.connection() as conn:
         operation = await store.get_operation(conn, operation_id)
@@ -276,8 +285,8 @@ async def test_pickthread_lists_the_customers_threads_and_the_new_mail_button(
     assert "1. nuevo@example.com · 20/12/2026" in reply.text
     assert "2. viejo@example.com · 10/12/2026" in reply.text
     assert [(button.id, button.title) for button in reply.buttons] == [
-        (f"{ids.OWNER_PREFIX}setthread_{seed.quote_id}-1", "1"),
-        (f"{ids.OWNER_PREFIX}setthread_{seed.quote_id}-2", "2"),
+        (_setthread(seed.quote_id, "t-new"), "1"),
+        (_setthread(seed.quote_id, "t-old"), "2"),
         (f"{ids.OWNER_PREFIX}newmail_{seed.quote_id}", texts_es.PARTNER.text(texts_es.NEW_MAIL)),
     ]
     assert all("nuevo@example.com" not in button.title for button in reply.buttons)
@@ -317,7 +326,7 @@ async def test_setthread_stores_the_operation_thread_and_rewrites_the_draft_ther
     owner = await _owner_chat(db_pool, tmp_path, OWNER, writer)
 
     owner.at(NOW)
-    replies = await owner.press(f"{ids.OWNER_PREFIX}setthread_{seed.quote_id}-1")
+    replies = await owner.press(_setthread(seed.quote_id, "t-picked"))
 
     done = _rule(replies, texts_es.THREAD_SET)
     notice = _rule(replies, texts_es.THREAD_FOUND)
@@ -370,7 +379,7 @@ async def test_a_stale_tap_after_sending_answers_already_decided_and_changes_not
     buttons = (
         f"{ids.OWNER_PREFIX}nothread_{seed.quote_id}",
         f"{ids.OWNER_PREFIX}pickthread_{seed.quote_id}",
-        f"{ids.OWNER_PREFIX}setthread_{seed.quote_id}-1",
+        _setthread(seed.quote_id, "t-customer"),
         f"{ids.OWNER_PREFIX}newmail_{seed.quote_id}",
     )
 
@@ -383,10 +392,10 @@ async def test_a_stale_tap_after_sending_answers_already_decided_and_changes_not
     assert writer.calls == []
 
 
-async def test_setthread_refuses_a_foreign_or_out_of_range_or_malformed_index_with_pd068(
+async def test_setthread_refuses_a_foreign_unknown_or_malformed_hash_with_pd068(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-PD10: a thread of another customer, an out-of-range index or a malformed arg gets PD-068."""
+    """R-PD10: a foreign, unknown or malformed thread hash gets PD-068 and changes nothing."""
     seed = await _approved(db_pool)
     await _add_thread(
         db_pool, seed.customer_id, "t-mine", "mio@example.com", datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
@@ -398,10 +407,10 @@ async def test_setthread_refuses_a_foreign_or_out_of_range_or_malformed_index_wi
     writer = _Writer()
     owner = await _owner_chat(db_pool, tmp_path, OWNER, writer)
     args = (
-        f"{seed.quote_id}-2",
-        f"{seed.quote_id}-0",
-        f"{seed.quote_id}-9",
+        f"{seed.quote_id}-{_thread_digest('t-foreign')}",
+        f"{seed.quote_id}-00000000",
         f"{seed.quote_id}-none",
+        f"{seed.quote_id}-",
         f"{seed.quote_id}",
     )
 
@@ -414,6 +423,39 @@ async def test_setthread_refuses_a_foreign_or_out_of_range_or_malformed_index_wi
     assert writer.calls == []
 
 
+async def test_a_thread_that_leaves_the_list_between_pick_and_tap_is_refused(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-PD10: a hash no longer in the customer's newest eight threads gets PD-068 and changes nothing."""
+    seed = await _approved(db_pool)
+    await _add_thread(
+        db_pool, seed.customer_id, "t-old", "viejo@example.com", datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    )
+    writer = _Writer()
+    owner = await _owner_chat(db_pool, tmp_path, OWNER, writer)
+    owner.at(NOW)
+    listed = _rule(
+        await owner.press(f"{ids.OWNER_PREFIX}pickthread_{seed.quote_id}"), texts_es.PICK_MAIL_THREAD
+    )
+    button = _setthread(seed.quote_id, "t-old")
+    assert button in [one.id for one in listed.buttons]
+    for day in range(10, 18):
+        await _add_thread(
+            db_pool,
+            seed.customer_id,
+            f"t-new-{day}",
+            f"n{day}@example.com",
+            datetime(2026, 12, day, 12, 0, tzinfo=UTC),
+        )
+
+    owner.at(NOW)
+    [refused] = await owner.press(button)
+
+    assert refused.rule_id == texts_es.THREAD_REFUSED
+    assert await _operation_thread(db_pool, seed.operation_id) is None
+    assert writer.calls == []
+
+
 async def test_setthread_double_tap_writes_one_draft_and_one_pd050(db_pool: Pool, tmp_path: Path) -> None:
     """R-PD10: a repeated tap on the same thread rewrites the draft and notices once."""
     seed = await _approved(db_pool)
@@ -422,7 +464,7 @@ async def test_setthread_double_tap_writes_one_draft_and_one_pd050(db_pool: Pool
     )
     writer = _Writer()
     owner = await _owner_chat(db_pool, tmp_path, OWNER, writer)
-    button = f"{ids.OWNER_PREFIX}setthread_{seed.quote_id}-1"
+    button = _setthread(seed.quote_id, "t-once")
 
     owner.at(NOW)
     _rule(await owner.press(button), texts_es.THREAD_SET)

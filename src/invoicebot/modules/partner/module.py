@@ -78,7 +78,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("SUNAT is not wired")
     seams = screens.Seams(sunat=deps.sunat, series=_series(erp), roles=roles)
     files = _files_seams(erp, deps)
-    partner_mail = PartnerMail(roles)
+    partner_mail = PartnerMail(roles, files_enabled=files is not None)
     deps.partner_mail.held = partner_mail.incoming
     return Module(
         name=NAME,

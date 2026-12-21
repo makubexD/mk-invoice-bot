@@ -24,7 +24,7 @@ from invoicebot.kernel.registry import Module, TaskDegraded
 from invoicebot.kernel.shown import file_name
 from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.partner import ids, store, texts_es
+from invoicebot.modules.partner import ids, mail_reply, store, texts_es
 from invoicebot.modules.partner import module as partner_module
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -93,6 +93,34 @@ def _folders() -> FakeFolders:
     folders = FakeFolders()
     folders.add_top_folder(OPERATIONS_FOLDER)
     return folders
+
+
+class _CountingMail(FakeMail):
+    """A mailbox that counts how many times a message was read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads = 0
+
+    async def read(self, message_id: str) -> Any:
+        self.reads += 1
+        return await super().read(message_id)
+
+
+class _NotopDuringDraft(FakeMail):
+    """A mailbox whose draft save races with a No es de esta operación tap."""
+
+    def __init__(self, pool: Pool) -> None:
+        super().__init__()
+        self.pool = pool
+        self.message_id = ""
+
+    async def save_draft(self, draft: Any, send_id: str, draft_id: str | None = None) -> Any:
+        saved = await super().save_draft(draft, send_id, draft_id)
+        async with self.pool.connection() as conn:
+            await store.ignore_mail(conn, self.message_id)
+            await conn.commit()
+        return saved
 
 
 def _arrive(mail: FakeMail, *files: MediaFile) -> str:
@@ -328,6 +356,195 @@ async def test_a_refused_or_signed_out_row_raises_task_degraded_after_the_others
     assert len(mail.drafts) == 1
     assert len(await _outbox(db_pool, texts_es.INCOMING_QUOTE)) == 1
     assert mail.sent == []
+
+
+async def test_an_oversized_mail_gets_the_unread_notice_and_no_files_notices(
+    db_pool: Pool,
+) -> None:
+    """R-PD11: an oversized mail is drafted but the owner gets PD-069 instead of file notices."""
+    folders, mail = _folders(), FakeMail()
+    company_id, operation_id, _ = await _seed(db_pool)
+    message = mail.add(
+        "t-mail",
+        subject="Cotización",
+        sender=CONTACT,
+        verified=True,
+        oversized=True,
+    )
+    await _filed(db_pool, company_id, operation_id, message.id, "t-mail")
+    module = _build(folders, mail)
+
+    await _run(module, db_pool)
+
+    assert await _done_at(db_pool, message.id) is not None
+    assert len(mail.drafts) == 1
+    notices = await _outbox_all(db_pool)
+    assert [notice.rule_id for notice in notices] == [
+        texts_es.INCOMING_QUOTE,
+        texts_es.MAIL_UNREAD,
+    ]
+    assert await _outbox(db_pool, texts_es.FILES_FILED) == []
+    assert await _outbox(db_pool, texts_es.FILES_LEFT_OUT) == []
+
+
+async def test_a_crash_between_save_draft_and_finish_reuses_the_stored_draft(
+    db_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-PD11: after a crash before _finish, the next run reuses draft_id and makes one draft."""
+    folders, mail = _folders(), FakeMail()
+    company_id, operation_id, _ = await _seed(db_pool)
+    message_id = _arrive(mail, MediaFile(PDF, "application/pdf", "factura.pdf"))
+    await _filed(db_pool, company_id, operation_id, message_id, "t-mail")
+    module = _build(folders, mail)
+    original = mail_reply._finish
+
+    async def crash(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("crash before finish")
+
+    monkeypatch.setattr(mail_reply, "_finish", crash)
+    with pytest.raises(RuntimeError, match="crash before finish"):
+        await _run(module, db_pool)
+
+    assert await _done_at(db_pool, message_id) is None
+    assert len(mail.drafts) == 1
+    draft_id = next(iter(mail.drafts))
+    async with db_pool.connection() as conn:
+        row = await (
+            await conn.execute("SELECT draft_id FROM partner_mail WHERE message_id = %s", (message_id,))
+        ).fetchone()
+    assert row is not None
+    assert row[0] == draft_id
+    assert await _outbox_all(db_pool) == []
+
+    monkeypatch.setattr(mail_reply, "_finish", original)
+    await _run(module, db_pool)
+
+    assert await _done_at(db_pool, message_id) is not None
+    assert len(mail.drafts) == 1
+    assert next(iter(mail.drafts)) == draft_id
+    notices = await _outbox_all(db_pool)
+    assert [notice.rule_id for notice in notices] == [
+        texts_es.INCOMING_QUOTE,
+        texts_es.FILES_FILED,
+    ]
+
+
+async def test_a_stored_draft_id_that_is_gone_writes_a_fresh_draft(db_pool: Pool) -> None:
+    """R-PD11: a stored draft_id Gmail no longer has makes the job save a fresh draft."""
+    folders, mail = _folders(), FakeMail()
+    company_id, operation_id, _ = await _seed(db_pool)
+    message_id = _arrive(mail, MediaFile(PDF, "application/pdf", "factura.pdf"))
+    await _filed(db_pool, company_id, operation_id, message_id, "t-mail")
+    async with db_pool.connection() as conn:
+        await store.set_mail_draft(conn, message_id, "r-gone")
+        await conn.commit()
+    module = _build(folders, mail)
+
+    await _run(module, db_pool)
+
+    assert await _done_at(db_pool, message_id) is not None
+    assert len(mail.drafts) == 1
+    assert "r-gone" not in mail.drafts
+    assert [notice.rule_id for notice in await _outbox_all(db_pool)] == [
+        texts_es.INCOMING_QUOTE,
+        texts_es.FILES_FILED,
+    ]
+
+
+async def test_a_row_whose_save_draft_raises_value_error_is_ignored_and_the_next_runs(
+    db_pool: Pool,
+) -> None:
+    """R-PD11: a ValueError row is marked ignored while the following row is still processed."""
+    folders, mail = _folders(), FakeMail()
+    company_id, operation_id, _ = await _seed(db_pool)
+    bad = _arrive(mail, MediaFile(PDF, "application/pdf", "malo.pdf"))
+    good = _arrive(mail, MediaFile(PDF, "application/pdf", "bueno.pdf"))
+    await _filed(db_pool, company_id, operation_id, bad, "t-mail")
+    await _filed(db_pool, company_id, operation_id, good, "t-mail")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE partner_mail SET created_at = now() - interval '2 minutes' WHERE message_id = %s",
+            (bad,),
+        )
+        await conn.execute(
+            "UPDATE partner_mail SET created_at = now() - interval '1 minute' WHERE message_id = %s",
+            (good,),
+        )
+        await conn.commit()
+    mail.fail["save_draft"] = [ValueError("bad address")]
+    module = _build(folders, mail)
+
+    await _run(module, db_pool)
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT message_id, state, done_at FROM partner_mail "
+            "WHERE message_id IN (%s, %s) ORDER BY message_id",
+            (bad, good),
+        )
+        rows = {row[0]: (row[1], row[2]) for row in await cur.fetchall()}
+    assert rows[bad] == ("ignored", None)
+    assert rows[good][0] == "filed"
+    assert rows[good][1] is not None
+    assert len(mail.drafts) == 1
+    assert [notice.rule_id for notice in await _outbox_all(db_pool)] == [
+        texts_es.INCOMING_QUOTE,
+        texts_es.FILES_FILED,
+    ]
+
+
+async def test_a_notop_during_the_run_sends_no_notices(db_pool: Pool) -> None:
+    """R-PD11: when the row is ignored before _finish, mark_done is False and no notice is sent."""
+    folders = _folders()
+    mail = _NotopDuringDraft(db_pool)
+    company_id, operation_id, _ = await _seed(db_pool)
+    message_id = _arrive(mail, MediaFile(PDF, "application/pdf", "factura.pdf"))
+    mail.message_id = message_id
+    await _filed(db_pool, company_id, operation_id, message_id, "t-mail")
+    module = _build(folders, mail)
+
+    await _run(module, db_pool)
+
+    assert await _done_at(db_pool, message_id) is None
+    assert len(mail.drafts) == 1
+    assert await _outbox_all(db_pool) == []
+    async with db_pool.connection() as conn:
+        row = await (
+            await conn.execute("SELECT state FROM partner_mail WHERE message_id = %s", (message_id,))
+        ).fetchone()
+    assert row is not None
+    assert row[0] == "ignored"
+
+
+async def test_a_message_is_read_once_per_run(db_pool: Pool) -> None:
+    """R-PD11: the job reads the mail once and shares it with attachment filing and drafting."""
+    folders, mail = _folders(), _CountingMail()
+    company_id, operation_id, _ = await _seed(db_pool)
+    message_id = _arrive(mail, MediaFile(PDF, "application/pdf", "factura.pdf"))
+    await _filed(db_pool, company_id, operation_id, message_id, "t-mail")
+    module = _build(folders, mail)
+
+    await _run(module, db_pool)
+
+    assert mail.reads == 1
+    assert await _done_at(db_pool, message_id) is not None
+
+
+async def test_a_refused_drive_failure_degrades_the_run(db_pool: Pool) -> None:
+    """R-PD11: a StorageRefused while filing attachments raises TaskDegraded."""
+    folders, mail = _folders(), FakeMail()
+    folders.fail("ensure_folder", error=StorageRefused)
+    company_id, operation_id, _ = await _seed(db_pool)
+    message_id = _arrive(mail, MediaFile(PDF, "application/pdf", "factura.pdf"))
+    await _filed(db_pool, company_id, operation_id, message_id, "t-mail")
+    module = _build(folders, mail)
+
+    with pytest.raises(TaskDegraded):
+        await _run(module, db_pool)
+
+    assert await _done_at(db_pool, message_id) is None
+    assert mail.drafts == {}
+    assert await _outbox_all(db_pool) == []
 
 
 async def test_periodic_task_is_built_only_with_file_seams() -> None:

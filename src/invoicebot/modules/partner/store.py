@@ -55,6 +55,7 @@ class Mail:
     thread_id: str | None
     company_id: int
     operation_id: int | None
+    draft_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,7 @@ class MailRow:
     operation_id: int | None
     state: str
     done_at: datetime | None
+    draft_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -381,7 +383,7 @@ async def mail_row(conn: Conn, message_id: str) -> MailRow | None:
     """The partner mail row with its state, or None when the message is unknown (R-PD11)."""
     cur = await conn.execute(
         """
-        SELECT message_id, thread_id, company_id, operation_id, state, done_at
+        SELECT message_id, thread_id, company_id, operation_id, state, done_at, draft_id
         FROM partner_mail
         WHERE message_id = %s
         """,
@@ -397,6 +399,7 @@ async def mail_row(conn: Conn, message_id: str) -> MailRow | None:
         None if row[3] is None else int(row[3]),
         str(row[4]),
         row[5],
+        None if row[6] is None else str(row[6]),
     )
 
 
@@ -442,7 +445,7 @@ async def mail_to_do(conn: Conn) -> list[Mail]:
     """The filed mail not yet done, oldest first (R-PD11)."""
     cur = await conn.execute(
         """
-        SELECT message_id, thread_id, company_id, operation_id
+        SELECT message_id, thread_id, company_id, operation_id, draft_id
         FROM partner_mail
         WHERE state = 'filed' AND done_at IS NULL
         ORDER BY created_at, message_id
@@ -454,15 +457,22 @@ async def mail_to_do(conn: Conn) -> list[Mail]:
             None if row[1] is None else str(row[1]),
             int(row[2]),
             None if row[3] is None else int(row[3]),
+            None if row[4] is None else str(row[4]),
         )
         for row in await cur.fetchall()
     ]
 
 
-async def mark_done(conn: Conn, message_id: str) -> None:
-    """Stamp ``done_at`` once on a filed mail; a second call changes nothing (R-PD11)."""
-    await conn.execute(
+async def set_mail_draft(conn: Conn, message_id: str, draft_id: str) -> None:
+    """Store the Gmail draft of a partner mail so a retry replaces it (R-PD11)."""
+    await conn.execute("UPDATE partner_mail SET draft_id = %s WHERE message_id = %s", (draft_id, message_id))
+
+
+async def mark_done(conn: Conn, message_id: str) -> bool:
+    """Stamp ``done_at`` once on a filed mail; return whether this call stamped it (R-PD11)."""
+    cur = await conn.execute(
         "UPDATE partner_mail SET done_at = now() "
         "WHERE message_id = %s AND state = 'filed' AND done_at IS NULL",
         (message_id,),
     )
+    return cur.rowcount > 0

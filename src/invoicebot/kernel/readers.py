@@ -70,7 +70,7 @@ ADMIN_ANSWERS: Final = frozenset(
 PARTNER_REFUSAL: Final = "PD-070"
 PARTNER_OWNER_TEXTS: Final = (
     frozenset(f"PD-{n:03d}" for n in range(90, 115))
-    | frozenset(f"PD-{n:03d}" for n in range(50, 69))
+    | frozenset(f"PD-{n:03d}" for n in range(50, 70))
     | frozenset({"PD-035", "PD-036", "PD-041", "PD-042", "PD-044"})
 )
 #: The partner texts both the collaborator and the owner read (R-PD8): missing rate and stale tap.

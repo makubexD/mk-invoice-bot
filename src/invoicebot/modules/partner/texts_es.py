@@ -46,6 +46,7 @@ INCOMING_QUOTE = "PD-060"
 INCOMING_QUOTE_UNKNOWN_OPERATION = "PD-061"
 FILES_FILED = "PD-062"
 FILES_LEFT_OUT = "PD-063"
+MAIL_UNREAD = "PD-069"
 PICK_MAIL_THREAD = "PD-064"
 NO_CUSTOMER_THREADS = "PD-065"
 THREAD_LINE = "PD-066"
@@ -183,6 +184,7 @@ PARTNER = Catalog(
         "PD-066": "{n}. {contact} · {date}",
         "PD-067": "Listo, {operation} quedó con ese hilo y el borrador está en él.",
         "PD-068": "Ese hilo no es de este cliente o ya no está.",
+        "PD-069": "El correo es demasiado grande y no pude leer sus adjuntos; no guardé ninguno.",
         "PD-070": "Eso lo hace el dueño: {action}.",
         "PD-090": "Empresas colaboradoras:\n{lines}",
         "PD-091": "{name}\nCorreos: {list}",

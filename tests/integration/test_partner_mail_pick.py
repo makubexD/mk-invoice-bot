@@ -267,7 +267,7 @@ async def test_setop_files_the_mail_and_the_job_drafts_the_reply_and_pd_060(
     assert decided.buttons == ()
     row = await _row(db_pool, message_id)
     assert (row["state"], row["operation_id"]) == ("filed", old_id)
-    assert await _thread_of(db_pool, old_id) == "t-mail"
+    assert await _thread_of(db_pool, old_id) is None
 
     await _run_job(db_pool, owner)
 
@@ -466,17 +466,17 @@ async def test_pickop_lists_at_most_eight_open_operations_newest_first(db_pool: 
 
 
 @pytest.mark.parametrize(
-    ("mail_thread", "operation_thread", "expected"),
+    ("mail_thread", "operation_thread"),
     [
-        ("t-mail", None, "t-mail"),
-        ("t-mail", "t-op", "t-op"),
-        (None, None, None),
+        ("t-mail", None),
+        ("t-mail", "t-op"),
+        (None, None),
     ],
 )
-async def test_setop_registers_the_thread_only_when_the_operation_has_none(
-    db_pool: Pool, tmp_path: Path, mail_thread: str | None, operation_thread: str | None, expected: str | None
+async def test_setop_never_sets_the_operations_customer_thread(
+    db_pool: Pool, tmp_path: Path, mail_thread: str | None, operation_thread: str | None
 ) -> None:
-    """R-PD11: setop gives the operation the mail's thread only when the operation has none."""
+    """R-PD11: setop files the mail without touching the operation's customer-facing thread."""
     fakes = _fakes()
     company_id = await _company(db_pool)
     operation_id, _ = await _operation(db_pool, company_id, thread_id=operation_thread)
@@ -487,7 +487,7 @@ async def test_setop_registers_the_thread_only_when_the_operation_has_none(
     owner.at(NOW)
     _rule(await owner.press(_setop(message_id, operation_id)), texts_es.MAIL_DECIDED)
 
-    assert await _thread_of(db_pool, operation_id) == expected
+    assert await _thread_of(db_pool, operation_id) == operation_thread
     assert (await _row(db_pool, message_id))["state"] == "filed"
 
 
