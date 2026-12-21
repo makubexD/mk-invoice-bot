@@ -456,7 +456,7 @@ async def test_wrong_turns_in_a_payment_change_nothing(walk: Walk) -> None:
         return [s.rule_id for s in await replies if s.rule_id not in _NOTICES]
 
     assert await admin_does(admin.press(f"ven_pay_{quote}")) == ["VE-054"]
-    assert await admin_does(admin.send("hola")) == ["VE-054"]
+    assert await admin_does(admin.send("hola")) == ["VE-539"]
     assert await admin_does(admin.send("100")) == ["VE-055"]
     account = [b.id for s in await admin.send("hola") for b in s.buttons if b.title == "Banco A Dólares"]
     assert await admin_does(admin.press(account[0])) == ["VE-057"]

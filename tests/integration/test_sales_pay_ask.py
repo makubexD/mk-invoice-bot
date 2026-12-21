@@ -116,6 +116,22 @@ async def test_another_currency_asks_what_arrived_in_the_account(db_pool: Pool, 
     assert "USD 100.00 (S/ 375.50)" in shown[-1].text
 
 
+async def test_a_bad_account_amount_says_what_to_type(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q40: VE-539 in the account's currency with Volver; the question stays open."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"ven_pay_{quote}")
+    accounts = await chat.send("100")
+    await chat.press(next(b.id for b in accounts[-1].buttons if b.id.endswith("_pen")))
+
+    refused = await chat.send("abc")
+
+    assert refused[-1].rule_id == "VE-539"
+    assert "PEN" in refused[-1].text
+    assert refused[-1].buttons
+    assert (await chat.send("375.50"))[-1].rule_id == "VE-057"
+
+
 async def test_a_euro_quotation_offers_no_cash(db_pool: Pool, tmp_path: Path) -> None:
     """E-D310: the book has soles and dollars only."""
     quote = await add_quote(db_pool, "COT-2027-007", currency="EUR")
@@ -129,14 +145,15 @@ async def test_a_euro_quotation_offers_no_cash(db_pool: Pool, tmp_path: Path) ->
 
 @pytest.mark.parametrize("amount", ["", "abc", "-5", "0", "S/ 100", "99999999999"])
 async def test_a_bad_amount_is_asked_again(db_pool: Pool, tmp_path: Path, amount: str) -> None:
-    """R-Q40: only an amount in the quotation's currency."""
+    """R-Q40: only an amount in the quotation's currency; the reply says what to type and keeps Volver."""
     quote = await add_quote(db_pool, "COT-2027-007")
     chat = pay_chat(db_pool, tmp_path, "telegram")
     await chat.press(f"ven_pay_{quote}")
 
     replies = await chat.send(amount or " .")
 
-    assert replies[-1].rule_id == "VE-054"
+    assert replies[-1].rule_id == "VE-539"
+    assert replies[-1].buttons
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
