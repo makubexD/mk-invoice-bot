@@ -73,6 +73,13 @@ class MailSenderSlot:
     held: MailSender | None = None
 
 
+@dataclass(slots=True)
+class CallableSlot[T]:
+    """Where a module finds a callable another module hands it; None until that module is built."""
+
+    held: T | None = None
+
+
 class InvoiceRefused(ValueError):
     """The file is not one capture takes: over its PDF cap, or not a PDF."""
 
@@ -119,6 +126,10 @@ class ModuleDeps:
     #: The largest PDF a module files from the mailbox, from ``limits.media.max_bytes.pdf`` (R-G50).
     mail_pdf_bytes: int = 0
     mail_sender: MailSenderSlot = field(default_factory=MailSenderSlot)
+    #: Writes the approved partner version's draft in a thread; sales fills it (R-PD10).
+    partner_draft: CallableSlot[Callable[..., Awaitable[Any]]] = field(default_factory=CallableSlot)
+    #: Takes a verified partner mail in a sales thread; partner fills it (R-PD11).
+    partner_mail: CallableSlot[Callable[..., Awaitable[None]]] = field(default_factory=CallableSlot)
     pdf_unlocker: PdfUnlocker | None = None
     invoices: InvoiceRegistrar | None = None
     #: Cancels the capture invoice behind a rejected claim, so it can be sent again (E-D495).

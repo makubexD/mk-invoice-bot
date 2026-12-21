@@ -39,6 +39,7 @@ from invoicebot.modules.sales import (
     ids,
     lapse,
     mail_events,
+    partner_draft,
     replies,
     reply_files,
     screens,
@@ -46,6 +47,7 @@ from invoicebot.modules.sales import (
     screens_pay,
     summary,
 )
+from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.settings import SalesSettings, missing_keys, sales_section
 from invoicebot.modules.sales.texts_es import SALES as CATALOG
 
@@ -124,6 +126,13 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         deps.mail_sender,
         erp.mail.account,
     )
+
+    async def write_approved(
+        task: TaskContext, quote_id: int, thread_id: str | None, by: By
+    ) -> partner_draft.ApprovedDraft | None:
+        return await partner_draft.write_approved_draft(task, seams, quote_id, thread_id, by)
+
+    deps.partner_draft.held = write_approved
     return Module(
         name=NAME,
         reads_date_format=True,

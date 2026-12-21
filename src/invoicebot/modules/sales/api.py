@@ -5,11 +5,11 @@ Every function takes the caller's connection and never commits.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
@@ -17,6 +17,8 @@ from psycopg.rows import class_row
 from invoicebot.channels.base import Button
 from invoicebot.kernel import numbers
 from invoicebot.kernel.igv import igv_section
+from invoicebot.kernel.mail import ReadMail
+from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import documents, figures, ids, mail_records, payments, pricing, records, rights
@@ -33,6 +35,7 @@ from invoicebot.modules.sales.approval import (
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.documents import Document
 from invoicebot.modules.sales.drive import pdf_link
+from invoicebot.modules.sales.partner_draft import ApprovedDraft
 from invoicebot.modules.sales.records import (
     Line,
     Quote,
@@ -90,9 +93,12 @@ _CURRENT_VERSION_SQL = """
 """
 
 __all__ = [
+    "ApprovedDraft",
     "By",
     "CurrentVersion",
     "Document",
+    "DraftWriter",
+    "IncomingMail",
     "Line",
     "Quote",
     "QuoteLine",
@@ -156,6 +162,26 @@ class QuoteLine:
     cost_pen: Decimal | None
     cost_old: bool
     markup_pct: Decimal | None
+
+
+class DraftWriter(Protocol):
+    """Writes the approved partner version's draft with its PDF in a thread (R-PD10)."""
+
+    def __call__(
+        self, task: TaskContext, quote_id: int, thread_id: str | None, by: By
+    ) -> Awaitable[ApprovedDraft | None]:
+        """Write the draft in ``thread_id``; ``None`` when it was not written."""
+        ...
+
+
+class IncomingMail(Protocol):
+    """Takes one verified partner mail that arrived in a sales quotation's thread (R-PD11)."""
+
+    def __call__(
+        self, task: TaskContext, conn: AsyncConnection[Any], quote_id: int, mail: ReadMail
+    ) -> Awaitable[None]:
+        """Record the mail for the quotation on the caller's connection, without committing."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
