@@ -607,13 +607,7 @@ async def visible_product_ids(
         CatalogDenied: the areas may not view products.
     """
     require(areas, "view_products")
-    cur = await conn.execute(
-        "SELECT id FROM catalog_products "
-        "WHERE hidden_at IS NULL AND merged_into IS NULL "
-        "ORDER BY catalog_fold(name), id LIMIT %s OFFSET %s",
-        (limit, offset),
-    )
-    return [int(row[0]) for row in await cur.fetchall()]
+    return [product.id for product in await products.list_products(conn, offset=offset, limit=limit)]
 
 
 async def set_net_weight(
