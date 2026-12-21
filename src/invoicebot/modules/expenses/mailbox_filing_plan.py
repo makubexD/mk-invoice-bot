@@ -12,7 +12,6 @@ from invoicebot.kernel.storage import Cell
 from invoicebot.modules.expenses import names
 from invoicebot.modules.expenses.mailbox_dry_run import Row
 from invoicebot.modules.expenses.settings import Account, account_for
-from invoicebot.text import escape_formula
 
 #: The most message ids a batch file may name.
 _MAX_IDS = 500
@@ -52,7 +51,7 @@ class BookCells:
         return [
             self.sheet_code,
             self.date_text,
-            escape_formula(self.concept),
+            self.concept,
             None,
             self.out_pen,
             None,
