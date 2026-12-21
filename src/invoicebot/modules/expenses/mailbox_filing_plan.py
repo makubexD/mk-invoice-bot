@@ -12,6 +12,7 @@ from invoicebot.kernel.storage import Cell
 from invoicebot.modules.expenses import names
 from invoicebot.modules.expenses.mailbox_dry_run import Row
 from invoicebot.modules.expenses.settings import Account, account_for
+from invoicebot.text import escape_formula
 
 #: The most message ids a batch file may name.
 _MAX_IDS = 500
@@ -48,7 +49,15 @@ class BookCells:
 
     def cells(self) -> list[Cell]:
         """Return columns A to G: the in columns and the other currency's out column stay empty."""
-        return [self.sheet_code, self.date_text, self.concept, None, self.out_pen, None, self.out_usd]
+        return [
+            self.sheet_code,
+            self.date_text,
+            escape_formula(self.concept),
+            None,
+            self.out_pen,
+            None,
+            self.out_usd,
+        ]
 
 
 @dataclass(frozen=True)

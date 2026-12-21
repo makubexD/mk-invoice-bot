@@ -61,6 +61,10 @@ _HEADER_MAX = 512
 _PLAIN_ADDRESS = re.compile(r"[A-Za-z0-9._%+=-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
 _QUOTED = re.compile(r'"(?:\\.|[^"\\])*"')
 _ANGLE = re.compile(r"<([^<>]*)>\s*$")
+#: A document number read from an invoice XML: up to four letters or digits, a dash, up to eight digits.
+_DOC = re.compile(r"[A-Z0-9]{1,4}-[0-9]{1,8}")
+#: An issuer RUC read from an invoice XML: exactly eleven digits.
+_ISSUER = re.compile(r"[0-9]{11}")
 
 
 @dataclass(frozen=True)
@@ -246,7 +250,7 @@ async def _invoice_rows(
             )
             continue
         doc, ruc = text.doc, text.issuer
-        if doc is None:
+        if doc is None or ruc is None or _DOC.fullmatch(doc) is None or _ISSUER.fullmatch(ruc) is None:
             rows.append(
                 _row(
                     mail,

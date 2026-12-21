@@ -252,6 +252,28 @@ async def test_unreadable_xml_needs_human() -> None:
     assert rows[0].proposed_name == "att-1.xml"
 
 
+@pytest.mark.parametrize(
+    ("doc", "issuer"),
+    [
+        ("F001-123\n", _RUC),
+        ("F001/123", _RUC),
+        ("F001-123", "200000000012"),
+        ("F001-123456789", _RUC),
+    ],
+    ids=["newline", "slash", "twelve-digit-issuer", "over-long-number"],
+)
+async def test_invalid_doc_or_issuer_needs_human_not_a_file_name(doc: str, issuer: str) -> None:
+    """R-9.16: a malformed document number or issuer needs a human, reason xml unreadable, anonymous name."""
+    invalid = MediaFile(data=b"<xml/>", mime="application/xml", name="factura.xml")
+    reader = _Reader({"factura.xml": FileText("", doc=doc, issuer=issuer, kind="factura")})
+
+    rows = await _classify([_pdf(), invalid], reader=reader)
+
+    assert len(rows) == 1
+    assert (rows[0].status, rows[0].reason) == ("needs-human", "xml unreadable")
+    assert rows[0].proposed_name == "att-1.xml"
+
+
 async def test_credit_note_xml_needs_human() -> None:
     """R-9.16: a credit note XML needs a human, reason credit note, with an anonymous name."""
     reader = _Reader({"nota.xml": FileText("", kind="nota_credito")})

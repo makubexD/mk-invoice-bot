@@ -236,6 +236,19 @@ def test_no_account_for_the_currency_skips_the_book_row() -> None:
     assert plans[0].book_skip == "no book row"
 
 
+def test_concept_that_starts_with_a_formula_is_escaped_in_the_book_cells() -> None:
+    """R-9.16: a book concept starting with "=" is escaped before it becomes a cell."""
+    cells = BookCells(
+        sheet_code=_SHEET_CODE,
+        date_text="04/11/2026",
+        concept='=HYPERLINK("http://x")',
+        out_pen=_TOTAL,
+        out_usd=None,
+    ).cells()
+
+    assert cells[2] == '\'=HYPERLINK("http://x")'
+
+
 def test_statement_gives_no_book_cells_and_no_skip_reason() -> None:
     """R-9.16: a statement plan has no book cells and an empty skip reason."""
     plan = plan_message(_MESSAGE_ID, [_statement_row()], [_statement_row()], [_PEN_ACCOUNT])[0]
