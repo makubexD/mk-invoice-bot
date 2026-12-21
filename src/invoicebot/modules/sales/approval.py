@@ -13,7 +13,6 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.kernel.amounts import money, plain
 from invoicebot.modules.sales import pricing, records
-from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.texts_es import SALES
 
 _SUNAT_TEXT = "VE-542"
@@ -58,37 +57,12 @@ _REJECT_SQL = """
 _CANCEL_QUOTE_SQL = """
     UPDATE sales_quotes SET state = 'cancelled', cancelled_at = now() WHERE id = %s
 """
-_SNAPSHOT_SQL = """
-    SELECT q.current_version, v.id, v.terms, v.total, v.file_id, v.file_digest, v.pdf_stale
-    FROM sales_quotes q
-    JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
-    WHERE q.id = %s AND q.operation_id IS NOT NULL AND v.state = 'approved'
-"""
-_SNAPSHOT_LINES_SQL = """
-    SELECT position, product_id, text, quantity, unit, price, cost_pen, markup_pct, cost_old
-    FROM sales_lines WHERE version_id = %s ORDER BY position
-"""
-_CURRENT_ID_SQL = """
-    SELECT v.id FROM sales_versions v
-    JOIN sales_quotes q ON q.id = v.quote_id AND q.current_version = v.version
-    WHERE q.id = %s
-"""
+#: A fresh version waiting for the owner has no rate, date, source or approver (R-PD10).
 _PENDING_SQL = """
     UPDATE sales_versions
     SET state = 'pending_approval', rate = NULL, rate_date = NULL, rate_source = NULL,
         approved_by = NULL, approved_at = NULL, returned_note = NULL
     WHERE id = %s
-"""
-_RESTORE_VERSION_SQL = """
-    UPDATE sales_versions SET terms = %s, total = %s, file_id = %s, file_digest = %s, pdf_stale = %s
-    WHERE id = %s
-"""
-_DELETE_LINES_SQL = "DELETE FROM sales_lines WHERE version_id = %s"
-_INSERT_SAVED_LINE_SQL = """
-    INSERT INTO sales_lines
-        (version_id, position, product_id, text, quantity, unit, price, cost_pen, markup_pct, cost_old)
-    VALUES (%(version_id)s, %(position)s, %(product_id)s, %(text)s, %(quantity)s, %(unit)s,
-            %(price)s, %(cost_pen)s, %(markup_pct)s, %(cost_old)s)
 """
 # shortcut: sales never imports partner; the notice reads the company name from partner_companies.
 _NOTICE_SQL = """
@@ -138,35 +112,6 @@ class OwnerNotice:
     cost: str
     margin: str
     total: str
-
-
-@dataclass(frozen=True, slots=True)
-class _SavedLine:
-    """One line of an approved version as it was before a hand edit (R-PD10)."""
-
-    position: int
-    product_id: int | None
-    text: str
-    quantity: Decimal
-    unit: str | None
-    price: Decimal | None
-    cost_pen: Decimal | None
-    markup_pct: Decimal | None
-    cost_old: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ApprovedSnapshot:
-    """What a guarded approved version held before its hand edit was taken (R-PD10)."""
-
-    version: int
-    version_id: int
-    terms: str
-    total: Decimal
-    file_id: str | None
-    file_digest: str | None
-    pdf_stale: bool
-    lines: tuple[_SavedLine, ...]
 
 
 async def set_operation(conn: AsyncConnection[Any], quote_id: int, operation_id: int) -> None:
@@ -235,71 +180,9 @@ async def reject(conn: AsyncConnection[Any], version_id: int, quote_id: int) -> 
     return True
 
 
-async def snapshot_approved(conn: AsyncConnection[Any], quote_id: int) -> ApprovedSnapshot | None:
-    """The guarded quotation's approved current version as it was before a hand edit (R-PD10)."""
-    row = await (await conn.execute(_SNAPSHOT_SQL, (quote_id,))).fetchone()
-    if row is None:
-        return None
-    saved_version, version_id, terms, total, file_id, file_digest, pdf_stale = row
-    line_rows = await (await conn.execute(_SNAPSHOT_LINES_SQL, (version_id,))).fetchall()
-    lines = tuple(
-        _SavedLine(
-            int(one[0]),
-            None if one[1] is None else int(one[1]),
-            str(one[2]),
-            Decimal(one[3]),
-            None if one[4] is None else str(one[4]),
-            None if one[5] is None else Decimal(one[5]),
-            None if one[6] is None else Decimal(one[6]),
-            None if one[7] is None else Decimal(one[7]),
-            bool(one[8]),
-        )
-        for one in line_rows
-    )
-    return ApprovedSnapshot(
-        int(saved_version),
-        int(version_id),
-        str(terms),
-        Decimal(total),
-        None if file_id is None else str(file_id),
-        None if file_digest is None else str(file_digest),
-        bool(pdf_stale),
-        lines,
-    )
-
-
-async def new_pending_version(
-    conn: AsyncConnection[Any], by: By, quote: records.Quote, saved: ApprovedSnapshot
-) -> int:
-    """Copy the hand-edited version as a new pending one and leave the approved one untouched (R-PD10)."""
-    await records.new_version(conn, by, quote)
-    row = await (await conn.execute(_CURRENT_ID_SQL, (quote.id,))).fetchone()
-    if row is None:
-        raise RuntimeError(f"quotation {quote.id} got no new version")
-    new_id = int(row[0])
-    await conn.execute(_PENDING_SQL, (new_id,))
-    await conn.execute(
-        _RESTORE_VERSION_SQL,
-        (saved.terms, saved.total, saved.file_id, saved.file_digest, saved.pdf_stale, saved.version_id),
-    )
-    await conn.execute(_DELETE_LINES_SQL, (saved.version_id,))
-    for line in saved.lines:
-        await conn.execute(
-            _INSERT_SAVED_LINE_SQL,
-            {
-                "version_id": saved.version_id,
-                "position": line.position,
-                "product_id": line.product_id,
-                "text": line.text,
-                "quantity": line.quantity,
-                "unit": line.unit,
-                "price": line.price,
-                "cost_pen": line.cost_pen,
-                "markup_pct": line.markup_pct,
-                "cost_old": line.cost_old,
-            },
-        )
-    return new_id
+async def set_pending_approval(conn: AsyncConnection[Any], version_id: int) -> None:
+    """Make a fresh version wait for the owner with no rate, date, source or approver (R-PD10)."""
+    await conn.execute(_PENDING_SQL, (version_id,))
 
 
 async def owner_notice(conn: AsyncConnection[Any], quote_id: int, rate: Decimal | None) -> OwnerNotice:

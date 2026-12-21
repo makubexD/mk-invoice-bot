@@ -14,7 +14,7 @@ from decimal import Decimal
 from functools import partial
 from zoneinfo import ZoneInfo
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_address import is_mail_address
@@ -155,22 +155,15 @@ async def _prepare(task: TaskContext, seams: Seams, msg: InboundMessage, claim: 
     quote, customer = claim.quote, claim.customer
     files = files_of(task, seams)
     names = drive.Customer(customer.short_name, customer.legal_name or customer.short_name)
-    saved = await _approved_snapshot(task, quote.id)
-    edit = await drive.write_file(files, quote.id, claim.by, names)
-    if edit is not None:
-        await _show_edit(task, seams, msg, claim, edit, saved)
+    written = await drive.write(files, quote.id, claim.by, names)
+    if written.edit is not None:
+        await _show_edit(task, seams, msg, claim, written.edit, written.split)
         return
     pdf = await drive.save_pdf(files, quote.id)
     async with seams.mail_turns.of(quote.id):
         gone = await _hand_over(task, seams, claim, MediaFile(pdf.data, _PDF_MIME, pdf.name))
     if gone is not None:
         await _already_left(task, seams, msg, claim, gone)
-
-
-async def _approved_snapshot(task: TaskContext, quote_id: int) -> approval.ApprovedSnapshot | None:
-    """The guarded approved version before a hand edit could touch it (R-PD10)."""
-    async with task.transaction() as conn:
-        return await approval.snapshot_approved(conn, quote_id)
 
 
 async def _already_left(
@@ -192,46 +185,46 @@ async def _show_edit(
     msg: InboundMessage,
     claim: _Claim,
     edit: proforma.HandEdit,
-    saved: approval.ApprovedSnapshot | None,
+    split: bool,
 ) -> None:
-    """VE-040: the record took the file's edit; a guarded approval drops to a pending version (R-PD10)."""
+    """VE-040: the record took the file's edit; a guarded approval split to a pending version (R-PD10)."""
     quote = claim.quote
-    partner = task.as_module("partner") if saved is not None else None
+    partner = task.as_module("partner") if split else None
     rate = None if partner is None else await _today_rate(seams, task)
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         locked = await records.get_quote(conn, quote.id, lock=True)
         await mail_records.release(conn, quote.id, quote.current_version)
-        if saved is not None and locked is not None and locked.current_version == saved.version:
-            new_id = await approval.new_pending_version(conn, By(ctx.person, ctx.now), locked, saved)
-            if partner is not None:
-                notice = await approval.owner_notice(conn, quote.id, rate)
-                await partner.notify(
-                    conn,
-                    seams.roles.owner_profile,
-                    approval.APPROVAL_TEXT,
-                    buttons=approval.owner_buttons(partner.texts, new_id),
-                    person=notice.person,
-                    company=notice.company,
-                    number=notice.number,
-                    cost=notice.cost,
-                    margin=notice.margin,
-                    total=notice.total,
-                )
-            offer = (
-                button("pdf", ctx.texts["VE-133"], quote.id),
-                button("card", ctx.texts["VE-143"], quote.id),
-            )
-            total = drafts.money(quote.currency, edit.total)
-            await ctx.reply("VE-040", buttons=offer, lines=drafts.listing(edit.lines), total=total)
+        if split and partner is None:
+            await ctx.reply("VE-545")
             return
-        buttons = (
-            button("send", ctx.texts["VE-142"], quote.id),
+        guarded = await approval.guarded(conn, quote.id)
+        if split and partner is not None and locked is not None:
+            version = await records.current_version(conn, locked)
+            notice = await approval.owner_notice(conn, quote.id, rate)
+            await partner.notify(
+                conn,
+                seams.roles.owner_profile,
+                approval.APPROVAL_TEXT,
+                buttons=approval.owner_buttons(partner.texts, version.id),
+                person=notice.person,
+                company=notice.company,
+                number=notice.number,
+                cost=notice.cost,
+                margin=notice.margin,
+                total=notice.total,
+            )
+        offer: tuple[Button, ...] = (
             button("pdf", ctx.texts["VE-133"], quote.id),
             button("card", ctx.texts["VE-143"], quote.id),
         )
+        if not guarded:
+            offer = (
+                button("send", ctx.texts["VE-142"], quote.id),
+                *offer,
+            )
         total = drafts.money(quote.currency, edit.total)
-        await ctx.reply("VE-040", buttons=buttons, lines=drafts.listing(edit.lines), total=total)
+        await ctx.reply("VE-040", buttons=offer, lines=drafts.listing(edit.lines), total=total)
 
 
 async def _today_rate(seams: Seams, task: TaskContext) -> Decimal | None:

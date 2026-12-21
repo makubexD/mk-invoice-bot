@@ -75,6 +75,18 @@ class _Quote:
     version_id: int
 
 
+@dataclass(frozen=True)
+class _Edited:
+    """An approved guarded quotation whose proforma was just edited by hand."""
+
+    fakes: _Fakes
+    owner: CatalogChat
+    quote: _Quote
+    file_id: str
+    old_digest: str
+    old_terms: str
+
+
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
 async def clean(db_pool: Pool) -> AsyncIterator[None]:
     """Start each test with no quotation, partner data, grant, focus, outbox or catalog row."""
@@ -100,11 +112,12 @@ def _deps(fakes: _Fakes) -> ModuleDeps:
     return replace(sales_deps(fakes.folders, fakes.sheet, fakes.mail), sunat=fakes.sunat)
 
 
-def _open_chat(pool: Pool, path: Path, sender: str, fakes: _Fakes) -> CatalogChat:
-    """A chat with admin, catalog, sales and partner enabled."""
+def _open_chat(pool: Pool, path: Path, sender: str, fakes: _Fakes, *, partner: bool = True) -> CatalogChat:
+    """A chat with admin, catalog, sales and, unless ``partner`` is false, the partner module."""
     path.mkdir(parents=True, exist_ok=True)
     chat = sales_chat(pool, path, "telegram", sender=sender, deps=_deps(fakes))
-    chat.add_module("partner", partner_module.build)
+    if partner:
+        chat.add_module("partner", partner_module.build)
     return chat
 
 
@@ -172,8 +185,8 @@ async def _approved(pool: Pool, chat: CatalogChat, company_id: int, customer_id:
     return _Quote(quote.id, quote.number, version.id)
 
 
-async def _write_file(pool: Pool, owner: CatalogChat, quote_id: int) -> str:
-    """Have sales write the approved version's file and return its id."""
+async def _write_file(pool: Pool, owner: CatalogChat, quote_id: int) -> tuple[str, str]:
+    """Have sales write the approved version's file and return its id and digest."""
     shown = await _press(owner, f"ven_card_{quote_id}")
     assert shown[-1].rule_id == "VE-032"
     rows = await _sql(
@@ -185,7 +198,7 @@ async def _write_file(pool: Pool, owner: CatalogChat, quote_id: int) -> str:
     file_id, digest = rows[0]
     assert file_id is not None
     assert digest is not None
-    return str(file_id)
+    return str(file_id), str(digest)
 
 
 def _edit_file(sheet: FakeSheet, file_id: str) -> None:
@@ -206,38 +219,54 @@ async def _setup(pool: Pool, path: Path) -> tuple[_Fakes, CatalogChat, _Quote]:
     return fakes, owner, quote
 
 
-async def test_hand_edit_after_approval_drops_the_approval(db_pool: Pool, tmp_path: Path) -> None:
-    """R-PD10: a hand edit after approval makes a pending version, notifies the owner and sends nothing."""
-    assert approval.OWNER_PREFIX == ids.OWNER_PREFIX
-    fakes, owner, quote = await _setup(db_pool, tmp_path)
-    file_id = await _write_file(db_pool, owner, quote.id)
-    old_terms = (await _sql(db_pool, "SELECT terms FROM sales_versions WHERE id = %s", (quote.version_id,)))[
+async def _edited_setup(pool: Pool, path: Path) -> _Edited:
+    """An approved guarded quotation with its file written and then edited by hand."""
+    fakes, owner, quote = await _setup(pool, path)
+    file_id, old_digest = await _write_file(pool, owner, quote.id)
+    old_terms = (await _sql(pool, "SELECT terms FROM sales_versions WHERE id = %s", (quote.version_id,)))[0][
         0
-    ][0]
+    ]
     _edit_file(fakes.sheet, file_id)
+    return _Edited(fakes, owner, quote, file_id, old_digest, old_terms)
 
-    replies = await _press(owner, f"ven_send_{quote.id}")
 
-    ve040 = next(reply for reply in replies if reply.rule_id == "VE-040")
-    assert "Enviar así" not in [button.title for button in ve040.buttons]
-    assert fakes.mail.sent == []
-    versions = await _sql(
-        db_pool,
+async def _versions(pool: Pool, quote_id: int) -> list[tuple[Any, ...]]:
+    return await _sql(
+        pool,
         "SELECT id, version, state, rate, rate_date, rate_source, approved_by, approved_at, total,"
         " terms, send_started_at, file_id, file_digest"
         " FROM sales_versions WHERE quote_id = %s ORDER BY version",
-        (quote.id,),
+        (quote_id,),
     )
-    assert len(versions) == 2
-    old, new = versions
+
+
+async def _lines(pool: Pool, version_id: int) -> list[tuple[Any, ...]]:
+    return await _sql(
+        pool,
+        "SELECT quantity, text, cost_pen, price FROM sales_lines WHERE version_id = %s ORDER BY position",
+        (version_id,),
+    )
+
+
+async def _assert_approved_intact(
+    pool: Pool, old: tuple[Any, ...], file_id: str, old_digest: str, old_terms: str
+) -> None:
+    """R-PD10: the approved version is never rewritten."""
     assert old[1] == 1
     assert old[2] == "approved"
     assert old[3] == EXCHANGE_RATE
     assert old[6] == OWNER
     assert old[8] == Decimal("2852.01")
     assert old[9] == old_terms
-    assert old[10] is None
     assert old[11] == file_id
+    assert old[12] == old_digest
+    assert await _lines(pool, old[0]) == [
+        (Decimal("3"), "Mantel ejemplo", Decimal("3100"), Decimal("950.67"))
+    ]
+
+
+async def _assert_new_pending(pool: Pool, new: tuple[Any, ...], file_id: str) -> None:
+    """R-PD10: one new pending version holds the edit, with no rate, date, source or approver."""
     assert new[1] == 2
     assert new[2] == "pending_approval"
     assert new[3] is None
@@ -248,24 +277,40 @@ async def test_hand_edit_after_approval_drops_the_approval(db_pool: Pool, tmp_pa
     assert new[8] == Decimal("4753.35")
     assert new[9] == "Escrito a mano"
     assert new[10] is None
-    assert new[11] is None
-    assert new[12] is None
-    old_lines = await _sql(
-        db_pool,
-        "SELECT quantity, text, cost_pen, price FROM sales_lines WHERE version_id = %s ORDER BY position",
-        (old[0],),
-    )
-    assert old_lines == [(Decimal("3"), "Mantel ejemplo", Decimal("3100"), Decimal("950.67"))]
-    new_lines = await _sql(
-        db_pool,
-        "SELECT quantity, text, cost_pen, price FROM sales_lines WHERE version_id = %s ORDER BY position",
-        (new[0],),
-    )
-    assert new_lines == [(Decimal("5"), "Mantel ejemplo", Decimal("3100"), Decimal("950.67"))]
-    assert await _sql(
-        db_pool, "SELECT state, current_version FROM sales_quotes WHERE id = %s", (quote.id,)
-    ) == [("draft", 2)]
+    assert new[11] == file_id
+    assert new[12] is not None
+    assert await _lines(pool, new[0]) == [
+        (Decimal("5"), "Mantel ejemplo", Decimal("3100"), Decimal("950.67"))
+    ]
 
+
+async def _assert_split(pool: Pool, quote: _Quote, file_id: str, old_digest: str, old_terms: str) -> None:
+    """R-PD10: the split left the approved version intact and one new pending version."""
+    versions = await _versions(pool, quote.id)
+    assert len(versions) == 2
+    old, new = versions
+    assert old[10] is None  # the send claim was released after the split
+    await _assert_approved_intact(pool, old, file_id, old_digest, old_terms)
+    await _assert_new_pending(pool, new, file_id)
+    assert await _sql(pool, "SELECT state, current_version FROM sales_quotes WHERE id = %s", (quote.id,)) == [
+        ("draft", 2)
+    ]
+
+
+async def test_hand_edit_after_approval_drops_the_approval(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD10: a hand edit after approval makes a pending version, notifies the owner and sends nothing."""
+    assert approval.OWNER_PREFIX == ids.OWNER_PREFIX
+    edited = await _edited_setup(db_pool, tmp_path)
+    quote = edited.quote
+
+    replies = await _press(edited.owner, f"ven_send_{quote.id}")
+
+    ve040 = next(reply for reply in replies if reply.rule_id == "VE-040")
+    assert "Enviar así" not in [button.title for button in ve040.buttons]
+    assert edited.fakes.mail.sent == []
+    await _assert_split(db_pool, quote, edited.file_id, edited.old_digest, edited.old_terms)
+
+    new_id = (await _versions(db_pool, quote.id))[1][0]
     [note] = await _outbox(db_pool, OWNER, texts_es.ASK_APPROVAL)
     assert "Ana" in note.text
     assert COMPANY in note.text
@@ -280,13 +325,68 @@ async def test_hand_edit_after_approval_drops_the_approval(db_pool: Pool, tmp_pa
         texts_es.PARTNER.text(texts_es.REJECT_BUTTON),
     ]
     assert all(button.id.startswith(ids.OWNER_PREFIX) for button in note.buttons)
-    assert all(button.id.endswith(f"_{new[0]}") for button in note.buttons)
+    assert all(button.id.endswith(f"_{new_id}") for button in note.buttons)
+
+
+@pytest.mark.parametrize(
+    ("button_id", "reply"),
+    [
+        ("pdf", "VE-090"),
+        ("card", "VE-090"),
+        ("keep", "VE-090"),
+    ],
+)
+async def test_hand_edit_then_other_writes_split(
+    db_pool: Pool, tmp_path: Path, button_id: str, reply: str
+) -> None:
+    """R-PD10: Ver PDF, the card and keep after a hand edit each split the approval and send no mail."""
+    edited = await _edited_setup(db_pool, tmp_path)
+
+    replies = await _press(edited.owner, f"ven_{button_id}_{edited.quote.id}")
+
+    assert [one.rule_id for one in replies] == [reply]
+    assert edited.fakes.mail.sent == []
+    assert await _outbox(db_pool, OWNER, texts_es.ASK_APPROVAL) == []
+    await _assert_split(db_pool, edited.quote, edited.file_id, edited.old_digest, edited.old_terms)
+
+
+async def test_a_second_press_makes_no_third_version(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD10: once the version waits for approval, a second Enviar is refused and splits nothing."""
+    edited = await _edited_setup(db_pool, tmp_path)
+    await _press(edited.owner, f"ven_send_{edited.quote.id}")
+
+    replies = await _press(edited.owner, f"ven_send_{edited.quote.id}")
+
+    assert [one.rule_id for one in replies] == ["VE-544"]
+    assert len(await _versions(db_pool, edited.quote.id)) == 2
+    assert edited.fakes.mail.sent == []
+
+
+async def test_a_hand_edit_on_a_pending_version_is_not_taken(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD10: a guarded version that waits for approval takes no hand edit (VE-545)."""
+    fakes, owner, quote = await _setup(db_pool, tmp_path)
+    file_id, _ = await _write_file(db_pool, owner, quote.id)
+    async with db_pool.connection() as conn:
+        assert await sales_api.move(conn, quote.version_id, "approved", "pending_approval")
+        await conn.commit()
+    _edit_file(fakes.sheet, file_id)
+
+    await _press(owner, f"ven_card_{quote.id}")
+
+    versions = await _versions(db_pool, quote.id)
+    assert len(versions) == 1
+    (only,) = versions
+    assert only[2] == "pending_approval"
+    assert await _lines(db_pool, only[0]) == [
+        (Decimal("3"), "Mantel ejemplo", Decimal("3100"), Decimal("950.67"))
+    ]
+    assert fakes.mail.sent == []
 
 
 async def test_unguarded_hand_edit_still_offers_enviar_asi(db_pool: Pool, tmp_path: Path) -> None:
     """R-PD10: an unguarded quotation keeps VE-040 with "Enviar así" and drops no approval."""
     fakes, owner, quote = await _setup(db_pool, tmp_path)
-    file_id = await _write_file(db_pool, owner, quote.id)
+    file_id, _ = await _write_file(db_pool, owner, quote.id)
     await _sql(db_pool, "UPDATE sales_quotes SET operation_id = NULL WHERE id = %s", (quote.id,))
     _edit_file(fakes.sheet, file_id)
 
@@ -298,6 +398,50 @@ async def test_unguarded_hand_edit_still_offers_enviar_asi(db_pool: Pool, tmp_pa
     assert await _sql(db_pool, "SELECT count(*) FROM sales_versions WHERE quote_id = %s", (quote.id,)) == [
         (1,)
     ]
+
+
+async def test_partner_off_still_splits_and_says_it_waits(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD10: without the partner module the split still happens, VE-545 says it waits, no PD-041."""
+    company_id, customer_id = await _seed(db_pool)
+    fakes = _Fakes(FakeMail(), FakeFolders(OPERATIONS), FakeSheet(), FakeSunat({}, {}))
+    fakes.folders.add_top_folder(OPERATIONS_FOLDER)
+    owner = _open_chat(db_pool, tmp_path / "owner", OWNER, fakes, partner=False)
+    ana_chat = _open_chat(db_pool, tmp_path / "ana", "ana", fakes, partner=False)
+    quote = await _approved(db_pool, ana_chat, company_id, customer_id)
+    file_id, old_digest = await _write_file(db_pool, owner, quote.id)
+    old_terms = (await _sql(db_pool, "SELECT terms FROM sales_versions WHERE id = %s", (quote.version_id,)))[
+        0
+    ][0]
+    _edit_file(fakes.sheet, file_id)
+
+    replies = await _press(owner, f"ven_send_{quote.id}")
+
+    assert [one.rule_id for one in replies] == ["VE-545"]
+    assert await _outbox(db_pool, OWNER, texts_es.ASK_APPROVAL) == []
+    assert fakes.mail.sent == []
+    await _assert_split(db_pool, quote, file_id, old_digest, old_terms)
+
+
+async def test_failure_after_the_split_keeps_it_committed(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-PD10: when the owner notice fails, the split is committed and the approved version is intact."""
+    edited = await _edited_setup(db_pool, tmp_path)
+
+    async def broken(conn: AsyncConnection[Any], quote_id: int, rate: Decimal | None) -> approval.OwnerNotice:
+        raise LookupError(f"notice down for {quote_id}")
+
+    monkeypatch.setattr(approval, "owner_notice", broken)
+
+    await _press(edited.owner, f"ven_send_{edited.quote.id}")
+
+    versions = await _versions(db_pool, edited.quote.id)
+    assert len(versions) == 2
+    old, new = versions
+    await _assert_approved_intact(db_pool, old, edited.file_id, edited.old_digest, edited.old_terms)
+    await _assert_new_pending(db_pool, new, edited.file_id)
+    assert await _outbox(db_pool, OWNER, texts_es.ASK_APPROVAL) == []
+    assert edited.fakes.mail.sent == []
 
 
 async def test_sales_mirrors_of_the_partner_notice_match_the_partner_ids() -> None:
