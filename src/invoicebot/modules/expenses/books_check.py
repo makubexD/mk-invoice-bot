@@ -12,7 +12,7 @@ from psycopg.rows import class_row
 from invoicebot.kernel.storage import StorageRefused
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import book_owner, names, totals
-from invoicebot.modules.expenses.book import BOOK_LOCK
+from invoicebot.modules.expenses.book import book_guard
 from invoicebot.modules.expenses.format import account_title, cut
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv, Tx
 from invoicebot.modules.expenses.settings import BookSettings
@@ -62,7 +62,7 @@ async def compare(tx: Tx, env: ExpensesEnv, year: int, month: int) -> BooksCheck
 
     The old book is read fresh from the configured tab and every tab that holds one of the month's rows, so
     a month checked after ``book.tab`` moved on is still found. A tab never loaded holds none, so it is not
-    read. The generated side is the database. ``BOOK_LOCK`` spans both reads, so no sync comes between
+    read. The generated side is the database. ``book_guard`` spans both reads, so no sync comes between
     them; call it with no transaction open, since every holder of the lock takes it before a connection.
 
     Raises:
@@ -74,7 +74,7 @@ async def compare(tx: Tx, env: ExpensesEnv, year: int, month: int) -> BooksCheck
     book = env.settings.book
     old: list[book_owner.SheetMoney] = []
     try:
-        async with BOOK_LOCK:
+        async with book_guard(tx):
             async with tx() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
                 await cur.execute(_MONTH_SQL, {"year": year, "month": month})
                 held = await cur.fetchall()

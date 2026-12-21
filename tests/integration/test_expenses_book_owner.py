@@ -14,6 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import FakeSheet
+from invoicebot.kernel.advisory import BOOK_FILING_LOCK, BookLocked, hold
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import book, book_owner, expenses
 from invoicebot.modules.expenses.records import BookRow, NewExpense, NewPayment
@@ -398,3 +399,38 @@ async def test_an_unfinished_correction_on_an_owner_line_leaves_the_owner_row_pr
 
     owner = next(r for r in await _rows(db_pool) if r.origin == "owner")
     assert (owner.state, owner.sheet_row) == ("present", 7)
+
+
+async def test_sync_is_refused_while_the_book_is_being_filed(db_pool: Pool) -> None:
+    """R-9.16: with the exclusive filing lock held, the owner sync raises BookLocked and writes nothing."""
+    sheet = FakeSheet()
+    _owner(sheet, 7, "ITF")
+    async with hold(db_pool, BOOK_FILING_LOCK) as acquired:
+        assert acquired
+        with pytest.raises(BookLocked):
+            await _sync(db_pool, sheet)
+        assert await _rows(db_pool) == []
+        assert not sheet.writes
+    assert (await _sync(db_pool, sheet)).added == 1
+
+
+async def test_correct_amount_is_refused_while_the_book_is_being_filed(db_pool: Pool) -> None:
+    """R-9.16: with the exclusive filing lock held, correct_amount raises BookLocked and writes nothing."""
+    sheet = FakeSheet()
+    _owner(sheet, 7, "ITF", amount="10.00")
+    await _sync(db_pool, sheet)
+    (row,) = await _rows(db_pool)
+    fix = book_owner.AmountCorrection(row.id, "in", "PEN", Decimal("12.00"))
+    async with hold(db_pool, BOOK_FILING_LOCK) as acquired:
+        assert acquired
+        with pytest.raises(BookLocked):
+            await book_owner.correct_amount(db_pool.connection, sheet, BOOK, fix, actor="ana", now=NOW)
+        assert not sheet.writes
+        assert (await _rows(db_pool))[0].in_pen == Decimal("10.00")
+        assert Decimal(str(_grid(sheet)[7][3])) == Decimal("10.00")
+    assert (
+        await book_owner.correct_amount(db_pool.connection, sheet, BOOK, fix, actor="ana", now=NOW)
+        == "corrected"
+    )
+    assert (await _rows(db_pool))[0].in_pen == Decimal("12.00")
+    assert Decimal(str(_grid(sheet)[7][3])) == Decimal("12.00")

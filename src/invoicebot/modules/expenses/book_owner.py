@@ -22,10 +22,10 @@ from invoicebot.kernel.storage import Cell, SheetValues, StorageUnavailable
 from invoicebot.modules.expenses import expenses, matching, names
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.book import (
-    BOOK_LOCK,
     ITF_CONCEPTS,
     LANDED,
     Correction,
+    book_guard,
     book_of,
     match_concepts,
     row_values,
@@ -579,7 +579,7 @@ async def sync_owner_rows(
     Identical rows are told apart by their occurrence; a row is never deleted. Rows of another spreadsheet
     or tab, such as last year's, are neither matched nor retired (E-D092). New rows are marked ``origin``.
     """
-    async with BOOK_LOCK:
+    async with book_guard(tx):
         if await _append_unresolved(tx, book):
             return OwnerSync(0, [], skipped=True)
         free = {found.number: found for found in await _read_sheet(sheets, book)}
@@ -643,7 +643,7 @@ async def correct_amount(
     key of an owner or backfill row is recomputed in the same database update so the next sync keeps
     it. An empty target amount raises ``ValueError``.
     """
-    async with BOOK_LOCK:
+    async with book_guard(tx):
         row = await _amount_row(tx, fix.row_id)
         if row is not None and row.state == "pending" and row.sheet_row is not None:
             _, held = await settle_earlier_attempt(tx, sheets, book, row, now)
