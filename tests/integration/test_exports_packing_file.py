@@ -343,6 +343,31 @@ async def test_the_net_weight_ask_ends_in_volver_to_the_card(db_pool: Pool, tmp_
         assert await cur.fetchone() == (0,)
 
 
+async def test_a_stale_volver_leaves_another_operations_question_open(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: a stale "Volver" of another operation shows its card and leaves the open question."""
+    packing = _List(db_pool, tmp_path)
+    first = await _operation(db_pool, packing.chat, {"container": "ABCU1234567", "pallets": "20"})
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET number = 'COT-2027-000' WHERE number = 'COT-2027-001'")
+        await conn.execute("UPDATE catalog_parties SET ruc = '20000000002' WHERE ruc = '20000000001'")
+        await conn.execute("UPDATE catalog_categories SET name = 'Aguas' WHERE name = 'Bebidas'")
+    second = await _operation(db_pool, packing.chat, {"container": "ABCU1234568", "pallets": "10"})
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO exports_documents (operation_id, ticket_kg) VALUES (%s, 22100)",
+            (second,),
+        )
+        await conn.execute("UPDATE sales_lines SET quantity = 1000")
+
+    asked = _one(await packing.chat.press(f"emb_packing_{second}"), "EM-043")
+    assert asked.buttons[-1].id == f"emb_back_{second}"
+    card = _one(await packing.chat.press(f"emb_back_{first}"), "EM-011")
+    assert any(b.id == f"emb_files_{first}" for b in card.buttons)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (1,)
+
+
 async def test_the_packing_error_result_ends_in_volver_to_the_card(db_pool: Pool, tmp_path: Path) -> None:
     """R-K46: EM-083 ends in "Volver", which opens the card with the focus closed."""
     packing = _List(db_pool, tmp_path)

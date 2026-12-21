@@ -275,3 +275,16 @@ async def test_the_edit_text_ask_ends_in_volver_to_the_card(reply: Reply) -> Non
     async with reply.rig.pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM k_focus")
         assert await cur.fetchone() == (0,)
+
+
+async def test_a_stale_volver_leaves_the_mail_question_open(reply: Reply) -> None:
+    """R-K46: a stale "Volver" of another operation leaves the open mail question."""
+    await reply.rig.chat.press(reply.open_button)
+    _, buttons = await reply.screen()
+    _one(await reply.rig.chat.press(buttons[1]), "EM-080")
+
+    await reply.rig.chat.press(f"emb_back_{reply.operation.id + 1000}")
+
+    async with reply.rig.pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_focus")
+        assert await cur.fetchone() == (1,)
