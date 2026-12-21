@@ -162,7 +162,13 @@ from invoicebot.modules.expenses.mailbox_dry_run import scan as scan_mailbox
 from invoicebot.modules.expenses.reconcile_compare import SheetSpec
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
-from invoicebot.ops.reconcile_history import count_existing, render_report, run_history
+from invoicebot.ops.reconcile_history import (
+    apply_plan,
+    count_existing,
+    load_rows,
+    plan_history,
+    render_report,
+)
 from invoicebot.ops.reconcile_inventory import (
     CsvExists,
     CsvFolderRefused,
@@ -623,10 +629,11 @@ async def _run_reconcile_history(
     await pool.open(wait=True)
     try:
         async with pool.connection() as conn:
-            plan = await run_history(conn, apply=False)
+            rows = await load_rows(conn)
+            plan = plan_history(rows)
             existing = await count_existing(conn, plan)
             if apply:
-                await run_history(conn, apply=True)
+                await apply_plan(conn, plan)
                 await conn.commit()
             else:
                 await conn.rollback()
