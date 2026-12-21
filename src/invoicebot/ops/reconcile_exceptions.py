@@ -1,4 +1,4 @@
-"""Build the reconcile exceptions rows and CSV; pure, no I/O (R-9.16)."""
+"""Build the reconcile exceptions rows and CSV; the DB read and CSV put (R-9.16)."""
 
 from __future__ import annotations
 
@@ -6,9 +6,13 @@ import csv
 from collections.abc import Sequence
 from dataclasses import dataclass
 from io import StringIO
-from typing import Any, Final
+from typing import Any, Final, cast
 
+from psycopg import AsyncConnection
+
+from invoicebot.modules.expenses.reconcile_compare import CSV_MIME, CompareFolders, CsvExists
 from invoicebot.modules.expenses.sheet_compare_report import CellEscape
+from invoicebot.ops.reconcile_statements import bank_of, missing_months, period_of
 
 ACTIONS: Final[dict[str, str]] = {
     "orphan_row": "Find the missing document file or remove the row from the book",
@@ -22,6 +26,9 @@ ACTIONS: Final[dict[str, str]] = {
 
 _KIND_ORDER: Final[tuple[str, ...]] = tuple(ACTIONS)
 _HEADER: Final[tuple[str, ...]] = ("kind", "month", "reference", "action")
+CSV_NAME: Final = "reconcile_exceptions.csv"
+_BANKS: Final[tuple[str, ...]] = ("bcp", "ibk")
+_EECC_COMPONENT: Final = "EECC"
 
 
 @dataclass(frozen=True)
@@ -80,3 +87,64 @@ def counts(rows: Sequence[ExceptionRow]) -> dict[str, int]:
     for row in rows:
         totals[row.kind] += 1
     return totals
+
+
+async def _stored_findings(
+    conn: AsyncConnection[Any], first: str, last: str
+) -> list[tuple[str, str, dict[str, Any]]]:
+    """Read the comparison findings stored for months within ``first``..``last``."""
+    cur = await conn.execute(
+        "SELECT month, kind, detail FROM reconcile_compare WHERE month >= %s AND month <= %s",
+        (first, last),
+    )
+    return [(month, kind, cast(dict[str, Any], detail)) for month, kind, detail in await cur.fetchall()]
+
+
+async def _statement_rows(conn: AsyncConnection[Any], first: str, last: str) -> list[ExceptionRow]:
+    """Build the unparsed-statement and missing-statement rows from the inventory (R-9.16)."""
+    cur = await conn.execute("SELECT drive_id, folder_path, name FROM reconcile_inventory")
+    present: dict[str, set[tuple[int, int]]] = {bank: set() for bank in _BANKS}
+    rows: list[ExceptionRow] = []
+    for drive_id, folder_path, name in await cur.fetchall():
+        if _EECC_COMPONENT not in folder_path.split("/"):
+            continue
+        bank = bank_of(folder_path, name)
+        if bank is None:
+            continue
+        period = period_of(name)
+        if period is None:
+            rows.append(ExceptionRow("unparsed_statement", "", drive_id, ACTIONS["unparsed_statement"]))
+        else:
+            present[bank].add(period)
+    for bank in _BANKS:
+        for month in missing_months(first, last, present[bank]):
+            rows.append(ExceptionRow("missing_statement", month, bank, ACTIONS["missing_statement"]))
+    return rows
+
+
+async def run_exceptions(
+    conn: AsyncConnection[Any],
+    folders: CompareFolders,
+    csv_folder: str,
+    escape: CellEscape,
+    first: str,
+    last: str,
+) -> dict[str, int]:
+    """Read the stored findings and statements, put the exceptions CSV and return counts (R-9.16).
+
+    Read-only on the database: only SELECTs run and the caller's transaction is left uncommitted.
+
+    Raises:
+        CsvExists: ``reconcile_exceptions.csv`` already exists in ``csv_folder``.
+        ValueError: ``first`` or ``last`` is not ``YYYY-MM`` or ``first`` is after ``last``.
+    """
+    if await folders.child(csv_folder, CSV_NAME) is not None:
+        raise CsvExists(f"{CSV_NAME} already exists in that folder; remove it first")
+    findings = await _stored_findings(conn, first, last)
+    rows = sorted(
+        [*finding_rows(findings), *(await _statement_rows(conn, first, last))],
+        key=_sort_key,
+    )
+    data = exceptions_csv(rows, escape).encode("utf-8")
+    await folders.put_file(csv_folder, CSV_NAME, data, CSV_MIME)
+    return counts(rows)
