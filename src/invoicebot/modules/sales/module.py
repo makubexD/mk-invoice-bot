@@ -144,7 +144,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,
-        mail=mail_events.SalesMail(roles, erp.mail.account),
+        mail=mail_events.SalesMail(roles, erp.mail.account, deps.partner_mail),
         summary=summary.SalesSummary(),
         before_summary=lapse.lapse,
         periodic=(
