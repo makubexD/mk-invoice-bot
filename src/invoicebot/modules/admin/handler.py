@@ -30,11 +30,13 @@ from invoicebot.kernel.registry import (
     AREAS,
     COVER_AREAS,
     INVITE_AREAS,
+    PARTNER_AREA,
     ModuleContext,
     area_list,
     command_word,
 )
 from invoicebot.kernel.screens import page_turns
+from invoicebot.kernel.setting_store import stored_value
 from invoicebot.modules.admin import (
     capture_screen,
     google_screen,
@@ -51,11 +53,13 @@ from invoicebot.modules.admin import (
     settings_screens,
     sunat_screen,
 )
+from invoicebot.modules.admin import store as admin_store
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.limits import INVITE_TTL, LIST_ROWS, TITLE_MAX_CHARS, tag_of
 from invoicebot.modules.admin.settings_step import MARK, is_open, marked
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.partner import api as partner_api
 
 #: The module's command word.
 COMMAND = "admin"
@@ -77,6 +81,14 @@ LATER_AREAS_PREFIX = f"{PREFIX}areas_"
 BACK_PREFIX = f"{PREFIX}back_"
 GIVE_PREFIX = f"{PREFIX}give_"
 TAKE_PREFIX = f"{PREFIX}take_"
+#: The company buttons after "Dar Colaborador" end in the person's tag and the company id (R-PD1).
+PARTNER_COMPANY_PREFIX = f"{PREFIX}pcg_"
+#: The owner's partner company screens the admin hosts, after "Empresas colaboradoras" (R-PD14).
+PARTNER_OWNER_PREFIX = f"{PREFIX}pco_"
+PARTNER_COMPANIES_BUTTON = f"{PARTNER_OWNER_PREFIX}companies"
+_PARTNER_OWNER_TABLE = partner_api.owner_table(PARTNER_OWNER_PREFIX)
+#: More digits than this overflows the database's bigint for a company id.
+_COMPANY_ID_DIGITS = 18
 INVITE_BUTTON = f"{PREFIX}invite"
 CHOOSE_PREFIX = f"{PREFIX}choose_"
 DONE_BUTTON = f"{PREFIX}done"
@@ -108,7 +120,7 @@ PERSON_STEP = "person"
 INVITE_NAME_STEP = "inv_name"
 INVITE_AREAS_STEP = "inv_areas"
 #: The invite-name and person e-mail steps take typed text as the answer (R-A23).
-TEXT_STEPS = frozenset({INVITE_NAME_STEP, person_email.STEP})
+TEXT_STEPS = frozenset({INVITE_NAME_STEP, person_email.STEP}) | frozenset(_PARTNER_OWNER_TABLE.steps)
 INVITE_CHANNEL_STEP = "inv_channel"
 COVERED_STEP = "cov_whose"
 HOLDER_STEP = "cov_holder"
@@ -179,6 +191,76 @@ _HOLDER_LIST = _PeopleList(HOLDER_STEP, "AD-020", HOLDER_PREFIX, HOLDER_MORE_BUT
 
 #: The screen sets that read the running app, by the prefix of their buttons.
 _NEEDS_CONTROL = ((capture_screen.PREFIX, capture_screen.press), (sunat_screen.PREFIX, sunat_screen.press))
+
+#: The catalog rights the admin area grants, for the owner screens' customer lookups (R-PD14).
+_CATALOG_AREAS = frozenset({"admin"})
+#: The exports setting whose addresses cannot also be a company's (R-PD1).
+_FORWARDER_KEY = "exports.forwarder_emails"
+
+
+def _partner_companies_button(ctx: ModuleContext, kind: _PeopleList) -> Button | None:
+    """The "Empresas colaboradoras" row of the Permisos list, for the owner or a config admin (R-PD14)."""
+    if kind != _PERMISSION_LIST or ctx.role not in {"owner", "admin"} or not ctx.module_on("partner"):
+        return None
+    return _named(ctx, ((PARTNER_COMPANIES_BUTTON, texts.PARTNER_COMPANIES),))[0]
+
+
+async def _forwarder_addresses(ctx: ModuleContext, conn: Any) -> frozenset[str]:
+    """The addresses of ``exports.forwarder_emails`` in use now, lower-cased (R-PD1)."""
+    section = ctx.settings.section(_FORWARDER_KEY)
+    if section is not None:
+        value = section.value(_FORWARDER_KEY)
+    else:
+        # shortcut: exports is off, so its LiveSection is not in ctx.settings; read the stored
+        # row only. The host file's value is not reachable from a module context.
+        value = await stored_value(conn, _FORWARDER_KEY)
+    if not isinstance(value, str):
+        return frozenset()
+    return frozenset(part.strip().lower() for part in value.replace(";", ",").split(",") if part.strip())
+
+
+async def _taken_elsewhere(ctx: ModuleContext, conn: Any, address: str) -> bool:
+    """Whether a customer card or the forwarder list already holds ``address`` (R-PD1)."""
+    if await catalog_api.customers_by_email(conn, _CATALOG_AREAS, address):
+        return True
+    return address.lower() in await _forwarder_addresses(ctx, conn)
+
+
+def _partner_owner_seams(ctx: ModuleContext) -> partner_api.OwnerSeams:
+    """What the partner owner screens need from the admin module (R-PD14, R-PD2)."""
+
+    async def find_customers(conn: Any, text: str) -> list[tuple[int, str]]:
+        hits = await catalog_api.search_customers(conn, _CATALOG_AREAS, text)
+        return [(hit.id, hit.title) for hit in hits]
+
+    async def taken_elsewhere(conn: Any, address: str) -> bool:
+        return await _taken_elsewhere(ctx, conn, address)
+
+    return partner_api.OwnerSeams(
+        back=Button(id=VIEW_BUTTON, title=ctx.texts["AD-104"]),
+        taken_elsewhere=taken_elsewhere,
+        find_customers=find_customers,
+    )
+
+
+async def _partner_owner_dispatch(ctx: ModuleContext, msg: InboundMessage) -> None:
+    """Hand a press or typed answer to the admin-hosted owner company screens (R-PD14)."""
+    await _PARTNER_OWNER_TABLE.dispatch(ctx, _partner_owner_seams(ctx), msg, COMMAND)
+
+
+def _partner_owner_allowed(ctx: ModuleContext) -> bool:
+    """Whether the owner screens are reachable now: partner is on and the role is owner or config admin."""
+    return ctx.module_on("partner") and ctx.role in {"owner", "admin"}
+
+
+def _asked_step(ctx: ModuleContext, text: str) -> str | None:
+    """The open focus step that takes ``text``, or None for a command or an admin screen asking nothing."""
+    if ctx.focus is None or text.lstrip().startswith("/"):
+        return None
+    step = ctx.focus.step
+    if step in messages.STEPS - messages.TEXT_STEPS and command_word(text) == COMMAND:
+        return None  # a screen that asks for nothing: "admin" is the command (R-A23)
+    return step
 
 
 def _section(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl | None) -> _Picked | None:
@@ -254,6 +336,7 @@ class AdminHandler:
             (LATER_AREAS_PREFIX, partial(self._pick, later=True)),
             (GIVE_PREFIX, partial(self._change, giving=True)),
             (TAKE_PREFIX, partial(self._change, giving=False)),
+            (PARTNER_COMPANY_PREFIX, self._give_partner),
             (CHOOSE_PREFIX, partial(_choose_area, menu=self._menu)),
             (COVERED_PREFIX, self._pick_covered),
             (HOLDER_PREFIX, self._pick_holder),
@@ -280,23 +363,25 @@ class AdminHandler:
         if button is None:
             await self._typed(ctx, msg)
             return
-        if button.startswith(settings_change.PREFIX):
+        if button.startswith(PARTNER_OWNER_PREFIX):
+            if _partner_owner_allowed(ctx):
+                await _partner_owner_dispatch(ctx, msg)
+            else:
+                await self._menu(ctx)
+        elif button.startswith(settings_change.PREFIX):
             await settings_change.press(ctx, button, msg)
-            return
-        if button.startswith(invite_number.PREFIX):
+        elif button.startswith(invite_number.PREFIX):
             await invite_number.press(ctx, button, self._number_step(ctx))
-            return
-        if (section := _section(ctx, msg, self._control)) is not None:
+        elif (section := _section(ctx, msg, self._control)) is not None:
             await section(ctx, button)
-            return
-        if (screen := self._screens.get(button)) is not None:
+        elif (screen := self._screens.get(button)) is not None:
             await screen(ctx)
-            return
-        for prefix, picked in self._picks:
-            if button.startswith(prefix):
-                await picked(ctx, button.removeprefix(prefix))
-                return
-        await self._menu(ctx)
+        else:
+            for prefix, picked in self._picks:
+                if button.startswith(prefix):
+                    await picked(ctx, button.removeprefix(prefix))
+                    return
+            await self._menu(ctx)
 
     async def _previous(self, ctx: ModuleContext, step: str) -> None:
         """Go back one step from the question that sent "Volver"; a stale press re-asks the open one (R-K46).
@@ -424,11 +509,14 @@ class AdminHandler:
     async def _typed(self, ctx: ModuleContext, msg: InboundMessage) -> None:
         """Take typed text as the answer the open step asked for; a command shows the menu."""
         text = msg.text
-        step = None if ctx.focus is None or text.lstrip().startswith("/") else ctx.focus.step
-        if step in messages.STEPS - messages.TEXT_STEPS and command_word(text) == COMMAND:
-            step = None  # a screen that asks for nothing: "admin" is the command (R-A23)
+        step = _asked_step(ctx, text)
         if step == INVITE_NAME_STEP:
             await _take_name(ctx, text)
+        elif step in _PARTNER_OWNER_TABLE.steps:
+            if _partner_owner_allowed(ctx):
+                await _partner_owner_dispatch(ctx, msg)
+            else:
+                await self._menu(ctx)
         elif step in invite_number.STEPS:
             await invite_number.answer(ctx, msg, self._number_step(ctx))
         elif step == DATE_STEP:
@@ -611,19 +699,105 @@ class AdminHandler:
         if person is None or area not in AREAS:
             await self._menu(ctx)
             return
+        if giving:
+            await admin_store.lock_person(ctx.conn, person.profile_id)
         await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
         if not giving and not may_revoke(self._roles.of(person.profile_id), area):
             await self._show_person(ctx, "AD-007", person)
             return
+        if giving and area == PARTNER_AREA:
+            if not await self._refuse_partner_grant(ctx, person, tag):
+                await self._ask_partner_company(ctx, person, tag)
+            return
+        if area == PARTNER_AREA and self._roles.of(ctx.person) not in {"owner", "admin"}:
+            await ctx.reply(texts.PARTNER_ADMIN_ONLY, buttons=(_back_to_person(ctx, tag),))
+            return
+        if giving and PARTNER_AREA in await self._held(ctx, person.profile_id):
+            await ctx.reply(
+                texts.PARTNER_ONLY_AREA,
+                buttons=(_back_to_person(ctx, tag),),
+                name=person.display_name,
+            )
+            return
+        await self._store_area_change(ctx, person, area, giving=giving)
+
+    async def _store_area_change(
+        self, ctx: ModuleContext, person: store.Person, area: str, *, giving: bool
+    ) -> None:
+        """Store one own area change, audit it and show the person's card (R-K13)."""
         if giving:
             changed = await store.grant_if_new(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
         else:
             changed = await store.revoke(ctx.conn, person.profile_id, area)
         if changed:
+            if not giving and area == PARTNER_AREA:
+                await admin_store.set_person_company(ctx.conn, person.profile_id, None)
             detail = {"area": area} if giving else {"before": area}
             await history.record(ctx, "grant" if giving else "revoke", person.profile_id, detail)
             ctx.refresh_menu(person.profile_id)
         await self._show_person(ctx, "AD-005" if giving else "AD-006", person, area=AREA_TITLES[area])
+
+    async def _refuse_partner_grant(self, ctx: ModuleContext, person: store.Person, tag: str) -> bool:
+        """Say why ``person`` cannot be given colaborador; True when refused (R-PD1)."""
+        if self._roles.of(ctx.person) not in {"owner", "admin"}:
+            await ctx.reply(texts.PARTNER_ADMIN_ONLY, buttons=(_back_to_person(ctx, tag),))
+            return True
+        if self._roles.of(person.profile_id) in {"owner", "admin"}:
+            await ctx.reply(texts.PARTNER_OWNER_REFUSED, buttons=(_back_to_person(ctx, tag),))
+            return True
+        if await self._held(ctx, person.profile_id) - {PARTNER_AREA} or await store.covers_of(
+            ctx.conn, person.profile_id, ctx.now
+        ):
+            await ctx.reply(
+                texts.PARTNER_HAS_AREAS,
+                buttons=(_back_to_person(ctx, tag),),
+                name=person.display_name,
+            )
+            return True
+        return False
+
+    async def _ask_partner_company(self, ctx: ModuleContext, person: store.Person, tag: str) -> None:
+        """Show one button per active partner company for a new collaborator (R-PD1)."""
+        back = _back_to_person(ctx, tag)
+        companies = await admin_store.active_companies(ctx.conn)
+        if not companies:
+            await ctx.reply(texts.PARTNER_NO_COMPANIES, buttons=(back,))
+            return
+        buttons = tuple(
+            Button(id=f"{PARTNER_COMPANY_PREFIX}{tag}_{company_id}", title=name[:TITLE_MAX_CHARS])
+            for company_id, name in companies
+        )
+        await ctx.reply(texts.PARTNER_COMPANY, buttons=(*buttons, back), name=person.display_name)
+
+    async def _give_partner(self, ctx: ModuleContext, rest: str) -> None:
+        """Grant colaborador for the chosen active company and audit it (R-PD1, AD-005)."""
+        tag, _sep, company_text = rest.rpartition("_")
+        person = await _person_by_tag(ctx, tag)
+        if person is None:
+            await self._menu(ctx)
+            return
+        await admin_store.lock_person(ctx.conn, person.profile_id)
+        await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
+        if PARTNER_AREA in await self._held(ctx, person.profile_id):
+            await self._show_person(ctx, texts.PARTNER_ONLY_AREA, person)
+            return
+        if not company_text.isdecimal() or len(company_text) > _COMPANY_ID_DIGITS:
+            await self._ask_partner_company(ctx, person, tag)
+            return
+        company_id = int(company_text)
+        if not await admin_store.is_active_company(ctx.conn, company_id):
+            await self._ask_partner_company(ctx, person, tag)
+            return
+        if await self._refuse_partner_grant(ctx, person, tag):
+            return
+        changed = await store.grant_if_new(ctx.conn, person.profile_id, PARTNER_AREA, ctx.person, ctx.now)
+        if changed:
+            await admin_store.set_person_company(ctx.conn, person.profile_id, company_id)
+            await history.record(
+                ctx, "grant", person.profile_id, {"area": PARTNER_AREA, "company": company_id}
+            )
+            ctx.refresh_menu(person.profile_id)
+        await self._show_person(ctx, "AD-005", person, area=AREA_TITLES[PARTNER_AREA])
 
     async def _show_person(
         self, ctx: ModuleContext, text_id: str, person: store.Person, *, turn: int = 0, **values: str
@@ -743,8 +917,15 @@ class AdminHandler:
         await _list_page(ctx, _HOLDER_LIST, await self._holders(ctx, state["covered"]), page, state)
 
     async def _holders(self, ctx: ModuleContext, covered: str) -> list[store.Person]:
+        """List who may hold the cover: senders other than the covered person, never a collaborator."""
         people = await store.list_people(ctx.conn)
-        return [p for p in people if p.profile_id != covered and self._roles.of(p.profile_id) == "sender"]
+        holders: list[store.Person] = []
+        for person in people:
+            if person.profile_id == covered or self._roles.of(person.profile_id) != "sender":
+                continue
+            if PARTNER_AREA not in await self._held(ctx, person.profile_id):
+                holders.append(person)
+        return holders
 
     async def _pick_holder(self, ctx: ModuleContext, tag: str) -> None:
         """Take the person who holds the cover and ask until when (AD-021)."""
@@ -864,26 +1045,36 @@ async def _names(ctx: ModuleContext) -> dict[str, str]:
 
 
 async def _list_page(
-    ctx: ModuleContext, kind: _PeopleList, people: list[store.Person], page: int, state: dict[str, Any]
+    ctx: ModuleContext,
+    kind: _PeopleList,
+    people: list[store.Person],
+    page: int,
+    state: dict[str, Any],
+    *,
+    extra: Button | None = None,
 ) -> None:
     """Show one page of ``people`` as rows, with "Más" and "Volver" after the first (R-K16, R-K45, R-K46).
 
     Page 1 adds its own "Volver" to the question before; later pages keep theirs to page 1.
     A page past the end starts over at the first one. ``state`` is kept in the focus with the page.
+    ``extra`` is a fixed row shown on every page, taking one of the ten rows.
     """
-    start = page * _PEOPLE_PAGE
+    size = _PEOPLE_PAGE - (1 if extra is not None else 0)
+    start = page * size
     if start >= len(people):
         page, start = 0, 0
     rows = [
         Button(
             id=f"{kind.pick_prefix}{tag_of(person.profile_id)}", title=person.display_name[:TITLE_MAX_CHARS]
         )
-        for person in people[start : start + _PEOPLE_PAGE]
+        for person in people[start : start + size]
     ]
+    if extra is not None:
+        rows.append(extra)
     rows.extend(
         page_turns(
             page,
-            start + _PEOPLE_PAGE < len(people),
+            start + size < len(people),
             Button(id=kind.more_id, title=ctx.texts[texts.MORE]),
             Button(id=kind.back_id, title=ctx.texts["AD-104"]),
         )
@@ -896,14 +1087,17 @@ async def _list_page(
 
 async def _people_page(ctx: ModuleContext, page: int) -> None:
     """List one page of people whose permissions to see (AD-003)."""
-    await _list_page(ctx, _PERMISSION_LIST, await store.list_people(ctx.conn), page, {})
+    extra = _partner_companies_button(ctx, _PERMISSION_LIST)
+    await _list_page(ctx, _PERMISSION_LIST, await store.list_people(ctx.conn), page, {}, extra=extra)
 
 
 async def _back_to_list(ctx: ModuleContext, tag: str) -> None:
     """Show the page of AD-003 holding the person of "Volver", or the first one if they left (R-A15)."""
     people = await store.list_people(ctx.conn)
+    extra = _partner_companies_button(ctx, _PERMISSION_LIST)
+    size = _PEOPLE_PAGE - (1 if extra is not None else 0)
     index = next((i for i, person in enumerate(people) if tag_of(person.profile_id) == tag), 0)
-    await _list_page(ctx, _PERMISSION_LIST, people, index // _PEOPLE_PAGE, {})
+    await _list_page(ctx, _PERMISSION_LIST, people, index // size, {}, extra=extra)
 
 
 async def _covered_page(ctx: ModuleContext, page: int) -> None:
@@ -974,6 +1168,9 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
     if not await store.lock_active(ctx.conn, (holder, covered)):
         await menu(ctx)  # one of the two was removed since the question (R-K34)
         return
+    if await _has_collaborator(ctx, holder) or await _has_collaborator(ctx, covered):
+        await menu(ctx)  # a collaborator neither holds nor leaves a cover (R-PD1)
+        return
     cover = store.Cover(holder, covered, frozenset(state["areas"]), ends_at)
     # A new cover of the same pair replaces the old one whole, so no area keeps an older date.
     await store.end_cover(ctx.conn, holder, covered, ctx.now)
@@ -989,6 +1186,11 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
     if covered != ctx.person:
         await ctx.notify(covered, "AD-027", holder=state["holder_name"], date=shown)
     ctx.refresh_menu(holder)
+
+
+async def _has_collaborator(ctx: ModuleContext, profile_id: str) -> bool:
+    """Whether ``profile_id`` holds the colaborador area (R-PD1)."""
+    return PARTNER_AREA in await store.own_areas(ctx.conn, profile_id)
 
 
 async def _end_cover(ctx: ModuleContext, holder: store.Person, covered: str) -> None:

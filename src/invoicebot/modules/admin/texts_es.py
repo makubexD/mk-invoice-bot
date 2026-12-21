@@ -136,8 +136,18 @@ MODULE_TITLES = {
     "inbox": "AD-199",
     "exports": EXPORTS_GROUP,
     "purchases": PURCHASES_GROUP,
+    "partner": "AD-889",
     "tax": TAX_TITLE,
 }
+#: Giving and taking ``colaborador`` from Permisos (R-PD1).
+PARTNER_OWNER_REFUSED = "AD-884"
+PARTNER_HAS_AREAS = "AD-885"
+PARTNER_ONLY_AREA = "AD-886"
+PARTNER_COMPANY = "AD-887"
+PARTNER_NO_COMPANIES = "AD-888"
+PARTNER_ADMIN_ONLY = "AD-890"
+#: The "Empresas colaboradoras" row of Permisos opens the owner's partner screens (R-PD14).
+PARTNER_COMPANIES = "AD-891"
 #: Channel names and SUNAT's, which are not texts (E-D201).
 SUNAT = "SUNAT"
 TELEGRAM = "Telegram"
@@ -298,6 +308,14 @@ ADMIN_CATALOG = Catalog(
         "AD-169": "Solicitudes para entrar. Toca una para decidir:{more}",
         "AD-882": "Después",
         "AD-883": "Queda esperando en Solicitudes.",
+        PARTNER_OWNER_REFUSED: "El dueño y los administradores no son colaboradores.",
+        PARTNER_HAS_AREAS: "{name} ya tiene otras áreas: un colaborador no puede tener otra.",
+        PARTNER_ONLY_AREA: "{name} es colaborador: no puede tener otra área.",
+        PARTNER_COMPANY: "¿De qué empresa es colaborador {name}?",
+        PARTNER_NO_COMPANIES: "Aún no hay empresas colaboradoras.",
+        "AD-889": "Colaboradores",
+        PARTNER_ADMIN_ONLY: "Solo el dueño y los administradores pueden dar o quitar colaborador.",
+        PARTNER_COMPANIES: "Empresas colaboradoras",
         "AD-171": "¿Dar de baja a {name}? Pierde sus permisos y ya no podrá usar el bot. Lo que "
         "registró se conserva.",
         "AD-173": "Listo: {name} ya no tiene acceso.",
@@ -662,6 +680,7 @@ ADMIN_CATALOG = Catalog(
                 "AD-180",
                 "AD-181",
                 "AD-199",
+                "AD-889",
                 TAX_TITLE,
                 TAX_FOLDER,
                 NEW_ACCOUNT,
@@ -674,6 +693,7 @@ ADMIN_CATALOG = Catalog(
             VALUE_WORD,
         ),
         **dict.fromkeys((CURRENCY_PEN, CURRENCY_USD), LABEL),
+        PARTNER_COMPANIES: VALUE_WORD,
         ACTION: VALUE_WORD,
         NO_CONTACT: VALUE_WORD,
         **dict.fromkeys(("AD-817", "AD-818", "AD-819", "AD-820"), VALUE_WORD),

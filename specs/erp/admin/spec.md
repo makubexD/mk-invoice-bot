@@ -379,6 +379,14 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-879 | cambió lo que se baja de las facturas                                                                                                                                                                                           |
 | AD-880 | volvió lo que se baja de las facturas al original                                                                                                                                                                               |
 | AD-881 | El servidor pide {kinds}; vale hasta que elijas una opción.                                                                                                                                                                     |
+| AD-884 | El dueño y los administradores no son colaboradores.                                                                                                                                                                            |
+| AD-885 | {name} ya tiene otras áreas: un colaborador no puede tener otra.                                                                                                                                                                |
+| AD-886 | {name} es colaborador: no puede tener otra área.                                                                                                                                                                                |
+| AD-887 | ¿De qué empresa es colaborador {name}?                                                                                                                                                                                          |
+| AD-888 | Aún no hay empresas colaboradoras.                                                                                                                                                                                              |
+| AD-889 | Colaboradores                                                                                                                                                                                                                   |
+| AD-890 | Solo el dueño y los administradores pueden dar o quitar colaborador.                                                                                                                                                            |
+| AD-891 | Empresas colaboradoras                                                                                                                                                                                                          |
 | AD-840 | ¿Llega por correo? Sí |
 | AD-841 | ¿Llega por correo? No |
 | AD-842 | Llega por correo |

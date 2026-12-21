@@ -1,0 +1,199 @@
+"""SQL for partner companies, their addresses, operations and the company scope guard (R-PD1, R-PD2, R-PD12).
+
+Every function takes the caller's connection and never commits; the caller owns the transaction.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from psycopg import AsyncConnection
+
+Conn = AsyncConnection[Any]
+EmailChecker = Callable[[Conn, str], Awaitable[bool]]
+
+#: Refusal reason: the address is already on a partner company.
+ON_COMPANY = "on_company"
+#: Refusal reason: the injected checker says a customer card or forwarder list already holds it.
+TAKEN = "taken"
+
+
+@dataclass(frozen=True)
+class Company:
+    """A partner company with how many people and addresses it has."""
+
+    id: int
+    name: str
+    active: bool
+    people: int
+    emails: int
+
+
+@dataclass(frozen=True)
+class Operation:
+    """One partner operation of a company."""
+
+    id: int
+    number: str
+    customer_id: int
+    closed: bool
+
+
+def _normalize(address: str) -> str:
+    return address.strip().lower()
+
+
+async def create_company(conn: Conn, name: str) -> int:
+    """Create an active partner company and return its id."""
+    cur = await conn.execute("INSERT INTO partner_companies (name) VALUES (%s) RETURNING id", (name,))
+    row = await cur.fetchone()
+    if row is None:
+        raise RuntimeError("the inserted partner company vanished inside the transaction")
+    return int(row[0])
+
+
+_COMPANY_SELECT = """
+    SELECT c.id, c.name, c.active,
+           (SELECT count(*) FROM k_people p WHERE p.partner_company_id = c.id),
+           (SELECT count(*) FROM partner_emails e WHERE e.company_id = c.id)
+    FROM partner_companies c
+"""
+
+
+def _company(row: tuple[Any, ...]) -> Company:
+    return Company(int(row[0]), str(row[1]), bool(row[2]), int(row[3]), int(row[4]))
+
+
+async def list_companies(conn: Conn) -> list[Company]:
+    """All partner companies, active first then by name, with their people and address counts (R-PD14)."""
+    cur = await conn.execute(f"{_COMPANY_SELECT} ORDER BY c.active DESC, c.name, c.id")
+    return [_company(row) for row in await cur.fetchall()]
+
+
+async def get_company(conn: Conn, company_id: int) -> Company | None:
+    """The company, active or not, with its people and address counts; ``None`` when absent (R-PD14)."""
+    cur = await conn.execute(f"{_COMPANY_SELECT} WHERE c.id = %s", (company_id,))
+    row = await cur.fetchone()
+    return None if row is None else _company(row)
+
+
+async def company_emails(conn: Conn, company_id: int) -> list[str]:
+    """The company's addresses, sorted (R-PD14)."""
+    cur = await conn.execute(
+        "SELECT address FROM partner_emails WHERE company_id = %s ORDER BY address", (company_id,)
+    )
+    return [str(row[0]) for row in await cur.fetchall()]
+
+
+async def rename_company(conn: Conn, company_id: int, name: str) -> None:
+    """Change a partner company's name."""
+    await conn.execute("UPDATE partner_companies SET name = %s WHERE id = %s", (name, company_id))
+
+
+async def deactivate_company(conn: Conn, company_id: int) -> None:
+    """Deactivate a company, which ends its collaborators' access at once (R-PD12)."""
+    await conn.execute("UPDATE partner_companies SET active = false WHERE id = %s", (company_id,))
+
+
+async def add_email(conn: Conn, company_id: int, address: str, taken_elsewhere: EmailChecker) -> str | None:
+    """Register a company address; ``None`` on success or the refusal reason (R-PD1).
+
+    The address is stripped and lower-cased. ``taken_elsewhere`` is asked only when no partner
+    company holds the address, and receives the normalized address.
+    """
+    normalized = _normalize(address)
+    cur = await conn.execute("SELECT 1 FROM partner_emails WHERE lower(address) = %s LIMIT 1", (normalized,))
+    if await cur.fetchone() is not None:
+        return ON_COMPANY
+    if await taken_elsewhere(conn, normalized):
+        return TAKEN
+    await conn.execute(
+        "INSERT INTO partner_emails (company_id, address) VALUES (%s, %s)", (company_id, normalized)
+    )
+    return None
+
+
+async def remove_email(conn: Conn, company_id: int, address: str) -> None:
+    """Remove an address from a company; an address not on it is ignored."""
+    await conn.execute(
+        "DELETE FROM partner_emails WHERE company_id = %s AND lower(address) = %s",
+        (company_id, _normalize(address)),
+    )
+
+
+async def set_person_company(conn: Conn, profile_id: str, company_id: int | None) -> None:
+    """Give a person a partner company, or take it away with ``None``."""
+    await conn.execute(
+        "UPDATE k_people SET partner_company_id = %s WHERE profile_id = %s", (company_id, profile_id)
+    )
+
+
+async def company_of(conn: Conn, profile_id: str) -> int | None:
+    """The id of the person's active company; ``None`` when absent, inactive or the company is (R-PD12)."""
+    cur = await conn.execute(
+        """
+        SELECT c.id
+        FROM k_people p
+        JOIN partner_companies c ON c.id = p.partner_company_id
+        WHERE p.profile_id = %s AND p.active AND c.active
+        """,
+        (profile_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
+
+
+async def create_operation(conn: Conn, company_id: int, customer_id: int) -> tuple[int, str]:
+    """Create an operation numbered by the database and return ``(id, number)`` (R-PD2)."""
+    cur = await conn.execute(
+        "INSERT INTO partner_operations (company_id, customer_id) VALUES (%s, %s) RETURNING id, number",
+        (company_id, customer_id),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        raise RuntimeError("the inserted partner operation vanished inside the transaction")
+    return int(row[0]), str(row[1])
+
+
+async def operations_of(conn: Conn, company_id: int, limit: int, offset: int) -> list[Operation]:
+    """The company's operations, newest first, paged."""
+    cur = await conn.execute(
+        """
+        SELECT id, number, customer_id, closed
+        FROM partner_operations
+        WHERE company_id = %s
+        ORDER BY id DESC
+        LIMIT %s OFFSET %s
+        """,
+        (company_id, limit, offset),
+    )
+    return [Operation(int(i), str(n), int(c), bool(closed)) for i, n, c, closed in await cur.fetchall()]
+
+
+async def operation_in_company(conn: Conn, operation_id: int, company_id: int) -> bool:
+    """Whether the operation exists and belongs to the company (R-PD2)."""
+    cur = await conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM partner_operations WHERE id = %s AND company_id = %s)",
+        (operation_id, company_id),
+    )
+    row = await cur.fetchone()
+    return bool(row is not None and row[0])
+
+
+async def quote_in_company(conn: Conn, quote_id: int, company_id: int) -> bool:
+    """Whether the quotation hangs off an operation of the company (R-PD2)."""
+    cur = await conn.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM sales_quotes q
+            JOIN partner_operations o ON o.id = q.operation_id
+            WHERE q.id = %s AND o.company_id = %s
+        )
+        """,
+        (quote_id, company_id),
+    )
+    row = await cur.fetchone()
+    return bool(row is not None and row[0])

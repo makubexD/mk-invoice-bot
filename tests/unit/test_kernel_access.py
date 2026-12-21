@@ -11,8 +11,18 @@ from invoicebot.kernel.registry import AREA_TITLES, AREAS
 
 @pytest.mark.parametrize("role", ["owner", "admin"])
 def test_areas_for_owner_or_admin_without_grants_gets_every_area(role: SenderRole) -> None:
-    """R-K11 the owner and config admins hold every area with no grant rows."""
-    assert areas_for(role, frozenset()) == frozenset(AREAS)
+    """R-K11 the owner and config admins hold every area with no grant rows, except colaborador (R-PD1)."""
+    assert areas_for(role, frozenset()) == frozenset(AREAS) - {"colaborador"}
+
+
+def test_areas_for_owner_or_admin_never_holds_colaborador() -> None:
+    """R-PD1 the owner and config admins never hold colaborador, and still hold every other area."""
+    for role in ("owner", "admin"):
+        areas = areas_for(role, frozenset())
+        assert "colaborador" not in areas
+        assert areas == frozenset(AREAS) - {"colaborador"}
+        assert "contenedor" in areas
+    assert areas_for("sender", frozenset({"colaborador"})) == frozenset({"colaborador"})
 
 
 @pytest.mark.parametrize("granted", [frozenset({"ventas"}), frozenset()])
@@ -32,6 +42,8 @@ def test_areas_for_sender_gets_only_granted(granted: frozenset[str]) -> None:
         ("sender", "ventas", True),
         ("admin", "gastos", False),
         ("sender", "gastos", True),
+        ("owner", "colaborador", True),
+        ("sender", "colaborador", True),
     ],
 )
 def test_may_revoke_protects_every_area_of_owner_and_admins(
@@ -54,4 +66,5 @@ def test_gastos_is_a_business_area_everyone_in_charge_holds() -> None:
         "gastos",
         "recibos",
         "contenedor",
+        "colaborador",
     ]

@@ -328,6 +328,17 @@ forbidden_modules =
 ignore_imports =
     invoicebot.modules.admin.** -> invoicebot.modules.catalog.api
 
+[importlinter:contract:partner-internals-private]
+name = Admin reaches the partner through its api only (R-PD14)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.admin
+forbidden_modules =
+    invoicebot.modules.partner
+ignore_imports =
+    invoicebot.modules.admin.** -> invoicebot.modules.partner.api
+
 [importlinter:contract:expenses-internals-private]
 name = Admin and the catalog do not import expenses (R-G24)
 type = forbidden

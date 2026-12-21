@@ -1,0 +1,380 @@
+"""The owner-only partner company screens the admin module hosts (R-PD14, R-PD2).
+
+The host supplies the "Volver" button, the address-taken check and the customer search, so this
+module never reads the catalog or exports internals. The host also guarantees only the owner or a
+config admin reaches these screens.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Final
+
+from psycopg import AsyncConnection
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import screens as kernel_screens
+from invoicebot.kernel.mail_address import is_mail_address
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import ScreenTable
+from invoicebot.modules.partner import store, texts_es
+from invoicebot.modules.partner.store import EmailChecker
+
+Conn = AsyncConnection[Any]
+
+#: What a company without addresses shows (R-PD14).
+_NONE_LISTED: Final = "—"
+#: Partner companies at a time; "Más" takes the next page (R-K45).
+_PAGE = 5
+#: Limits of the typed answers (R-PD14, R-PD2).
+_NAME_MAX = 80
+_SEARCH_MAX = 60
+#: A number in a button is an id or an offset; more digits than this overflows the database's bigint.
+_DIGITS_MAX = 18
+#: What the owner screens refuse as the owner's work (PD-070).
+_VIEW_ACTION: Final = "ver eso"
+
+STEP_NEW_NAME = "partner_owner_new_name"
+STEP_ADD_EMAIL = "partner_owner_add_email"
+STEP_RENAME = "partner_owner_rename"
+STEP_SEARCH = "partner_owner_search"
+
+
+@dataclass(frozen=True)
+class OwnerSeams:
+    """What the owner company screens need from the host module (R-PD14, R-PD2)."""
+
+    back: Button
+    taken_elsewhere: EmailChecker
+    find_customers: Callable[[Conn, str], Awaitable[list[tuple[int, str]]]]
+
+
+def _number(arg: str) -> int | None:
+    """The id in a button; None when it is not one."""
+    if not (arg.isascii() and arg.isdecimal() and len(arg) <= _DIGITS_MAX):
+        return None
+    return int(arg)
+
+
+def _offset(arg: str) -> int:
+    """The page offset in a button; anything else is the first page."""
+    value = _number(arg)
+    return value if value is not None else 0
+
+
+def _state_company(state: Mapping[str, Any] | None) -> int | None:
+    """The company id kept by a step state, or None when it lost it."""
+    if state is None:
+        return None
+    value = state.get("company_id")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _focus_company(ctx: ModuleContext) -> int | None:
+    """The company id kept by the open typed step, or None when the state lost it."""
+    return _state_company(None if ctx.focus is None else ctx.focus.state)
+
+
+def _has_customer(state: Mapping[str, Any] | None, customer_id: int) -> bool:
+    """Whether the customer id is one of the search results the step state holds."""
+    customers = None if state is None else state.get("customers")
+    return isinstance(customers, Mapping) and str(customer_id) in customers
+
+
+def _address_hash(address: str) -> str:
+    """Short stable id of an address for its remove button (R-PD14)."""
+    return hashlib.sha1(address.encode("utf-8"), usedforsecurity=False).hexdigest()[:10]
+
+
+def _customer_name(state: Mapping[str, Any] | None, customer_id: int) -> str:
+    """The customer's name from the shown search results, else a plain label with its id."""
+    customers = None if state is None else state.get("customers")
+    if isinstance(customers, Mapping):
+        name = customers.get(str(customer_id))
+        if isinstance(name, str) and name:
+            return name
+    return f"Cliente {customer_id}"
+
+
+class _OwnerScreens:
+    """The company screens of one host table, with its prefix and shared helpers."""
+
+    def __init__(self, prefix: str) -> None:
+        self.table: ScreenTable[OwnerSeams] = ScreenTable(prefix)
+        table = self.table
+        table.screen(kernel_screens.HOME)(self.companies)
+        table.screen("companies")(self.companies)
+        table.screen("new")(self.new_company)
+        table.screen("company")(self.company)
+        table.screen("addemail")(self.add_email)
+        table.screen("rmemail")(self.remove_email_picker)
+        table.screen("rm")(self.remove_email)
+        table.screen("rename")(self.rename)
+        table.screen("deactivate")(self.deactivate)
+        table.screen("assign")(self.assign)
+        table.screen("customer")(self.customer)
+        table.step(STEP_NEW_NAME)(self.typed_new_name)
+        table.step(STEP_ADD_EMAIL)(self.typed_email)
+        table.step(STEP_RENAME)(self.typed_rename)
+        table.step(STEP_SEARCH)(self.typed_search)
+
+    def _button(self, name: str, title: str, arg: object = "", description: str | None = None) -> Button:
+        return self.table.button(name, title, arg, description)
+
+    def _back_to_card(self, ctx: ModuleContext, company_id: int) -> Button:
+        return self._button("company", ctx.texts[texts_es.BACK], company_id)
+
+    async def _refuse(self, ctx: ModuleContext) -> None:
+        await ctx.reply(texts_es.OWNER_ONLY, action=_VIEW_ACTION)
+
+    async def _company_or_refuse(
+        self, ctx: ModuleContext, company_id: int | None, *, active_only: bool = True
+    ) -> store.Company | None:
+        company = None if company_id is None else await store.get_company(ctx.conn, company_id)
+        if company is None or (active_only and not company.active):
+            await ctx.close_focus()
+            await self._refuse(ctx)
+            return None
+        return company
+
+    async def _show_companies(self, ctx: ModuleContext, seams: OwnerSeams, offset: int) -> None:
+        companies = await store.list_companies(ctx.conn)
+        if offset and offset >= len(companies):
+            offset = 0
+        page = companies[offset : offset + _PAGE]
+        if not page:
+            buttons = (
+                self._button("new", ctx.texts[texts_es.NEW_COMPANY_BUTTON]),
+                seams.back,
+            )
+            await ctx.reply(texts_es.NO_COMPANIES, buttons=buttons)
+            return
+        lines = "\n".join(f"{one.name} · {one.people} personas · {one.emails} correos" for one in page)
+        rows = [self._button("new", ctx.texts[texts_es.NEW_COMPANY_BUTTON])]
+        rows.extend(self._button("company", one.name, one.id) for one in page)
+        if offset + _PAGE < len(companies):
+            rows.append(self._button("companies", ctx.texts[texts_es.MORE], offset + _PAGE))
+        rows.append(seams.back)
+        await ctx.reply(texts_es.COMPANIES, buttons=tuple(rows), lines=lines)
+
+    async def _show_card(self, ctx: ModuleContext, company: store.Company) -> None:
+        emails = await store.company_emails(ctx.conn, company.id)
+        back = self._button("companies", ctx.texts[texts_es.BACK], 0)
+        rows: tuple[Button, ...]
+        if company.active:
+            rows = (
+                self._button("addemail", ctx.texts[texts_es.ADD_EMAIL_BUTTON], company.id),
+                self._button("rmemail", ctx.texts[texts_es.REMOVE_EMAIL_BUTTON], company.id),
+                self._button("rename", ctx.texts[texts_es.RENAME_BUTTON], company.id),
+                self._button("deactivate", ctx.texts[texts_es.DEACTIVATE_BUTTON], company.id),
+                self._button("assign", ctx.texts[texts_es.ASSIGN_BUTTON], company.id),
+                back,
+            )
+        else:
+            rows = (back,)
+        listed = ", ".join(emails) if emails else _NONE_LISTED
+        await ctx.reply(texts_es.COMPANY_CARD, buttons=rows, name=company.name, list=listed)
+
+    async def _show_remove_picker(self, ctx: ModuleContext, company: store.Company) -> None:
+        emails = await store.company_emails(ctx.conn, company.id)
+        if not emails:
+            await self._show_card(ctx, company)
+            return
+        rows = [
+            self._button("rm", address, f"{company.id}_{_address_hash(address)}", description=address)
+            for address in emails
+        ]
+        rows.append(self._back_to_card(ctx, company.id))
+        await ctx.reply(texts_es.CHOOSE_EMAIL, buttons=tuple(rows))
+
+    async def companies(self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """The partner companies, five to a page (PD-090, R-PD14)."""
+        await ctx.close_focus()
+        await self._show_companies(ctx, seams, _offset(arg))
+
+    async def new_company(
+        self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, _arg: str
+    ) -> None:
+        """Ask a new company's name (R-PD14)."""
+        await ctx.set_focus(STEP_NEW_NAME, {})
+        await ctx.reply(
+            texts_es.ASK_NAME,
+            buttons=(self._button("companies", ctx.texts[texts_es.BACK], 0),),
+        )
+
+    async def company(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """One company's card with its addresses (PD-091, R-PD14)."""
+        await ctx.close_focus()
+        found = await self._company_or_refuse(ctx, _number(arg), active_only=False)
+        if found is not None:
+            await self._show_card(ctx, found)
+
+    async def add_email(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Ask an address to add to the company (R-PD14)."""
+        await ctx.close_focus()
+        found = await self._company_or_refuse(ctx, _number(arg))
+        if found is None:
+            return
+        await ctx.set_focus(STEP_ADD_EMAIL, {"company_id": found.id})
+        await ctx.reply(texts_es.ASK_EMAIL, buttons=(self._back_to_card(ctx, found.id),))
+
+    async def remove_email_picker(
+        self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str
+    ) -> None:
+        """Pick one of the company's addresses to remove (R-PD14)."""
+        await ctx.close_focus()
+        found = await self._company_or_refuse(ctx, _number(arg))
+        if found is not None:
+            await self._show_remove_picker(ctx, found)
+
+    async def remove_email(
+        self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str
+    ) -> None:
+        """Remove the picked address and show the card (R-PD14)."""
+        await ctx.close_focus()
+        company_part, _, digest = arg.partition("_")
+        found = await self._company_or_refuse(ctx, _number(company_part))
+        if found is None:
+            return
+        emails = await store.company_emails(ctx.conn, found.id)
+        address = next((one for one in emails if _address_hash(one) == digest), None)
+        if address is None:
+            await self._show_remove_picker(ctx, found)
+            return
+        await store.remove_email(ctx.conn, found.id, address)
+        updated = await store.get_company(ctx.conn, found.id)
+        if updated is not None:
+            await self._show_card(ctx, updated)
+
+    async def rename(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Ask the company's new name (R-PD14)."""
+        await ctx.close_focus()
+        found = await self._company_or_refuse(ctx, _number(arg))
+        if found is None:
+            return
+        await ctx.set_focus(STEP_RENAME, {"company_id": found.id})
+        await ctx.reply(texts_es.ASK_NAME, buttons=(self._back_to_card(ctx, found.id),))
+
+    async def deactivate(self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Deactivate the company and show the list; access ends at once (R-PD14)."""
+        await ctx.close_focus()
+        found = await self._company_or_refuse(ctx, _number(arg))
+        if found is None:
+            return
+        await store.deactivate_company(ctx.conn, found.id)
+        await self._show_companies(ctx, seams, 0)
+
+    async def assign(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Ask for the customer's name to create an operation (R-PD2)."""
+        await ctx.close_focus()
+        found = await self._company_or_refuse(ctx, _number(arg))
+        if found is None:
+            return
+        await ctx.set_focus(STEP_SEARCH, {"company_id": found.id})
+        await ctx.reply(texts_es.ASK_CUSTOMER, buttons=(self._back_to_card(ctx, found.id),))
+
+    async def typed_new_name(
+        self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, text: str
+    ) -> None:
+        """Create the company from the typed name and show its card (R-PD14)."""
+        name = text.strip()
+        if not 1 <= len(name) <= _NAME_MAX:
+            await ctx.reply(texts_es.BAD_NAME)
+            return
+        company_id = await store.create_company(ctx.conn, name)
+        await ctx.close_focus()
+        found = await store.get_company(ctx.conn, company_id)
+        if found is not None:
+            await self._show_card(ctx, found)
+
+    async def typed_email(
+        self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, text: str
+    ) -> None:
+        """Add a validated address, refusing one already in use (PD-092, R-PD14)."""
+        found = await self._company_or_refuse(ctx, _focus_company(ctx))
+        if found is None:
+            return
+        address = text.strip()
+        if not is_mail_address(address):
+            await ctx.reply(texts_es.BAD_EMAIL, buttons=(self._back_to_card(ctx, found.id),))
+            return
+        reason = await store.add_email(ctx.conn, found.id, address, seams.taken_elsewhere)
+        if reason is not None:
+            await ctx.reply(texts_es.EMAIL_TAKEN, buttons=(self._back_to_card(ctx, found.id),))
+            return
+        await ctx.close_focus()
+        updated = await store.get_company(ctx.conn, found.id)
+        if updated is not None:
+            await self._show_card(ctx, updated)
+
+    async def typed_rename(
+        self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, text: str
+    ) -> None:
+        """Rename the company from the typed name and show its card (R-PD14)."""
+        found = await self._company_or_refuse(ctx, _focus_company(ctx))
+        if found is None:
+            return
+        name = text.strip()
+        if not 1 <= len(name) <= _NAME_MAX:
+            await ctx.reply(texts_es.BAD_NAME, buttons=(self._back_to_card(ctx, found.id),))
+            return
+        await store.rename_company(ctx.conn, found.id, name)
+        await ctx.close_focus()
+        updated = await store.get_company(ctx.conn, found.id)
+        if updated is not None:
+            await self._show_card(ctx, updated)
+
+    async def typed_search(
+        self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, text: str
+    ) -> None:
+        """Find customers by the typed text and offer them as buttons (PD-096, R-PD2)."""
+        found_company = await self._company_or_refuse(ctx, _focus_company(ctx))
+        if found_company is None:
+            return
+        query = text.strip()
+        if not 1 <= len(query) <= _SEARCH_MAX:
+            await ctx.reply(texts_es.BAD_SEARCH, buttons=(self._back_to_card(ctx, found_company.id),))
+            return
+        found = await seams.find_customers(ctx.conn, query)
+        if not found:
+            await ctx.set_focus(STEP_SEARCH, {"company_id": found_company.id})
+            await ctx.reply(texts_es.NO_CUSTOMERS, buttons=(self._back_to_card(ctx, found_company.id),))
+            return
+        names = {str(customer_id): name for customer_id, name in found}
+        await ctx.set_focus(STEP_SEARCH, {"company_id": found_company.id, "customers": names})
+        rows = tuple(
+            self._button("customer", name, f"{found_company.id}_{customer_id}") for customer_id, name in found
+        )
+        await ctx.reply(texts_es.CHOOSE_CUSTOMER, buttons=rows)
+
+    async def customer(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Create the operation for the company and chosen customer (PD-093, R-PD2)."""
+        focus = ctx.focus
+        state = None if focus is None else focus.state
+        await ctx.close_focus()
+        company_part, _, customer_part = arg.partition("_")
+        company_id = _number(company_part)
+        customer_id = _number(customer_part)
+        if (
+            focus is None
+            or focus.step != STEP_SEARCH
+            or company_id is None
+            or _state_company(state) != company_id
+            or customer_id is None
+            or not _has_customer(state, customer_id)
+        ):
+            await self._refuse(ctx)
+            return
+        found = await self._company_or_refuse(ctx, company_id)
+        if found is None:
+            return
+        customer = _customer_name(state, customer_id)
+        _, number = await store.create_operation(ctx.conn, found.id, customer_id)
+        await ctx.reply(texts_es.OPERATION_CREATED, number=number, customer=customer)
+
+
+def owner_table(prefix: str) -> ScreenTable[OwnerSeams]:
+    """Build the owner-only partner company screens whose buttons start with ``prefix`` (R-PD14)."""
+    return _OwnerScreens(prefix).table
