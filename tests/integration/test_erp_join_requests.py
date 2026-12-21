@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import itertools
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -31,7 +31,7 @@ from invoicebot.config.models import Config, TelegramChannel
 from invoicebot.erp_seams import release_receipt
 from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.people import INVITE_PATTERN
-from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
+from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin.handler import PICK_PREFIX, tag_of
 from invoicebot.pipeline.intake_config import intake_settings
@@ -202,21 +202,31 @@ def owner_prefers(request: pytest.FixtureRequest) -> str:
     return str(getattr(request, "param", "telegram"))
 
 
-@pytest_asyncio.fixture(loop_scope="session")
-async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str, owner_prefers: str) -> AsyncIterator[_Bot]:
+async def build_bot(
+    db_pool: Pool,
+    tmp_path: Path,
+    erp_yaml: str,
+    owner_prefers: str,
+    *,
+    deps: ModuleDeps | None = None,
+    available: Mapping[str, ModuleFactory] | None = None,
+) -> AsyncIterator[_Bot]:
+    """Yield the wired bot for ``erp_yaml``, with clean kernel tables before and after."""
     await _forget(db_pool)
     cfg = _config(owner_prefers)
     (tmp_path / "erp.yaml").write_text(erp_yaml, encoding="utf-8")
     # ``receipts`` needs ``expenses`` listed (R-U2): an empty stand-in, and capture's receipt intake.
     with_receipts = "receipts" in erp_yaml
-    deps = ModuleDeps(
-        catalog_fake_sunat(),
-        COMPANY_RUC,
-        data_dir=tmp_path if with_receipts else None,
-        receipt_release=release_receipt if with_receipts else None,
-        receipt_intake=partial(receipts.intake, cfg) if with_receipts else None,
-    )
-    available = {**AVAILABLE, "expenses": _no_expenses} if with_receipts else AVAILABLE
+    if deps is None:
+        deps = ModuleDeps(
+            catalog_fake_sunat(),
+            COMPANY_RUC,
+            data_dir=tmp_path if with_receipts else None,
+            receipt_release=release_receipt if with_receipts else None,
+            receipt_intake=partial(receipts.intake, cfg) if with_receipts else None,
+        )
+    if available is None:
+        available = {**AVAILABLE, "expenses": _no_expenses} if with_receipts else AVAILABLE
     erp = await erp_wiring(db_pool, tmp_path, cfg, available, code_key=CODE_KEY, deps=deps)
     assert erp is not None
     sent: list[dict[str, Any]] = []
@@ -226,7 +236,7 @@ async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str, owner_prefers: str) 
         return httpx.Response(200, json={"ok": True, "result": True, "messages": [{"id": "wamid.out"}]})
 
     secrets = SecretStore(dict.fromkeys(TELEGRAM_SECRETS | WHATSAPP_SECRETS | CHANNEL_SECRETS, SECRET))
-    deps = IntakeDeps(pool=db_pool, intake=intake_settings(cfg), front_door=erp.front_door)
+    intake_deps = IntakeDeps(pool=db_pool, intake=intake_settings(cfg), front_door=erp.front_door)
     senders = erp.services.db_senders
     app = FastAPI()
     wirings: list[ChannelWiring] = []
@@ -247,13 +257,19 @@ async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str, owner_prefers: str) 
                 erp=erp,
             ),
         ):
-            wiring = builder(cfg, secrets, out, deps)
+            wiring = builder(cfg, secrets, out, intake_deps)
             assert wiring is not None
             app.include_router(wiring.router)
             wirings.append(wiring)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://bot") as web:
             yield _Bot(db_pool, erp, web, sent, wirings)
     await _forget(db_pool)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str, owner_prefers: str) -> AsyncIterator[_Bot]:
+    async for built in build_bot(db_pool, tmp_path, erp_yaml, owner_prefers):
+        yield built
 
 
 async def test_a_telegram_stranger_gets_one_answer_and_the_owner_one_notice(bot: _Bot) -> None:
