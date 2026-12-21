@@ -982,6 +982,31 @@ async def test_failed_ensure_folder_resolves_existing_folder_and_marks_undone(db
     assert sheet.writes == []
 
 
+async def test_failed_ensure_folder_without_folder_marks_undone(db_pool: Pool) -> None:
+    """R-9.16: a failed ensure_folder with no existing target folder marks the absent file undone."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    folders.fail("ensure_folder")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
+    assert [(row[1], row[4], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
+        ("file", None, "undone")
+    ]
+    assert sheet.writes == []
+
+
 async def test_failed_sheet_write_leaves_book_intent_and_rerun_skips_interrupted(db_pool: Pool) -> None:
     """R-9.16: a failed Sheets write leaves the book row intent and a rerun reports interrupted."""
     run_id = uuid.uuid4()
