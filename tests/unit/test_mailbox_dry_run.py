@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import date
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -24,6 +25,7 @@ from invoicebot.modules.expenses.mailbox_dry_run import (
     _is_capped,
     classify,
     csv_bytes,
+    read_mail,
 )
 from invoicebot.text import escape_formula
 
@@ -56,6 +58,36 @@ def _rule(name: str) -> tuple[int, str] | None:
     return (2026, name) if name == _STATEMENT_NAME else None
 
 
+@dataclass(frozen=True)
+class _Message:
+    id: str
+    received_at: datetime
+    sender: str
+
+
+@dataclass(frozen=True)
+class _Attachment:
+    id: str
+    name: str
+    size: int
+
+
+class _Mailbox:
+    """A DryRunMailbox over one message's attachments and their bytes."""
+
+    def __init__(self, attachments: dict[str, tuple[str, bytes]]) -> None:
+        self._attachments = attachments
+
+    async def attachments(self, message_id: str) -> list[_Attachment]:
+        return [
+            _Attachment(attachment_id, name, len(data))
+            for attachment_id, (name, data) in self._attachments.items()
+        ]
+
+    async def download(self, message_id: str, attachment_id: str, max_bytes: int) -> bytes:
+        return self._attachments[attachment_id][1]
+
+
 async def _classify(
     files: list[MediaFile],
     inventory: list[InventoryEntry] | None = None,
@@ -67,6 +99,22 @@ async def _classify(
     return await classify(
         Mail("m-1", _RECEIVED, sender), positioned, reader or _Reader(), rule, inventory or []
     )
+
+
+async def test_read_mail_returns_rows_and_downloaded_files() -> None:
+    """R-9.16: read_mail returns the message's rows and the downloaded attachments that went into classify."""
+    pdf = _pdf()
+    xml = _xml()
+    mailbox = _Mailbox({"a1": ("factura.pdf", pdf.data), "a2": ("factura.xml", xml.data)})
+    message = _Message("m-1", datetime(2025, 12, 30, 12, 0, tzinfo=UTC), _SENDER)
+
+    read = await read_mail(mailbox, message, _RECEIVED, _Reader(), _rule, [])
+
+    assert read.files == [
+        MailAttachment(0, MediaFile(pdf.data, "application/pdf", "factura.pdf")),
+        MailAttachment(1, MediaFile(xml.data, "application/xml", "factura.xml")),
+    ]
+    assert [(row.status, row.proposed_name) for row in read.rows] == [("ok", "Factura_F001-123.pdf")]
 
 
 async def test_invoice_with_xml_proposes_factura_name_in_mail_year() -> None:

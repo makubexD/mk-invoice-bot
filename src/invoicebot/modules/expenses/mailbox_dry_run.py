@@ -468,15 +468,26 @@ async def _attachment_file(
     return MediaFile(data, drive.EXTENSIONS.get(ext, _OTHER_MIME), attachment.name)
 
 
-async def _mail_rows(
+@dataclass(frozen=True)
+class MailRead:
+    """One message's dry-run rows and the downloaded attachments that went into ``classify``."""
+
+    rows: list[Row]
+    files: list[MailAttachment]
+
+
+async def read_mail(
     mailbox: DryRunMailbox,
     message: MailboxHead,
     received: date,
     reader: FileReader,
     statement_rule: StatementRule,
     inventory: Sequence[InventoryEntry],
-) -> list[Row]:
-    """Return one message's rows, skipping non-PDF/XML files and reporting over-cap or extra files."""
+) -> MailRead:
+    """Return one message's rows and downloaded files, reporting over-cap or extra files.
+
+    ``rows`` skips non-PDF/XML files; ``files`` holds the downloaded attachments that went into ``classify``.
+    """
     mail = _Mail(message.id, received, _sender_domain(message.sender))
     attachments = await mailbox.attachments(message.id)
     eligible = [
@@ -504,7 +515,7 @@ async def _mail_rows(
         rows.append(
             _row(mail, None, None, _anonymous_name(position, attachment.name), _NEEDS_HUMAN, "too many")
         )
-    return rows
+    return MailRead(rows, files)
 
 
 def _is_capped(count: int, oldest: date | None, since: date) -> bool:
@@ -542,7 +553,7 @@ async def scan(
         if received < run.since:
             break
         try:
-            rows.extend(await _mail_rows(mailbox, message, received, reader, statement_rule, inventory))
+            rows.extend((await read_mail(mailbox, message, received, reader, statement_rule, inventory)).rows)
         except MessageUnreadable:
             mail = _Mail(message.id, received, _sender_domain(message.sender))
             rows.append(_row(mail, None, None, "", _NEEDS_HUMAN, "unreadable"))

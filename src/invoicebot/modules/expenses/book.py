@@ -156,7 +156,7 @@ async def _read_row(sheets: SheetValues, book: BookSettings, sheet_row: int) -> 
     return rows[0] if rows else []
 
 
-async def _next_free_row(sheets: SheetValues, book: BookSettings) -> int:
+async def next_free_row(sheets: SheetValues, book: BookSettings) -> int:
     """Return one past the last row with anything in columns A to K, never before the first data row."""
     rows = await sheets.read(
         book.spreadsheet_id, book.tab, book.first_row, None, _FIRST_COL, _LAST_SCANNED_COL
@@ -270,7 +270,7 @@ async def _append_one(
         return None, False, True
     if settled is None:
         return None, False, False
-    chosen_row = await _choose_row(tx, row.id, await _next_free_row(sheets, book), book, now)
+    chosen_row = await _choose_row(tx, row.id, await next_free_row(sheets, book), book, now)
     if chosen_row is None or chosen_row.sheet_row is None:
         return None, False, False
     target = chosen_row.sheet_row

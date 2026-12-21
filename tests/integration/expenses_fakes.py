@@ -56,6 +56,7 @@ class FakeFolders:
     def __init__(self, root_id: str = "root") -> None:
         self.root_id = root_id
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.trashed: list[str] = []
         self.facts: dict[str, FileFacts | None] = {}
         self._failures = _Failures()
         self._items: dict[str, list[DriveItem]] = {root_id: []}
@@ -184,6 +185,15 @@ class FakeFolders:
         self._items[folder_id].append(DriveItem(file_id, name, is_folder=False, md5=checksum))
         self._data[file_id] = data
         return file_id
+
+    async def trash_file(self, file_id: str) -> None:
+        """Remove the file so ``child`` no longer finds it; record its id in ``trashed``."""
+        self.calls.append(("trash_file", (file_id,)))
+        self._failures.check("trash_file")
+        self.trashed.append(file_id)
+        for items in self._items.values():
+            items[:] = [item for item in items if item.id != file_id]
+        self._data.pop(file_id, None)
 
 
 class FakeSheet:

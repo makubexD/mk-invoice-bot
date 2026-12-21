@@ -235,6 +235,14 @@ class _FakeSink:
         return f"file-{len(self.calls)}"
 
 
+#: The report's columns of a row; the fields filing reads (issuer, position, total...) are not stored.
+_REPORT_FIELDS = 8
+
+
+def _core(row: Row) -> tuple[Any, ...]:
+    return astuple(row)[:_REPORT_FIELDS]
+
+
 def _pdf(label: str) -> bytes:
     return b"%PDF-1.4\n" + label.encode()
 
@@ -383,7 +391,7 @@ async def test_scan_four_messages_writes_table_rows_and_one_csv(db_pool: Pool) -
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
         await _clear_inventory(conn)
 
-    assert [astuple(row) for row in rows] == _FOUR_EXPECTED
+    assert [_core(row) for row in rows] == _FOUR_EXPECTED
     assert stored == _FOUR_EXPECTED
     assert await _csv_lines(sink) == [list(CSV_COLUMNS), *_FOUR_CSV_ROWS]
 
@@ -514,7 +522,7 @@ async def test_scan_attachment_listed_over_max_bytes_is_too_big_without_download
         reason="too big",
     )
     assert rows == [expected]
-    assert stored == [astuple(expected)]
+    assert stored == [_core(expected)]
     assert [call for call in mailbox.calls if call[0] == "download"] == []
 
 
@@ -535,7 +543,7 @@ async def test_scan_download_raising_value_error_is_too_big(db_pool: Pool) -> No
     assert [(row.attachment_kind, row.proposed_name, row.status, row.reason) for row in rows] == [
         (None, "att-0.pdf", "needs-human", "too big")
     ]
-    assert stored == [astuple(rows[0])]
+    assert stored == [_core(rows[0])]
     assert ("download", "m-dl", "a1") in mailbox.calls
 
 
@@ -555,11 +563,11 @@ async def test_scan_unreadable_message_gives_one_row_and_goes_on(db_pool: Pool) 
         stored = await _stored_rows(conn, run_id)
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
 
-    assert [astuple(row) for row in rows] == [
+    assert [_core(row) for row in rows] == [
         ("m-bad", date(2025, 12, 31), _DOMAIN, None, None, "", "needs-human", "unreadable"),
         ("m-good", date(2025, 12, 30), _DOMAIN, "invoice", None, "att-0.pdf", "needs-human", "no xml"),
     ]
-    assert stored == [astuple(row) for row in rows]
+    assert stored == [_core(row) for row in rows]
 
 
 async def test_scan_stores_two_attachments_with_the_same_name_and_reason_in_one_mail(
