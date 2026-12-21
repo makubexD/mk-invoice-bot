@@ -28,7 +28,8 @@ FROM mailbox_dry_run
 ORDER BY created_at DESC;
 ```
 
-Review the CSV, pick the messages whose `ok` rows you approve, and note the run id.
+Review the CSV, pick the messages whose `ok` rows you approve, and note the run id. Approve a message id only after
+checking its sender: the sender header can be forged, so a domain match alone is not proof the mail is genuine.
 
 ## 2. Batch file shape
 
@@ -54,7 +55,8 @@ Dry run first (the default; prints what it would do and writes nothing):
 invoicebot mailbox-file --run-id 00000000-0000-4000-8000-000000000001 --batch approved.txt
 ```
 
-Then apply it:
+Then apply it. Stop the bot (or at least the expenses module) while `--apply` runs: the book lock is in-process and
+`put_file` reuses a same-named file, so a concurrent run could interleave writes.
 
 ```sh
 invoicebot mailbox-file --run-id 00000000-0000-4000-8000-000000000001 --batch approved.txt --apply
@@ -81,9 +83,11 @@ Output format:
 - One line per outcome: `<message_id> <action> <reason>`.
 - A summary line with counts per action (`filed`, `would-file`, `skipped`, `refused`).
 
-Exit codes: 0 done, 2 for bad arguments, settings or batch file, 1 when Drive, Mail or the database failed (the
-failure line prints the exception class name only). Process logs and the terminal carry ids, actions and counts only;
-never RUCs, names or amounts.
+Exit codes: 0 done, 2 for bad arguments, settings or batch file, 1 when Drive, Mail or the database failed or any
+outcome is `failed` (the failure line prints the exception class name only). A failed outcome does not stop the batch:
+the other messages still run. Rerunning the same command is safe — done rows are skipped as `already filed` and the
+failed ones are attempted again. Process logs and the terminal carry ids, actions and counts only; never RUCs, names
+or amounts.
 
 ## 4. What the statuses mean
 
@@ -98,8 +102,9 @@ Each outcome's action is `filed`, `would-file` (dry run), `skipped` or `refused`
 | `interrupted`   | `skipped` | An `intent` row from a crash is still live for that file; it stays blocked until a person looks.                  |
 | `changed`       | `refused` | The fresh `ok` rows differ in (kind, folder, name) from the run's stored `ok` rows; the message is refused whole. |
 | `unknown`       | `refused` | The run has no stored `ok` row for that message; it is not what the owner approved.                               |
-| `gone`          | `refused` | The message is no longer found in the mailbox.                                                                    |
+| `gone`          | `refused` | The message is no longer found in the mailbox, including one older than the search window.                        |
 | `unreadable`    | `refused` | The message could not be read.                                                                                    |
+| `failed`        | `failed`  | A Drive, Sheets or Mail call failed for that item; the batch goes on and the command exits 1.                     |
 | `edited`        | `skipped` | Undo only: the book row was changed after filing, so it is not cleared.                                           |
 
 ## 5. Undo a batch (`mailbox-unfile`)
@@ -110,7 +115,8 @@ Dry run first (the default):
 invoicebot mailbox-unfile --batch-id 00000000-0000-4000-8000-000000000002
 ```
 
-Then apply it:
+Then apply it. Stop the bot (or at least the expenses module) while `--apply` runs, for the same reason as
+`mailbox-file`: the book lock is in-process and `put_file` reuses a same-named file.
 
 ```sh
 invoicebot mailbox-unfile --batch-id 00000000-0000-4000-8000-000000000002 --apply
@@ -120,15 +126,19 @@ Undo works through the `mailbox_filing_log` rows of that batch, newest first:
 
 - **Drive file:** trashed through `trash_file` (moved to the trash, never permanently deleted) using only the
   `drive_file_id` the log recorded. The log holds only files this tool created, so undo trashes only what the log says
-  it created; a file that was already in the folder (`exists`) was never adopted and is never touched.
-- **Book row:** columns A to G are cleared only when every cell still equals the value the log recorded. A row edited
-  meanwhile is skipped with reason `edited` and left as it is.
+  it created; a file that was already in the folder (`exists`) was never adopted and is never touched. A trash of a
+  file that was already deleted from Drive shows as `gone` and the log row is stamped `undone`.
+- **Book row:** columns A to K are read. Columns A to G are cleared only when every cell still equals the value the
+  log recorded, and columns H to K (notes) must all be empty. A row edited meanwhile or carrying a note is skipped
+  with reason `edited` and left as it is.
 - Each undone log row is stamped `undone`. A second undo finds no live row and does nothing.
 - An `intent` row from a crash is skipped with reason `interrupted`.
 
 Output: without `--apply` the first line is `dry run: nothing was written`; then one line per log row
-`<message_id> <action> <reason>` with actions `undone`, `would-undo` or `skipped`; then the counts. Exit codes are the
-same as `mailbox-file`: 0 done, 2 for bad arguments or settings, 1 when Drive, Mail or the database failed.
+`<message_id> <action> <reason>` with actions `undone`, `would-undo`, `skipped` or `failed`; then the counts. Exit
+codes are the same as `mailbox-file`: 0 done, 2 for bad arguments or settings, 1 when Drive, Mail or the database
+failed or any outcome is `failed`. A failed outcome does not stop the undo; rerunning the same command is safe, as
+undone rows are no longer live and failed rows are attempted again.
 
 ## 6. What it never does
 

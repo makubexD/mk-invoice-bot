@@ -17,7 +17,7 @@ from invoicebot.text import escape_formula
 #: The most message ids a batch file may name.
 _MAX_IDS = 500
 #: The largest batch file read, in bytes.
-_MAX_BYTES = 65536
+MAX_BATCH_BYTES = 65536
 #: A message id: letters, digits, underscores and hyphens, 1 to 200 characters.
 _ID = re.compile(r"[A-Za-z0-9_-]{1,200}")
 _INVOICE = "invoice"
@@ -80,8 +80,8 @@ def read_batch(text: str) -> list[str]:
         BatchError: the text is over 64 KiB, has no id, more than 500 ids, a repeated id, or an id that is
             not 1 to 200 characters of ``[A-Za-z0-9_-]``.
     """
-    if len(text.encode("utf-8")) > _MAX_BYTES:
-        raise BatchError(f"batch is over {_MAX_BYTES} bytes")
+    if len(text.encode("utf-8")) > MAX_BATCH_BYTES:
+        raise BatchError(f"batch is over {MAX_BATCH_BYTES} bytes")
     ids: list[str] = []
     seen: set[str] = set()
     for line in text.splitlines():

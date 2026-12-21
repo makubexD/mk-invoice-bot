@@ -42,14 +42,16 @@ from invoicebot.modules.expenses.mailbox_filing import (
     file_batch,
     undo_batch,
 )
-from invoicebot.modules.expenses.mailbox_filing_plan import BatchError, read_batch
+from invoicebot.modules.expenses.mailbox_filing_plan import (
+    MAX_BATCH_BYTES,
+    BatchError,
+    read_batch,
+)
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
 from invoicebot.store.db import create_pool
 
-#: The largest batch file read, in bytes.
-_MAX_BATCH_BYTES = 65536
 #: What the terminal shows first when ``--apply`` is not given.
 _DRY_RUN_LINE = "dry run: nothing was written"
 #: What the terminal shows when the book's tab is missing on ``--apply``.
@@ -139,11 +141,16 @@ def _read_batch(parser: argparse.ArgumentParser, path: Path) -> list[str]:
         parser.error("batch file does not exist")
     if not path.is_file():
         parser.error("batch file must be a regular file")
-    if path.stat().st_size > _MAX_BATCH_BYTES:
-        parser.error(f"batch file is over {_MAX_BATCH_BYTES} bytes")
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
+        with path.open("rb") as handle:
+            data = handle.read(MAX_BATCH_BYTES + 1)
+    except OSError:
+        parser.error("batch file cannot be read")
+    if len(data) > MAX_BATCH_BYTES:
+        parser.error(f"batch file is over {MAX_BATCH_BYTES} bytes")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeError:
         parser.error("batch file must be UTF-8 text")
     try:
         return read_batch(text)
