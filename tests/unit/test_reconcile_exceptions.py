@@ -6,7 +6,7 @@ import csv
 from io import StringIO
 from typing import Any
 
-from invoicebot.ops.reconcile_exceptions import (
+from invoicebot.modules.expenses.reconcile_exceptions import (
     ACTIONS,
     ExceptionRow,
     counts,

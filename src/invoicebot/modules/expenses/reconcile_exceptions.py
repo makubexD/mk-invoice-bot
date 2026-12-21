@@ -11,8 +11,8 @@ from typing import Any, Final, cast
 from psycopg import AsyncConnection
 
 from invoicebot.modules.expenses.reconcile_compare import CSV_MIME, CompareFolders, CsvExists
+from invoicebot.modules.expenses.reconcile_statements import bank_of, missing_months, period_of
 from invoicebot.modules.expenses.sheet_compare_report import CellEscape
-from invoicebot.ops.reconcile_statements import bank_of, missing_months, period_of
 
 ACTIONS: Final[dict[str, str]] = {
     "orphan_row": "Find the missing document file or remove the row from the book",

@@ -25,6 +25,7 @@ import argparse
 import asyncio
 import hmac
 import logging
+import re
 import secrets
 import sys
 import tempfile
@@ -117,7 +118,13 @@ from invoicebot.erp_google.drive_walk import walk
 from invoicebot.erp_seams import (
     dry_deps,
 )
-from invoicebot.expenses_load import CompareRun, google_seams, run_compare_command
+from invoicebot.expenses_load import (
+    CompareRun,
+    ExceptionsRun,
+    google_seams,
+    run_compare_command,
+    run_exceptions_command,
+)
 from invoicebot.expenses_load import LoadRun as BookLoadRun
 from invoicebot.expenses_load import run_load as run_book_load
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult, MailboxError
@@ -261,6 +268,7 @@ def main(
         "expenses-book-load",
         "reconcile-inventory",
         "reconcile-compare",
+        "reconcile-exceptions",
         "mailbox-dry-run",
     }:
         return _google_command(parser, resolved, cfg, args, show, http_transport)
@@ -312,6 +320,7 @@ def _add_load_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
     )
     _add_reconcile_parser(subparsers)
     _add_reconcile_compare_parser(subparsers)
+    _add_reconcile_exceptions_parser(subparsers)
     _add_mailbox_dry_run_parser(subparsers)
 
 
@@ -355,6 +364,21 @@ def _add_reconcile_compare_parser(subparsers: argparse._SubParsersAction[argpars
         "--csv-folder",
         required=True,
         help="private Drive folder id where reconcile_compare_<month>.csv is written",
+    )
+
+
+def _add_reconcile_exceptions_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add ``reconcile-exceptions`` (R-9.16)."""
+    exceptions = subparsers.add_parser(
+        "reconcile-exceptions",
+        help="list the reconcile exceptions and missing bank statements for a range of months (R-9.16)",
+    )
+    exceptions.add_argument("--from", dest="first_month", required=True, help="first month, YYYY-MM")
+    exceptions.add_argument("--to", dest="last_month", required=True, help="last month, YYYY-MM")
+    exceptions.add_argument(
+        "--csv-folder",
+        required=True,
+        help="private Drive folder id where reconcile_exceptions.csv is written",
     )
 
 
@@ -666,16 +690,17 @@ def _google_command(
     transport: httpx.AsyncBaseTransport | None,
 ) -> int:
     """Dispatch the commands that use a signed-in Google account without signing one in."""
-    if args.command == "catalog-load":
-        return _catalog_load(parser, settings, cfg, args, show, transport)
-    if args.command == "expenses-book-load":
-        return _book_load(parser, settings, cfg, args, show, transport)
-    if args.command == "reconcile-inventory":
-        return _reconcile_inventory(parser, settings, cfg, args, show, transport)
-    if args.command == "reconcile-compare":
-        return _reconcile_compare(parser, settings, cfg, args, show, transport)
-    if args.command == "mailbox-dry-run":
-        return _mailbox_dry_run(parser, settings, cfg, args, show, transport)
+    handlers: dict[str, Callable[..., int]] = {
+        "catalog-load": _catalog_load,
+        "expenses-book-load": _book_load,
+        "reconcile-inventory": _reconcile_inventory,
+        "reconcile-compare": _reconcile_compare,
+        "reconcile-exceptions": _reconcile_exceptions,
+        "mailbox-dry-run": _mailbox_dry_run,
+    }
+    handler = handlers.get(args.command)
+    if handler is not None:
+        return handler(parser, settings, cfg, args, show, transport)
     return _google_setup(parser, settings, cfg, args, transport)
 
 
@@ -872,6 +897,43 @@ def _reconcile_compare(
     opener = partial(google_seams, transport=transport)
     try:
         return asyncio.run(run_compare_command(settings, cfg, erp, run, opener=opener, show=show))
+    except ValueError as error:
+        parser.error(str(error))
+
+
+#: A ``--from``/``--to`` month bound, ``YYYY-MM`` (R-9.16).
+_MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
+
+
+def _month(parser: argparse.ArgumentParser, option: str, value: str) -> None:
+    """End the command with exit 2 when ``value`` is not a ``YYYY-MM`` month."""
+    if _MONTH.fullmatch(value) is None:
+        parser.error(f"{option} must be a month (YYYY-MM)")
+
+
+def _reconcile_exceptions(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Run the read-only exceptions report (R-9.16); exit 2 when it is not configured."""
+    if GOOGLE_ID_PATTERN.fullmatch(args.csv_folder) is None:
+        parser.error("--csv-folder must be a Drive folder id")
+    _month(parser, "--from", args.first_month)
+    _month(parser, "--to", args.last_month)
+    try:
+        erp = _erp_in_use(settings)
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(f"erp.yaml cannot be read for the exceptions ({type(error).__name__})")
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set for the exceptions")
+    run = ExceptionsRun(args.first_month, args.last_month, args.csv_folder)
+    opener = partial(google_seams, transport=transport)
+    try:
+        return asyncio.run(run_exceptions_command(settings, cfg, erp, run, opener=opener, show=show))
     except ValueError as error:
         parser.error(str(error))
 

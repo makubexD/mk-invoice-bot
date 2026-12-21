@@ -21,13 +21,13 @@ files, plus `uv run ruff check`, `ruff format --check`, `mypy src`, `lint-import
   `shortcut:` content parsing (opening the PDF) is not done; files whose period does not parse are counted and
   listed as `unparsed_statement` rows so the owner sees the gap. Missing months = months in `--from..--to` with no
   parsed statement for that bank.
-- **Where.** Pure logic in `src/invoicebot/ops/reconcile_exceptions.py` and `ops/reconcile_statements.py`; the DB
+- **Where.** Pure logic in `src/invoicebot/modules/expenses/reconcile_exceptions.py` and `modules/expenses/reconcile_statements.py`; the DB
   read and CSV put in the first; wiring in `cli.py` and `expenses_load.py` next to `reconcile-compare`.
   Folders protocol reused from `modules/expenses/reconcile_compare.py` (`CompareFolders`, `CSV_MIME`, `CsvExists`).
 
 ## Step 1: statement period and missing months `[worker]`
 
-Files: `src/invoicebot/ops/reconcile_statements.py`, `tests/unit/test_reconcile_statements.py`.
+Files: `src/invoicebot/modules/expenses/reconcile_statements.py`, `tests/unit/test_reconcile_statements.py`.
 Pure functions, no I/O, no DB:
 
 - `bank_of(folder_path: str, name: str) -> str | None`: `"bcp"` when the casefolded text contains `bcp`; `"ibk"` when
@@ -47,7 +47,7 @@ across a year end `("2024-12","2025-01",set())==["2024-12","2025-01"]`; `("2025-
 
 ## Step 2: exceptions rows and CSV `[worker]`
 
-Files: `src/invoicebot/ops/reconcile_exceptions.py`, `tests/unit/test_reconcile_exceptions.py`.
+Files: `src/invoicebot/modules/expenses/reconcile_exceptions.py`, `tests/unit/test_reconcile_exceptions.py`.
 Pure part first (DB later in step 3):
 
 - `ACTIONS: Final[dict[str, str]]` for the five kinds plus `missing_statement` and `unparsed_statement`.
@@ -66,7 +66,7 @@ list give the header only; `counts` has every key with zeros; two orphan_rows of
 
 ## Step 3: database read and run `[worker]`
 
-Files: `src/invoicebot/ops/reconcile_exceptions.py`, `tests/integration/test_reconcile_exceptions_run.py`.
+Files: `src/invoicebot/modules/expenses/reconcile_exceptions.py`, `tests/integration/test_reconcile_exceptions_run.py`.
 Add `async def run_exceptions(conn, folders: CompareFolders, csv_folder: str, escape: CellEscape, first: str, last: str) -> dict[str, int]`:
 
 1. Refuse with `CsvExists` when `reconcile_exceptions.csv` already exists in `csv_folder` (same check as `run_compare`).

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from invoicebot.ops.reconcile_statements import bank_of, missing_months, period_of
+from invoicebot.modules.expenses.reconcile_statements import bank_of, missing_months, period_of
 
 
 @pytest.mark.parametrize(

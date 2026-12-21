@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.modules.expenses.reconcile_compare import CsvExists
-from invoicebot.ops.reconcile_exceptions import ACTIONS, CSV_NAME, run_exceptions
+from invoicebot.modules.expenses.reconcile_exceptions import ACTIONS, CSV_NAME, run_exceptions
 from invoicebot.text import escape_formula
 
 type Conn = AsyncConnection[Any]
