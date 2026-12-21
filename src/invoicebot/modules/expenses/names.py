@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -117,6 +118,16 @@ def concept(folder: str, invoice_state: InvoiceState, doc: str | None) -> str:
     else:
         tail = "SIN FACTURA"
     return f"({folder}) -- {tail}"
+
+
+def linked_concept(old: str, docs: Sequence[str]) -> str:
+    """Return ``old`` with its pending mark replaced by the sorted ``docs`` of its link (R-9.16)."""
+    found = PENDING_MARK.search(old)
+    if found is None:
+        return old
+    tail = f" -- {', '.join(sorted(docs))}"
+    closing = ")" if found.group(0).endswith(")") else ""
+    return f"{old[: found.start()]}{tail}{closing}{old[found.end() :]}"
 
 
 def parse_concept(text: str) -> ParsedConcept | None:
