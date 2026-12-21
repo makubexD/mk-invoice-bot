@@ -173,3 +173,20 @@ def test_compare_files_file_without_serie_numero_is_ignored() -> None:
     result = compare_files([file], [_row(parsed_doc=None)])
     assert result.files_without_row == []
     assert result.rows_without_file == []
+
+
+def test_compare_files_ignores_leading_zeros_in_the_number() -> None:
+    """E-D074: F001-00000123 on a file matches a row citing F001-123, and vice versa."""
+    result = compare_files(
+        [_file(serie_numero="F001-00000123")],
+        [_row(parsed_doc="F001-123")],
+    )
+    assert result.files_without_row == []
+    assert result.rows_without_file == []
+
+    reversed_result = compare_files(
+        [_file(serie_numero="F001-123")],
+        [_row(parsed_doc="F001-00000123")],
+    )
+    assert reversed_result.files_without_row == []
+    assert reversed_result.rows_without_file == []

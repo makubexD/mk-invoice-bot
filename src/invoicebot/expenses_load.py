@@ -21,12 +21,17 @@ from invoicebot.erp_google.sheets import GoogleSheetRows
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.storage import Folders, SheetValues, StorageUnavailable
 from invoicebot.modules.expenses import api
-from invoicebot.modules.expenses.reconcile_compare import CsvExists, SheetSpec, run_compare
+from invoicebot.modules.expenses.reconcile_compare import (
+    CsvExists,
+    ReportTarget,
+    SheetSpec,
+    run_compare,
+)
 from invoicebot.secrets import SecretStore, load_identity
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
 from invoicebot.store.db import create_pool
-from invoicebot.text import replace_unsafe_chars
+from invoicebot.text import escape_formula, replace_unsafe_chars
 
 DRY_RUN_LINE = "simulación: no se guardó nada"
 _SKIPPED = "expenses-book-load: a bot row is still being appended to the book; try again in a few minutes"
@@ -182,7 +187,8 @@ async def run_compare_command(
     await pool.open(wait=True)
     try:
         async with opener(settings, cfg, account) as (folders, sheets), pool.connection() as conn:
-            counts = await run_compare(conn, sheets, run.specs, run.month, folders, run.csv_folder)
+            target = ReportTarget(run.csv_folder, escape_formula)
+            counts = await run_compare(conn, sheets, run.specs, run.month, folders, target)
     except CsvExists as err:
         show(str(err))
         return 1

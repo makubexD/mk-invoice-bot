@@ -25,7 +25,7 @@ from invoicebot.modules.expenses.sheet_compare import (
     compare_files,
     compare_lines,
 )
-from invoicebot.modules.expenses.sheet_compare_report import report_csv
+from invoicebot.modules.expenses.sheet_compare_report import CellEscape, report_csv
 
 CSV_MIME: Final = "text/csv"
 FINDING_KINDS: Final[tuple[str, ...]] = (
@@ -44,6 +44,7 @@ _OUT_PEN_INDEX: Final = 4
 _IN_USD_INDEX: Final = 5
 _OUT_USD_INDEX: Final = 6
 _MONTH_FORM: Final = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
+_DOC_NUMBER: Final = re.compile(r"^[A-Za-z0-9]+-[0-9]+$")
 
 
 class CompareFolder(Protocol):
@@ -69,6 +70,14 @@ class CompareFolders(Protocol):
 
 class CsvExists(ValueError):
     """The comparison CSV already exists in the chosen folder."""
+
+
+@dataclass(frozen=True)
+class ReportTarget:
+    """Where the comparison CSV goes and how its text cells are escaped (R-6.6)."""
+
+    csv_folder: str
+    escape: CellEscape
 
 
 @dataclass(frozen=True)
@@ -166,8 +175,8 @@ async def inventory_files(conn: AsyncConnection[Any], month: str) -> list[Invent
     start, end = _month_range(month)
     start_at = datetime(start.year, start.month, start.day, tzinfo=UTC)
     end_at = datetime(end.year, end.month, end.day, tzinfo=UTC)
-    # shortcut: the folder path carries no month; modified_at stands in until the owner says
-    # how the tree is laid out.
+    # shortcut: the month bounds are UTC and the folder path carries no month; modified_at
+    # stands in until the owner says how the tree is laid out.
     cur = await conn.execute(
         "SELECT drive_id, serie_numero, modified_at FROM reconcile_inventory "
         "WHERE modified_at >= %s AND modified_at < %s AND serie_numero IS NOT NULL "
@@ -176,21 +185,26 @@ async def inventory_files(conn: AsyncConnection[Any], month: str) -> list[Invent
     )
     files: list[InventoryFile] = []
     for drive_id, serie_numero, modified_at in await cur.fetchall():
-        local = modified_at.astimezone(UTC)
-        files.append(InventoryFile(drive_id, serie_numero, local.year, local.month))
+        month_utc = modified_at.astimezone(UTC)
+        files.append(InventoryFile(drive_id, serie_numero, month_utc.year, month_utc.month))
     return files
 
 
 async def doc_rows(conn: AsyncConnection[Any], month: str) -> list[DocRow]:
-    """Read the month's book rows that cite a document number (R-9.16)."""
+    """Read the month's non-gone book rows that cite a document number (R-9.16)."""
     start, end = _month_range(month)
     cur = await conn.execute(
         "SELECT id, parsed_doc FROM expenses_book_rows "
-        "WHERE parsed_doc IS NOT NULL AND row_date >= %s AND row_date < %s "
+        "WHERE parsed_doc IS NOT NULL AND state <> 'gone' "
+        "AND row_date >= %s AND row_date < %s "
         "ORDER BY id",
         (start, end),
     )
-    return [DocRow(row_id, parsed_doc) for row_id, parsed_doc in await cur.fetchall()]
+    return [
+        DocRow(row_id, parsed_doc)
+        for row_id, parsed_doc in await cur.fetchall()
+        if _DOC_NUMBER.match(parsed_doc) is not None
+    ]
 
 
 def _json(value: SheetLine | DbLine | InventoryFile | DocRow) -> dict[str, Any]:
@@ -226,18 +240,19 @@ async def run_compare(
     specs: Sequence[SheetSpec],
     month: str,
     folders: CompareFolders,
-    csv_folder: str,
+    target: ReportTarget,
 ) -> dict[str, int]:
     """Compare the month's sheets with the database, store the findings and put the CSV (R-9.16).
 
     Re-running a month replaces that month's rows in ``reconcile_compare`` in one transaction.
+    The findings commit with the caller's transaction, so a failed ``put_file`` rolls them back.
     Raises:
         ValueError: ``month`` is not ``YYYY-MM``.
-        CsvExists: the CSV already exists in ``csv_folder``.
+        CsvExists: the CSV already exists in ``target.csv_folder``.
     """
     start, end = _month_range(month)
     csv_name = f"reconcile_compare_{month}.csv"
-    if await folders.child(csv_folder, csv_name) is not None:
+    if await folders.child(target.csv_folder, csv_name) is not None:
         raise CsvExists(f"{csv_name} already exists in that folder; remove it first")
 
     sheet: list[SheetLine] = []
@@ -257,7 +272,6 @@ async def run_compare(
                 "INSERT INTO reconcile_compare (month, kind, detail) VALUES (%s, %s, %s)",
                 (month, kind, Jsonb(detail)),
             )
-
-    data = report_csv(comparison, orphans).encode("utf-8")
-    await folders.put_file(csv_folder, csv_name, data, CSV_MIME)
+        data = report_csv(comparison, orphans, target.escape).encode("utf-8")
+        await folders.put_file(target.csv_folder, csv_name, data, CSV_MIME)
     return _counts(findings)

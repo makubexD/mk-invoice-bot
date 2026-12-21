@@ -16,12 +16,14 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.kernel.storage import Cell
 from invoicebot.modules.expenses.reconcile_compare import (
     CsvExists,
+    ReportTarget,
     SheetSpec,
     db_lines,
     doc_rows,
     inventory_files,
     run_compare,
 )
+from invoicebot.text import escape_formula
 
 type Conn = AsyncConnection[Any]
 type Pool = AsyncConnectionPool[Conn]
@@ -29,6 +31,7 @@ type Pool = AsyncConnectionPool[Conn]
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 CSV_FOLDER = "csv-folder-id"
+TARGET = ReportTarget(CSV_FOLDER, escape_formula)
 
 
 class _ReadOnlySheets:
@@ -83,6 +86,15 @@ class _Folders:
         self.calls.append(("put_file", folder_id, name, mime))
         self.files[(folder_id, name)] = data
         return f"{folder_id}/{name}"
+
+
+class _FailingFolders(_Folders):
+    """A Drive folder fake whose CSV upload always fails."""
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        """Raise instead of storing the CSV."""
+        self.calls.append(("put_file", folder_id, name, mime))
+        raise RuntimeError("upload failed")
 
 
 @dataclass(frozen=True)
@@ -236,7 +248,7 @@ async def test_run_compare_stores_findings_and_puts_the_csv(db_pool: Pool) -> No
         folders = _Folders()
         specs = [SheetSpec("sheet-1", "Gastos", 7), SheetSpec("sheet-1", "Movimientos RK", 7)]
 
-        counts = await run_compare(conn, sheets, specs, month, folders, CSV_FOLDER)
+        counts = await run_compare(conn, sheets, specs, month, folders, TARGET)
 
         cur = await conn.execute(
             "SELECT kind, detail FROM reconcile_compare WHERE month = %s ORDER BY id", (month,)
@@ -318,8 +330,10 @@ async def test_run_compare_twice_replaces_only_that_months_rows(db_pool: Pool) -
             {("sheet-1", "Gastos"): [["BCP", "04/10/2025", "Extra", Decimal("9.00"), None, None, None]]}
         )
         specs = [SheetSpec("sheet-1", "Gastos", 7)]
-        first = await run_compare(conn, sheets, specs, month, _Folders(), CSV_FOLDER)
-        second = await run_compare(conn, sheets, specs, month, _Folders(), "csv-folder-2")
+        first = await run_compare(conn, sheets, specs, month, _Folders(), TARGET)
+        second = await run_compare(
+            conn, sheets, specs, month, _Folders(), ReportTarget("csv-folder-2", escape_formula)
+        )
 
         cur = await conn.execute(
             "SELECT month, kind FROM reconcile_compare WHERE month = ANY(%s) ORDER BY month, id",
@@ -358,7 +372,7 @@ async def test_run_compare_refuses_an_existing_csv(db_pool: Pool) -> None:
         folders = _Folders({(CSV_FOLDER, csv_name): "existing-file"})
 
         with pytest.raises(CsvExists, match=csv_name):
-            await run_compare(conn, sheets, [SheetSpec("sheet-1", "Gastos", 7)], month, folders, CSV_FOLDER)
+            await run_compare(conn, sheets, [SheetSpec("sheet-1", "Gastos", 7)], month, folders, TARGET)
 
         cur = await conn.execute("SELECT count(*) FROM reconcile_compare WHERE month = %s", (month,))
         found = await cur.fetchone()
@@ -402,6 +416,37 @@ async def test_readers_filter_the_month_and_documentless_rows(db_pool: Pool) -> 
             )
             await _book_row(
                 conn,
+                f"{prefix}doc-gone",
+                _Row(
+                    date(2025, 9, 6),
+                    "G",
+                    in_pen=Decimal("4.00"),
+                    state="gone",
+                    parsed_doc="F009-3",
+                ),
+            )
+            pending_doc = await _book_row(
+                conn,
+                f"{prefix}pending-doc",
+                _Row(
+                    date(2025, 9, 7),
+                    "(01_Foo) -- FACTURA PENDIENTE",
+                    in_pen=Decimal("5.00"),
+                    parsed_doc="FACTURAPENDIENTE",
+                ),
+            )
+            no_invoice_doc = await _book_row(
+                conn,
+                f"{prefix}no-invoice-doc",
+                _Row(
+                    date(2025, 9, 8),
+                    "(01_Foo) -- SIN FACTURA",
+                    in_pen=Decimal("6.00"),
+                    parsed_doc="SINFACTURA",
+                ),
+            )
+            await _book_row(
+                conn,
                 f"{prefix}doc-october",
                 _Row(date(2025, 10, 2), "F", in_pen=Decimal("4.00"), parsed_doc="F009-2"),
             )
@@ -419,17 +464,42 @@ async def test_readers_filter_the_month_and_documentless_rows(db_pool: Pool) -> 
         docs = await doc_rows(conn, month)
         files = await inventory_files(conn, month)
 
-        assert [line.id for line in lines] == [present, pending, doc]
+        assert [line.id for line in lines] == [present, pending, doc, pending_doc, no_invoice_doc]
         assert [(line.amount, line.currency) for line in lines] == [
             (Decimal("10.00"), "PEN"),
             (Decimal("5.00"), "USD"),
             (Decimal("3.00"), "PEN"),
+            (Decimal("5.00"), "PEN"),
+            (Decimal("6.00"), "PEN"),
         ]
         assert [(row.id, row.parsed_doc) for row in docs] == [(doc, "F009-1")]
         assert [(file.drive_id, file.serie_numero, file.year, file.month) for file in files] == [
             (f"{prefix}file", "F001-1", 2025, 9)
         ]
 
+        async with conn.transaction():
+            await _clear(conn, prefix, month)
+
+
+async def test_run_compare_failed_put_file_rolls_back_the_findings(db_pool: Pool) -> None:
+    """R-9.16: a failed put_file rolls back the findings after the connection context rolls back."""
+    prefix = "rc-test-6-"
+    month = "2025-06"
+    async with db_pool.connection() as conn, conn.transaction():
+        await _clear(conn, prefix, month)
+        await _book_row(conn, f"{prefix}row", _Row(date(2025, 6, 3), "Compra", in_pen=Decimal("7.00")))
+    sheets = _ReadOnlySheets(
+        {("sheet-1", "Gastos"): [["BCP", "04/06/2025", "Extra", Decimal("9.00"), None, None, None]]}
+    )
+    folders = _FailingFolders()
+
+    with pytest.raises(RuntimeError, match="upload failed"):
+        async with db_pool.connection() as conn:
+            await run_compare(conn, sheets, [SheetSpec("sheet-1", "Gastos", 7)], month, folders, TARGET)
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM reconcile_compare WHERE month = %s", (month,))
+        assert await cur.fetchone() == (0,)
         async with conn.transaction():
             await _clear(conn, prefix, month)
 
@@ -457,7 +527,7 @@ async def test_run_compare_ignores_sheet_lines_outside_the_month(db_pool: Pool) 
             [SheetSpec("sheet-1", "Gastos", 7)],
             month,
             _Folders(),
-            CSV_FOLDER,
+            TARGET,
         )
 
         cur = await conn.execute(
@@ -489,4 +559,4 @@ async def test_month_must_be_yyyy_mm(db_pool: Pool, month: str) -> None:
         with pytest.raises(ValueError, match="YYYY-MM"):
             await inventory_files(conn, month)
         with pytest.raises(ValueError, match="YYYY-MM"):
-            await run_compare(conn, _ReadOnlySheets({}), [], month, _Folders(), CSV_FOLDER)
+            await run_compare(conn, _ReadOnlySheets({}), [], month, _Folders(), TARGET)
