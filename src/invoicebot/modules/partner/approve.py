@@ -27,7 +27,7 @@ from invoicebot.modules.sales.approval import Rate
 from invoicebot.sunat.port import SunatPort, SunatUnavailable
 
 Conn = AsyncConnection[Any]
-type _DraftWriterSlot = CallableSlot[Callable[..., Awaitable[Any]]] | None
+type DraftWriterSlot = CallableSlot[Callable[..., Awaitable[Any]]] | None
 #: The plain sales "Enviar" label (screens_send.py), shared with the owner (R-PD10).
 _SALES_SEND_TEXT = "VE-131"
 
@@ -81,7 +81,7 @@ def _unit_prices(
     return prices, margin.quote_total(totals)
 
 
-async def _customer_name(conn: Conn, areas: frozenset[str], customer_id: int) -> str:
+async def customer_name(conn: Conn, areas: frozenset[str], customer_id: int) -> str:
     """The customer's short name through the catalog api, or "Cliente <id>" when unreadable."""
     try:
         party = await catalog_api.get_customer(conn, areas, customer_id)
@@ -90,42 +90,40 @@ async def _customer_name(conn: Conn, areas: frozenset[str], customer_id: int) ->
     return "Cliente " + str(customer_id) if party is None else party.short_name
 
 
-def _owner_button(name: str, quote_id: int, title: str) -> Button:
+def owner_button(name: str, quote_id: int, title: str) -> Button:
     """A button of an owner partner screen the admin hosts, without registering screens (R-PD10)."""
     return ScreenTable(ids.OWNER_PREFIX).button(name, title, quote_id)
 
 
-def _notice_buttons(task: TaskContext, quote_id: int, thread: str | None) -> tuple[Button, ...]:
+def notice_buttons(task: TaskContext, quote_id: int, thread: str | None) -> tuple[Button, ...]:
     """The buttons of PD-050 or PD-051 (R-PD10)."""
     if thread is None:
         return (
-            _owner_button("pickthread", quote_id, task.texts[texts_es.PICK_THREAD]),
+            owner_button("pickthread", quote_id, task.texts[texts_es.PICK_THREAD]),
             sales_api.send_button(quote_id, task.texts[texts_es.NEW_MAIL]),
         )
     return (
         sales_api.send_button(quote_id, task.texts[_SALES_SEND_TEXT]),
-        _owner_button("nothread", quote_id, task.texts[texts_es.NOT_THIS_THREAD]),
+        owner_button("nothread", quote_id, task.texts[texts_es.NOT_THIS_THREAD]),
     )
 
 
-async def _reply_in_thread(
+async def write_draft_and_notify(
     task: TaskContext,
     quote_id: int,
     approver: str,
     areas: frozenset[str],
-    slot: _DraftWriterSlot,
+    slot: DraftWriterSlot,
+    thread: str | None,
 ) -> None:
-    """Write the approved draft in the operation's thread and tell the owner (R-PD10)."""
+    """Write the approved draft in ``thread`` and tell the owner PD-050 or PD-051 (R-PD10)."""
     async with task.transaction() as conn:
         quote = await sales_api.get_quote(conn, quote_id)
         operation_id = await sales_api.quote_operation(conn, quote_id)
         operation = None if operation_id is None else await store.get_operation(conn, operation_id)
         if quote is None or operation is None:
             return
-        thread = operation.thread_id
-        if thread is None:
-            thread = await sales_api.request_thread(conn, quote_id)
-        customer = await _customer_name(conn, areas, quote.customer_id)
+        customer = await customer_name(conn, areas, quote.customer_id)
     writer = None if slot is None else slot.held
     if writer is None:
         return
@@ -142,11 +140,31 @@ async def _reply_in_thread(
         )
     text_id = texts_es.NO_THREAD if thread is None else texts_es.THREAD_FOUND
     async with task.transaction() as conn:
-        await task.notify(conn, approver, text_id, buttons=_notice_buttons(task, quote_id, thread), **values)
+        await task.notify(conn, approver, text_id, buttons=notice_buttons(task, quote_id, thread), **values)
+
+
+async def _reply_in_thread(
+    task: TaskContext,
+    quote_id: int,
+    approver: str,
+    areas: frozenset[str],
+    slot: DraftWriterSlot,
+) -> None:
+    """Write the approved draft in the operation's thread and tell the owner (R-PD10)."""
+    async with task.transaction() as conn:
+        quote = await sales_api.get_quote(conn, quote_id)
+        operation_id = await sales_api.quote_operation(conn, quote_id)
+        operation = None if operation_id is None else await store.get_operation(conn, operation_id)
+        if quote is None or operation is None:
+            return
+        thread = operation.thread_id
+        if thread is None:
+            thread = await sales_api.request_thread(conn, quote_id)
+    await write_draft_and_notify(task, quote_id, approver, areas, slot, thread)
 
 
 async def approve_with_rate(
-    ctx: ModuleContext, version_id: int, rate: Rate, draft_writer: _DraftWriterSlot = None
+    ctx: ModuleContext, version_id: int, rate: Rate, draft_writer: DraftWriterSlot = None
 ) -> Callable[[TaskContext], Awaitable[None]] | None:
     """Approve the pending version with ``rate`` and tell the owner and the collaborator (R-PD8).
 
@@ -203,7 +221,7 @@ async def approve_version(
     msg: InboundMessage,
     version_id: int,
     today: date,
-    draft_writer: _DraftWriterSlot = None,
+    draft_writer: DraftWriterSlot = None,
 ) -> None:
     """Aprobar: read today's SUNAT rate outside a transaction, then approve in one (R-PD8).
 

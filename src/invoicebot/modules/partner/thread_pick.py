@@ -6,20 +6,13 @@ stores the owner's choice and rewrites the approved draft through the draft slot
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from typing import Any
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.registry import ModuleContext, TaskContext
-from invoicebot.kernel.wiring import CallableSlot
 from invoicebot.modules.partner import ids, store, texts_es
-from invoicebot.modules.partner.approve import _customer_name as customer_name
-from invoicebot.modules.partner.approve import _notice_buttons as notice_buttons
-from invoicebot.modules.partner.approve import _owner_button as owner_button
+from invoicebot.modules.partner.approve import DraftWriterSlot, owner_button, write_draft_and_notify
 from invoicebot.modules.sales import api as sales_api
-
-type DraftWriterSlot = CallableSlot[Callable[..., Awaitable[Any]]] | None
 
 
 def _setthread_button(quote_id: int, index: int) -> Button:
@@ -41,47 +34,12 @@ async def _live_quote(ctx: ModuleContext, quote_id: int) -> tuple[sales_api.Quot
     return None if operation is None else (quote, operation)
 
 
-async def _rewrite_draft(
-    task: TaskContext,
-    quote_id: int,
-    thread: str | None,
-    approver: str,
-    areas: frozenset[str],
-    slot: DraftWriterSlot,
-) -> None:
-    """Write the approved draft in ``thread`` and tell the owner PD-050 or PD-051 (R-PD10)."""
-    async with task.transaction() as conn:
-        quote = await sales_api.get_quote(conn, quote_id)
-        operation_id = await sales_api.quote_operation(conn, quote_id)
-        operation = None if operation_id is None else await store.get_operation(conn, operation_id)
-        if quote is None or operation is None:
-            return
-        customer = await customer_name(conn, areas, quote.customer_id)
-    writer = None if slot is None else slot.held
-    if writer is None:
-        return
-    result = await writer(task, quote_id, thread, sales_api.By(approver, task.now()))
-    if result is None:
-        return
-    values: dict[str, Any] = {"operation": operation.number, "link": result.link}
-    if thread is not None:
-        values.update(
-            subject=result.subject,
-            customer=customer,
-            count=result.count,
-            file=result.file_name,
-        )
-    text_id = texts_es.NO_THREAD if thread is None else texts_es.THREAD_FOUND
-    async with task.transaction() as conn:
-        await task.notify(conn, approver, text_id, buttons=notice_buttons(task, quote_id, thread), **values)
-
-
 def _after_rewrite(ctx: ModuleContext, slot: DraftWriterSlot, quote_id: int, thread: str | None) -> None:
     """Register the draft rewrite in ``thread`` after this message commits (R-PD10)."""
     approver, areas = ctx.person, ctx.areas
 
     async def job(task: TaskContext) -> None:
-        await _rewrite_draft(task, quote_id, thread, approver, areas, slot)
+        await write_draft_and_notify(task, quote_id, approver, areas, slot, thread)
 
     ctx.after_commit(job)
 
