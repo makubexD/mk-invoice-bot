@@ -28,10 +28,12 @@ import logging
 import secrets
 import sys
 import tempfile
+import uuid
+from collections import Counter
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -118,12 +120,14 @@ from invoicebot.erp_seams import (
 from invoicebot.expenses_load import LoadRun as BookLoadRun
 from invoicebot.expenses_load import google_seams
 from invoicebot.expenses_load import run_load as run_book_load
-from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
+from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult, MailboxError
+from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
+from invoicebot.filetext import HelperReader
 from invoicebot.google_scopes import erp_google_scopes
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.files import MediaSlot
+from invoicebot.kernel.files import FileReader, MediaSlot
 from invoicebot.kernel.menu import module_menus
 from invoicebot.kernel.module_setup import effective_erp_config, sunat_lookups
 from invoicebot.kernel.registry import ModuleState, Registry
@@ -134,7 +138,17 @@ from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.logging import configure_logging
 from invoicebot.module_switch import SwitchRequest, switch_module
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
+from invoicebot.modules.bank.api import statement_rule
+from invoicebot.modules.bank.settings import BankAccount, BankSettings
 from invoicebot.modules.catalog.api import CatalogSettings
+from invoicebot.modules.expenses.mailbox_dry_run import (
+    DryRunMailbox,
+    ReportSink,
+    ReportTarget,
+    Row,
+    Run,
+)
+from invoicebot.modules.expenses.mailbox_dry_run import scan as scan_mailbox
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reconcile_inventory import (
@@ -151,7 +165,9 @@ from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
 from invoicebot.pipeline.outgoing import queue_rate_limited_owner_alert
 from invoicebot.pipeline.pending_auth import GOOGLE, MICROSOFT
 from invoicebot.pipeline.resume import resume_waiting
+from invoicebot.queue.worker import HEAVY
 from invoicebot.rules.messages_es import MESSAGES, WEBHOOK_WATCH_REASON_DESC
+from invoicebot.sandbox import helper_prefixes, hidden_dirs, passfile_path
 from invoicebot.secrets import Secrets, SecretStore, load_identity
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
@@ -162,6 +178,7 @@ from invoicebot.store.db import create_pool
 from invoicebot.store.reset import ResetBusy
 from invoicebot.sunat.factory import build_port
 from invoicebot.sunat.port import SunatPort
+from invoicebot.text import escape_formula
 
 _SAMPLE = TypeAdapter(FetchInvoice)
 #: How long the Google sign-in waits for the browser's redirect (D128).
@@ -234,7 +251,13 @@ def main(
         return _auth_microsoft(parser, resolved, cfg, args.account, token_provider_factory)
     if args.command == "auth-google":
         return _auth_google(parser, resolved, cfg, args, show, http_transport)
-    if args.command in {"google-setup", "catalog-load", "expenses-book-load", "reconcile-inventory"}:
+    if args.command in {
+        "google-setup",
+        "catalog-load",
+        "expenses-book-load",
+        "reconcile-inventory",
+        "mailbox-dry-run",
+    }:
         return _google_command(parser, resolved, cfg, args, show, http_transport)
     if args.command in {"telegram", "whatsapp"}:
         channel_command = _telegram if args.command == "telegram" else _whatsapp
@@ -283,6 +306,7 @@ def _add_load_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
         "--dry-run", action="store_true", help="count everything, but save nothing and tell no one"
     )
     _add_reconcile_parser(subparsers)
+    _add_mailbox_dry_run_parser(subparsers)
 
 
 def _add_telegram_alert_parser(
@@ -304,6 +328,18 @@ def _add_reconcile_parser(subparsers: argparse._SubParsersAction[argparse.Argume
             "Drive folder id where reconcile_inventory.csv is written; must be a private folder "
             "outside Empresa; none, no CSV is written"
         ),
+    )
+
+
+def _add_mailbox_dry_run_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add ``mailbox-dry-run`` (R-9.16)."""
+    dry_run = subparsers.add_parser(
+        "mailbox-dry-run",
+        help="report what expenses filing would do with the mailbox since a date (R-9.16)",
+    )
+    dry_run.add_argument("--since", required=True, help="first day to read, YYYY-MM-DD")
+    dry_run.add_argument(
+        "--csv-folder", required=True, help="private Drive folder id where mailbox_dry_run.csv is written"
     )
 
 
@@ -609,6 +645,8 @@ def _google_command(
         return _book_load(parser, settings, cfg, args, show, transport)
     if args.command == "reconcile-inventory":
         return _reconcile_inventory(parser, settings, cfg, args, show, transport)
+    if args.command == "mailbox-dry-run":
+        return _mailbox_dry_run(parser, settings, cfg, args, show, transport)
     return _google_setup(parser, settings, cfg, args, transport)
 
 
@@ -772,6 +810,177 @@ async def _run_reconcile_inventory(
     for line in count_lines(counts):
         show(line)
     return 0
+
+
+#: What the terminal shows when the mailbox dry run fails; the failure's class name only.
+_DRY_RUN_FAILED = "mailbox-dry-run: the dry run failed ({kind})"
+
+
+@dataclass(frozen=True)
+class _DryRunRequest:
+    """What ``mailbox-dry-run`` runs with, read from the CLI and ``erp.yaml`` (R-9.16)."""
+
+    account: str
+    mailbox_account: str
+    accounts: tuple[BankAccount, ...]
+    since: date
+    csv_folder: str
+
+
+def _mailbox_dry_run(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Run the mailbox dry run (R-9.16); exit 2 when arguments or settings are missing."""
+    if GOOGLE_ID_PATTERN.fullmatch(args.csv_folder) is None:
+        parser.error("--csv-folder must be a Drive folder id")
+    since = _since_date(parser, args.since)
+    try:
+        erp = _erp_in_use(settings)
+        expenses = ExpenseSettings.from_erp(erp)
+        bank = BankSettings.from_erp(erp)
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(f"erp.yaml cannot be read for the mailbox dry run ({type(error).__name__})")
+    if cfg.google is None:
+        parser.error("the google settings are missing")
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set for the mailbox dry run")
+    if settings.secrets_path is None or settings.age_identity_path is None:
+        parser.error("SECRETS_PATH and AGE_IDENTITY_PATH must be set for the mailbox dry run")
+    request = _DryRunRequest(
+        account=expenses.account,
+        mailbox_account=expenses.mailbox_account,
+        accounts=bank.accounts,
+        since=since,
+        csv_folder=args.csv_folder,
+    )
+    return asyncio.run(_run_mailbox_dry_run(settings, cfg, request, show=show, transport=transport))
+
+
+def _since_date(parser: argparse.ArgumentParser, value: str) -> date:
+    """Return ``value`` as a ``YYYY-MM-DD`` date, refusing any other shape."""
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        parser.error("--since must be a date (YYYY-MM-DD)")
+    if parsed.isoformat() != value:
+        parser.error("--since must be a date (YYYY-MM-DD)")
+    return parsed
+
+
+@asynccontextmanager
+async def _open_mailbox_dry_run(
+    settings: Settings,
+    cfg: Config,
+    drive_account: str,
+    mailbox_account: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncIterator[tuple[DryRunMailbox, ReportSink, FileReader]]:
+    """Yield the read-only mailbox, the Drive CSV sink and the expenses file reader (R-9.16)."""
+    google = cfg.google
+    if google is None or settings.secrets_path is None or settings.age_identity_path is None:
+        raise ValueError("mailbox-dry-run needs google settings and the age store")
+    store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
+    clients = oauth_clients(store, google.client_id, google.web_client_id)
+    prefixes = helper_prefixes(
+        settings.helper_sandbox,
+        hidden_dirs(
+            [
+                settings.config_path,
+                settings.secrets_path,
+                settings.age_identity_path,
+                passfile_path(settings.database_url),
+            ]
+        ),
+        settings.helper_tmp_mb,
+        settings.data_dir,
+    )
+    async with httpx.AsyncClient(transport=transport, timeout=google.timeout_s) as http:
+        identity = load_identity(settings.age_identity_path)
+        tokens = {
+            account: GoogleTokens(
+                http,
+                clients,
+                account,
+                google_token_path(settings.data_dir, account),
+                identity,
+                google.timeout_s,
+            )
+            for account in {drive_account, mailbox_account}
+        }
+        yield (
+            GmailMailbox(
+                http,
+                tokens[mailbox_account],
+                mailbox_account,
+                google.timeout_s,
+                google.max_message_bytes,
+            ),
+            GoogleFolders(http, tokens[drive_account], account=drive_account),
+            HelperReader(cfg.extraction, cfg.limits.media, prefixes.image, HEAVY),
+        )
+
+
+async def _run_mailbox_dry_run(
+    settings: Settings,
+    cfg: Config,
+    request: _DryRunRequest,
+    *,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Run the scan and commit its rows; return 0 done, 1 when Drive, Mail or the database failed."""
+    if settings.database_url is None:
+        raise ValueError("mailbox-dry-run needs DATABASE_URL")
+    pool = create_pool(settings.database_url)
+    try:
+        await pool.open(wait=True)
+        async with (
+            _open_mailbox_dry_run(
+                settings, cfg, request.account, request.mailbox_account, transport=transport
+            ) as (mailbox, sink, reader),
+            pool.connection() as conn,
+            conn.transaction(),
+        ):
+            rows = await scan_mailbox(
+                mailbox,
+                reader,
+                conn,
+                ReportTarget(sink=sink, csv_folder=request.csv_folder, escape=escape_formula),
+                run=Run(request.since, uuid.uuid4()),
+                statement_rule=statement_rule(request.accounts),
+            )
+    except (
+        AuthRequired,
+        GoogleError,
+        MailboxError,
+        StorageUnavailable,
+        ValueError,
+        httpx.HTTPError,
+        psycopg.Error,
+        psycopg_pool.PoolTimeout,
+    ) as err:
+        show(_DRY_RUN_FAILED.format(kind=type(err).__name__))
+        return 1
+    finally:
+        await pool.close()
+    show(_dry_run_report_line(rows))
+    return 0
+
+
+def _dry_run_report_line(rows: Sequence[Row]) -> str:
+    """Return the one summary line: rows per status and whether the report is capped (R-9.16)."""
+    counts = Counter(row.status for row in rows)
+    capped = any(row.reason == "capped" for row in rows)
+    return (
+        f"ok: {counts['ok']}, needs-human: {counts['needs-human']}, "
+        f"duplicate: {counts['duplicate']}, capped: {'yes' if capped else 'no'}"
+    )
 
 
 def _auth_google(
