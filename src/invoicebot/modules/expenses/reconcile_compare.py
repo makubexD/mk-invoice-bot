@@ -235,7 +235,7 @@ async def run_compare(
         ValueError: ``month`` is not ``YYYY-MM``.
         CsvExists: the CSV already exists in ``csv_folder``.
     """
-    _month_range(month)
+    start, end = _month_range(month)
     csv_name = f"reconcile_compare_{month}.csv"
     if await folders.child(csv_folder, csv_name) is not None:
         raise CsvExists(f"{csv_name} already exists in that folder; remove it first")
@@ -243,7 +243,9 @@ async def run_compare(
     sheet: list[SheetLine] = []
     for spec in specs:
         cells = await sheets.read(spec.spreadsheet_id, spec.tab, spec.first_row, None, "A", "G")
-        sheet.extend(sheet_lines(cells, spec.tab, spec.first_row))
+        sheet.extend(
+            line for line in sheet_lines(cells, spec.tab, spec.first_row) if start <= line.row_date < end
+        )
     comparison = compare_lines(sheet, await db_lines(conn, month))
     orphans = compare_files(await inventory_files(conn, month), await doc_rows(conn, month))
     findings = _findings(comparison, orphans)

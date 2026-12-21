@@ -434,6 +434,50 @@ async def test_readers_filter_the_month_and_documentless_rows(db_pool: Pool) -> 
             await _clear(conn, prefix, month)
 
 
+async def test_run_compare_ignores_sheet_lines_outside_the_month(db_pool: Pool) -> None:
+    """R-9.16: sheet lines dated outside the month are not reported as only_sheet."""
+    prefix = "rc-test-5-"
+    month = "2025-11"
+    async with db_pool.connection() as conn:
+        async with conn.transaction():
+            await _clear(conn, prefix, month)
+
+        sheets = _ReadOnlySheets(
+            {
+                ("sheet-1", "Gastos"): [
+                    ["BCP", "01/10/2025", "Mes anterior", Decimal("1.00"), None, None, None],
+                    ["BCP", "15/11/2025", "Del mes", Decimal("2.00"), None, None, None],
+                    ["BCP", "01/12/2025", "Mes siguiente", Decimal("3.00"), None, None, None],
+                ]
+            }
+        )
+        counts = await run_compare(
+            conn,
+            sheets,
+            [SheetSpec("sheet-1", "Gastos", 7)],
+            month,
+            _Folders(),
+            CSV_FOLDER,
+        )
+
+        cur = await conn.execute(
+            "SELECT kind, detail FROM reconcile_compare WHERE month = %s ORDER BY id", (month,)
+        )
+        stored = await cur.fetchall()
+
+        assert counts == {
+            "only_sheet": 1,
+            "only_db": 0,
+            "amount": 0,
+            "orphan_file": 0,
+            "orphan_row": 0,
+        }
+        assert [(kind, detail["concept"]) for kind, detail in stored] == [("only_sheet", "Del mes")]
+
+        async with conn.transaction():
+            await _clear(conn, prefix, month)
+
+
 @pytest.mark.parametrize("month", ["2025-7", "2025-13", "2025-00", "julio", "2025-07-01"])
 async def test_month_must_be_yyyy_mm(db_pool: Pool, month: str) -> None:
     """R-9.16: a month not in YYYY-MM shape raises ValueError before any read or write."""
