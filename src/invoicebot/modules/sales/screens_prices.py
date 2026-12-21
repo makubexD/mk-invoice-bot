@@ -146,18 +146,57 @@ async def _type_one(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
         return
     for line in await drafts.lines_of(ctx, quote):
         if str(drafts.token(line)) == token:
-            await _ask_price(ctx, quote, line.text)
+            await _ask_price(ctx, quote, line)
             return
 
 
-async def _ask_price(ctx: ModuleContext, quote: records.Quote, product: str) -> None:
-    await ctx.set_focus(ONE, {"quote": quote.id, "line": product})
+async def _ask_price(ctx: ModuleContext, quote: records.Quote, line: records.Line) -> None:
+    """VE-539 with the last sale price as a hint when there is one, else VE-028 (R-Q27)."""
+    await ctx.set_focus(ONE, {"quote": quote.id, "line": line.text})
+    last = await _last_price(ctx, quote, line)
+    if last is None:
+        await ctx.reply(
+            "VE-028",
+            product=line.text,
+            currency=quote.currency,
+            buttons=(_reprice_button(ctx, quote.id),),
+        )
+        return
+    hint = button("hint", ctx.texts["VE-540"], f"{quote.id}_{drafts.token(line)}")
     await ctx.reply(
-        "VE-028",
-        product=product,
+        "VE-539",
+        product=line.text,
         currency=quote.currency,
-        buttons=(_reprice_button(ctx, quote.id),),
+        last=drafts.money(quote.currency, last),
+        buttons=(hint, _reprice_button(ctx, quote.id)),
     )
+
+
+async def _last_price(ctx: ModuleContext, quote: records.Quote, line: records.Line) -> Decimal | None:
+    """The line's last sale price in this currency; none for a line without a product (R-Q27)."""
+    if line.product_id is None:
+        return None
+    return await records.last_sale_price(
+        ctx.conn, line.product_id, quote.currency, quote.customer_id, quote.id
+    )
+
+
+@screen("hint")
+async def _use_hint(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Usar último" of the line ``<quote>_<token>``: re-read its hint now and save it (R-Q27)."""
+    quote_id, _, token = arg.partition("_")
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, quote_id)) is None:
+        return
+    kept = await drafts.lines_of(ctx, quote)
+    line = next((one for one in kept if str(drafts.token(one)) == token), None)
+    if line is None:
+        return
+    last = await _last_price(ctx, quote, line)
+    if last is None:
+        await _ask_price(ctx, quote, line)
+        return
+    priced = [replace(one, price=last) if drafts.token(one) == drafts.token(line) else one for one in kept]
+    await _save(ctx, seams, msg, quote, priced)
 
 
 @screen("typed")
@@ -240,7 +279,7 @@ async def _priced(ctx: ModuleContext, quote: records.Quote) -> None:
     kept = await records.version_lines(ctx.conn, version.id)
     missing = next((line for line in kept if line.price is None), None)
     if missing is not None:
-        await _ask_price(ctx, quote, missing.text)
+        await _ask_price(ctx, quote, missing)
         return
     await _compared(ctx, quote, version, kept)
     await screens_send.ask_terms(ctx, quote)

@@ -106,6 +106,18 @@ async def _prices(pool: Pool) -> list[tuple[str, Decimal | None]]:
         return list(await cursor.fetchall())
 
 
+async def _draft_prices(pool: Pool) -> list[tuple[str, Decimal | None]]:
+    """The lines of the draft only, not those of an earlier sale."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT l.text, l.price FROM sales_lines l "
+            "JOIN sales_versions v ON v.id = l.version_id "
+            "JOIN sales_quotes q ON q.id = v.quote_id "
+            "WHERE q.state = 'draft' ORDER BY l.position"
+        )
+        return list(await cursor.fetchall())
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_soles_are_suggested_from_cost_and_margin(
     db_pool: Pool, tmp_path: Path, channel: Channel
@@ -448,6 +460,121 @@ async def _sold_quote(
         await conn.execute("UPDATE sales_quotes SET state = %s WHERE id = %s", (state, quote.id))
         await conn.execute("UPDATE sales_versions SET sent_at = %s WHERE quote_id = %s", (sent_at, quote.id))
     return quote.id
+
+
+async def _sold_for(pool: Pool, product: int, customer: int, price: Decimal) -> None:
+    """A sent sale of ``product`` to ``customer`` at ``price``."""
+    quote_id = await _sold_quote(pool, price, customer=customer)
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE sales_lines SET product_id = %s WHERE version_id IN "
+            "(SELECT id FROM sales_versions WHERE quote_id = %s)",
+            (product, quote_id),
+        )
+
+
+async def _draft_line(pool: Pool, name: str) -> tuple[int, int]:
+    """The customer of the open draft and the product id of its line ``name``."""
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT q.customer_id, l.product_id FROM sales_quotes q "
+            "JOIN sales_versions v ON v.quote_id = q.id "
+            "JOIN sales_lines l ON l.version_id = v.id "
+            "WHERE q.state = 'draft' AND l.text = %s",
+            (name,),
+        )
+        row = await cursor.fetchone()
+    assert row is not None
+    return int(row[0]), int(row[1])
+
+
+async def _hinted(
+    pool: Pool, tmp_path: Path, channel: Channel, price: Decimal = Decimal("8")
+) -> tuple[CatalogChat, Any]:
+    """A draft asking for the price of a line sold before at ``price`` to the same customer."""
+    chat, replies = await _quoted(pool, tmp_path, channel, "PEN", "5 agua ejemplo 1 l", FakeSheet())
+    assert replies[-1].rule_id == "VE-028"
+    customer, product = await _draft_line(pool, "Agua Ejemplo 1 L")
+    await _sold_for(pool, product, customer, price)
+    replies = await chat.press(_button(replies, "Volver"))
+    return chat, await chat.press(_button(replies, "Poner precios ya"))
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_price_question_hints_the_last_sale_and_uses_it(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q27: VE-539 with the last price; "Usar último" prices the line and goes on (VE-026, VE-029)."""
+    chat, replies = await _hinted(db_pool, tmp_path, channel)
+
+    assert replies[-1].rule_id == "VE-539"
+    assert "Agua Ejemplo 1 L" in replies[-1].text
+    assert "S/ 8.00" in replies[-1].text
+    assert [b.title for b in replies[-1].buttons] == ["Usar último", "Volver"]
+    replies = await chat.press(_button(replies, "Usar último"))
+
+    assert [r.rule_id for r in replies] == ["VE-026", "VE-029"]
+    assert await _draft_prices(db_pool) == [("Agua Ejemplo 1 L", Decimal("8"))]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_typing_another_price_at_the_hint_still_works(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q27: a price typed at VE-539 is saved instead of the hint."""
+    chat, replies = await _hinted(db_pool, tmp_path, channel)
+    assert replies[-1].rule_id == "VE-539"
+
+    replies = await chat.send("12")
+
+    assert [r.rule_id for r in replies] == ["VE-026", "VE-029"]
+    assert await _draft_prices(db_pool) == [("Agua Ejemplo 1 L", Decimal("12"))]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_without_an_earlier_sale_the_price_question_is_ve_028(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q27: no earlier sale: VE-028 and no "Usar último"."""
+    _chat, replies = await _quoted(db_pool, tmp_path, channel, "PEN", "5 agua ejemplo 1 l", FakeSheet())
+
+    assert replies[-1].rule_id == "VE-028"
+    assert [b.title for b in replies[-1].buttons] == ["Volver"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_line_without_a_product_gets_no_hint(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-Q27: no hint for a line without a product, even when its name sold before."""
+    chat, replies = await _quoted(
+        db_pool, tmp_path, channel, "PEN", "10 gaseosa ejemplo 500 ml\n5 agua ejemplo 1 l", FakeSheet()
+    )
+    customer, product = await _draft_line(db_pool, "Agua Ejemplo 1 L")
+    await _sold_for(db_pool, product, customer, Decimal("8"))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_lines SET product_id = NULL WHERE text = %s", ("Agua Ejemplo 1 L",))
+
+    replies = await chat.press(_button(replies, "Usar sugerido"))
+
+    assert replies[-1].rule_id == "VE-028"
+    assert [b.title for b in replies[-1].buttons] == ["Volver"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_the_hint_question_goes_to_the_price_summary(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q27: "Volver" on VE-539 still shows the price summary (VE-019)."""
+    chat, replies = await _quoted(
+        db_pool, tmp_path, channel, "PEN", "10 gaseosa ejemplo 500 ml\n5 agua ejemplo 1 l", FakeSheet()
+    )
+    customer, product = await _draft_line(db_pool, "Agua Ejemplo 1 L")
+    await _sold_for(db_pool, product, customer, Decimal("8"))
+    replies = await chat.press(_button(replies, "Usar sugerido"))
+    assert replies[-1].rule_id == "VE-539"
+
+    replies = await chat.press(_button(replies, "Volver"))
+
+    assert replies[-1].rule_id == "VE-019"
 
 
 async def test_last_sale_prefers_the_same_customer_over_a_newer_one(db_pool: Pool) -> None:
