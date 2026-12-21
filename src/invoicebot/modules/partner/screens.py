@@ -128,6 +128,7 @@ async def _menu(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: s
     name = await _person_name(ctx)
     company_name = await _company_name(ctx, company)
     buttons = (
+        button("new", ctx.texts[texts_es.NEW_QUOTE_BUTTON], 0),
         button("operations", ctx.texts[texts_es.OPERATIONS_BUTTON], 0),
         button("catalog", ctx.texts[texts_es.CATALOG_BUTTON], 0),
     )
@@ -222,3 +223,6 @@ def _number(arg: str) -> int | None:
     if not (arg.isascii() and arg.isdecimal() and len(arg) <= _DIGITS_MAX):
         return None
     return int(arg)
+
+
+from invoicebot.modules.partner import screens_build  # noqa: E402, F401  registers its screens

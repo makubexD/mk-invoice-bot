@@ -182,6 +182,16 @@ async def operation_in_company(conn: Conn, operation_id: int, company_id: int) -
     return bool(row is not None and row[0])
 
 
+async def operation_customer(conn: Conn, operation_id: int, company_id: int) -> int | None:
+    """The customer of an operation of the company, or None when it is absent or another company's (R-PD2)."""
+    cur = await conn.execute(
+        "SELECT customer_id FROM partner_operations WHERE id = %s AND company_id = %s",
+        (operation_id, company_id),
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
+
+
 async def quote_in_company(conn: Conn, quote_id: int, company_id: int) -> bool:
     """Whether the quotation hangs off an operation of the company (R-PD2)."""
     cur = await conn.execute(

@@ -56,4 +56,5 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         button_prefix=ids.PREFIX,
         handle=Handler(seams),
         catalog=texts_es.PARTNER,
+        text_steps=frozenset(screens.TABLE.steps),
     )

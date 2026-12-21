@@ -83,6 +83,7 @@ __all__ = [
     "SaleVersion",
     "accepted_sales",
     "adopt",
+    "append_line",
     "approve",
     "card_button",
     "close_versions",
@@ -216,6 +217,20 @@ async def start_quote(  # noqa: PLR0913  # the plan fixes this signature (step 7
     await set_operation(conn, quote.id, operation_id)
     await records.replace_lines(conn, by, quote, list(lines))
     return quote
+
+
+async def append_line(
+    conn: AsyncConnection[Any], by_person: str, now: datetime, quote_id: int, line: Line
+) -> None:
+    """Append one unpriced line to the quotation's current version (R-PD5)."""
+    if line.price is not None:
+        raise ValueError("a collaborator's quotation keeps unpriced lines")
+    quote = await records.get_quote(conn, quote_id, lock=True)
+    if quote is None:
+        raise LookupError(f"no quotation {quote_id}")
+    version = await records.current_version(conn, quote)
+    kept = await records.version_lines(conn, version.id)
+    await records.replace_lines(conn, By(by_person, now), quote, [*kept, line])
 
 
 async def quote_lines(conn: AsyncConnection[Any], quote_id: int) -> list[QuoteLine]:
