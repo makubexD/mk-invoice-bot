@@ -53,7 +53,7 @@ async def test_reconcile_inventory_upserts_once_and_writes_one_line_per_file(db_
                 ),
                 WalkedFile(
                     "reconcile-test-2",
-                    "20506151547_01_F066-00111061.PDF",
+                    "20000000001_01_F001-00000001.PDF",
                     "Lotes",
                     "2024-02-03T04:05:06.000Z",
                     2345,
@@ -63,7 +63,7 @@ async def test_reconcile_inventory_upserts_once_and_writes_one_line_per_file(db_
             eecc: (
                 WalkedFile(
                     "reconcile-test-4",
-                    "10098445931-31-EG03-623.pdf",
+                    "10000000006-31-EG01-001.pdf",
                     "",
                     "2024-03-04T05:06:07.000Z",
                     3456,
@@ -108,13 +108,13 @@ async def test_reconcile_inventory_upserts_once_and_writes_one_line_per_file(db_
         (
             "reconcile-test-2",
             "Empresa/Facturas/2024/Lotes",
-            "20506151547",
-            "F066-00111061",
+            "20000000001",
+            "F001-00000001",
             True,
             2345,
         ),
         ("reconcile-test-3", "Empresa/Facturas/2025", None, "E001-828", False, None),
-        ("reconcile-test-4", "Empresa/EECC", "10098445931", "EG03-623", True, 3456),
+        ("reconcile-test-4", "Empresa/EECC", "10000000006", "EG01-001", True, 3456),
         ("reconcile-test-5", "Empresa/Exportaciones", None, None, True, 4567),
     ]
     data = folders.files_in(csv_folder)[CSV_NAME]

@@ -10,11 +10,11 @@ from invoicebot.ops.reconcile_names import ParsedName, parse_name
     [
         ("Factura_F005-3500.pdf", ParsedName(ruc=None, serie_numero="F005-3500")),
         (
-            "20506151547_01_F066-00111061.PDF",
-            ParsedName(ruc="20506151547", serie_numero="F066-00111061"),
+            "20000000001_01_F001-00000001.PDF",
+            ParsedName(ruc="20000000001", serie_numero="F001-00000001"),
         ),
         ("FACTURA_E001-828.pdf", ParsedName(ruc=None, serie_numero="E001-828")),
-        ("10098445931-31-EG03-623.pdf", ParsedName(ruc="10098445931", serie_numero="EG03-623")),
+        ("10000000006-31-EG01-001.pdf", ParsedName(ruc="10000000006", serie_numero="EG01-001")),
         ("factura_f005-3500.pdf", ParsedName(ruc=None, serie_numero="F005-3500")),
         ("scan 001.pdf", ParsedName(ruc=None, serie_numero=None)),
     ],

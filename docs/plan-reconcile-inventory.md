@@ -17,9 +17,9 @@ after the owner's deploy). Tests: own tests plus ruff, mypy, lint-imports; never
 - **Table.** `reconcile_inventory(drive_id pk, folder_path, name, modified_at, size_bytes, supplier_ruc, serie_numero,
 seen_at default now())`. Rerun upserts by `drive_id`. Expand-only migration `0078`.
 - **Name parsing** (pure function, `ops/reconcile_names.py`): returns `(ruc, serie_numero)`, each `None` when absent.
-  Patterns: `Factura_F005-3500.pdf` -> (None, `F005-3500`); `20506151547_01_F066-00111061.PDF` -> (`20506151547`,
-  `F066-00111061`); `FACTURA_E001-828.pdf` -> (None, `E001-828`); `10098445931-31-EG03-623.pdf` -> (`10098445931`,
-  `EG03-623`); an unparseable name -> (None, None). A RUC is 11 digits starting with 10, 15, 17 or 20.
+  Patterns: `Factura_F005-3500.pdf` -> (None, `F005-3500`); `20000000001_01_F001-00000001.PDF` -> (`20000000001`,
+  `F001-00000001`); `FACTURA_E001-828.pdf` -> (None, `E001-828`); `10000000006-31-EG01-001.pdf` -> (`10000000006`,
+  `EG01-001`); an unparseable name -> (None, None). A RUC is 11 digits starting with 10, 15, 17 or 20.
 - **Output.** The table, plus a CSV (`reconcile_inventory.csv`) put in the Drive folder named by the new setting-free
   argument `--csv-folder <drive folder id>` (the owner's private folder; the id is passed on the command line, never
   stored in the repo). Without the argument no CSV is written. Terminal output is counts per folder and year only

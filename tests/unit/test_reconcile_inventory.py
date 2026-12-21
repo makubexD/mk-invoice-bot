@@ -47,7 +47,7 @@ FILES: dict[str, tuple[WalkedFile, ...]] = {
         ),
         WalkedFile(
             "synthetic-2",
-            "20506151547_01_F066-00111061.PDF",
+            "20000000001_01_F001-00000001.PDF",
             "Lotes",
             "2024-02-03T04:05:06.000Z",
             2345,
@@ -57,7 +57,7 @@ FILES: dict[str, tuple[WalkedFile, ...]] = {
     "eecc": (
         WalkedFile(
             "synthetic-4",
-            "10098445931-31-EG03-623.pdf",
+            "10000000006-31-EG01-001.pdf",
             "",
             "2024-03-04T05:06:07.000Z",
             3456,
@@ -75,9 +75,9 @@ EXPECTED_COUNTS = {
 
 EXPECTED_PARSED = {
     "synthetic-1": (None, "F005-3500"),
-    "synthetic-2": ("20506151547", "F066-00111061"),
+    "synthetic-2": ("20000000001", "F001-00000001"),
     "synthetic-3": (None, "E001-828"),
-    "synthetic-4": ("10098445931", "EG03-623"),
+    "synthetic-4": ("10000000006", "EG01-001"),
     "synthetic-5": (None, None),
 }
 
@@ -166,11 +166,11 @@ async def test_inventory_csv_has_a_header_and_one_line_per_file() -> None:
     assert by_id["synthetic-2"] == [
         "synthetic-2",
         "Empresa/Facturas/2024/Lotes",
-        "20506151547_01_F066-00111061.PDF",
+        "20000000001_01_F001-00000001.PDF",
         "2024-02-03T04:05:06.000Z",
         "2345",
-        "20506151547",
-        "F066-00111061",
+        "20000000001",
+        "F001-00000001",
     ]
     assert by_id["synthetic-3"] == [
         "synthetic-3",
@@ -215,7 +215,7 @@ async def test_inventory_walks_with_get_requests_only() -> None:
                     "files": [
                         {
                             "id": "synthetic-4",
-                            "name": "10098445931-31-EG03-623.pdf",
+                            "name": "10000000006-31-EG01-001.pdf",
                             "mimeType": "application/pdf",
                             "size": "3456",
                         }
