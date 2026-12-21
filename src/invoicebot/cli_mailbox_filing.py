@@ -26,6 +26,7 @@ from invoicebot.config.models import Config
 from invoicebot.erp_google.drive import GoogleFolders
 from invoicebot.erp_google.sheets import GoogleSheetRows
 from invoicebot.fetchers.base import MailboxError
+from invoicebot.kernel.advisory import BOOK_FILING_LOCK, hold
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import FileReader
 from invoicebot.kernel.storage import StorageUnavailable
@@ -54,6 +55,10 @@ from invoicebot.store.db import create_pool
 
 #: What the terminal shows first when ``--apply`` is not given.
 _DRY_RUN_LINE = "dry run: nothing was written"
+#: What the terminal shows when another run holds the book lock on ``mailbox-file --apply``.
+_FILE_LOCKED_LINE = "mailbox-file: another run holds the book lock"
+#: What the terminal shows when another run holds the book lock on ``mailbox-unfile --apply``.
+_UNFILE_LOCKED_LINE = "mailbox-unfile: another run holds the book lock"
 #: What the terminal shows when the book's tab is missing on ``--apply``.
 _MISSING_TAB_LINE = "mailbox-file: the book tab is missing"
 #: What the terminal shows when the filing fails; the failure's class name only.
@@ -225,43 +230,80 @@ def _outcome_exit_code(outcomes: Sequence[Outcome | UndoOutcome]) -> int:
     return 1 if any(outcome.action == _FAILED for outcome in outcomes) else 0
 
 
+async def _file_with_clients(
+    pool: psycopg_pool.AsyncConnectionPool, context: FilingContext, request: _FileRequest
+) -> int:
+    """Open the clients, check the book tab and file the batch; return the exit code (R-9.16)."""
+    async with context.open_clients(
+        context.settings,
+        context.cfg,
+        request.expenses.account,
+        request.expenses.mailbox_account,
+        transport=context.transport,
+    ) as (mailbox, folders, sheets, reader):
+        if request.expenses.book.tab not in await sheets.tabs(request.expenses.book.spreadsheet_id):
+            context.show(_MISSING_TAB_LINE)
+            return 1
+        if request.apply:
+            # Shown before the first write so a failure half-way still leaves the id to undo with.
+            context.show(f"batch id: {request.batch_id}")
+        outcomes = await file_batch(
+            pool,
+            _mail_source(request.bank, mailbox, reader, context.cfg.owner.ruc),
+            _filing_target(request.expenses, folders, sheets),
+            FilingRun(
+                run_id=request.run_id,
+                batch_id=request.batch_id,
+                message_ids=request.message_ids,
+                apply=request.apply,
+            ),
+        )
+    _print_outcomes(context.show, outcomes, _FILE_ACTIONS, apply=request.apply)
+    return _outcome_exit_code(outcomes)
+
+
 async def _run_file(context: FilingContext, request: _FileRequest) -> int:
-    """File the batch; 0 done, 1 when the tab is missing, a call or an outcome failed (R-9.16)."""
+    """File the batch; 0 done, 1 when locked, the tab is missing, a call or an outcome failed (R-9.16)."""
     if context.settings.database_url is None:
         raise ValueError("mailbox-file needs DATABASE_URL")
     pool = create_pool(context.settings.database_url)
     try:
         await pool.open(wait=True)
-        async with context.open_clients(
-            context.settings,
-            context.cfg,
-            request.expenses.account,
-            request.expenses.mailbox_account,
-            transport=context.transport,
-        ) as (mailbox, folders, sheets, reader):
-            if request.expenses.book.tab not in await sheets.tabs(request.expenses.book.spreadsheet_id):
-                context.show(_MISSING_TAB_LINE)
+        if not request.apply:
+            return await _file_with_clients(pool, context, request)
+        async with hold(pool, BOOK_FILING_LOCK) as acquired:
+            if not acquired:
+                context.show(_FILE_LOCKED_LINE)
                 return 1
-            if request.apply:
-                # Shown before the first write so a failure half-way still leaves the id to undo with.
-                context.show(f"batch id: {request.batch_id}")
-            outcomes = await file_batch(
-                pool,
-                _mail_source(request.bank, mailbox, reader, context.cfg.owner.ruc),
-                _filing_target(request.expenses, folders, sheets),
-                FilingRun(
-                    run_id=request.run_id,
-                    batch_id=request.batch_id,
-                    message_ids=request.message_ids,
-                    apply=request.apply,
-                ),
-            )
+            return await _file_with_clients(pool, context, request)
     except _FAILURES as err:
         context.show(_FILE_FAILED.format(kind=type(err).__name__))
         return 1
     finally:
         await pool.close()
-    _print_outcomes(context.show, outcomes, _FILE_ACTIONS, apply=request.apply)
+
+
+async def _undo_with_clients(
+    pool: psycopg_pool.AsyncConnectionPool,
+    context: FilingContext,
+    request: _UndoRequest,
+    expenses: ExpenseSettings,
+) -> int:
+    """Open the clients and undo the batch; return the exit code (R-9.16)."""
+    async with context.open_clients(
+        context.settings,
+        context.cfg,
+        expenses.account,
+        expenses.mailbox_account,
+        transport=context.transport,
+    ) as (_mailbox, folders, sheets, _reader):
+        outcomes = await undo_batch(
+            pool,
+            UndoTarget(trasher=folders, sheets=sheets, book=expenses.book),
+            batch_id=request.batch_id,
+            apply=request.apply,
+        )
+    _print_outcomes(context.show, outcomes, _UNDO_ACTIONS, apply=request.apply)
     return _outcome_exit_code(outcomes)
 
 
@@ -270,32 +312,24 @@ async def _run_unfile(
     request: _UndoRequest,
     expenses: ExpenseSettings,
 ) -> int:
-    """Undo the batch; 0 done, 1 when a call or an outcome failed (R-9.16)."""
+    """Undo the batch; 0 done, 1 when locked, a call or an outcome failed (R-9.16)."""
     if context.settings.database_url is None:
         raise ValueError("mailbox-unfile needs DATABASE_URL")
     pool = create_pool(context.settings.database_url)
     try:
         await pool.open(wait=True)
-        async with context.open_clients(
-            context.settings,
-            context.cfg,
-            expenses.account,
-            expenses.mailbox_account,
-            transport=context.transport,
-        ) as (_mailbox, folders, sheets, _reader):
-            outcomes = await undo_batch(
-                pool,
-                UndoTarget(trasher=folders, sheets=sheets, book=expenses.book),
-                batch_id=request.batch_id,
-                apply=request.apply,
-            )
+        if not request.apply:
+            return await _undo_with_clients(pool, context, request, expenses)
+        async with hold(pool, BOOK_FILING_LOCK) as acquired:
+            if not acquired:
+                context.show(_UNFILE_LOCKED_LINE)
+                return 1
+            return await _undo_with_clients(pool, context, request, expenses)
     except _FAILURES as err:
         context.show(_UNFILE_FAILED.format(kind=type(err).__name__))
         return 1
     finally:
         await pool.close()
-    _print_outcomes(context.show, outcomes, _UNDO_ACTIONS, apply=request.apply)
-    return _outcome_exit_code(outcomes)
 
 
 def mailbox_file(context: FilingContext, args: argparse.Namespace) -> int:
