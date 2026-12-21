@@ -5,12 +5,17 @@ Every function takes the caller's connection and never commits.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from psycopg import AsyncConnection
+from psycopg.rows import class_row
 
 from invoicebot.channels.base import Button
+from invoicebot.kernel import numbers
 from invoicebot.modules.sales import documents, figures, ids, mail_records, payments, records, rights
 from invoicebot.modules.sales.approval import (
     Rate,
@@ -26,6 +31,8 @@ from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.documents import Document
 from invoicebot.modules.sales.drive import pdf_link
 from invoicebot.modules.sales.records import (
+    Line,
+    Quote,
     Sale,
     SaleLine,
     SaleVersion,
@@ -42,10 +49,34 @@ from invoicebot.modules.sales.records import (
 )
 from invoicebot.modules.sales.replies import thread_link
 from invoicebot.modules.sales.screens import button
+from invoicebot.modules.sales.settings import DEFAULT_LANGUAGE, SalesSettings
+from invoicebot.modules.sales.texts_es import SALES
+
+#: The currency a collaborator's quotation starts in (R-PD6).
+_PARTNER_CURRENCY = "USD"
+#: The markup methods a version may carry (R-PD6).
+_MARKUP_METHODS = frozenset({"per_line", "on_total"})
+#: shortcut: start_quote takes no live sales settings, so it starts from the model's default validity.
+_DEFAULT_VALIDITY_DAYS = int(SalesSettings.model_fields["validity_days"].default)
+
+_QUOTE_LINES_SQL = """
+    SELECT l.id, l.position, l.text, l.quantity, l.product_id, l.unit, l.price, l.cost_pen,
+           l.cost_old, l.markup_pct
+    FROM sales_lines l
+    JOIN sales_versions v ON v.id = l.version_id
+    JOIN sales_quotes q ON q.id = v.quote_id AND v.version = q.current_version
+    WHERE q.id = %s
+    ORDER BY l.position
+"""
+_SET_MARKUP_SQL = "UPDATE sales_versions SET markup_method = %s, markup_pct = %s WHERE id = %s"
+_SET_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = %s WHERE version_id = %s AND position = %s"
+_CLEAR_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = NULL WHERE version_id = %s"
 
 __all__ = [
     "By",
     "Document",
+    "Line",
+    "QuoteLine",
     "Rate",
     "Sale",
     "SaleLine",
@@ -69,6 +100,7 @@ __all__ = [
     "next_version",
     "payment_button",
     "pdf_link",
+    "quote_lines",
     "rate_line",
     "reject",
     "release",
@@ -77,9 +109,27 @@ __all__ = [
     "sale_lines",
     "sale_versions",
     "sending",
+    "set_markup",
     "set_operation",
+    "start_quote",
     "thread_link",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class QuoteLine:
+    """One line of a quotation's current version, with its supplier cost and markup (R-PD5, R-PD6)."""
+
+    id: int
+    position: int
+    text: str
+    quantity: Decimal
+    product_id: int | None
+    unit: str | None
+    price: Decimal | None
+    cost_pen: Decimal | None
+    cost_old: bool
+    markup_pct: Decimal | None
 
 
 async def sending(conn: AsyncConnection[Any], quote_id: int) -> bool:
@@ -140,3 +190,58 @@ def new_version_button(quote_id: int, title: str) -> Button:
 def payment_button(quote_id: int, title: str) -> Button:
     """The button that starts registering a payment of the quotation."""
     return button("pay", title, quote_id)
+
+
+async def start_quote(  # noqa: PLR0913  # the plan fixes this signature (step 7)
+    conn: AsyncConnection[Any],
+    by_person: str,
+    now: datetime,
+    seams_series: numbers.Series,
+    *,
+    customer_id: int,
+    operation_id: int,
+    lines: Sequence[Line],
+) -> Quote:
+    """Create a collaborator's USD draft for an operation with its costed, unpriced lines (R-PD2, R-PD5).
+
+    The quotation starts with sales' default terms and validity (R-Q23) and is guarded from then on.
+    """
+    if any(line.price is not None for line in lines):
+        raise ValueError("a collaborator's quotation starts with unpriced lines")
+    by = By(by_person, now)
+    new = records.NewQuote(
+        customer_id, _PARTNER_CURRENCY, DEFAULT_LANGUAGE, SALES.text("VE-303"), _DEFAULT_VALIDITY_DAYS
+    )
+    quote = await records.create_quote(conn, by, new, seams_series)
+    await set_operation(conn, quote.id, operation_id)
+    await records.replace_lines(conn, by, quote, list(lines))
+    return quote
+
+
+async def quote_lines(conn: AsyncConnection[Any], quote_id: int) -> list[QuoteLine]:
+    """The lines of the quotation's current version in order, with cost and markup (R-PD5, R-PD6)."""
+    async with conn.cursor(row_factory=class_row(QuoteLine)) as cur:
+        await cur.execute(_QUOTE_LINES_SQL, (quote_id,))
+        return await cur.fetchall()
+
+
+async def set_markup(
+    conn: AsyncConnection[Any],
+    version_id: int,
+    method: str,
+    pct: Decimal | None,
+    line_pcts: Sequence[Decimal | None],
+) -> None:
+    """Store the version's markup method and percent and, for ``per_line``, each line's percent (R-PD6).
+
+    ``pct`` is the single percent of ``on_total``; ``line_pcts`` are the per-line percents in line
+    order. ``on_total`` clears any line percent left by an earlier choice.
+    """
+    if method not in _MARKUP_METHODS:
+        raise ValueError(f"unknown markup method: {method!r}")
+    await conn.execute(_SET_MARKUP_SQL, (method, pct, version_id))
+    if method == "on_total":
+        await conn.execute(_CLEAR_LINE_MARKUP_SQL, (version_id,))
+        return
+    for position, line_pct in enumerate(line_pcts, start=1):
+        await conn.execute(_SET_LINE_MARKUP_SQL, (line_pct, version_id, position))

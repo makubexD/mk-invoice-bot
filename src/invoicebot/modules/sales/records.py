@@ -69,6 +69,8 @@ class Line:
     unit: str | None = None
     price: Decimal | None = None
     cost_pen: Decimal | None = None
+    #: The line keeps a copied cost ("costo anterior", R-PD5).
+    cost_old: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,14 +154,15 @@ _VERSION_SQL = """
     FROM sales_versions WHERE quote_id = %s AND version = %s
 """
 _LINES_SQL = """
-    SELECT text, quantity, product_id, unit, price, cost_pen
+    SELECT text, quantity, product_id, unit, price, cost_pen, cost_old
     FROM sales_lines WHERE version_id = %s ORDER BY position
 """
 _DELETE_LINES_SQL = "DELETE FROM sales_lines WHERE version_id = %s"
 _INSERT_LINE_SQL = """
-    INSERT INTO sales_lines (version_id, position, text, quantity, product_id, unit, price, cost_pen)
+    INSERT INTO sales_lines
+        (version_id, position, text, quantity, product_id, unit, price, cost_pen, cost_old)
     VALUES (%(version_id)s, %(position)s, %(text)s, %(quantity)s, %(product_id)s, %(unit)s,
-            %(price)s, %(cost_pen)s)
+            %(price)s, %(cost_pen)s, %(cost_old)s)
 """
 _SET_FOLDER_SQL = "UPDATE sales_quotes SET folder_id = %s WHERE id = %s"
 _SET_FILE_SQL = (
