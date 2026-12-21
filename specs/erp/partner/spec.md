@@ -94,11 +94,12 @@ rate, an approval state, thread choice, filing of partner mail, a read-only cata
   so the next write appends it once. It never prints supplier cost or PEN amounts. Owner question Q4: the printed
   markup lets the customer work back to the supplier cost; the owner may choose to print the method only.
 - **R-PD10** `Enviar` on any quotation of a collaborator, by any caller, requires state `approved` and sends the
-  approved version only. A hand edit of the Google proforma detected at `Enviar` after approval (R-Q31) drops the
-  approval back to a new version in `pending_approval` (the file's edits are read into it, with no rate and no
-  approver); the approved version stays `approved`, nothing is sent, PD-041 goes to the owner again, and VE-040
-  shows the edited lines with `Ver PDF` and the card, never "Enviar así". An unguarded quotation keeps VE-040 with
-  "Enviar así". After approval the
+  approved version only. A hand edit of the Google proforma after approval (R-Q31) is taken by `drive` in the same
+  transaction as the new version in `pending_approval`, from any of `Enviar`, `Ver PDF`, the card and keep (the
+  file's edits are read into it, with no rate and no approver); the approved version stays `approved` and is never
+  rewritten, nothing is sent, PD-041 goes to the owner again, and VE-040 shows the edited lines with `Ver PDF` and
+  the card, never "Enviar así". A locked guarded version (`pending_approval` or `rejected`) takes no edit. An
+  unguarded quotation keeps VE-040 with "Enviar así". After approval the
   bot writes a Gmail draft reply with the PDF attached, in the operation's thread: `partner_operations.thread_id`
   if set, else the thread registered for the customer's request (R-Q24), else none (PD-051 offers `Elegir hilo`,
   listing the customer's registered threads, or a new mail). The draft is saved with the send id first (R-Q9) and
@@ -196,3 +197,5 @@ mock-up review; they are editable in /admin.
 2. May a collaborator see the amounts received on a linked quotation, or only that it is linked?
 3. A collaborator gets a chat notice on `Devolver con nota`, or only on the next open?
 4. Print the markup %: it lets the customer compute the supplier cost. Print the method only?
+5. A price typed by hand into the sheet is replaced at re-approval by cost / rate x (1 + markup); only text,
+   quantity and terms survive. Is that acceptable?
