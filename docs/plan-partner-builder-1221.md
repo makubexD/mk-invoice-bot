@@ -173,18 +173,12 @@ cost source keeps the old cost and is marked; old `markup_pct` and `rate` are no
 company's quotation is not listed and its id answers PD-070.
 Test: `uv run pytest -q tests/integration/test_partner_build_copy.py`.
 
-## Step 10: Supplier quote source `[worker]`
+## Step 10: Supplier quote source `[inline: no data model to read]`
 
-Files: `src/invoicebot/modules/partner/screens_build.py`, `src/invoicebot/modules/purchases/api.py` (read only if
-`costs` is missing; check first with `grep -n "def costs" src/invoicebot/modules/purchases/api.py`),
-`tests/integration/test_partner_build_supplier.py` (new).
-
-`Desde la cotización del proveedor` lists supplier quotes received for the operation (`purchases.api.costs`, E5c),
-PD-022; picking one copies description, quantity and cost in PEN; USD supplier prices are converted by the R-Q26 rule
-(as `sales.pricing` does). If `purchases.api` has no listing by operation, stop and report: do not invent one.
-Tests (`R-PD5`): PEN quote copied as is; USD quote converted at the day's rate by the same function sales uses;
-nothing received: PD-027.
-Test: `uv run pytest -q tests/integration/test_partner_build_supplier.py`.
+`purchases.api.costs(conn, number, igv_pct)` is keyed by a sale quotation number (purchase requests made for a sale),
+not by an operation, and there is no list of supplier quotes received per operation. Building PD-022 would mean
+inventing a purchases listing, which the plan forbids. The `Desde el proveedor` button stays on its PD-027 reply and the
+gap goes in the PR as an owner and spec question (what is "the supplier quote received for the operation"?). No code.
 
 ## Step 11: Markup screens and preview `[worker]`
 
