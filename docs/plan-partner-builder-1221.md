@@ -196,47 +196,67 @@ Tests (`R-PD6`, `R-PD7`): valid and invalid inputs on both methods (PD-034 keeps
 the preview total equals the sum of the rounded line totals at the fake rate; `SunatUnavailable` gives PD-046.
 Test: `uv run pytest -q tests/integration/test_partner_markup.py`.
 
-## Step 12: Submit to the owner `[worker]`
+## Step 12: Owner routing: readers and the shared prefix `[worker]`
+
+Files: `src/invoicebot/modules/partner/ids.py`, `src/invoicebot/modules/admin/handler.py`, `src/invoicebot/kernel/readers.py`,
+`tests/unit/test_kernel_readers_partner.py`.
+
+The owner does not hold `colaborador`, so a notice from the partner module with `pd_` buttons would not be pressable
+by them. Owner presses go through the admin-hosted owner table (`partner_api.owner_table(prefix)`, handler.py
+`PARTNER_OWNER_PREFIX`). Put the prefix in `partner/ids.py` as `OWNER_PREFIX = "ad_pco_"` (same value as today) and
+make `admin/handler.py` use it instead of its own literal; the module that sends the owner's notice then builds its
+buttons with `ids.OWNER_PREFIX` (no import of admin from partner). In `readers.py`: owner-bound texts PD-035, PD-036,
+PD-041, PD-042, PD-044 join `PARTNER_OWNER_TEXTS` (readable with `admin`); PD-046 and PD-049 go to both the
+collaborator and the owner: add `PARTNER_SHARED_TEXTS = {"PD-046","PD-049"}`, readable by `admin` or by the prefix area
+like `PARTNER_REFUSAL`.
+Tests (real `Reader`, no outbox fake): the owner (`admin`) may read PD-035, PD-036, PD-041, PD-042, PD-044, PD-046, PD-049;
+a reader holding only `colaborador` may not read PD-041, PD-042, PD-044, PD-035 but reads PD-046, PD-049, PD-040, PD-043,
+PD-045, PD-047; `ids.OWNER_PREFIX == admin.handler.PARTNER_OWNER_PREFIX`.
+Test: `uv run pytest -q tests/unit/test_kernel_readers_partner.py tests/integration/test_admin_partner.py`.
+
+## Step 13: Submit to the owner `[worker]`
 
 Files: `src/invoicebot/modules/partner/screens_markup.py`, `src/invoicebot/modules/partner/screens_owner.py` (the
-owner notice and its buttons), `tests/integration/test_partner_submit.py` (new).
+`detail` owner screen only), `src/invoicebot/modules/partner/store.py`, `tests/integration/test_partner_submit.py` (new).
 
-`Enviar al dueño` moves the version `draft` to `pending_approval` with `approval.move`, replies PD-040 to the
-collaborator and sends PD-041 (cost, margin, estimated total, `Ver detalle`, `Aprobar`, `Devolver con nota`,
-`Rechazar`, each carrying the version id) to the owner through the outbox (find how build 1 or sales notifies
-another person and reuse it). A double tap of `Enviar al dueño` submits once and notifies once. Submitting with no
-lines or no markup chosen is refused (text PD-028).
-Tests (`R-PD4`): submit locks the version (editing refused); the owner gets one PD-041; a second tap sends nothing;
-a collaborator pressing `Aprobar`, `Devolver` or `Rechazar` from an old button gets PD-070 and nothing changes.
+The preview gets the button `Enviar al dueño` (screen `submit`, carries the quotation id). It checks company and
+`quote_in_company`, refuses with PD-028 when there are no lines or no markup method, then `approval.move(version,
+'draft', 'pending_approval')` (False: PD-049, nothing sent), replies PD-040 and notifies the owner with
+`ctx.notify(owner_profile, PD-041, buttons=...)`: `Ver detalle`, `Aprobar`, `Devolver con nota`, `Rechazar`, built with
+`ids.OWNER_PREFIX` and the version id. Who is the owner: the person with the `owner` role (find the lookup the admin
+module or sales notices use; if none exists in partner/store.py add one over `k_people`). `Ver detalle` (owner table)
+lists the lines (text, quantity, PEN cost, markup %). A double tap of `Enviar al dueño` submits once and notifies once.
+Tests (`R-PD4`): submit locks the version (a later edit answers VE-545); the owner gets exactly one PD-041 whose buttons
+start with `ad_pco_`; a second tap sends nothing and replies PD-049; no lines: PD-028; a collaborator pressing an owner
+button gets PD-070 and nothing changes.
 Test: `uv run pytest -q tests/integration/test_partner_submit.py`.
 
-## Step 13: Owner Aprobar, Devolver, Rechazar `[worker:high: reasoning: stale and double taps, SunatUnavailable path and the typed-rate bounds interact]`
+## Step 14: Owner Aprobar, Devolver, Rechazar `[worker:high: reasoning: stale and double taps, SunatUnavailable path and the typed-rate bounds interact]`
 
 Files: `src/invoicebot/modules/partner/screens_owner.py`, `src/invoicebot/modules/partner/approve.py` (new),
-`tests/integration/test_partner_approve.py` (new), `src/invoicebot/kernel/readers.py`.
+`src/invoicebot/modules/admin/handler.py` (only to pass the extra seam into `OwnerSeams`),
+`tests/integration/test_partner_approve.py` (new).
 
-`Reader` files every `PD-` id under `colaborador`, which the owner does not hold, so `SendCheck` drops owner-bound
-texts unless the id is in `ADMIN_ANSWERS` (as PD-070 and PD-090 to PD-114 are). Add the owner-bound ids: PD-041,
-PD-042, PD-044, PD-046, PD-047 (not: it goes to the collaborator), PD-049, PD-050 and the owner copy of PD-048.
-Test through the real `Reader`/`SendCheck` (no fake outbox) that the owner receives PD-041, PD-042, PD-044, PD-046.
+The approval screens are registered on the owner table (`approve`, `return`, `reject`, and the steps for the note and the
+typed rate), so they run under the admin dispatch for the owner, never the collaborator's `pd_` table. `OwnerSeams` gets
+the SUNAT rate reader and the clock needed (`exchange_rate`). Owner-only as R-PD8 says (the admin host already limits the
+screens to the owner or a config admin; add an explicit owner-role check: config admins get PD-070, and whether admins
+should approve is a PR question, not built here). `Aprobar <version id>`: read `exchange_rate(today)` once in the
+after-commit path (no network call inside a transaction that holds the version row), then in a short transaction compute
+every unit price with `margin.py` (cost, the line's or the version's markup), then `sales.api.approve(...)` with
+`rate_source='sunat'`; True: PD-042 to the owner, PD-043 to the collaborator who created it (`created_by`); False (not
+pending): PD-049, nothing changes. `SunatUnavailable`: nothing is approved, PD-046 with `Reintentar` and `Escribir T.C.`
+(PD-035 asks; `0 < rate < 1000` else PD-036; stored `rate_source='typed'`, date today). `Devolver con nota`: PD-044 asks the
+note (1 to 300 characters), `return_to_draft`, PD-045 to the collaborator with `Abrir {number}`. `Rechazar`: `reject`,
+PD-047 to the collaborator. The version id on every button makes a stale or repeated tap a no-op.
+Tests (`R-PD8`, `R-PD4`): approve freezes rate, date, source `sunat`, approver and prices; double `Aprobar` approves once
+and the second answers PD-049; `Aprobar` after `Devolver` and after `Rechazar` changes nothing; `Devolver con nota` gives
+a draft with the note and notifies the collaborator once; `SunatUnavailable` approves nothing and offers both buttons; a
+typed rate 3.8 is accepted and stored `typed`; 0, 1000 and `abc` are refused; a collaborator pressing each owner button
+(through the `pd_` table or the admin prefix) gets PD-070.
+Test: `uv run pytest -q tests/integration/test_partner_approve.py tests/integration/test_admin_partner.py`.
 
-Owner-only, as R-PD8 says (not config admins: if the owner wants admins to approve, that is a PR question, not built here; anyone else gets PD-070). `Aprobar <version id>`: read
-`Seams.sunat.exchange_rate(today)` once in the after-commit path (no network call inside a transaction that holds the version row, as sales' `_rate` does), then in a short transaction compute the unit price of every line with `margin.py` (cost, the line's or
-the version's markup), then `sales.api.approve(...)` with `rate_source='sunat'`; True: reply PD-042 to the owner and
-PD-043 to the collaborator; False (not pending): reply PD-049 and change nothing. `SunatUnavailable`: nothing is
-approved, PD-046 with `Reintentar` (same press) and `Escribir T.C.` (a focus step; `0 < rate < 1000` else ask again;
-stored with `rate_source='typed'`, date today). `Devolver con nota`: PD-044 asks the note, then `return_to_draft`, PD-045
-to the collaborator with `Abrir COT` (the notice is a chat message: open question 3 is answered "chat notice" until the
-owner says otherwise, say so in the PR). `Rechazar`: `reject`, PD-047 to the collaborator. The version id on every
-button makes a stale or repeated tap a no-op via `approval.move` / `approve` returning False.
-Tests (`R-PD8`, `R-PD4`): approve freezes rate, date, source `sunat`, approver and prices; double `Aprobar` approves
-once and the second answers PD-049; `Aprobar` after `Devolver` and after `Rechazar` changes nothing; `Devolver con
-nota` gives a draft with the note and notifies the collaborator once; `SunatUnavailable` approves nothing and offers
-both buttons; a typed rate of 3.8 is accepted and stored `typed`; 0, 1000 and `abc` are refused; the collaborator
-presses each owner button: PD-070.
-Test: `uv run pytest -q tests/integration/test_partner_approve.py tests/unit/test_kernel_readers_partner.py`.
-
-## Step 14: Mis cotizaciones and opening a returned draft `[worker]`
+## Step 15: Mis cotizaciones and opening a returned draft `[worker]`
 
 Files: `src/invoicebot/modules/partner/screens_build.py` (the list), `src/invoicebot/modules/partner/screens_markup.py`
 (re-entry), `tests/integration/test_partner_mine.py` (new).
@@ -249,7 +269,7 @@ Tests (`R-PD2`, `R-PD4`): list scope by company; open a returned draft reaches t
 pending one offers no edit; a foreign id answers PD-070.
 Test: `uv run pytest -q tests/integration/test_partner_mine.py`.
 
-## Step 15: The proforma prints method and rate `[worker]`
+## Step 16: The proforma prints method and rate `[worker]`
 
 Files: `src/invoicebot/modules/sales/proforma.py`, `src/invoicebot/modules/sales/drive.py` (only if it builds the
 `TERMS` text), `tests/unit/test_sales_proforma_partner.py` (new).
@@ -265,7 +285,7 @@ one with "T.C. aplicado ..."; neither contains `S/`, `PEN` or the cost digits; a
 unchanged byte for byte.
 Test: `uv run pytest -q tests/unit/test_sales_proforma_partner.py tests/unit/test_sales_proforma.py`.
 
-## Step 16: Module off keeps the gate, end to end `[worker]`
+## Step 17: Module off keeps the gate, end to end `[worker]`
 
 Files: `tests/integration/test_partner_flow.py` (new).
 
@@ -275,7 +295,7 @@ owner works; the same quotation, when the `partner` module is disabled, still re
 (`R-PD13`) and a collaborator pressing `Enviar` gets nothing sent (`R-PD4`).
 Test: `uv run pytest -q tests/integration/test_partner_flow.py`.
 
-## Step 17: A hand edit drops the approval (R-PD10) `[worker]`
+## Step 18: A hand edit drops the approval (R-PD10) `[worker]`
 
 Files: `src/invoicebot/modules/sales/send.py`, `src/invoicebot/modules/sales/approval.py`,
 `src/invoicebot/modules/partner/screens_owner.py`, `tests/integration/test_partner_hand_edit.py` (new).
@@ -289,7 +309,7 @@ edited lines, the old one stays `approved`, one PD-041 to the owner, no "Enviar 
 shows VE-040.
 Test: `uv run pytest -q tests/integration/test_partner_hand_edit.py tests/integration/test_sales_send.py`.
 
-## Step 18: Spec and mock-up notes `[worker]`
+## Step 19: Spec and mock-up notes `[worker]`
 
 Files: `specs/erp/partner/spec.md`, `docs/mockups-partner-desk.md`.
 
