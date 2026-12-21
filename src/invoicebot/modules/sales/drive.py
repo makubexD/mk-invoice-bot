@@ -12,6 +12,7 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -27,6 +28,14 @@ from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.settings import DEFAULT_LANGUAGE, SalesSettings
 
 _PDF_MIME = "application/pdf"
+_APPROVAL_SQL = """
+    SELECT q.operation_id IS NOT NULL, v.state, v.markup_method, v.markup_pct, v.rate,
+           v.rate_date, v.rate_source,
+           ARRAY(SELECT l.markup_pct FROM sales_lines l WHERE l.version_id = v.id ORDER BY l.position)
+    FROM sales_quotes q
+    JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
+    WHERE q.id = %s
+"""
 
 
 class Turns:
@@ -97,7 +106,7 @@ async def _bring_up_to_date(
             return None
         earlier = await records.earlier_file(conn, record.quote, record.version)
     quote, version = record.quote, record.version
-    content = proforma.content_of(record.lines, version.total, version.terms)
+    content = proforma.content_of(record.lines, version.total, version.terms, record.approval)
     folder_id = quote.folder_id or await files.folders.ensure_folder(
         files.operations_folder_id, numbers.folder_name(quote.number, customer.short_name)
     )
@@ -154,7 +163,7 @@ async def save_pdf(files: Files, quote_id: int) -> Pdf:
         else:
             pdf_id = await files.folders.put_file(folder_id, name, data, _PDF_MIME)
         # An edit may not be in the file yet, or land during the export: the PDF is then out of date.
-        content = proforma.content_of(record.lines, version.total, version.terms)
+        content = proforma.content_of(record.lines, version.total, version.terms, record.approval)
         behind = version.file_digest != proforma.digest(content)
         async with files.transaction() as conn:
             now = await _record(conn, quote_id, lock=True)
@@ -176,6 +185,7 @@ class _Record:
     quote: records.Quote
     version: records.Version
     lines: list[records.Line]
+    approval: proforma.Approval
 
 
 async def _record(conn: AsyncConnection[Any], quote_id: int, *, lock: bool = False) -> _Record:
@@ -183,7 +193,30 @@ async def _record(conn: AsyncConnection[Any], quote_id: int, *, lock: bool = Fal
     if quote is None:
         raise LookupError(f"no quotation {quote_id}")
     version = await records.current_version(conn, quote)
-    return _Record(quote, version, await records.version_lines(conn, version.id))
+    return _Record(
+        quote,
+        version,
+        await records.version_lines(conn, version.id),
+        await _approval(conn, quote_id),
+    )
+
+
+async def _approval(conn: AsyncConnection[Any], quote_id: int) -> proforma.Approval:
+    """The approval facts the proforma needs; reads rows past ``records`` (R-PD9)."""
+    row = await (await conn.execute(_APPROVAL_SQL, (quote_id,))).fetchone()
+    if row is None:
+        raise LookupError(f"no quotation {quote_id}")
+    guarded, state, method, pct, rate, rate_date, rate_source, line_pcts = row
+    return proforma.Approval(
+        guarded=bool(guarded),
+        state=str(state),
+        markup_method=None if method is None else str(method),
+        markup_pct=None if pct is None else Decimal(str(pct)),
+        line_pcts=tuple(None if one is None else Decimal(str(one)) for one in (line_pcts or ())),
+        rate=None if rate is None else Decimal(str(rate)),
+        rate_date=rate_date if isinstance(rate_date, date) else None,
+        rate_source=None if rate_source is None else str(rate_source),
+    )
 
 
 async def _remember(files: Files, read: _Record, folder_id: str, file_id: str, digest: str) -> None:

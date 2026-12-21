@@ -1,6 +1,6 @@
 """The proforma file's named ranges: what is written, and how a hand edit is read back (R-Q30, R-Q31).
 
-Cost, margin and rate have no range (E-D135).
+Cost, margin and rate have no range (E-D135): the frozen rate prints in ``terms`` (R-PD9).
 """
 
 from __future__ import annotations
@@ -11,9 +11,11 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
+from invoicebot.kernel.amounts import plain
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.kernel.typed_lines import LINE_ROWS
 from invoicebot.kernel.untrusted import has_unsafe_char
+from invoicebot.modules.sales import approval as approval_rules
 from invoicebot.modules.sales.records import Line, line_amount, total_of
 
 #: The ranges the template must define (docs/manual/erp-modules.md, P5).
@@ -48,12 +50,28 @@ class Heading:
 
 
 @dataclass(frozen=True, slots=True)
+class Approval:
+    """The approval facts of a version that decide and word the printed rate line (R-PD9)."""
+
+    guarded: bool
+    state: str
+    markup_method: str | None = None
+    markup_pct: Decimal | None = None
+    line_pcts: tuple[Decimal | None, ...] = ()
+    rate: Decimal | None = None
+    rate_date: date | None = None
+    rate_source: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Content:
     """The three ranges a person's edit counts in: lines, total and terms."""
 
     lines: Grid
     total: Grid
     terms: Grid
+    #: The rate line appended to ``terms``, kept to strip it from a hand edit (R-PD9).
+    rate_line: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,8 +91,13 @@ def file_name(pattern: str, number: str, version: int) -> str:
     return pattern.format(number=number, version=version)
 
 
-def content_of(lines: Sequence[Line], total: Decimal, terms: str) -> Content:
-    """The ranges as the record says them, ``lines`` at its full height.
+def content_of(
+    lines: Sequence[Line], total: Decimal, terms: str, approval: Approval | None = None
+) -> Content:
+    """The ranges as the record says them, ``lines`` at its full height (R-PD9).
+
+    ``approval`` adds the frozen markup and rate as a final line of ``terms`` when the version
+    is guarded and approved.
 
     Raises:
         TooManyLines: the range cannot hold them.
@@ -92,7 +115,36 @@ def content_of(lines: Sequence[Line], total: Decimal, terms: str) -> Content:
         for line in lines
     ]
     rows += [[None] * _LINE_COLUMNS for _ in range(LINE_ROWS - len(rows))]
-    return Content(rows, [[total]], [[terms]])
+    rate_line = None if approval is None else _rate_line(approval)
+    # shortcut: the sheet template has no range for it, so the rate line rides in TERMS.
+    printed = terms if rate_line is None else f"{terms}\n{rate_line}"
+    return Content(rows, [[total]], [[printed]], rate_line)
+
+
+def _rate_line(approval: Approval) -> str | None:
+    """The printed markup and rate line of a guarded, approved version (R-PD9)."""
+    if not approval.guarded or approval.state != "approved":
+        return None
+    method = _markup_text(approval)
+    if method is None or approval.rate is None or approval.rate_date is None or approval.rate_source is None:
+        return None
+    return approval_rules.rate_line(approval.rate_source, method, approval.rate, approval.rate_date)
+
+
+def _markup_text(approval: Approval) -> str | None:
+    """The method and the % as the printed wording names it (R-PD6, R-PD9)."""
+    if approval.markup_method == "on_total":
+        if approval.markup_pct is None:
+            return None
+        return f"{plain(approval.markup_pct)} % sobre el total"
+    if approval.markup_method != "per_line":
+        return None
+    pcts = tuple(one for one in approval.line_pcts if one is not None)
+    if not pcts or len(pcts) != len(approval.line_pcts):
+        return None
+    if len(set(pcts)) == 1:
+        return f"{plain(pcts[0])} % por línea"
+    return "por línea: " + ", ".join(f"{plain(one)} %" for one in pcts)
 
 
 async def write(
@@ -163,7 +215,17 @@ def hand_edit(found: Content, record: Sequence[Line], last_written: str, about_t
         total = _number(_single(found.total), _TOTAL)
     else:
         total = _number(total_of(lines) if lines_edited else _single(about_to_write.total), _TOTAL)
-    return HandEdit(lines, total, _text(_single(found.terms), _TERMS_MAX, multiline=True))
+    terms = _without_rate(_single(found.terms), about_to_write.rate_line)
+    return HandEdit(lines, total, _text(terms, _TERMS_MAX, multiline=True))
+
+
+def _without_rate(cell: Cell, rate_line: str | None) -> Cell:
+    """Drop the trailing rate line the bot wrote, so the next write adds it once (R-PD9)."""
+    if rate_line is None or not isinstance(cell, str):
+        return cell
+    suffix = f"\n{rate_line}"
+    text = cell.strip()
+    return text[: -len(suffix)] if text.endswith(suffix) else cell
 
 
 def _line(row: Sequence[Cell], known: dict[str, Line]) -> Line:
