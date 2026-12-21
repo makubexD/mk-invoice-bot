@@ -743,7 +743,9 @@ class AdminHandler:
         if self._roles.of(person.profile_id) in {"owner", "admin"}:
             await ctx.reply(texts.PARTNER_OWNER_REFUSED, buttons=(_back_to_person(ctx, tag),))
             return True
-        if await self._held(ctx, person.profile_id) - {PARTNER_AREA}:
+        if await self._held(ctx, person.profile_id) - {PARTNER_AREA} or await store.covers_of(
+            ctx.conn, person.profile_id, ctx.now
+        ):
             await ctx.reply(
                 texts.PARTNER_HAS_AREAS,
                 buttons=(_back_to_person(ctx, tag),),
@@ -773,6 +775,9 @@ class AdminHandler:
             await self._menu(ctx)
             return
         await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
+        if PARTNER_AREA in await self._held(ctx, person.profile_id):
+            await self._show_person(ctx, texts.PARTNER_ONLY_AREA, person)
+            return
         if not company_text.isdecimal() or len(company_text) > _COMPANY_ID_DIGITS:
             await self._ask_partner_company(ctx, person, tag)
             return
@@ -909,8 +914,15 @@ class AdminHandler:
         await _list_page(ctx, _HOLDER_LIST, await self._holders(ctx, state["covered"]), page, state)
 
     async def _holders(self, ctx: ModuleContext, covered: str) -> list[store.Person]:
+        """List who may hold the cover: senders other than the covered person, never a collaborator."""
         people = await store.list_people(ctx.conn)
-        return [p for p in people if p.profile_id != covered and self._roles.of(p.profile_id) == "sender"]
+        holders: list[store.Person] = []
+        for person in people:
+            if person.profile_id == covered or self._roles.of(person.profile_id) != "sender":
+                continue
+            if PARTNER_AREA not in await self._held(ctx, person.profile_id):
+                holders.append(person)
+        return holders
 
     async def _pick_holder(self, ctx: ModuleContext, tag: str) -> None:
         """Take the person who holds the cover and ask until when (AD-021)."""

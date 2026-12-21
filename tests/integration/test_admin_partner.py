@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -294,6 +294,66 @@ async def test_colaborador_is_never_offered_by_invite_or_cover(chat: Chat) -> No
     [choices] = await chat.send("Eva Ejemplo")
     assert choices.rule_id == "AD-009"
     assert "Colaborador" not in titles(choices)
+
+
+async def test_collaborator_is_not_offered_as_a_cover_holder(chat: Chat) -> None:
+    """R-PD1: a collaborator cannot be offered as holder of a cover."""
+    ana = await _add(chat, "Ana Ejemplo", 900321)
+    await _add(chat, "Luis Ejemplo", 900322)
+    await _add(chat, "Beto Ejemplo", 900323)
+    async with chat.pool.connection() as conn:
+        await kernel_store.grant(conn, ana.profile_id, "ventas", OWNER, _SINCE)
+    await _company(chat, "Empresa Alfa")
+    await _give_colaborador(chat, "Beto Ejemplo", "Empresa Alfa")
+
+    [menu] = await chat.send("/admin")
+    [permissions] = await chat.press(menu, "Permisos")
+    [covered] = await chat.press(permissions, "Dejar a cargo")
+    [holders] = await chat.press(covered, "Ana Ejemplo")
+
+    assert holders.rule_id == "AD-020"
+    assert "Beto Ejemplo" not in titles(holders)
+    assert "Luis Ejemplo" in titles(holders)
+
+
+async def test_giving_colaborador_to_a_person_holding_a_cover_is_refused(chat: Chat) -> None:
+    """R-PD1: a person holding a cover cannot also become a collaborator."""
+    ana = await _add(chat, "Ana Ejemplo", 900324)
+    luis = await _add(chat, "Luis Ejemplo", 900325)
+    async with chat.pool.connection() as conn:
+        await kernel_store.grant(conn, ana.profile_id, "ventas", OWNER, _SINCE)
+        cover = kernel_store.Cover(
+            luis.profile_id,
+            ana.profile_id,
+            frozenset({"ventas"}),
+            datetime.now(UTC) + timedelta(days=7),
+        )
+        await kernel_store.add_cover(conn, cover, OWNER, _SINCE)
+    card = await _card(chat, "Luis Ejemplo")
+
+    [refused] = await _force_area(chat, card, "Dar Colaborador")
+
+    assert refused.rule_id == texts_es.PARTNER_HAS_AREAS
+    assert "Luis Ejemplo ya tiene otras áreas: un colaborador no puede tener otra." in refused.text
+    assert "colaborador" not in await _grants(chat, luis.profile_id)
+    assert await _company_of(chat, luis.profile_id) is None
+
+
+async def test_giving_colaborador_again_keeps_the_company_and_is_refused(chat: Chat) -> None:
+    """R-PD1: giving colaborador to someone who already is one keeps their company and refuses."""
+    beto = await _add(chat, "Beto Ejemplo", 900326)
+    alfa = await _company(chat, "Empresa Alfa")
+    await _company(chat, "Empresa Beta")
+    card = await _card(chat, "Beto Ejemplo")
+    [question] = await _force_area(chat, card, "Dar Colaborador")
+    [done] = await chat.press(question, "Empresa Alfa")
+    assert done.rule_id == "AD-005"
+
+    [refused] = await chat.press(question, "Empresa Beta")
+
+    assert refused.rule_id == texts_es.PARTNER_ONLY_AREA
+    assert "Beto Ejemplo es colaborador: no puede tener otra área." in refused.text
+    assert await _company_of(chat, beto.profile_id) == alfa
 
 
 async def test_only_the_owner_or_a_config_admin_gives_colaborador(chat: Chat) -> None:
