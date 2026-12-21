@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
@@ -10,7 +12,9 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.kernel.advisory import BOOK_FILING_LOCK, hold
+from invoicebot.kernel.advisory import BOOK_FILING_LOCK, BookLocked, held_shared, hold
+from invoicebot.kernel.module_control import Tx
+from invoicebot.kernel.storage import StorageUnavailable
 
 type Conn = AsyncConnection[Any]
 type Pool = AsyncConnectionPool[Conn]
@@ -22,6 +26,18 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 def lock_name() -> str:
     """Return a lock name unique to the test, so tests never share a lock in the session database."""
     return f"test_{uuid4().hex}"
+
+
+@pytest.fixture
+def tx(db_pool: Pool) -> Tx:
+    """Return a transaction factory over the pool, as the bot hands its book writers."""
+
+    @asynccontextmanager
+    async def open_tx() -> AsyncIterator[Conn]:
+        async with db_pool.connection() as conn, conn.transaction():
+            yield conn
+
+    return open_tx
 
 
 async def test_book_filing_lock_is_the_agreed_name() -> None:
@@ -139,3 +155,44 @@ async def test_broken_connection_keeps_body_error_and_releases_the_lock(
             raise RuntimeError("boom")
     async with hold(db_pool, lock_name) as again:
         assert again is True
+
+
+async def test_book_locked_is_storage_unavailable() -> None:
+    """R-9.16: BookLocked is a StorageUnavailable, so writers retry without new handling."""
+    assert issubclass(BookLocked, StorageUnavailable)
+
+
+async def test_held_shared_acquires_and_releases_the_lock(db_pool: Pool, tx: Tx, lock_name: str) -> None:
+    """R-9.16: held_shared holds the shared lock and releases it after the block."""
+    async with held_shared(tx, lock_name), hold(db_pool, lock_name) as exclusive:
+        assert exclusive is False
+    async with hold(db_pool, lock_name) as exclusive:
+        assert exclusive is True
+
+
+async def test_held_shared_raises_book_locked_while_exclusive_is_held(
+    db_pool: Pool, tx: Tx, lock_name: str
+) -> None:
+    """R-9.16: held_shared refuses with BookLocked while an exclusive holder holds the lock."""
+    async with hold(db_pool, lock_name) as exclusive:
+        assert exclusive is True
+        with pytest.raises(BookLocked, match="the book is being filed"):
+            async with held_shared(tx, lock_name):
+                pytest.fail("the body must not run without the lock")
+    async with held_shared(tx, lock_name):
+        pass
+
+
+async def test_held_shared_holders_coexist(tx: Tx, lock_name: str) -> None:
+    """R-9.16: two held_shared holders take the lock together."""
+    async with held_shared(tx, lock_name), held_shared(tx, lock_name):
+        pass
+
+
+async def test_held_shared_releases_the_lock_when_body_raises(db_pool: Pool, tx: Tx, lock_name: str) -> None:
+    """R-9.16: held_shared releases the lock when the body raises."""
+    with pytest.raises(RuntimeError, match="boom"):
+        async with held_shared(tx, lock_name):
+            raise RuntimeError("boom")
+    async with hold(db_pool, lock_name) as exclusive:
+        assert exclusive is True

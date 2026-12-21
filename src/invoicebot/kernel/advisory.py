@@ -11,10 +11,17 @@ import psycopg
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.kernel.module_control import Tx
+from invoicebot.kernel.storage import StorageUnavailable
+
 logger = logging.getLogger(__name__)
 
 #: Advisory lock name: an exclusive filing run excludes every shared book writer (R-9.16).
 BOOK_FILING_LOCK = "expenses_book_filing"
+
+
+class BookLocked(StorageUnavailable):
+    """The book is being filed by an exclusive run; a writer may retry (R-9.16)."""
 
 
 @asynccontextmanager
@@ -43,13 +50,37 @@ async def hold(
                 await _release(conn, name, shared=shared, suppress_error=body_failed)
 
 
-async def _release(conn: AsyncConnection[Any], name: str, *, shared: bool, suppress_error: bool) -> None:
-    """Release the lock, closing the connection if Postgres can no longer answer (R-9.16)."""
+@asynccontextmanager
+async def held_shared(tx: Tx, name: str) -> AsyncIterator[None]:
+    """Hold the shared session advisory lock ``name`` on a connection from ``tx`` (R-9.16).
+
+    Raises ``BookLocked`` when an exclusive holder has the lock, so the caller writes nothing.
+    """
+    async with tx() as conn:
+        if not await _try_lock(conn, name, shared=True, commit=False):
+            raise BookLocked("the book is being filed")
+        body_failed = False
+        try:
+            yield
+        except BaseException:
+            body_failed = True
+            raise
+        finally:
+            await _release(conn, name, shared=True, suppress_error=body_failed, commit=False)
+
+
+async def _release(
+    conn: AsyncConnection[Any], name: str, *, shared: bool, suppress_error: bool, commit: bool = True
+) -> None:
+    """Release the lock, closing the connection if Postgres can no longer answer (R-9.16).
+
+    ``commit`` is False when ``conn`` is inside the caller's transaction, whose context owns the commit.
+    """
     if conn.closed or conn.broken:
         # shortcut: a connection lost mid-run loses the lock without telling the holder.
         return
     try:
-        released = await _unlock(conn, name, shared=shared)
+        released = await _unlock(conn, name, shared=shared, commit=commit)
     except psycopg.Error:
         await conn.close()
         if not suppress_error:
@@ -59,7 +90,7 @@ async def _release(conn: AsyncConnection[Any], name: str, *, shared: bool, suppr
         logger.warning("advisory lock %r was not held when releasing it", name)
 
 
-async def _try_lock(conn: AsyncConnection[Any], name: str, *, shared: bool) -> bool:
+async def _try_lock(conn: AsyncConnection[Any], name: str, *, shared: bool, commit: bool = True) -> bool:
     """Try to take the lock without blocking, returning whether this connection owns it."""
     statement = (
         "SELECT pg_try_advisory_lock_shared(hashtext(%s))"
@@ -68,11 +99,12 @@ async def _try_lock(conn: AsyncConnection[Any], name: str, *, shared: bool) -> b
     )
     cursor = await conn.execute(statement, (name,))
     row = await cursor.fetchone()
-    await conn.commit()
+    if commit:
+        await conn.commit()
     return bool(row and row[0])
 
 
-async def _unlock(conn: AsyncConnection[Any], name: str, *, shared: bool) -> bool:
+async def _unlock(conn: AsyncConnection[Any], name: str, *, shared: bool, commit: bool = True) -> bool:
     """Release the lock this connection owns, returning whether it was held."""
     statement = (
         "SELECT pg_advisory_unlock_shared(hashtext(%s))"
@@ -81,5 +113,6 @@ async def _unlock(conn: AsyncConnection[Any], name: str, *, shared: bool) -> boo
     )
     cursor = await conn.execute(statement, (name,))
     row = await cursor.fetchone()
-    await conn.commit()
+    if commit:
+        await conn.commit()
     return bool(row and row[0])
