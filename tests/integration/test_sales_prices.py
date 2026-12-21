@@ -532,6 +532,36 @@ async def test_typing_another_price_at_the_hint_still_works(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_using_the_hint_without_its_sale_now_replies_ve_028(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q27: "Usar último" re-reads the hint; with its sale cancelled meanwhile it asks VE-028."""
+    chat, replies = await _hinted(db_pool, tmp_path, channel)
+    assert replies[-1].rule_id == "VE-540"
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET state = 'cancelled' WHERE state = 'sent'")
+
+    replies = await chat.press(_button(replies, "Usar último"))
+
+    assert [r.rule_id for r in replies] == ["VE-028"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_using_the_hint_after_the_quotation_left_draft_shows_its_card(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q27: "Usar último" on a quotation that is no longer a draft shows its card (VE-051)."""
+    chat, replies = await _hinted(db_pool, tmp_path, channel)
+    assert replies[-1].rule_id == "VE-540"
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET state = 'sent' WHERE state = 'draft'")
+
+    replies = await chat.press(_button(replies, "Usar último"))
+
+    assert [r.rule_id for r in replies] == ["VE-051"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_without_an_earlier_sale_the_price_question_is_ve_028(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
@@ -613,6 +643,23 @@ async def test_last_sale_ignores_draft_cancelled_and_other_currency(db_pool: Poo
     await _sold_quote(db_pool, Decimal("5"), state="draft", sent_at=later)
     await _sold_quote(db_pool, Decimal("4"), state="cancelled", sent_at=later)
     await _sold_quote(db_pool, Decimal("3"), currency="USD", sent_at=later)
+
+    async with db_pool.connection() as conn:
+        price = await records.last_sale_price(conn, PRODUCT, "PEN", CUSTOMER, 0)
+
+    assert price == Decimal("6")
+
+
+async def test_last_sale_ignores_discarded_and_unsent_versions(db_pool: Pool) -> None:
+    """R-Q27: only a version that was sent and not discarded counts as a sale."""
+    await _sold_quote(db_pool, Decimal("6"), sent_at=NOW)
+    later = NOW + timedelta(days=1)
+    discarded = await _sold_quote(db_pool, Decimal("5"), sent_at=later)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE sales_versions SET discarded_at = %s WHERE quote_id = %s", (later, discarded)
+        )
+    await _sold_quote(db_pool, Decimal("4"), sent_at=None)
 
     async with db_pool.connection() as conn:
         price = await records.last_sale_price(conn, PRODUCT, "PEN", CUSTOMER, 0)

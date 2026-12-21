@@ -338,7 +338,8 @@ _LAST_SALE_SQL = """
     WHERE l.product_id = %(product)s AND q.currency = %(currency)s
       AND q.id <> %(quote)s AND l.price IS NOT NULL
       AND q.state IN ('sent', 'accepted', 'lapsed')
-    ORDER BY q.customer_id = %(customer)s DESC, v.sent_at DESC NULLS LAST, q.id DESC
+      AND v.discarded_at IS NULL AND v.sent_at IS NOT NULL
+    ORDER BY q.customer_id = %(customer)s DESC, v.sent_at DESC, q.id DESC
     LIMIT 1
 """
 
