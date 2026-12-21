@@ -26,7 +26,8 @@ HISTORY_PREFIX = f"{COMPANY_FOLDER}/{EXPORTACIONES_FOLDER}"
 # shortcut: the old proforma naming is private, so a ``Prof`` file name is guessed as a quotation.
 QUOTE_PATTERN = re.compile(r"^Prof[\s_-]*(\d+)", re.IGNORECASE)
 QUOTE_PREFIX = "Prof"
-# shortcut: a shipment is guessed as the folder two levels under ``Exportaciones``.
+# shortcut: a shipment is guessed as the folder two levels under ``Exportaciones``; part 3 is taken as
+# the year without checking it, and a folder that leaves the plan (all its files moved) is not recomputed.
 SHIPMENT_PATH_PARTS = 4
 DUPLICATE_NUMBER = "duplicate number"
 NO_SHIPMENT_FOLDER = "no shipment folder"

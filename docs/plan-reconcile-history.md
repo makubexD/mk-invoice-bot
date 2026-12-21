@@ -16,11 +16,11 @@ explicit `--apply`; the live apply is NOT run here and waits for the owner. No d
   fixtures, and no Drive content reaches the worker.
 - **Naming is private, so the parser guesses nothing.** A quotation is a file whose name matches `Prof` + optional
   separator + digits (case-insensitive); anything under `Exportaciones` that does not parse is reported as a conflict
-  and skipped on `--apply`. A shipment is a folder two levels under `Exportaciones` (`Exportaciones/<year>/<folder>`);
+  and skipped on `--apply`. A shipment is a folder two levels under `Empresa/Exportaciones` (`Empresa/Exportaciones/<year>/<folder>`, see step 5);
   a file directly under the year folder is a conflict. `shortcut:` comments say so.
 - **Dates:** `document_date` is the Lima date of the inventory's `modified_at` (the only date the inventory holds).
 - **Idempotent:** `history_quotes.number` and `history_shipments.source_folder` are UNIQUE and the insert is
-  `ON CONFLICT DO NOTHING`; a second run creates nothing.
+  `ON CONFLICT DO NOTHING` for quotes and `DO UPDATE` of the counts for shipments (step 5); a second run creates nothing.
 - **Where:** the code is one-off ops (`src/invoicebot/ops/reconcile_history.py`, command `reconcile-history`), next to
   the inventory it reads.
 - **Spec ID.** The inventory code cites `R-9.16` for the reconciliation, but `specs/02` defines `R-9.16` as log
