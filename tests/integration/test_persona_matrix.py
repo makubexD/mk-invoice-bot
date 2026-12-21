@@ -1,4 +1,6 @@
-"""Who may open each area's home, typed and by button, for every kind of persona (R-K6, R-K8, R-K35)."""
+"""Who may open each area's home, typed or pressed, for every persona (R-K6, R-K12, R-K30, R-K35)."""
+
+# ruff: noqa: F811  # pytest passes the imported fixtures by their parameter names
 
 from __future__ import annotations
 
@@ -20,16 +22,14 @@ from integration.test_erp_join_requests import (
     Pool,
     _Bot,
     build_bot,
+    erp_yaml,  # noqa: F401 - pytest fixture
+    owner_prefers,  # noqa: F401 - pytest fixture
 )
-from integration.test_erp_join_requests import erp_yaml as _erp_yaml_fixture
-from integration.test_erp_join_requests import owner_prefers as _owner_prefers_fixture
 from invoicebot.kernel import store
 from invoicebot.kernel.registry import AREA_TITLES
 from invoicebot.modules import AVAILABLE
-
-# Re-exported under their own names so pytest registers the parametrized fixtures here.
-erp_yaml = _erp_yaml_fixture
-owner_prefers = _owner_prefers_fixture
+from invoicebot.modules.admin.handler import HOME_BUTTON as ADMIN_HOME_BUTTON
+from invoicebot.modules.catalog import ids as catalog_ids
 
 _PERSONA_KEYS: dict[str, Any] = {
     "operations_folder_id": "example-operations-folder-id",
@@ -59,6 +59,7 @@ pytestmark = [
 #: Telegram id and expected allowed areas of each persona; None areas means no person in any table.
 PERSONAS: dict[str, tuple[int, frozenset[str] | None]] = {
     "owner": (OWNER_TELEGRAM, frozenset({"admin", "catalogo", "ventas", "compras"})),
+    "admin_helper": (100000014, frozenset({"admin"})),
     "seller": (100000011, frozenset({"ventas"})),
     "buyer": (100000012, frozenset({"compras"})),
     "noareas": (100000013, frozenset()),
@@ -68,19 +69,20 @@ PERSONAS: dict[str, tuple[int, frozenset[str] | None]] = {
 
 @dataclass(frozen=True)
 class _Entry:
-    """One area's home: its name, area, typed command and home button id."""
+    """One area's home: its name, area, typed command, home button id and reply rule id."""
 
     name: str
     area: str
     command: str
     button: str
+    home_rule: str
 
 
 ENTRIES = (
-    _Entry("admin", "admin", "/admin", "ad_view"),
-    _Entry("catalog", "catalogo", "/catalogo", "cat_home"),
-    _Entry("sales", "ventas", "/ventas", "ven_home"),
-    _Entry("purchases", "compras", "/compras", "com_home"),
+    _Entry("admin", "admin", "/admin", ADMIN_HOME_BUTTON, "AD-001"),
+    _Entry("catalog", "catalogo", "/catalogo", catalog_ids.HOME_BUTTON, "CA-001"),
+    _Entry("sales", "ventas", "/ventas", "ven_home", "VE-001"),
+    _Entry("purchases", "compras", "/compras", "com_home", "CP-001"),
 )
 
 
@@ -88,16 +90,16 @@ async def _participant(bot: _Bot, persona: str) -> tuple[int, str | None]:
     """Return the persona's Telegram id and profile id, adding the database person if it has one."""
     telegram_user_id, areas = PERSONAS[persona]
     if persona == "owner":
-        return OWNER_TELEGRAM, OWNER
+        return telegram_user_id, OWNER
     if areas is None:
-        return STRANGER, None
+        return telegram_user_id, None
     async with bot.pool.connection() as conn:
         person = await store.add_db_person(
             conn, persona, telegram_user_id=telegram_user_id, now=datetime.now(UTC)
         )
         for area in sorted(areas):
             await store.grant(conn, person.profile_id, area, OWNER, datetime.now(UTC))
-    bot.erp.services.db_senders.add(person)
+    bot.erp.services.db_senders.add(person)  # shortcut: in memory like the join tests, not approved
     return telegram_user_id, person.profile_id
 
 
@@ -118,21 +120,22 @@ def _assert_no_traceback(replies: list[dict[str, Any]]) -> None:
         assert "Traceback" not in str(reply.get("text", ""))
 
 
-async def _check_allowed(bot: _Bot, profile_id: str) -> None:
-    replies = await bot.queued(profile_id)
-    assert replies
-    last = replies[-1]
-    assert last["rule_id"] is not None
-    assert last["rule_id"] != "K-002"
-    _assert_no_traceback(replies)
+async def _check_allowed(bot: _Bot, profile_id: str, expected_rule: str) -> None:
+    [reply] = await bot.queued(profile_id)
+    assert reply["rule_id"] == expected_rule
+    _assert_no_traceback([reply])
 
 
-async def _check_refused(bot: _Bot, profile_id: str, area: str, audit_before: int) -> None:
-    reply = (await bot.queued(profile_id))[-1]
+async def _check_refused(bot: _Bot, profile_id: str, area: str, kind: str, audit_before: int) -> None:
+    [reply] = await bot.queued(profile_id)
     assert reply["rule_id"] == "K-002"
     expected = bot.erp.services.registry.texts["K-002"].format(area=AREA_TITLES[area])
     assert reply["text"] == f"{AREA_TITLES[area]}\n{expected}"
     _assert_no_traceback([reply])
+    assert await bot.queued() == []
+    assert await bot.rows("SELECT 1 FROM k_focus WHERE profile_id = %s", profile_id) == []
+    if kind == "press":
+        assert [set(sent) for sent in bot.sent] == [{"callback_query_id"}]
     assert await _audit_count(bot) == audit_before
 
 
@@ -159,8 +162,8 @@ async def _check_unknown(bot: _Bot, kind: str, audit_before: int) -> None:
 async def test_persona_enters_only_the_homes_of_its_areas(
     bot: _Bot, persona: str, entry: _Entry, kind: str
 ) -> None:
-    """R-K6, R-K8, R-K35: each persona opens its own area's home, gets K-002 elsewhere, and an
-    unknown sender is asked to join or told it lost access."""
+    """R-K6, R-K12, R-K30, R-K35: each persona opens its own area's home, gets K-002 elsewhere, and
+    an unknown sender asks to join by command or is alerted with K-020 on a press."""
     audit_before = await _audit_count(bot)
     sender, profile_id = await _participant(bot, persona)
 
@@ -171,7 +174,7 @@ async def test_persona_enters_only_the_homes_of_its_areas(
         await _check_unknown(bot, kind, audit_before)
     elif entry.area in areas:
         assert profile_id is not None
-        await _check_allowed(bot, profile_id)
+        await _check_allowed(bot, profile_id, entry.home_rule)
     else:
         assert profile_id is not None
-        await _check_refused(bot, profile_id, entry.area, audit_before)
+        await _check_refused(bot, profile_id, entry.area, kind, audit_before)

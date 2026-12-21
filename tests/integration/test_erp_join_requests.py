@@ -236,7 +236,7 @@ async def build_bot(
         return httpx.Response(200, json={"ok": True, "result": True, "messages": [{"id": "wamid.out"}]})
 
     secrets = SecretStore(dict.fromkeys(TELEGRAM_SECRETS | WHATSAPP_SECRETS | CHANNEL_SECRETS, SECRET))
-    deps = IntakeDeps(pool=db_pool, intake=intake_settings(cfg), front_door=erp.front_door)
+    intake_deps = IntakeDeps(pool=db_pool, intake=intake_settings(cfg), front_door=erp.front_door)
     senders = erp.services.db_senders
     app = FastAPI()
     wirings: list[ChannelWiring] = []
@@ -257,7 +257,7 @@ async def build_bot(
                 erp=erp,
             ),
         ):
-            wiring = builder(cfg, secrets, out, deps)
+            wiring = builder(cfg, secrets, out, intake_deps)
             assert wiring is not None
             app.include_router(wiring.router)
             wirings.append(wiring)
