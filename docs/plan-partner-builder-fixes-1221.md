@@ -76,3 +76,17 @@ R-PD10: the hand edit is taken by `drive` in the same transaction as the new pen
 PDF, the card and keep; a locked guarded version takes no edit. Add an owner question under the open ones: a price typed
 by hand into the sheet is replaced at re-approval by cost / rate x (1 + markup), only text, quantity and terms survive.
 Test: `uv run pytest -q tests/unit/test_docs.py`.
+
+## Step 6: Re-review fixes: cost follows the product, no zero prices, long typed rates `[worker]`
+
+Files: `src/invoicebot/modules/sales/proforma.py`, `src/invoicebot/modules/partner/approve.py`,
+`tests/integration/test_partner_hand_edit.py`, `tests/integration/test_partner_approve.py`.
+
+`proforma._line` takes `cost_pen`, `markup_pct` and `cost_old` from the record line with the same text first (as it did
+before step 2), and falls back to the row position only when no text matches. `approve_with_rate` answers PD-049's
+neighbour for a priceless line: it refuses (PD-028 text, nothing approved) when any line has no `cost_pen`, or no
+`markup_pct` under `per_line`; the owner is told by the same reply. `parse_rate` limits the whole-number part with the
+pattern `^[0-9]{1,3}(?:[.,][0-9]{1,6})?$` so a 23-digit rate is refused instead of raising `InvalidOperation`.
+Tests (`R-PD10`, `R-PD7`, `R-PD8`): deleting or reordering a sheet row gives every other line its own cost and markup;
+a row added by hand makes Aprobar refuse and approve nothing; a 23-digit rate is refused.
+Test: `uv run pytest -q tests/integration/test_partner_hand_edit.py tests/integration/test_partner_approve.py tests/unit/test_sales_proforma.py`.
