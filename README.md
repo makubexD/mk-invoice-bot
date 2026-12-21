@@ -77,6 +77,7 @@ The `invoicebot` command (inside the container, or `uv run invoicebot`):
 | `invoicebot reconcile-inventory`             | Lists the old Drive tree read-only into `reconcile_inventory`; `--csv-folder <id>` also writes a CSV             |
 | `invoicebot reconcile-compare`               | Compares `--month` sheet lines with the database, read-only; `--csv-folder <id>` also writes a CSV               |
 | `invoicebot reconcile-exceptions`            | Lists sheet/file/database exceptions and missing bank statements for `--from` to `--to`; CSV to `--csv-folder <id>` |
+| `invoicebot reconcile-history`               | Imports old quotations and shipments from the historic inventory; changes nothing without `--apply`              |
 | `invoicebot mailbox-dry-run`                 | Reports read-only what expenses filing would do with mail since `--since`; CSV to `--csv-folder <id>`, no writes |
 | `invoicebot rehearse send\|replies`          | Runs the dev-only console channel and prints its replies (D165)                                                  |
 | `invoicebot invoice forget <id>`             | Forgets a finished invoice; changes nothing without `--yes` (D196)                                               |

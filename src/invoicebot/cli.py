@@ -162,6 +162,13 @@ from invoicebot.modules.expenses.mailbox_dry_run import scan as scan_mailbox
 from invoicebot.modules.expenses.reconcile_compare import SheetSpec
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
+from invoicebot.ops.reconcile_history import (
+    apply_plan,
+    count_existing,
+    load_rows,
+    plan_history,
+    render_report,
+)
 from invoicebot.ops.reconcile_inventory import (
     CsvExists,
     CsvFolderRefused,
@@ -275,7 +282,14 @@ def main(
     if args.command in {"telegram", "whatsapp"}:
         channel_command = _telegram if args.command == "telegram" else _whatsapp
         return channel_command(parser, resolved, cfg, args, show, http_transport)
-    if args.command in {"rehearse", "invoice", "reset", "catalog-import", "module"}:
+    if args.command in {
+        "rehearse",
+        "invoice",
+        "reset",
+        "catalog-import",
+        "module",
+        "reconcile-history",
+    }:
         return _database_command(parser, resolved, cfg, args, http_transport, show)
     directory = load_directory(resolved.config_path.parent)
     return _portal_test(parser, directory, cfg, args.key, args.sample, helper_command)
@@ -321,6 +335,7 @@ def _add_load_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
     _add_reconcile_parser(subparsers)
     _add_reconcile_compare_parser(subparsers)
     _add_reconcile_exceptions_parser(subparsers)
+    _add_reconcile_history_parser(subparsers)
     _add_mailbox_dry_run_parser(subparsers)
 
 
@@ -379,6 +394,21 @@ def _add_reconcile_exceptions_parser(subparsers: argparse._SubParsersAction[argp
         "--csv-folder",
         required=True,
         help="private Drive folder id where reconcile_exceptions.csv is written",
+    )
+
+
+def _add_reconcile_history_parser(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """Add ``reconcile-history`` (brief 1221-1410)."""
+    history = subparsers.add_parser(
+        "reconcile-history",
+        help="import old quotations and shipments from the historic inventory as history",
+    )
+    history.add_argument(
+        "--apply",
+        action="store_true",
+        help="insert the planned history; without it nothing is written",
     )
 
 
@@ -561,11 +591,57 @@ def _database_command(
         return _rehearse(parser, settings, cfg, args)
     if args.command == "catalog-import":
         return _catalog_import(parser, settings, cfg, args, show)
+    if args.command == "reconcile-history":
+        return _reconcile_history(parser, settings, args, show)
     if args.command == "reset":
         return _reset(parser, settings, cfg, args, transport)
     if args.command == "module":
         return _module_switch(parser, settings, cfg, args, show)
     return _invoice_forget(parser, settings, cfg, args, transport)
+
+
+def _reconcile_history(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+) -> int:
+    """Run ``reconcile-history``: import old quotations and shipments, writing only with ``--apply``.
+
+    Exits 2 before touching the database when ``DATABASE_URL`` is not set (brief 1221-1410).
+    """
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set to import the history")
+    return asyncio.run(_run_reconcile_history(settings.database_url, apply=args.apply, show=show))
+
+
+async def _run_reconcile_history(
+    database_url: str,
+    *,
+    apply: bool,
+    show: Callable[[str], None],
+) -> int:
+    """Plan the history, count what exists before applying it, and print the report.
+
+    One transaction; commits only when ``apply`` is true, otherwise rolls back.
+    """
+    pool = create_pool(database_url)
+    await pool.open(wait=True)
+    try:
+        async with pool.connection() as conn:
+            rows = await load_rows(conn)
+            plan = plan_history(rows)
+            existing = await count_existing(conn, plan)
+            if apply:
+                await apply_plan(conn, plan)
+                await conn.commit()
+            else:
+                await conn.rollback()
+    finally:
+        await pool.close()
+    show("applied" if apply else "dry run, nothing written")
+    show(render_report(plan, existing))
+    return 0
 
 
 def _catalog_import(

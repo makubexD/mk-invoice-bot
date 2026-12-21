@@ -125,6 +125,8 @@ EXPECTED_TABLES = {
     "purchases_versions",
     "reconcile_inventory",
     "reconcile_compare",
+    "history_quotes",
+    "history_shipments",
     "mailbox_dry_run",
     "sales_events",
     "sales_lines",
