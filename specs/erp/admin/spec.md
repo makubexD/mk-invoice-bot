@@ -386,6 +386,7 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-888 | Aún no hay empresas colaboradoras.                                                                                                                                                                                              |
 | AD-889 | Colaboradores                                                                                                                                                                                                                   |
 | AD-890 | Solo el dueño y los administradores pueden dar o quitar colaborador.                                                                                                                                                            |
+| AD-891 | Empresas colaboradoras                                                                                                                                                                                                          |
 | AD-840 | ¿Llega por correo? Sí |
 | AD-841 | ¿Llega por correo? No |
 | AD-842 | Llega por correo |

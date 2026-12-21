@@ -338,8 +338,6 @@ forbidden_modules =
     invoicebot.modules.partner
 ignore_imports =
     invoicebot.modules.admin.** -> invoicebot.modules.partner.api
-# Admin does not import the partner api yet.
-unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:expenses-internals-private]
 name = Admin and the catalog do not import expenses (R-G24)

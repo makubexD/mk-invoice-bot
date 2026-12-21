@@ -11,27 +11,38 @@ import pytest_asyncio
 from code_key import CODE_KEY
 
 from integration.admin_chat import OWNER, Chat, Pool, titles
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.settings_shop import EXAMPLE_CONFIG
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.people import DbPerson
 from invoicebot.kernel.registry import COVER_AREAS, INVITE_AREAS
-from invoicebot.kernel.wiring import erp_wiring
+from invoicebot.kernel.setting_store import StoredSetting, save_setting
+from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin import texts_es
-from invoicebot.modules.admin.handler import PARTNER_COMPANY_PREFIX, PICK_PREFIX, tag_of
+from invoicebot.modules.admin.handler import (
+    PARTNER_COMPANIES_BUTTON,
+    PARTNER_COMPANY_PREFIX,
+    PARTNER_OWNER_PREFIX,
+    PICK_PREFIX,
+    VIEW_BUTTON,
+    tag_of,
+)
+from invoicebot.modules.partner import texts_es as partner_texts
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
 _SINCE = datetime(2026, 1, 1, tzinfo=UTC)
-_YAML = "enabled: [admin]\n"
+_YAML = "enabled: [admin, catalog, partner]\n"
 _QUOTE_NUMBER = "COT-PD-884"
 
 
 async def _wipe(pool: Pool) -> None:
     async with pool.connection() as conn:
         await conn.execute("DELETE FROM sales_quotes WHERE number LIKE 'COT-PD-%'")
+        await conn.execute("DELETE FROM catalog_parties WHERE short_name = 'Cliente Partner Test'")
         for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_invites", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
         for table in ("partner_operations", "partner_emails", "partner_companies"):
@@ -49,7 +60,8 @@ async def chat(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Chat]:
     }
     cfg = cfg.model_copy(update={"profiles": profiles})
     (tmp_path / "erp.yaml").write_text(_YAML, encoding="utf-8")
-    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, code_key=CODE_KEY)
+    deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
+    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, deps=deps, code_key=CODE_KEY)
     assert erp is not None
     yield Chat(db_pool, erp.front_door, "telegram")
     await _wipe(db_pool)
@@ -127,6 +139,15 @@ async def _give_colaborador(chat: Chat, name: str, company: str) -> tuple[Outbou
     [done] = await chat.press(question, company)
     assert done.rule_id == "AD-005"
     return question, done
+
+
+async def _permissions_list(chat: Chat) -> OutboundMessage:
+    """Open /admin, Permisos and Ver permisos; return AD-003."""
+    [menu] = await chat.send("/admin")
+    [permissions] = await chat.press(menu, "Permisos")
+    [people] = await chat.press(permissions, "Ver permisos")
+    assert people.rule_id == "AD-003"
+    return people
 
 
 async def test_giving_colaborador_to_the_owner_or_a_config_admin_is_refused(chat: Chat) -> None:
@@ -293,3 +314,98 @@ async def test_only_the_owner_or_a_config_admin_gives_colaborador(chat: Chat) ->
     card = await _card(config_admin, "Ana Ejemplo")
     [question] = await _force_area(config_admin, card, "Dar Colaborador")
     assert question.rule_id == texts_es.PARTNER_COMPANY
+
+
+async def test_permisos_lists_partner_companies_and_opens_pd090(chat: Chat) -> None:
+    """R-PD14: the Permisos people list offers Empresas colaboradoras to the owner and opens PD-090."""
+    await _company(chat, "Empresa Ejemplo S.A.C.")
+    people = await _permissions_list(chat)
+    assert texts_es.ADMIN_CATALOG.entries[texts_es.PARTNER_COMPANIES] == "Empresas colaboradoras"
+
+    matching = [button for button in people.buttons if button.id == PARTNER_COMPANIES_BUTTON]
+    assert len(matching) == 1
+    assert matching[0].id.startswith(PARTNER_OWNER_PREFIX)
+    assert matching[0].title.startswith("Empresas colaborad")
+
+    [listed] = await chat.send(button_id=matching[0].id)
+    assert listed.rule_id == partner_texts.COMPANIES
+    assert "Empresa Ejemplo S.A.C. · 0 personas · 0 correos" in listed.text
+    [back] = await chat.press(listed, "Volver")
+    assert back.rule_id == "AD-003"
+
+    config_admin = Chat(chat.pool, chat.front_door, "telegram", person="asistente", role="admin")
+    admin_people = await _permissions_list(config_admin)
+    assert any(button.id == PARTNER_COMPANIES_BUTTON for button in admin_people.buttons)
+
+
+async def test_created_company_is_offered_when_giving_colaborador(chat: Chat) -> None:
+    """R-PD14: creating a company through the typed step then giving colaborador lists that company."""
+    ana = await _add(chat, "Ana Ejemplo", 900311)
+    people = await _permissions_list(chat)
+
+    [listed] = await chat.send(button_id=PARTNER_COMPANIES_BUTTON)
+    assert listed.rule_id == partner_texts.NO_COMPANIES
+    [asked] = await chat.press(listed, "Nueva empresa")
+    assert asked.rule_id == partner_texts.ASK_NAME
+    [card] = await chat.send("Empresa Colegiada")
+    assert card.rule_id == partner_texts.COMPANY_CARD
+    assert "Empresa Colegiada" in card.text
+
+    [listed] = await chat.press(card, "Volver")
+    assert listed.rule_id == partner_texts.COMPANIES
+    assert "Empresa Colegiada" in listed.text
+    [people] = await chat.press(listed, "Volver")
+    assert people.rule_id == "AD-003"
+
+    [person] = await chat.press(people, "Ana Ejemplo")
+    assert person.rule_id == "AD-004"
+    [question] = await _force_area(chat, person, "Dar Colaborador")
+    assert question.rule_id == texts_es.PARTNER_COMPANY
+    assert "Empresa Colegiada" in titles(question)
+    [done] = await chat.press(question, "Empresa Colegiada")
+    assert done.rule_id == "AD-005"
+    assert await _grants(chat, ana.profile_id) == ["colaborador"]
+
+    [listed] = await chat.send(button_id=PARTNER_COMPANIES_BUTTON)
+    assert listed.rule_id == partner_texts.COMPANIES
+    assert "Empresa Colegiada · 1 personas · 0 correos" in listed.text
+
+
+async def test_non_admin_sender_pressing_a_pco_button_is_refused_like_any_admin_button(
+    chat: Chat,
+) -> None:
+    """R-PD14: a sender without the admin area is refused on a pco_ button as on any admin button."""
+    ana = await _add(chat, "Ana Ejemplo", 900312)
+    other = Chat(chat.pool, chat.front_door, "telegram", person=ana.profile_id)
+
+    [refused] = await other.send(button_id=PARTNER_COMPANIES_BUTTON)
+    [admin_refused] = await other.send(button_id=VIEW_BUTTON)
+
+    assert refused.rule_id == admin_refused.rule_id == "K-002"
+    assert refused.text == admin_refused.text
+
+
+async def test_company_address_taken_by_forwarder_or_customer_card_is_refused(chat: Chat) -> None:
+    """R-PD14, R-PD1: a company address held by the forwarder list or a customer card answers PD-092."""
+    await _company(chat, "Empresa Correos")
+    async with chat.pool.connection() as conn:
+        await save_setting(
+            conn, StoredSetting("exports.forwarder_emails", "despacho@ejemplo.test", OWNER, _SINCE)
+        )
+        await conn.execute(
+            "INSERT INTO catalog_parties (kind, short_name, emails) "
+            "VALUES ('customer', 'Cliente Partner Test', %s)",
+            (["compras@ejemplo.test"],),
+        )
+    [listed] = await chat.send(button_id=PARTNER_COMPANIES_BUTTON)
+    [card] = await chat.press(listed, "Empresa Correos")
+    assert card.rule_id == partner_texts.COMPANY_CARD
+
+    [asked] = await chat.press(card, "Añadir correo")
+    assert asked.rule_id == partner_texts.ASK_EMAIL
+    [taken] = await chat.send("despacho@ejemplo.test")
+    assert taken.rule_id == partner_texts.EMAIL_TAKEN
+    [card] = await chat.press(taken, "Volver")
+    [asked] = await chat.press(card, "Añadir correo")
+    [taken] = await chat.send("compras@ejemplo.test")
+    assert taken.rule_id == partner_texts.EMAIL_TAKEN
