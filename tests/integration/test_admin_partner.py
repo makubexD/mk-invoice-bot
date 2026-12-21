@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
@@ -21,6 +22,7 @@ from invoicebot.kernel.registry import COVER_AREAS, INVITE_AREAS
 from invoicebot.kernel.setting_store import StoredSetting, save_setting
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.admin import store as admin_store
 from invoicebot.modules.admin import texts_es
 from invoicebot.modules.admin.handler import (
     PARTNER_COMPANIES_BUTTON,
@@ -443,6 +445,59 @@ async def test_non_admin_sender_pressing_a_pco_button_is_refused_like_any_admin_
 
     assert refused.rule_id == admin_refused.rule_id == "K-002"
     assert refused.text == admin_refused.text
+
+
+def _soon() -> str:
+    """A cover date within the allowed days, as ``dd/mm``."""
+    return (datetime.now(ZoneInfo("America/Lima")) + timedelta(days=7)).strftime("%d/%m")
+
+
+async def _confirm_card(chat: Chat, covered: str, holder: str) -> OutboundMessage:
+    """Run the cover question through to "Confirmar" and return AD-023."""
+    [menu] = await chat.send("/admin")
+    [permissions] = await chat.press(menu, "Permisos")
+    [covered_list] = await chat.press(permissions, "Dejar a cargo")
+    [holders] = await chat.press(covered_list, covered)
+    [asked] = await chat.press(holders, holder)
+    assert asked.rule_id == "AD-021"
+    [confirm] = await chat.send(_soon())
+    assert confirm.rule_id == "AD-023"
+    return confirm
+
+
+async def test_confirming_a_cover_after_the_holder_became_a_collaborator_stores_nothing(
+    chat: Chat,
+) -> None:
+    """R-PD1: a holder picked before becoming a collaborator cannot be given the cover at "Confirmar"."""
+    ana = await _add(chat, "Ana Ejemplo", 900331)
+    luis = await _add(chat, "Luis Ejemplo", 900332)
+    async with chat.pool.connection() as conn:
+        await kernel_store.grant(conn, ana.profile_id, "ventas", OWNER, _SINCE)
+    await _company(chat, "Empresa Alfa")
+    confirm = await _confirm_card(chat, "Ana Ejemplo", "Luis Ejemplo")
+
+    config_admin = Chat(chat.pool, chat.front_door, "telegram", person="asistente", role="admin")
+    await _give_colaborador(config_admin, "Luis Ejemplo", "Empresa Alfa")
+
+    [answer] = await chat.press(confirm, "Confirmar")
+
+    assert answer.rule_id == "AD-001"
+    assert await _grants(chat, luis.profile_id) == ["colaborador"]
+    async with chat.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT count(*) FROM k_grants WHERE profile_id = %s AND covers_profile_id = %s",
+            (luis.profile_id, ana.profile_id),
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    assert row[0] == 0
+
+
+async def test_lock_person_returns_without_error_for_an_existing_person(chat: Chat) -> None:
+    """R-PD1: lock_person locks an existing person's row and leaves the transaction open."""
+    ana = await _add(chat, "Ana Ejemplo", 900333)
+    async with chat.pool.connection() as conn:
+        await admin_store.lock_person(conn, ana.profile_id)
 
 
 async def test_company_address_taken_by_forwarder_or_customer_card_is_refused(chat: Chat) -> None:

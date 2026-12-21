@@ -24,6 +24,11 @@ async def is_active_company(conn: Conn, company_id: int) -> bool:
     return any(one.id == company_id and one.active for one in await partner_api.list_companies(conn))
 
 
+async def lock_person(conn: Conn, profile_id: str) -> None:
+    """Serialise grants and covers for one person. Does not commit."""
+    await conn.execute("SELECT 1 FROM k_people WHERE profile_id = %s FOR UPDATE", (profile_id,))
+
+
 async def set_person_company(conn: Conn, profile_id: str, company_id: int | None) -> None:
     """Give a person a partner company, or take it away with ``None`` (R-PD1). Does not commit."""
     await partner_api.set_person_company(conn, profile_id, company_id)

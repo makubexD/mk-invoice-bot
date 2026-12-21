@@ -699,6 +699,8 @@ class AdminHandler:
         if person is None or area not in AREAS:
             await self._menu(ctx)
             return
+        if giving:
+            await admin_store.lock_person(ctx.conn, person.profile_id)
         await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
         if not giving and not may_revoke(self._roles.of(person.profile_id), area):
             await self._show_person(ctx, "AD-007", person)
@@ -774,6 +776,7 @@ class AdminHandler:
         if person is None:
             await self._menu(ctx)
             return
+        await admin_store.lock_person(ctx.conn, person.profile_id)
         await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
         if PARTNER_AREA in await self._held(ctx, person.profile_id):
             await self._show_person(ctx, texts.PARTNER_ONLY_AREA, person)
@@ -1165,6 +1168,9 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
     if not await store.lock_active(ctx.conn, (holder, covered)):
         await menu(ctx)  # one of the two was removed since the question (R-K34)
         return
+    if await _has_collaborator(ctx, holder) or await _has_collaborator(ctx, covered):
+        await menu(ctx)  # a collaborator neither holds nor leaves a cover (R-PD1)
+        return
     cover = store.Cover(holder, covered, frozenset(state["areas"]), ends_at)
     # A new cover of the same pair replaces the old one whole, so no area keeps an older date.
     await store.end_cover(ctx.conn, holder, covered, ctx.now)
@@ -1180,6 +1186,11 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
     if covered != ctx.person:
         await ctx.notify(covered, "AD-027", holder=state["holder_name"], date=shown)
     ctx.refresh_menu(holder)
+
+
+async def _has_collaborator(ctx: ModuleContext, profile_id: str) -> bool:
+    """Whether ``profile_id`` holds the colaborador area (R-PD1)."""
+    return PARTNER_AREA in await store.own_areas(ctx.conn, profile_id)
 
 
 async def _end_cover(ctx: ModuleContext, holder: store.Person, covered: str) -> None:
