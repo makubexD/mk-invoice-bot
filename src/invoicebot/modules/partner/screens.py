@@ -132,6 +132,7 @@ async def _menu(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: s
     company_title = await company_name(ctx, company)
     buttons = (
         button("new", ctx.texts[texts_es.NEW_QUOTE_BUTTON], 0),
+        button("mine", ctx.texts[texts_es.MINE_BUTTON], 0),
         button("operations", ctx.texts[texts_es.OPERATIONS_BUTTON], 0),
         button("catalog", ctx.texts[texts_es.CATALOG_BUTTON], 0),
     )

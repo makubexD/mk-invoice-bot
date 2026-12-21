@@ -180,6 +180,7 @@ async def test_menu_offers_new_quote_and_one_operation_goes_straight_to_pd020(db
     assert menu.rule_id == texts_es.HELLO
     assert [b.title for b in menu.buttons] == [
         texts_es.PARTNER.text(texts_es.NEW_QUOTE_BUTTON),
+        texts_es.PARTNER.text(texts_es.MINE_BUTTON),
         texts_es.PARTNER.text(texts_es.OPERATIONS_BUTTON),
         texts_es.PARTNER.text(texts_es.CATALOG_BUTTON),
     ]

@@ -44,13 +44,15 @@ class Operation:
 
 @dataclass(frozen=True)
 class PastQuote:
-    """One past quotation of a company's operations, with its current version's total."""
+    """One quotation of a company's operations, with its current version's state and total."""
 
     id: int
     number: str
     customer_id: int
     currency: str
     total: Decimal
+    state: str
+    returned_note: str | None
 
 
 def _normalize(address: str) -> str:
@@ -204,24 +206,43 @@ async def operation_customer(conn: Conn, operation_id: int, company_id: int) -> 
     return None if row is None else int(row[0])
 
 
+_QUOTE_SELECT = """
+    SELECT q.id, q.number, q.customer_id, q.currency, v.total, v.state, v.returned_note
+    FROM sales_quotes q
+    JOIN partner_operations o ON o.id = q.operation_id
+    JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
+"""
+
+
+def _past_quote(row: tuple[Any, ...]) -> PastQuote:
+    return PastQuote(
+        int(row[0]),
+        str(row[1]),
+        int(row[2]),
+        str(row[3]),
+        row[4],
+        str(row[5]),
+        None if row[6] is None else str(row[6]),
+    )
+
+
 async def past_quotes(conn: Conn, company_id: int, limit: int, offset: int) -> list[PastQuote]:
     """The quotations of any operation of the company, newest first, paged (R-PD5)."""
     cur = await conn.execute(
-        """
-        SELECT q.id, q.number, q.customer_id, q.currency, v.total
-        FROM sales_quotes q
-        JOIN partner_operations o ON o.id = q.operation_id
-        JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
-        WHERE o.company_id = %s
-        ORDER BY q.id DESC
-        LIMIT %s OFFSET %s
-        """,
+        f"{_QUOTE_SELECT} WHERE o.company_id = %s ORDER BY q.id DESC LIMIT %s OFFSET %s",
         (company_id, limit, offset),
     )
-    return [
-        PastQuote(int(qid), str(number), int(customer), str(currency), total)
-        for qid, number, customer, currency, total in await cur.fetchall()
-    ]
+    return [_past_quote(row) for row in await cur.fetchall()]
+
+
+async def company_quote(conn: Conn, quote_id: int, company_id: int) -> PastQuote | None:
+    """The company's quotation with its current version's state and note, or None when foreign (R-PD2)."""
+    cur = await conn.execute(
+        f"{_QUOTE_SELECT} WHERE q.id = %s AND o.company_id = %s",
+        (quote_id, company_id),
+    )
+    row = await cur.fetchone()
+    return None if row is None else _past_quote(row)
 
 
 async def quote_of_version(conn: Conn, version_id: int) -> int | None:

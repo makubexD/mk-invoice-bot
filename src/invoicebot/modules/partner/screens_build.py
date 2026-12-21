@@ -33,6 +33,13 @@ _DESC_MAX = 120
 _QUANTITY = re.compile(r"[0-9]{1,10}(?:[.,][0-9]{1,4})?")
 _COST = re.compile(r"[0-9]{1,8}(?:[.,][0-9]{1,2})?")
 _CENT = Decimal("0.01")
+#: The words for each approval state on the quotation list and card.
+_STATE_TEXTS: Final[Mapping[str, str]] = {
+    "draft": texts_es.STATE_DRAFT,
+    "pending_approval": texts_es.STATE_PENDING,
+    "approved": texts_es.STATE_APPROVED,
+    "rejected": texts_es.STATE_REJECTED,
+}
 
 
 async def _company(ctx: ModuleContext) -> int | None:
@@ -81,6 +88,20 @@ def _copy_turns(ctx: ModuleContext, operation_id: int, offset: int, has_more: bo
     more = button("copy", ctx.texts[texts_es.MORE], f"{operation_id}_{offset + _PAGE}")
     turns = page_turns(offset, has_more, more, back)
     return turns if offset else (*turns, back)
+
+
+def _mine_turns(ctx: ModuleContext, offset: int, has_more: bool) -> tuple[Button, ...]:
+    """Mis cotizaciones' "Más" and "Volver" buttons (R-PD2)."""
+    back = _back(ctx)
+    more = button("mine", ctx.texts[texts_es.MORE], offset + _PAGE)
+    turns = page_turns(offset, has_more, more, back)
+    return turns if offset else (*turns, back)
+
+
+def _state_text(ctx: ModuleContext, state: str) -> str:
+    """The approval state in words (R-PD4)."""
+    text_id = _STATE_TEXTS.get(state)
+    return ctx.texts[text_id] if text_id is not None else state
 
 
 def _copy_arg(arg: str) -> tuple[int | None, int]:
@@ -266,6 +287,64 @@ async def _pastpick(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
     if kept:
         await ctx.reply(texts_es.KEPT_COSTS, lines="\n".join(kept))
     await screens_markup.ask_method(ctx, quote)
+
+
+@screen("mine")
+async def _mine(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Mis cotizaciones: the company's quotations, five to a page (PD-037, R-PD2)."""
+    company = await _company(ctx)
+    if company is None:
+        return
+    await ctx.close_focus()
+    offset = _offset(arg)
+    found = await store.past_quotes(ctx.conn, company, _PAGE + 1, offset)
+    if not found and offset:
+        offset, found = 0, await store.past_quotes(ctx.conn, company, _PAGE + 1, 0)
+    page = found[:_PAGE]
+    if not page:
+        await ctx.reply(texts_es.NO_QUOTES, buttons=(_back(ctx),))
+        return
+    lines = []
+    buttons = []
+    for one in page:
+        customer = await _customer_name(ctx, one.customer_id)
+        state = _state_text(ctx, one.state)
+        lines.append(f"{one.number} · {customer} · {state} · {money(one.total, one.currency)}")
+        buttons.append(button("open", one.number, one.id))
+    turns = _mine_turns(ctx, offset, len(found) > _PAGE)
+    await ctx.reply(texts_es.MINE, buttons=(*buttons, *turns), lines="\n".join(lines))
+
+
+@screen("open")
+async def _open(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Open one of the company's quotations: card, then markup for a draft (PD-039, R-PD4)."""
+    company = await _company(ctx)
+    if company is None:
+        return
+    quote_id = _number(arg)
+    if quote_id is None or not await store.quote_in_company(ctx.conn, quote_id, company):
+        await ctx.reply(texts_es.OWNER_ONLY, action=_VIEW_ACTION)
+        return
+    await ctx.close_focus()
+    found = await store.company_quote(ctx.conn, quote_id, company)
+    quote = await sales_api.get_quote(ctx.conn, quote_id)
+    if found is None or quote is None:
+        await ctx.reply(texts_es.OWNER_ONLY, action=_VIEW_ACTION)
+        return
+    customer = await _customer_name(ctx, found.customer_id)
+    note = (
+        f"\nNota: {found.returned_note}" if found.state == "draft" and found.returned_note is not None else ""
+    )
+    await ctx.reply(
+        texts_es.QUOTE_CARD,
+        buttons=(button("mine", ctx.texts[texts_es.BACK], 0),),
+        number=found.number,
+        customer=customer,
+        state=_state_text(ctx, found.state),
+        note=note,
+    )
+    if found.state == "draft":
+        await screens_markup.ask_method(ctx, quote)
 
 
 @screen("supplier")
