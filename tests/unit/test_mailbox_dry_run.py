@@ -108,7 +108,7 @@ async def test_read_mail_returns_rows_and_downloaded_files() -> None:
     mailbox = _Mailbox({"a1": ("factura.pdf", pdf.data), "a2": ("factura.xml", xml.data)})
     message = _Message("m-1", datetime(2025, 12, 30, 12, 0, tzinfo=UTC), _SENDER)
 
-    read = await read_mail(mailbox, message, _RECEIVED, _Reader(), _rule, [], _RUC)
+    read = await read_mail(mailbox, message, _Reader(), _rule, [], _RUC)
 
     assert read.files == [
         MailAttachment(0, MediaFile(pdf.data, "application/pdf", "factura.pdf")),

@@ -432,10 +432,11 @@ class ReportSink(Protocol):
 
 @dataclass(frozen=True)
 class Run:
-    """One dry run: the first day read and the id its rows are stored under."""
+    """One dry run: the first day read, the buyer to check and the id its rows are stored under."""
 
     since: date
     run_id: uuid.UUID
+    buyer_ruc: str
 
 
 @dataclass(frozen=True)
@@ -502,10 +503,9 @@ class MailRead:
     files: list[MailAttachment]
 
 
-async def read_mail(  # noqa: PLR0913  # the plan fixes this signature (filing approval amounts, step 1)
+async def read_mail(
     mailbox: DryRunMailbox,
     message: MailboxHead,
-    received: date,
     reader: FileReader,
     statement_rule: StatementRule,
     inventory: Sequence[InventoryEntry],
@@ -515,6 +515,7 @@ async def read_mail(  # noqa: PLR0913  # the plan fixes this signature (filing a
 
     ``rows`` skips non-PDF/XML files; ``files`` holds the downloaded attachments that went into ``classify``.
     """
+    received = message.received_at.date()
     mail = _Mail(message.id, received, _sender_domain(message.sender))
     attachments = await mailbox.attachments(message.id)
     eligible = [
@@ -560,12 +561,11 @@ VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 
-async def scan(  # noqa: PLR0913  # the plan fixes this signature (filing approval amounts, step 1)
+async def scan(
     mailbox: DryRunMailbox,
     reader: FileReader,
     conn: AsyncConnection[Any],
     target: ReportTarget,
-    buyer_ruc: str,
     *,
     run: Run,
     statement_rule: StatementRule,
@@ -584,9 +584,7 @@ async def scan(  # noqa: PLR0913  # the plan fixes this signature (filing approv
             break
         try:
             rows.extend(
-                (
-                    await read_mail(mailbox, message, received, reader, statement_rule, inventory, buyer_ruc)
-                ).rows
+                (await read_mail(mailbox, message, reader, statement_rule, inventory, run.buyer_ruc)).rows
             )
         except MessageUnreadable:
             mail = _Mail(message.id, received, _sender_domain(message.sender))
