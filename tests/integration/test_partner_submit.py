@@ -29,6 +29,7 @@ from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.partner import api, ids, store, texts_es
 from invoicebot.modules.partner import module as partner_module
 from invoicebot.modules.sales import api as sales_api
+from invoicebot.sunat.fake import FakeSunat
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -238,6 +239,7 @@ def _owner_module() -> Module:
         back=Button(id=f"{PREFIX}back", title=texts_es.PARTNER.text(texts_es.BACK)),
         taken_elsewhere=never_taken,
         find_customers=no_customers,
+        sunat=FakeSunat({}, {}),
     )
 
     async def handle(ctx: Any, msg: InboundMessage) -> None:

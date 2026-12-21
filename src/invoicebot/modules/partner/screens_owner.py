@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Final
 
 from psycopg import AsyncConnection
@@ -20,9 +21,11 @@ from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import ScreenTable
-from invoicebot.modules.partner import store, texts_es
+from invoicebot.modules.partner import approve as approve_mod
+from invoicebot.modules.partner import ids, store, texts_es
 from invoicebot.modules.partner.store import EmailChecker
 from invoicebot.modules.sales import api as sales_api
+from invoicebot.sunat.port import SunatPort
 
 Conn = AsyncConnection[Any]
 
@@ -33,6 +36,8 @@ _PAGE = 5
 #: Limits of the typed answers (R-PD14, R-PD2).
 _NAME_MAX = 80
 _SEARCH_MAX = 60
+#: The returned note's length, 1 to 300 characters (R-PD8).
+_NOTE_MAX = 300
 #: A number in a button is an id or an offset; more digits than this overflows the database's bigint.
 _DIGITS_MAX = 18
 #: What the owner screens refuse as the owner's work (PD-070).
@@ -51,15 +56,19 @@ STEP_NEW_NAME = "partner_owner_new_name"
 STEP_ADD_EMAIL = "partner_owner_add_email"
 STEP_RENAME = "partner_owner_rename"
 STEP_SEARCH = "partner_owner_search"
+NOTE_STEP = "partner_owner_note"
+RATE_STEP = "partner_owner_rate"
 
 
 @dataclass(frozen=True)
 class OwnerSeams:
-    """What the owner company screens need from the host module (R-PD14, R-PD2)."""
+    """What the owner company screens need from the host module (R-PD14, R-PD2, R-PD8)."""
 
     back: Button
     taken_elsewhere: EmailChecker
     find_customers: Callable[[Conn, str], Awaitable[list[tuple[int, str]]]]
+    #: Reads the SUNAT selling rate the owner's approval freezes (R-PD8).
+    sunat: SunatPort
 
 
 def _number(arg: str) -> int | None:
@@ -81,6 +90,30 @@ def _state_company(state: Mapping[str, Any] | None) -> int | None:
         return None
     value = state.get("company_id")
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _state_int(state: Mapping[str, Any] | None, key: str) -> int | None:
+    """The integer ``key`` of a step state, or None when it is absent or not one (R-PD8)."""
+    if state is None:
+        return None
+    value = state.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+async def _person_name(conn: Conn, profile_id: str) -> str:
+    """The person's display name, or the plain word ``colaborador`` when the row has none."""
+    cur = await conn.execute("SELECT display_name FROM k_people WHERE profile_id = %s", (profile_id,))
+    row = await cur.fetchone()
+    if row is None or not str(row[0]).strip():
+        return "colaborador"
+    return str(row[0])
+
+
+def _open_button(ctx: ModuleContext, quote_id: int, number: str) -> Button:
+    """The collaborator's ``Abrir {number}`` button of a returned notice (R-PD8)."""
+    return Button(
+        id=f"{ids.PREFIX}open_{quote_id}", title=ctx.texts[texts_es.OPEN_BUTTON].format(number=number)
+    )
 
 
 def _focus_company(ctx: ModuleContext) -> int | None:
@@ -139,10 +172,16 @@ class _OwnerScreens:
         table.screen("assign")(self.assign)
         table.screen("customer")(self.customer)
         table.screen("detail")(self.detail)
+        table.screen("approve")(self.approve)
+        table.screen("typerate")(self.typerate)
+        table.screen("return")(self.return_note)
+        table.screen("reject")(self.reject)
         table.step(STEP_NEW_NAME)(self.typed_new_name)
         table.step(STEP_ADD_EMAIL)(self.typed_email)
         table.step(STEP_RENAME)(self.typed_rename)
         table.step(STEP_SEARCH)(self.typed_search)
+        table.step(NOTE_STEP)(self.typed_note)
+        table.step(RATE_STEP)(self.typed_rate)
 
     def _button(self, name: str, title: str, arg: object = "", description: str | None = None) -> Button:
         return self.table.button(name, title, arg, description)
@@ -418,6 +457,112 @@ class _OwnerScreens:
             customer=f"Cliente {quote.customer_id}",
             state=ctx.texts.get(_STATE_TEXTS.get(version.state, ""), version.state),
             note=f"\n{listed}" if listed else "",
+        )
+
+    async def approve(self, ctx: ModuleContext, seams: OwnerSeams, msg: InboundMessage, arg: str) -> None:
+        """Aprobar: read the SUNAT rate after the commit and approve the pending version (R-PD8)."""
+        version_id = _number(arg)
+        if ctx.role != "owner" or version_id is None:
+            await self._refuse(ctx)
+            return
+        ctx.after_commit(
+            partial(
+                approve_mod.approve_version,
+                sunat=seams.sunat,
+                msg=msg,
+                version_id=version_id,
+                today=kernel_screens.today(ctx),
+            )
+        )
+
+    async def typerate(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Escribir T.C.: ask the owner to type the rate (PD-035, R-PD8)."""
+        version_id = _number(arg)
+        if ctx.role != "owner" or version_id is None:
+            await self._refuse(ctx)
+            return
+        await ctx.set_focus(RATE_STEP, {"version_id": version_id})
+        await ctx.reply(texts_es.ASK_TYPED_RATE)
+
+    async def return_note(
+        self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str
+    ) -> None:
+        """Devolver con nota: ask the note for the collaborator who made the quotation (R-PD8)."""
+        version_id = _number(arg)
+        if ctx.role != "owner" or version_id is None:
+            await self._refuse(ctx)
+            return
+        quote_id = await store.quote_of_version(ctx.conn, version_id)
+        quote = None if quote_id is None else await sales_api.get_quote(ctx.conn, quote_id)
+        if quote is None:
+            await ctx.reply(texts_es.ALREADY_DECIDED)
+            return
+        person = await _person_name(ctx.conn, quote.created_by)
+        await ctx.set_focus(NOTE_STEP, {"version_id": version_id, "person": person})
+        await ctx.reply(texts_es.ASK_NOTE, person=person)
+
+    async def reject(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Rechazar: reject the pending version and tell the collaborator (R-PD8)."""
+        version_id = _number(arg)
+        if ctx.role != "owner" or version_id is None:
+            await self._refuse(ctx)
+            return
+        quote_id = await store.quote_of_version(ctx.conn, version_id)
+        quote = None if quote_id is None else await sales_api.get_quote(ctx.conn, quote_id)
+        if quote is None or quote_id is None:
+            await ctx.reply(texts_es.ALREADY_DECIDED)
+            return
+        if not await sales_api.reject(ctx.conn, version_id, quote_id):
+            await ctx.reply(texts_es.ALREADY_DECIDED)
+            return
+        await ctx.notify(quote.created_by, texts_es.REJECTED, number=quote.number)
+
+    async def typed_note(
+        self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, text: str
+    ) -> None:
+        """Read the note, return the version to draft and tell the collaborator once (R-PD8)."""
+        state: Mapping[str, Any] = {} if ctx.focus is None else ctx.focus.state
+        version_id = _state_int(state, "version_id")
+        person = state.get("person") if isinstance(state.get("person"), str) else "colaborador"
+        if ctx.role != "owner" or version_id is None:
+            await ctx.close_focus()
+            await self._refuse(ctx)
+            return
+        note = text.strip()
+        if not 1 <= len(note) <= _NOTE_MAX:
+            await ctx.reply(texts_es.ASK_NOTE, person=person)
+            return
+        quote_id = await store.quote_of_version(ctx.conn, version_id)
+        quote = None if quote_id is None else await sales_api.get_quote(ctx.conn, quote_id)
+        if quote is None or not await sales_api.return_to_draft(ctx.conn, version_id, note):
+            await ctx.close_focus()
+            await ctx.reply(texts_es.ALREADY_DECIDED)
+            return
+        await ctx.close_focus()
+        await ctx.notify(
+            quote.created_by,
+            texts_es.RETURNED,
+            buttons=(_open_button(ctx, quote.id, quote.number),),
+            number=quote.number,
+            note=note,
+        )
+
+    async def typed_rate(
+        self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, text: str
+    ) -> None:
+        """Read the typed rate and approve with it; a bad rate keeps the step (R-PD8)."""
+        version_id = _state_int(None if ctx.focus is None else ctx.focus.state, "version_id")
+        if ctx.role != "owner" or version_id is None:
+            await ctx.close_focus()
+            await self._refuse(ctx)
+            return
+        value = approve_mod.parse_rate(text)
+        if value is None:
+            await ctx.reply(texts_es.BAD_RATE)
+            return
+        await ctx.close_focus()
+        await approve_mod.approve_with_rate(
+            ctx, version_id, sales_api.Rate(value, kernel_screens.today(ctx), "typed")
         )
 
 

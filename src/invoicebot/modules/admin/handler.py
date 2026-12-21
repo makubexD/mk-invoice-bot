@@ -60,6 +60,7 @@ from invoicebot.modules.admin.settings_step import MARK, is_open, marked
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.partner import api as partner_api
+from invoicebot.sunat.port import SunatPort
 
 #: The module's command word.
 COMMAND = "admin"
@@ -226,8 +227,8 @@ async def _taken_elsewhere(ctx: ModuleContext, conn: Any, address: str) -> bool:
     return address.lower() in await _forwarder_addresses(ctx, conn)
 
 
-def _partner_owner_seams(ctx: ModuleContext) -> partner_api.OwnerSeams:
-    """What the partner owner screens need from the admin module (R-PD14, R-PD2)."""
+def _partner_owner_seams(ctx: ModuleContext, sunat: SunatPort) -> partner_api.OwnerSeams:
+    """What the partner owner screens need from the admin module (R-PD14, R-PD2, R-PD8)."""
 
     async def find_customers(conn: Any, text: str) -> list[tuple[int, str]]:
         hits = await catalog_api.search_customers(conn, _CATALOG_AREAS, text)
@@ -240,12 +241,13 @@ def _partner_owner_seams(ctx: ModuleContext) -> partner_api.OwnerSeams:
         back=Button(id=VIEW_BUTTON, title=ctx.texts["AD-104"]),
         taken_elsewhere=taken_elsewhere,
         find_customers=find_customers,
+        sunat=sunat,
     )
 
 
-async def _partner_owner_dispatch(ctx: ModuleContext, msg: InboundMessage) -> None:
+async def _partner_owner_dispatch(ctx: ModuleContext, msg: InboundMessage, sunat: SunatPort) -> None:
     """Hand a press or typed answer to the admin-hosted owner company screens (R-PD14)."""
-    await _PARTNER_OWNER_TABLE.dispatch(ctx, _partner_owner_seams(ctx), msg, COMMAND)
+    await _PARTNER_OWNER_TABLE.dispatch(ctx, _partner_owner_seams(ctx, sunat), msg, COMMAND)
 
 
 def _partner_owner_allowed(ctx: ModuleContext) -> bool:
@@ -293,7 +295,7 @@ class AdminHandler:
     and "SUNAT" follows it (R-A37).
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  the owner screens add one more seam: SUNAT for Aprobar (R-PD8)
         self,
         roles: Roles,
         bot_username: str | None = None,
@@ -302,6 +304,7 @@ class AdminHandler:
         catalog_enabled: bool = False,
         bank_enabled: bool = False,
         control: ModuleControl | None = None,
+        sunat: SunatPort | None = None,
     ) -> None:
         self._roles = roles
         self._bot_username = bot_username
@@ -309,6 +312,7 @@ class AdminHandler:
         self._catalog_enabled = catalog_enabled
         self._bank_enabled = bank_enabled
         self._control = control
+        self._sunat = sunat
         self._screens: dict[str, _Screen] = {
             PEOPLE_BUTTON: self._people,
             PERMISSIONS_BUTTON: _permissions,
@@ -364,8 +368,8 @@ class AdminHandler:
             await self._typed(ctx, msg)
             return
         if button.startswith(PARTNER_OWNER_PREFIX):
-            if _partner_owner_allowed(ctx):
-                await _partner_owner_dispatch(ctx, msg)
+            if _partner_owner_allowed(ctx) and self._sunat is not None:
+                await _partner_owner_dispatch(ctx, msg, self._sunat)
             else:
                 await self._menu(ctx)
         elif button.startswith(settings_change.PREFIX):
@@ -513,8 +517,8 @@ class AdminHandler:
         if step == INVITE_NAME_STEP:
             await _take_name(ctx, text)
         elif step in _PARTNER_OWNER_TABLE.steps:
-            if _partner_owner_allowed(ctx):
-                await _partner_owner_dispatch(ctx, msg)
+            if _partner_owner_allowed(ctx) and self._sunat is not None:
+                await _partner_owner_dispatch(ctx, msg, self._sunat)
             else:
                 await self._menu(ctx)
         elif step in invite_number.STEPS:
