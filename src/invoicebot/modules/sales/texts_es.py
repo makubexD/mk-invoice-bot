@@ -323,8 +323,11 @@ SALES = Catalog(
         "VE-536": "El margen va de 0 a 1000 %.",
         "VE-537": "y {n} más",
         "VE-538": "Desde el último aviso hay respuestas nuevas de {customer}: {n}.",
-        "VE-539": "¿Precio de {product} ({currency})? Último precio: {last}",
-        "VE-540": "Usar último",
+        "VE-539": (
+            "No entendí ese monto. Escribe solo el número en {currency}, mayor que 0 (por ejemplo 150.50)."
+        ),
+        "VE-540": "¿Precio de {product} ({currency})? Último precio: {last}",
+        "VE-541": "Usar último",
     },
     title="Ventas",
     kinds={

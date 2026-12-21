@@ -101,7 +101,7 @@ async def test_reply_pay_cancel_and_new_version_walk(walked: Sent) -> None:
     assert await desk.sql("SELECT state, pay_state FROM sales_quotes") == [("accepted", "pending")]
 
     assert _ids(await chat.press(f"ven_pay_{quote}")) == ["VE-054"]
-    assert _ids(await chat.send("mucho")) == ["VE-054"]
+    assert _ids(await chat.send("mucho")) == ["VE-539"]
     card = await ask_payment(chat, quote, "5", "pen")
     assert _ids(card) == ["VE-059"]
     assert _ids(await chat.press(_button(card[-1], "Cambiar fecha"))) == ["VE-060"]

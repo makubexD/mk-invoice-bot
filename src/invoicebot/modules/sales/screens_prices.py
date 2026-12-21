@@ -151,7 +151,7 @@ async def _type_one(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
 
 
 async def _ask_price(ctx: ModuleContext, quote: records.Quote, line: records.Line) -> None:
-    """VE-539 with the last sale price as a hint when there is one, else VE-028 (R-Q27)."""
+    """VE-540 with the last sale price as a hint when there is one, else VE-028 (R-Q27)."""
     await ctx.set_focus(ONE, {"quote": quote.id, "line": line.text})
     last = await _last_price(ctx, quote, line)
     if last is None:
@@ -162,9 +162,9 @@ async def _ask_price(ctx: ModuleContext, quote: records.Quote, line: records.Lin
             buttons=(_reprice_button(ctx, quote.id),),
         )
         return
-    hint = button("hint", ctx.texts["VE-540"], f"{quote.id}_{drafts.token(line)}")
+    hint = button("hint", ctx.texts["VE-541"], f"{quote.id}_{drafts.token(line)}")
     await ctx.reply(
-        "VE-539",
+        "VE-540",
         product=line.text,
         currency=quote.currency,
         last=drafts.money(quote.currency, last),

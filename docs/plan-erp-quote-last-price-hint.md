@@ -12,8 +12,8 @@ Tests in `tests/integration/test_sales_prices.py`; every docstring starts with `
   quotation counts (shortcut: the newest version of each is not singled out).
 - **Order.** Same customer first, then newest `sent_at`, then highest quotation id. No hint for a line without
   `product_id` (typed, unmatched names).
-- **Question.** VE-539 "¿Precio de {product} ({currency})? Último precio: {last}" replaces VE-028 only when a hint
-  exists; VE-540 "Usar último" (button) sits before "Volver". The press re-reads the hint (the callback carries the
+- **Question.** VE-540 "¿Precio de {product} ({currency})? Último precio: {last}" replaces VE-028 only when a hint
+  exists; VE-541 "Usar último" (button) sits before "Volver". The press re-reads the hint (the callback carries the
   quotation and the line token, never a price) and saves it like a typed price. A line that lost its hint meanwhile
   asks VE-028 again.
 - Both texts are in `texts_es.py` (editable in /admin) and in the spec table.
@@ -30,7 +30,7 @@ currency are ignored; (e) the quotation itself is ignored. Run: `uv run pytest -
 
 ## Step 2: texts and spec `[inline: user-facing copy]`
 
-Files: `src/invoicebot/modules/sales/texts_es.py`, `specs/erp/mvp2b/spec.md`. VE-539 and VE-540 as above (check they
+Files: `src/invoicebot/modules/sales/texts_es.py`, `specs/erp/mvp2b/spec.md`. VE-540 and VE-541 as above (check they
 are free), one row each in the spec text table, and a line in `docs/copy-questions.md` if it lists sales questions.
 
 ## Step 3: the hint on the price question `[worker]`

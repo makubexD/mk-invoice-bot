@@ -216,7 +216,7 @@ async def _typed_amount(ctx: ModuleContext, seams: Seams, msg: InboundMessage, t
         return
     draft, quote = open_
     if (amount := typed(text, quote.currency)) is None:
-        await ask_amount(ctx, quote, draft)
+        await ctx.reply("VE-539", currency=quote.currency, buttons=(back_row(ctx, quote.id),))
         return
     await _ask_account(ctx, seams, quote, {**draft, "amount": str(amount)})
 
@@ -288,7 +288,7 @@ async def _typed_account_amount(ctx: ModuleContext, seams: Seams, msg: InboundMe
         await _ask_account(ctx, seams, quote, draft)
         return
     if (amount := typed(text, account.currency)) is None:
-        await _ask_account_amount(ctx, quote, draft, account)
+        await ctx.reply("VE-539", currency=account.currency, buttons=(back_row(ctx, quote.id),))
         return
     await _after_account(ctx, seams, quote, {**draft, "account_amount": str(amount)})
 

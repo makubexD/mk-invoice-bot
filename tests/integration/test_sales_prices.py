@@ -504,10 +504,10 @@ async def _hinted(
 async def test_the_price_question_hints_the_last_sale_and_uses_it(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-Q27: VE-539 with the last price; "Usar último" prices the line and goes on (VE-026, VE-029)."""
+    """R-Q27: VE-540 with the last price; "Usar último" prices the line and goes on (VE-026, VE-029)."""
     chat, replies = await _hinted(db_pool, tmp_path, channel)
 
-    assert replies[-1].rule_id == "VE-539"
+    assert replies[-1].rule_id == "VE-540"
     assert "Agua Ejemplo 1 L" in replies[-1].text
     assert "S/ 8.00" in replies[-1].text
     assert [b.title for b in replies[-1].buttons] == ["Usar último", "Volver"]
@@ -521,9 +521,9 @@ async def test_the_price_question_hints_the_last_sale_and_uses_it(
 async def test_typing_another_price_at_the_hint_still_works(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-Q27: a price typed at VE-539 is saved instead of the hint."""
+    """R-Q27: a price typed at VE-540 is saved instead of the hint."""
     chat, replies = await _hinted(db_pool, tmp_path, channel)
-    assert replies[-1].rule_id == "VE-539"
+    assert replies[-1].rule_id == "VE-540"
 
     replies = await chat.send("12")
 
@@ -563,14 +563,14 @@ async def test_a_line_without_a_product_gets_no_hint(db_pool: Pool, tmp_path: Pa
 async def test_volver_on_the_hint_question_goes_to_the_price_summary(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-Q27: "Volver" on VE-539 still shows the price summary (VE-019)."""
+    """R-Q27: "Volver" on VE-540 still shows the price summary (VE-019)."""
     chat, replies = await _quoted(
         db_pool, tmp_path, channel, "PEN", "10 gaseosa ejemplo 500 ml\n5 agua ejemplo 1 l", FakeSheet()
     )
     customer, product = await _draft_line(db_pool, "Agua Ejemplo 1 L")
     await _sold_for(db_pool, product, customer, Decimal("8"))
     replies = await chat.press(_button(replies, "Usar sugerido"))
-    assert replies[-1].rule_id == "VE-539"
+    assert replies[-1].rule_id == "VE-540"
 
     replies = await chat.press(_button(replies, "Volver"))
 
