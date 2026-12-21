@@ -68,21 +68,18 @@ The catalog `require(areas, ...)` has no path for a new area. Give `colaborador`
 answer; every write function raises `CatalogDenied`.
 Test: `uv run pytest -q tests/integration/test_catalog_api_partner.py`.
 
-## Step 5: The kernel opens a desk for a guest area `[inline: kernel front door]`
+## Step 5: The kernel needs no change for the desk `[inline: verified, no code]`
 
-Files: `src/invoicebot/kernel/registry.py`, `src/invoicebot/kernel/front_door.py`,
-`tests/integration/test_kernel_partner_desk.py`, existing `tests/integration/test_kernel_contenedor.py` (unchanged).
+Checked in `kernel/menu.py` (`module_entries` lists a module's commands for any person holding the module's own area)
+and `front_door.py` (`_open` accepts `claim.module.area in ctx.areas`): the partner module has area `colaborador`, so
+its command and menu entry show for holders without touching `GuestAccess` (that is only for pressing another
+module's buttons). A holder pressing or typing another module's command is answered K-006 by `_refuse` (shortcut:
+that is the kernel's no-area text, not PD-070; nothing leaks). A deactivated person or company still holds the grant,
+so the partner module's own `handle` asks `store.company_of` first and answers K-006 (`ctx.reply("K-006")`) when
+there is no active company (R-PD12). PD-070 is for what the partner module itself refuses (a stale press on a foreign
+record, a typed command inside its screens). Files: `docs/plan-partner-colaborador-1221.md` only.
 
-Today `GuestAccess` lets a guest press named buttons only: `front_door.py` drops `GUEST_AREAS` from the menu, a typed
-command is answered as no area, and `contenedor` has no desk. Extend `GuestAccess` with an optional `desk: bool`
-(default false, `contenedor` unchanged): a module whose guest area has a desk gets its command and menu entry for a
-person holding that area (the area check of `_open` accepts the area for the desk's own command), and a typed command
-of any other module answers the module's own refusal text (PD-070 for `colaborador`, via a `refusal` text id on
-`GuestAccess`). A person whose `may_press` is false (no active company) is answered as a person with no area
-(K-006). `test_kernel_contenedor.py` must pass without edits.
-Tests (R-PD3, R-PD12): holder sees the desk command; any other command answers the refusal id; no active company
-answers K-006; `contenedor` holders still get no command and no list.
-Test: `uv run pytest -q tests/integration/test_kernel_partner_desk.py tests/integration/test_kernel_contenedor.py tests/unit/test_kernel_registry.py`.
+Test: `plan-next --check docs/plan-partner-colaborador-1221.md`.
 
 ## Step 6: Texts, screens and the module `[inline: user-facing copy and module composition]`
 
