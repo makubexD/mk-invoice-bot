@@ -326,6 +326,8 @@ SALES = Catalog(
         "VE-539": (
             "No entendí ese monto. Escribe solo el número en {currency}, mayor que 0 (por ejemplo 150.50)."
         ),
+        "VE-540": "¿Precio de {product} ({currency})? Último precio: {last}",
+        "VE-541": "Usar último",
     },
     title="Ventas",
     kinds={
@@ -412,6 +414,7 @@ SALES = Catalog(
                 "VE-531",
                 "VE-532",
                 "VE-533",
+                "VE-541",
             ),
             LABEL,
         ),
@@ -486,6 +489,7 @@ SALES = Catalog(
     samples={
         "name": ("nombre de la persona", "Daniel"),
         "VE-091.n": ("cuántas caben", "30"),
+        "VE-540.last": ("último precio de venta", "S/ 12.50"),
         "VE-537.n": ("cuántos quedan sin nombrar", "3"),
         "VE-094.source": ("la cotización copiada", "COT-2027-0001"),
         "VE-523.name": ("nombre del archivo", "pedido.pdf"),
