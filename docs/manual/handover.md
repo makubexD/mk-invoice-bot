@@ -23,7 +23,7 @@ code (to 2026-12-09). "(unsure: ...)" marks what the repo cannot confirm.
 - **WhatsApp**: the webhook follows the tunnel; free notices, and paid template notices only if you turn them on.
 
 Not built: issuing the guide, export invoice and credit note from the bot (waits for `mk-sunat-api` to be able to issue;
-issue in SOL meanwhile); the tax trail (mock-ups only); switching over
+issue in SOL meanwhile); switching over
 to "Libro de bancos". People on both channels is built (approved 2026-12-14): the number question takes a forwarded
 contact card (`modules/admin/invite_number.py`).
 
@@ -110,8 +110,9 @@ folder).
 - **Issuing from the bot (E6d):** six items you must provide (certificate, permission to issue next to SOL, series, a
   secondary SOL user, sample documents, being present at the first checks): `specs/erp/mvp3/spec.md`, "What the owner
   must provide" (O1 to O6), and Step 1 of `docs/plan-erp-exports-d.md`.
-- **Tax trail (E10):** five open points, each with a recommended answer:
-  [mockups-e10-tax-trail.md](../mockups-e10-tax-trail.md), "Open points".
+- **Tax trail (E10, module `tax`):** built and merged, off; its migrations 0076 and 0077 are in the live build. To turn
+  it on: [turn-on.md, "11. `tax`"](turn-on.md#11-tax-impuestos). Five open points, each with a recommended answer:
+  [mockups-e10-tax-trail.md](../mockups-e10-tax-trail.md), "Open points". Detracciones is parked, not built.
 - **Changing a bank account's book code** makes the check of past months compare the new code with old rows (E-D254,
   still open): [turn-on.md, "3. `bank` (Estados de cuenta)"](turn-on.md#3-bank-estados-de-cuenta).
 - **Not blocking:** who records bank movements that are not expenses, and the wording of a few Gastos messages:

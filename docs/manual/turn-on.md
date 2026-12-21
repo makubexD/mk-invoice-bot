@@ -17,7 +17,7 @@ before `sales`, `purchases` or `exports`.
 
 - On: capture, `admin` and `catalog`. `catalog` was turned on on 2026-12-14; its first load has not run (step 2); deploy the R-C23 fix, merged
   after that day's last deploy, before running it.
-- Off: `receipts`, `bank`, `expenses`, `sales`, `results`, `exports`, `purchases`, `inbox`.
+- Off: `receipts`, `bank`, `expenses`, `sales`, `results`, `exports`, `purchases`, `inbox`, `tax`.
 - The live image was deployed from `main` on 2026-12-14. Deploy again before using anything merged since.
 
 The next three were last checked on 2026-12-08:
@@ -40,6 +40,7 @@ The next three were last checked on 2026-12-08:
 | 8     | `exports`          | Needs `sales` and an accepted quotation.                    |
 | 9     | `purchases`        | Needs the mailbox and supplier addresses.                   |
 | 10    | `inbox`            | Lists only the mail no other module takes.                  |
+| 11    | `tax`              | Needs `expenses`: a month is paid by a bank-book row.       |
 
 ## What only the owner can do, per module (2026-12-09)
 
@@ -59,6 +60,7 @@ remains is data the bot cannot invent. This is a summary, not the list: each mod
 | `exports`     | the letterhead lines, the seller block and the three images                                                                             | company identity, not guessable (a neutral placeholder shows until then)                                                    |
 | `purchases`   | each supplier's quotation e-mail in the catalog                                                                                         | an address the supplier gave                                                                                                |
 | `inbox`       | nothing                                                                                                                                 |                                                                                                                             |
+| `tax`         | the Drive folder for the accountants' guides and payment proofs, its link sent in "Datos"                                               | a folder is shared by its owner with the bot's Google account                                                               |
 
 The discovery data of the earlier Drive and Gmail inspection (a catalog draft, a seed file, senders, mailbox choices)
 lives outside this repository; this repository has no copy to use as defaults, and real RUCs, addresses and files stay
@@ -678,11 +680,11 @@ the repository checkout, in one terminal. It cannot be undone except by restorin
 
 ### What is cleared and what stays
 
-| Block   | Cleared                                                                                                  |
-| ------- | -------------------------------------------------------------------------------------------------------- |
+| Block   | Cleared                                                                                                                                                                                                                                                              |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ERP     | bank statements and lines; expenses; receipts; quotations and payments (`sales_*`, `results_rates`); shipments (`exports_*` records, with the carriers, vehicles and drivers it remembered); purchases; inbox mail; quotation numbers, mail threads and held notices |
-| Capture | invoices with their files, jobs, payments, batches, inbound messages and outbox                           |
-| Catalog | products, suppliers, customers, prices and their history. **Only if what was loaded is not real**        |
+| Capture | invoices with their files, jobs, payments, batches, inbound messages and outbox                                                                                                                                                                                      |
+| Catalog | products, suppliers, customers, prices and their history. **Only if what was loaded is not real**                                                                                                                                                                    |
 
 Stays in every case: people, areas, sign-ins and invitations (`k_people`, `k_grants`, `whatsapp_user_ids`), settings
 and texts (`k_settings`, `k_texts`, `exports_images`), catalog groups and categories, learned portals and links,
@@ -699,13 +701,13 @@ The ERP tables point at each other, partly without a foreign key, so clear that 
 Nothing below is deleted by these steps. What you remove, remove by hand; what you keep, stops being read once the
 settings point elsewhere (step 6).
 
-| Module      | Trial items                                                                                              |
-| ----------- | -------------------------------------------------------------------------------------------------------- |
-| `bank`      | renamed PDFs in the statements folder copy                                                               |
-| `expenses`  | folders in the invoices folder copy; rows in the Gastos book copy; the accountants' copy tab             |
-| `sales`     | quotation PDFs in the operations folder copy; the proforma Sheet copy; drafts and test mail in Gmail     |
-| `exports`, `purchases` | shipment and supplier files in the operations folder copy; drafts and test mail in Gmail      |
-| capture     | invoices already mailed to the accountant and files uploaded to OneDrive. Sent mail stays sent, and a cleared invoice sent in again is delivered again |
+| Module                 | Trial items                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bank`                 | renamed PDFs in the statements folder copy                                                                                                             |
+| `expenses`             | folders in the invoices folder copy; rows in the Gastos book copy; the accountants' copy tab                                                           |
+| `sales`                | quotation PDFs in the operations folder copy; the proforma Sheet copy; drafts and test mail in Gmail                                                   |
+| `exports`, `purchases` | shipment and supplier files in the operations folder copy; drafts and test mail in Gmail                                                               |
+| capture                | invoices already mailed to the accountant and files uploaded to OneDrive. Sent mail stays sent, and a cleared invoice sent in again is delivered again |
 
 Files of the cleared records on the data volume are harmless; the nightly housekeeping removes the invoice folders.
 Older backups still hold the trial records.
