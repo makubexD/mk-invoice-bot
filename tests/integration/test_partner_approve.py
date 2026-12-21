@@ -297,8 +297,58 @@ async def test_sunat_unavailable_approves_nothing_and_offers_both_buttons(
     assert await _state(db_pool, version_id) == "pending_approval"
 
 
+async def test_approve_refuses_a_line_without_cost(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD8: a line with no cost answers PD-028, approves nothing and notifies nobody."""
+    chat = _chat(db_pool, tmp_path, "ana")
+    _quote_id, version_id, _number, ana = await _pending(
+        db_pool, chat, lines=[sales_api.Line("Sin costo", Decimal("1"), cost_pen=None)]
+    )
+    owner = _chat(db_pool, tmp_path, OWNER)
+
+    owner.at(NOW)
+    [refused] = await owner.press(f"{ids.OWNER_PREFIX}approve_{version_id}")
+
+    assert refused.rule_id == texts_es.NOTHING_TO_SUBMIT
+    assert await _state(db_pool, version_id) == "pending_approval"
+    assert await _partner_messages(db_pool, ana, texts_es.APPROVED_PARTNER) == []
+
+
+async def test_approve_refuses_a_per_line_version_with_no_line_markup(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD8: under per_line, a line with no markup answers PD-028 and approves nothing."""
+    chat = _chat(db_pool, tmp_path, "ana")
+    ana = await chat.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (ana,))
+        await kernel_store.grant(conn, ana, ids.AREA, OWNER, NOW)
+        company = await store.create_company(conn, COMPANY)
+        await store.set_person_company(conn, ana, company)
+        operation_id, _ = await store.create_operation(conn, company, 401)
+        quote = await sales_api.start_quote(
+            conn,
+            ana,
+            NOW,
+            SERIES,
+            customer_id=401,
+            operation_id=operation_id,
+            lines=[MANTEL, sales_api.Line("Sin margen", Decimal("1"), cost_pen=Decimal("20"))],
+        )
+        version = await sales_api.current_version(conn, quote.id)
+        assert version is not None
+        await sales_api.set_markup(conn, version.id, "per_line", None, [Decimal("15"), None])
+        assert await sales_api.move(conn, version.id, "draft", "pending_approval")
+        await conn.commit()
+    owner = _chat(db_pool, tmp_path, OWNER)
+
+    owner.at(NOW)
+    [refused] = await owner.press(f"{ids.OWNER_PREFIX}approve_{version.id}")
+
+    assert refused.rule_id == texts_es.NOTHING_TO_SUBMIT
+    assert await _state(db_pool, version.id) == "pending_approval"
+    assert await _partner_messages(db_pool, ana, texts_es.APPROVED_PARTNER) == []
+
+
 async def test_typed_rate_is_accepted_and_out_of_bounds_refused(db_pool: Pool, tmp_path: Path) -> None:
-    """R-PD8: a typed rate of 3.8 approves as ``typed``; 0, 1000 and ``abc`` answer PD-036."""
+    """R-PD8: a typed rate of 3.8 approves as ``typed``; 0, 1000, ``abc`` and 23 digits answer PD-036."""
     sunat = FakeSunat({}, {})
     sunat.fail("2027-01-14", SunatUnavailable("down"))
     chat = _chat(db_pool, tmp_path, "ana", sunat=sunat)
@@ -316,7 +366,7 @@ async def test_typed_rate_is_accepted_and_out_of_bounds_refused(db_pool: Pool, t
     [asked] = await owner.press(type_rate.id)
     assert asked.rule_id == texts_es.ASK_TYPED_RATE
 
-    for bad in ("0", "1000", "abc"):
+    for bad in ("0", "1000", "abc", "7" * 23):
         owner.at(NOW)
         [refused] = await owner.send(bad)
         assert refused.rule_id == texts_es.BAD_RATE
@@ -333,9 +383,9 @@ async def test_typed_rate_is_accepted_and_out_of_bounds_refused(db_pool: Pool, t
     assert rate_source == "typed"
 
 
-@pytest.mark.parametrize("text", ["0,4", "0,0000001", "3,1234567", "٣,٧"])
+@pytest.mark.parametrize("text", ["0,4", "0,0000001", "3,1234567", "٣,٧", "7" * 23])
 async def test_parse_rate_refuses_out_of_bounds_decimals_and_non_ascii(text: str) -> None:
-    """R-PD8: parse_rate refuses below 0.5, more than 6 decimals and non-ASCII digits."""
+    """R-PD8: parse_rate refuses below 0.5, more than 6 decimals, non-ASCII and 23 digits."""
     assert approve_mod.parse_rate(text) is None
 
 

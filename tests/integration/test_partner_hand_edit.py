@@ -525,3 +525,67 @@ async def test_reapproval_keeps_each_line_markup(db_pool: Pool, tmp_path: Path) 
         db_pool, "SELECT price FROM sales_lines WHERE version_id = %s ORDER BY position", (new_id,)
     ) == [(price,) for price in expected]
     assert await _sql(db_pool, "SELECT state FROM sales_versions WHERE id = %s", (new_id,)) == [("approved",)]
+
+
+@pytest.mark.parametrize("change", ["delete", "reorder"])
+async def test_a_deleted_or_reordered_row_keeps_each_lines_cost_and_markup(
+    db_pool: Pool, tmp_path: Path, change: str
+) -> None:
+    """R-PD10, R-PD7: each line follows its text when a sheet row is deleted or reordered."""
+    company_id, customer_id = await _seed(db_pool)
+    fakes = _Fakes(FakeMail(), FakeFolders(OPERATIONS), FakeSheet(), FakeSunat({}, {}))
+    fakes.folders.add_top_folder(OPERATIONS_FOLDER)
+    owner = _open_chat(db_pool, tmp_path / "owner", OWNER, fakes)
+    ana_chat = _open_chat(db_pool, tmp_path / "ana", "ana", fakes)
+    quote = await _approved_per_line(db_pool, ana_chat, company_id, customer_id)
+    approved = await _press(owner, f"{ids.OWNER_PREFIX}approve_{quote.version_id}")
+    assert texts_es.APPROVED_OWNER in [reply.rule_id for reply in approved]
+
+    file_id, _ = await _write_file(db_pool, owner, quote.id)
+    rows = fakes.sheet.named[(file_id, proforma.LINES)]
+    if change == "delete":
+        del rows[0]
+    else:
+        rows[0], rows[1] = rows[1], rows[0]
+    split = await _press(owner, f"ven_send_{quote.id}")
+    assert texts_es.ASK_APPROVAL in [reply.rule_id for reply in split]
+
+    versions = await _versions(db_pool, quote.id)
+    assert len(versions) == 2
+    new_id = versions[1][0]
+    servilleta = ("Servilleta ejemplo", Decimal("20"), Decimal("20"))
+    mantel = ("Mantel ejemplo", Decimal("3100"), Decimal("15"))
+    expected = [servilleta] if change == "delete" else [servilleta, mantel]
+    stored = await _sql(
+        db_pool,
+        "SELECT text, cost_pen, markup_pct FROM sales_lines WHERE version_id = %s ORDER BY position",
+        (new_id,),
+    )
+    assert stored == expected
+
+
+async def test_a_row_added_by_hand_makes_approval_refuse(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD10, R-PD8: a hand-added row has no cost, so Aprobar answers PD-028 and approves nothing."""
+    company_id, customer_id = await _seed(db_pool)
+    fakes = _Fakes(FakeMail(), FakeFolders(OPERATIONS), FakeSheet(), FakeSunat({}, {}))
+    fakes.folders.add_top_folder(OPERATIONS_FOLDER)
+    owner = _open_chat(db_pool, tmp_path / "owner", OWNER, fakes)
+    ana_chat = _open_chat(db_pool, tmp_path / "ana", "ana", fakes)
+    quote = await _approved_per_line(db_pool, ana_chat, company_id, customer_id)
+    approved = await _press(owner, f"{ids.OWNER_PREFIX}approve_{quote.version_id}")
+    assert texts_es.APPROVED_OWNER in [reply.rule_id for reply in approved]
+
+    file_id, _ = await _write_file(db_pool, owner, quote.id)
+    rows = fakes.sheet.named[(file_id, proforma.LINES)]
+    rows[2] = [Decimal("1"), "caja", "Producto nuevo", Decimal("20"), Decimal("20")]
+    split = await _press(owner, f"ven_send_{quote.id}")
+    assert texts_es.ASK_APPROVAL in [reply.rule_id for reply in split]
+
+    new_id = (await _versions(db_pool, quote.id))[1][0]
+    refused = await _press(owner, f"{ids.OWNER_PREFIX}approve_{new_id}")
+
+    assert [reply.rule_id for reply in refused] == [texts_es.NOTHING_TO_SUBMIT]
+    assert await _sql(
+        db_pool, "SELECT state, rate, approved_by FROM sales_versions WHERE id = %s", (new_id,)
+    ) == [("pending_approval", None, None)]
+    assert await _outbox(db_pool, "ana", texts_es.APPROVED_PARTNER) == []

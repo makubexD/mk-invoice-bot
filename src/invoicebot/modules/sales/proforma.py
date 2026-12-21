@@ -199,8 +199,9 @@ def _edited(found: Content, last_written: str, about_to_write: Content) -> list[
 def hand_edit(found: Content, record: Sequence[Line], last_written: str, about_to_write: Content) -> HandEdit:
     """The file's lines, total and terms.
 
-    A line keeps its product when its text is unchanged, and its cost and markup if its position
-    matches a record line; a line added by hand has none.
+    A line keeps its product, cost and markup from the record line with the same text, and falls
+    back to the record line at its position when its text was changed; a line added by hand has
+    none.
 
     The total cell holds no formula, so an unedited one may be stale: it follows edited lines, and
     otherwise stays the record's.
@@ -252,9 +253,10 @@ def _line(row: Sequence[Cell], known: dict[str, Line], kept: Line | None) -> Lin
     before = known.get(text)
     if before is not None:
         line = replace(line, product_id=before.product_id)
-    if kept is None:
+    source = before if before is not None else kept
+    if source is None:
         return line
-    return replace(line, cost_pen=kept.cost_pen, markup_pct=kept.markup_pct, cost_old=kept.cost_old)
+    return replace(line, cost_pen=source.cost_pen, markup_pct=source.markup_pct, cost_old=source.cost_old)
 
 
 def _empty(cell: Cell) -> bool:

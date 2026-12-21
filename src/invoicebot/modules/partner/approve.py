@@ -25,8 +25,8 @@ from invoicebot.sunat.port import SunatPort, SunatUnavailable
 
 Conn = AsyncConnection[Any]
 
-#: A typed rate: ASCII digits with at most six decimal places (R-PD8).
-_RATE = re.compile(r"^[0-9]+(?:[.,][0-9]{1,6})?$")
+#: A typed rate: ASCII digits, up to three whole digits and at most six decimals (R-PD8).
+_RATE = re.compile(r"^[0-9]{1,3}(?:[.,][0-9]{1,6})?$")
 #: The smallest accepted typed rate and the exclusive upper bound (R-PD8).
 _RATE_MIN = Decimal("0.5")
 _RATE_MAX = Decimal("1000")
@@ -87,6 +87,11 @@ async def approve_with_rate(ctx: ModuleContext, version_id: int, rate: Rate) -> 
         await ctx.reply(texts_es.ALREADY_DECIDED)
         return
     lines = await sales_api.quote_lines(ctx.conn, quote.id)
+    if any(line.cost_pen is None for line in lines) or (
+        version.markup_method == "per_line" and any(line.markup_pct is None for line in lines)
+    ):
+        await ctx.reply(texts_es.NOTHING_TO_SUBMIT)
+        return
     priced_rate = _six_decimals(rate.value)
     prices, total = _unit_prices(lines, version, priced_rate)
     if not await sales_api.approve(
