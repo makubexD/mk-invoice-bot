@@ -117,15 +117,14 @@ def test_compare_different_currency_does_not_match() -> None:
 
 def _file(
     drive_id: str = "drive-1",
-    ruc: str = "20123456789",
     serie_numero: str | None = "F001-123",
     year: int = 2026,
     month: int = 11,
 ) -> InventoryFile:
-    return InventoryFile(drive_id, ruc, serie_numero, year, month)
+    return InventoryFile(drive_id, serie_numero, year, month)
 
 
-def _row(row_id: int = 1, parsed_doc: str | None = "20123456789-F001-123") -> DocRow:
+def _row(row_id: int = 1, parsed_doc: str | None = "F001-123") -> DocRow:
     return DocRow(row_id, parsed_doc)
 
 
@@ -146,7 +145,7 @@ def test_compare_files_file_with_no_row_is_orphan_invoice() -> None:
 
 def test_compare_files_row_with_doc_and_no_file_is_orphan_row() -> None:
     """E-D074: a row with a parsed_doc and no matching file goes to rows_without_file."""
-    row = _row(row_id=2, parsed_doc="20123456789-F001-999")
+    row = _row(row_id=2, parsed_doc="F001-999")
     result = compare_files([_file()], [_row(), row])
     assert result.files_without_row == []
     assert result.rows_without_file == [row]
@@ -155,6 +154,15 @@ def test_compare_files_row_with_doc_and_no_file_is_orphan_row() -> None:
 def test_compare_files_row_with_parsed_doc_none_is_ignored() -> None:
     """E-D074: a row without a parsed_doc is not an orphan."""
     result = compare_files([], [_row(row_id=2, parsed_doc=None)])
+    assert result.files_without_row == []
+    assert result.rows_without_file == []
+
+
+def test_compare_files_two_files_same_serie_numero_gives_no_orphans() -> None:
+    """E-D074: two suppliers' files sharing one serie_numero both match a citing row."""
+    first = _file(drive_id="drive-1", serie_numero="F001-123")
+    second = _file(drive_id="drive-2", serie_numero="F001-123")
+    result = compare_files([first, second], [_row(parsed_doc="F001-123")])
     assert result.files_without_row == []
     assert result.rows_without_file == []
 

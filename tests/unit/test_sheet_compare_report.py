@@ -46,8 +46,8 @@ def test_report_csv_one_finding_of_each_kind_in_order() -> None:
         amount_differs=[(diff_sheet, diff_db)],
     )
     orphans = Orphans(
-        files_without_row=[InventoryFile("drive-1", "20123456789", "F001-123", 2026, 11)],
-        rows_without_file=[DocRow(11, "20123456789-F001-999")],
+        files_without_row=[InventoryFile("drive-1", "F001-123", 2026, 11)],
+        rows_without_file=[DocRow(11, "F001-999")],
     )
 
     rows = list(csv.reader(StringIO(report_csv(comparison, orphans))))
@@ -58,7 +58,7 @@ def test_report_csv_one_finding_of_each_kind_in_order() -> None:
         ["only_db", "", "", "7", "2026-11-10", "Flete", "", "50.00"],
         ["amount", "Movimientos RK", "4", "9", "2026-11-10", "Compra tinta", "30.00", "35.00"],
         ["orphan_file", "", "", "", "", "drive-1", "", ""],
-        ["orphan_row", "", "", "11", "", "20123456789-F001-999", "", ""],
+        ["orphan_row", "", "", "11", "", "F001-999", "", ""],
     ]
 
 
