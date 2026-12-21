@@ -330,6 +330,17 @@ _MONEY_TOTAL_SQL = """
     SELECT v.total FROM sales_versions v JOIN sales_quotes q ON q.id = v.quote_id
     WHERE q.id = %s AND v.version = coalesce(q.agreed_version, q.current_version)
 """
+_LAST_SALE_SQL = """
+    SELECT l.price
+    FROM sales_lines l
+    JOIN sales_versions v ON v.id = l.version_id
+    JOIN sales_quotes q ON q.id = v.quote_id
+    WHERE l.product_id = %(product)s AND q.currency = %(currency)s
+      AND q.id <> %(quote)s AND l.price IS NOT NULL
+      AND q.state IN ('sent', 'accepted', 'lapsed')
+    ORDER BY q.customer_id = %(customer)s DESC, v.sent_at DESC NULLS LAST, q.id DESC
+    LIMIT 1
+"""
 
 
 async def sale(conn: AsyncConnection[Any], quote_id: int) -> Sale | None:
@@ -358,6 +369,19 @@ async def sale_lines(conn: AsyncConnection[Any], quote_id: int, version: int) ->
     async with conn.cursor(row_factory=class_row(SaleLine)) as cur:
         await cur.execute(_SALE_LINES_SQL, (quote_id, version))
         return await cur.fetchall()
+
+
+async def last_sale_price(
+    conn: AsyncConnection[Any],
+    product_id: int,
+    currency: str,
+    customer_id: int,
+    quote_id: int,
+) -> Decimal | None:
+    """The last price a product sold at in this currency, to this customer first (R-Q27)."""
+    params = {"product": product_id, "currency": currency, "customer": customer_id, "quote": quote_id}
+    row = await (await conn.execute(_LAST_SALE_SQL, params)).fetchone()
+    return None if row is None else Decimal(row[0])
 
 
 async def next_version(conn: AsyncConnection[Any], quote_id: int) -> int:

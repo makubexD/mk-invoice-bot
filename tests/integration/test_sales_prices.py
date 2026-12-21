@@ -21,9 +21,10 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 )
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.sales_chat import OPERATIONS, add_category, add_product, sales_chat, sales_deps
-from invoicebot.kernel import store
+from invoicebot.kernel import numbers, store
 from invoicebot.modules.catalog import parties, prices
-from invoicebot.modules.sales import proforma
+from invoicebot.modules.sales import proforma, records
+from invoicebot.modules.sales.audit import By
 from invoicebot.store.db import Pool
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import SunatUnavailable
@@ -31,6 +32,11 @@ from invoicebot.sunat.port import SunatUnavailable
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 NOW = datetime(2027, 3, 1, tzinfo=UTC)
+PRODUCT = 7
+CUSTOMER = 11
+OTHER_CUSTOMER = 12
+BY = By("example", NOW)
+SERIES = numbers.Series("COT", "America/Lima", ())
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -422,3 +428,78 @@ async def test_volver_on_ve_028_with_no_cost_at_all_asks_ve_007(db_pool: Pool, t
     asked = await chat.press(_button(replies, "Volver"))
 
     assert [r.rule_id for r in asked] == ["VE-007"]
+
+
+async def _sold_quote(
+    pool: Pool,
+    price: Decimal,
+    *,
+    customer: int = CUSTOMER,
+    currency: str = "PEN",
+    state: str = "sent",
+    sent_at: datetime | None = NOW,
+) -> int:
+    """A quotation with one priced line, its state and ``sent_at`` set directly."""
+    new = records.NewQuote(customer, currency, "es", "Al contado", 2)
+    async with pool.connection() as conn:
+        quote = await records.create_quote(conn, BY, new, SERIES)
+        line = records.Line("Producto", Decimal(1), product_id=PRODUCT, price=price)
+        await records.replace_lines(conn, BY, quote, [line])
+        await conn.execute("UPDATE sales_quotes SET state = %s WHERE id = %s", (state, quote.id))
+        await conn.execute("UPDATE sales_versions SET sent_at = %s WHERE quote_id = %s", (sent_at, quote.id))
+    return quote.id
+
+
+async def test_last_sale_prefers_the_same_customer_over_a_newer_one(db_pool: Pool) -> None:
+    """R-Q27: the last price is the same customer's, even when another sold later."""
+    await _sold_quote(db_pool, Decimal("8"), sent_at=NOW)
+    await _sold_quote(db_pool, Decimal("9"), customer=OTHER_CUSTOMER, sent_at=NOW + timedelta(days=1))
+
+    async with db_pool.connection() as conn:
+        price = await records.last_sale_price(conn, PRODUCT, "PEN", CUSTOMER, 0)
+
+    assert price == Decimal("8")
+
+
+async def test_last_sale_falls_back_to_another_customer(db_pool: Pool) -> None:
+    """R-Q27: with no sale to this customer, the last sale to anyone is the hint."""
+    await _sold_quote(db_pool, Decimal("9"), customer=OTHER_CUSTOMER)
+
+    async with db_pool.connection() as conn:
+        price = await records.last_sale_price(conn, PRODUCT, "PEN", CUSTOMER, 0)
+
+    assert price == Decimal("9")
+
+
+async def test_last_sale_is_none_without_an_earlier_sale(db_pool: Pool) -> None:
+    """R-Q27: a product never sold in this currency has no hint."""
+    async with db_pool.connection() as conn:
+        price = await records.last_sale_price(conn, PRODUCT, "PEN", CUSTOMER, 0)
+
+    assert price is None
+
+
+async def test_last_sale_ignores_draft_cancelled_and_other_currency(db_pool: Pool) -> None:
+    """R-Q27: only sent, accepted or lapsed sales in the quotation's currency count."""
+    await _sold_quote(db_pool, Decimal("6"), sent_at=NOW)
+    later = NOW + timedelta(days=1)
+    await _sold_quote(db_pool, Decimal("5"), state="draft", sent_at=later)
+    await _sold_quote(db_pool, Decimal("4"), state="cancelled", sent_at=later)
+    await _sold_quote(db_pool, Decimal("3"), currency="USD", sent_at=later)
+
+    async with db_pool.connection() as conn:
+        price = await records.last_sale_price(conn, PRODUCT, "PEN", CUSTOMER, 0)
+
+    assert price == Decimal("6")
+
+
+async def test_last_sale_ignores_the_quotation_itself(db_pool: Pool) -> None:
+    """R-Q27: a quotation's own lines are not an earlier sale for its hint."""
+    other = await _sold_quote(db_pool, Decimal("7"), sent_at=NOW)
+    mine = await _sold_quote(db_pool, Decimal("8"), sent_at=NOW + timedelta(days=1))
+
+    async with db_pool.connection() as conn:
+        price = await records.last_sale_price(conn, PRODUCT, "PEN", CUSTOMER, mine)
+
+    assert other != mine
+    assert price == Decimal("7")
