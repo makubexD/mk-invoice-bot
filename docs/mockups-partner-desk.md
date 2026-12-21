@@ -169,20 +169,20 @@ printed PDF (the customer must not see the supplier cost; the partner sees it on
 ## 7. Reply in the operation's thread
 
 ```text
-PD-050   (to the owner, after approval)
+PD-050 (built)   (to the owner, after approval)
 Encontré el hilo de correo de OP-2026-007: «Solicitud cotización mantelería» (Cliente Ejemplo SAC, 3 correos).
 Dejé un borrador de respuesta con COT-2026-014.pdf adjunto (si lo envías, reemplaza lo que hayas editado en Gmail).
 [Ver borrador] [Enviar] [No es este hilo]
 ```
 
 ```text
-PD-051   (no thread found)
+PD-051 (built)   (no thread found)
 No encontré un hilo formal para OP-2026-007. Dejé el borrador sin hilo.
 [Elegir hilo] [Enviar como correo nuevo]
 ```
 
 ```text
-PD-052   (after the owner's Enviar)
+PD-052 (not built: the bot does not send; the owner sends from Gmail)   (after the owner's Enviar)
 Enviado. El hilo, COT-2026-014 y los pagos del cliente en ese hilo quedan enlazados.
 ```
 
@@ -192,14 +192,14 @@ The send switch (`mail.send_enabled`) still applies: with it off the mail stays 
 ## 8. Quotation received by mail from Spain
 
 ```text
-PD-060   (to the owner)
+PD-060 (built)   (to the owner)
 Llegó una cotización de Hosteleria Ejemplo SL para OP-2026-007: «cotizacion_mayo.pdf».
 La guardé en la carpeta de la operación. Dejé un borrador de respuesta.
 [Ver borrador] [Enviar] [No es de esta operación]
 ```
 
 ```text
-PD-061   (the mail matches no operation)
+PD-061 (built)   (the mail matches no operation)
 Llegó una cotización de Hosteleria Ejemplo SL que no sé a qué operación pertenece.
 [Elegir operación] [Ignorar]
 ```
@@ -291,3 +291,28 @@ Esa cotización ya fue decidida o no está esperando aprobación.
 
 Open question 4 for the owner: printing the markup % lets the customer work back to the supplier cost. Print the
 method only, or the method and the %?
+
+Texts added in the partner thread build (2026-12-21), as built: PD-050, PD-051 and PD-053..PD-063 (PD-052 is not
+built: the bot does not send, the owner sends from Gmail). PD-059 and PD-064..PD-068 are new picker texts added
+in build 3:
+
+```text
+PD-059
+Listo: guardé tu decisión.
+
+PD-064
+Elige el hilo de correo para {operation}:
+{threads}
+
+PD-065
+No hay hilos de este cliente para elegir. Puedes enviarlo como correo nuevo.
+
+PD-066
+{n}. {contact} · {date}
+
+PD-067
+Listo, {operation} quedó con ese hilo y el borrador está en él.
+
+PD-068
+Ese hilo no es de este cliente o ya no está.
+```

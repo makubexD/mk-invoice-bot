@@ -23,12 +23,16 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class Letter:
-    """What the mail of one version says: who it greets, who signs and the day its validity counts from."""
+    """What the mail of one version says: who it greets, who signs and the day its validity counts from.
+
+    ``thread_id`` puts the draft in a given thread; without one it follows the quotation's.
+    """
 
     customer: catalog_api.Party
     sender: str
     today: date
     files: tuple[MediaFile, ...] = ()
+    thread_id: str | None = None
 
 
 async def compose(task: TaskContext, quote_id: int, letter: Letter) -> MailDraft:
@@ -49,12 +53,13 @@ async def compose(task: TaskContext, quote_id: int, letter: Letter) -> MailDraft
         terms=version.terms,
         valid_until=shown_date(task.settings, drive.valid_until(version, letter.today)),
     )
+    thread_id = state.thread_id if letter.thread_id is None else letter.thread_id
     return MailDraft(
         letter.customer.emails,
         f"{body}\n\n{texts['VE-204'].format(sender=letter.sender)}",
         subject=texts["VE-201"].format(number=quote.number, customer=name),
         files=letter.files,
-        thread_id=state.thread_id,
+        thread_id=thread_id,
     )
 
 

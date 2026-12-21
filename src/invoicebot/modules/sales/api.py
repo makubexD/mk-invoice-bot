@@ -5,11 +5,11 @@ Every function takes the caller's connection and never commits.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
@@ -17,6 +17,8 @@ from psycopg.rows import class_row
 from invoicebot.channels.base import Button
 from invoicebot.kernel import numbers
 from invoicebot.kernel.igv import igv_section
+from invoicebot.kernel.mail import ReadMail
+from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import documents, figures, ids, mail_records, payments, pricing, records, rights
@@ -33,6 +35,7 @@ from invoicebot.modules.sales.approval import (
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.documents import Document
 from invoicebot.modules.sales.drive import pdf_link
+from invoicebot.modules.sales.partner_draft import ApprovedDraft
 from invoicebot.modules.sales.records import (
     Line,
     Quote,
@@ -75,6 +78,19 @@ _SET_MARKUP_SQL = "UPDATE sales_versions SET markup_method = %s, markup_pct = %s
 _SET_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = %s WHERE version_id = %s AND position = %s"
 _CLEAR_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = NULL WHERE version_id = %s"
 _LOCK_VERSION_STATE_SQL = "SELECT state FROM sales_versions WHERE id = %s FOR UPDATE"
+_REQUEST_THREAD_SQL = "SELECT thread_id FROM sales_mail_requests WHERE quote_id = %s"
+_QUOTE_OPERATION_SQL = "SELECT operation_id FROM sales_quotes WHERE id = %s"
+_CUSTOMER_THREAD_LINES_SQL = """
+    SELECT thread_id, contact, created_at
+    FROM (
+        SELECT DISTINCT ON (thread_id) thread_id, contact, created_at, message_id
+        FROM sales_mail_requests
+        WHERE customer_id = %s
+        ORDER BY thread_id, created_at DESC, message_id DESC
+    ) newest
+    ORDER BY created_at DESC, message_id DESC
+    LIMIT 8
+"""
 _CURRENT_VERSION_SQL = """
     SELECT v.id, v.state, v.markup_method, v.markup_pct
     FROM sales_quotes q
@@ -83,9 +99,13 @@ _CURRENT_VERSION_SQL = """
 """
 
 __all__ = [
+    "ApprovedDraft",
     "By",
     "CurrentVersion",
+    "CustomerThread",
     "Document",
+    "DraftWriter",
+    "IncomingMail",
     "Line",
     "Quote",
     "QuoteLine",
@@ -116,14 +136,17 @@ __all__ = [
     "payment_button",
     "pdf_link",
     "quote_lines",
+    "quote_operation",
     "rate_line",
     "reject",
     "release",
+    "request_thread",
     "reread_cost",
     "return_to_draft",
     "sale",
     "sale_lines",
     "sale_versions",
+    "send_button",
     "sending",
     "set_markup",
     "set_operation",
@@ -146,6 +169,35 @@ class QuoteLine:
     cost_pen: Decimal | None
     cost_old: bool
     markup_pct: Decimal | None
+
+
+class DraftWriter(Protocol):
+    """Writes the approved partner version's draft with its PDF in a thread (R-PD10)."""
+
+    def __call__(
+        self, task: TaskContext, quote_id: int, thread_id: str | None, by: By
+    ) -> Awaitable[ApprovedDraft | None]:
+        """Write the draft in ``thread_id``; ``None`` when it was not written."""
+        ...
+
+
+class IncomingMail(Protocol):
+    """Takes one verified partner mail that arrived in a sales quotation's thread (R-PD11)."""
+
+    def __call__(
+        self, task: TaskContext, conn: AsyncConnection[Any], quote_id: int, mail: ReadMail
+    ) -> Awaitable[bool]:
+        """Record the mail on the caller's connection; True when taken (filed or held), False declined."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class CustomerThread:
+    """One of a customer's mail request threads with its newest contact and date (R-PD10)."""
+
+    thread_id: str
+    contact: str
+    created_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +249,24 @@ async def containers(conn: AsyncConnection[Any]) -> list[tuple[int, str]]:
     return [(found.id, found.number) for found in reversed(await records.accepted_sales(conn))]
 
 
+async def quote_operation(conn: AsyncConnection[Any], quote_id: int) -> int | None:
+    """The partner operation the quotation belongs to, or None when it has none (R-PD10)."""
+    row = await (await conn.execute(_QUOTE_OPERATION_SQL, (quote_id,))).fetchone()
+    return None if row is None or row[0] is None else int(row[0])
+
+
+async def request_thread(conn: AsyncConnection[Any], quote_id: int) -> str | None:
+    """The thread of the customer's mail request the quotation answered; None without one (R-PD10)."""
+    row = await (await conn.execute(_REQUEST_THREAD_SQL, (quote_id,))).fetchone()
+    return None if row is None else str(row[0])
+
+
+async def customer_thread_lines(conn: AsyncConnection[Any], customer_id: int) -> list[CustomerThread]:
+    """The customer's request threads with their newest contact and date, newest first, at most eight."""
+    cur = await conn.execute(_CUSTOMER_THREAD_LINES_SQL, (customer_id,))
+    return [CustomerThread(str(row[0]), str(row[1]), row[2]) for row in await cur.fetchall()]
+
+
 async def is_cancelled(conn: AsyncConnection[Any], number: str) -> bool:
     """Whether the sale ``number`` is cancelled, keeping that true until the transaction ends.
 
@@ -231,6 +301,11 @@ def new_version_button(quote_id: int, title: str) -> Button:
 def payment_button(quote_id: int, title: str) -> Button:
     """The button that starts registering a payment of the quotation."""
     return button("pay", title, quote_id)
+
+
+def send_button(quote_id: int, title: str) -> Button:
+    """The quotation's "Enviar" button: the existing ``ven_send`` screen (R-PD10)."""
+    return button("send", title, quote_id)
 
 
 async def start_quote(  # noqa: PLR0913  # the plan fixes this signature (step 7)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -14,6 +15,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import sent_by_bot
 from invoicebot.kernel.registry import MailSend, TaskContext
+from invoicebot.kernel.wiring import CallableSlot
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import api as purchases_api
 from invoicebot.modules.sales import drafts, mail_records, payments, records, replies, requests
@@ -27,6 +29,13 @@ _AREAS = frozenset({"admin"})
 _SUBJECT_MAX = 150
 #: Who the audit names for what was done in Gmail itself.
 _GMAIL = "gmail"
+_PARTNER_ADDRESS_SQL = (
+    "SELECT EXISTS ("
+    " SELECT 1 FROM partner_emails e"
+    " JOIN partner_companies c ON c.id = e.company_id"
+    " WHERE c.active AND lower(e.address) = lower(%s)"
+    ")"
+)
 
 
 @dataclass(frozen=True)
@@ -35,6 +44,7 @@ class SalesMail:
 
     roles: Roles
     account: str
+    partner_mail: CallableSlot[Callable[..., Awaitable[bool]]]
 
     def _admins(self) -> tuple[str, ...]:
         return notices.admins(self.roles.owner_profile, self.roles.admin_profiles)
@@ -42,6 +52,8 @@ class SalesMail:
     async def claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
         """Take a new mail whose sender is verified and on exactly one customer's card (R-Q10, R-Q24)."""
         if not mail.verified:
+            return False
+        if await _is_partner_address(conn, mail.sender):
             return False
         found = await catalog_api.customers_by_email(conn, _AREAS, mail.sender)
         if len(found) > 1:
@@ -108,12 +120,31 @@ class SalesMail:
         """A message of the quotation's thread.
 
         What one of our people writes, such as an answer on the copy the sender receives, is only recorded
-        (E-D692); a sender on a customer's card is the customer.
+        (E-D692); a sender on a customer's card is the customer. A verified partner sender is handed to
+        partner instead (R-PD11).
         """
         quote_id = int(record.partition(":")[0])
         if mail.sent:
             await sent_from_gmail(task, conn, quote_id, mail)
-        elif await _is_staff(conn, mail.sender):
+        elif mail.verified and await _is_partner_address(conn, mail.sender):
+            await self._partner_message(task, conn, quote_id, mail)
+        else:
+            await self._reply(task, conn, quote_id, mail)
+
+    async def _partner_message(
+        self, task: TaskContext, conn: AsyncConnection[Any], quote_id: int, mail: ReadMail
+    ) -> None:
+        """Hand a verified partner mail to partner; empty slot notes it, a decline takes the normal path."""
+        if self.partner_mail.held is None:
+            await mail_records.add_event(conn, quote_id, "gmail_sent", mail.id)
+        elif not await self.partner_mail.held(task, conn, quote_id, mail):
+            await self._reply(task, conn, quote_id, mail)
+
+    async def _reply(
+        self, task: TaskContext, conn: AsyncConnection[Any], quote_id: int, mail: ReadMail
+    ) -> None:
+        """Note our people's own mail; a customer's reply is handed to replies.arrived (E-D692)."""
+        if await _is_staff(conn, mail.sender):
             await mail_records.add_event(conn, quote_id, "gmail_sent", mail.id)
         else:
             await replies.arrived(task, conn, self._admins(), quote_id, mail)
@@ -204,6 +235,12 @@ async def _partly(
     """VE-108: some addresses did not get it."""
     for person in dict.fromkeys((send.sent_by, quote.created_by)):
         await task.notify(conn, person, "VE-108", record=quote.number, number=quote.number, to=to)
+
+
+async def _is_partner_address(conn: AsyncConnection[Any], address: str) -> bool:
+    """Whether ``address`` is a partner company's address (R-PD11)."""
+    row = await (await conn.execute(_PARTNER_ADDRESS_SQL, (address,))).fetchone()
+    return bool(row and row[0])
 
 
 async def _is_staff(conn: AsyncConnection[Any], sender: str) -> bool:

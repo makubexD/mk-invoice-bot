@@ -40,6 +40,18 @@ RETURNED = "PD-045"
 RATE_MISSING = "PD-046"
 REJECTED = "PD-047"
 ALREADY_DECIDED = "PD-049"
+THREAD_FOUND = "PD-050"
+NO_THREAD = "PD-051"
+INCOMING_QUOTE = "PD-060"
+INCOMING_QUOTE_UNKNOWN_OPERATION = "PD-061"
+FILES_FILED = "PD-062"
+FILES_LEFT_OUT = "PD-063"
+MAIL_UNREAD = "PD-069"
+PICK_MAIL_THREAD = "PD-064"
+NO_CUSTOMER_THREADS = "PD-065"
+THREAD_LINE = "PD-066"
+THREAD_SET = "PD-067"
+THREAD_REFUSED = "PD-068"
 OWNER_ONLY = "PD-070"
 COMPANIES = "PD-090"
 COMPANY_CARD = "PD-091"
@@ -82,6 +94,13 @@ RETURN_BUTTON = "PD-127"
 REJECT_BUTTON = "PD-128"
 RETRY_BUTTON = "PD-129"
 TYPE_RATE_BUTTON = "PD-130"
+NOT_THIS_THREAD = "PD-053"
+PICK_THREAD = "PD-054"
+NEW_MAIL = "PD-055"
+PICK_OPERATION_MAIL = "PD-056"
+IGNORE = "PD-057"
+NOT_THIS_OPERATION = "PD-058"
+MAIL_DECIDED = "PD-059"
 OPEN_BUTTON = "PD-131"
 STATE_DRAFT = "PD-132"
 STATE_PENDING = "PD-133"
@@ -140,6 +159,32 @@ PARTNER = Catalog(
         "PD-046": "No pude leer el T.C. de SUNAT. Todavía no se aprobó nada.",
         "PD-047": "El dueño rechazó {number}. No sale nada.",
         "PD-049": "Esa cotización ya fue decidida o no está esperando aprobación.",
+        "PD-050": (
+            "Encontré el hilo de correo de {operation}: «{subject}» ({customer}, {count} correos).\n"
+            "Dejé un borrador de respuesta con {file} adjunto "
+            "(si lo envías, reemplaza lo que hayas editado en Gmail).\n"
+            "Borrador: {link}"
+        ),
+        "PD-051": "No encontré un hilo formal para {operation}. Dejé el borrador sin hilo.\nBorrador: {link}",
+        "PD-053": "No es este hilo",
+        "PD-054": "Elegir hilo",
+        "PD-055": "Correo nuevo",
+        "PD-056": "Elegir operación",
+        "PD-057": "Ignorar",
+        "PD-058": "No es esta operación",
+        "PD-059": "Listo: guardé tu decisión.",
+        "PD-060": (
+            "Llegó una cotización de {company} para {operation}.\nDejé un borrador de respuesta: {link}"
+        ),
+        "PD-061": "Llegó una cotización de {company} que no sé a qué operación pertenece.",
+        "PD-062": "Guardé en la carpeta de la operación: {files}.",
+        "PD-063": "No guardé (solo PDF e imágenes de hasta {mb} MB): {files}.",
+        "PD-064": "Elige el hilo de correo para {operation}:\n{threads}",
+        "PD-065": "No hay hilos de este cliente para elegir. Puedes enviarlo como correo nuevo.",
+        "PD-066": "{n}. {contact} · {date}",
+        "PD-067": "Listo, {operation} quedó con ese hilo y el borrador está en él.",
+        "PD-068": "Ese hilo no es de este cliente o ya no está.",
+        "PD-069": "El correo es demasiado grande y no pude leer sus adjuntos; no guardé ninguno.",
         "PD-070": "Eso lo hace el dueño: {action}.",
         "PD-090": "Empresas colaboradoras:\n{lines}",
         "PD-091": "{name}\nCorreos: {list}",
@@ -202,6 +247,7 @@ PARTNER = Catalog(
         "PD-109": LABEL,
         "PD-110": LABEL,
         **{f"PD-{n}": LABEL for n in range(115, 132)},
+        **{f"PD-{n:03d}": LABEL for n in range(53, 59)},
         **{f"PD-{n}": VALUE_WORD for n in range(132, 136)},
     },
     samples={
@@ -224,6 +270,16 @@ PARTNER = Catalog(
         "note": ("la nota del dueño", "Falta el flete"),
         "state": ("el estado", "borrador"),
         "PD-039.note": ("la nota devuelta, si hay", "\nNota: Falta el flete"),
+        "subject": ("el asunto del hilo", "Cotización OP-2026-007"),
+        "link": ("el enlace al borrador", "https://mail.google.com/mail/#drafts/1"),
+        "PD-050.count": ("cuántos correos hay en el hilo", "3"),
+        "PD-064.threads": ("los hilos de correo del cliente", "1. pablo@ejemplo.test · 12/12/2026"),
+        "PD-066.n": ("el número del hilo", "1"),
+        "PD-066.date": ("la fecha del correo", "12/12/2026"),
+        "contact": ("el contacto del hilo", "pablo@ejemplo.test"),
+        "file": ("el nombre del PDF adjunto", "proforma.pdf"),
+        "files": ("los nombres de los archivos", "cotizacion.pdf"),
+        "mb": ("el tamaño máximo en MB", "20"),
         "PD-021.lines": ("las cotizaciones pasadas", "COT-2026-011 · USD 4 820,00"),
         "PD-022.lines": ("las cotizaciones del proveedor", "Proveedor Ejemplo SAC · 12/12 · S/ 9 400,00"),
         "PD-026.lines": ("las líneas con costo anterior", "Mantel ejemplo"),

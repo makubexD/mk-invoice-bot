@@ -21,8 +21,9 @@ from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import ScreenTable
+from invoicebot.kernel.wiring import CallableSlot
 from invoicebot.modules.partner import approve as approve_mod
-from invoicebot.modules.partner import ids, store, texts_es
+from invoicebot.modules.partner import ids, mail_pick, store, texts_es, thread_pick
 from invoicebot.modules.partner.store import EmailChecker
 from invoicebot.modules.sales import api as sales_api
 from invoicebot.sunat.port import SunatPort
@@ -69,6 +70,8 @@ class OwnerSeams:
     find_customers: Callable[[Conn, str], Awaitable[list[tuple[int, str]]]]
     #: Reads the SUNAT selling rate the owner's approval freezes (R-PD8).
     sunat: SunatPort
+    #: Whose slot sales fills with the approved-draft writer after the host is built (R-PD10).
+    draft_writer: CallableSlot[Callable[..., Awaitable[Any]]] | None = None
 
 
 def _number(arg: str) -> int | None:
@@ -176,6 +179,14 @@ class _OwnerScreens:
         table.screen("typerate")(self.typerate)
         table.screen("return")(self.return_note)
         table.screen("reject")(self.reject)
+        table.screen("nothread")(self.nothread)
+        table.screen("pickthread")(self.pickthread)
+        table.screen("setthread")(self.setthread)
+        table.screen("newmail")(self.newmail)
+        table.screen("pickop")(self.pickop)
+        table.screen("setop")(self.setop)
+        table.screen("ignore")(self.ignore)
+        table.screen("notop")(self.notop)
         table.step(STEP_NEW_NAME)(self.typed_new_name)
         table.step(STEP_ADD_EMAIL)(self.typed_email)
         table.step(STEP_RENAME)(self.typed_rename)
@@ -475,6 +486,7 @@ class _OwnerScreens:
                 msg=msg,
                 version_id=version_id,
                 today=kernel_screens.today(ctx),
+                draft_writer=seams.draft_writer,
             )
         )
 
@@ -520,6 +532,70 @@ class _OwnerScreens:
             return
         await ctx.notify(quote.created_by, texts_es.REJECTED, number=quote.number)
 
+    async def nothread(self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """No es este hilo: offer another thread or a new mail (R-PD10)."""
+        quote_id = _number(arg)
+        if ctx.role != "owner" or quote_id is None:
+            await self._refuse(ctx, ctx.texts[texts_es.NOT_THIS_THREAD])
+            return
+        await thread_pick.nothread(ctx, seams.draft_writer, quote_id)
+
+    async def pickthread(self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Elegir hilo: list the customer's registered threads (R-PD10)."""
+        quote_id = _number(arg)
+        if ctx.role != "owner" or quote_id is None:
+            await self._refuse(ctx, ctx.texts[texts_es.PICK_THREAD])
+            return
+        await thread_pick.pickthread(ctx, seams.draft_writer, quote_id)
+
+    async def setthread(self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Elegir hilo: store the picked thread and rewrite the draft in it (R-PD10)."""
+        if ctx.role != "owner":
+            await self._refuse(ctx, ctx.texts[texts_es.PICK_THREAD])
+            return
+        quote_part, _, thread_part = arg.partition("-")
+        quote_id = _number(quote_part)
+        if quote_id is None:
+            await ctx.reply(texts_es.THREAD_REFUSED)
+            return
+        await thread_pick.setthread(ctx, seams.draft_writer, quote_id, thread_part or None)
+
+    async def newmail(self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Correo nuevo: rewrite the draft with no thread (R-PD10)."""
+        quote_id = _number(arg)
+        if ctx.role != "owner" or quote_id is None:
+            await self._refuse(ctx, ctx.texts[texts_es.NEW_MAIL])
+            return
+        await thread_pick.newmail(ctx, seams.draft_writer, quote_id)
+
+    async def pickop(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Elegir operación: list the mail company's open operations (R-PD11)."""
+        if ctx.role != "owner":
+            await self._refuse(ctx, ctx.texts[texts_es.PICK_OPERATION_MAIL])
+            return
+        await mail_pick.pickop(ctx, arg)
+
+    async def setop(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Elegir operación: file the held mail onto the picked operation (R-PD11)."""
+        if ctx.role != "owner":
+            await self._refuse(ctx, ctx.texts[texts_es.PICK_OPERATION_MAIL])
+            return
+        await mail_pick.setop(ctx, arg)
+
+    async def ignore(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Ignorar: mark a held mail ignored (R-PD11)."""
+        if ctx.role != "owner":
+            await self._refuse(ctx, ctx.texts[texts_es.IGNORE])
+            return
+        await mail_pick.ignore(ctx, arg)
+
+    async def notop(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """No es de esta operación: ignore a filed mail (R-PD11)."""
+        if ctx.role != "owner":
+            await self._refuse(ctx, ctx.texts[texts_es.NOT_THIS_OPERATION])
+            return
+        await mail_pick.notop(ctx, arg)
+
     async def typed_note(
         self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, text: str
     ) -> None:
@@ -551,7 +627,7 @@ class _OwnerScreens:
         )
 
     async def typed_rate(
-        self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, text: str
+        self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, text: str
     ) -> None:
         """Read the typed rate and approve with it; a bad rate keeps the step (R-PD8)."""
         version_id = _state_int(None if ctx.focus is None else ctx.focus.state, "version_id")
@@ -565,7 +641,10 @@ class _OwnerScreens:
             return
         await ctx.close_focus()
         await approve_mod.approve_with_rate(
-            ctx, version_id, sales_api.Rate(value, kernel_screens.today(ctx), "typed")
+            ctx,
+            version_id,
+            sales_api.Rate(value, kernel_screens.today(ctx), "typed"),
+            seams.draft_writer,
         )
 
 

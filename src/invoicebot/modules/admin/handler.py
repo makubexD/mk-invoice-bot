@@ -37,6 +37,7 @@ from invoicebot.kernel.registry import (
 )
 from invoicebot.kernel.screens import page_turns
 from invoicebot.kernel.setting_store import stored_value
+from invoicebot.kernel.wiring import CallableSlot
 from invoicebot.modules.admin import (
     capture_screen,
     google_screen,
@@ -227,8 +228,12 @@ async def _taken_elsewhere(ctx: ModuleContext, conn: Any, address: str) -> bool:
     return address.lower() in await _forwarder_addresses(ctx, conn)
 
 
-def _partner_owner_seams(ctx: ModuleContext, sunat: SunatPort) -> partner_api.OwnerSeams:
-    """What the partner owner screens need from the admin module (R-PD14, R-PD2, R-PD8)."""
+def _partner_owner_seams(
+    ctx: ModuleContext,
+    sunat: SunatPort,
+    draft_writer: CallableSlot[Callable[..., Awaitable[Any]]] | None,
+) -> partner_api.OwnerSeams:
+    """What the partner owner screens need from the admin module (R-PD14, R-PD2, R-PD8, R-PD10)."""
 
     async def find_customers(conn: Any, text: str) -> list[tuple[int, str]]:
         hits = await catalog_api.search_customers(conn, _CATALOG_AREAS, text)
@@ -242,12 +247,18 @@ def _partner_owner_seams(ctx: ModuleContext, sunat: SunatPort) -> partner_api.Ow
         taken_elsewhere=taken_elsewhere,
         find_customers=find_customers,
         sunat=sunat,
+        draft_writer=draft_writer,
     )
 
 
-async def _partner_owner_dispatch(ctx: ModuleContext, msg: InboundMessage, sunat: SunatPort) -> None:
+async def _partner_owner_dispatch(
+    ctx: ModuleContext,
+    msg: InboundMessage,
+    sunat: SunatPort,
+    draft_writer: CallableSlot[Callable[..., Awaitable[Any]]] | None,
+) -> None:
     """Hand a press or typed answer to the admin-hosted owner company screens (R-PD14)."""
-    await _PARTNER_OWNER_TABLE.dispatch(ctx, _partner_owner_seams(ctx, sunat), msg, COMMAND)
+    await _PARTNER_OWNER_TABLE.dispatch(ctx, _partner_owner_seams(ctx, sunat, draft_writer), msg, COMMAND)
 
 
 def _partner_owner_allowed(ctx: ModuleContext) -> bool:
@@ -305,6 +316,7 @@ class AdminHandler:
         bank_enabled: bool = False,
         control: ModuleControl | None = None,
         sunat: SunatPort | None = None,
+        draft_writer: CallableSlot[Callable[..., Awaitable[Any]]] | None = None,
     ) -> None:
         self._roles = roles
         self._bot_username = bot_username
@@ -313,6 +325,7 @@ class AdminHandler:
         self._bank_enabled = bank_enabled
         self._control = control
         self._sunat = sunat
+        self._draft_writer = draft_writer
         self._screens: dict[str, _Screen] = {
             PEOPLE_BUTTON: self._people,
             PERMISSIONS_BUTTON: _permissions,
@@ -369,7 +382,7 @@ class AdminHandler:
             return
         if button.startswith(PARTNER_OWNER_PREFIX):
             if _partner_owner_allowed(ctx) and self._sunat is not None:
-                await _partner_owner_dispatch(ctx, msg, self._sunat)
+                await _partner_owner_dispatch(ctx, msg, self._sunat, self._draft_writer)
             else:
                 await self._menu(ctx)
         elif button.startswith(settings_change.PREFIX):
@@ -518,7 +531,7 @@ class AdminHandler:
             await _take_name(ctx, text)
         elif step in _PARTNER_OWNER_TABLE.steps:
             if _partner_owner_allowed(ctx) and self._sunat is not None:
-                await _partner_owner_dispatch(ctx, msg, self._sunat)
+                await _partner_owner_dispatch(ctx, msg, self._sunat, self._draft_writer)
             else:
                 await self._menu(ctx)
         elif step in invite_number.STEPS:
