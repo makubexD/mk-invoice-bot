@@ -12,6 +12,7 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -22,11 +23,21 @@ from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.report_format import DEFAULT_DATE_FORMAT
 from invoicebot.kernel.storage import Folders, SheetValues, StorageRefused
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import ids, proforma, records
+from invoicebot.modules.sales import approval, ids, proforma, records
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.settings import DEFAULT_LANGUAGE, SalesSettings
 
+#: The approval states that lock a guarded version's file (R-PD4, R-PD8).
+_LOCKED_STATES = frozenset({"pending_approval", "rejected"})
 _PDF_MIME = "application/pdf"
+_APPROVAL_SQL = """
+    SELECT q.operation_id IS NOT NULL, v.state, v.markup_method, v.markup_pct, v.rate,
+           v.rate_date, v.rate_source,
+           ARRAY(SELECT l.markup_pct FROM sales_lines l WHERE l.version_id = v.id ORDER BY l.position)
+    FROM sales_quotes q
+    JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
+    WHERE q.id = %s
+"""
 
 
 class Turns:
@@ -69,6 +80,14 @@ class Customer:
     name: str
 
 
+@dataclass(frozen=True, slots=True)
+class Written:
+    """What bringing the file up to date came to: the hand edit taken, and whether it split (R-PD10)."""
+
+    edit: proforma.HandEdit | None
+    split: bool
+
+
 async def write_file(files: Files, quote_id: int, by: By, customer: Customer) -> proforma.HandEdit | None:
     """Bring the draft's file up to date with its record, creating folder and file when missing.
 
@@ -80,6 +99,11 @@ async def write_file(files: Files, quote_id: int, by: By, customer: Customer) ->
         proforma.ProformaUnreadable: the edited file cannot be read.
         proforma.TooManyLines: the record has more lines than the file holds.
     """
+    return (await write(files, quote_id, by, customer)).edit
+
+
+async def write(files: Files, quote_id: int, by: By, customer: Customer) -> Written:
+    """Bring the file up to date and report whether a guarded approval was split (R-PD10)."""
     async with files.turns.of(quote_id):
         while True:
             try:
@@ -88,16 +112,16 @@ async def write_file(files: Files, quote_id: int, by: By, customer: Customer) ->
                 continue
 
 
-async def _bring_up_to_date(
-    files: Files, quote_id: int, by: By, customer: Customer
-) -> proforma.HandEdit | None:
+async def _bring_up_to_date(files: Files, quote_id: int, by: By, customer: Customer) -> Written:
     async with files.transaction() as conn:
         record = await _record(conn, quote_id)
         if not await records.editable(conn, quote_id):
-            return None
+            return Written(None, False)
+        if _locked(record.approval):
+            return Written(None, False)
         earlier = await records.earlier_file(conn, record.quote, record.version)
     quote, version = record.quote, record.version
-    content = proforma.content_of(record.lines, version.total, version.terms)
+    content = proforma.content_of(record.lines, version.total, version.terms, record.approval)
     folder_id = quote.folder_id or await files.folders.ensure_folder(
         files.operations_folder_id, numbers.folder_name(quote.number, customer.short_name)
     )
@@ -107,8 +131,8 @@ async def _bring_up_to_date(
         if proforma.is_hand_edit(found, version.file_digest, content):
             edit = proforma.hand_edit(found, record.lines, version.file_digest, content)
             edit = await _match_products(files, edit)
-            await _take(files, by, record, edit, (folder_id, file_id, proforma.digest(found)))
-            return edit
+            split = await _take(files, by, record, edit, (folder_id, file_id, proforma.digest(found)))
+            return Written(edit, split)
         # Said before writing: a write that stops half way leaves ranges of both.
         pending = f"{version.file_digest}|{proforma.digest(content)}"
         await _remember(files, record, folder_id, file_id, pending)
@@ -116,7 +140,12 @@ async def _bring_up_to_date(
     heading = proforma.Heading(quote.number, customer.name, today, valid_until(version, today))
     await proforma.write(files.sheets, file_id, heading, content, files.date_format)
     await _remember(files, record, folder_id, file_id, proforma.digest(content))
-    return None
+    return Written(None, False)
+
+
+def _locked(approval_facts: proforma.Approval) -> bool:
+    """Whether the guarded quotation's version waits for or received the owner's decision (R-PD4, R-PD8)."""
+    return approval_facts.guarded and approval_facts.state in _LOCKED_STATES
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +183,7 @@ async def save_pdf(files: Files, quote_id: int) -> Pdf:
         else:
             pdf_id = await files.folders.put_file(folder_id, name, data, _PDF_MIME)
         # An edit may not be in the file yet, or land during the export: the PDF is then out of date.
-        content = proforma.content_of(record.lines, version.total, version.terms)
+        content = proforma.content_of(record.lines, version.total, version.terms, record.approval)
         behind = version.file_digest != proforma.digest(content)
         async with files.transaction() as conn:
             now = await _record(conn, quote_id, lock=True)
@@ -176,6 +205,7 @@ class _Record:
     quote: records.Quote
     version: records.Version
     lines: list[records.Line]
+    approval: proforma.Approval
 
 
 async def _record(conn: AsyncConnection[Any], quote_id: int, *, lock: bool = False) -> _Record:
@@ -183,7 +213,30 @@ async def _record(conn: AsyncConnection[Any], quote_id: int, *, lock: bool = Fal
     if quote is None:
         raise LookupError(f"no quotation {quote_id}")
     version = await records.current_version(conn, quote)
-    return _Record(quote, version, await records.version_lines(conn, version.id))
+    return _Record(
+        quote,
+        version,
+        await records.version_lines(conn, version.id),
+        await _approval(conn, quote_id),
+    )
+
+
+async def _approval(conn: AsyncConnection[Any], quote_id: int) -> proforma.Approval:
+    """The approval facts the proforma needs; reads rows past ``records`` (R-PD9)."""
+    row = await (await conn.execute(_APPROVAL_SQL, (quote_id,))).fetchone()
+    if row is None:
+        raise LookupError(f"no quotation {quote_id}")
+    guarded, state, method, pct, rate, rate_date, rate_source, line_pcts = row
+    return proforma.Approval(
+        guarded=bool(guarded),
+        state=str(state),
+        markup_method=None if method is None else str(method),
+        markup_pct=None if pct is None else Decimal(str(pct)),
+        line_pcts=tuple(None if one is None else Decimal(str(one)) for one in (line_pcts or ())),
+        rate=None if rate is None else Decimal(str(rate)),
+        rate_date=rate_date if isinstance(rate_date, date) else None,
+        rate_source=None if rate_source is None else str(rate_source),
+    )
 
 
 async def _remember(files: Files, read: _Record, folder_id: str, file_id: str, digest: str) -> None:
@@ -249,8 +302,13 @@ async def _match_products(files: Files, edit: proforma.HandEdit) -> proforma.Han
 
 async def _take(
     files: Files, by: By, read: _Record, edit: proforma.HandEdit, written: tuple[str, str, str]
-) -> None:
+) -> bool:
     """Give the record what the file says, under the quotation's lock.
+
+    A guarded approved version is split first: the edit lands on a new pending version and the
+    approved one is never rewritten (R-PD10). Returns whether it split. A guarded version in
+    ``pending_approval`` or ``rejected`` never reaches here: :func:`_bring_up_to_date` leaves it
+    alone, and a change to such a state raises :class:`_RecordMoved`.
 
     Raises:
         _RecordMoved: the record changed since it was read.
@@ -259,6 +317,18 @@ async def _take(
         now = await _record(conn, read.quote.id, lock=True)
         if now != read:
             raise _RecordMoved
-        await records.replace_lines(conn, by, now.quote, edit.lines, edit.total)
-        await records.set_terms(conn, by, now.quote, edit.terms)
-        await records.set_file(conn, now.quote, *written)
+        quote = now.quote
+        split = False
+        if now.approval.guarded and now.approval.state == "approved":
+            await records.new_version(conn, by, quote)
+            current = await records.get_quote(conn, quote.id, lock=True)
+            if current is None:
+                raise LookupError(f"no quotation {read.quote.id}")
+            version = await records.current_version(conn, current)
+            await approval.set_pending_approval(conn, version.id)
+            quote = current
+            split = True
+        await records.replace_lines(conn, by, quote, edit.lines, edit.total)
+        await records.set_terms(conn, by, quote, edit.terms)
+        await records.set_file(conn, quote, *written)
+        return split

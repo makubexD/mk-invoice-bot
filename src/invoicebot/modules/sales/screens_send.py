@@ -14,7 +14,7 @@ from invoicebot.kernel.report_format import shown_date
 from invoicebot.kernel.screens import today
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, drive, records, screens_lines
+from invoicebot.modules.sales import approval, drafts, drive, records, screens_lines
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import Seams, button, buy_buttons, files_of, screen, step
 from invoicebot.modules.sales.screens_new import LINES
@@ -95,7 +95,7 @@ async def _pdf(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
 
 @screen("edit")
 async def _edit(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is None:
         return
     await ctx.close_focus()
     await ctx.reply("VE-033", buttons=edit_choices(ctx, seams, quote))
@@ -103,7 +103,7 @@ async def _edit(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
 
 @screen("terms")
 async def _change_terms(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is None:
         return
     await ctx.set_focus(TERMS, {"quote": quote.id})
     await ctx.reply("VE-030", buttons=(_to_edit(ctx, quote),))
@@ -111,7 +111,7 @@ async def _change_terms(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
 
 @step(TERMS)
 async def _typed_terms(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    if (quote := await drafts.focused(ctx, seams, msg)) is None:
+    if (quote := await drafts.focused(ctx, seams, msg, for_edit=True)) is None:
         return
     terms = ("\n".join(msg.text_lines) or text).strip()
     if not terms or len(terms) > _TERMS_MAX:
@@ -124,7 +124,7 @@ async def _typed_terms(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
 
 @screen("validity")
 async def _change_validity(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is None:
         return
     await ctx.set_focus(VALIDITY, {"quote": quote.id})
     await _ask_days(ctx, quote)
@@ -132,7 +132,7 @@ async def _change_validity(ctx: ModuleContext, seams: Seams, msg: InboundMessage
 
 @step(VALIDITY)
 async def _typed_days(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    if (quote := await drafts.focused(ctx, seams, msg)) is None:
+    if (quote := await drafts.focused(ctx, seams, msg, for_edit=True)) is None:
         return
     typed = text.strip()
     if not (typed.isdecimal() and 1 <= int(typed) <= VALIDITY_MAX):
@@ -145,7 +145,7 @@ async def _typed_days(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
 
 @screen("qty")
 async def _change_lines(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is None:
         return
     await ctx.set_focus(QUANTITIES, {"quote": quote.id})
     await ctx.reply("VE-036", buttons=(_to_edit(ctx, quote),))
@@ -154,7 +154,7 @@ async def _change_lines(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
 @step(QUANTITIES)
 async def _typed_lines(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     """Replace the lines; a product that stays keeps its price and cost."""
-    if (quote := await drafts.focused(ctx, seams, msg)) is None:
+    if (quote := await drafts.focused(ctx, seams, msg, for_edit=True)) is None:
         return
     typed = typed_lines.parse("\n".join(msg.text_lines) or text)
     if typed.over:
@@ -188,7 +188,7 @@ def _carried(line: records.Line, old: Mapping[int, records.Line]) -> records.Lin
 async def _remove(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Quitar línea" of the line ``<quote>_<token>`` names (R-Q29)."""
     quote_id, _, token = arg.partition("_")
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, quote_id)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, quote_id, for_edit=True)) is None:
         return
     kept = await drafts.lines_of(ctx, quote)
     rest = [line for line in kept if str(drafts.token(line)) != token]
@@ -200,7 +200,9 @@ async def _remove(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
 @screen("lang")
 async def _ask_language(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     templates = seams.settings.current.proforma_templates
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None or len(templates) < 2:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is None or len(
+        templates
+    ) < 2:
         return
     rows = tuple(
         button("inlang", _language_title(ctx, code), f"{quote.id}_{code}") for code in sorted(templates)
@@ -217,7 +219,7 @@ def _language_title(ctx: ModuleContext, code: str) -> str:
 async def _in_language(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     quote_id, _, code = arg.partition("_")
     offered = code in seams.settings.current.proforma_templates
-    if not offered or (quote := await drafts.draft_or_card(ctx, seams, msg, quote_id)) is None:
+    if not offered or (quote := await drafts.draft_or_card(ctx, seams, msg, quote_id, for_edit=True)) is None:
         return
 
     async def switch(task: TaskContext) -> None:
@@ -226,7 +228,7 @@ async def _in_language(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
             return
         async with task.transaction() as conn:
             after = await task.message_context(conn, msg)
-            if (current := await drafts.draft(after, quote.id)) is None:
+            if (current := await drafts.draft(after, quote.id, for_edit=True)) is None:
                 return
             if (await records.current_version(conn, current)).language != code:
                 await records.set_language(conn, By(after.person, after.now), current, code)
@@ -306,6 +308,13 @@ async def blocked(ctx: ModuleContext, quote: records.Quote) -> bool:
     return True
 
 
+async def awaiting_owner(ctx: ModuleContext, quote: records.Quote) -> bool:
+    """Whether the quotation is guarded and its current version is not approved (R-PD10)."""
+    if not await approval.guarded(ctx.conn, quote.id):
+        return False
+    return await approval.current_state(ctx.conn, quote.id) != "approved"
+
+
 async def _ready(ctx: ModuleContext, quote: records.Quote, preview: _Preview) -> None:
     version = await records.current_version(ctx.conn, quote)
     await ctx.reply("VE-031", total=drafts.money(quote.currency, version.total))
@@ -316,15 +325,16 @@ async def _card(ctx: ModuleContext, quote: records.Quote, preview: _Preview) -> 
     """VE-032, with the validity date as it would be if sent today (R-Q34)."""
     version = await records.current_version(ctx.conn, quote)
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
-    buttons = (
-        button("send", ctx.texts["VE-131"], quote.id),
+    buttons = [
         button("edit", ctx.texts["VE-132"], quote.id),
         button("pdf", ctx.texts["VE-133"], quote.id),
         button("list", ctx.texts["VE-139"]),
-    )
+    ]
+    if not await awaiting_owner(ctx, quote):
+        buttons.insert(0, button("send", ctx.texts["VE-131"], quote.id))
     await ctx.reply(
         "VE-032",
-        buttons=buttons,
+        buttons=tuple(buttons),
         customer="" if customer is None else customer.short_name[:_NAME_MAX],
         total=drafts.money(quote.currency, version.total),
         terms=drafts.cut(version.terms, _TERMS_MAX),

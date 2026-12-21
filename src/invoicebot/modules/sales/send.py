@@ -13,7 +13,7 @@ from datetime import datetime
 from functools import partial
 from zoneinfo import ZoneInfo
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_address import is_mail_address
@@ -22,6 +22,7 @@ from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import (
+    approval,
     drafts,
     drive,
     ids,
@@ -66,6 +67,9 @@ async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
     await ctx.close_focus()
     if await screens_send.blocked(ctx, quote):
         return
+    if await screens_send.awaiting_owner(ctx, quote):
+        await ctx.reply("VE-544")
+        return
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
     if customer is None:
         return
@@ -81,7 +85,7 @@ async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
 @screen("readdr")
 async def _ask_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Corregir correo" (R-Q46)."""
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is None:
         return
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
     if customer is None:
@@ -97,7 +101,7 @@ async def _ask_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
 @step(_ADDRESS)
 async def _typed_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     """Replace the customer's only address if it bounced, else add to the others; show the send card."""
-    if (quote := await drafts.focused(ctx, seams, msg)) is None:
+    if (quote := await drafts.focused(ctx, seams, msg, for_edit=True)) is None:
         return
     if not is_mail_address(text):
         customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
@@ -149,9 +153,9 @@ async def _prepare(task: TaskContext, seams: Seams, msg: InboundMessage, claim: 
     quote, customer = claim.quote, claim.customer
     files = files_of(task, seams)
     names = drive.Customer(customer.short_name, customer.legal_name or customer.short_name)
-    edit = await drive.write_file(files, quote.id, claim.by, names)
-    if edit is not None:
-        await _show_edit(task, msg, claim, edit)
+    written = await drive.write(files, quote.id, claim.by, names)
+    if written.edit is not None:
+        await _show_edit(task, seams, msg, claim, written.edit, written.split)
         return
     pdf = await drive.save_pdf(files, quote.id)
     async with seams.mail_turns.of(quote.id):
@@ -173,20 +177,35 @@ async def _already_left(
         await ctx.reply("VE-041")
 
 
-async def _show_edit(task: TaskContext, msg: InboundMessage, claim: _Claim, edit: proforma.HandEdit) -> None:
-    """VE-040: the record took what the file says, and nothing leaves until it is pressed again."""
+async def _show_edit(
+    task: TaskContext,
+    seams: Seams,
+    msg: InboundMessage,
+    claim: _Claim,
+    edit: proforma.HandEdit,
+    split: bool,
+) -> None:
+    """VE-040: the record took the file's edit; a guarded approval split to a pending version (R-PD10)."""
     quote = claim.quote
+    stop = await drafts.notify_owner_split(task, seams, msg, quote, split)
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         await records.get_quote(conn, quote.id, lock=True)
         await mail_records.release(conn, quote.id, quote.current_version)
-        buttons = (
-            button("send", ctx.texts["VE-142"], quote.id),
+        if stop:
+            return
+        guarded = await approval.guarded(conn, quote.id)
+        offer: tuple[Button, ...] = (
             button("pdf", ctx.texts["VE-133"], quote.id),
             button("card", ctx.texts["VE-143"], quote.id),
         )
+        if not guarded:
+            offer = (
+                button("send", ctx.texts["VE-142"], quote.id),
+                *offer,
+            )
         total = drafts.money(quote.currency, edit.total)
-        await ctx.reply("VE-040", buttons=buttons, lines=drafts.listing(edit.lines), total=total)
+        await ctx.reply("VE-040", buttons=offer, lines=drafts.listing(edit.lines), total=total)
 
 
 async def _hand_over(task: TaskContext, seams: Seams, claim: _Claim, pdf: MediaFile) -> ReadMail | None:

@@ -69,6 +69,9 @@ class Line:
     unit: str | None = None
     price: Decimal | None = None
     cost_pen: Decimal | None = None
+    markup_pct: Decimal | None = None
+    #: The line keeps a copied cost ("costo anterior", R-PD5).
+    cost_old: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,14 +155,15 @@ _VERSION_SQL = """
     FROM sales_versions WHERE quote_id = %s AND version = %s
 """
 _LINES_SQL = """
-    SELECT text, quantity, product_id, unit, price, cost_pen
+    SELECT text, quantity, product_id, unit, price, cost_pen, markup_pct, cost_old
     FROM sales_lines WHERE version_id = %s ORDER BY position
 """
 _DELETE_LINES_SQL = "DELETE FROM sales_lines WHERE version_id = %s"
 _INSERT_LINE_SQL = """
-    INSERT INTO sales_lines (version_id, position, text, quantity, product_id, unit, price, cost_pen)
+    INSERT INTO sales_lines
+        (version_id, position, text, quantity, product_id, unit, price, cost_pen, markup_pct, cost_old)
     VALUES (%(version_id)s, %(position)s, %(text)s, %(quantity)s, %(product_id)s, %(unit)s,
-            %(price)s, %(cost_pen)s)
+            %(price)s, %(cost_pen)s, %(markup_pct)s, %(cost_old)s)
 """
 _SET_FOLDER_SQL = "UPDATE sales_quotes SET folder_id = %s WHERE id = %s"
 _SET_FILE_SQL = (
@@ -182,15 +186,17 @@ _SET_PAY_STATE_SQL = """
 # A discarded version's number is not used again (R-E20).
 _NEW_VERSION_SQL = """
     INSERT INTO sales_versions
-        (quote_id, version, language, terms, validity_days, margin_pct, rate, total)
+        (quote_id, version, language, terms, validity_days, margin_pct, markup_method, markup_pct,
+         rate, total)
     SELECT quote_id, (SELECT max(m.version) + 1 FROM sales_versions m WHERE m.quote_id = o.quote_id),
-           language, terms, validity_days, margin_pct, rate, total
+           language, terms, validity_days, margin_pct, markup_method, markup_pct, rate, total
     FROM sales_versions o WHERE id = %s
     RETURNING id, version
 """
 _COPY_LINES_SQL = """
-    INSERT INTO sales_lines (version_id, position, text, quantity, product_id, unit, price, cost_pen)
-    SELECT %s, position, text, quantity, product_id, unit, price, cost_pen
+    INSERT INTO sales_lines
+        (version_id, position, text, quantity, product_id, unit, price, cost_pen, markup_pct, cost_old)
+    SELECT %s, position, text, quantity, product_id, unit, price, cost_pen, markup_pct, cost_old
     FROM sales_lines WHERE version_id = %s
 """
 #: A held quotation ``q`` working on a version after the agreed one, the versions open

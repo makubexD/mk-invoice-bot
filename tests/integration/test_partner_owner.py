@@ -24,6 +24,7 @@ from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, ModuleContext, Registry
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.partner import api, ids, store, texts_es
+from invoicebot.sunat.fake import FakeSunat
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -98,6 +99,7 @@ def _seams(
         back=Button(id=f"{PREFIX}back", title=texts_es.PARTNER.text(texts_es.BACK)),
         taken_elsewhere=taken_elsewhere,
         find_customers=find_customers,
+        sunat=FakeSunat({}, {}),
     )
 
 

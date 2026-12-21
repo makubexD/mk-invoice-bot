@@ -86,14 +86,20 @@ rate, an approval state, thread choice, filing of partner mail, a read-only cata
   cancelled). `Enviar` reads the version state; a send moves the quote to `sent`; `rejected` closes the quotation
   as `cancelled`; the quote stays `draft` until sent. With `SunatUnavailable`, nothing is approved and PD-046 offers `Reintentar` or `Escribir T.C.`; a typed
   rate must satisfy `0 < rate < 1000` (as the code of `Escribir T.C.`) and is stored with `rate_source='typed'`.
-- **R-PD9** The PDF prints the method and the %, the USD prices, the rate and its date. A `sunat` rate is worded "T.C.
-  venta SUNAT {rate} del {date}"; a typed rate is worded "T.C. aplicado {rate} del {date}". It never prints supplier
-  cost or PEN amounts. Owner question Q4: the printed markup lets the customer work back to the supplier cost; the
-  owner may choose to print the method only.
+- **R-PD9** The PDF prints the method and the %, the USD prices, the rate and its date. The method and rate are a
+  final two-line block in the proforma sheet's `TERMS` range (the sheet template has no range for them; `shortcut:`):
+  `Margen aplicado: {method}` then `T.C. venta SUNAT {rate} del {date}` for a `sunat` rate or
+  `T.C. aplicado {rate} del {date}` for a typed rate. The method is `{pct} % sobre el total`, `{pct} % por línea`,
+  or `por línea: {pct1} %, {pct2} %` (one % per line). Reading back a hand-edited sheet strips that trailing block,
+  so the next write appends it once. It never prints supplier cost or PEN amounts. Owner question Q4: the printed
+  markup lets the customer work back to the supplier cost; the owner may choose to print the method only.
 - **R-PD10** `Enviar` on any quotation of a collaborator, by any caller, requires state `approved` and sends the
-  approved version only. A hand edit of the Google proforma detected after approval (R-Q31) drops the approval back
-  to a new version in `pending_approval` (the file's edits are read into it) and PD-041 goes to the owner again;
-  it is never taken in by "Enviar así". After approval the
+  approved version only. A hand edit of the Google proforma after approval (R-Q31) is taken by `drive` in the same
+  transaction as the new version in `pending_approval`, from any of `Enviar`, `Ver PDF`, the card and keep (the
+  file's edits are read into it, with no rate and no approver); the approved version stays `approved` and is never
+  rewritten, nothing is sent, PD-041 goes to the owner again, and VE-040 shows the edited lines with `Ver PDF` and
+  the card, never "Enviar así". A locked guarded version (`pending_approval` or `rejected`) takes no edit. An
+  unguarded quotation keeps VE-040 with "Enviar así". After approval the
   bot writes a Gmail draft reply with the PDF attached, in the operation's thread: `partner_operations.thread_id`
   if set, else the thread registered for the customer's request (R-Q24), else none (PD-051 offers `Elegir hilo`,
   listing the customer's registered threads, or a new mail). The draft is saved with the send id first (R-Q9) and
@@ -112,8 +118,10 @@ rate, an approval state, thread choice, filing of partner mail, a read-only cata
   colaborador` leaves the person's drafts and pending approvals in place for the owner.
 - **R-PD13** The module `partner` ships off. It owns the `partner_*` tables, the area, the screens and the
   collaborator side of mail. The columns and gates on `sales_quotes` and `sales_versions` (`operation_id`, state,
-  markup, rate source) belong to `sales`, which applies the approval gate through a `Protocol` the partner module
-  registers; the gate stays in force for existing collaborator quotations when the module is off.
+  markup, rate source) belong to `sales`. The gate is by data, not by a `Protocol`: a quotation with
+  `sales_quotes.operation_id` set is guarded, which `sales` reads itself in `sales/approval.py`, so the gate stays
+  in force for existing collaborator quotations when the module is off with no registration. `partner` calls
+  `sales.api`; `sales` never imports `partner`.
 - **R-PD14** The owner manages partner companies from Permisos: create, rename, add or remove an address,
   deactivate (PD-090). Deactivating a company ends its collaborators' access at once.
 
@@ -138,6 +146,8 @@ mock-up review; they are editable in /admin.
 - **E-D793** One company per collaborator, one guest area; no per-customer grant.
 - **E-D794** No automatic bank match to a quotation in this phase.
 - **E-D795** Area name `colaborador`, not `socio` (E-D739).
+- **E-D796** A collaborator gets a chat notice (PD-045) on `Devolver con nota` (answer to open question 3; pending
+  the owner).
 
 ## Test cases (each docstring starts with its ID)
 
@@ -187,3 +197,5 @@ mock-up review; they are editable in /admin.
 2. May a collaborator see the amounts received on a linked quotation, or only that it is linked?
 3. A collaborator gets a chat notice on `Devolver con nota`, or only on the next open?
 4. Print the markup %: it lets the customer compute the supplier cost. Print the method only?
+5. A price typed by hand into the sheet is replaced at re-approval by cost / rate x (1 + markup); only text,
+   quantity and terms survive. Is that acceptable?

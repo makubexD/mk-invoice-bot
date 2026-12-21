@@ -6,3 +6,5 @@ NAME = "partner"
 AREA = PARTNER_AREA
 COMMAND = "colaborador"
 PREFIX = "pd_"
+#: The owner's partner buttons, pressable through the admin-hosted owner table (R-PD14).
+OWNER_PREFIX = "ad_pco_"

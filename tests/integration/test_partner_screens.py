@@ -13,7 +13,7 @@ from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from integration.catalog_db import clear_catalog
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat, clear_catalog
 from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.access import Roles, areas_for
@@ -24,6 +24,7 @@ from invoicebot.kernel.menu import MenuSlot, module_entries
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, ModuleOff, ModuleProblem, Registry
 from invoicebot.kernel.texts import LiveTexts
+from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.partner import ids, store, texts_es
 from invoicebot.modules.partner import module as partner_module
 
@@ -60,7 +61,8 @@ async def clean(db_pool: Pool) -> AsyncIterator[None]:
 
 
 def _module() -> Module:
-    return partner_module.build(ErpConfig(enabled=("catalog", "partner")), Roles("owner", frozenset()), None)
+    deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
+    return partner_module.build(ErpConfig(enabled=("catalog", "partner")), Roles("owner", frozenset()), deps)
 
 
 def _door(module: Module) -> FrontDoor:
@@ -163,7 +165,7 @@ async def _product_with_cost(pool: Pool, name: str, cost: str) -> int:
 
 
 async def test_the_command_opens_the_partner_menu_without_other_areas(db_pool: Pool) -> None:
-    """R-PD3: a collaborator's PD-010 has Operaciones and Catálogo only, no bank, settings or inbox."""
+    """R-PD3: PD-010 has Nueva cotización, Mis cotizaciones, Operaciones and Catálogo only, no bank."""
     await _person_with_company(db_pool, "Empresa Pantalla Menú S.A.C.")
     module = _module()
     door = _door(module)
@@ -175,6 +177,8 @@ async def test_the_command_opens_the_partner_menu_without_other_areas(db_pool: P
     assert "Pablo Ejemplo" in menu.text
     assert "Empresa Pantalla Menú S.A.C." in menu.text
     assert [b.title for b in menu.buttons] == [
+        texts_es.PARTNER.text(texts_es.NEW_QUOTE_BUTTON),
+        texts_es.PARTNER.text(texts_es.MINE_BUTTON),
         texts_es.PARTNER.text(texts_es.OPERATIONS_BUTTON),
         texts_es.PARTNER.text(texts_es.CATALOG_BUTTON),
     ]

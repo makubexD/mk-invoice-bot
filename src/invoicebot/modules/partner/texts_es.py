@@ -11,6 +11,35 @@ OPERATIONS = "PD-011"
 CATALOG = "PD-012"
 NO_OPERATIONS = "PD-013"
 NO_PRODUCTS = "PD-014"
+HOW_TO_START = "PD-020"
+PICK_PAST = "PD-021"
+PICK_SUPPLIER_QUOTE = "PD-022"
+ASK_LINE = "PD-023"
+LINE_ADDED = "PD-024"
+BAD_LINE = "PD-025"
+KEPT_COSTS = "PD-026"
+NOTHING_TO_COPY = "PD-027"
+NOTHING_TO_SUBMIT = "PD-028"
+PICK_OPERATION = "PD-029"
+ASK_METHOD = "PD-030"
+ASK_TOTAL_MARKUP = "PD-031"
+ASK_LINE_MARKUP = "PD-032"
+PREVIEW = "PD-033"
+BAD_MARKUP = "PD-034"
+ASK_TYPED_RATE = "PD-035"
+BAD_RATE = "PD-036"
+MINE = "PD-037"
+NO_QUOTES = "PD-038"
+QUOTE_CARD = "PD-039"
+SUBMITTED = "PD-040"
+ASK_APPROVAL = "PD-041"
+APPROVED_OWNER = "PD-042"
+APPROVED_PARTNER = "PD-043"
+ASK_NOTE = "PD-044"
+RETURNED = "PD-045"
+RATE_MISSING = "PD-046"
+REJECTED = "PD-047"
+ALREADY_DECIDED = "PD-049"
 OWNER_ONLY = "PD-070"
 COMPANIES = "PD-090"
 COMPANY_CARD = "PD-091"
@@ -37,6 +66,27 @@ NO_COMPANIES = "PD-111"
 NO_CUSTOMERS = "PD-112"
 CHOOSE_CUSTOMER = "PD-113"
 CHOOSE_EMAIL = "PD-114"
+NEW_QUOTE_BUTTON = "PD-115"
+MINE_BUTTON = "PD-116"
+COPY_BUTTON = "PD-117"
+BLANK_BUTTON = "PD-118"
+SUPPLIER_BUTTON = "PD-119"
+PER_LINE_BUTTON = "PD-120"
+ON_TOTAL_BUTTON = "PD-121"
+CHANGE_MARKUP_BUTTON = "PD-122"
+SUBMIT_BUTTON = "PD-123"
+DONE_BUTTON = "PD-124"
+DETAIL_BUTTON = "PD-125"
+APPROVE_BUTTON = "PD-126"
+RETURN_BUTTON = "PD-127"
+REJECT_BUTTON = "PD-128"
+RETRY_BUTTON = "PD-129"
+TYPE_RATE_BUTTON = "PD-130"
+OPEN_BUTTON = "PD-131"
+STATE_DRAFT = "PD-132"
+STATE_PENDING = "PD-133"
+STATE_APPROVED = "PD-134"
+STATE_REJECTED = "PD-135"
 
 PARTNER = Catalog(
     "PD-",
@@ -48,6 +98,48 @@ PARTNER = Catalog(
         "PD-012": "Catálogo (solo lectura):\n{lines}",
         "PD-013": "Aún no tienes operaciones asignadas.",
         "PD-014": "No hay productos.",
+        "PD-020": "¿Cómo empiezas la cotización?",
+        "PD-021": "Elige la cotización a copiar:\n{lines}",
+        "PD-022": "Cotizaciones de proveedor recibidas para {operation}:\n{lines}",
+        "PD-023": "Escribe una línea: descripción; cantidad; costo en S/. Ejemplo: Mantel ejemplo; 3; 3100",
+        "PD-024": "Línea {n} guardada: {text}. Escribe otra línea o toca Listo.",
+        "PD-025": (
+            "No entendí esa línea. Escríbela así: descripción; cantidad; costo en S/. "
+            "Ejemplo: Mantel ejemplo; 3; 3100"
+        ),
+        "PD-026": "Estas líneas conservan el costo anterior porque no encontré uno nuevo:\n{lines}",
+        "PD-027": "No hay nada que copiar todavía.",
+        "PD-028": "Aún no se puede enviar: añade al menos una línea y elige el margen.",
+        "PD-029": "¿Para qué operación es la cotización?\n{lines}",
+        "PD-030": "Cotización {number}. Costo del proveedor: {cost}.\n¿Cómo aplicas el margen?",
+        "PD-031": "Escribe el margen sobre el total, en %. Ejemplo: 12",
+        "PD-032": (
+            "Línea {n} de {count}: {text}. Costo {cost}.\nEscribe el margen de esta línea en %. Ejemplo: 15"
+        ),
+        "PD-033": (
+            "Cotización {number} (borrador)\n"
+            "Costo {cost} · margen {margin}\n"
+            "Tipo de cambio venta SUNAT: se fija al aprobar\n"
+            "Total estimado hoy (T.C. {rate}): {total}"
+        ),
+        "PD-034": "El margen debe ser un número entre 0 y 99,9. Escribe otra vez.",
+        "PD-035": "Escribe el T.C. de venta, un número mayor que 0 y menor que 1000. Ejemplo: 3.75",
+        "PD-036": "Ese T.C. no sirve. Escribe un número mayor que 0 y menor que 1000.",
+        "PD-037": "Tus cotizaciones:\n{lines}",
+        "PD-038": "Aún no tienes cotizaciones.",
+        "PD-039": "{number} · {customer}\nEstado: {state}{note}",
+        "PD-040": "Listo. {number} espera la aprobación del dueño. No sale nada hasta entonces.",
+        "PD-041": (
+            "{person} ({company}) pide aprobar {number}.\n"
+            "Costo {cost} · margen {margin} · total estimado {total}"
+        ),
+        "PD-042": "Aprobada. T.C. {source} del {date}: {rate}. Total fijo: {total}.",
+        "PD-043": "{number} fue aprobada. El dueño enviará la respuesta.",
+        "PD-044": "Escribe la nota para {person}.",
+        "PD-045": "El dueño devolvió {number}: «{note}». Corrígela y envíala otra vez.",
+        "PD-046": "No pude leer el T.C. de SUNAT. Todavía no se aprobó nada.",
+        "PD-047": "El dueño rechazó {number}. No sale nada.",
+        "PD-049": "Esa cotización ya fue decidida o no está esperando aprobación.",
         "PD-070": "Eso lo hace el dueño: {action}.",
         "PD-090": "Empresas colaboradoras:\n{lines}",
         "PD-091": "{name}\nCorreos: {list}",
@@ -73,6 +165,27 @@ PARTNER = Catalog(
         "PD-112": "No se encontró ningún cliente.",
         "PD-113": "Elige un cliente:",
         "PD-114": "Elige el correo a quitar:",
+        "PD-115": "Nueva cotización",
+        "PD-116": "Mis cotizaciones",
+        "PD-117": "Copiar una anterior",
+        "PD-118": "En blanco",
+        "PD-119": "Desde el proveedor",
+        "PD-120": "Por producto",
+        "PD-121": "Sobre el total",
+        "PD-122": "Cambiar margen",
+        "PD-123": "Enviar al dueño",
+        "PD-124": "Listo",
+        "PD-125": "Ver detalle",
+        "PD-126": "Aprobar",
+        "PD-127": "Devolver con nota",
+        "PD-128": "Rechazar",
+        "PD-129": "Reintentar",
+        "PD-130": "Escribir T.C.",
+        "PD-131": "Abrir {number}",
+        "PD-132": "borrador",
+        "PD-133": "espera la aprobación",
+        "PD-134": "aprobada",
+        "PD-135": "rechazada",
     },
     title="Colaborador",
     kinds={
@@ -88,6 +201,8 @@ PARTNER = Catalog(
         "PD-108": LABEL,
         "PD-109": LABEL,
         "PD-110": LABEL,
+        **{f"PD-{n}": LABEL for n in range(115, 132)},
+        **{f"PD-{n}": VALUE_WORD for n in range(132, 136)},
     },
     samples={
         "name": ("el nombre de la persona", "Pablo Ejemplo"),
@@ -95,6 +210,25 @@ PARTNER = Catalog(
         "action": ("lo que solo hace el dueño", "aprobar"),
         "number": ("el número de la operación", "OP-2026-007"),
         "customer": ("el nombre del cliente", "Cliente Ejemplo S.A.C."),
+        "operation": ("la operación", "OP-2026-007"),
+        "n": ("el número de la línea", "1"),
+        "count": ("cuántas líneas hay", "3"),
+        "text": ("la descripción de la línea", "Mantel ejemplo"),
+        "cost": ("el costo en soles", "S/ 9 400,00"),
+        "margin": ("el margen aplicado", "12 % sobre el total"),
+        "rate": ("el tipo de cambio", "3,75"),
+        "total": ("el total en dólares", "USD 2 807,47"),
+        "person": ("la persona", "Pablo Ejemplo"),
+        "source": ("de dónde viene el T.C.", "venta SUNAT"),
+        "date": ("la fecha del T.C.", "21/12/2026"),
+        "note": ("la nota del dueño", "Falta el flete"),
+        "state": ("el estado", "borrador"),
+        "PD-039.note": ("la nota devuelta, si hay", "\nNota: Falta el flete"),
+        "PD-021.lines": ("las cotizaciones pasadas", "COT-2026-011 · USD 4 820,00"),
+        "PD-022.lines": ("las cotizaciones del proveedor", "Proveedor Ejemplo SAC · 12/12 · S/ 9 400,00"),
+        "PD-026.lines": ("las líneas con costo anterior", "Mantel ejemplo"),
+        "PD-029.lines": ("las operaciones", "OP-2026-007 · Cliente Ejemplo S.A.C."),
+        "PD-037.lines": ("las cotizaciones", "COT-2026-014 · borrador · USD 2 807,47"),
         "PD-011.lines": ("las operaciones de la empresa", "OP-2026-007 · Cliente 501"),
         "PD-012.lines": ("los productos con su costo", "Producto Ejemplo · S/ 10.00"),
         "PD-090.lines": (

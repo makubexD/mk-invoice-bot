@@ -2,15 +2,33 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Final
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import numbers
 from invoicebot.kernel import screens as kernel_screens
+from invoicebot.kernel.access import Roles
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.partner import ids, store, texts_es
+from invoicebot.sunat.port import SunatPort
+
+
+@dataclass(frozen=True)
+class Seams:
+    """What the partner screens need beyond the kernel's context (R-PD13)."""
+
+    sunat: SunatPort
+    #: Builds the series for quotation numbers with the owner's time zone: sales' prefix and the
+    #: kernel's yearly counter (R-Q22).
+    series: Callable[[str], numbers.Series]
+    #: Who the owner is, for the notices the partner screens send to them (R-PD8).
+    roles: Roles
+
 
 #: Operations and products at a time; "Más" takes the next page (R-K45).
 _PAGE = 5
@@ -33,8 +51,8 @@ _PRODUCT_IDS_SQL = """
     LIMIT %s OFFSET %s
 """
 
-#: The ``pd_`` screens; none needs more than the context.
-TABLE: kernel_screens.ScreenTable[None] = kernel_screens.ScreenTable(ids.PREFIX)
+#: The ``pd_`` screens.
+TABLE: kernel_screens.ScreenTable[Seams] = kernel_screens.ScreenTable(ids.PREFIX)
 screen, button = TABLE.screen, TABLE.button
 
 
@@ -46,7 +64,7 @@ async def _company(ctx: ModuleContext) -> int | None:
     return company
 
 
-async def _company_name(ctx: ModuleContext, company_id: int) -> str:
+async def company_name(ctx: ModuleContext, company_id: int) -> str:
     """The active company's name."""
     cur = await ctx.conn.execute("SELECT name FROM partner_companies WHERE id = %s", (company_id,))
     row = await cur.fetchone()
@@ -55,7 +73,7 @@ async def _company_name(ctx: ModuleContext, company_id: int) -> str:
     return str(row[0])
 
 
-async def _person_name(ctx: ModuleContext) -> str:
+async def person_name(ctx: ModuleContext) -> str:
     """The person's display name, or the plain word ``colaborador`` when the row has none."""
     cur = await ctx.conn.execute("SELECT display_name FROM k_people WHERE profile_id = %s", (ctx.person,))
     row = await cur.fetchone()
@@ -104,19 +122,21 @@ def _turns(ctx: ModuleContext, name: str, offset: int, has_more: bool) -> tuple[
 
 @screen(kernel_screens.HOME)
 @screen("menu")
-async def _menu(ctx: ModuleContext, _seams: None, _msg: InboundMessage, _arg: str) -> None:
+async def _menu(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
     """The partner's desk: greeting and the two screens of this slice (PD-010)."""
     company = await _company(ctx)
     if company is None:
         return
     await ctx.close_focus()
-    name = await _person_name(ctx)
-    company_name = await _company_name(ctx, company)
+    name = await person_name(ctx)
+    company_title = await company_name(ctx, company)
     buttons = (
+        button("new", ctx.texts[texts_es.NEW_QUOTE_BUTTON], 0),
+        button("mine", ctx.texts[texts_es.MINE_BUTTON], 0),
         button("operations", ctx.texts[texts_es.OPERATIONS_BUTTON], 0),
         button("catalog", ctx.texts[texts_es.CATALOG_BUTTON], 0),
     )
-    await ctx.reply(texts_es.HELLO, buttons=buttons, name=name, company=company_name)
+    await ctx.reply(texts_es.HELLO, buttons=buttons, name=name, company=company_title)
 
 
 async def _operations_page(ctx: ModuleContext, company: int, offset: int) -> None:
@@ -134,12 +154,12 @@ async def _operations_page(ctx: ModuleContext, company: int, offset: int) -> Non
         customer = await _customer_name(ctx, one.customer_id)
         lines.append(f"{one.number} · {customer}")
     buttons = _turns(ctx, "operations", offset, len(found) > _PAGE)
-    company_name = await _company_name(ctx, company)
-    await ctx.reply(texts_es.OPERATIONS, buttons=buttons, company=company_name, lines="\n".join(lines))
+    company_title = await company_name(ctx, company)
+    await ctx.reply(texts_es.OPERATIONS, buttons=buttons, company=company_title, lines="\n".join(lines))
 
 
 @screen("operations")
-async def _operations(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
+async def _operations(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """The company's operations, five to a page (PD-011, R-PD2)."""
     company = await _company(ctx)
     if company is None:
@@ -150,7 +170,7 @@ async def _operations(ctx: ModuleContext, _seams: None, _msg: InboundMessage, ar
 
 @screen("operation")
 @screen("op")
-async def _operation(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
+async def _operation(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """A press naming an operation: only the company's own; else PD-070 (R-PD2)."""
     company = await _company(ctx)
     if company is None:
@@ -188,7 +208,7 @@ async def _catalog_page(ctx: ModuleContext, offset: int) -> None:
 
 
 @screen("catalog")
-async def _catalog(ctx: ModuleContext, _seams: None, _msg: InboundMessage, arg: str) -> None:
+async def _catalog(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """The read-only catalog with cost prices, five to a page (PD-012, R-PD3)."""
     company = await _company(ctx)
     if company is None:
@@ -207,3 +227,6 @@ def _number(arg: str) -> int | None:
     if not (arg.isascii() and arg.isdecimal() and len(arg) <= _DIGITS_MAX):
         return None
     return int(arg)
+
+
+from invoicebot.modules.partner import screens_build, screens_markup  # noqa: E402, F401  registers screens

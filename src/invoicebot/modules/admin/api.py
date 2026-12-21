@@ -29,6 +29,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
                 catalog_enabled="catalog" in erp.enabled,
                 bank_enabled="bank" in erp.enabled,
                 control=None if deps is None else deps.control,
+                sunat=None if deps is None else deps.sunat,
             ),
             guides.ADMIN,
         ),

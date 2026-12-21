@@ -5,17 +5,37 @@ Every function takes the caller's connection and never commits.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from psycopg import AsyncConnection
+from psycopg.rows import class_row
 
 from invoicebot.channels.base import Button
-from invoicebot.modules.sales import documents, figures, ids, mail_records, payments, records, rights
+from invoicebot.kernel import numbers
+from invoicebot.kernel.igv import igv_section
+from invoicebot.kernel.setting_store import stored_settings
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.sales import documents, figures, ids, mail_records, payments, pricing, records, rights
+from invoicebot.modules.sales.approval import (
+    Rate,
+    approve,
+    guarded,
+    move,
+    rate_line,
+    reject,
+    return_to_draft,
+    set_operation,
+)
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.documents import Document
 from invoicebot.modules.sales.drive import pdf_link
 from invoicebot.modules.sales.records import (
+    Line,
+    Quote,
     Sale,
     SaleLine,
     SaleVersion,
@@ -32,36 +52,125 @@ from invoicebot.modules.sales.records import (
 )
 from invoicebot.modules.sales.replies import thread_link
 from invoicebot.modules.sales.screens import button
+from invoicebot.modules.sales.settings import DEFAULT_LANGUAGE, SalesSettings
+from invoicebot.modules.sales.texts_es import SALES
+
+#: The currency a collaborator's quotation starts in (R-PD6).
+_PARTNER_CURRENCY = "USD"
+#: The markup methods a version may carry (R-PD6).
+_MARKUP_METHODS = frozenset({"per_line", "on_total"})
+#: shortcut: start_quote takes no live sales settings, so it starts from the model's default validity.
+_DEFAULT_VALIDITY_DAYS = int(SalesSettings.model_fields["validity_days"].default)
+
+_QUOTE_LINES_SQL = """
+    SELECT l.id, l.position, l.text, l.quantity, l.product_id, l.unit, l.price, l.cost_pen,
+           l.cost_old, l.markup_pct
+    FROM sales_lines l
+    JOIN sales_versions v ON v.id = l.version_id
+    JOIN sales_quotes q ON q.id = v.quote_id AND v.version = q.current_version
+    WHERE q.id = %s
+    ORDER BY l.position
+"""
+_SET_MARKUP_SQL = "UPDATE sales_versions SET markup_method = %s, markup_pct = %s WHERE id = %s"
+_SET_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = %s WHERE version_id = %s AND position = %s"
+_CLEAR_LINE_MARKUP_SQL = "UPDATE sales_lines SET markup_pct = NULL WHERE version_id = %s"
+_LOCK_VERSION_STATE_SQL = "SELECT state FROM sales_versions WHERE id = %s FOR UPDATE"
+_CURRENT_VERSION_SQL = """
+    SELECT v.id, v.state, v.markup_method, v.markup_pct
+    FROM sales_quotes q
+    JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
+    WHERE q.id = %s
+"""
 
 __all__ = [
     "By",
+    "CurrentVersion",
     "Document",
+    "Line",
+    "Quote",
+    "QuoteLine",
+    "Rate",
     "Sale",
     "SaleLine",
     "SaleVersion",
     "accepted_sales",
     "adopt",
+    "append_line",
+    "approve",
     "card_button",
     "close_versions",
     "containers",
+    "current_version",
     "discard",
     "figures",
     "filed_documents",
+    "get_quote",
+    "guarded",
     "hold",
     "is_cancelled",
     "line_amount",
     "may_change",
+    "move",
     "new_version_button",
     "next_version",
     "payment_button",
     "pdf_link",
+    "quote_lines",
+    "rate_line",
+    "reject",
     "release",
+    "reread_cost",
+    "return_to_draft",
     "sale",
     "sale_lines",
     "sale_versions",
     "sending",
+    "set_markup",
+    "set_operation",
+    "start_quote",
     "thread_link",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class QuoteLine:
+    """One line of a quotation's current version, with its supplier cost and markup (R-PD5, R-PD6)."""
+
+    id: int
+    position: int
+    text: str
+    quantity: Decimal
+    product_id: int | None
+    unit: str | None
+    price: Decimal | None
+    cost_pen: Decimal | None
+    cost_old: bool
+    markup_pct: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class CurrentVersion:
+    """The quotation's current version: its id, approval state and markup (R-PD6, R-PD8)."""
+
+    id: int
+    state: str
+    markup_method: str | None
+    markup_pct: Decimal | None
+
+
+async def get_quote(conn: AsyncConnection[Any], quote_id: int) -> Quote | None:
+    """The quotation, or None when it does not exist."""
+    return await records.get_quote(conn, quote_id)
+
+
+async def current_version(conn: AsyncConnection[Any], quote_id: int) -> CurrentVersion | None:
+    """The current version of the quotation, or None when it has none (R-PD6, R-PD8)."""
+    row = await (await conn.execute(_CURRENT_VERSION_SQL, (quote_id,))).fetchone()
+    if row is None:
+        return None
+    method = None if row[2] is None else str(row[2])
+    pct = None if row[3] is None else Decimal(row[3])
+    return CurrentVersion(int(row[0]), str(row[1]), method, pct)
 
 
 async def sending(conn: AsyncConnection[Any], quote_id: int) -> bool:
@@ -122,3 +231,104 @@ def new_version_button(quote_id: int, title: str) -> Button:
 def payment_button(quote_id: int, title: str) -> Button:
     """The button that starts registering a payment of the quotation."""
     return button("pay", title, quote_id)
+
+
+async def start_quote(  # noqa: PLR0913  # the plan fixes this signature (step 7)
+    conn: AsyncConnection[Any],
+    by_person: str,
+    now: datetime,
+    seams_series: numbers.Series,
+    *,
+    customer_id: int,
+    operation_id: int,
+    lines: Sequence[Line],
+) -> Quote:
+    """Create a collaborator's USD draft for an operation with its costed, unpriced lines (R-PD2, R-PD5).
+
+    The quotation starts with sales' default terms and validity (R-Q23) and is guarded from then on.
+    """
+    if any(line.price is not None for line in lines):
+        raise ValueError("a collaborator's quotation starts with unpriced lines")
+    by = By(by_person, now)
+    new = records.NewQuote(
+        customer_id, _PARTNER_CURRENCY, DEFAULT_LANGUAGE, SALES.text("VE-303"), _DEFAULT_VALIDITY_DAYS
+    )
+    quote = await records.create_quote(conn, by, new, seams_series)
+    await set_operation(conn, quote.id, operation_id)
+    await records.replace_lines(conn, by, quote, list(lines))
+    return quote
+
+
+async def _draft_for_update(conn: AsyncConnection[Any], version_id: int) -> bool:
+    """Lock the version row and say whether it is still a draft (R-PD4)."""
+    row = await (await conn.execute(_LOCK_VERSION_STATE_SQL, (version_id,))).fetchone()
+    return row is not None and str(row[0]) == "draft"
+
+
+async def append_line(
+    conn: AsyncConnection[Any], by_person: str, now: datetime, quote_id: int, line: Line
+) -> bool:
+    """Append one unpriced line to the current version; False unless it is a draft (R-PD4, R-PD5)."""
+    if line.price is not None:
+        raise ValueError("a collaborator's quotation keeps unpriced lines")
+    quote = await records.get_quote(conn, quote_id, lock=True)
+    if quote is None:
+        raise LookupError(f"no quotation {quote_id}")
+    version = await records.current_version(conn, quote)
+    if not await _draft_for_update(conn, version.id):
+        return False
+    kept = await records.version_lines(conn, version.id)
+    await records.replace_lines(conn, By(by_person, now), quote, [*kept, line])
+    return True
+
+
+async def quote_lines(conn: AsyncConnection[Any], quote_id: int) -> list[QuoteLine]:
+    """The lines of the quotation's current version in order, with cost and markup (R-PD5, R-PD6)."""
+    async with conn.cursor(row_factory=class_row(QuoteLine)) as cur:
+        await cur.execute(_QUOTE_LINES_SQL, (quote_id,))
+        return await cur.fetchall()
+
+
+async def reread_cost(conn: AsyncConnection[Any], product_id: int | None, text: str) -> Decimal | None:
+    """The catalog cost of a copied line under R-Q26, or None when it has no usable cost (R-PD5).
+
+    A line without a product or whose catalog prices cannot be converted has no new cost, so the
+    caller keeps the copied cost. A dollar price carries no rate here (the rate is frozen only at
+    approval, R-PD7), so it gives no cost as well.
+    """
+    if product_id is None or not text.strip():
+        return None
+    try:
+        found = await catalog_api.cost_prices(conn, frozenset({ids.AREA}), product_id)
+    except LookupError:
+        return None
+    section = igv_section()
+    section.load(await stored_settings(conn))
+    cost = pricing.line_cost(found, section.current.igv_pct, {})
+    return None if cost is None else cost.cost_pen
+
+
+async def set_markup(
+    conn: AsyncConnection[Any],
+    version_id: int,
+    method: str,
+    pct: Decimal | None,
+    line_pcts: Sequence[Decimal | None],
+) -> bool:
+    """Store the markup method and percent and, for ``per_line``, each line's percent (R-PD4, R-PD6).
+
+    ``pct`` is the single percent of ``on_total``; ``line_pcts`` are the per-line percents in line
+    order. ``on_total`` clears any line percent left by an earlier choice. Returns False and changes
+    nothing when the version is not a draft.
+    """
+    if method not in _MARKUP_METHODS:
+        raise ValueError(f"unknown markup method: {method!r}")
+    if not await _draft_for_update(conn, version_id):
+        return False
+    await conn.execute(_SET_MARKUP_SQL, (method, pct, version_id))
+    if method == "on_total":
+        await conn.execute(_CLEAR_LINE_MARKUP_SQL, (version_id,))
+        return True
+    for position, line_pct in enumerate(line_pcts, start=1):
+        await conn.execute(_SET_LINE_MARKUP_SQL, (line_pct, version_id, position))
+    return True

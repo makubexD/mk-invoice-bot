@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 from psycopg import AsyncConnection
-from psycopg.errors import UniqueViolation
+from psycopg.errors import CheckViolation, UniqueViolation
 from psycopg_pool import AsyncConnectionPool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -97,3 +97,98 @@ async def test_a_quotation_can_carry_an_operation_id(db_pool: Pool) -> None:
         )
         quote_row = await cur.fetchone()
     assert quote_row == (operation_id,)
+
+
+async def test_sales_versions_and_lines_have_the_approval_columns(db_pool: Pool) -> None:
+    """R-PD4, R-PD8: migration 0085 adds the approval columns with their defaults."""
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT column_name, column_default, is_nullable FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'sales_versions' "
+            "AND column_name IN ('state', 'markup_method', 'markup_pct', 'rate_date', "
+            "'rate_source', 'approved_by', 'approved_at', 'returned_note')"
+        )
+        versions = {row[0]: (row[1], row[2]) for row in await cur.fetchall()}
+        cur = await conn.execute(
+            "SELECT column_name, column_default, is_nullable FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'sales_lines' "
+            "AND column_name IN ('markup_pct', 'cost_old')"
+        )
+        lines = {row[0]: (row[1], row[2]) for row in await cur.fetchall()}
+    assert set(versions) == {
+        "state",
+        "markup_method",
+        "markup_pct",
+        "rate_date",
+        "rate_source",
+        "approved_by",
+        "approved_at",
+        "returned_note",
+    }
+    assert versions["state"][0] is not None
+    assert "'draft'" in versions["state"][0]
+    assert versions["state"][1] == "NO"
+    for column in (
+        "markup_method",
+        "markup_pct",
+        "rate_date",
+        "rate_source",
+        "approved_by",
+        "approved_at",
+        "returned_note",
+    ):
+        assert versions[column][1] == "YES"
+    assert set(lines) == {"markup_pct", "cost_old"}
+    assert lines["markup_pct"][1] == "YES"
+    assert lines["cost_old"][0] is not None
+    assert "false" in lines["cost_old"][0]
+    assert lines["cost_old"][1] == "NO"
+
+
+async def test_approval_columns_refuse_values_outside_their_checks(db_pool: Pool) -> None:
+    """R-PD4, R-PD6, R-PD8: the state, markup range and rate source checks hold."""
+    async with db_pool.connection() as conn, conn.transaction(force_rollback=True):
+        cur = await conn.execute(
+            "INSERT INTO sales_quotes (number, customer_id, currency, created_by) "
+            "VALUES ('COT-2099-9002', 301, 'USD', 'tester') RETURNING id"
+        )
+        quote_row = await cur.fetchone()
+        assert quote_row is not None
+        quote_id = int(quote_row[0])
+        with pytest.raises(CheckViolation):
+            async with conn.transaction():
+                await conn.execute(
+                    "INSERT INTO sales_versions (quote_id, version, language, terms, validity_days, state) "
+                    "VALUES (%s, 1, 'es', 'invented', 2, 'bogus')",
+                    (quote_id,),
+                )
+        with pytest.raises(CheckViolation):
+            async with conn.transaction():
+                await conn.execute(
+                    "INSERT INTO sales_versions "
+                    "(quote_id, version, language, terms, validity_days, markup_pct) "
+                    "VALUES (%s, 1, 'es', 'invented', 2, 100)",
+                    (quote_id,),
+                )
+        with pytest.raises(CheckViolation):
+            async with conn.transaction():
+                await conn.execute(
+                    "INSERT INTO sales_versions "
+                    "(quote_id, version, language, terms, validity_days, rate_source) "
+                    "VALUES (%s, 1, 'es', 'invented', 2, 'x')",
+                    (quote_id,),
+                )
+        cur = await conn.execute(
+            "INSERT INTO sales_versions (quote_id, version, language, terms, validity_days) "
+            "VALUES (%s, 1, 'es', 'invented', 2) RETURNING id",
+            (quote_id,),
+        )
+        version_row = await cur.fetchone()
+        assert version_row is not None
+        with pytest.raises(CheckViolation):
+            async with conn.transaction():
+                await conn.execute(
+                    "INSERT INTO sales_lines (version_id, position, text, quantity, markup_pct) "
+                    "VALUES (%s, 1, 'invented', 1, 100)",
+                    (int(version_row[0]),),
+                )

@@ -15,14 +15,18 @@ from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.sales import drive, mail_draft, mail_records, proforma, records, rights
+from invoicebot.modules.sales import approval, drive, mail_draft, mail_records, proforma, records, rights
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import SCREENS, Seams, files_of
+from invoicebot.sunat.port import SunatPortError
 
 logger = logging.getLogger(__name__)
 
 #: A listing is cut here, so it fits a message with buttons together with its text (R-Q19).
 _LISTING_MAX = 700
+
+#: The approval states that lock a guarded quotation's editing (R-PD4, R-PD8).
+_LOCKED_STATES = frozenset({"pending_approval", "approved", "rejected"})
 
 #: What a screen asks or shows once the file is written.
 type Then = Callable[[ModuleContext, records.Quote], Awaitable[None]]
@@ -30,10 +34,12 @@ type Then = Callable[[ModuleContext, records.Quote], Awaitable[None]]
 type Written = Literal["written", "edited", "failed"]
 
 
-async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
+async def draft(ctx: ModuleContext, quote_id: int, *, for_edit: bool = False) -> records.Quote | None:
     """The quotation, locked, when this person may change its draft version now (R-Q49, R-E20).
 
-    While its mail is on its way nothing may change it, and VE-015 says so.
+    While its mail is on its way nothing may change it, and VE-015 says so. For an editing screen
+    (``for_edit``), a guarded quotation whose version is pending, approved or rejected is locked,
+    and VE-545 says so (R-PD4, R-PD8).
     """
     quote = await records.get_quote(ctx.conn, quote_id, lock=True)
     if quote is None:
@@ -47,26 +53,38 @@ async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
     if await mail_records.pending(ctx.conn, quote):
         await ctx.reply("VE-015", number=quote.number)
         return None
+    if for_edit and await _locked_by_approval(ctx, quote):
+        await ctx.reply("VE-545")
+        return None
     return quote
 
 
+async def _locked_by_approval(ctx: ModuleContext, quote: records.Quote) -> bool:
+    """Whether the guarded quotation's current version waits for or received the owner's decision."""
+    if not await approval.guarded(ctx.conn, quote.id):
+        return False
+    return await approval.current_state(ctx.conn, quote.id) in _LOCKED_STATES
+
+
 async def draft_or_card(
-    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str, *, for_edit: bool = False
 ) -> records.Quote | None:
     """``draft`` for a button's argument; a press on a quotation no longer a draft shows its card (R-Q38)."""
     if not arg.isdecimal():
         return None
-    quote = await draft(ctx, int(arg))
+    quote = await draft(ctx, int(arg), for_edit=for_edit)
     if quote is None and await _left_draft(ctx, int(arg)):
         await SCREENS["open"](ctx, seams, msg, arg)
     return quote
 
 
-async def focused(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> records.Quote | None:
+async def focused(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, *, for_edit: bool = False
+) -> records.Quote | None:
     """The draft the open focus names; one that left draft shows its card, which ends the focus."""
     if ctx.focus is None:
         return None
-    return await draft_or_card(ctx, seams, msg, str(ctx.focus.state.get("quote")))
+    return await draft_or_card(ctx, seams, msg, str(ctx.focus.state.get("quote")), for_edit=for_edit)
 
 
 async def _left_draft(ctx: ModuleContext, quote_id: int) -> bool:
@@ -136,9 +154,8 @@ async def write(task: TaskContext, seams: Seams, msg: InboundMessage, quote: rec
     if customer is None:
         return None
     names = drive.Customer(customer.short_name, customer.legal_name or customer.short_name)
-    edit = None
     try:
-        edit = await drive.write_file(files_of(task, seams), quote.id, by, names)
+        brought = await drive.write(files_of(task, seams), quote.id, by, names)
     except proforma.ProformaUnreadable:
         async with task.transaction() as conn:
             ctx = await task.message_context(conn, msg)
@@ -147,14 +164,65 @@ async def write(task: TaskContext, seams: Seams, msg: InboundMessage, quote: rec
     except StorageUnavailable as err:
         logger.warning("the proforma was not written", extra={"error_type": type(err).__name__})
         return "failed"
+    edit = brought.edit
     if edit is None:
         await keep_draft(task, seams, quote.id, customer, by)
         return "written"
+    if await notify_owner_split(task, seams, msg, quote, brought.split):
+        return "edited"
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         total = money(quote.currency, edit.total)
         await ctx.reply("VE-090", lines=listing(edit.lines), total=total)
     return "edited"
+
+
+async def notify_owner_split(
+    task: TaskContext, seams: Seams, msg: InboundMessage, quote: records.Quote, split: bool
+) -> bool:
+    """Ask the owner about a split approval, or tell the person the version waits (R-PD10).
+
+    ``drive.write`` reports ``split`` when a hand edit on an approved guarded version made a new
+    pending one. The owner gets PD-041 once; without the partner module there is no owner to ask,
+    and the person is told VE-545. True means that happened and the caller must not answer further.
+    """
+    if not split:
+        return False
+    partner = task.as_module("partner")
+    if partner is None:
+        async with task.transaction() as conn:
+            ctx = await task.message_context(conn, msg)
+            await ctx.reply("VE-545")
+        return True
+    rate = await _today_rate(seams, task)
+    async with task.transaction() as conn:
+        locked = await records.get_quote(conn, quote.id, lock=True)
+        if locked is None:
+            return False
+        version = await records.current_version(conn, locked)
+        notice = await approval.owner_notice(conn, quote.id, rate)
+        await partner.notify(
+            conn,
+            seams.roles.owner_profile,
+            approval.APPROVAL_TEXT,
+            buttons=approval.owner_buttons(partner.texts, version.id),
+            person=notice.person,
+            company=notice.company,
+            number=notice.number,
+            cost=notice.cost,
+            margin=notice.margin,
+            total=notice.total,
+        )
+    return False
+
+
+async def _today_rate(seams: Seams, task: TaskContext) -> Decimal | None:
+    """Today's SUNAT rate for the owner's notice; None when it cannot be read (R-PD10)."""
+    today = task.now().astimezone(ZoneInfo(task.timezone)).date()
+    try:
+        return await seams.sunat.exchange_rate(today)
+    except SunatPortError:
+        return None
 
 
 async def keep_draft(
