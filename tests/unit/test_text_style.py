@@ -221,6 +221,8 @@ _DATA_TITLES = frozenset(
         "modules.admin.invite_number: f'+{c.number}'",
         "modules.admin.handler: names.get(c.covered, c.covered)[:TITLE_MAX_CHARS]",
         "modules.admin.handler: person.display_name[:TITLE_MAX_CHARS]",
+        # A partner company name, cut to fit a button title.
+        "modules.admin.handler: name[:TITLE_MAX_CHARS]",
         "modules.admin.messages: c.title",
         "modules.admin.messages: title.rstrip()",
         "modules.admin.module_accounts: title",

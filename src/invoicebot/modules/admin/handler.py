@@ -760,7 +760,7 @@ class AdminHandler:
             await ctx.reply(texts.PARTNER_NO_COMPANIES, buttons=(back,))
             return
         buttons = tuple(
-            Button(id=f"{PARTNER_COMPANY_PREFIX}{tag}_{company_id}", title=name)
+            Button(id=f"{PARTNER_COMPANY_PREFIX}{tag}_{company_id}", title=name[:TITLE_MAX_CHARS])
             for company_id, name in companies
         )
         await ctx.reply(texts.PARTNER_COMPANY, buttons=(*buttons, back), name=person.display_name)
