@@ -15,11 +15,12 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, Protocol
 
 from psycopg import AsyncConnection
+from psycopg import Error as PsycopgError
 from psycopg.types.json import Jsonb
-from psycopg_pool import AsyncConnectionPool
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from invoicebot.kernel.files import FileReader
-from invoicebot.kernel.storage import Cell, DriveItem, SheetValues
+from invoicebot.kernel.storage import Cell, DriveItem, SheetValues, StorageRefused
 from invoicebot.modules.expenses import book
 from invoicebot.modules.expenses.mailbox_dry_run import (
     SEARCH_TOP,
@@ -42,6 +43,13 @@ from invoicebot.modules.expenses.mailbox_filing_plan import (
 from invoicebot.modules.expenses.settings import Account, BookSettings
 
 logger = logging.getLogger(__name__)
+
+#: The seven book columns the bot writes, A to G.
+_BOOK_COLUMNS = 7
+#: The HTTP status of a file that is already gone from Drive.
+_NOT_FOUND = 404
+#: Errors that stop the whole batch: the database stays down instead of becoming a failed outcome.
+_ABORT_ERRORS = (PsycopgError, PoolTimeout)
 
 _STATE_SQL = """
 SELECT state FROM mailbox_filing_log
@@ -157,7 +165,7 @@ class Outcome:
     """What filing did with one message: the action taken and why (R-9.16)."""
 
     message_id: str
-    action: Literal["filed", "would-file", "skipped", "refused"]
+    action: Literal["filed", "would-file", "skipped", "refused", "failed"]
     reason: str
 
 
@@ -167,7 +175,7 @@ class UndoOutcome:
 
     message_id: str
     kind: Literal["file", "book"]
-    action: Literal["undone", "would-undo", "skipped"]
+    action: Literal["undone", "would-undo", "skipped", "failed"]
     reason: str
 
 
@@ -349,6 +357,16 @@ async def _file_one(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachmen
     return await _file_new(batch, plan, files)
 
 
+async def _file_plan(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> Outcome:
+    """File one plan, reporting a Drive or Sheets failure as a ``failed`` outcome and going on (R-9.16)."""
+    try:
+        return await _file_one(batch, plan, files)
+    except _ABORT_ERRORS:
+        raise
+    except Exception as err:  # port boundary: one plan's Drive or Sheets failure is its outcome
+        return Outcome(plan.message_id, "failed", type(err).__name__)
+
+
 async def _file_message(batch: _Batch, message_id: str, head: MailboxHead | None) -> list[Outcome]:
     if head is None:
         return [Outcome(message_id, "refused", "gone")]
@@ -363,21 +381,26 @@ async def _file_message(batch: _Batch, message_id: str, head: MailboxHead | None
         )
     except MessageUnreadable:
         return [Outcome(message_id, "refused", "unreadable")]
+    except _ABORT_ERRORS:
+        raise
+    except Exception as err:  # port boundary: one message's mailbox failure is its outcome
+        return [Outcome(message_id, "failed", type(err).__name__)]
     try:
         plans = plan_message(message_id, batch.stored, mail.rows, batch.target.accounts)
     except Refused as err:
         return [Outcome(message_id, "refused", err.reason)]
-    return [await _file_one(batch, plan, mail.files) for plan in plans]
+    return [await _file_plan(batch, plan, mail.files) for plan in plans]
 
 
 def _log_batch(outcomes: Sequence[Outcome]) -> None:
     counts = Counter(outcome.action for outcome in outcomes)
     logger.info(
-        "mailbox filing batch: filed=%d would-file=%d skipped=%d refused=%d",
+        "mailbox filing batch: filed=%d would-file=%d skipped=%d refused=%d failed=%d",
         counts["filed"],
         counts["would-file"],
         counts["skipped"],
         counts["refused"],
+        counts["failed"],
     )
 
 
@@ -449,6 +472,20 @@ async def _mark_undone(pool: AsyncConnectionPool[AsyncConnection[Any]], log_id: 
         await conn.execute(_MARK_UNDONE_SQL, (log_id,))
 
 
+def _is_not_found(err: StorageRefused) -> bool:
+    """Return whether ``err`` wraps Google's 404 for a file that is already gone (R-9.16).
+
+    The storage adapter turns a ``GoogleError`` into ``StorageRefused`` and keeps the error, which
+    carries the HTTP ``status``, as its cause.
+    """
+    return getattr(err.__cause__, "status", None) == _NOT_FOUND
+
+
+def _notes_written(cells: Sequence[Cell]) -> bool:
+    """Return whether any note cell in columns H to K holds a value (R-9.16)."""
+    return any(cell not in (None, "") for cell in cells)
+
+
 async def _undo_file(
     pool: AsyncConnectionPool[AsyncConnection[Any]],
     target: UndoTarget,
@@ -459,7 +496,13 @@ async def _undo_file(
         return UndoOutcome(row.message_id, "file", "would-undo", "ok")
     if row.drive_file_id is None:
         return UndoOutcome(row.message_id, "file", "skipped", "interrupted")
-    await target.trasher.trash_file(row.drive_file_id)
+    try:
+        await target.trasher.trash_file(row.drive_file_id)
+    except StorageRefused as err:
+        if not _is_not_found(err):
+            raise
+        await _mark_undone(pool, row.id)
+        return UndoOutcome(row.message_id, "file", "skipped", "gone")
     await _mark_undone(pool, row.id)
     return UndoOutcome(row.message_id, "file", "undone", "ok")
 
@@ -472,14 +515,17 @@ async def _undo_book(
 ) -> UndoOutcome:
     if row.spreadsheet_id is None or row.tab is None or row.sheet_row is None or row.cells is None:
         return UndoOutcome(row.message_id, "book", "skipped", "edited")
-    rows = await target.sheets.read(row.spreadsheet_id, row.tab, row.sheet_row, row.sheet_row, "A", "G")
+    rows = await target.sheets.read(
+        row.spreadsheet_id, row.tab, row.sheet_row, row.sheet_row, "A", book.LAST_SCANNED_COL
+    )
     current = list(rows[0]) if rows else []
-    if not _same_cells(row.cells, current):
+    notes = _notes_written(current[_BOOK_COLUMNS:])
+    if notes or not _same_cells(row.cells, current[:_BOOK_COLUMNS]):
         return UndoOutcome(row.message_id, "book", "skipped", "edited")
     if not apply:
         return UndoOutcome(row.message_id, "book", "would-undo", "ok")
     async with book.BOOK_LOCK:
-        await target.sheets.write(row.spreadsheet_id, row.tab, row.sheet_row, "A", [None] * 7)
+        await target.sheets.write(row.spreadsheet_id, row.tab, row.sheet_row, "A", [None] * _BOOK_COLUMNS)
         await _mark_undone(pool, row.id)
     return UndoOutcome(row.message_id, "book", "undone", "ok")
 
@@ -500,10 +546,11 @@ async def _undo_row(
 def _log_undo(outcomes: Sequence[UndoOutcome]) -> None:
     counts = Counter(outcome.action for outcome in outcomes)
     logger.info(
-        "mailbox undo batch: undone=%d would-undo=%d skipped=%d",
+        "mailbox undo batch: undone=%d would-undo=%d skipped=%d failed=%d",
         counts["undone"],
         counts["would-undo"],
         counts["skipped"],
+        counts["failed"],
     )
 
 
@@ -517,13 +564,20 @@ async def undo_batch(
     """Undo the live log rows of ``batch_id`` newest first, or report what ``apply`` false would do.
 
     A Drive file is trashed and a book row is blanked only when its seven cells still equal the logged
-    values; an intent row or an edited book row is skipped and left untouched. Every log write commits
-    in its own transaction on ``pool`` (R-9.16).
+    values and columns H to K hold no note; an intent row or an edited book row is skipped and left
+    untouched. A file already gone from Drive is skipped ``gone`` and its row marked undone. A Drive
+    or Sheets failure for one row becomes a ``failed`` outcome and the loop goes on; database errors
+    abort. Every log write commits in its own transaction on ``pool`` (R-9.16).
     """
     async with pool.connection() as conn:
         rows = await _load_batch_rows(conn, batch_id)
     outcomes: list[UndoOutcome] = []
     for row in rows:
-        outcomes.append(await _undo_row(pool, target, row, apply))
+        try:
+            outcomes.append(await _undo_row(pool, target, row, apply))
+        except _ABORT_ERRORS:
+            raise
+        except Exception as err:  # port boundary: one row's Drive or Sheets failure is its outcome
+            outcomes.append(UndoOutcome(row.message_id, row.kind, "failed", type(err).__name__))
     _log_undo(outcomes)
     return outcomes

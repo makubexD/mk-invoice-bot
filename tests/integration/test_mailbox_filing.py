@@ -16,7 +16,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from invoicebot.kernel.files import FileText, MediaFile
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import StorageRefused
 from invoicebot.modules.expenses.mailbox_dry_run import ReportTarget, Run, scan
 from invoicebot.modules.expenses.mailbox_filing import (
     FilingRun,
@@ -29,6 +29,7 @@ from invoicebot.modules.expenses.mailbox_filing import (
     undo_batch,
 )
 from invoicebot.modules.expenses.settings import Account, BookSettings
+from invoicebot.sinks.google_api import GoogleError
 
 type Conn = AsyncConnection[Any]
 type Pool = AsyncConnectionPool[Conn]
@@ -187,6 +188,21 @@ def _run(run_id: uuid.UUID, batch_id: uuid.UUID, message_ids: Sequence[str], *, 
 
 def _undo_target(folders: FakeFolders, sheet: FakeSheet) -> UndoTarget:
     return UndoTarget(trasher=folders, sheets=sheet)
+
+
+class _GoneFolders(FakeFolders):
+    """A FakeFolders whose next ``gone`` trash_file calls raise a Google 404."""
+
+    def __init__(self, root_id: str) -> None:
+        super().__init__(root_id)
+        self.gone = 0
+
+    async def trash_file(self, file_id: str) -> None:
+        if self.gone:
+            self.gone -= 1
+            self.calls.append(("trash_file", (file_id,)))
+            raise StorageRefused("GoogleError") from GoogleError(404)
+        await super().trash_file(file_id)
 
 
 async def _scan(pool: Pool, run_id: uuid.UUID, mailbox: _FakeMailbox, reader: _FakeReader) -> None:
@@ -740,14 +756,14 @@ async def test_failed_put_file_leaves_file_intent_and_rerun_skips_interrupted(db
     sheet = FakeSheet()
     folders.fail("put_file")
 
-    with pytest.raises(StorageUnavailable):
-        await file_batch(
-            db_pool,
-            _source(mailbox, reader),
-            _target(folders, sheet),
-            _run(run_id, batch_id, ["m-file"], apply=True),
-        )
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
 
+    assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
     rows = await _log_rows(db_pool, batch_id)
     assert [(row[1], row[9]) for row in rows] == [("file", "intent")]
     assert sheet.writes == []
@@ -776,14 +792,14 @@ async def test_failed_sheet_write_leaves_book_intent_and_rerun_skips_interrupted
     sheet = FakeSheet()
     sheet.fail("write")
 
-    with pytest.raises(StorageUnavailable):
-        await file_batch(
-            db_pool,
-            _source(mailbox, reader),
-            _target(folders, sheet),
-            _run(run_id, batch_id, ["m-file"], apply=True),
-        )
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
 
+    assert outcomes == [Outcome("m-file", "failed", "StorageUnavailable")]
     rows = await _log_rows(db_pool, batch_id)
     assert [(row[1], row[9]) for row in rows] == [("file", "done"), ("book", "intent")]
     assert sheet.writes == []
@@ -833,3 +849,119 @@ async def test_file_done_without_book_row_is_completed_by_rerun(db_pool: Pool) -
     assert len(sheet.writes) == 1
     rows = await _log_rows(db_pool, batch_id)
     assert [(row[1], row[9]) for row in rows] == [("file", "done"), ("book", "done")]
+
+
+async def test_undo_leaves_book_row_with_a_note_in_column_i_untouched(db_pool: Pool) -> None:
+    """R-9.16: a note in column I blocks the blank, so the book row is skipped edited."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    await _apply_invoice(db_pool, run_id, batch_id, folders, sheet)
+    book_row = next(log_row for log_row in await _log_rows(db_pool, batch_id) if log_row[1] == "book")
+    await sheet.write(_BOOK.spreadsheet_id, _BOOK.tab, book_row[7], "I", ["nota del dueno"])
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+
+    assert outcomes == [
+        UndoOutcome("m-file", "book", "skipped", "edited"),
+        UndoOutcome("m-file", "file", "undone", "ok"),
+    ]
+    assert await sheet.read(_BOOK.spreadsheet_id, _BOOK.tab, book_row[7], book_row[7], "A", "K") == [
+        [
+            "BCP S/",
+            "04/11/2026",
+            "(20000000001) -- F001-123",
+            None,
+            Decimal("120.00"),
+            None,
+            None,
+            None,
+            "nota del dueno",
+            None,
+            None,
+        ]
+    ]
+    done_rows = await _log_done_rows(db_pool, batch_id)
+    assert [(kind, state) for kind, state, _ in done_rows] == [("file", "undone"), ("book", "done")]
+
+
+async def test_failing_put_file_for_one_message_does_not_stop_the_second(db_pool: Pool) -> None:
+    """R-9.16: a failed put_file becomes a failed outcome and the next message is still filed."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    first = _invoice_message("m-one", xml_data=_xml("uno"))
+    second = _invoice_message("m-two", xml_data=_xml("dos"))
+    reader = _FakeReader(
+        {
+            _xml("uno"): _invoice_text(doc="F001-111"),
+            _xml("dos"): _invoice_text(doc="F001-222"),
+        }
+    )
+    mailbox = _mailbox([first, second])
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    folders.fail("put_file")
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-one", "m-two"], apply=True),
+    )
+
+    assert outcomes == [
+        Outcome("m-one", "failed", "StorageUnavailable"),
+        Outcome("m-two", "filed", "ok"),
+    ]
+    rows = await _log_rows(db_pool, batch_id)
+    assert [(row[0], row[1], row[9]) for row in rows] == [
+        ("m-one", "file", "intent"),
+        ("m-two", "file", "done"),
+        ("m-two", "book", "done"),
+    ]
+    assert len(sheet.writes) == 1
+
+
+async def test_trash_404_is_skipped_gone_and_later_rows_are_still_undone(db_pool: Pool) -> None:
+    """R-9.16: a trash_file 404 is skipped gone, marked undone, and the remaining rows are still undone."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    first = _invoice_message("m-one", xml_data=_xml("uno"))
+    second = _invoice_message("m-two", xml_data=_xml("dos"))
+    reader = _FakeReader(
+        {
+            _xml("uno"): _invoice_text(doc="F001-111"),
+            _xml("dos"): _invoice_text(doc="F001-222"),
+        }
+    )
+    mailbox = _mailbox([first, second])
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = _GoneFolders("root")
+    sheet = FakeSheet()
+    await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-one", "m-two"], apply=True),
+    )
+    folders.gone = 1
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+
+    assert outcomes == [
+        UndoOutcome("m-two", "book", "undone", "ok"),
+        UndoOutcome("m-two", "file", "skipped", "gone"),
+        UndoOutcome("m-one", "book", "undone", "ok"),
+        UndoOutcome("m-one", "file", "undone", "ok"),
+    ]
+    assert len(folders.trashed) == 1
+    done_rows = await _log_done_rows(db_pool, batch_id)
+    assert [(kind, state) for kind, state, _ in done_rows] == [
+        ("file", "undone"),
+        ("book", "undone"),
+        ("file", "undone"),
+        ("book", "undone"),
+    ]
+    assert all(undone_at is not None for _, _, undone_at in done_rows)

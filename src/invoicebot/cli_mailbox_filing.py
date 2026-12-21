@@ -58,8 +58,9 @@ _MISSING_TAB_LINE = "mailbox-file: the book tab is missing"
 _FILE_FAILED = "mailbox-file: the filing failed ({kind})"
 #: What the terminal shows when the undo fails; the failure's class name only.
 _UNFILE_FAILED = "mailbox-unfile: the undo failed ({kind})"
-_FILE_ACTIONS = ("filed", "would-file", "skipped", "refused")
-_UNDO_ACTIONS = ("undone", "would-undo", "skipped")
+_FILE_ACTIONS = ("filed", "would-file", "skipped", "refused", "failed")
+_UNDO_ACTIONS = ("undone", "would-undo", "skipped", "failed")
+_FAILED = "failed"
 _FAILURES = (
     AuthRequired,
     GoogleError,
@@ -209,8 +210,13 @@ def _print_outcomes(
     show(", ".join(f"{action}: {counts[action]}" for action in actions))
 
 
+def _outcome_exit_code(outcomes: Sequence[Outcome | UndoOutcome]) -> int:
+    """Return 1 when any outcome failed, else 0 (R-9.16)."""
+    return 1 if any(outcome.action == _FAILED for outcome in outcomes) else 0
+
+
 async def _run_file(context: FilingContext, request: _FileRequest) -> int:
-    """File the batch and print the outcomes; 0 done, 1 when the tab is missing or a call failed (R-9.16)."""
+    """File the batch; 0 done, 1 when the tab is missing, a call or an outcome failed (R-9.16)."""
     if context.settings.database_url is None:
         raise ValueError("mailbox-file needs DATABASE_URL")
     pool = create_pool(context.settings.database_url)
@@ -248,7 +254,7 @@ async def _run_file(context: FilingContext, request: _FileRequest) -> int:
     finally:
         await pool.close()
     _print_outcomes(context.show, outcomes, _FILE_ACTIONS, apply=request.apply)
-    return 0
+    return _outcome_exit_code(outcomes)
 
 
 async def _run_unfile(
@@ -256,7 +262,7 @@ async def _run_unfile(
     request: _UndoRequest,
     expenses: ExpenseSettings,
 ) -> int:
-    """Undo the batch and print the outcomes; 0 done, 1 when a call failed (R-9.16)."""
+    """Undo the batch; 0 done, 1 when a call or an outcome failed (R-9.16)."""
     if context.settings.database_url is None:
         raise ValueError("mailbox-unfile needs DATABASE_URL")
     pool = create_pool(context.settings.database_url)
@@ -281,7 +287,7 @@ async def _run_unfile(
     finally:
         await pool.close()
     _print_outcomes(context.show, outcomes, _UNDO_ACTIONS, apply=request.apply)
-    return 0
+    return _outcome_exit_code(outcomes)
 
 
 def mailbox_file(context: FilingContext, args: argparse.Namespace) -> int:

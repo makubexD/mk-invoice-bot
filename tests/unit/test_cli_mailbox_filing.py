@@ -327,7 +327,7 @@ def test_mailbox_file_dry_run_writes_nothing_and_says_so_first(
     assert shown == [
         "dry run: nothing was written",
         f"{MESSAGE_ID} would-file file and book row",
-        "filed: 0, would-file: 1, skipped: 0, refused: 0",
+        "filed: 0, would-file: 1, skipped: 0, refused: 0, failed: 0",
     ]
     assert runs[0].apply is False
     assert not [
@@ -397,7 +397,7 @@ def test_mailbox_file_apply_calls_file_batch_and_prints_the_counts(
         f"{MESSAGE_ID} filed ok",
         "other-message refused changed",
         "third-message skipped exists",
-        "filed: 1, would-file: 0, skipped: 1, refused: 1",
+        "filed: 1, would-file: 0, skipped: 1, refused: 1, failed: 0",
     ]
     assert run.apply is True
     assert run.run_id == uuid.UUID(RUN_ID)
@@ -453,7 +453,7 @@ def test_mailbox_unfile_dry_run_calls_undo_batch_without_applying(
     assert shown == [
         "dry run: nothing was written",
         f"{MESSAGE_ID} would-undo ok",
-        "undone: 0, would-undo: 1, skipped: 0",
+        "undone: 0, would-undo: 1, skipped: 0, failed: 0",
     ]
     assert calls[0][0] is pool
     assert calls[0][2] == uuid.UUID(BATCH_ID)
@@ -485,7 +485,7 @@ def test_mailbox_unfile_apply_passes_apply_true(monkeypatch: pytest.MonkeyPatch)
 
     assert code == 0
     assert captured == [True]
-    assert shown == [f"{MESSAGE_ID} undone ok", "undone: 1, would-undo: 0, skipped: 0"]
+    assert shown == [f"{MESSAGE_ID} undone ok", "undone: 1, would-undo: 0, skipped: 0, failed: 0"]
 
 
 def test_mailbox_unfile_google_failure_prints_the_class_name_and_exits_1(
@@ -509,6 +509,55 @@ def test_mailbox_unfile_google_failure_prints_the_class_name_and_exits_1(
     assert code == 1
     assert shown == ["mailbox-unfile: the undo failed (GoogleError)"]
     assert pool.closed
+
+
+def test_mailbox_file_failed_outcome_counts_it_and_exits_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.16: a failed outcome is counted and makes mailbox-file exit 1."""
+    clients = _Clients(sheets=_Sheets(tabs=("2026",)))
+    shown: list[str] = []
+    _use_pool(monkeypatch)
+
+    async def fake_file_batch(pool: object, source: object, target: object, run: object) -> list[Outcome]:
+        return [Outcome(MESSAGE_ID, "failed", "StorageUnavailable")]
+
+    monkeypatch.setattr(filing_cli, "file_batch", fake_file_batch)
+    context = _context(clients, shown)
+
+    code = filing_cli.mailbox_file(context, _file_args(_batch(tmp_path), apply=True))
+
+    assert code == 1
+    assert shown[0].startswith("batch id: ")
+    assert shown[1:] == [
+        f"{MESSAGE_ID} failed StorageUnavailable",
+        "filed: 0, would-file: 0, skipped: 0, refused: 0, failed: 1",
+    ]
+
+
+def test_mailbox_unfile_failed_outcome_counts_it_and_exits_1(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-9.16: a failed outcome is counted and makes mailbox-unfile exit 1."""
+    clients = _Clients()
+    shown: list[str] = []
+    _use_pool(monkeypatch)
+
+    async def fake_undo_batch(
+        pool: object, target: object, *, batch_id: uuid.UUID, apply: bool
+    ) -> list[UndoOutcome]:
+        return [UndoOutcome(MESSAGE_ID, "file", "failed", "StorageUnavailable")]
+
+    monkeypatch.setattr(filing_cli, "undo_batch", fake_undo_batch)
+    context = _context(clients, shown)
+
+    code = filing_cli.mailbox_unfile(context, argparse.Namespace(batch_id=BATCH_ID, apply=True))
+
+    assert code == 1
+    assert shown == [
+        f"{MESSAGE_ID} failed StorageUnavailable",
+        "undone: 0, would-undo: 0, skipped: 0, failed: 1",
+    ]
 
 
 def test_mailbox_filing_help_lists_both_commands() -> None:
