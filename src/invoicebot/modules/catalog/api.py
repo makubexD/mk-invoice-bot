@@ -598,6 +598,18 @@ async def get_product(conn: AsyncConnection[Any], areas: AbstractSet[str], produ
     return await products.live_product(conn, product_id)
 
 
+async def visible_product_ids(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], *, offset: int, limit: int
+) -> list[int]:
+    """Return one page of the visible product ids, ordered by name without accents or case (R-PD3).
+
+    Raises:
+        CatalogDenied: the areas may not view products.
+    """
+    require(areas, "view_products")
+    return [product.id for product in await products.list_products(conn, offset=offset, limit=limit)]
+
+
 async def set_net_weight(
     conn: AsyncConnection[Any],
     areas: AbstractSet[str],

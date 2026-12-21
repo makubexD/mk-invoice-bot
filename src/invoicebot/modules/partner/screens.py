@@ -41,16 +41,6 @@ _VIEW_ACTION: Final = "ver eso"
 #: The catalog's read-only view of the collaborator area (R-PD3).
 _AREAS: Final[frozenset[str]] = frozenset({ids.AREA})
 
-#: shortcut: the catalog api has no product page this slice, so visible product ids are read
-#: directly and each product and cost is loaded through the catalog api (R-PD3).
-_PRODUCT_IDS_SQL = """
-    SELECT id
-    FROM catalog_products
-    WHERE hidden_at IS NULL AND merged_into IS NULL
-    ORDER BY catalog_fold(name), id
-    LIMIT %s OFFSET %s
-"""
-
 #: The ``pd_`` screens.
 TABLE: kernel_screens.ScreenTable[Seams] = kernel_screens.ScreenTable(ids.PREFIX)
 screen, button = TABLE.screen, TABLE.button
@@ -94,9 +84,8 @@ async def _customer_name(ctx: ModuleContext, customer_id: int) -> str:
 
 
 async def _product_ids(ctx: ModuleContext, offset: int, limit: int) -> list[int]:
-    """One page of the visible product ids, ordered by name without accents or case."""
-    cur = await ctx.conn.execute(_PRODUCT_IDS_SQL, (limit, offset))
-    return [int(row[0]) for row in await cur.fetchall()]
+    """One page of the visible product ids through the catalog api (R-PD3)."""
+    return await catalog_api.visible_product_ids(ctx.conn, _AREAS, offset=offset, limit=limit)
 
 
 async def _cost(ctx: ModuleContext, product_id: int) -> str:

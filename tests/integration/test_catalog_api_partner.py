@@ -21,7 +21,7 @@ from integration.test_catalog_api import (  # noqa: F401  conn and category_id a
     category_id,
     conn,
 )
-from invoicebot.modules.catalog import api, rights
+from invoicebot.modules.catalog import api, products, rights
 from invoicebot.modules.catalog.api import AddressFix, VendorRequest
 from invoicebot.modules.catalog.rights import Action, CatalogDenied
 
@@ -52,6 +52,39 @@ async def test_colaborador_reads_a_product(conn: Conn, category_id: int) -> None
 
     assert seen is not None
     assert seen.id == product
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_colaborador_gets_product_ids_ordered_and_paged(conn: Conn, category_id: int) -> None:
+    """R-PD3: product ids come in name order and every offset/limit page."""
+    zeta = await _product(conn, category_id, "Zeta")
+    alfa = await _product(conn, category_id, "Alfa")
+    mango = await _product(conn, category_id, "Mango")
+
+    first = await api.visible_product_ids(conn, _COLAB, offset=0, limit=2)
+    rest = await api.visible_product_ids(conn, _COLAB, offset=2, limit=2)
+
+    assert first == [alfa, mango]
+    assert rest == [zeta]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_colaborador_product_ids_skip_hidden_products(conn: Conn, category_id: int) -> None:
+    """R-PD3: a hidden product is not listed."""
+    shown = await _product(conn, category_id, "Alfa")
+    hidden = await _product(conn, category_id, "Beta")
+    await products.hide_product(conn, hidden, True, actor="ana", now=_NOW)
+
+    ids = await api.visible_product_ids(conn, _COLAB, offset=0, limit=10)
+
+    assert ids == [shown]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_product_ids_denied_without_view_products(conn: Conn) -> None:
+    """R-PD3: an area without ``view_products`` is refused."""
+    with pytest.raises(CatalogDenied, match="view_products"):
+        await api.visible_product_ids(conn, frozenset(), offset=0, limit=10)
 
 
 @pytest.mark.asyncio(loop_scope="session")

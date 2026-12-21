@@ -7,98 +7,99 @@ Answer with the number and the letter, for example "1C, 2 yes".
 
 ## Summary
 
-| #     | Area            | Decide                                                 | Recommended                          |
-| ----- | --------------- | ------------------------------------------------------ | ------------------------------------ |
-| **A** |                 | **Blocking: a build waits for you**                    |                                      |
-| 1     | People          | Add Telegram to a WhatsApp person, contact cards       | Decided: a, b and c, built           |
-| 2     | Gastos          | "A document is missing" screens                        | Decided: built                       |
-| 3     | Embarques       | "Resultado" button on the card                         | Decided: A                           |
-| 4     | Recibos         | Answer to a plain "hola"                               | Decided: once a day, built           |
-| 24    | Embarques       | Font, sizes and positions of the packing list          | Decided: yes, built                  |
-| 38    | All modules     | ERP mail while the send switch is off                  | Decided: B, built                    |
-| 74    | Bancos          | Who enters movements that are not expenses (E-D041)    | Decided 2026-12-19/20: A-D, E not    |
-| **B** |                 | **A fix or a spec correction waits for you**           |                                      |
-| 5     | Captura         | Reply when a file cannot be downloaded                 | Decided: A, built                    |
-| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open             | Decided: A                           |
-| 7     | Captura         | Old-date warning with the official PDF                 | Decided: A                           |
-| 8     | Captura         | Who approves a portal link                             | Decided: A                           |
-| 9     | Captura         | Promised in the spec, not in the bot                   | Decided: a built, drop three         |
-| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub           | Decided: keep, fix the spec          |
-| 11    | Ventas          | Prices in a new version of a lapsed quotation          | Decided: A, built                    |
-| 12    | Ventas, Compras | Names and sentences in mails and notices               | Decided: yes                         |
-| 13    | Embarques       | Who gets the reminders; DNI in the history             | Decided: all, remove                 |
-| 14    | Gastos          | Say why a RUC was refused                              | Decided: yes                         |
-| 15    | Catálogo        | Five small card and category fixes                     | Decided: yes                         |
-| 16    | Catálogo        | Allowed senders for the mail load                      | Decided: unbuilt                     |
-| 19    | All modules     | Alert when a job fails after the reply was sent        | Decided: A, built                    |
-| 22    | Captura         | Razón social beside the buyer's RUC                    | Decided: A, built                    |
-| 23    | Captura         | An approved portal link that stops working             | Decided: B, keep                     |
-| 25    | Captura         | Shop name for a portal you taught                      | Decided: A, built                    |
-| 26    | Captura         | SUNAT line on your own company's invoice               | Decided: A, built                    |
-| 27    | Captura         | A filing failure before the mail                       | Keep it                              |
-| 28    | Captura         | "I will add the PDF later"                             | Decided: A, built                    |
-| 29    | Captura         | What the queue limit counts                            | Decided: A, built                    |
-| 30    | Captura         | Pause between requests to one portal                   | Decided: A, done                     |
-| 31    | Captura         | Second Microsoft sign-in method                        | Decided: A, done                     |
-| 32    | Catálogo        | Two names that differ only by an accent                | Decided: A                           |
-| 33    | Ventas          | Money in favour when the mail bounces                  | Decided: A, kept                     |
-| 34    | Ventas          | Only some addresses bounce                             | Decided: A, kept                     |
-| 35    | Embarques       | Typed invoice total waiting for the admin              | Decided: A, built                    |
-| 36    | Ventas          | "Corregir correo" keeps the old address                | Decided: A, built                    |
-| 37    | Captura         | What BR-F07 says after a captcha timeout               | Decided: A, built                    |
-| 39    | Embarques       | A forged customer mail adds a payment file             | Decided: B, built                    |
-| 40    | Embarques       | An unverified forwarder in a linked thread             | Decided: B, built                    |
-| 41    | Compras         | A buyer refused the expense still sees Pagar           | Decided: B, built                    |
-| 42    | Compras, Ventas | Reply notices have no rate limit                       | Decided: B, built                    |
-| 43    | Catálogo        | Seed fields accepted but not stored                    | Decided: B, built                    |
-| 44    | Compras         | Credit-note arithmetic (E-D295)                        | Decided: A, kept                     |
-| 45    | Compras         | Warehouse mail names no supplier (E-D384)              | Decided: A, kept                     |
-| 46    | Embarques       | A number asked after a passing check does not wait     | Decided: A, built                    |
-| 47    | Embarques       | "Known address" means verified or sent (#192)          | Decided: B, built                    |
-| 48    | Captura         | Choose what each flow downloads (PDF, XML, both)       | Decided: A, built                    |
-| 49    | Ventas          | Company logo on the proforma                           | Decided: A                           |
-| 50    | Ventas          | A proforma price of 0                                  | A                                    |
-| 50    | Resultados      | How far back gastos without an embarque go             | A                                    |
-| 51    | Gastos          | Two Drive folders with the same month name             | A                                    |
-| 51    | Resultados      | A credit note with no readable number                  | B                                    |
-| 52    | All modules     | Cap the replies to one person                          | A                                    |
-| 53    | Captura         | Who may supply invoice files through the mailbox       | B, else C                            |
-| 54    | Kernel          | A second unknown file while one question waits         | A                                    |
-| 55    | Gastos          | Same invoice number twice for one vendor               | Decided: A, built                    |
-| 56    | Captura         | Invoice and credit note sharing one Drive file name    | A                                    |
-| 57    | Gastos          | One owner row, same folder name in two months          | A                                    |
-| 58    | Bancos          | Reminder names only accounts with older gaps           | Decided 2026-12-19: A, built         |
-| 59    | Embarques       | Does a new version clear the BL approval               | A                                    |
-| 60    | Embarques       | An abandoned invoice attempt SUNAT later accepts       | B                                    |
-| 61    | WhatsApp        | A second id for a profile that has one                 | A                                    |
-| 62    | Guías           | An all-digit plate passes entry, fails the guide       | A                                    |
-| 63    | Host            | The webhook watch alerts only on the desktop           | Decided: A, built                    |
-| 64    | Recibos         | A skipped laptop file warns on every sweep             | B                                    |
-| 65    | Catálogo        | Renaming a product to another product's name           | Decided 2026-12-20: A, built         |
-| 66    | Catálogo        | A size-only name (`1 kg`) is added again each time     | B: leave it, a wrong join costs more |
-| 67    | Compras         | The same product on two lines of a sale                | A                                    |
-| 68    | Embarques       | Driver DNI and MTC number are not checked              | A                                    |
-| 69    | Embarques       | A second album file goes to invoice capture            | A                                    |
-| 70    | Embarques       | BL stays Conforme after a weight correction            | A                                    |
-| 71    | Embarques       | A ticket with no weight erases the old one             | A                                    |
-| 72    | Embarques       | Stale guide buttons on a port operation                | A                                    |
-| 73    | Gastos          | A book row typed over before the bot confirmed it      | Decided 2026-12-20: A, built         |
-| 75    | Gastos          | A past ITF start date writes rows over hand-typed ones | Decided 2026-12-20: B, built         |
-| 76    | Recibos         | An approved receipt is never asked its container       | Decided: A, built                    |
-| 77    | Embarques       | "Zarpó" accepts a sailing date in the future           | Decided: A, built                    |
-| 78    | Estados         | The partner name of a loan is typed                    | A                                    |
-| 79    | Estados by mail | Which mailbox the bot takes statements from            | Decided 2026-12-20: A                |
-| 80    | Estados by mail | A mailed statement that was already filed              | Decided 2026-12-20: A                |
-| 81    | Estados by mail | Statements that arrived before it was turned on        | Decided 2026-12-20: A                |
-| 82    | Estados         | A different PDF for a filed month is read, not saved   | Decided 2026-12-20: B, built         |
-| 83    | Estados         | A statement sent with no step open goes to capture     | Decided: A, built                    |
-| 84    | Operation       | A bot that started with nothing running looks healthy  | Decided 2026-12-20: A, built         |
-| 85    | People          | An admin can link a phone and act as another person    | Decided 2026-12-20: B, built         |
-| **C** |                 | **Later or on hold**                                   |                                      |
-| 17    | Impuestos       | Tax trail, five points                                 | Decided 2026-12-20: recommended      |
-| 18    | Repo            | Make it private and rename it (O1 to O4)               | Decided: stay public                 |
-| 20    | Captura         | Sender text when a resend meets a broken template      | Decided: A, built                    |
-| 21    | Captura         | A retaken photo that does not quote the old one        | Decided: A, keep open                |
+| #     | Area            | Decide                                                                                                     | Recommended                          |
+| ----- | --------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| **A** |                 | **Blocking: a build waits for you**                                                                        |                                      |
+| 1     | People          | Add Telegram to a WhatsApp person, contact cards                                                           | Decided: a, b and c, built           |
+| 2     | Gastos          | "A document is missing" screens                                                                            | Decided: built                       |
+| 3     | Embarques       | "Resultado" button on the card                                                                             | Decided: A                           |
+| 4     | Recibos         | Answer to a plain "hola"                                                                                   | Decided: once a day, built           |
+| 24    | Embarques       | Font, sizes and positions of the packing list                                                              | Decided: yes, built                  |
+| 38    | All modules     | ERP mail while the send switch is off                                                                      | Decided: B, built                    |
+| 74    | Bancos          | Who enters movements that are not expenses (E-D041)                                                        | Decided 2026-12-19/20: A-D, E not    |
+| **B** |                 | **A fix or a spec correction waits for you**                                                               |                                      |
+| 5     | Captura         | Reply when a file cannot be downloaded                                                                     | Decided: A, built                    |
+| 6     | Captura         | SUNAT key: "Te envío el PDF" with two open                                                                 | Decided: A                           |
+| 7     | Captura         | Old-date warning with the official PDF                                                                     | Decided: A                           |
+| 8     | Captura         | Who approves a portal link                                                                                 | Decided: A                           |
+| 9     | Captura         | Promised in the spec, not in the bot                                                                       | Decided: a built, drop three         |
+| 10    | Captura, safety | Sheet escaping, kept files, checks on GitHub                                                               | Decided: keep, fix the spec          |
+| 11    | Ventas          | Prices in a new version of a lapsed quotation                                                              | Decided: A, built                    |
+| 12    | Ventas, Compras | Names and sentences in mails and notices                                                                   | Decided: yes                         |
+| 13    | Embarques       | Who gets the reminders; DNI in the history                                                                 | Decided: all, remove                 |
+| 14    | Gastos          | Say why a RUC was refused                                                                                  | Decided: yes                         |
+| 15    | Catálogo        | Five small card and category fixes                                                                         | Decided: yes                         |
+| 16    | Catálogo        | Allowed senders for the mail load                                                                          | Decided: unbuilt                     |
+| 19    | All modules     | Alert when a job fails after the reply was sent                                                            | Decided: A, built                    |
+| 22    | Captura         | Razón social beside the buyer's RUC                                                                        | Decided: A, built                    |
+| 23    | Captura         | An approved portal link that stops working                                                                 | Decided: B, keep                     |
+| 25    | Captura         | Shop name for a portal you taught                                                                          | Decided: A, built                    |
+| 26    | Captura         | SUNAT line on your own company's invoice                                                                   | Decided: A, built                    |
+| 27    | Captura         | A filing failure before the mail                                                                           | Keep it                              |
+| 28    | Captura         | "I will add the PDF later"                                                                                 | Decided: A, built                    |
+| 29    | Captura         | What the queue limit counts                                                                                | Decided: A, built                    |
+| 30    | Captura         | Pause between requests to one portal                                                                       | Decided: A, done                     |
+| 31    | Captura         | Second Microsoft sign-in method                                                                            | Decided: A, done                     |
+| 32    | Catálogo        | Two names that differ only by an accent                                                                    | Decided: A                           |
+| 33    | Ventas          | Money in favour when the mail bounces                                                                      | Decided: A, kept                     |
+| 34    | Ventas          | Only some addresses bounce                                                                                 | Decided: A, kept                     |
+| 35    | Embarques       | Typed invoice total waiting for the admin                                                                  | Decided: A, built                    |
+| 36    | Ventas          | "Corregir correo" keeps the old address                                                                    | Decided: A, built                    |
+| 37    | Captura         | What BR-F07 says after a captcha timeout                                                                   | Decided: A, built                    |
+| 39    | Embarques       | A forged customer mail adds a payment file                                                                 | Decided: B, built                    |
+| 40    | Embarques       | An unverified forwarder in a linked thread                                                                 | Decided: B, built                    |
+| 41    | Compras         | A buyer refused the expense still sees Pagar                                                               | Decided: B, built                    |
+| 42    | Compras, Ventas | Reply notices have no rate limit                                                                           | Decided: B, built                    |
+| 43    | Catálogo        | Seed fields accepted but not stored                                                                        | Decided: B, built                    |
+| 44    | Compras         | Credit-note arithmetic (E-D295)                                                                            | Decided: A, kept                     |
+| 45    | Compras         | Warehouse mail names no supplier (E-D384)                                                                  | Decided: A, kept                     |
+| 46    | Embarques       | A number asked after a passing check does not wait                                                         | Decided: A, built                    |
+| 47    | Embarques       | "Known address" means verified or sent (#192)                                                              | Decided: B, built                    |
+| 48    | Captura         | Choose what each flow downloads (PDF, XML, both)                                                           | Decided: A, built                    |
+| 49    | Ventas          | Company logo on the proforma                                                                               | Decided: A                           |
+| 50    | Ventas          | A proforma price of 0                                                                                      | A                                    |
+| 50    | Resultados      | How far back gastos without an embarque go                                                                 | A                                    |
+| 51    | Gastos          | Two Drive folders with the same month name                                                                 | A                                    |
+| 51    | Resultados      | A credit note with no readable number                                                                      | B                                    |
+| 52    | All modules     | Cap the replies to one person                                                                              | A                                    |
+| 53    | Captura         | Who may supply invoice files through the mailbox                                                           | B, else C                            |
+| 54    | Kernel          | A second unknown file while one question waits                                                             | A                                    |
+| 55    | Gastos          | Same invoice number twice for one vendor                                                                   | Decided: A, built                    |
+| 56    | Captura         | Invoice and credit note sharing one Drive file name                                                        | A                                    |
+| 57    | Gastos          | One owner row, same folder name in two months                                                              | A                                    |
+| 58    | Bancos          | Reminder names only accounts with older gaps                                                               | Decided 2026-12-19: A, built         |
+| 59    | Embarques       | Does a new version clear the BL approval                                                                   | A                                    |
+| 60    | Embarques       | An abandoned invoice attempt SUNAT later accepts                                                           | B                                    |
+| 61    | WhatsApp        | A second id for a profile that has one                                                                     | A                                    |
+| 62    | Guías           | An all-digit plate passes entry, fails the guide                                                           | A                                    |
+| 63    | Host            | The webhook watch alerts only on the desktop                                                               | Decided: A, built                    |
+| 64    | Recibos         | A skipped laptop file warns on every sweep                                                                 | B                                    |
+| 65    | Catálogo        | Renaming a product to another product's name                                                               | Decided 2026-12-20: A, built         |
+| 66    | Catálogo        | A size-only name (`1 kg`) is added again each time                                                         | B: leave it, a wrong join costs more |
+| 67    | Compras         | The same product on two lines of a sale                                                                    | A                                    |
+| 68    | Embarques       | Driver DNI and MTC number are not checked                                                                  | A                                    |
+| 69    | Embarques       | A second album file goes to invoice capture                                                                | A                                    |
+| 70    | Embarques       | BL stays Conforme after a weight correction                                                                | A                                    |
+| 71    | Embarques       | A ticket with no weight erases the old one                                                                 | A                                    |
+| 72    | Embarques       | Stale guide buttons on a port operation                                                                    | A                                    |
+| 73    | Gastos          | A book row typed over before the bot confirmed it                                                          | Decided 2026-12-20: A, built         |
+| 75    | Gastos          | A past ITF start date writes rows over hand-typed ones                                                     | Decided 2026-12-20: B, built         |
+| 76    | Recibos         | An approved receipt is never asked its container                                                           | Decided: A, built                    |
+| 77    | Embarques       | "Zarpó" accepts a sailing date in the future                                                               | Decided: A, built                    |
+| 78    | Estados         | The partner name of a loan is typed                                                                        | A                                    |
+| 79    | Estados by mail | Which mailbox the bot takes statements from                                                                | Decided 2026-12-20: A                |
+| 80    | Estados by mail | A mailed statement that was already filed                                                                  | Decided 2026-12-20: A                |
+| 81    | Estados by mail | Statements that arrived before it was turned on                                                            | Decided 2026-12-20: A                |
+| 82    | Estados         | A different PDF for a filed month is read, not saved                                                       | Decided 2026-12-20: B, built         |
+| 83    | Estados         | A statement sent with no step open goes to capture                                                         | Decided: A, built                    |
+| 84    | Operation       | A bot that started with nothing running looks healthy                                                      | Decided 2026-12-20: A, built         |
+| 85    | People          | An admin can link a phone and act as another person                                                        | Decided 2026-12-20: B, built         |
+| 86    | Colaborador     | What a collaborator sees on a stale bank, settings or inbox button; supplier names; reactivating a company | Open                                 |
+| **C** |                 | **Later or on hold**                                                                                       |                                      |
+| 17    | Impuestos       | Tax trail, five points                                                                                     | Decided 2026-12-20: recommended      |
+| 18    | Repo            | Make it private and rename it (O1 to O4)                                                                   | Decided: stay public                 |
+| 20    | Captura         | Sender text when a resend meets a broken template                                                          | Decided: A, built                    |
+| 21    | Captura         | A retaken photo that does not quote the old one                                                            | Decided: A, keep open                |
 
 ## A. Blocking: a build waits for you
 
@@ -1335,3 +1336,18 @@ You:   Ana vinculó un WhatsApp a Luis.
 
 - **Blocks:** nothing.
 - **Source:** brief 1220-1204 (security audit of PR #611).
+
+### 86. Colaborador: three points the partner desk build left open
+
+Found in the follow-up to the partner desk (PR #664). Nothing is built for these; each waits for your answer.
+
+1. **A stale bank, settings or inbox button.** The spec (R-PD3) says a collaborator who presses one gets PD-070 ("Eso lo hace el dueño: ver eso"). Today the front door answers K-005 ("Aquí puedes usar: /colaborador."), the same as for any button they may not use. A is simpler and never shows the collaborator that those areas exist.
+2. **Supplier names.** A collaborator sees product costs but not who sells them: they hold no supplier right, so a product's card has no supplier line. Giving them the right would show every supplier's name and contacts.
+3. **Reactivating a company.** An owner can deactivate a company but not bring it back; a deactivated company only shows its card with addresses. Reactivating would need a button on that card.
+
+| Options                                                                                                                                                                                    | Recommended and why                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1: A. As today (K-005) / B. PD-070 as the spec says. 2: A. No supplier names / B. Names only, no contacts. 3: A. No reactivation (add a new company) / B. A "Reactivar" button on the card | 1: A, change the spec: one answer for every refused button. 2: A, costs are enough to quote. 3: B is small, but A costs nothing until it is needed |
+
+- **Blocks:** nothing.
+- **Source:** brief 1221-1325 (partner follow-ups).
