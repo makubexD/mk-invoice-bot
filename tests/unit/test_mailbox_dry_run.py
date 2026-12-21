@@ -33,7 +33,7 @@ _RUC = "20000000001"
 _RECEIVED = date(2025, 12, 30)
 _SENDER = '"Proveedor Uno" <facturas@proveedor.example>'
 _STATEMENT_NAME = "2026-01_BANCO-A_SOL_1234.pdf"
-_INVOICE_READ = FileText("", doc="F001-123", issuer=_RUC, kind="factura")
+_INVOICE_READ = FileText("", doc="F001-123", issuer=_RUC, kind="factura", buyer=_RUC)
 
 
 class _Reader:
@@ -97,7 +97,7 @@ async def _classify(
 ) -> list[Row]:
     positioned = [MailAttachment(position, file) for position, file in enumerate(files)]
     return await classify(
-        Mail("m-1", _RECEIVED, sender), positioned, reader or _Reader(), rule, inventory or []
+        Mail("m-1", _RECEIVED, sender), positioned, reader or _Reader(), rule, inventory or [], _RUC
     )
 
 
@@ -108,7 +108,7 @@ async def test_read_mail_returns_rows_and_downloaded_files() -> None:
     mailbox = _Mailbox({"a1": ("factura.pdf", pdf.data), "a2": ("factura.xml", xml.data)})
     message = _Message("m-1", datetime(2025, 12, 30, 12, 0, tzinfo=UTC), _SENDER)
 
-    read = await read_mail(mailbox, message, _RECEIVED, _Reader(), _rule, [])
+    read = await read_mail(mailbox, message, _RECEIVED, _Reader(), _rule, [], _RUC)
 
     assert read.files == [
         MailAttachment(0, MediaFile(pdf.data, "application/pdf", "factura.pdf")),
@@ -144,6 +144,7 @@ async def test_ok_invoice_row_carries_pdf_position_doc_total_currency_and_issuer
         kind="factura",
         total=Decimal("118.00"),
         currency="PEN",
+        buyer=_RUC,
     )
     reader = _Reader({"factura.xml": read})
 
@@ -225,7 +226,7 @@ async def test_xml_without_pdf_needs_human_not_ok() -> None:
 
 async def test_boleta_xml_proposes_boleta_name() -> None:
     """R-9.16: a boleta XML gives a Boleta_ invoice file name."""
-    reader = _Reader({"boleta.xml": FileText("", doc="F001-123", issuer=_RUC, kind="boleta")})
+    reader = _Reader({"boleta.xml": FileText("", doc="F001-123", issuer=_RUC, kind="boleta", buyer=_RUC)})
 
     rows = await _classify([_pdf(), _xml("boleta.xml")], reader=reader)
 
@@ -234,7 +235,7 @@ async def test_boleta_xml_proposes_boleta_name() -> None:
 
 async def test_invoice_xml_without_kind_falls_back_to_factura_name() -> None:
     """R-9.16: an invoice XML whose FileText has no kind proposes the Factura name."""
-    reader = _Reader({"factura.xml": FileText("", doc="F001-123", issuer=_RUC, kind=None)})
+    reader = _Reader({"factura.xml": FileText("", doc="F001-123", issuer=_RUC, kind=None, buyer=_RUC)})
 
     rows = await _classify([_pdf(), _xml()], reader=reader)
 
@@ -265,7 +266,7 @@ async def test_unreadable_xml_needs_human() -> None:
 async def test_invalid_doc_or_issuer_needs_human_not_a_file_name(doc: str, issuer: str) -> None:
     """R-9.16: a malformed document number or issuer needs a human, reason xml unreadable, anonymous name."""
     invalid = MediaFile(data=b"<xml/>", mime="application/xml", name="factura.xml")
-    reader = _Reader({"factura.xml": FileText("", doc=doc, issuer=issuer, kind="factura")})
+    reader = _Reader({"factura.xml": FileText("", doc=doc, issuer=issuer, kind="factura", buyer=_RUC)})
 
     rows = await _classify([_pdf(), invalid], reader=reader)
 
@@ -390,7 +391,7 @@ async def test_anonymous_name_uses_the_attachment_position_in_the_mail() -> None
     """R-9.16: an anonymous name carries the 0-based attachment position in the mail."""
     files = [MailAttachment(5, _pdf("enorme.pdf"))]
 
-    rows = await classify(Mail("m-1", _RECEIVED, _SENDER), files, _Reader(), _rule, [])
+    rows = await classify(Mail("m-1", _RECEIVED, _SENDER), files, _Reader(), _rule, [], _RUC)
 
     assert rows[0].proposed_name == "att-5.pdf"
 
@@ -508,4 +509,68 @@ def test_csv_bytes_escapes_every_cell_through_the_injected_escape() -> None:
         "xFactura_F001-123.pdf",
         "xok",
         "x",
+        "x",
+        "x",
+        "x",
+        "x",
     ]
+
+
+def test_csv_header_lists_issuer_doc_total_and_currency_after_reason() -> None:
+    """R-9.16: the dry-run CSV header has issuer, doc, total and currency after reason."""
+    header = _csv_lines(csv_bytes([], escape_formula))[0]
+
+    assert header[-4:] == ["issuer", "doc", "total", "currency"]
+
+
+async def test_csv_ok_row_shows_issuer_doc_total_and_currency() -> None:
+    """R-9.16: an ok row's CSV line shows its issuer, doc, total and currency."""
+    read = FileText(
+        "",
+        doc="F001-123",
+        issuer=_RUC,
+        kind="factura",
+        total=Decimal("118.00"),
+        currency="PEN",
+        buyer=_RUC,
+    )
+    rows = await _classify([_pdf(), _xml()], reader=_Reader({"factura.xml": read}))
+
+    line = _csv_lines(csv_bytes(rows, escape_formula))[1]
+
+    assert line[-4:] == [_RUC, "F001-123", "118.00", "PEN"]
+
+
+async def test_csv_needs_human_row_has_empty_issuer_doc_total_and_currency() -> None:
+    """R-9.16: a needs-human row's CSV line has issuer, doc, total and currency empty."""
+    rows = await _classify([_pdf()])
+
+    line = _csv_lines(csv_bytes(rows, escape_formula))[1]
+
+    assert line[-4:] == ["", "", "", ""]
+
+
+async def test_xml_with_another_buyer_is_buyer_mismatch_and_files_no_pdf() -> None:
+    """R-9.16: an XML whose buyer is not buyer_ruc needs a human, reason buyer mismatch, no PDF filed."""
+    read = FileText("", doc="F001-123", issuer=_RUC, kind="factura", buyer="20000000002")
+    rows = await _classify([_pdf(), _xml()], reader=_Reader({"factura.xml": read}))
+
+    assert len(rows) == 1
+    assert (rows[0].status, rows[0].reason) == ("needs-human", "buyer mismatch")
+    assert (rows[0].proposed_folder, rows[0].file_position) == (None, None)
+
+
+async def test_xml_without_a_buyer_is_buyer_mismatch() -> None:
+    """R-9.16: an XML with no buyer needs a human, reason buyer mismatch."""
+    read = FileText("", doc="F001-123", issuer=_RUC, kind="factura")
+    rows = await _classify([_pdf(), _xml()], reader=_Reader({"factura.xml": read}))
+
+    assert (rows[0].status, rows[0].reason) == ("needs-human", "buyer mismatch")
+
+
+async def test_xml_with_matching_buyer_stays_ok() -> None:
+    """R-9.16: an XML whose buyer is buyer_ruc stays ok."""
+    read = FileText("", doc="F001-123", issuer=_RUC, kind="factura", buyer=_RUC)
+    rows = await _classify([_pdf(), _xml()], reader=_Reader({"factura.xml": read}))
+
+    assert (rows[0].status, rows[0].reason) == ("ok", "")
