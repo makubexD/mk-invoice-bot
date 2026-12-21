@@ -17,6 +17,7 @@ EXPECTED_COLUMNS = {
     "supplier_ruc",
     "serie_numero",
     "seen_at",
+    "historic",
 }
 
 
